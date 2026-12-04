@@ -35,6 +35,7 @@ class ConsoleCommandProvider(Provider):
         # these commands are ever listed.
         from tldw_chatbook.UI.Console_Modules import (
             composer_run_controls as run_controls,
+            focus_ring,
         )
         from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
             ACTION_ATTACH_CONTEXT,
@@ -212,22 +213,22 @@ class ConsoleCommandProvider(Provider):
             # ADR-375 (F-03): deck strip actions have command-palette twins.
             (
                 "Console: Clear staged evidence",
-                partial(run_controls.clear_staged_evidence, screen),
+                partial(focus_ring.clear_staged_evidence, screen),
                 "Drop the staged Library-RAG evidence from the next send",
             ),
             (
                 "Console: Manage prompt queue",
-                partial(run_controls.manage_prompt_queue, screen),
+                partial(focus_ring.manage_prompt_queue, screen),
                 "Open the prompt queue manager to reorder, edit, or clear queued prompts",
             ),
             (
                 "Console: Retry interrupted turn",
-                partial(run_controls.retry_interrupted_turn, screen),
+                partial(focus_ring.retry_interrupted_turn, screen),
                 "Retry the interrupted or unconfirmed turn in this tab",
             ),
             (
                 "Console: Discard interrupted turn",
-                partial(run_controls.discard_interrupted_turn, screen),
+                partial(focus_ring.discard_interrupted_turn, screen),
                 "Discard the interrupted turn while keeping its prompt in the transcript",
             ),
         )

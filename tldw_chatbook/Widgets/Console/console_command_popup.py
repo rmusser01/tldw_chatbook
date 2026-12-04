@@ -193,6 +193,7 @@ class ConsoleCommandPopup(Widget):
             "#console-dispatch-recovery",
             "#console-prompt-queue",
             "#console-attachment-block",
+            "#console-workflow-line",
         ):
             try:
                 strip = self.screen.query_one(strip_id)

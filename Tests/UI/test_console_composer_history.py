@@ -478,7 +478,7 @@ async def test_placeholder_and_ghost_use_theme_text_placeholder_not_bright_black
 
     from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
     from Tests.UI.test_theme_contrast import _ratio
-    from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
+    from tldw_chatbook.UI.Console_Modules.composer_cua_helpers import (
         resolve_placeholder_color,
     )
     from tldw_chatbook.css.Themes.themes import ALL_THEMES

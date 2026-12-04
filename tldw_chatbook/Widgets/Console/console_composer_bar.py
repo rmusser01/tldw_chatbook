@@ -62,12 +62,12 @@ from ...Chat.console_display_state import (
     ConsoleBlockedReason, format_console_reason_chrome,
 )
 from ...Chat.console_glyphs import GLYPH_VOICE_RECORDING, GLYPH_VOICE_WORKING  # noqa: F401 -- late-bound owner seam used by console_speech_controls
-from ...UI.Console_Modules import composer_dispatch_gate as _dispatch_gate
+from ...UI.Console_Modules import composer_cua_helpers as _cua_helpers
 from ...UI.Console_Modules.composer_dispatch_gate import (
     DEFAULT_QUEUE_CAP,
     SEND_READY_TOOLTIP as _GATE_SEND_READY_TOOLTIP,
     apply_composer_action_state,
-    compute_inline_advisory_caps, resolve_widget_placeholder_style,
+    compute_inline_advisory_caps,
 )
 
 # TASK-22504: the dictation STATE_* constants are loaded on first voice
@@ -3375,7 +3375,9 @@ class ConsoleComposerBar(Horizontal):
         return shifted
 
     def _placeholder_style(self) -> str:
-        return resolve_widget_placeholder_style(self, self.PLACEHOLDER_TEXT_STYLE)
+        return _cua_helpers.resolve_widget_placeholder_style(
+            self, self.PLACEHOLDER_TEXT_STYLE
+        )
 
     @classmethod
     def _draft_renderable(
@@ -5127,7 +5129,7 @@ class ConsoleComposerBar(Horizontal):
             event.stop()
             event.prevent_default()
             return True
-        if _dispatch_gate.handle_composer_cua_clear_key(self, event):
+        if _cua_helpers.handle_composer_cua_clear_key(self, event):
             return True
         if (
             event.is_printable
@@ -5155,13 +5157,13 @@ class ConsoleComposerBar(Horizontal):
 
     def effective_max_draft_rows(self) -> int:
         """Return the height-adaptive draft row cap (3 compact, 6 standard)."""
-        return _dispatch_gate.effective_max_draft_rows(
+        return _cua_helpers.effective_max_draft_rows(
             self, standard=self.MAX_DRAFT_ROWS, compact=self.COMPACT_MAX_DRAFT_ROWS
         )
 
     def delete_to_line_start(self) -> bool:
         """Delete from the current logical line start to the caret, keeping the tail."""
-        return _dispatch_gate.composer_delete_to_line_start(self)
+        return _cua_helpers.composer_delete_to_line_start(self)
 
     def _post_draft_changed(self, *, is_insertion: bool) -> None:
         """Announce that a key handled here has edited the draft (TASK-3749).
@@ -6767,6 +6769,7 @@ class ConsoleComposerBar(Horizontal):
     #: Last `sync_action_state` queue copy and wake flag, replayed by
     #: `_sync_current_action_state` (it used to drop the wake flag on every
     #: keystroke and resize). CLASS attributes for the same reason.
+    _caller_send_blocked: bool = False
     _queue_blocked_reason: str = ""
     _wake_turn_active: bool = False
     _attachment_block: ConsoleAttachmentBlock | None = None  # TASK-33620.2

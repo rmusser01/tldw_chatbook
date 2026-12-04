@@ -193,6 +193,7 @@ from ..Console_Modules.wiring import (
 )
 from ..Console_Modules import raw_cli as raw_cli_ui
 from ..Console_Modules import composer_run_controls as run_controls
+from ..Console_Modules import focus_ring
 from ..Console_Modules import wiring
 from ..Console_Modules import config_sync  # Resident at compose (context_spend).
 from ...Canvas.config_policy import _end_canvas_poll_handoffs
@@ -1929,7 +1930,7 @@ class ChatScreen(BaseAppScreen):
         if focused is None:
             self._focus_console_workbench_target("console-native-composer")
             return
-        if not run_controls.step_console_tab_region(
+        if not focus_ring.step_console_tab_region(
             self, focused, CONSOLE_TAB_REGIONS, direction=1
         ):
             self.focus_next()
@@ -1949,7 +1950,7 @@ class ChatScreen(BaseAppScreen):
         if focused is None:
             self._focus_console_workbench_target("console-native-composer")
             return
-        if not run_controls.step_console_tab_region(
+        if not focus_ring.step_console_tab_region(
             self, focused, CONSOLE_TAB_REGIONS, direction=-1
         ):
             self.focus_previous()
@@ -4817,7 +4818,7 @@ class ChatScreen(BaseAppScreen):
 
     def _focus_console_workbench_target(self, widget_id: str) -> None:
         """Focus a visible, enabled Console Workbench target if available."""
-        run_controls.focus_console_workbench_target(self, widget_id)
+        focus_ring.focus_console_workbench_target(self, widget_id)
 
     def _console_workbench_focus_targets(self, pane_id: str) -> tuple[str, ...]:
         """Return visible focus candidates for a Console Workbench pane."""
@@ -4843,7 +4844,7 @@ class ChatScreen(BaseAppScreen):
 
     def _console_pane_is_reachable(self, pane_id: str) -> bool:
         """Return whether F6 can land on a pane in its current form."""
-        return run_controls.console_pane_is_reachable(
+        return focus_ring.console_pane_is_reachable(
             self, pane_id, CONSOLE_PANE_COLLAPSED_STAND_IN.get(pane_id)
         )
 
@@ -4860,7 +4861,7 @@ class ChatScreen(BaseAppScreen):
 
     def _ensure_console_workbench_targets_focusable(self) -> None:
         """Make mounted visible Console Workbench focus targets focusable."""
-        run_controls.ensure_console_workbench_targets_focusable(
+        focus_ring.ensure_console_workbench_targets_focusable(
             self, CONSOLE_FOCUS_REGISTRY.pane_order
         )
 
@@ -4891,7 +4892,7 @@ class ChatScreen(BaseAppScreen):
         if current is not None and is_visible:
             self._last_console_workbench_focus_id = current
             return
-        target = run_controls.workbench_restore_target(self)
+        target = focus_ring.workbench_restore_target(self)
         if target is not None:
             self._focus_console_workbench_target(target)
 
@@ -21595,7 +21596,7 @@ class ChatScreen(BaseAppScreen):
             return
         breakpoints = [(0, "-console-compact"), (CONSOLE_COMPACT_HEIGHT_ROWS, "")]
         apply_scoped_breakpoints(shell, breakpoints, event.size.height)  # TASK-39132
-        from ..Console_Modules.composer_dispatch_gate import (
+        from ..Console_Modules.composer_cua_helpers import (
             sync_console_compact_height_caps,
         )
 

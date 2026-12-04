@@ -272,7 +272,6 @@ SEND_LABEL_QUEUE = "Queue"
 #: rather than promising a queue that never opens.
 QUEUE_REASON_PREPARING = "Queue opens once this turn is accepted"
 QUEUE_REASON_RECEIVED_PREPARING = "Preparing this turn; draft kept until acceptance."
-QUEUE_REASON_FULL = "Queue full — manage it to make room"
 QUEUE_REASON_RUN_HOLD = "Wait for the current run to finish"
 
 #: TASK-33620.1: the global emergency stop's hold as the Console shows it: the
@@ -283,7 +282,16 @@ CONSOLE_EMERGENCY_STOP_HEADER_LABEL = "Held · emergency stop"
 CONSOLE_EMERGENCY_STOP_HEADER_SHORT_LABEL = "Held"
 CONSOLE_EMERGENCY_STOP_STRIP_LABEL = "Emergency stop: runs and schedules held"
 CONSOLE_EMERGENCY_STOP_CLEAR_LABEL = "Clear"
-CONSOLE_EMERGENCY_STOP_SEND_REASON = "Send held — emergency stop is on"
+
+from tldw_chatbook.Chat.console_reason_chrome import (  # noqa: E402, F401
+    CONSOLE_EMERGENCY_STOP_SEND_REASON,
+    QUEUE_REASON_FULL,
+    _FIXED_EM_DASH_REASON_CHROME,
+    _SETUP_STRIP_COPY,
+    _SETUP_STRIP_FALLBACK,
+    console_send_gate_setup_copy,
+    format_console_reason_chrome,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,45 +320,6 @@ CONSOLE_BLOCKER_IMAGE_UNSUPPORTED = "image_unsupported"
 CONSOLE_BLOCKER_PROVIDER_SETUP = "provider_setup"
 CONSOLE_BLOCKER_LIBRARY_EVIDENCE = "library_evidence_unavailable"
 CONSOLE_BLOCKER_ARCHIVE_INFLIGHT = "archive_inflight"
-#: The Send strip per blocker code. Chosen from the code the reason was
-#: built for, never from its words: "model" in "Providers & Models" and in
-#: "<model> can't accept images" both read "choose a model" before. A code
-#: absent here (``provider_setup``, or none) reads as generic setup.
-_SETUP_STRIP_COPY: Mapping[str, str] = {
-    "subscription_pending": "Checking Claude subscription credential",
-    "subscription_login": "Send blocked — log in with Claude Code",
-    "credential_rejected": "Send blocked — key rejected; update the API key",
-    "credential_missing": "Send blocked — add an API key to continue",
-    "endpoint_not_saved": "Send blocked — save the endpoint to continue",
-    "model_missing": "Send blocked — choose a model to continue",
-    "provider_missing": "Send blocked — choose a provider to continue",
-    "endpoint_unreachable": "Send blocked — retry the connection to continue",
-}
-_SETUP_STRIP_FALLBACK = "Send blocked — finish provider setup to continue"
-_FIXED_EM_DASH_REASON_CHROME = frozenset(
-    {
-        "Send blocked — resolve response recovery first",
-        "Send blocked — delivering a sub-agent result",
-        "Send blocked — wait for the active run to finish",
-    }
-)
-
-
-def format_console_reason_chrome(text: str, *, dash: str = "—") -> str:
-    """Apply ``dash`` to fixed Console blocker/queue chrome while preserving dynamic tails."""
-    if not text or dash == "—":
-        return text
-    if (
-        text in {QUEUE_REASON_FULL, CONSOLE_EMERGENCY_STOP_SEND_REASON, _SETUP_STRIP_FALLBACK}
-        or text in _SETUP_STRIP_COPY.values()
-        or text in _FIXED_EM_DASH_REASON_CHROME
-    ):
-        return text.replace("—", dash)
-    if text.startswith("Send blocked — "):
-        return f"Send blocked {dash} {text.removeprefix('Send blocked — ')}"
-    return text
-
-
 @dataclass(frozen=True, slots=True)
 class ConsoleBlockedReason:
     """A Send blocker's sentence and, beside it, its code (TASK-33621.11).
@@ -473,31 +442,6 @@ def console_setup_blocked_reason(readiness: ConsoleSettingsReadiness) -> str:
     (``console_setup_blocker``).
     """
     return console_setup_blocker(readiness).text
-
-
-def console_send_gate_setup_copy(readiness: ConsoleSettingsReadiness) -> str:
-    """Return the send gate's refusal for a provider-setup gap, or ``""``.
-
-    Active-run admission belongs to the prompt queue: it refuses while the
-    turn is preparing and admits Queue after acceptance; only actual
-    provider setup gaps belong in this gate.
-    """
-    action = readiness.recovery_action
-    if readiness.operability != "not_ready" or action == "wait_for_active_run":
-        return ""
-    if action == "configure_credential":
-        if readiness.subscription_status == "pending":
-            return "Checking Claude subscription credential. Your draft is preserved."
-        if readiness.subscription_status in {"missing", "expired"}:
-            return "Console send blocked: Log in with Claude Code to refresh the subscription credential."
-        provider = readiness.provider_display_name or "this provider"
-        return f"Console send blocked: Add an API key for {provider} before sending."
-    return {
-        "select_model": "Console send blocked: Select a model before sending.",
-        "save_endpoint": "Console send blocked: Save the provider endpoint before sending.",
-        "configure_endpoint": "Console send blocked: Enter a valid provider endpoint before sending.",
-        "retry_connection": "Console send blocked: Retry the provider connection before sending.",
-    }.get(action or "", "Console send blocked: Finish provider setup before sending.")
 
 
 def build_console_disabled_reason(

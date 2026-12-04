@@ -646,7 +646,7 @@ async def test_narrow_80x24_raw_cli_and_long_attachment_protect_draft_floor_and_
 
 
 def test_resolve_placeholder_color_guards_malformed_auto_tokens() -> None:
-    from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
+    from tldw_chatbook.UI.Console_Modules.composer_cua_helpers import (
         resolve_placeholder_color,
     )
 
