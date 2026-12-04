@@ -60,7 +60,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Iterable, Iterator, Protocol
+from typing import Any, Callable, Collection, Iterable, Iterator, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
@@ -73,6 +73,7 @@ from tldw_chatbook.STT.persistence import (
     dump_failed_transcription_attempt,
     load_failed_transcription_attempt,
 )
+from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 # The default chunk size (in words) used whenever a caller doesn't supply
 # one -- the lowest-level pure module in the Library ingest stack, so
@@ -528,6 +529,29 @@ def count_duplicate_done_jobs(jobs: "Iterable[LibraryIngestJob]") -> int:
         and str((job.progress or {}).get("message", "")).startswith(
             INGEST_DUPLICATE_PROGRESS_PREFIX
         )
+    )
+
+
+#: TASK-34000.33 (L-30b): what a batch-cancelled job's row says about it.
+INGEST_BATCH_CANCELLED_REASON = "Cancelled before it started."
+
+
+def is_cancellable_queued_member(job: LibraryIngestJob, batch_id: str | None) -> bool:
+    """True for a job "Cancel remaining" may stop: queued, local, in ``batch_id``.
+
+    Running jobs finish (nothing is left half-written), finished ones keep
+    their outcome, and held Research operations and server jobs belong to
+    their own owners.
+    """
+    return (
+        batch_id is not None
+        and job.batch_id == batch_id
+        and job.state is IngestJobState.QUEUED
+        and job.origin == "local"
+        and not job.superseded
+        and not job.dismissed
+        and not job.dispatch_held
+        and not job.research_source_operation_id
     )
 
 
@@ -1348,6 +1372,55 @@ class LibraryIngestJobRegistry:
             self._persist(updated)
         self._notify_listeners()
         return _copy_job(updated)
+
+    def cancel_queued_batch(
+        self,
+        batch_id: str,
+        *,
+        reason: str = INGEST_BATCH_CANCELLED_REASON,
+        dispatching: Collection[str] = (),
+    ) -> int:
+        """Cancel the files of a local batch that have not started.
+
+        TASK-34000.33 (L-30b): "Cancel remaining (N)" on a batch header.
+        Only ``is_cancellable_queued_member`` jobs change; ``next_queued`` and
+        ``mark_parsing`` then pass them by. One listener notification for the
+        whole batch. UI-thread only, like every mutator.
+
+        Args:
+            batch_id: The batch whose waiting files to cancel.
+            reason: Stored in each cancelled job's ``error`` (its row shows it).
+            dispatching: Job ids a dispatcher has already handed off although
+                their rows still read ``QUEUED`` (a local transcription's
+                executor hand-off). They have started, so they are left to
+                run like a parsing file: cancelling one would orphan its
+                transcription and let a late dispatch failure overwrite the
+                cancel.
+
+        Returns:
+            How many jobs were cancelled; ``0`` changes and notifies nothing.
+        """
+        finished_at = time.monotonic()
+        finished_at_wall = utc_now_iso()
+        cancelled = 0
+        for index, current in enumerate(self._jobs):
+            if current.job_id in dispatching or not is_cancellable_queued_member(
+                current, batch_id
+            ):
+                continue
+            updated = replace(
+                current,
+                state=IngestJobState.CANCELLED,
+                error=reason,
+                finished_at=finished_at,
+                finished_at_wall=finished_at_wall,
+            )
+            self._jobs[index] = updated
+            self._persist(updated)
+            cancelled += 1
+        if cancelled:
+            self._notify_listeners()
+        return cancelled
 
     def mark_skipped(
         self,

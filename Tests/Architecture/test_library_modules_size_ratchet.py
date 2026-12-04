@@ -318,7 +318,12 @@ _BUDGETS: dict[str, int] = {
     # (`_apply_library_ingest_preflight_result`, I1); fix round 2: the chip
     # hedges a capped duplicate probe's count as "up to N" (N2) and states a
     # capped scan's count exactly (N1): 3285 -> 3297 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3297,
+    # 2026-12-03, TASK-34000.33 L-30b (same owner decision): a local batch's
+    # header "Cancel remaining (N)" is routed to the registry
+    # (`_cancel_library_ingest_batch_remaining`, which leaves a transcription
+    # whose executor hand-off is in flight to start) and the settle receipt
+    # counts cancelled files: 3297 -> 3332 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3332,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A

@@ -467,6 +467,7 @@ from ...Library.library_ingest_jobs import (
     normalize_active_ingest_source,
 )
 from ...Library.library_ingest_state import (
+    INGEST_CANCEL_BATCH_ID_PREFIX,
     INGEST_UNAVAILABLE_COPY,
     IngestOutcomeGroup,
     LibraryIngestCanvasState,
@@ -1249,6 +1250,7 @@ class LibraryIngestController:
         done_now = counts.get("done", 0)
         failed_now = counts.get("failed", 0)
         skipped_now = counts.get("skipped", 0)
+        cancelled_now = counts.get("cancelled", 0)
         # (task-2041) A dedup match reaches DONE without importing anything;
         # counting it as "imported" made the toast contradict the row copy.
         # Matches are recognised by the writer's progress-message prefix
@@ -1269,12 +1271,14 @@ class LibraryIngestController:
             baseline_failed,
             baseline_matched,
             baseline_skipped,
+            baseline_cancelled,
         ) = self._library_ingest_batch_baseline
         if (
             done_now < baseline_done
             or failed_now < baseline_failed
             or matched_now < baseline_matched
             or skipped_now < baseline_skipped
+            or cancelled_now < baseline_cancelled
         ):
             # (task-2015 review) Clear/dismiss mid-batch shrinks DONE/FAILED
             # below the baseline; without re-anchoring, the settle deltas go
@@ -1284,11 +1288,13 @@ class LibraryIngestController:
             baseline_failed = min(baseline_failed, failed_now)
             baseline_matched = min(baseline_matched, matched_now)
             baseline_skipped = min(baseline_skipped, skipped_now)
+            baseline_cancelled = min(baseline_cancelled, cancelled_now)
             self._library_ingest_batch_baseline = (
                 baseline_done,
                 baseline_failed,
                 baseline_matched,
                 baseline_skipped,
+                baseline_cancelled,
             )
         if previous_active == 0 and active_count > 0:
             # (task-32054) ...unless a settle is still waiting to report.
@@ -1301,6 +1307,7 @@ class LibraryIngestController:
                     failed_now,
                     matched_now,
                     skipped_now,
+                    cancelled_now,
                 )
         elif previous_active > 0 and active_count == 0:
             # (task-32054) Report one turn of the event loop later: the
@@ -1362,11 +1369,13 @@ class LibraryIngestController:
             baseline_failed,
             baseline_matched,
             baseline_skipped,
+            baseline_cancelled,
         ) = self._library_ingest_batch_baseline
         matched = max(0, matched_now - baseline_matched)
         imported = (counts.get("done", 0) - baseline_done) - matched
         failed = counts.get("failed", 0) - baseline_failed
         skipped = max(0, counts.get("skipped", 0) - baseline_skipped)
+        cancelled = max(0, counts.get("cancelled", 0) - baseline_cancelled)
         parts = []
         if imported > 0:
             parts.append(f"{imported} imported")
@@ -1378,6 +1387,10 @@ class LibraryIngestController:
             parts.append(f"{failed} failed")
         if skipped > 0:
             parts.append(f"{skipped} skipped")
+        if cancelled > 0:
+            # TASK-34000.33 (L-30b): the receipt says what stopped as well
+            # as what landed.
+            parts.append(f"{cancelled} cancelled")
         if not parts:
             return
         notify = getattr(self.app_instance, "notify", None)
@@ -2768,6 +2781,13 @@ class LibraryIngestController:
             event: Button press event emitted by a row's "Cancel" action.
         """
         event.stop()
+        button_id = event.button.id or ""
+        if button_id.startswith(INGEST_CANCEL_BATCH_ID_PREFIX):
+            # TASK-34000.33 (L-30b): a local batch header's "Cancel remaining".
+            self._cancel_library_ingest_batch_remaining(
+                button_id[len(INGEST_CANCEL_BATCH_ID_PREFIX):]
+            )
+            return
         job_id = self._ingest_job_id_from_button(
             event.button.id, "library-ingest-cancel-"
         )
@@ -2797,6 +2817,21 @@ class LibraryIngestController:
             )
             return
         request_cancel(job.batch_id)
+
+    def _cancel_library_ingest_batch_remaining(self, batch_id: str) -> None:
+        """Cancel a local batch's files that have not started; keep the rest.
+
+        Files already parsing or writing finish and are kept, so nothing is
+        left half-written; the registry listener repaints the queue, and the
+        settle receipt counts what was cancelled. A transcription whose
+        executor hand-off is in flight still reads queued, but the app's
+        dispatch thread owns it (``_ingest_local_stt_jobs``), so it is left
+        to start like a parsing file.
+        """
+        cancel = getattr(self._library_ingest_registry(), "cancel_queued_batch", None)
+        if callable(cancel):
+            handed_off = getattr(self.app_instance, "_ingest_local_stt_jobs", None)
+            cancel(batch_id, dispatching=tuple(handed_off or ()))
 
     @on(Button.Pressed, ".library-ingest-force-stop")
     def handle_library_ingest_force_stop(self, event: Button.Pressed) -> None:

@@ -44,6 +44,7 @@ from tldw_chatbook.Library.library_ingest_jobs import (
     INGEST_DUPLICATE_PROGRESS_PREFIX,
     IngestJobState,
     LibraryIngestJob,
+    is_cancellable_queued_member,
 )
 from tldw_chatbook.Library.server_ingest_request import server_ingest_refusal
 from tldw_chatbook.Utils.input_validation import validate_batch_transcription_provider
@@ -2676,6 +2677,15 @@ def ingest_retry_advice(
     return ""
 
 
+#: TASK-34000.33 (L-30b): id prefix of a local batch header's "Cancel
+#: remaining (N)" button; the rest of the id is the batch id.
+INGEST_CANCEL_BATCH_ID_PREFIX = "library-ingest-cancel-batch-"
+#: Only a batch id that is already a valid widget-id fragment gets the
+#: button (local folder imports use ``local-<hex>``); any other gets none
+#: rather than an id Textual would reject.
+_ID_SAFE_BATCH = re.compile(r"[A-Za-z0-9_-]+")
+
+
 @dataclass(frozen=True)
 class IngestQueueGroup:
     """One per-submission run of queue rows (task-2221 owner ruling).
@@ -2685,11 +2695,22 @@ class IngestQueueGroup:
             single-file submission (rendered without a header).
         header_line: Ready-to-render group header, ``""`` for singletons.
         job_ids: The member rows' job ids, in render order.
+        cancel_remaining: Files of a LOCAL batch that have not started
+            (TASK-34000.33); 0 for singletons, server and Research batches,
+            and a batch with nothing waiting. Counted over the whole batch
+            (what the press cancels) and carried by its first run only, so
+            a batch the queue shows as two runs gets one button.
     """
 
     batch_id: str | None
     header_line: str
     job_ids: tuple[str, ...]
+    cancel_remaining: int = 0
+
+    @property
+    def cancel_label(self) -> str:
+        """The header action's label, e.g. ``"Cancel remaining (54)"``."""
+        return f"Cancel remaining ({self.cancel_remaining})"
 
 
 def _batch_outcome_parts(members: "Sequence[LibraryIngestJob]") -> list[str]:
@@ -2748,6 +2769,18 @@ def build_ingest_queue_groups(
     groups: list[IngestQueueGroup] = []
     run: list[LibraryIngestJob] = []
     run_batch: str | None = None
+    # TASK-34000.33 (L-30b): "Cancel remaining" cancels the whole batch, and
+    # a retry queued after a newer submission splits a batch into two runs;
+    # ``_flush`` pops the count, so only the batch's first run carries it.
+    cancellable: dict[str, int] = {}
+    for job in jobs:
+        batch = getattr(job, "batch_id", None)
+        if (
+            isinstance(batch, str)
+            and _ID_SAFE_BATCH.fullmatch(batch)
+            and is_cancellable_queued_member(job, batch)
+        ):
+            cancellable[batch] = cancellable.get(batch, 0) + 1
 
     def _flush() -> None:
         if not run:
@@ -2814,6 +2847,7 @@ def build_ingest_queue_groups(
                 batch_id=run_batch,
                 header_line=header,
                 job_ids=tuple(job.job_id for job in members),
+                cancel_remaining=cancellable.pop(run_batch, 0),
             )
         )
 
