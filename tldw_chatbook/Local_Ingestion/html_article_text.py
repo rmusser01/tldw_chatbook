@@ -45,13 +45,16 @@ _FORM_CONTROL_TAGS: tuple[str, ...] = (
     "datalist",
 )
 #: Page chrome only at PAGE level: an article's own ``<header>`` holds its
-#: heading and byline, and its own ``<footer>`` belongs to it.
+#: heading and byline, a ``<section>``'s holds that section's heading, and
+#: their own ``<footer>`` belongs to them. A header or footer inside any of
+#: these is kept; ``nav`` and ``aside`` go wherever they are.
 _PAGE_LEVEL_TAGS: tuple[str, ...] = ("header", "footer")
+_SECTIONING_ANCESTORS: tuple[str, ...] = ("article", "main", "section")
+_NOT_INSIDE_A_SECTION = " or ".join(f"ancestor::{tag}" for tag in _SECTIONING_ANCESTORS)
 _PRUNE_XPATHS: tuple[str, ...] = (
     "//nav",
     "//aside",
-    "//header[not(ancestor::article or ancestor::main)]",
-    "//footer[not(ancestor::article or ancestor::main)]",
+    *(f"//{tag}[not({_NOT_INSIDE_A_SECTION})]" for tag in _PAGE_LEVEL_TAGS),
 )
 #: Whitespace and Markdown markup, stripped from a block AND from the page's
 #: visible text before they are compared (``drop_repeated_blocks``).
@@ -67,6 +70,11 @@ _BOILERPLATE = re.compile(
     r"thanks for reading|advertisement)\b.*$",
     re.IGNORECASE,
 )
+#: Calls to action are short. A longer line that merely starts with one of
+#: those words is a prose paragraph ("Sign up for an account first, then
+#: ..."), and both extractors emit a paragraph as one line, so the filter
+#: dropped whole paragraphs (TASK-34000.33 final review I-1).
+_BOILERPLATE_MAX_CHARS = 60
 
 
 class ArticleExtractorMissing(RuntimeError):
@@ -80,9 +88,11 @@ class HtmlArticle:
     Attributes:
         content: Markdown article text (headings, lists, ``| a | b |`` table
             rows), page chrome removed. ``""`` when nothing readable exists.
-        title: ``<title>``, else ``og:title``, else the article's first
-            ``<h1>``, else the document's (a page-level title block);
-            ``None`` when the page has none.
+        title: The first meaningful one of ``<title>``, ``og:title``, the
+            article's first ``<h1>`` and the document's (a page-level title
+            block); a placeholder ("Untitled Document", "Document") or a
+            bare file name gives way to the next (``document_titles.
+            meaningful``). ``None`` when the page has none worth using.
         author: ``<meta name="author">``, else what trafilatura found.
         page_title: trafilatura's cleaned title (site suffix removed);
             ``None`` from the fallback.
@@ -99,9 +109,18 @@ class HtmlArticle:
 
 
 def strip_boilerplate(text: str) -> str:
-    """Drop newsletter/share/advert lines and collapse runs of blank lines."""
-    lines = [line for line in text.splitlines() if not _BOILERPLATE.match(line)]
+    """Drop short newsletter/share/advert lines; collapse runs of blank lines.
+
+    A line goes only when it matches the call-to-action pattern AND is at
+    most ``_BOILERPLATE_MAX_CHARS`` characters after strip; a longer line is
+    prose and is kept.
+    """
+    lines = [line for line in text.splitlines() if not _is_call_to_action(line)]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _is_call_to_action(line: str) -> bool:
+    return len(line.strip()) <= _BOILERPLATE_MAX_CHARS and bool(_BOILERPLATE.match(line))
 
 
 def drop_repeated_blocks(text: str, html: str) -> str:
@@ -213,7 +232,8 @@ def extract_html_article(
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    head_title = _head_title(soup)
+    # The head is pruned with the chrome, so its candidates are read first.
+    head_titles = (_title_tag_text(soup), _meta_content(soup, "property", "og:title"))
     author = _meta_content(soup, "name", "author")
     # Before pruning: an h1 in a page-level title block, or beside an
     # image-only <main>, is still the page's h1.
@@ -221,7 +241,7 @@ def extract_html_article(
     _drop_page_chrome(soup)
     body = soup.body or soup
     root = _article_root(soup) or body
-    title = head_title or _first_h1_text(root) or document_h1
+    title = _first_meaningful_title((*head_titles, _first_h1_text(root), document_h1))
 
     if trafilatura is not None:
         try:
@@ -294,11 +314,25 @@ def _first_h1_text(scope: Any) -> str | None:
     return None
 
 
-def _head_title(soup: Any) -> str | None:
+def _title_tag_text(soup: Any) -> str | None:
     tag = _page_title_tag(soup)
-    return _clean(tag.get_text(" ") if tag is not None else None) or _meta_content(
-        soup, "property", "og:title"
-    )
+    return _clean(tag.get_text(" ") if tag is not None else None)
+
+
+def _first_meaningful_title(candidates: tuple[str | None, ...]) -> str | None:
+    """The first candidate that is a real title, not an editor's default.
+
+    The import's own junk-title rule (``document_titles.meaningful``):
+    a ``<title>`` of "Untitled Document" or Emmet's "Document" used to hide
+    the page's ``<h1>`` (TASK-34000.33 final review M2).
+    """
+    from .document_titles import meaningful
+
+    for candidate in candidates:
+        text = meaningful(candidate)
+        if text is not None:
+            return text
+    return None
 
 
 def _article_root(soup: Any) -> Any:
@@ -332,7 +366,7 @@ def _drop_page_chrome(soup: Any) -> None:
     for form in soup.find_all("form"):
         form.unwrap()
     for tag in soup.find_all(list(_PAGE_LEVEL_TAGS)):
-        if not tag.decomposed and tag.find_parent(["article", "main"]) is None:
+        if not tag.decomposed and tag.find_parent(list(_SECTIONING_ANCESTORS)) is None:
             tag.decompose()
 
 
