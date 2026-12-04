@@ -608,6 +608,22 @@ def test_receipt_hides_approval_id_from_repr() -> None:
     assert _APPROVAL_ID not in repr(receipt)
 
 
+def test_receipt_first_note_id_is_the_first_written_note_and_stays_private() -> None:
+    """TASK-34000.30 N-27: the one id "View N imported notes" reveals.
+
+    Import order, not sort order; "" with no notes written; and reading it
+    exposes nothing in the receipt's repr or its count-only diagnostic.
+    """
+    assert _receipt(_note_ids=()).first_note_id == ""
+    receipt = _receipt(_note_ids=("note-first", "note-second", "note-third"))
+
+    assert receipt.first_note_id == "note-first"
+    diagnostic = receipt.to_diagnostic()
+    for rendered in (repr(receipt), repr(diagnostic), str(asdict(diagnostic))):
+        assert "note-first" not in rendered
+        assert "note-second" not in rendered
+
+
 @pytest.mark.parametrize(
     ("field_name", "value"),
     [

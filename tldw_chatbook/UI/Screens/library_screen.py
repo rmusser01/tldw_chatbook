@@ -22944,6 +22944,7 @@ class LibraryScreen(BaseAppScreen):
             controller._trash_focus_role = ""
             # TASK-34000.29 8b (parked R4-1): and the offset it withheld.
             controller._trash_landing_settling = ""
+            controller._import_reveal_note_id = ""  # TASK-34000.30 N-27 (I-1)
         if self._notes_state.pending_focus_identity is not None:
             self._notes_state.pending_focus_identity = None
             self._notes_state.pending_focus_waits_for_snapshot = False

@@ -45,21 +45,73 @@ from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
-def _seed_import(tree, *, parent: str | None = None) -> tuple[str, list[str]]:
-    """Ten notes in md-folder (optionally under ``parent``), in import order.
+def _seed_import(
+    tree, *, parent: str | None = None, count: int = 10, root: bool = False
+) -> tuple[str, list[str]]:
+    """``count`` notes in md-folder (optionally under ``parent``), in import
+    order -- or, with ``root``, filed in no folder (an import into the Notes
+    root; the folder id is then ``""``).
 
     A few ms apart: ``last_modified`` has millisecond resolution, and the
     tree's newest-first order breaks a tie arbitrarily.
     """
     repository = LocalNoteFolderRepository(tree.profile.db)
-    folder = repository.create_folder(name="md-folder", parent_id=parent)
+    folder_id = ""
+    if not root:
+        folder = repository.create_folder(name="md-folder", parent_id=parent)
+        folder_id = folder.folder_id
     note_ids = []
-    for index in range(1, 11):
+    for index in range(1, count + 1):
         note_id = tree.profile.db.add_note(f"Imported {index:02d}", "body")
-        repository.attach_manual(folder_id=folder.folder_id, note_id=note_id)
+        if folder_id:
+            repository.attach_manual(folder_id=folder_id, note_id=note_id)
         note_ids.append(note_id)
         time.sleep(0.003)
-    return folder.folder_id, note_ids
+    return folder_id, note_ids
+
+
+def _hold_locator(tree, monkeypatch) -> asyncio.Event:
+    """Hold the Notes locator's service read until the returned event is set."""
+    scope = tree.profile.scope_service
+    real_locate = scope.locate_note_tree_placement
+    gate = asyncio.Event()
+
+    async def held_locate(**kwargs):
+        await gate.wait()
+        return await real_locate(**kwargs)
+
+    monkeypatch.setattr(scope, "locate_note_tree_placement", held_locate)
+    return gate
+
+
+async def _reveal_held_behind_the_landing(screen, pilot) -> None:
+    """The reveal is waiting on its read; the landing has taken the first row."""
+    await _wait(
+        pilot,
+        lambda: screen._notes_state.navigation_status == "Locating note…"
+        and _focused_note(screen) not in (None, ""),
+        lambda: (
+            "the held reveal behind the landed first row: "
+            f"status={screen._notes_state.navigation_status!r} "
+            f"focused={screen.focused!r}"
+        ),
+    )
+
+
+def _shorten_the_landing_window(monkeypatch) -> None:
+    """The first-row landing's settle window: 2.0 s in production."""
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 0.2
+    )
+
+
+async def _landing_window_closed(screen, pilot) -> None:
+    """Wait out the window with no input: the timer alone disarms it."""
+    await _wait(
+        pilot,
+        lambda: not screen._library_pending_list_entry_focus,
+        "the landing's settle window to close",
+    )
 
 
 async def _click_settled(host, pilot, selector: str) -> None:
@@ -233,45 +285,91 @@ async def test_a_first_note_that_no_longer_exists_lands_on_the_notes_page(
         assert folder_id not in screen._notes_state.tree_expanded_ids
 
 
-async def test_a_user_who_moves_during_the_reveal_keeps_their_focus(
+async def test_a_reveal_that_outlasts_the_landing_window_still_focuses_the_note(
     tmp_path, monkeypatch
 ) -> None:
-    """The reveal moves focus only while the arrival's landing is armed.
+    """Review I-1: only real input cancels the focus move, never the clock.
 
-    The locator is held at the service seam until the user has clicked the
-    filter. Every focus write after that click is recorded: none lands on a
-    note row, and the folder still opens.
+    The locator is held at the service seam until the first-row landing's
+    settle window has closed with no input at all. RED before the fix: that
+    timer cleared the flag the reveal read as "the user moved".
     """
+    _shorten_the_landing_window(monkeypatch)
     host, tree = _mounted(tmp_path)
     folder_id, note_ids = _seed_import(tree)
-    scope = tree.profile.scope_service
-    real_locate = scope.locate_note_tree_placement
-    gate = asyncio.Event()
-
-    async def held_locate(**kwargs):
-        await gate.wait()
-        return await real_locate(**kwargs)
-
-    monkeypatch.setattr(scope, "locate_note_tree_placement", held_locate)
-    async with host.run_test(size=(160, 45)) as pilot:
+    gate = _hold_locator(tree, monkeypatch)
+    async with host.run_test(size=(120, 36)) as pilot:
         screen = await _notes_collapsed(host, pilot)
         await _view_imported(host, screen, pilot, note_ids, (folder_id,))
+        await _reveal_held_behind_the_landing(screen, pilot)
+        await _landing_window_closed(screen, pilot)
+        gate.set()
         await _wait(
             pilot,
-            lambda: screen._notes_state.navigation_status == "Locating note…"
-            and _focused_note(screen) not in (None, ""),
+            lambda: folder_id in screen._notes_state.tree_expanded_ids
+            and _focused_note(screen) == note_ids[0]
+            and _in_view(host, screen),
             lambda: (
-                "the held reveal behind the landed first row: "
-                f"status={screen._notes_state.navigation_status!r} "
+                "the slow reveal's note was not focused: "
+                f"expanded={sorted(screen._notes_state.tree_expanded_ids)} "
                 f"focused={screen.focused!r}"
             ),
         )
-        await _click_settled(host, pilot, "#library-notes-filter")
-        await _wait(
-            pilot,
-            lambda: getattr(screen.focused, "id", None) == "library-notes-filter",
-            lambda: f"the click to focus the filter: {screen.focused!r}",
-        )
+
+
+def _focus_key(widget) -> str:
+    """A focused control's identity across repaints (row ids are positional)."""
+    return getattr(widget, "note_id", "") or str(getattr(widget, "id", ""))
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        # A click on the filter while the first-row landing is still armed.
+        "armed-click",
+        # Tab after the landing's settle window closed: only the reveal's own
+        # hand-off can tell this input from no input.
+        "closed-tab",
+    ],
+)
+async def test_a_user_who_moves_during_the_reveal_keeps_their_focus(
+    tmp_path, monkeypatch, window
+) -> None:
+    """The reveal moves focus only until the user's own input.
+
+    The locator is held at the service seam until the user has clicked or
+    pressed a key. Every focus write after that input is recorded: none
+    lands on the imported note, focus stays where the input put it, and the
+    folder still opens.
+    """
+    if window == "closed-tab":
+        _shorten_the_landing_window(monkeypatch)
+    host, tree = _mounted(tmp_path)
+    folder_id, note_ids = _seed_import(tree)
+    gate = _hold_locator(tree, monkeypatch)
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = await _notes_collapsed(host, pilot)
+        await _view_imported(host, screen, pilot, note_ids, (folder_id,))
+        await _reveal_held_behind_the_landing(screen, pilot)
+        if window == "armed-click":
+            await _click_settled(host, pilot, "#library-notes-filter")
+            await _wait(
+                pilot,
+                lambda: getattr(screen.focused, "id", None) == "library-notes-filter",
+                lambda: f"the click to focus the filter: {screen.focused!r}",
+            )
+        else:
+            await _landing_window_closed(screen, pilot)
+            landed = _focus_key(screen.focused)
+            await pilot.press("tab")
+            await _wait(
+                pilot,
+                lambda: screen.focused is not None
+                and _focus_key(screen.focused) != landed,
+                lambda: f"Tab to move focus: {screen.focused!r}",
+            )
+        chosen = _focus_key(screen.focused)
+        assert chosen != note_ids[0]
         writes: list = []
         real_set_focus = screen.set_focus
 
@@ -292,13 +390,109 @@ async def test_a_user_who_moves_during_the_reveal_keeps_their_focus(
             "the released reveal to finish",
         )
         await pilot.pause(0.5)  # any repaint the reveal queued has run
-        rows = [
+        onto_note = [
             widget
             for widget in writes
-            if widget is not None and widget.has_class("library-notes-tree-note-row")
+            if getattr(widget, "note_id", "") == note_ids[0]
         ]
-        assert rows == [], f"the reveal moved focus onto a note row: {rows!r}"
-        assert getattr(screen.focused, "id", None) == "library-notes-filter"
+        assert onto_note == [], f"the reveal moved focus onto the note: {onto_note!r}"
+        assert _focus_key(screen.focused) == chosen, screen.focused
+
+
+async def test_input_in_the_landing_refresh_withdraws_the_focus_move(
+    tmp_path, monkeypatch
+) -> None:
+    """Review M-1: the hand-off is read when the focus sync recomposes.
+
+    A key pressed between the reveal's focus sync and its recompose is
+    simulated by what ``on_key`` runs first for any key -- the first-row
+    landing's disarm and the hand-off withdrawal every real-input site
+    runs -- right after that sync is queued: a window one refresh wide that
+    no key press can be timed into. No focus write reaches the note.
+    """
+    host, tree = _mounted(tmp_path)
+    folder_id, note_ids = _seed_import(tree)
+    gate = _hold_locator(tree, monkeypatch)
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = await _notes_collapsed(host, pilot)
+        real_sync = screen._sync_library_notes_tree_canvas_if_present
+        injected: list[str] = []
+
+        def sync_then_input(**kwargs):
+            real_sync(**kwargs)
+            identity = kwargs.get("notes_focus_identity")
+            if kwargs.get("then") is not None and identity is not None:
+                injected.append(identity.semantic_role)
+                screen._disarm_library_list_entry_focus()
+                screen._withdraw_library_notes_pending_focus_handoffs()
+
+        monkeypatch.setattr(
+            screen, "_sync_library_notes_tree_canvas_if_present", sync_then_input
+        )
+        await _view_imported(host, screen, pilot, note_ids, (folder_id,))
+        await _reveal_held_behind_the_landing(screen, pilot)
+        writes: list = []
+        real_set_focus = screen.set_focus
+
+        def recording_set_focus(widget, *args, **kwargs):
+            writes.append(widget)
+            return real_set_focus(widget, *args, **kwargs)
+
+        monkeypatch.setattr(screen, "set_focus", recording_set_focus)
+        gate.set()
+        await _wait(
+            pilot,
+            lambda: bool(injected)
+            and not any(
+                worker.group == "library_notes_locator" and not worker.is_finished
+                for worker in screen.workers
+            ),
+            lambda: f"the reveal's focus sync (injected: {injected})",
+        )
+        await pilot.pause(0.5)  # the focus sync's recompose has run
+        assert injected[0].startswith("note-placement:"), injected
+        onto_note = [
+            widget
+            for widget in writes
+            if getattr(widget, "note_id", "") == note_ids[0]
+        ]
+        assert onto_note == [], f"the landing ignored the input: {onto_note!r}"
+        assert _focused_note(screen) != note_ids[0], screen.focused
+
+
+@pytest.mark.parametrize(
+    ("shape", "count"),
+    [
+        # Review M-2: the first imported note sorts last of 45 -- page 3 of
+        # its folder's 20-row slices (the User Guide's own example created 59).
+        ("past-one-page", 45),
+        # Review M-2: an import into the Notes root has an empty folder path.
+        ("notes-root", 10),
+    ],
+)
+async def test_the_first_imported_note_is_revealed_in_other_destination_shapes(
+    tmp_path, shape, count
+) -> None:
+    """Pins: focus and in view only (a paged slice never mounts every row)."""
+    host, tree = _mounted(tmp_path)
+    folder_id, note_ids = _seed_import(tree, count=count, root=shape == "notes-root")
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = await _notes_collapsed(host, pilot)
+        await _view_imported(
+            host, screen, pilot, note_ids, (folder_id,) if folder_id else ()
+        )
+        await _wait(
+            pilot,
+            lambda: _focused_note(screen) == note_ids[0] and _in_view(host, screen),
+            lambda: (
+                f"the {shape} destination's first imported note was not revealed: "
+                f"expanded={sorted(screen._notes_state.tree_expanded_ids)} "
+                f"focused={screen.focused!r}"
+            ),
+        )
+        assert getattr(screen.focused, "folder_id", None) == folder_id
+        if folder_id:
+            assert folder_id in screen._notes_state.tree_expanded_ids
 
 
 async def test_a_real_folder_import_then_view_reveals_its_first_imported_note(

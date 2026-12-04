@@ -1788,7 +1788,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: existing handler means "re-read Receipts"), its focus role, and the
     #: re-read when the runtime settles: 33635 -> 33647 lines, 1317 -> 1318
     #: methods (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33647, 1318),
+    #: 2026-12-03, TASK-34000.30 N-27 fix round 1 (owner decision: expand
+    #: limits, don't contort code): real input also withdraws an imported
+    #: note's reveal (``_withdraw_library_notes_pending_focus_handoffs``):
+    #: 33647 -> 33648 lines, methods unchanged at 1318 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33648, 1318),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

@@ -976,7 +976,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.30 N-27 (owner decision: expand limits, don't
     # contort code): "View N imported notes" reveals the receipt's first
     # imported note (``_reveal_imported_note``): 9372 -> 9440 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9440,
+    # 2026-12-03, TASK-34000.30 N-27 fix round 1 (same owner decision): the
+    # reveal's focus hand-off only real input withdraws (review I-1), landed
+    # through the locator's own fenced tail (M-1): 9440 -> 9467 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9467,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_

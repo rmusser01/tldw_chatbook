@@ -804,6 +804,14 @@ class LibraryNotesController:
     #: Review R0, m-8: a Delete forever confirm is up. A second ``x`` or
     #: click while it is never stacks another; its answer clears this.
     _trash_purge_confirm_open: bool = False
+    #: TASK-34000.30 N-27 (review I-1): the imported note "View N imported
+    #: notes" owes focus to once its reveal settles. From the arrival until
+    #: that focus lands, a newer arrival, or real input (``LibraryScreen.
+    #: _withdraw_library_notes_pending_focus_handoffs`` clears it from every
+    #: real-input site, as it does ``_trash_focus_role``). Not the first-row
+    #: landing's arm: its 2 s settle timer disarms that too, and a reveal that
+    #: outlived the window left the note unfocused with no key pressed.
+    _import_reveal_note_id: str = ""
 
     def __init__(
         self,
@@ -7128,12 +7136,13 @@ class LibraryNotesController:
 
         TASK-34000.30 (N-27): when the receipt names the notes it wrote, the
         first one (import order) is then revealed -- its folder path opened,
-        its folder's notes loaded -- and focused in view, unless the user
-        has moved on first. With no ids, or a note that cannot be found,
+        its folder's notes loaded -- and focused in view, unless the user's
+        own input comes first. With no ids, or a note that cannot be found,
         that landing stands.
         """
         event.stop()
         self._library_notes_view = "list"
+        self._import_reveal_note_id = ""
         snapshot = self._library_note_import_controller.snapshot
         receipt = snapshot.receipt or snapshot.latest_receipt
         note_id = receipt.first_note_id if receipt is not None else ""
@@ -7145,6 +7154,7 @@ class LibraryNotesController:
             # After the list has recomposed: the landing arms first, so it
             # owns focus through the reveal's own repaints.
             self._land_on_library_notes_page()
+            self._import_reveal_note_id = note_id
             self.run_worker(
                 self._reveal_imported_note(note_id),
                 exclusive=True,
@@ -7162,10 +7172,16 @@ class LibraryNotesController:
         onto a pane grip, the filter's re-focus -- so it gave up mid-walk
         (measured: a destination two folders deep stayed shut, focus left
         in the filter). Focus moves to the note only while the arrival's
-        landing is still armed: the user's first key or click disarms it,
-        and so does its settle window closing, so a slow reveal or a user
-        who moved on keeps the focus they have. A note the locator cannot
-        find leaves that landing in place (TASK-41504).
+        hand-off (``_import_reveal_note_id``) stands, which only real input
+        withdraws: a slow reveal still lands, however long its walk took
+        (review I-1). A note the locator cannot find leaves the first-row
+        landing in place (TASK-41504).
+
+        The landing is the locator's own focus tail (review M-1): the
+        presence-guarded tree sync, fenced on the owners the locator checked
+        -- and on the hand-off, read when the recompose runs, which is also
+        when the first-row landing is disarmed. Disarmed earlier, it left a
+        refresh in which nothing withheld that sync's restore from input.
 
         Args:
             note_id: The receipt's first imported note.
@@ -7173,32 +7189,43 @@ class LibraryNotesController:
         located = await self._locate_library_notes_tree_target(
             note_id=note_id, focus=False
         )
-        if not (
-            located
-            and self.is_mounted
-            and getattr(self._screen, "_library_pending_list_entry_focus", False)
-        ):
+        if not (located and self.is_mounted and self._import_reveal_note_id == note_id):
+            if self._import_reveal_note_id == note_id:
+                self._import_reveal_note_id = ""
             return
-        generation = self._notes_state.navigation_generation
+        state = self._notes_state
+        owners = (
+            state.navigation_generation,
+            state.tree_topology_epoch,
+            state.tree_lifecycle_generation,
+        )
         identity = LibraryNotesFocusIdentity(
             stage="notes",
             region="navigator",
             note_id=note_id,
-            semantic_role=(
-                f"note-placement:{self._notes_state.tree_selected_placement_id}"
-            ),
+            semantic_role=f"note-placement:{state.tree_selected_placement_id}",
         )
-        # The landing would otherwise re-take the first row on every repaint
-        # left in its window.
-        self._screen._disarm_library_list_entry_focus()
-        _sync_library_canvas(
-            self,
-            "notes",
-            then=partial(self._restore_library_notes_focus_identity, identity),
-            notes_focus_identity=identity,
-            deferred_guard=lambda: (
-                generation == self._notes_state.navigation_generation
-            ),
+
+        def current() -> bool:
+            state = self._notes_state
+            return self._import_reveal_note_id == note_id and owners == (
+                state.navigation_generation,
+                state.tree_topology_epoch,
+                state.tree_lifecycle_generation,
+            )
+
+        def land() -> bool:
+            if not current():
+                return False
+            self._import_reveal_note_id = ""
+            # Otherwise it re-takes the first row on every repaint left in
+            # its window.
+            if getattr(self._screen, "_library_pending_list_entry_focus", False):
+                self._screen._disarm_library_list_entry_focus()
+            return self._restore_library_notes_focus_identity(identity)
+
+        self._screen._sync_library_notes_tree_canvas_if_present(
+            then=land, notes_focus_identity=identity, deferred_guard=current
         )
     @on(LibraryNoteImportCanvas.RetryRequested)
     def handle_library_note_import_retry(
