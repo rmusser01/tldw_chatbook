@@ -6243,6 +6243,17 @@ class ConsoleChatController:
         """Attempt atomic text-only admission behind queue-owned work."""
 
         runtime = self._hooks_v2_runtime
+        if runtime is not None:
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+
+            try:  # TASK-43755: name the refusal; the queue keeps its entries.
+                await runtime.hold_for_tools_check()
+            except FullAgentToolsCheckPending as error:
+                return PromptQueueMutationResult(
+                    QueueMutationStatus.INVALID,
+                    self.prompt_queue_registry.snapshot(session_id),
+                    detail=str(error),
+                )
         scope = (
             runtime._first_send_source_scope_async()
             if runtime is not None
@@ -9323,6 +9334,13 @@ class ConsoleChatController:
         from .console_send_diagnostics import send_diagnostic_scope
 
         runtime = self._hooks_v2_runtime
+        if runtime is not None:
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+
+            try:  # TASK-43755: wake and mobile routes show the named copy.
+                await runtime.hold_for_tools_check()
+            except FullAgentToolsCheckPending as error:
+                return ConsoleSubmitResult(False, False, str(error))
         scope = (
             runtime._first_send_source_scope_async()
             if runtime is not None

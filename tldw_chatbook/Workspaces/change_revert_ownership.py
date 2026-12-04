@@ -169,6 +169,15 @@ class _UndoConfirmation:
             raise RevertRefusedError("original Undo snapshot changed")
 
     async def _admit(self, *, applying):
+        from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+            UNDO_CHECK_PENDING_COPY,
+            FullAgentToolsCheckPending,
+        )
+
+        try:  # The check's config write refuses an Undo too (check_memory).
+            await self.runtime.hold_for_tools_check(copy=UNDO_CHECK_PENDING_COPY)
+        except FullAgentToolsCheckPending as error:
+            raise RevertRefusedError(str(error)) from error
         async with self.runtime._first_send_source_scope_async():
             call = _UndoCall(self, applying=applying)
             try:

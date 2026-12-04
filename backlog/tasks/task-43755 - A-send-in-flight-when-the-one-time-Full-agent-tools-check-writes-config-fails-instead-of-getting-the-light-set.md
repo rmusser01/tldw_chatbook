@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-12-03 16:48'
-updated_date: '2026-12-04 03:09'
+updated_date: '2026-12-04 06:30'
 labels:
 - follow-up
 - console
@@ -66,3 +66,9 @@ The writable case now sets `full_agent_tools_enabled = false` in its config, so 
 **Measured.** Serial, the lane flags (`-p no:xdist --timeout=180 --tb=short`): the default-send file 4 passed in 107.0 s (load 24-28; `held_check` 16.3 s); the new hold tests 11.8 s together (the mounted refusal test 4.5 s, the scope tests under 1 s). Three mounted tests timed with and without the hold at the same load: 19.1/20.6 s with, 18.3 s without (the hold adds nothing when the check has landed).
 
 Files: tldw_chatbook/Agents/full_agent_tools_upgrade.py, Chat/console_runtime.py, UI/Console_Modules/composer_run_controls.py, Utils/boot_worker_policy.py, app.py; Tests/Agents/test_full_agent_tools_upgrade.py, Tests/Chat/test_console_default_send_capture.py, Tests/UI/test_console_send_draft_snapshot.py, Tests/UI/test_console_runtime_ownership.py, Tests/Architecture/test_module_size_ratchet.py (app.py 5,739 -> 5,747, console_runtime.py 7,164 -> 7,169, composer_run_controls.py 1,568 -> 1,571 on dev, by this change's lines); Docs/User_Guide/console/agent-runs-and-tools.md.
+
+**Review round 2 (r31 mcpsend fix 2).**
+- *Change revert (item 6).* Kept the hold, with its own copy. `_UndoConfirmation.check_memory` refuses an Undo whose `config.get_runtime_config_generation()` changed between capture and admit, and the check's write refreshes the runtime config, so a revert is exposed to the same race. `_admit` now calls `ConsoleRuntime.hold_for_tools_check(copy=UNDO_CHECK_PENDING_COPY)` and raises `RevertRefusedError("Agent tools are still being set up. Your changes were kept; undo again in a moment.")`. Pinned by `test_a_change_revert_waiting_on_the_check_says_the_changes_were_kept` (red at 87660aa0f8: the send copy, as a `FullAgentToolsCheckPending`).
+- *Other routes (item 7).* `ConsoleRuntime.hold_for_tools_check()` is the hold; `queue_prompt` (returns `INVALID` with the copy as detail, entries kept), `submit_draft` (wake, mobile; `ConsoleSubmitResult(False, False, copy)`) and the queue UI's `dispatch` (notify + `REFUSED`) call it before entering the scope, so the raw exception no longer escapes. Tests `test_a_queued_prompt_...`, `test_a_submit_from_a_wake_or_mobile_route_...`, `test_a_queue_dispatch_...`, all red at 87660aa0f8 with the raw `FullAgentToolsCheckPending`.
+- *Held check test (item 5).* `held_check` waits for the product's hold to be entered (`parked` event set by a wrapper of `hold_send_until_checked`) instead of `sleep(1.5)` before asserting no provider call.
+- *Accepted limit (item 8).* A send before the boot gate exists (`_full_agent_tools_check_pending` is False while `_boot_worker_gate is None`, app.py) is not held. The gate is created in `_start_staggered_boot_workers`, the last step of `_post_mount_setup` after `_ui_ready`, and the check itself cannot start earlier, so before that point there is no check to wait for; the window is first paint to `_ui_ready`. I could not show the composer is unusable in that window (the dictation and stop-hold code wait for `_ui_ready`; the send path does not), so this is an accepted limit by construction, not by proof. The docstring and User Guide already say it.

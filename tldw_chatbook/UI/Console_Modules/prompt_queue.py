@@ -1299,6 +1299,16 @@ class ConsolePromptQueueUIController:
 
         controller = self._chat_controller_accessor()
         runtime = getattr(controller, "_hooks_v2_runtime", None)
+        if runtime is not None:
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+
+            try:  # TASK-43755: the queue entry stays; the refusal is named.
+                await runtime.hold_for_tools_check()
+            except FullAgentToolsCheckPending as error:
+                self._notify(str(error), "warning")
+                return ConsolePromptDispatchResult(
+                    ConsolePromptDispatchStatus.REFUSED, detail=str(error)
+                )
         scope = (
             runtime._first_send_source_scope_async()
             if runtime is not None
