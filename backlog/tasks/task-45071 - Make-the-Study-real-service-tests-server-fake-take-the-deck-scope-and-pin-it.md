@@ -1,11 +1,11 @@
 ---
 id: TASK-45071
 title: Make the Study real-service test's server fake take the deck scope and pin it
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-04T17:12:00Z'
-updated_date: '2026-12-04T20:11:00Z'
+updated_date: '2026-12-04T20:30:00Z'
 labels:
   - tests
   - study
@@ -32,7 +32,7 @@ This task turns the node green on dev in a pull request of its own, and makes th
 <!-- AC:BEGIN -->
 - [x] #1 The node test_real_service_workspace_scope_lists_and_creates_through_real_signatures passes on dev with no product code changed
 - [x] #2 The workspace test fails when the service sends no scope at all, names no workspace, leaves include_workspace_items out, or sends it as anything but False
-- [ ] #3 AWAITING THE OWNER. First written as: the fake's deck listing answers each scope as the server endpoint does (one workspace's decks for a workspace id, otherwise global decks only unless include_workspace_items is true). Not met as written. Proposed instead: the fake's deck listing returns the decks the server endpoint would for every request a passing run can send, and every request it answers differently (no workspace, and include_workspace_items left out or sent as a false value other than False) fails the test. The proposed text is met; the options and their costs are in the notes
+- [x] #3 The fake's deck listing returns the decks the server endpoint would for every request a passing run can send, and every request it answers differently (no workspace, and include_workspace_items left out or sent as a false value other than False) fails the test
 - [x] #4 A test fails when a public callable of the fake accepts a call that the TLDWAPIClient method of the same name rejects (missing method, sync against async, positional order, or a parameter's name, kind or default), with a control for each
 - [x] #5 The rest of the file and the three test files that import its helpers pass
 - [x] #6 Every open pull request that carries the shared repair still merges with dev without conflict after this change, and the one-file copies of it drop out on rebase
@@ -52,7 +52,7 @@ This task turns the node green on dev in a pull request of its own, and makes th
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Test-only change, one file. No product code changed. The task stays In Progress until the owner rules on AC #3 (see "Awaiting the owner" below).
+Test-only change, one file. No product code changed.
 
 **Which side was wrong.** The fake. `TLDWAPIClient.list_flashcard_decks` has taken `include_deleted`, `workspace_id` and `include_workspace_items` since 5ca1badf59c (2026-04-25). The server handler takes the same five parameters and defaults `include_workspace_items` to False (`tldw_server` main c786f6fdd8 and dev a5abef2942, read on GitHub). The fake was written on 2026-10-05 with `limit` and `offset` only, which was enough until TASK-44246 made the service use the other two. PR 3878's own CI never ran this file: its UI Fast Lane was skipped, every job that did run passed, and the log of its "Dev smoke and affected contracts" job has no line for the file.
 
@@ -89,9 +89,9 @@ Test-only change, one file. No product code changed. The task stays In Progress 
 
 **Not verified.** The final head has not run on Linux when this was written; the Linux result above is the first push's. The node has not run inside "UI Fast Lane (8)" on this branch at all. GitHub's own mergeability after this merges, and its "update branch with rebase", were not observed for the carrying pull requests; the merge result is from local `git merge-tree`. Whether the lone `test_server_study_service.py` failure also happens on Linux was not checked.
 
-**Awaiting the owner (AC #3).** Two ways to finish, each measured:
-- Keep the shared line (this branch). The fake answers a request that names no workspace and leaves `include_workspace_items` out, or sends it as a false value other than `False`, with every deck; the server answers it with global decks only. No passing run can send such a request: all six product mutations above fail. Every open carrier merges cleanly with this branch (11 of 11).
-- Use the server's default in the fake (one line, `elif not include_workspace_items`). AC #3 is then met as first written. The first push did this: a three-way merge of each of the 20 heads that carried the repair then conflicted with that tree (20 of 20), and `scripts/merge_queue.py` evicts a conflicting pull request instead of rebasing it. It costs nothing once the carriers have merged or closed.
+**Decided by the owner (AC #3), 2026-12-04.** AC #3 was first written as "the fake's deck listing answers each scope as the server endpoint does (one workspace's decks for a workspace id, otherwise global decks only unless include_workspace_items is true)". The branch does not meet that wording. Asked "Keep the fake's shared line, with acceptance criterion 3 reworded?", the owner answered "Keep shared line", so the criterion now carries the reworded text and is ticked against it. The two options as they were put, each measured:
+- Keep the shared line (chosen). The fake answers a request that names no workspace and leaves `include_workspace_items` out, or sends it as a false value other than `False`, with every deck; the server answers it with global decks only. No passing run can send such a request: all six product mutations above fail. Every open carrier merges cleanly with this branch (11 of 11).
+- Use the server's default in the fake (one line, `elif not include_workspace_items`; not chosen). AC #3 would then be met as first written. The first push did this: a three-way merge of each of the 20 heads that carried the repair then conflicted with that tree (20 of 20), and `scripts/merge_queue.py` evicts a conflicting pull request instead of rebasing it. It costs nothing once the carriers have merged or closed.
 
 AC #2 was corrected after review (its last clause misdescribed what the flag does for a request that names a workspace), and #4 and #6 were widened to what the change now does.
 
