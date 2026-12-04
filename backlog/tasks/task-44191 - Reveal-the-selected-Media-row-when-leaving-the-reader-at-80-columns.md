@@ -8,7 +8,7 @@ references:
 - tldw_chatbook/UI/Library_Modules/library_media_controller.py
 - tldw_chatbook/Widgets/Library/library_browse_reader_shell.py
 - tldw_chatbook/Library/library_media_reader_state.py
-updated_date: 2026-12-02 19:43
+updated_date: 2026-12-04 01:51
 ---
 
 ## Description
@@ -44,8 +44,9 @@ ADR required: no. ADR path: N/A. Restore the selected row through the adaptive r
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 The compact reader now remembers its origin row, prioritizes the Items pane on return, and restores focus through the shared guarded settlement. In a real 2000-item database, a lotus filter retained page two of 25 and the original selected row at 80 columns. Back and Escape are independently covered and the wide control kept its Items pane.
-<!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
+The Media reader tests now use the disposable profile that the mounted Library harness opens at startup. Previously 38 of 42 cases stopped during setup, including both 80-column return gestures. All 42 now pass. Restoring the previous dev controller made Back and Escape fail on the visible-row focus assertion after both had reached the reader.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->

@@ -48,6 +48,9 @@ from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
     PaneToggleRequested as SharedPaneToggleRequested,
 )
 
+# The mounted Library harness reads the config source admitted at collection.
+pytestmark = pytest.mark.bootstrap_profile
+
 # The profile reserves the same five-cell controls that the shell paints.
 MEDIA_GRIP_WIDTH = MEDIA_READER_LAYOUT_PROFILE.grip_width
 MEDIA_GRIP_COLLAPSE = "<---"
@@ -1355,7 +1358,6 @@ async def test_failed_settings_reconciliation_does_not_project_cached_guess(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_persisted_shared_library_read_honors_real_legacy_config(
     monkeypatch, tmp_path
 ):
@@ -1374,7 +1376,6 @@ async def test_persisted_shared_library_read_honors_real_legacy_config(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_persisted_items_read_uses_default_when_key_is_absent(
     monkeypatch, tmp_path
 ):
