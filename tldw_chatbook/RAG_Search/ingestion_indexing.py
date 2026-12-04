@@ -1158,6 +1158,9 @@ class IngestionIndexer:
         self._failure_notifier = failure_notifier
         self._guidance_notifier: Optional[Callable[[str], None]] = None
         self._preparation_notifier: Optional[Callable[[Optional[str]], None]] = None
+        # The shared-service generation whose model the probe found nothing
+        # to fetch for; until then every batch asks (TASK-34000.33).
+        self._model_confirmed_generation: Optional[int] = None
         self._thread: Optional[threading.Thread] = None
         self._thread_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -1548,22 +1551,29 @@ class IngestionIndexer:
     def _announce_model_download(self) -> bool:
         """Show the download line when building the shared service will fetch a model.
 
-        Nothing to announce when no notifier is set, when this indexer was
-        given its own service, or when the shared service already exists
-        (its model is loaded). Otherwise the probe reads the same RAG config
-        the shared build will use.
+        Nothing to announce when no notifier is set or when this indexer was
+        given its own service. Otherwise the probe reads the same RAG config
+        the shared build will use, on every batch until it finds nothing to
+        fetch for the current shared service: a first download that failed
+        leaves that service built (its dimension probe swallows the error),
+        and the next embed fetches again.
 
         Returns:
             True when the line was shown (the caller clears it afterwards).
         """
         if self._preparation_notifier is None or self._service is not None:
             return False
-        if peek_shared_rag_service() is not None:
+        generation = shared_rag_service_generation()
+        if (
+            self._model_confirmed_generation == generation
+            and peek_shared_rag_service() is not None
+        ):
             return False
         from .model_download_disclosure import pending_model_download
 
         disclosure = pending_model_download()
         if disclosure is None:
+            self._model_confirmed_generation = generation
             return False
         logger.info(
             f"Indexing will download embedding model {disclosure.repo_id} "
