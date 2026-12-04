@@ -42,6 +42,7 @@ from tldw_chatbook.Widgets.Console.console_setup_modal import (
     CONSOLE_SETUP_MODAL_LOOK_AGAIN_ID,
     CONSOLE_SETUP_MODAL_NOTES_ACTION_ID,
     CONSOLE_SETUP_MODAL_NOTES_WORKBENCH_ACTION,
+    _TYPING_LOCKED_HINT,
     ConsoleSetupModal,
 )
 
@@ -453,12 +454,17 @@ async def test_setup_modal_space_activates_focused_button() -> None:
 async def test_setup_modal_modified_chords_pass_through_without_typing_locked_toast() -> (
     None
 ):
-    """F-12: Alt+/Ctrl+ modified chords with printable characters pass through unconsumed."""
+    """F-12: Alt+/Ctrl+ modified chords pass through; plain printables still lock with toast."""
 
     class _ChordCaptureApp(_StyledCardApp):
         def __init__(self) -> None:
             super().__init__(detected=False)
             self.seen_keys: list[str] = []
+            self.notices: list[str] = []
+
+        def notify(self, message: str, *args, **kwargs) -> None:
+            self.notices.append(str(message))
+            super().notify(message, *args, **kwargs)
 
         def on_key(self, event) -> None:
             self.seen_keys.append(event.key)
@@ -468,9 +474,19 @@ async def test_setup_modal_modified_chords_pass_through_without_typing_locked_to
     async with app.run_test(size=(120, 40)) as pilot:
         modal = app.query_one(ConsoleSetupModal)
         await pilot.pause(0.05)
-        await pilot.press("alt+m")
+        for chord in ("alt+m", "ctrl+t"):
+            await pilot.press(chord)
+            await pilot.pause(0.05)
+            assert chord in app.seen_keys, (
+                f"Modified chord {chord} was swallowed by ConsoleSetupModal.on_key ({app.seen_keys})"
+            )
+            assert modal._typing_hint_shown is False
+            assert app.notices == []
+
+        await pilot.press("a")
         await pilot.pause(0.05)
-        assert "alt+m" in app.seen_keys, (
-            f"Modified chord alt+m was swallowed by ConsoleSetupModal.on_key ({app.seen_keys})"
+        assert "a" not in app.seen_keys, (
+            f"Plain printable key 'a' bypassed ConsoleSetupModal typing lock ({app.seen_keys})"
         )
-        assert modal._typing_hint_shown is False
+        assert modal._typing_hint_shown is True
+        assert app.notices == [_TYPING_LOCKED_HINT]

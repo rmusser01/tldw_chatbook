@@ -492,9 +492,33 @@ def step_console_tab_region(
     return True
 
 
-def _focusable_target_widget(screen: Any, target_id: str) -> Any | None:
-    """Return a displayed, enabled widget for ``target_id``, or None."""
+#: Shell container IDs that must never become Workbench Tab/F6 targets.
+_NON_FOCUSABLE_CONTAINER_IDS = frozenset(
+    {
+        "console-top-bar",
+        "console-workbench-header",
+        "console-control-bar",
+        "console-native-tab-strip",
+        "console-left-rail",
+        "console-context-rail-handle",
+        "console-transcript-region",
+        "console-transcript-surface",
+        "console-right-rail",
+        "console-inspector-rail-handle",
+        "console-staged-evidence-strip",
+        "console-dispatch-recovery",
+        "console-prompt-queue",
+        "console-attachment-block",
+        "console-status-chips",
+    }
+)
 
+
+def _focusable_target_widget(screen: Any, target_id: str) -> Any | None:
+    """Return a displayed, enabled leaf widget for ``target_id``, or None."""
+
+    if target_id in _NON_FOCUSABLE_CONTAINER_IDS:
+        return None
     if not screen._is_console_widget_displayed(target_id):
         return None
     try:

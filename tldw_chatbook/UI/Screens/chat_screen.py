@@ -880,24 +880,15 @@ CONSOLE_FOCUS_REGISTRY = WorkbenchFocusRegistry(
 #: from inside the collapsed rail. Instead the pane stays one entry and
 #: gains a collapsed stand-in for both the visibility test and the focus
 #: target.
-#: Scoped to the RIGHT rail deliberately. The left rail has the same
-#: structural gap -- collapsed, it also drops out of the F6 cycle -- but it
-#: defaults OPEN, so it is not the shipping-state defect TASK-24604 is about,
-#: and `test_console_f6_cycles_visible_workbench_panes` encodes the current
-#: left-rail behaviour as a contract. Widening this map to the left rail
-#: changes which pane F6 lands on first and breaks that contract, which is a
-#: separate decision with its own task, not a side effect of this one.
+#: ADR-375 (F-03): collapsed rail panes fall back to their leaf opener Buttons
+#: so F6 never marks container shells focusable. Both drop out automatically in
+#: single-pane mode when handles are hidden (`display: none`).
 CONSOLE_PANE_COLLAPSED_STAND_IN = {
-    "console-right-rail": "console-inspector-rail-handle",
+    "console-left-rail": "console-context-rail-open",
+    "console-right-rail": "console-inspector-rail-open",
 }
-#: TASK-32321: each rail's FIRST target is a content control, not the
-#: collapse button -- F6 used to land on the one control whose Enter hides
-#: the pane the user just entered (verified live: one F6 + one reflexive
-#: Enter collapsed the whole rail). The collapse buttons stay as fallbacks
-#: one stop later. Right rail follows TASK-24703's alt+i reasoning
-#: (authority summary first); left rail targets the pinned Terminal action.
-#: ADR-375 (F-03): top bar lists leaf controls only so container shells
-#: never become Tab stops, and Focus mode skips hidden header switches cleanly.
+#: TASK-32321 / ADR-375 (F-03): leaf focus targets per Console region only
+#: (no container fallbacks for rails, handles, transcript, or top bar).
 CONSOLE_FOCUS_TARGETS_BY_PANE = {
     "console-top-bar": (
         "console-auto-speak",
@@ -916,16 +907,13 @@ CONSOLE_FOCUS_TARGETS_BY_PANE = {
     "console-left-rail": (
         "console-terminal-open",
         "console-context-rail-collapse",
-        "console-left-rail",
     ),
     "console-transcript-surface": (
         "console-native-transcript",
-        "console-transcript-surface",
     ),
     "console-right-rail": (
         "console-send-authority-summary",
         "console-inspector-rail-collapse",
-        "console-right-rail",
     ),
     "console-native-composer": ("console-native-composer",),
 }
@@ -14853,7 +14841,6 @@ class ChatScreen(BaseAppScreen):
                     ),
                     default_durability_state=(self._console_default_durability_state()),
                 )
-                left_rail.can_focus = True
                 left_rail.remove_class(
                     *(name for name in left_rail.classes if name.startswith("w-"))
                 )
@@ -14972,7 +14959,6 @@ class ChatScreen(BaseAppScreen):
                     tasks_open=rail_state.tasks_open,
                     agent_fleet_section_state=agent_fleet_section_state,
                 )
-                right_rail.can_focus = True
                 right_rail.remove_class(
                     *(name for name in right_rail.classes if name.startswith("w-"))
                 )

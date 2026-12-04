@@ -1641,6 +1641,7 @@ async def _mount_active_deck_strips_for_focus_test(console) -> str:
     controller = console._ensure_console_chat_controller()
     store = controller.store
     session_id = store.active_session_id
+    await console.app_instance.ensure_local_skill_trust_service()
     config_snapshot = controller.resolve_turn_configuration_snapshot(session_id)
     selection = config_snapshot.provider_selection
     live_resolution = SimpleNamespace(
@@ -1727,14 +1728,71 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
         )
         await pilot.pause(0.1)
 
-        composer.focus()
+        console.query_one("#console-unstage-evidence", Button).focus()
         await pilot.pause()
         visited_ids: list[str] = []
+        visited_strips: list[str] = []
+        deck_strips = (
+            "console-staged-evidence-strip",
+            "console-dispatch-recovery",
+            "console-prompt-queue",
+            "console-attachment-block",
+            "console-status-chips",
+            "console-native-composer",
+        )
+        forbidden_containers = {
+            "console-workbench-header",
+            "console-control-bar",
+            "console-native-tab-strip",
+            "console-left-rail",
+            "console-context-rail-handle",
+            "console-transcript-region",
+            "console-transcript-surface",
+            "console-right-rail",
+            "console-inspector-rail-handle",
+            "console-staged-evidence-strip",
+            "console-dispatch-recovery",
+            "console-prompt-queue",
+            "console-attachment-block",
+            "console-status-chips",
+        }
+        focus_chain_ids = {
+            getattr(widget, "id", None)
+            for widget in console.focus_chain
+            if getattr(widget, "id", None)
+        }
+        assert forbidden_containers.isdisjoint(focus_chain_ids), (
+            f"container widgets leaked into focus_chain: {sorted(forbidden_containers & focus_chain_ids)}"
+        )
+
+        def _deck_strip_for(widget) -> str | None:
+            node = widget
+            while node is not None:
+                node_id = getattr(node, "id", None)
+                if node_id in deck_strips:
+                    return node_id
+                node = getattr(node, "parent", None)
+            return None
+
+        start_widget = host.focused
+        assert getattr(start_widget, "id", None) == "console-unstage-evidence"
+        visited_ids.append("console-unstage-evidence")
+        visited_strips.append("console-staged-evidence-strip")
         for _ in range(30):
             await pilot.press("tab")
             focused = host.focused
-            if focused is not None and focused.id:
+            assert focused is not None
+            assert getattr(focused, "id", None) not in forbidden_containers, (
+                f"Tab stopped on container {focused!r}"
+            )
+            strip_id = _deck_strip_for(focused)
+            assert strip_id is not None, f"Tab left Control Deck to {focused!r}"
+            if focused.id:
                 visited_ids.append(focused.id)
+            if strip_id != visited_strips[-1]:
+                visited_strips.append(strip_id)
+            if focused is start_widget:
+                break
 
         assert "console-unstage-evidence" in visited_ids, visited_ids
         assert any(i.startswith("console-dispatch-recovery-") for i in visited_ids), (
@@ -1745,10 +1803,11 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
         assert "console-status-text" in visited_ids, visited_ids
         assert "console-composer-menu" in visited_ids, visited_ids
         assert "console-native-composer" in visited_ids, visited_ids
+        assert visited_strips == [*deck_strips, "console-staged-evidence-strip"], (
+            f"Expected strict reading-order wrap across deck strips, got {visited_strips}"
+        )
         # Tab inside Control Deck must NEVER teleport to top header or nav chrome
-        assert "console-workbench-header" not in visited_ids, visited_ids
         assert "console-auto-speak" not in visited_ids, visited_ids
-        assert "console-control-bar" not in visited_ids, visited_ids
         assert not any(i.startswith("console-control-") for i in visited_ids), (
             visited_ids
         )
@@ -1762,6 +1821,9 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
         for _ in range(5):
             await pilot.press("f6")
             await pilot.pause()
+            assert getattr(host.focused, "id", None) not in forbidden_containers, (
+                f"F6 stopped on container {host.focused!r}"
+            )
             f6_panes.append(console._console_workbench_focus_id_for_widget(host.focused))
         assert f6_panes == [
             "console-top-bar",
@@ -1771,12 +1833,65 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
             "console-native-composer",
         ], f6_panes
 
-        # Focus mode hides #console-workbench-header while keeping control bar/tabs
-        # visible: F6 from Control Deck still lands on visible top-bar controls.
+        # Shift+F6 wraps backward through the 5 reading-order regions.
+        await pilot.press("f6")  # land on console-top-bar
+        await pilot.pause()
+        assert (
+            console._console_workbench_focus_id_for_widget(host.focused)
+            == "console-top-bar"
+        )
+        shift_f6_panes: list[str | None] = []
+        for _ in range(5):
+            await pilot.press("shift+f6")
+            await pilot.pause()
+            assert getattr(host.focused, "id", None) not in forbidden_containers, (
+                f"Shift+F6 stopped on container {host.focused!r}"
+            )
+            shift_f6_panes.append(
+                console._console_workbench_focus_id_for_widget(host.focused)
+            )
+        assert shift_f6_panes == [
+            "console-native-composer",
+            "console-right-rail",
+            "console-transcript-surface",
+            "console-left-rail",
+            "console-top-bar",
+        ], shift_f6_panes
+
+        # Collapsed rails also land F6 on leaf opener buttons, not handle containers.
+        console._set_console_rail_preference(
+            left_open=False, right_open=False, notify_on_failure=False
+        )
+        await pilot.pause()
+        composer.focus()
+        await pilot.pause()
+        await pilot.press("f6")  # Top Bar
+        await pilot.pause()
+        await pilot.press("f6")  # Collapsed Left Rail opener button
+        await pilot.pause()
+        assert getattr(host.focused, "id", None) == "console-context-rail-open", (
+            f"Collapsed Left Rail F6 did not land on leaf opener: {host.focused!r}"
+        )
+        await pilot.press("f6")  # Transcript leaf
+        await pilot.pause()
+        assert getattr(host.focused, "id", None) == "console-native-transcript", (
+            f"Transcript F6 did not land on leaf transcript: {host.focused!r}"
+        )
+        await pilot.press("f6")  # Collapsed Right Rail opener button
+        await pilot.pause()
+        assert getattr(host.focused, "id", None) == "console-inspector-rail-open", (
+            f"Collapsed Right Rail F6 did not land on leaf opener: {host.focused!r}"
+        )
+
+        # Focus mode with BOTH #console-workbench-header AND #console-control-bar
+        # hidden: F6 from Control Deck still lands on a displayed tab-strip leaf button.
         console.app_instance.focus_mode = True
         console._apply_focus_chrome()
+        console.query_one("#console-control-bar").display = False
         await pilot.pause()
         assert console.query_one("#console-workbench-header").display is False
+        assert console.query_one("#console-control-bar").display is False
+        tab_strip = console.query_one("#console-native-tab-strip")
         composer.focus()
         await pilot.pause()
         await pilot.press("f6")
@@ -1785,7 +1900,10 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
             console._console_workbench_focus_id_for_widget(host.focused)
             == "console-top-bar"
         ), host.focused
-        assert host.focused is not None and host.focused.id != "console-auto-speak"
+        assert host.focused is not None and isinstance(host.focused, Button)
+        assert host.focused is not tab_strip and tab_strip in host.focused.ancestors, (
+            f"Expected F6 to land on a leaf button inside #console-native-tab-strip, got {host.focused!r}"
+        )
         gateway.release.set()
 
 
@@ -1913,6 +2031,73 @@ async def test_palette_registers_and_invokes_deck_recovery_queue_and_evidence_tw
             and store.dispatch_recovery_for_session(session_id) is None,
             f"palette Discard interrupted turn did not discard ({dispatched})",
         )
+
+        # 4. Prompt-queue turn-recovery fallback branch (restore & discard)
+        from tldw_chatbook.Chat.console_runtime import ConsoleTurnRecoveryEntry
+
+        composer = console.query_one("#console-native-composer")
+        runtime = console._console_runtime()
+        restore_entry = ConsoleTurnRecoveryEntry(
+            turn_id="turn-recovery-restore",
+            session_id=session_id,
+            draft="restored from palette",
+            attachments=(),
+            insertion_order=1,
+            reason="Connection lost",
+        )
+        runtime._turn_recoveries[restore_entry.turn_id] = restore_entry
+        runtime._recovery_turns_by_session.setdefault(session_id, []).append(
+            restore_entry.turn_id
+        )
+        store.set_session_draft(session_id, "")
+        composer.load_draft("")
+        console._sync_console_control_bar()
+        await _wait_for(
+            pilot,
+            lambda: console._prompt_queue.presentation_for(session_id).primary_action
+            == "turn-recovery",
+            "prompt queue turn-recovery restore presentation never surfaced",
+        )
+        await _run_palette_command(
+            host, pilot, "retry interrupted turn", "Retry interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: not runtime.recoveries_for_session(session_id)
+            and composer.draft_text() == "restored from palette",
+            f"palette Retry interrupted turn fallback did not restore turn ({composer.draft_text()!r})",
+        )
+
+        discard_entry = ConsoleTurnRecoveryEntry(
+            turn_id="turn-recovery-discard",
+            session_id=session_id,
+            draft="discarded from palette",
+            attachments=(),
+            insertion_order=2,
+            reason="Connection lost",
+        )
+        runtime._turn_recoveries[discard_entry.turn_id] = discard_entry
+        runtime._recovery_turns_by_session.setdefault(session_id, []).append(
+            discard_entry.turn_id
+        )
+        store.set_session_draft(session_id, "")
+        composer.load_draft("")
+        console._sync_console_control_bar()
+        await _wait_for(
+            pilot,
+            lambda: console._prompt_queue.presentation_for(session_id).turn_recovery_id
+            == "turn-recovery-discard",
+            "prompt queue turn-recovery discard presentation never surfaced",
+        )
+        await _run_palette_command(
+            host, pilot, "discard interrupted turn", "Discard interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: not runtime.recoveries_for_session(session_id),
+            "palette Discard interrupted turn fallback did not clear turn recovery",
+        )
+        assert composer.draft_text() == ""
 
 
 @pytest.mark.asyncio

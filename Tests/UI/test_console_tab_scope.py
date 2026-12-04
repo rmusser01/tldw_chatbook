@@ -140,10 +140,15 @@ async def test_console_tab_from_composer_stays_in_region_and_wraps(request):
             f"Tab did not wrap within Control Deck: {visited}"
         )
 
-        # Top Bar also cycles header switches + control bar + tab strip cleanly.
+        # Top Bar also cycles header switches + control bar + tab strip cleanly,
+        # without container stops (#console-workbench-header / #console-control-bar /
+        # #console-native-tab-strip).
         console.query_one("#console-auto-speak").focus()
         await _wait_for_focused_id(app, pilot, "console-auto-speak")
         top_expected = _focus_chain_ids_within(console, top_bar_region)
+        assert "console-native-tab-strip" not in top_expected
+        assert "console-workbench-header" not in top_expected
+        assert "console-control-bar" not in top_expected
         top_visited: list[str] = []
         for _ in range(len(top_expected) + 2):
             await pilot.press("tab")
@@ -153,8 +158,14 @@ async def test_console_tab_from_composer_stays_in_region_and_wraps(request):
             assert _focused_region_roots(focused) == top_bar_region, (
                 f"Tab left Top Bar region: {focused_id}"
             )
+            assert focused_id not in {
+                "console-workbench-header",
+                "console-control-bar",
+                "console-native-tab-strip",
+            }, f"Tab landed on Top Bar container: {focused_id}"
             top_visited.append(focused_id)
         assert "console-hands-free-switch" in top_visited
+        assert "console-control-new-tab" in top_visited
         assert "console-new-chat-tab" in top_visited
         assert top_visited[len(top_expected)] == top_visited[0]
 
