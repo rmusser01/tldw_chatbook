@@ -666,6 +666,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Subscriptions/briefing_audio.py | briefing_audio_dir | secure_private_directory | 1 | qualified | subscriptions.assets |
 | tldw_chatbook/Subscriptions/article_audio_assets.py | ArticleAudioAssets._seal_stage | write | 1 | qualified | subscriptions.assets, normalized PCM WAV written to the private stage before publication |
 | tldw_chatbook/Subscriptions/article_audio_assets.py | _leaf | open | 1 | qualified | subscriptions.assets, exact private member opened relative to the pinned article directory |
+| tldw_chatbook/Subscriptions/article_listening_audio.py | ArticleWavAssembly._normalize | open | 1 | memory | in-memory-BytesIO-wave-decode; no-independent-file |
+| tldw_chatbook/Subscriptions/article_listening_audio.py | ArticleWavAssembly.append | write | 1 | memory | in-memory-BytesIO-chunk-buffer; no-independent-file |
 | tldw_chatbook/Subscriptions/article_listening_lease.py | hold_listening | create_private_file | 1 | process_artifact | subscriptions.assets, device-local stable lock beside the canonical DB, excluded from capture |
 | tldw_chatbook/Subscriptions/article_listening_lease.py | hold_listening | open | 1 | process_artifact | subscriptions.assets, existing stable native lock under the installed listening producer |
 | tldw_chatbook/Subscriptions/briefing_export.py | _copy_episode_audio_file | open | 2 | external_input | external-notes-workspace-or-export |

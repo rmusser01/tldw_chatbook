@@ -1044,11 +1044,9 @@ _BUDGETS: dict[str, int] = {
     # and profile_repository.py is within 456 file lines of the smallest
     # governed row. Pinned at their exact measurement, like every row here.
     "tldw_chatbook/TTS/profile_repository.py": 6304,
-    # 2026-11-29, TASK-41034 (owner rule: raise by the change's own lines):
-    # 4046 -> 4090, a cancelled shutdown ends cancelled after every step, a join
-    # beside it does not report that as a cleanup failure, and a response's own
-    # failed close is still logged when the loop ends on its resource release.
-    "tldw_chatbook/TTS/TTS_Generation.py": 4090,
+    # 2026-11-29, TASK-41034 / TASK-41179 (owner rule: raise by the change's own lines):
+    # 4046 -> 4090 -> 4126, adding article-listening admission authorization hooks.
+    "tldw_chatbook/TTS/TTS_Generation.py": 4126,
     # Added by the tier-2 review (S06 P2 [D3]): the largest module in the
     # repo with no row -- 1,217 methods on one class, rank 8 repo-wide,
     # while rank 9 (`personas_screen.py`) was already pinned. The
