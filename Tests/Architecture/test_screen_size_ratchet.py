@@ -1808,8 +1808,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-12-03, TASK-34000.33 L-30a (owner decision: expand limits, don't
     #: contort code; owner ruling Q4, folders two-step): the in-place gate
     #: update writes the Start label ("Import N files" for a counted folder):
-    #: +1 line -> 33659 lines, 1318 methods (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33659, 1318),
+    #: +1 line, methods unchanged.
+    #: 2026-12-03, TASK-34000.33 L-33c (owner decision: expand limits, don't
+    #: contort code): the ingest state build hands the registry's
+    #: model-download line to the queue: +1 line -> 33660 lines, 1318 methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33660, 1318),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

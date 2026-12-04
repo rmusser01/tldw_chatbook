@@ -1235,7 +1235,9 @@ class LibraryIngestController:
         counts = counts_fn() if callable(counts_fn) else {}
         # (task-2015) Any registry mutation disarms a pending two-press
         # "Clear finished": the queue the user armed against just changed.
-        self._library_ingest_clear_finished_armed = False
+        # TASK-34000.33: the search-index line is not a queue change.
+        if not getattr(registry, "notifying_preparation_only", False):
+            self._library_ingest_clear_finished_armed = False
         # (task-2015) Batch-settle toast: when the active-job count crosses
         # 0 -> N a baseline of (done, failed) is captured; on N -> 0 one
         # summary toast reports the deltas -- the only above-the-fold

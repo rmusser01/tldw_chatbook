@@ -249,7 +249,10 @@ _BUDGETS: dict[str, int] = {
     # hold_console_tool_cost_load, the public accessors the Console's tool-cost
     # load asks instead of reading four app flags by name (app string-lookup
     # census, which freezes private names).
-    "tldw_chatbook/app.py": 5769,
+    # 2026-12-03, TASK-34000.33 L-33c (owner decision: expand limits, don't
+    # contort code): the indexing hook gets the queue's model-download
+    # notifier: +2 lines -> 5,771 (measured).
+    "tldw_chatbook/app.py": 5771,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.

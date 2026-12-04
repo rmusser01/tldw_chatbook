@@ -2196,11 +2196,13 @@ class TldwCli(
             # when the embeddings_rag extras are missing; indexing failures
             # are logged and surfaced without ever affecting ingestion.
             try:
+                from .Library.library_ingest_jobs import index_preparation_notifier
                 from .RAG_Search.ingestion_indexing import install_media_ingest_hook
 
                 install_media_ingest_hook(
                     failure_notifier=self._notify_rag_indexing_failure,
                     guidance_notifier=self._notify_rag_indexing_guidance,
+                    preparation_notifier=index_preparation_notifier(self),
                 )
             except Exception as e:
                 logger.warning(f"Could not install RAG ingestion-indexing hook: {e}")
