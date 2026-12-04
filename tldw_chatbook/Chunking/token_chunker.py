@@ -204,7 +204,7 @@ class TokenBasedChunker:
 
         # Rough approximation: 1 token ≈ 0.75 words for English
         # This varies significantly by language and tokenizer
-        approx_max_words = int(max_tokens * 0.75)
+        approx_max_words = max(1, int(max_tokens * 0.75))
         approx_overlap_words = int(overlap_tokens * 0.75)
 
         if len(words) <= approx_max_words:

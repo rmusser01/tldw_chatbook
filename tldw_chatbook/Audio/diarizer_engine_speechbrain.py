@@ -31,11 +31,10 @@ WINDOW_S = 1.5  # batch clustering window over the recording
 
 
 def _load_encoder():
-    from pathlib import Path
-
     from tldw_chatbook.Local_Ingestion.diarization_service import (
         DiarizationService,
         _lazy_import_speechbrain,
+        speechbrain_model_workspace,
     )
 
     EncoderClassifier = _lazy_import_speechbrain()
@@ -50,7 +49,7 @@ def _load_encoder():
         device = DiarizationService()._get_device()
     except Exception:  # noqa: BLE001 - a config problem must not lose the pass
         device = "cpu"
-    savedir = Path("pretrained_models") / "spkrec-ecapa-voxceleb"
+    savedir = speechbrain_model_workspace(MODEL)
     return EncoderClassifier.from_hparams(source=MODEL, savedir=str(savedir), run_opts={"device": device})
 
 

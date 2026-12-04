@@ -4,6 +4,7 @@ Speaker diarization service for tldw_chatbook.
 Implements speaker identification using vector embeddings approach.
 """
 
+import hashlib
 import os
 import time
 import threading
@@ -158,6 +159,30 @@ def _sanitize_path_component(name: str) -> str:
         safe_name = "model"
 
     return safe_name
+
+
+def speechbrain_model_workspace(model: str) -> Path:
+    """Resolve the active user's SpeechBrain loader workspace for a model.
+
+    Args:
+        model: Exact model source passed to SpeechBrain.
+
+    Returns:
+        An absolute staging path. SpeechBrain owns its links to the native
+        download cache. Distinct source names keep distinct workspaces even
+        when their sanitized names match.
+    """
+    from tldw_chatbook.config import get_user_data_dir
+
+    prefix = _sanitize_path_component(model)[:32]
+    digest = hashlib.sha256(model.encode("utf-8")).hexdigest()[:16]
+    return (
+        get_user_data_dir()
+        / "models"
+        / "diarization"
+        / "speechbrain"
+        / f"{prefix}-{digest}"
+    )
 
 
 def _lazy_import_torch():
@@ -579,16 +604,10 @@ class DiarizationService:
                         )
 
                     device = self._get_device()
-                    # Sanitize model name for safe directory creation
                     model_name = self.config["embedding_model"]
-                    safe_model_name = _sanitize_path_component(model_name)
-
-                    # Use pathlib for path construction
-                    model_dir = Path("pretrained_models") / safe_model_name
-
                     self._embedding_model = EncoderClassifier.from_hparams(
-                        source=self.config["embedding_model"],
-                        savedir=str(model_dir),
+                        source=model_name,
+                        savedir=str(speechbrain_model_workspace(model_name)),
                         run_opts={"device": device},
                     )
                     logger.info(f"Embedding model loaded successfully on {device}")

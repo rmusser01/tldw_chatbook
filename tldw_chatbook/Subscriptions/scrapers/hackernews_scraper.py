@@ -9,6 +9,7 @@
 # Imports
 import re
 import json
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple
 from urllib.parse import urlparse
@@ -30,7 +31,12 @@ except ImportError:
 # Local Imports
 from ..web_scraping_pipelines import BaseScrapingPipeline, ScrapedItem, ScrapingConfig
 from ...Metrics.metrics_logger import log_counter
-from ...Utils.egress import MAX_FETCH_BYTES_PAGE, guarded_fetch_httpx_async
+from ...Utils.egress import (
+    EgressBlockedError,
+    EgressFetchError,
+    MAX_FETCH_BYTES_PAGE,
+    guarded_fetch_httpx_async,
+)
 #
 ########################################################################################################################
 #
@@ -283,31 +289,51 @@ class HackerNewsScrapingPipeline(BaseScrapingPipeline):
         # Parse to get story IDs
         items = self._parse_rss_feed(rss_content)
 
-        # Fetch comments for each story
-        enriched_items = []
         async with httpx.AsyncClient(timeout=30.0) as client:
-            for item in items[:10]:  # Limit to avoid too many requests
-                # Extract HN ID from URL
-                hn_id = self._extract_hn_id(item.url)
-                if hn_id:
-                    # Fetch item details including comments
-                    item_url = f"{self.HN_ALGOLIA_API}/items/{hn_id}"
+            for item in items[:10]:
+                hn_id = item.metadata.get("hn_id") or self._extract_hn_id(item.url)
+                if not hn_id:
+                    continue
+                try:
                     response = await guarded_fetch_httpx_async(
-                        item_url,
+                        f"{self.HN_ALGOLIA_API}/items/{hn_id}",
                         client=client,
                         max_bytes=MAX_FETCH_BYTES_PAGE,
                         trusted_origins=frozenset(),
                         headers=self.get_headers(),
                     )
-
                     if response.status_code == 200:
-                        item_data = response.json()
-                        item.metadata["comments_data"] = item_data.get("children", [])
+                        data = response.json()
+                        if isinstance(data, dict) and isinstance(
+                            data.get("children"), list
+                        ):
+                            item.metadata["comments_data"] = data["children"]
+                except (
+                    EgressBlockedError,
+                    EgressFetchError,
+                    httpx.HTTPError,
+                    OSError,
+                    ValueError,
+                ) as exc:
+                    logger.debug(
+                        "HN comment enrichment unavailable ({})", type(exc).__name__
+                    )
 
-                enriched_items.append(item)
-
-        # Convert back to JSON for consistent parsing
-        return json.dumps({"items": [item.__dict__ for item in enriched_items]})
+        # The BaseScrapingPipeline fetch/parse seam carries text. Restore the
+        # timezone-aware publication date when decoding these normalized rows.
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        **asdict(item),
+                        "published_date": item.published_date.isoformat()
+                        if item.published_date
+                        else None,
+                    }
+                    for item in items
+                ]
+            }
+        )
 
     def parse_content(self, raw_content: str, url: str) -> List[ScrapedItem]:
         """Parse HN content into items."""
@@ -410,6 +436,10 @@ class HackerNewsScrapingPipeline(BaseScrapingPipeline):
             for item_data in items_data:
                 # Handle pre-parsed ScrapedItem dicts
                 if "metadata" in item_data and "url" in item_data:
+                    if isinstance(item_data.get("published_date"), str):
+                        item_data["published_date"] = datetime.fromisoformat(
+                            item_data["published_date"]
+                        )
                     scraped_item = ScrapedItem(**item_data)
                 else:
                     scraped_item = self._parse_api_item(item_data)
