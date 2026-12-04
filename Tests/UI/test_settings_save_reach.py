@@ -709,7 +709,7 @@ async def test_a_field_left_alone_follows_the_handoffs_own_save(request, monkeyp
     from Tests.UI.test_destination_shells import _wait_for_selector
     from tldw_chatbook import config as config_module
     from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
-    from tldw_chatbook.UI.Screens.settings_config_adapter import SettingsConfigAdapter
+    from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
     from tldw_chatbook.Widgets.Console.console_settings_modal import (
         ConsoleSettingsModal,
     )

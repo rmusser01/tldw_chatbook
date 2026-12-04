@@ -1,10 +1,15 @@
-"""The old UI import path of the display-text sanitizer still works (TASK-36944.6 AC#3)."""
+"""The display-text sanitizer has one import path, ``Utils.character_display_text``.
 
-from tldw_chatbook.UI import character_display_text as old
-from tldw_chatbook.Utils import character_display_text as new
+TASK-36944.6 left a star re-export at ``UI.character_display_text`` for branches
+written against the old path; TASK-38723 deleted it once nothing imported it.
+"""
+
+from importlib import import_module
+
+import pytest
 
 
-def test_old_ui_import_path_resolves_to_the_utils_functions() -> None:
-    assert old.__all__ == new.__all__
-    for name in new.__all__:
-        assert getattr(old, name) is getattr(new, name)
+def test_old_ui_import_path_is_gone() -> None:
+    with pytest.raises(ModuleNotFoundError):
+        import_module("tldw_chatbook.UI.character_display_text")
+    assert import_module("tldw_chatbook.Utils.character_display_text").__all__

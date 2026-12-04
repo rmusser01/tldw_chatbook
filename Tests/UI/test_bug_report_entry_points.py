@@ -90,7 +90,7 @@ def test_shared_trace_does_not_select_unrelated_local_console():
 
 async def test_about_action_is_on_canonical_settings_surface():
     from Tests.UI.test_destination_shells import DestinationHarness, _build_test_app
-    from tldw_chatbook.UI.Screens.settings_config_models import SettingsCategoryId
+    from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 
     calls = []
     owner = _build_test_app()
