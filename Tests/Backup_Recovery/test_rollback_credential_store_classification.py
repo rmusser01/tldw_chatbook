@@ -73,7 +73,9 @@ def test_null_keyring_reports_store_unavailable_not_unreadable(tmp_path, null_ke
     records = {row["id"]: row for row in _material(staging)}
     server = [row for row in records.values() if row["kind"] == "server"]
     assert {row["purpose"] for row in server} == _SERVER_PURPOSES
-    assert {row["status"] for row in records.values()} == {"unavailable"}
+    # Review r2 (cr2-N1): the material keeps a version-1 status; the issue
+    # code alone carries the cause.
+    assert {row["status"] for row in records.values()} == {"unreadable"}
     # Each record is still reported: an unavailable keychain may hold values.
     assert sorted(unavailable) == sorted(
         "credential_keychain_unavailable:" + key for key in records
@@ -94,7 +96,7 @@ def test_optional_generation_slots_stay_reported_when_the_store_is_unavailable(
     generation = [
         row for row in _material(staging) if row["kind"] == "generation"
     ]
-    assert generation and {row["status"] for row in generation} == {"unavailable"}
+    assert generation and {row["status"] for row in generation} == {"unreadable"}
     assert {
         "credential_keychain_unavailable:" + row["id"] for row in generation
     } <= set(issues)
@@ -174,22 +176,68 @@ def test_installing_a_credential_keeps_its_own_failure_code():
     assert issue_message(installing) != row
 
 
-def test_restore_reports_an_unavailable_record_by_the_same_code(
+def test_restore_reports_a_keychain_unavailable_record_with_a_copied_code(
     tmp_path, null_keyring
 ):
-    """``restore_credential_values`` names a status as capture does (r1, F5).
+    """``restore_credential_values`` names a status by a code that has copy.
 
-    It built ``"credential_" + status``, so an ``unavailable`` record came
-    back as ``credential_unavailable:<id>``: a code with no copy that differs
-    from the one capture reported for the same record.
+    Review r1 (F5) found it built ``credential_unavailable`` (a code with no
+    copy) from the material's ``unavailable`` status. Since review r2
+    (cr2-N1) the material keeps version 1's ``unreadable`` for these records
+    and only capture's issue code names the cause, so restore reports
+    ``credential_unreadable``, as version-1 builds do for the same archive.
     """
     from tldw_chatbook.Backup_Recovery.credentials import (
         plan_credential_scopes,
         restore_credential_values,
     )
+    from tldw_chatbook.Backup_Recovery.recovery_service import _ISSUE_MESSAGES
 
     staging, inventory = _staged_config(tmp_path, _SHIPPED)
     captured = process_credentials(staging, inventory, mode="include", encrypted=True)
     restored = restore_credential_values(staging, plan_credential_scopes(staging))
-    assert captured and set(restored) == set(captured)
-    assert all(code.startswith("credential_keychain_unavailable:") for code in restored)
+    assert captured and all(
+        code.startswith("credential_keychain_unavailable:") for code in captured
+    )
+    ids = {code.split(":", 1)[1] for code in captured}
+    assert {code.split(":", 1)[1] for code in restored} == ids
+    assert all(code.startswith("credential_unreadable:") for code in restored)
+    assert "credential_unreadable" in _ISSUE_MESSAGES
+
+
+# What version-1 builds (base f566302143, ``credentials._material``) accept as
+# a record status. A status outside it makes them refuse the whole archive
+# with ``unsupported_credential_material``.
+_V1_STATUSES = frozenset({"captured", "missing", "unreadable", "locked"})
+
+
+@pytest.mark.parametrize("mode", ["include", "rollback"])
+def test_keychain_unavailable_material_stays_readable_by_version_1_builds(
+    tmp_path, null_keyring, mode
+):
+    """Review r2 (cr2-N1): no new status in ``credential-recovery.json``.
+
+    Create backup with credentials included, under the null keyring, wrote
+    records with status ``unavailable``. Older builds accept only the four
+    version-1 statuses, so restoring that archive there failed with
+    ``unsupported_credential_material``. The material now keeps
+    ``unreadable`` and the issue code alone says the keychain was unavailable.
+    """
+    import json
+
+    staging, inventory = _staged_config(tmp_path, _SHIPPED)
+    issues = process_credentials(staging, inventory, mode=mode, encrypted=True)
+    data = json.loads((staging / "credential-recovery.json").read_text())
+
+    assert data["version"] == 1 and data["mode"] == mode
+    assert data["records"]
+    assert {row["status"] for row in data["records"]} <= _V1_STATUSES
+    assert set(issues) == {
+        "credential_keychain_unavailable:" + row["id"] for row in data["records"]
+    }
+    # This build's reader is still exactly the version-1 reader on status.
+    assert len(_material(staging)) == len(data["records"])
+    data["records"][0]["status"] = "unavailable"
+    (staging / "credential-recovery.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="unsupported_credential_material"):
+        _material(staging)

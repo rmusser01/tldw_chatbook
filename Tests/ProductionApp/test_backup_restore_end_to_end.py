@@ -115,9 +115,10 @@ if credentials:
    credential_shapes.append({'issues':list(issues),'records':[{key:value for key,value in row.items() if key!='value'} for row in records]})
    assert material['version']==1 and material['mode']=='include'
    assert len(records)==17 and len({row['id'] for row in records})==17
-   # TASK-34100.16.1.3: the null keyring has no secure store, so each record is
-   # 'unavailable' (credential_keychain_unavailable), not 'unreadable'.
-   assert all(row['status']=='unavailable' and row['remappable'] is False and 'value' not in row for row in records)
+   # TASK-34100.16.1.3: the null keyring has no secure store. Each record keeps
+   # version 1's 'unreadable' status (review r2, cr2-N1); only the issue code,
+   # credential_keychain_unavailable, carries that cause.
+   assert all(row['status']=='unreadable' and row['remappable'] is False and 'value' not in row for row in records)
    assert Counter(row['kind'] for row in records)=={'citation':5,'generation':8,'server':4}
    owners={item.path.relative_to(stage).as_posix():item.owner for item in inventory.items if item.path is not None}
    citations=[row for row in records if row['kind']=='citation']
