@@ -76,10 +76,15 @@ class _FakeServerFlashcardsClient:
     The fake has to stay inside the real client's signatures as well, or it
     hides a bad call the way the old handler fakes did:
     ``test_fake_server_client_takes_only_real_client_parameters`` checks each
-    method here against the ``TLDWAPIClient`` method of the same name.
-    ``list_flashcard_decks`` answers a scope the way the server's
-    ``GET /api/v1/flashcards/decks`` does, so a deck request that names no
-    workspace never returns a workspace deck.
+    public callable here against the ``TLDWAPIClient`` method of the same
+    name.
+
+    One answer is not the server's. When ``include_workspace_items`` is left
+    out, the server's ``GET /api/v1/flashcards/decks`` takes that as False and
+    returns global decks only; ``list_flashcard_decks`` here returns every
+    deck. The workspace test asserts that every deck request sends False, so
+    that answer never serves a passing run. ``list_flashcards`` models the
+    deck filter alone and refuses a call without a deck or with a search text.
     """
 
     def __init__(self) -> None:
@@ -113,9 +118,7 @@ class _FakeServerFlashcardsClient:
         items = list(self.decks)
         if workspace_id is not None:
             items = [deck for deck in items if deck.get("workspace_id") == workspace_id]
-        elif not include_workspace_items:
-            # False is the server's default: a request that leaves the flag
-            # out gets the global decks only, never a mixed page.
+        elif include_workspace_items is False:
             items = [deck for deck in items if deck.get("workspace_id") is None]
         return items[offset : offset + limit]
 
@@ -135,9 +138,12 @@ class _FakeServerFlashcardsClient:
         self, *, deck_id=None, q=None, limit: int = 100, offset: int = 0
     ):
         self.calls.append(("list_flashcards", (deck_id, q, limit, offset)))
-        items = [
-            card for card in self.cards if deck_id is None or card["deck_id"] == deck_id
-        ]
+        # Only "the cards of one deck" is modelled. Without a deck the server
+        # scopes the list by workspace, and a non-empty q searches it.
+        assert deck_id is not None and not q, (
+            f"this fake does not model list_flashcards(deck_id={deck_id!r}, q={q!r})"
+        )
+        items = [card for card in self.cards if card["deck_id"] == deck_id]
         return {"items": items[offset : offset + limit]}
 
     async def create_flashcard(self, request_data: Any):
@@ -242,6 +248,78 @@ def _deck_request_scopes(
         _deleted, workspace_id, include_workspace_items, _limit, _offset = arguments
         scopes.append((workspace_id, include_workspace_items))
     return scopes
+
+
+def _calls_only_the_fake_takes(fake_class: type, real_class: type) -> list[str]:
+    """Ways ``fake_class`` accepts a call that ``real_class`` would reject.
+
+    Checked for every public callable of the fake, sync or async, defined on
+    the class or set on an instance:
+
+    - the real class has a method of that name, async if and only if the
+      fake's is;
+    - the fake's positional parameters are the real method's first ones, in
+      order, with the same kind and default;
+    - every other parameter of the fake is on the real method with the same
+      kind and default.
+
+    The fake may take fewer parameters (a call that uses one it lacks fails
+    with ``TypeError`` until the fake models it), never more.
+    """
+    positional_kinds = (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    )
+
+    def shape(function: Callable[..., Any]) -> tuple[list[Any], dict[str, Any]]:
+        parameters = inspect.signature(function).parameters.values()
+        return (
+            [
+                (p.name, p.kind, p.default)
+                for p in parameters
+                if p.kind in positional_kinds
+            ],
+            {
+                p.name: (p.kind, p.default)
+                for p in parameters
+                if p.kind not in positional_kinds
+            },
+        )
+
+    problems = [
+        f"{name} is set on the instance, where its parameters are not checked"
+        for name, value in vars(fake_class()).items()
+        if callable(value)
+    ]
+    for name in vars(fake_class):
+        fake_method = getattr(fake_class, name)
+        if name.startswith("_") or not callable(fake_method):
+            continue
+        real_method = getattr(real_class, name, None)
+        if real_method is None:
+            problems.append(f"{name}: {real_class.__name__} has no such method")
+            continue
+        if inspect.iscoroutinefunction(fake_method) != inspect.iscoroutinefunction(
+            real_method
+        ):
+            problems.append(f"{name}: async on one side only")
+        fake_positional, fake_others = shape(fake_method)
+        real_positional, real_others = shape(real_method)
+        real_signature = f"{real_class.__name__}.{name}{inspect.signature(real_method)}"
+        if fake_positional != real_positional[: len(fake_positional)]:
+            problems.append(
+                f"{name}: positional parameters "
+                f"{[parameter[0] for parameter in fake_positional]} are not the "
+                f"first ones of {real_signature}"
+            )
+        only_fake = sorted(
+            parameter
+            for parameter, kind_and_default in fake_others.items()
+            if real_others.get(parameter) != kind_and_default
+        )
+        if only_fake:
+            problems.append(f"{name}: takes {only_fake} unlike {real_signature}")
+    return problems
 
 
 def _is_blank(value: Any) -> bool:
@@ -452,9 +530,17 @@ async def test_real_service_workspace_scope_lists_and_creates_through_real_signa
 
         # the workspace deck only: asked for by scope, and scope-checked
         # again by the real list_decks
-        await _wait_until(
-            pilot, lambda: _deck_options(app) == ["8"], what="the workspace deck list"
-        )
+        try:
+            await _wait_until(
+                pilot,
+                lambda: _deck_options(app) == ["8"],
+                what="the workspace deck list",
+            )
+        except AssertionError as error:
+            raise AssertionError(
+                f"{error}; deck requests sent, as (workspace_id, "
+                f"include_workspace_items): {_deck_request_scopes(client)}"
+            ) from error
         deck_select = app.screen.query_one("#deck-select", Select)
 
         # Selecting the deck IS the crash path: the Select.Changed handler
@@ -486,54 +572,96 @@ async def test_real_service_workspace_scope_lists_and_creates_through_real_signa
         assert len(created) == 1 and created[0][1]["deck_id"] == 8
 
         # The deck scope went over the wire (TASK-44246); it was not merely
-        # accepted. Every deck request that names a workspace names this one
-        # and asks for no global rows with it, and no request asks for a mixed
-        # page. The requests that name no workspace are the dashboard's, made
-        # in the global scope before the switch; the fake answers those with
-        # global decks only, so deck 8 above came from a scoped request.
+        # accepted. Every deck request sent include_workspace_items=False, and
+        # every one that names a workspace names this one. The requests that
+        # name no workspace are the dashboard's, made in the global scope
+        # before the switch. With the flag always False such a request gets
+        # global decks only, so deck 8 above came from a request that named
+        # the workspace. This pins the wire: the server reads the flag only
+        # for a request that names no workspace.
         deck_scopes = _deck_request_scopes(client)
-        assert {scope for scope in deck_scopes if scope[0] is not None} == {
-            ("workspace-1", False)
-        }, deck_scopes
-        assert not any(mixed for _workspace_id, mixed in deck_scopes), deck_scopes
+        assert ("workspace-1", False) in deck_scopes, deck_scopes
+        assert set(deck_scopes) <= {(None, False), ("workspace-1", False)}, deck_scopes
 
 
 def test_fake_server_client_takes_only_real_client_parameters():
-    """A parameter only the fake takes would let a bad call pass here.
+    """A call the fake wire accepts must be one the real client accepts.
 
     That is the failure this file exists for, one layer down: the handler
-    fakes took ``scope_type``, which the real service rejects. So every
-    parameter of every fake method must be one the ``TLDWAPIClient`` method of
-    the same name takes, with the same kind and default. The fake may take
-    fewer (a call that uses one it lacks fails with ``TypeError`` until the
-    fake models it), never more, and never ``**kwargs``.
+    fakes took ``scope_type``, which the real service rejects.
+    ``_calls_only_the_fake_takes`` says what is compared.
     """
     from tldw_chatbook.tldw_api import TLDWAPIClient
 
-    def parameters(function: Callable[..., Any]) -> dict[str, tuple[Any, Any]]:
-        return {
-            parameter.name: (parameter.kind, parameter.default)
-            for parameter in inspect.signature(function).parameters.values()
-        }
+    checked = [
+        name for name in vars(_FakeServerFlashcardsClient) if not name.startswith("_")
+    ]
+    assert checked, "the fake client has no public methods to check"
+    assert _calls_only_the_fake_takes(_FakeServerFlashcardsClient, TLDWAPIClient) == []
 
-    fake_methods = {
-        name: member
-        for name, member in vars(_FakeServerFlashcardsClient).items()
-        if inspect.iscoroutinefunction(member)
-    }
-    assert fake_methods, "the fake client has no methods to check"
-    for name, fake_method in fake_methods.items():
-        real_method = getattr(TLDWAPIClient, name)
-        real = parameters(real_method)
-        only_fake = sorted(
-            parameter
-            for parameter, shape in parameters(fake_method).items()
-            if real.get(parameter) != shape
-        )
-        assert not only_fake, (
-            f"_FakeServerFlashcardsClient.{name} takes {only_fake} unlike "
-            f"TLDWAPIClient.{name}{inspect.signature(real_method)}"
-        )
+
+class _ControlRealClient:
+    """Stands for the real client in the parameter check's own controls."""
+
+    async def send(self, request_data, *, limit: int = 100): ...
+
+    async def pair(self, first, second): ...
+
+
+def _control_fakes() -> dict[str, type]:
+    class Narrower:
+        async def send(self, request_data): ...
+
+        async def pair(self, first): ...
+
+    class MadeUpKeyword:
+        async def send(self, request_data, *, scope_type=None): ...
+
+    class OtherPositionalName:
+        async def send(self, request): ...
+
+    class SwappedPositionalOrder:
+        async def pair(self, second, first): ...
+
+    class SwallowsKeywords:
+        async def send(self, request_data, **kwargs): ...
+
+    class OtherDefault:
+        async def send(self, request_data, *, limit: int = 50): ...
+
+    class SyncMethod:
+        def send(self, request_data): ...
+
+    class StaticMethod:
+        @staticmethod
+        async def send(request_data): ...
+
+    class MethodTheRealClientLacks:
+        async def other(self): ...
+
+    class SetOnTheInstance:
+        def __init__(self) -> None:
+            self.send = lambda request_data, anything=None: None
+
+    return {fake.__name__: fake for fake in locals().values()}
+
+
+def test_parameter_check_allows_a_fake_that_takes_fewer_parameters():
+    assert (
+        _calls_only_the_fake_takes(_control_fakes()["Narrower"], _ControlRealClient)
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    "fake_name", [name for name in _control_fakes() if name != "Narrower"]
+)
+def test_parameter_check_reports_a_call_only_the_fake_takes(fake_name: str):
+    """Negative controls: each of these fakes accepts a call the real one rejects."""
+    problems = _calls_only_the_fake_takes(
+        _control_fakes()[fake_name], _ControlRealClient
+    )
+    assert problems, f"{fake_name} was not reported"
 
 
 # --- TASK-36949.2 review M-2: the dashboard's no-scope-service fallback -------
