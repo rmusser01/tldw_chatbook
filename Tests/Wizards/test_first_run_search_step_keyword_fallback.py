@@ -100,8 +100,21 @@ async def test_without_the_extras_the_line_under_the_choice_names_keyword_mode()
     assert rows[rows.index("setup-rag-auto-retrieve") + 1] == "setup-rag-keyword-mode"
     assert note.startswith("Keyword mode: ")
     assert "optional search extras aren't installed" in note
-    assert "words" in note and "mean the same thing" in note
-    assert '"keyword search"' in note
+    assert "mean the same thing" in note
+    # Review r1 R1-1: the Library's keyword query ANDs every term (only its
+    # prefix rescue trims function words), so "shares your words" promised
+    # more than it finds: "Tell me the lighthouse code word please" matches
+    # nothing. The copy says what the search needs.
+    assert "contain every word of your message" in note
+    assert "share your message's words" not in note
+    # Review r1 R1-2: only the fallback marks a turn. A BM25 Only profile
+    # searches by keyword by choice and its turns carry no mark, so the
+    # promise is scoped to messages searched by keyword for want of extras.
+    assert (
+        'searched by keyword because the extras are missing is marked '
+        '"keyword search"'
+    ) in note
+    assert "Each message it searches for is marked" not in note
     assert "unavailable" not in body.lower()
     assert "Library search failed" not in body
 
@@ -186,9 +199,13 @@ def test_the_summary_ticks_a_saved_automatic_without_the_extras() -> None:
         "aren't installed"
     )
     assert off.state == wizard_state.ROW_DEFAULT
+    # Review r1 R1-3: scoped to automatic search. The Console's on-request
+    # "Search Library" runs RAG mode without the fallback's opt-in, so without
+    # the extras it still reports RAG unavailable; "only when you ask ·
+    # keyword search" claimed asking would search by keyword.
     assert off.detail == (
-        "only when you ask · keyword search: the optional search extras "
-        "aren't installed"
+        "only when you ask · automatic search would use keyword search: the "
+        "optional search extras aren't installed"
     )
     assert "unavailable" not in on.detail + off.detail
 
@@ -218,14 +235,47 @@ def test_settings_says_what_automatic_retrieval_does_without_the_extras() -> Non
     assert without.startswith(with_extras + " ")
     assert "Automatic retrieval uses keyword search" in without
     assert "optional search extras aren't installed" in without
+    # Review r1 R1-1: the same honest matching rule as the setup step.
+    assert "contain every word of the message" in without
+    assert "share the message's words" not in without
     # A Static renders it with markup on: nothing in it may parse as markup.
     assert "[" not in without
 
 
+@pytest.mark.parametrize("installed", [False, True])
+def test_the_settings_copy_probes_the_extras_when_not_told(
+    monkeypatch, installed
+) -> None:
+    """Review r1 g13-ev-1: the screen calls the helper with no argument, so the
+    probe path is the one users get. Inverting the probe, or a screen that
+    hard-coded the argument, left every other test green."""
+    from tldw_chatbook.UI.Screens.settings_library_rag_defaults import (
+        CONSOLE_AUTOMATIC_KEYWORD_COPY,
+        console_rag_defaults_copy,
+    )
+    from tldw_chatbook.Utils import optional_deps
+
+    probes: list[int] = []
+
+    def probe() -> bool:
+        probes.append(1)
+        return installed
+
+    # The helper imports the probe lazily from this module: patch it there.
+    monkeypatch.setattr(optional_deps, "embeddings_rag_deps_installed", probe)
+
+    copy = console_rag_defaults_copy()
+
+    assert probes == [1]
+    assert (CONSOLE_AUTOMATIC_KEYWORD_COPY in copy) is (not installed)
+
+
 def test_the_settings_card_renders_its_first_line_from_the_helper() -> None:
     """A wiring pin, not a render: the New Console conversations card's first
-    line is the helper's text, so the keyword sentence reaches it (the live
-    check reads the card on screen)."""
+    line is the helper's text, called with no argument so the extras probe
+    decides (review r1 g13-ev-1). The render is pinned by
+    ``test_the_settings_card_shows_the_keyword_sentence_without_the_extras``
+    in Tests/UI/test_settings_rag_keyword_fallback_copy.py."""
     import ast
     from pathlib import Path
 
@@ -240,4 +290,40 @@ def test_the_settings_card_renders_its_first_line_from_the_helper() -> None:
         and getattr(node.func, "id", None) == "console_rag_defaults_copy"
     ]
     assert len(calls) == 1
+    assert not calls[0].args and not calls[0].keywords
     assert "Defaults apply only to chats created after you save" not in source
+
+
+# -- Review r1 R1-6(c) / F1: the model line without the extras ---------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deps", [False, True])
+async def test_the_model_line_says_the_model_needs_the_extras(deps) -> None:
+    """Without the extras no model runs (automatic search is keyword), so the
+    read-only model line names the model the extras would use instead of
+    reading as the one in use, right under the keyword-mode line."""
+    _wizard, step = _rag_step({}, deps=deps)
+    async with _StepHost(step).run_test(size=(120, 40)) as pilot:
+        await _settle(pilot, step)
+        line = str(step.query_one("#setup-rag-model", Static).render())
+    settings_path = f"change it in {rag_state.SEARCH_SETTINGS_PATH}"
+    if deps:
+        assert line == (
+            f"Embedding model: all-MiniLM-L6-v2 · on this computer · {settings_path}"
+        )
+    else:
+        assert line == (
+            "Embedding model (with the search extras): all-MiniLM-L6-v2 · "
+            f"on this computer · {settings_path}"
+        )
+
+
+def test_an_unresolved_model_line_without_the_extras_keeps_the_qualifier() -> None:
+    assert rag_state.embedding_model_line(None, extras_installed=False) == (
+        "Embedding model (with the search extras): see "
+        f"{rag_state.SEARCH_SETTINGS_PATH}."
+    )
+    assert rag_state.embedding_model_line(None) == (
+        f"Embedding model: see {rag_state.SEARCH_SETTINGS_PATH}."
+    )

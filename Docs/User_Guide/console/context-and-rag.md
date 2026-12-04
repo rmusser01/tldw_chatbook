@@ -1144,8 +1144,11 @@ RAG profile ([Settings ▸ RAG](../settings/rag.md)):
   extras (`tldw_chatbook[embeddings_rag]`), cannot load them, so automatic
   search falls back to keyword search: the same Notes, Media and Conversations
   keyword search as BM25 Only, at once and with nothing to load. It finds
-  passages that share your message's words, not ones that only mean the same
-  thing, and the turn's line says **keyword search** (below). This fallback is
+  passages that contain every word of your message (small words like "the"
+  aside), not ones that only mean the same thing, so a few key words find more
+  than a whole sentence does: "lighthouse code word" finds a note that "Tell
+  me the lighthouse code word please" misses. The turn's line says **keyword
+  search** (below); a BM25 Only turn has no such mark. This fallback is
   the Console's automatic search only; Library ▸ Search / RAG in RAG mode still
   reports RAG unavailable without the extras. With the extras installed nothing
   changes: if the service fails to start, the send still pauses.

@@ -219,10 +219,12 @@ CONSOLE_RAG_DEFAULTS_COPY = (
     "Defaults apply only to chats created after you save. "
     "Existing conversations keep their own local policy."
 )
+#: Review r1 R1-1: the Library's keyword query needs every word of the message
+#: (its prefix rescue drops only small function words).
 CONSOLE_AUTOMATIC_KEYWORD_COPY = (
     "The optional search extras aren't installed, so Automatic retrieval uses "
-    "keyword search: it finds passages that share the message's words, not "
-    "ones that only mean the same thing."
+    "keyword search: it finds passages that contain every word of the message "
+    '(small words like "the" aside), not ones that only mean the same thing.'
 )
 
 

@@ -439,7 +439,8 @@ def test_an_openai_model_on_a_loopback_server_is_local() -> None:
 # tests that pinned "— unavailable", the disabled radio, the saved-on reason
 # and the unticked Summary row were rewritten deliberately; the new pins are
 # in test_first_run_search_step_keyword_fallback.py. The extras package stays
-# a secondary line with a copy action, no pip, the real Settings path.
+# a secondary line with a copy action and no pip; the real Settings path is
+# named by the model line above it, no longer by the package line.
 
 
 def _children_ids(step) -> list[str]:

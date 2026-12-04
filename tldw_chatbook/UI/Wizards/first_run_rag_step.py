@@ -175,7 +175,11 @@ class RagStep(SetupStep):
             privacy = self.query_one("#setup-rag-privacy", Static)
         except NoMatches:
             return
-        line.update(rag_state.embedding_model_line(facts))
+        line.update(
+            rag_state.embedding_model_line(
+                facts, extras_installed=self._extras_installed
+            )
+        )
         if facts is not None and facts.cloud:
             privacy.update(rag_state.cloud_privacy_copy())
             privacy.display = True

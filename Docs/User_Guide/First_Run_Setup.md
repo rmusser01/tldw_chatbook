@@ -467,15 +467,22 @@ out" until you choose **Retry**.
 
 Without the optional search extras both choices can still be picked. The
 line under them says what **Search my Library automatically** does then:
-keyword mode. Console's automatic search finds Library passages that share
-your message's words, not ones that only mean the same thing, and each turn
-it searches for is marked "keyword search". Nothing is downloaded for it.
-Resuming setup restores an "automatically" from your saved progress either
-way. Below that, the step names the extras package,
-`tldw_chatbook[embeddings_rag]`, with a **Copy package name** button: it adds
-search by meaning; install it with whatever tool you installed chatbook with,
-then restart chatbook. The Summary's Search row says "keyword search: the
-optional search extras aren't installed", and ticks a saved "automatic".
+keyword mode. Console's automatic search finds Library passages that contain
+every word of your message (small words like "the" aside), not ones that only
+mean the same thing, so a few key words find more than a whole sentence does.
+A turn searched by keyword because the extras are missing is marked "keyword
+search"; a BM25 Only profile always searches by keyword and its turns carry no
+mark. Nothing is downloaded for it, and the model line reads **Embedding model
+(with the search extras)**: the model the extras would use. Resuming setup
+restores an "automatically" from your saved progress either way. Below that,
+the step names the extras package, `tldw_chatbook[embeddings_rag]`, with a
+**Copy package name** button: it adds search by meaning; install it with
+whatever tool you installed chatbook with, then restart chatbook. The
+Summary's Search row ticks a saved "automatic" and says "keyword search: the
+optional search extras aren't installed"; for "only when you ask" it says
+"automatic search would use keyword search", because only automatic search
+falls back: on a profile that uses vectors, the Console's on-request Library
+search still needs the extras.
 
 The Speech step opens with the dictation engine: **No dictation for now**
 (chosen on a first run, writes nothing), **Already available — <engine>** when
