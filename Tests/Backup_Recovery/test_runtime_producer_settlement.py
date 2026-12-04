@@ -347,6 +347,7 @@ async def main():
   if runtime is None:
    await app._shutdown_app_owned_lifecycles()
    await app.tts_service.close()
+   await app.tts_service.wait_closed()
   storage._local_pause_requested=original_request
   maintenance._readmit_native_holds=original_readmit
   manual_type._maintenance_drain=original_drain

@@ -102,3 +102,26 @@ async def test_ordinary_typed_dispatch_keeps_original_chunk_shape():
         assert await anext(stream) == source.text
     finally:
         await stream.aclose()
+
+@pytest.mark.asyncio
+async def test_conversation_consumer_can_pause_and_close_without_draining_the_adapter():
+    source = Source("part")
+    stream = stream_for(source, purpose=ConsoleProviderCallPurpose.CONVERSATION)
+    try:
+        assert await anext(stream) == "part"
+        await asyncio.sleep(0.05)
+        assert 1 <= source.pulls <= 16
+    finally:
+        await stream.aclose()
+    assert await asyncio.to_thread(source.closed.wait, 1)
+
+
+@pytest.mark.asyncio
+async def test_conversation_consumes_a_complete_burst_in_order():
+    class Indexed(Source):
+        def __next__(self):
+            super().__next__()
+            return f"[{self.pulls}]"
+
+    stream = stream_for(Indexed(), purpose=ConsoleProviderCallPurpose.CONVERSATION)
+    assert [part async for part in stream] == [f"[{number}]" for number in range(1, 33)]

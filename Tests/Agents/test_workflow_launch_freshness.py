@@ -19,6 +19,7 @@ from tldw_chatbook.Agents import workflow_run_service as evidence
 from tldw_chatbook.Agents.execution_capacity import current_execution_owner
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint, WorktreeScope
+from Tests.Chat.console_controller_factory import update_app
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -189,7 +190,7 @@ async def dependency_native(native_host, monkeypatch):
     raw = RawCliRuntime(lambda: True)
     raw.arm()
     raw.grant_model_session(h.session.id)
-    h.controller.app.raw_cli_runtime = raw
+    update_app(h.controller, raw_cli_runtime=raw)
     provider = RawShellToolProvider(
         runtime=raw, console_session_id=h.session.id, initial_directory=lambda: h.root
     )

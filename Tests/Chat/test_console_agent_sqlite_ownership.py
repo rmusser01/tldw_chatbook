@@ -14,6 +14,7 @@ from Tests.Chat.test_console_agent_bridge import (
 )
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 
 @pytest.mark.bootstrap_profile
@@ -96,6 +97,7 @@ async def test_dispose_drains_the_physical_worker_not_its_cancelled_awaiter(
     )
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(bridge._gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime._agent_bridge = bridge
     runtime._agent_runs_db = database
@@ -166,6 +168,7 @@ async def test_dispose_waits_for_startup_wake_recovery_native_read(
     )
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(bridge._gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime._agent_bridge = bridge
     runtime._agent_runs_db = database

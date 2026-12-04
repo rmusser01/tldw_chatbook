@@ -15,6 +15,7 @@ from tldw_chatbook.Agents.execution_capacity import WorkOrigin
 from tldw_chatbook.Agents.run_context import use_run_id
 from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
 from tldw_chatbook.Agents.workflow_task_scope import check_current_task_call
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -103,6 +104,7 @@ def task_host(tmp_path, monkeypatch):
             app=SimpleNamespace(console_runtime=runtime),
         )
         runtime.set_agent_bridge(controller._agent_bridge)
+        bind_runtime_app(controller, runtime)
         runtime.set_chat_controller(controller)
         phase = _accept_workflow_phase(controller, attempt.id, session_id="session")
         live = {"allowed": True}
@@ -491,7 +493,7 @@ def test_readonly_binding_never_becomes_workflow_write_authority(task_host):
 def test_effectful_hook_activation_revokes_dispatch_without_running_hook(task_host):
     host = task_host(mode="exclusive")
     host.bind()
-    host.controller.app.console_runtime._run_hooks_engine = object()
+    bound_app(host.controller).console_runtime._run_hooks_engine = object()
     assert not invoke(host, "fs_read", {"path": "source.py"}).ok
 
 
@@ -778,7 +780,7 @@ def test_native_viewless_runtime_identity_survives_detach_but_not_replacement(
 ):
     host = task_host()
     host.bind()
-    del host.controller.app
+    bind_app(host.controller, None)
     assert invoke(host, "fs_read", {"path": "source.py"}).ok
     host.controller._hooks_v2_runtime.set_chat_controller(None)
     assert not invoke(host, "fs_read", {"path": "source.py"}).ok

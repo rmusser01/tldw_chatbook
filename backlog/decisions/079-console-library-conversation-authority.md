@@ -202,6 +202,58 @@ reconstructed. Discard keeps the USER turn, marks the assistant interrupted,
 and settles an accepted queued entry without returning it to pending; later
 queue work stays paused until recovery settles.
 
+**Amended 2026-11-30 (owner decision 14, TASK-33621.209): a Retry response
+rotates its attempt at the press.** The owner chose "Rotate at the press
+(Recommended)": "Add an accepted→accepted edge: the press gives the checkpoint
+a new attempt id (as Retry anyway's existing dispatch_started→dispatch_started
+already does), and it moves to dispatch_started only as the request goes out.
+A refusal before that leaves "never sent / Retry response". Costs one extra
+trace revision per press; not yet built or verified." A Retry response that
+rebuilds its request therefore makes two checkpoint writes. At the press, the
+new edge `accepted -> accepted` gives the checkpoint the Retry's new attempt
+id (also in its frozen authority, whose attempt an `accepted` checkpoint must
+name; the authority's policy, scope and intent stay frozen) and raises its
+revision and the assistant's message version by one. Immediately before the
+provider is invoked, `accepted -> dispatch_started` follows with the same
+attempt; on the agent path the bridge's first primary call that reaches the
+provider makes it. The repository takes `accepted -> accepted` only as this
+rotation: a new attempt id, from the press's own checkpoint revision and
+versions. The same attempt again is refused, a stale checkpoint conflicts, and
+nothing moves back to `accepted`. A Retry response that stops before its
+request goes out (the trace refuses its reservation or binding, its task is
+cancelled) keeps an `accepted` card that offers Retry response; a crash after
+the rotation reopens the same way, and a crash after the second write reopens
+as Retry anyway. Moving the single write to provider entry alone could not
+work: the Retry's mix-in attempt save (`write_attempt`), made before the
+provider and before the trace, refuses an attempt the checkpoint does not
+name, and the trace's reservation binds its call to the mix-in attempt the
+checkpoint names (`bind_attempt_trace_call`); both need the new attempt id
+before the trace reserves. The rotation keeps the closed `accepted` state and
+payload hash; like the existing writes it bumps the message version, so it
+records one more sync-log update. Measured, it adds no trace semantic
+revision (state and content are unchanged), although the option text expected
+one. Retry anyway and a held Retry response are unchanged.
+
+The start names its own press's attempt, and the store and the repository
+refuse it unless the checkpoint is still `accepted` with that attempt. Every
+exit of the press also marks its start refused before the card comes back.
+That mark applies only to a start that has not been written: once a call has
+started the checkpoint, the run's later calls (a fleet child that outlives the
+turn among them) go out as before (review round 3). An unwritten start checks
+the mark on the controller's loop before it writes. So an agent worker that
+outlives a cancelled press can never start the checkpoint or send (review
+rounds 1 and 2). A refused start is handed back as a trace refusal
+before dispatch, and the card keeps Retry response. The trace has already
+committed that call's dispatch start, so the call stays `dispatch_unknown`.
+This is a conservative record of a request that was not sent, and it is
+deliberate. The start must follow the trace's dispatch commit, because the
+trace's binding refusal happens inside that commit. If the start came first,
+a binding refusal would again leave the checkpoint `dispatch_started` with
+nothing sent. The trace lifecycle has no edge from a committed dispatch back
+to `not_dispatched`. A crash between the two writes leaves the same pair: the
+call recovers as delivery unknown, and the card offers Retry response, which
+is true.
+
 Terminal completion and Discard use one expected-revision transaction to write
 the assistant terminal state/content, guard the frozen USER/assistant
 `messages.version` values and both `deleted = 0`, record sync intent, and delete

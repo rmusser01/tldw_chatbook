@@ -19,6 +19,24 @@ class ServerStudyClient(Protocol):
     async def create_flashcard_deck(self, *args: Any, **kwargs: Any) -> Any: ...
     async def create_flashcard_template(self, *args: Any, **kwargs: Any) -> Any: ...
     async def create_flashcards_bulk(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def generate_chat_document(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_chat_document_job_status(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def cancel_chat_document_job(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_chat_generated_documents(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_chat_generated_document(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_chat_generated_document(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def save_chat_document_prompt_config(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def get_chat_document_prompt_config(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def bulk_generate_chat_documents(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_chat_document_generation_statistics(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
     async def create_study_pack_job(self, *args: Any, **kwargs: Any) -> Any: ...
     async def delete_flashcard(self, *args: Any, **kwargs: Any) -> Any: ...
     async def delete_flashcard_deck(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -887,6 +905,90 @@ class ServerStudyService:
         self._enforce(self._deck_action_id("update"))
         response = await self._require_client().end_flashcard_review_session(
             review_session_id
+        )
+        return self._model_to_dict(response)
+
+    async def generate_study_document(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..tldw_api.chat_documents_schemas import GenerateDocumentRequest
+
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().generate_chat_document(
+            GenerateDocumentRequest.model_validate(payload)
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document_job_status(self, job_id: str) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().get_chat_document_job_status(job_id)
+        return self._model_to_dict(response)
+
+    async def cancel_study_document_job(self, job_id: str) -> dict[str, Any]:
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().cancel_chat_document_job(job_id)
+        return self._model_to_dict(response)
+
+    async def list_study_documents(
+        self,
+        *,
+        conversation_id: str | None = None,
+        document_type: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().list_chat_generated_documents(
+            conversation_id=conversation_id, document_type=document_type, limit=limit
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document(self, document_id: int) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().get_chat_generated_document(document_id)
+        return self._model_to_dict(response)
+
+    async def delete_study_document(self, document_id: int) -> dict[str, Any]:
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().delete_chat_generated_document(
+            document_id
+        )
+        return self._model_to_dict(response)
+
+    async def save_study_document_prompt_config(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..tldw_api.chat_documents_schemas import SavePromptConfigRequest
+
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().save_chat_document_prompt_config(
+            SavePromptConfigRequest.model_validate(payload)
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document_prompt_config(
+        self, document_type: str
+    ) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().get_chat_document_prompt_config(
+            document_type
+        )
+        return self._model_to_dict(response)
+
+    async def bulk_generate_study_documents(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..tldw_api.chat_documents_schemas import BulkGenerateRequest
+
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().bulk_generate_chat_documents(
+            BulkGenerateRequest.model_validate(payload)
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document_statistics(self) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = (
+            await self._require_client().get_chat_document_generation_statistics()
         )
         return self._model_to_dict(response)
 

@@ -826,9 +826,9 @@ class SchedulerLoop:
         (`run_reminder_now`/`SchedulingService.run_reminder_now`); this is
         the same check on the scheduled path.
 
-        Refuses ONLY on a positively-read disqualifying row. A missing row
-        or a failed read falls through to dispatch, so this guard can
-        never silently swallow firings it was not written to stop.
+        A queued reminder must still exist, be enabled, and own the selected
+        occurrence. Refresh its payload from that row before invoking the handler.
+        Other task types retain their ownership check, including on a failed read.
 
         Deliberately NOT atomic with the dispatch that follows: a run
         that starts before the disarming CAS completes is the case spec
@@ -849,18 +849,23 @@ class SchedulerLoop:
         try:
             row = await self._offload(reader, task_id)
         except Exception:  # noqa: BLE001
-            logger.exception(
-                "Dispatch-time re-check failed for task {task_id}; dispatching anyway",
-                task_id=task_id,
-            )
-            return True
+            logger.exception("Dispatch-time re-check failed for task {task_id}", task_id=task_id)
+            return task_type != "reminder"
         if not row:
-            return True
+            return task_type != "reminder"
 
         if is_server_scoped_owner(row.get("owner_id")):
             reason = "ownership moved to the server"
         elif row.get("transfer_state") in DORMANT_TRANSFER_STATES:
             reason = "a transfer is in progress"
+        elif task_type == "reminder":
+            # A pop removes an entire batch from the live queue. Reconcile the
+            # captured occurrence with the authoritative row after earlier
+            # handlers have yielded, including a manual run consuming its slot.
+            if not row.get("enabled") or row.get("next_run_at") != task.get("next_run_at"):
+                return False
+            task.update(row)
+            return True
         else:
             return True
 

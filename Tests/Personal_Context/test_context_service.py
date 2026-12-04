@@ -535,8 +535,8 @@ def test_service_read_view_is_version_fenced_and_maps_only_active_workspace(
 
     original = repository.read_export_snapshot
 
-    def racing_read():
-        result = original()
+    def racing_read(**kwargs):
+        result = original(**kwargs)
         service.create_manual_record(
             scope_id=global_scope.scope_id,
             payload=PreferencePayload(subject="race", polarity="like", value="newer"),

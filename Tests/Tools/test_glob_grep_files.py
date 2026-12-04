@@ -18,6 +18,8 @@ from pathlib import Path
 import psutil
 import pytest
 
+from Tests.private_profile import private_profile_test
+
 import tldw_chatbook.Tools.file_operation_tools as fot
 from tldw_chatbook.Tools.file_operation_tools import (
     GlobFiles,
@@ -389,7 +391,8 @@ async def test_grep_files_still_matches_within_the_size_cap(sandbox, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_glob_files_hides_this_apps_own_sqlite_db(monkeypatch):
+@private_profile_test
+async def test_glob_files_hides_this_apps_own_sqlite_db(monkeypatch, request):
     from tldw_chatbook import config as app_config
 
     db_path = app_config.get_chachanotes_db_path()
@@ -404,7 +407,8 @@ async def test_glob_files_hides_this_apps_own_sqlite_db(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_grep_files_cannot_read_this_apps_own_sqlite_db_wal_sidecar(monkeypatch):
+@private_profile_test
+async def test_grep_files_cannot_read_this_apps_own_sqlite_db_wal_sidecar(monkeypatch, request):
     from tldw_chatbook import config as app_config
 
     db_path = app_config.get_chachanotes_db_path()

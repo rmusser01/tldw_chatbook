@@ -122,6 +122,14 @@ class ServerSkillsService:
             )
         )
 
+    async def count_skills(self) -> int:
+        """Return the server registry total, including hidden managed skills."""
+        self._enforce("skills.context.list.server")
+        response = await self._require_client().list_skills(
+            include_hidden=True, limit=1, offset=0
+        )
+        return int(self._dump(response)["total"])
+
     async def get_context(self) -> dict[str, Any]:
         self._enforce("skills.context.list.server")
         return self._dump(await self._require_client().get_skills_context())

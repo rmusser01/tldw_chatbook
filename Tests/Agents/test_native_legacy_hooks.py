@@ -17,6 +17,7 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_workflow_runs import native_workflow_qualified
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 hook_file = _hook_file
 
@@ -379,6 +380,7 @@ async def test_original_prompt_host_owns_outcome_until_transcript_return(
         ensure_run_hooks=h.runtime.ensure_run_hooks,
         hook_permissions_accessor=h.runtime.ensure_hook_permissions,
     )
+    bind_runtime_app(controller, h.runtime)
     h.runtime.set_chat_controller(controller)
     seen = []
     append = h.store.append_message
@@ -590,6 +592,7 @@ async def test_cancelled_original_prompt_unwinds_queued_unstarted_target(native_
         ensure_run_hooks=h.runtime.ensure_run_hooks,
         hook_permissions_accessor=h.runtime.ensure_hook_permissions,
     )
+    bind_runtime_app(controller, h.runtime)
     h.runtime.set_chat_controller(controller)
     release = threading.Event()
     blockers = [h.engine._pool.submit(release.wait, 5) for _ in range(4)]
@@ -641,6 +644,7 @@ async def test_manual_prompt_can_use_reserve_automatic_event_cannot(
         ensure_run_hooks=h.runtime.ensure_run_hooks,
         hook_permissions_accessor=h.runtime.ensure_hook_permissions,
     )
+    bind_runtime_app(controller, h.runtime)
     h.runtime.set_chat_controller(controller)
     original = h.store.append_message
     holds = []

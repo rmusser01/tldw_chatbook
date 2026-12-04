@@ -14,6 +14,7 @@ from tldw_chatbook.Agents.hooks_v2.lifecycle import HookSessionLifecycle
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_workflow_runs import native_workflow_qualified
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
+from Tests.Chat.console_controller_factory import bind_runtime_app, bound_app, update_app
 
 hook_file = _hook_file
 native_console = _native_console
@@ -45,8 +46,9 @@ def opaque_busy(runtime):
 async def event_case(native_console, hook_file):
     rig = native_console
     _save_hooks(hook_file, {})
-    runtime = ConsoleRuntime(rig.controller.app)
+    runtime = ConsoleRuntime(bound_app(rig.controller))
     runtime.set_chat_store(rig.store)
+    bind_runtime_app(rig.controller, runtime)
     runtime.set_chat_controller(rig.controller)
     runtime.ensure_hook_permissions().v2_configuration()
     tasks = []
@@ -661,7 +663,7 @@ async def test_actual_mcp_event_owns_whole_nested_chain_and_independent_command(
     case = event_case
     async with controlled_stdio_client(tmp_path) as client:
         service = await controlled_service(tmp_path, client)
-        case.rig.controller.app.unified_mcp_service = service
+        update_app(case.rig.controller, unified_mcp_service=service)
         tool = HubTool(
             server_key="local:fixture",
             server_label="fixture",
@@ -1036,9 +1038,9 @@ async def test_actual_stop_proposal_consumer_keeps_original_event_hold(
     from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 
     case = event_case
-    case.rig.controller.app.local_chat_conversation_service = ChatConversationService(
+    update_app(case.rig.controller, local_chat_conversation_service=ChatConversationService(
         case.rig.store.persistence.db
-    )
+    ))
     engine = case.runtime.ensure_hooks_v2(
         case.rig.session.id,
         (

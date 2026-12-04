@@ -144,6 +144,8 @@ Expand **Import pack & size**, enter the downloaded `.tldw-persona-vpack` file's
 path, and choose **Apply**. This installs an independent Buddy; it does not create
 a Persona. Enable the Buddy and choose a conversation or workspace to follow.
 
+Keep the reviewed archive in place until Apply finishes. Chatbook rechecks its file identity and contents before activation. Replacing the file during import requires a fresh review, even if the new copy has the same bytes.
+
 Use a full local path or `~/Downloads/trenchcoat.tldw-persona-vpack`. Matching
 quotes around a pasted path are accepted. Download the actual archive using
 GitHub's **Download raw file** button; a GitHub page address or a saved HTML page

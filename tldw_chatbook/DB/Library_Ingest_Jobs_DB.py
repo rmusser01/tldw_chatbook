@@ -52,6 +52,8 @@ class LibraryIngestJobLinkConflictError(RuntimeError):
 @declare_store(
     "db.library_ingest_jobs",
     closer="close",
+    # One connection serves every thread, so a finite worker that opened it
+    # must not close it under the others (TASK-41052).
     finite_worker=False,
     shared_connection=True,
 )

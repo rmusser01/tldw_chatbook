@@ -8,6 +8,7 @@ bookkeeping must leave it unbuilt when no review ever started.
 import pytest
 
 from Tests.Chat.test_console_close_fence_composition import rig
+from Tests.Chat.console_controller_factory import bound_app
 
 
 def test_stop_leaves_review_owner_unbuilt():
@@ -183,7 +184,7 @@ async def test_view_attach_installs_presenter_and_presents_pending_originals():
     controller = SimpleNamespace(_code_review=coordinator)
 
     wiring.attach_review_presenter(controller, app)
-    assert controller.app is app
+    assert bound_app(controller) is app
     assert controller.review_report_presenter is wiring.present_code_review_original
     first = controller._review_present_task
     runtime._attached_generation = 2  # a fresh claim while the first pass runs

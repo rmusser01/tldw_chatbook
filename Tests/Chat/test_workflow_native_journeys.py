@@ -13,6 +13,7 @@ import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -118,7 +119,7 @@ async def correction_journey(private, mode="correction"):
     provider = CorrectionProvider()
     rig = await build_workflow_rig(private, None, provider, native_fleet_consumers=True)
     root = Path(rig.workflow.request.binding.locator)
-    app = rig.controller.app
+    app = bound_app(rig.controller)
     session = rig.store.sessions()[0]
     raw = app.raw_cli_runtime
     assert rig.runtime.ensure_run_hooks() is rig.runtime.run_hooks_engine

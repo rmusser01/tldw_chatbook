@@ -2681,8 +2681,6 @@ def _load_settings_uncached(
         # [skills] disabled_builtins is read from app_config on every skills
         # read (TASK-32954); without this a disabled built-in returned on restart.
         "skills": copy.deepcopy(toml_config_data.get("skills", {})),
-        "agents": copy.deepcopy(toml_config_data.get("agents", {})),
-        "tools": copy.deepcopy(toml_config_data.get("tools", {})),
         # [analysis_defaults] is the Library's analysis provider/model/call
         # shape: the Media reader's Generate, bulk Analyze and
         # Analyze-after-import all resolve it from app_config through
@@ -2691,9 +2689,11 @@ def _load_settings_uncached(
         # reported "no provider configured" for every user (TASK-34000.5,
         # review finding L-02). Tests/test_config_load_settings_table_guard.py
         # fails on the next table a reader needs that this dict drops.
-        "analysis_defaults": copy.deepcopy(
-            toml_config_data.get("analysis_defaults", {})
-        ),
+        # [network] is for Settings ▸ Network; clients read the CLI config (TASK-41050).
+        **{
+            table: copy.deepcopy(toml_config_data.get(table, {}))
+            for table in ("agents", "tools", "analysis_defaults", "network")
+        },
         # Single User
         "SINGLE_USER_FIXED_ID": single_user_fixed_id,
         # Auth
