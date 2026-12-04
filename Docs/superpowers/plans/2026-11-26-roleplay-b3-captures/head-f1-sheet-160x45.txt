@@ -1,0 +1,45 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+──────────────────────────────────────────╭──────────────────────────────────────────────────────────────────────────╮──────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm    │                                                                          │ provider not ready · Settings ›   Local
+Characters — who the AI plays · 28        │  Roleplay keys — Characters · list (Brother Anselm open)                 │
+ Kind:     Characters    Personas    Dicti│  Notes:                                                                  │
+┌─────────────────────────────────────────│  - Escape never leaves Roleplay: a field > leave it (an editor's field   │─────────────────────────────────────────┐
+│                                         │  > its Cancel) · a chat transcript > back to chats · an open editor >    │                                         │
+│ ╭─ Characters 28 ─────────────────────╮╭│  cancel the edit · the work pane > the list · the list > clear the       │╮┌─────────────────────────────────────┐ │
+│ │  Library                 Import… <  │││  search, then the marks, then the kind strip · the kind strip >          │││                                     │ │
+│ │ │ Search… /          Name Tag + New │││  nothing.                                                                │││  Inspector                       >  │ │
+│ │ █   Ada (Debugging Partner)         │││  - Letters act on the kind strip, a list or a pane grip only: never      │││ Selected: Brother Anselm            │ │
+│ │ █   ARIA-7                          │││  while typing, never on a button. More: User Guide > Roleplay.           │││ Type: character                     │ │
+│ │ █▸  Brother Anselm                  │││  - ctrl+s saves the character or persona editor you are in; anywhere     │││ Validation: OK                      │ │
+│ │ █   Captain Isolde Varga            │││  else it does nothing.                                                   │││ Conversations (0)                   │ │
+│ │ █   Chef Auguste                    │││  Shortcuts:                                                              │││   Search this character's chats     │ │
+│ │ █   Coach Pemberton                 │││    Now (Characters list):                                                │││  No saved conversations.            │ │
+│ │ █   Default Assistant               │││      enter: open                                                         │││                                     │ │
+│ │ █   Detective Rosa Calderón         │││      n: new                                                              │││ Readiness                           │ │
+│ │ █   Dungeon Master Vex              │││      i: import                                                           │││ Chat now blocked: openai is not     │ │
+│ │ █   Grumpy Barista Bot              │││      m: mark                                                             │││ ready: Missing API key. Set         │ │
+│ │ █   Hana Kobayashi                  │││      s: sort                                                             │││ OPENAI_API_KEY or add api_key under │ │
+│ │ █   Kestrel                         │││      del: delete row or marked (asks)                                    │││ [api_settings.openai].              │ │
+│ │ █   Lady Evangeline Thornwood       │││      esc: Kind strip                                                     │││              Chat now               │ │
+│ │ █   Luna — Night Marke…une Teller   │││    Find and move:                                                        │││        Send to Console draft        │ │
+│ │ █   Marisol the Herbalist           │││      c p d l: Characters, Personas, Chat dictionaries, Lore books        │││             Export JSON             │ │
+│ │ █   Mo                              │││      [ ]: previous/next kind                                             │││             Export PNG              │ │
+│ │ █   Nyx                             │││      /: search this kind                                                 │││          Export Actor Pack          │ │
+│ │ █   Old Man Willow                  │││      ctrl+f: search this kind                                            │││              Duplicate              │ │
+│ │ █   Pip the Courier                 │││      ctrl+n: new                                                         │││               Delete                │ │
+│ │ █   pixel-migu                      │││      F6 / shift+F6: next/previous pane                                   │││            Manage Buddy             │ │
+│ │ █   Professor Bartholo…th Archive   │││      tab / shift+tab: stays inside Roleplay                              │││             Show Buddy              │ │
+│ │ █   Samira “Sammy” Vadem            │││  │                                                                    │  │││             Close Buddy             │ │
+│ │ █   Ser Corwin of the Ashen Vale    │││  │                                                                    │  │││            Disable Buddy            │ │
+│ │ █   Sir Reginald the Unready        │││  │                                                                    │  │││                                     │ │
+│ │ █   Spanish Tutor Elena             │││  │                                                                    │  │││                                     │ │
+│ │ █   The Lighthouse Keeper           │││  │                                                                    │  │││                                     │ │
+│ │ █   Wren Halloway                   │││  └────────────────────────────────────────────────────────────────────┘  │││                                     │ │
+│ │ █   Zed, the Retired Assassin       │││                                                                          │││                                     │ │
+│ │ █                                   │││       Close                                                              │││                                     │ │
+│ │ █                                   │││                                                                          │││                                     │ │
+│ ╰────────────────────────── #3 of 28 ─╯╰╰──────────────────────────────────────────────────────────────────────────╯╯└─────────────────────────────────────┘ │
+│                                                                                                                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark | s sort | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit
