@@ -284,9 +284,7 @@ def _sources(*, media_db=None, chachanotes_db=None, item_types):
         elif kind == "note":
             iterator = _iter_note_entries(database, 100)
         else:
-            iterator = _iter_conversation_entries(
-                database, 100, messages_per_conversation=None
-            )
+            iterator = _iter_conversation_entries(database, 100)
         for entry in iterator:
             key = entry.document["id"]
             if key in entries or len(entries) >= _LIMIT:

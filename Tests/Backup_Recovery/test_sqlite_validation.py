@@ -17,6 +17,8 @@ from Tests.Backup_Recovery.test_domain_owners import (  # noqa: F401
 from Tests.Backup_Recovery.test_operational_owners import STORES, operational_adapter
 from Tests.Backup_Recovery.test_participant_lifetimes import (
     local_root as local_root,  # noqa: PLC0414
+    # Register the cleanup fixture used by domain_store and study_store.
+    opened as opened,  # noqa: PLC0414
 )
 from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
 from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
@@ -909,14 +911,22 @@ def native_rag_indexing_candidate(tmp_path):
 
 
 @pytest.mark.parametrize("migrate", [False, True])
-def test_native_rag_indexing_schema_zero_survives_restricted_validation(
-    native_rag_indexing_candidate, migrate
+@pytest.mark.parametrize(("version", "has_cache"), [(0, False), (0, True), (1, True)])
+def test_native_rag_indexing_schema_survives_restricted_validation(
+    native_rag_indexing_candidate, migrate, version, has_cache
 ):
     from tldw_chatbook.DB.RAG_Indexing_DB import RAGIndexingDB
 
     owner, path, expected = native_rag_indexing_candidate
+    if version == 0:
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("DROP TABLE projection_items")
+            if not has_cache:
+                db.execute("DROP TABLE embedding_cache")
+            db.execute("PRAGMA user_version = 0")
+            db.commit()
     assert validate_candidate(owner, path, Event(), migrate=migrate) == ()
-    assert validation.validated_schema_version(owner, path, Event()) == 0
+    assert validation.validated_schema_version(owner, path, Event()) == (1 if migrate else version)
     store = RAGIndexingDB(path)
     try:
         assert store.get_indexed_item_info("retained-note", "note") == expected

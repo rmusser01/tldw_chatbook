@@ -367,6 +367,11 @@ class ChromaVectorStore:
             logger.info(f"Using collection: {self.collection_name}")
         return self._collection
 
+    @property
+    def indexing_collection_id(self) -> str:
+        """Identify this physical collection independently of query configuration."""
+        return f"{self.persist_directory}:{self.collection.id}"
+
     @timeit("vector_store_add_documents")
     @store_operation
     @activation_guarded
