@@ -16,6 +16,11 @@ only the full run reaches) are recorded as `broad input` notes, and the plan
 still runs what the light job can run of them. When the PR changes UI source
 (UI_SOURCE_PREFIXES) or edits the UI lane's own job, the UI Fast Lane runs too.
 PRs into main, the nightly run and the `ci:full` label still run everything.
+
+TASK-45217 (2026-12-04): a PR that adds or modifies an application module
+without changing UI source also runs, in the light job, the UI-gate (census)
+test files that import that module, cheapest first within
+GATED_BUDGET_SECONDS of recorded time. Before, nothing ran them on such a PR.
 """
 
 from __future__ import annotations
@@ -131,6 +136,26 @@ UI_DEPENDENCY_MANIFESTS = ("pyproject.toml", "requirements*.txt")
 # shards and streams, so the PR that makes it runs the lane on the new deal
 # instead of leaving its first run to the next unrelated UI PR.
 UI_DEAL_FILES = ("scripts/ui_lane_durations.json", "scripts/ui_lane_serial_only.txt")
+# TASK-45217: a PR that changes an application module (`.py` under
+# tldw_chatbook/, added or modified) without changing UI source skips the UI
+# lane, so nothing ran the UI-gate (census) test files that import the module.
+# PR 3878 turned one red that way, and it then failed the UI lane of later,
+# unrelated PRs. The light job now runs those files: per changed module the
+# census files that import or name it (_module_readers), cheapest first by the
+# UI lane's recorded seconds (UI_DURATIONS; an entry without a time is charged
+# GATED_UNTIMED_SECONDS, as the lane's deal charges it), dealt in turn across
+# the changed modules. A file is added only while it fits what is left of
+# GATED_BUDGET_SECONDS and of the 20-file cap, after everything else the plan
+# selects. A sample, like the other samples here: a file that costs more than
+# the budget never runs this way, and the nightly run covers the rest. Measured
+# on the 76 PRs merged into dev from 2026-11-29 to 2026-12-04: 120 s adds files
+# to 24 of them, a median of 2 files and 41 s, at most 149 s.
+UI_DURATIONS = UI_DEAL_FILES[0]
+GATED_BUDGET_SECONDS = 120
+GATED_UNTIMED_SECONDS = 6.0
+# The light job gives each file its own pytest process (run_light.py), which
+# the lane's recorded seconds do not hold: charged per file on top of them.
+GATED_PROCESS_SECONDS = 5.0
 # At most this many `broad input` notes, so a wide PR's reason stays readable.
 BROAD_NOTES = 5
 # Preflight annotates each of them (TASK-43230 review I2), so a PR author
@@ -379,11 +404,19 @@ def _module_readers(
     readers fail to load or patch it (TASK-43230 review M1)."""
     package, _, last = module.rpartition(".")
     dotted = _word(module)
+    # `from <package> import` is the only spelling of the from-import checked
+    # below (spaces or a line join may sit between its tokens), so a file
+    # without it is not parsed: a changed module named `config` would otherwise
+    # parse every file holding that word (TASK-45217).
+    spaced = r"(?:\s|\\)*\.(?:\s|\\)*".join(map(re.escape, package.split(".")))
+    from_package = re.compile(rf"\bfrom(?:\s|\\)+{spaced}(?:\s|\\)+import\b")
     readers = []
     for name in index.get(last, []):
         text = corpus[name]
         if dotted.search(text):
             readers.append(name)
+            continue
+        if not from_package.search(text):
             continue
         tree = _parse(text)
         if tree is not None and any(
@@ -395,6 +428,29 @@ def _module_readers(
         ):
             readers.append(name)
     return readers
+
+
+def _gated_seconds(root: Path, census: list[str]) -> dict[str, float] | None:
+    """Seconds per UI-gate test file in the light job: the recorded serial
+    seconds of its census entries (UI_DURATIONS), summed, plus
+    GATED_PROCESS_SECONDS for its own pytest process. An entry without a time
+    is charged GATED_UNTIMED_SECONDS, as the lane's deal charges it. None when
+    the recording cannot be read, so that no file is run on a guessed cost."""
+    try:
+        rows = json.loads((root / UI_DURATIONS).read_text(errors="replace"))["entries"]
+        if not isinstance(rows, dict):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    cost: dict[str, float] = {}
+    for entry in census:
+        row = rows.get(entry)
+        seconds = row.get("seconds") if isinstance(row, dict) else None
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            seconds = GATED_UNTIMED_SECONDS
+        name = entry.split("::", 1)[0]
+        cost[name] = cost.get(name, GATED_PROCESS_SECONDS) + seconds
+    return cost
 
 
 def _folder_readers(
@@ -764,6 +820,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
     targets = set(BASE_TESTS)
     changed: list[str] = []  # the PR's own changed test files, kept first
     samples: list[dict] = []  # per changed module or data file (see below)
+    product: list[str] = []  # added or modified application modules (TASK-45217)
     for status, path in changes:
         subsystem = next((key for key in SUBSYSTEM_TESTS if path.startswith(key)), None)
         # A removed module too: its subsystem smoke is the check that its
@@ -788,6 +845,12 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
                     path, tests_corpus(), sampleable, first, token_index(), shared()
                 )
         elif not path.startswith("Tests/"):
+            if (
+                status in {"A", "M"}
+                and path.startswith("tldw_chatbook/")
+                and path.endswith(".py")
+            ):
+                product.append(path)  # its UI-gate importers, below (TASK-45217)
             continue  # docs, backlog, census files and other sources: smoke only
         else:
             # Only an own file the light job can run: one no lane runs whole, or
@@ -941,6 +1004,44 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
                 continue
             own.append(pick)
         notes.append(f"{pick.split('::', 1)[0]} runs below {path}")
+    # TASK-45217: the UI-gate files that import a changed application module,
+    # last, so they take only the room and the seconds nothing else used. With
+    # UI source in the change the UI lane runs the whole census instead.
+    census = [t for t, ids in steps.items() if "ui-census" in ids]
+    ui_source = any(p.startswith(UI_SOURCE_PREFIXES) for _, p in changes)
+    if product and census and not ui_source:
+        cost = _gated_seconds(root, census)
+        if cost is None:
+            notes.append(f"UI-gate importers not run: {UI_DURATIONS} could not be read")
+            cost = {}
+        queues = []  # per changed module: its census readers, cheapest first
+        gated: set[str] = set()
+        for path in product:
+            module = _module_name(path)
+            # Only a census file can be picked, so only census files are searched.
+            last = module.rpartition(".")[2]
+            named = {last: [f for f in token_index().get(last, []) if f in cost]}
+            readers = _module_readers(module, tests_corpus(), named)
+            gated.update(readers)
+            queues.append(iter(sorted(readers, key=lambda f: (cost[f], f))))
+        left = float(GATED_BUDGET_SECONDS)
+        while queues and len(own) < LIGHT_FILE_CAP:
+            more = []
+            for queue in queues:  # in turn: each module's next cheapest file
+                if len(own) >= LIGHT_FILE_CAP:
+                    break
+                name = next((f for f in queue if f not in own and runnable(f)), None)
+                if name is None or cost[name] > left:
+                    continue  # nothing more of this module's fits
+                own.append(name)
+                left -= cost[name]
+                more.append(queue)
+            queues = more
+        if gated:
+            notes.append(
+                f"ran {len(gated & set(own))} of {len(gated)} UI-gate files that import"
+                f" the changed application modules ({GATED_BUDGET_SECONDS} s budget)"
+            )
     for e in samples:
         ran = sum(f in own for f in e["sample"])
         path, kind = e["path"], e["kind"]
