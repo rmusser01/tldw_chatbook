@@ -8,7 +8,7 @@ references:
 - tldw_chatbook/Personal_Context/service.py
 - tldw_chatbook/Personal_Context/repository.py
 - tldw_chatbook/Personal_Context/context_service.py
-updated_date: 2026-12-02 19:31
+updated_date: 2026-12-04 02:49
 ---
 
 ## Description
@@ -48,8 +48,9 @@ Reason: retain the same profile-wide compatibility, authorization and authentica
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Ordinary authorized context views skip proposal head selection and body decryption inside the existing SQLite read transaction. Full exports retain all proposal heads by default, and the profile-wide legacy/native compatibility guard runs before reading any projection. Global/workspace authority and concurrent version checks remain in place. A real encrypted fixture with 1/16/64/256/512 terminal proposals authenticated 0 proposal bodies and exactly 26 manifests per send at every size (previously N and N+26). The five-run authorized-view median stayed 30.44–36.79 ms. Verified locked/incompatible reads, post-read policy and mapping races, record selection, proposal-inclusive export, fixed send costs, offline/barrier routes: 235 targeted tests plus 22 send and owner tests passed. Ruff and git diff --check passed. ADR-102/192 apply.
-<!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
+The #3919 integration repair now uses one snapshot-local decoder for scope, record and proposal heads. Each read retains its consumer identity and SQLite transaction. Full exports still include proposals by default. Ordinary sends still skip the proposal query and decryption. All 203 selected export, context, compatibility and proposal cases passed, including the concurrent SQLite export and the historical-proposal read counter. The module and its size limit now measure 4,990 lines.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
