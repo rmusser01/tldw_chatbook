@@ -28,11 +28,12 @@ from tldw_chatbook.Chat.console_trace_final_values import (
     rewritten_history_revision_id,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
-    TURN_CONTEXT_SOURCES,
     ProviderArtifactTraceProvenance,
     TraceProvenance,
     TraceProvenanceSource,
     current_turn_source_revision_id,
+    is_turn_context_descriptor,
+    turn_context_source,
 )
 
 if TYPE_CHECKING:
@@ -269,10 +270,8 @@ def _shape(
 
 
 def _is_project_row(descriptor: TraceProvenance) -> bool:
-    return (
-        type(descriptor) is ProviderArtifactTraceProvenance
-        and descriptor.source in TURN_CONTEXT_SOURCES
-    )
+    # Project context or a run hook's context (ADR-337 amendment 2026-11-30).
+    return is_turn_context_descriptor(descriptor)
 
 
 def _after_action_proof(
@@ -635,7 +634,8 @@ def validate_rewritten_tail(
         reserved_call_id: The reserved call being bound.
         removed_start: First sequence the bound replacement removes.
         values: The provider values of ``descriptors``; a saved generated
-            image's row is proven again by its value (TASK-33621.215).
+            image's row is proven again by its value (TASK-33621.215), and
+            each turn-context row's marker against its source.
         kept_values: The bound values of the kept rows the witness names as
             saved generated images (``kept_image_ids``), oldest first.
 
@@ -649,8 +649,22 @@ def validate_rewritten_tail(
     )
 
     conversation_id = _conversation_id(cursor, repository, owner_id)
+    context = witness.project_context_count
     if (
         not witness.matches_descriptors(tuple(descriptors))
+        or (context and len(values) != len(descriptors))
+        # Each turn-context row's marker names its artifact's source, as the
+        # completed-turn binding checks (ADR-337 amendment 2026-11-30).
+        or any(
+            not isinstance(value, Mapping)
+            or value.get("role") != "user"
+            or turn_context_source(value) is not getattr(descriptor, "source", None)
+            for descriptor, value in zip(
+                descriptors[len(descriptors) - context :],
+                values[len(values) - context :],
+                strict=True,
+            )
+        )
         or current_turn_id is None
         or conversation_id is None
     ):

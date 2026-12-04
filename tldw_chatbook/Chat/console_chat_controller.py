@@ -461,12 +461,6 @@ from tldw_chatbook.Agents.builtin_tool_gate import (
 #: task-31385: environment override for ``[console] interrupt_bell``
 #: (environment -> config.toml -> default, like every other setting).
 INTERRUPT_BELL_ENV_VAR = "TLDW_CONSOLE_INTERRUPT_BELL"
-# Shown in the hook row in place of a UserPromptSubmit hook's context while
-# Capture is On; the context is not sent for that turn, even if it then goes
-# out with Send without capture (owner ruling 2026-11-26; TASK-33620.1.18.1.6).
-HOOK_CONTEXT_WITHHELD_NOTICE = (
-    "Hook context not sent while Capture is On. Turn Capture Off to send hook context."
-)
 
 
 def _bool_or_none(value: object) -> bool | None:
@@ -11320,18 +11314,17 @@ class ConsoleChatController:
                     queue_entry_id=queue_entry_id,
                 )
             hook_context = outcome.context if outcome is not None else ""
-        if hook_context and capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
-            # Trace capture cannot yet own a turn carrying the hook's provider-only
-            # row (TASK-33620.1.18.1.6/.9): withhold it, and say so in its row.
-            # The whole turn keeps it withheld, including Send without capture
-            # after a trace pause: the row stays true and recovery stays exact.
-            hook_context = HOOK_CONTEXT_WITHHELD_NOTICE
-        elif hook_context:
+        if hook_context:
             # Freeze the model-visible half before either acceptance path seals
             # its request. The SYSTEM audit row is excluded from future history.
+            # The marker makes trace capture record it as this turn's own
+            # hook_context component (TASK-33620.1.18.1.9); it never reaches
+            # the provider.
+            from .console_trace_row_sources import run_hook_context_row
+
             provider_messages = [
                 *provider_messages,
-                {"role": ConsoleMessageRole.USER.value, "content": hook_context},
+                run_hook_context_row(hook_context),
             ]
         if echoed_user is not None and turn_context.prompt_mixins.items:
             from .console_prepared_request import compose_current_mixin_messages

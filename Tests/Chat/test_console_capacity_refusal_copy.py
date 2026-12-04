@@ -500,12 +500,19 @@ async def test_buddy_refuses_overflow_when_the_only_exchange_is_kept(tmp_path, m
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("close_idle_handles", "shut_down_console_controllers")
-async def test_a_captured_retry_excludes_withheld_hook_context_from_its_budget(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("fits", [True, False], ids=["fitting", "oversized"])
+async def test_a_captured_retry_budgets_the_hook_context_it_sends(
+    tmp_path, monkeypatch, fits
 ):
+    """A run hook's context is sent with Capture On too (ADR-337 amendment
+    2026-11-30, TASK-33620.1.18.1.9), so a captured Retry's replay admission
+    budgets it, as dispatch will send it. A context that fits goes out after
+    the user's message and is captured; one that cannot fit refuses the Retry
+    before it is committed, and nothing is sent."""
     from Tests.Chat.test_console_trace_action_calls import _calls, _console, _failed_turn
     from tldw_chatbook.Agents.run_hooks import HookOutcome
 
+    context = " x" * (20 if fits else 1600)
     replies = []
     async with _console(
         tmp_path, monkeypatch, project=False, hosted=True, plain_path=True, replies=replies
@@ -521,7 +528,7 @@ async def test_a_captured_retry_excludes_withheld_hook_context_from_its_budget(
             return prepare(*args, **(kwargs | {"context_window_override_tokens": 1024}))
 
         async def legacy_hook(*_args, **_kwargs):
-            return HookOutcome(context=" x" * 1600)
+            return HookOutcome(context=context)
 
         monkeypatch.setattr(app.gateway, "resolve_for_send", resolve_small)
         monkeypatch.setattr(app.gateway, "prepare_chat_request", prepare_small)
@@ -534,9 +541,15 @@ async def test_a_captured_retry_excludes_withheld_hook_context_from_its_budget(
 
         result = await app.controller.retry_message(failed.id)
 
+        if not fits:
+            assert not result.accepted, "the oversized Retry was committed"
+            assert "Your message was not sent" in result.visible_copy
+            assert len(app.sent) == sent_before
+            assert len(_calls(app)) == calls_before
+            return
         assert result.accepted, result.visible_copy
         assert len(app.sent) == sent_before + 1
-        assert app.wire()[-1] == {"role": "user", "content": "And now?"}
+        assert [row["content"] for row in app.wire()[-2:]] == ["And now?", context]
         assert [call[:2] for call in _calls(app)[calls_before:]] == [("retry", "complete")]
 
 

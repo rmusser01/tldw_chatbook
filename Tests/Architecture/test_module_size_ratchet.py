@@ -436,7 +436,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
+    # 2026-12-03, TASK-33620.1.18.1.9 (rebased onto dev 6d60c2b7b1): -7,
+    # 29046 -> 29039, exact measurement. The Capture On hook-context
+    # withholding and its notice are gone; the row the hook adds comes from
+    # console_trace_row_sources.py.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29039,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1343,7 +1347,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.181 (owner rule 2026-10-04: raise by the change's
     # own lines): +3, exact measurement. That factory copies
     # the admitted request's re-dispatch mark.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10177,
+    # 2026-11-30, TASK-33620.1.18.1.9 (owner rule 2026-10-04: raise by the
+    # change's own lines): +7, 10,177 -> 10,184, exact measurement. The agent
+    # trace classifies a run hook's marked context row as hook_context and
+    # may reuse its admitted descriptor.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10184,
     "tldw_chatbook/Notes/file_notes_git_service.py": 11400,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
@@ -1776,7 +1784,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.215 review round 1 (same rule, growth only):
     # 7181 -> 7190 (+9), exact measurement. Binding hands the kept image rows'
     # bound values to the rewritten-tail recheck.
-    "tldw_chatbook/Chat/console_trace_service.py": 7190,
+    # 2026-12-03, TASK-33620.1.18.1.9 (rebased onto dev 6d60c2b7b1; same
+    # rule): 7190 -> 7197 (+7), exact measurement. The message tail and the
+    # completed-context finder take the turn-context family (project or
+    # hook context), and the replacement-attempt proof finds the current
+    # user's parent past a run hook's rows (history_parents).
+    "tldw_chatbook/Chat/console_trace_service.py": 7197,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
@@ -1815,7 +1828,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-26, TASK-42564: a ready preset alternate the fallback runtime's
     # refuse hook declines is skipped visibly, like an unready one (+3),
     # 4175 -> 4178 (round 27, on dev 9926834bc8).
-    "tldw_chatbook/Agents/agent_runtime.py": 4178,
+    # 2026-11-30, TASK-33620.1.18.1.9 PR review (owner rule 2026-10-04: raise by
+    # the change's own lines): 4178 -> 4181 (+3), exact measurement. A run's
+    # retained transcript leaves a run hook's context out, as project context.
+    "tldw_chatbook/Agents/agent_runtime.py": 4181,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

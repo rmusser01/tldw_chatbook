@@ -84,20 +84,15 @@ async def refuse_turn_action(
     mode = controller._compaction_mode_for(session)
     if mode is ContextCompactionMode.OFF:
         return None
-    from tldw_chatbook.Chat.console_action_capture import (
-        MIXIN_UNAVAILABLE_COPY,
-        HookContextRow,
-    )
+    from tldw_chatbook.Chat.console_action_capture import MIXIN_UNAVAILABLE_COPY
     from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
     from tldw_chatbook.Chat.console_prepared_request import compose_current_mixin_messages
     from tldw_chatbook.Chat.console_prompt_mixin_models import MixinSnapshotUnavailableError
 
-    # Use the same inputs as dispatch while leaving the saved trace source alone.
-    budget_messages = [
-        row for row in provider_messages
-        if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF
-        or not isinstance(row, HookContextRow)
-    ]
+    # Use the same inputs as dispatch while leaving the saved trace source
+    # alone. A run hook's context row is sent in both capture modes (ADR-337
+    # amendment 2026-11-30, TASK-33620.1.18.1.9), so it is budgeted in both.
+    budget_messages = list(provider_messages)
     mixins = turn_context.prompt_mixins
     if mixins.items:
         anchor_id = mixin_anchor_id or next(

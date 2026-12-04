@@ -318,6 +318,7 @@ def test_final_binding_rechecks_the_proof(branch, anchor, change):
             owner_id=OWNER,
             witness=witness,
             descriptors=tuple(incoming),
+            values=(None,) * len(incoming),  # no turn-context row to check
             current_turn_id=current,
         )
 
@@ -392,6 +393,7 @@ def test_only_a_run_hooks_row_between_history_rows_is_passed_over(
             owner_id=OWNER,
             witness=witness,
             descriptors=tuple(incoming),
+            values=(None,) * len(incoming),  # no turn-context row to check
             current_turn_id=branch.q3,
         )
 

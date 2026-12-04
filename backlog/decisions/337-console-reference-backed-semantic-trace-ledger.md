@@ -1733,6 +1733,156 @@ under that meaning; no proof reads it as the turn's answer, and the next message
 are captured (bare, AGENTS.md, mix-ins and both, on the agent and plain paths,
 and after startup recovery).
 
+### Amendment recorded 2026-11-30: a run hook's context is its own turn component (TASK-33620.1.18.1.9, TASK-33620.1.18.1.10)
+
+Status: approved by the owner on 2026-11-30 ("Approve as written (Recommended)"),
+after two reviews checked the text against the code. The same day the owner
+decided to support forks and `/rewind` (point 7), and to leave the Capture Off
+Regenerate limit (point 8) to TASK-33620.1.18.1.14.
+Point 1's wording was clarified after the approval (the compactable-history
+category and the Compact now limit); no rule changed.
+Reconciled on 2026-12-03 (the owner approved this note the same day, "Approve
+the note (Recommended)"), when TASK-33620.1.18.1.9 was rebased onto dev
+6d60c2b7b1. Three owner-approved amendments of the same day now govern parts of
+points 7 and 8, and the code follows them:
+- The TASK-33621.220 amendment (decision 5; its reach kept by decision 12):
+  an ordinary rewritten tail may end with the turn's own context rows of
+  either kind. This lifts point 7's "never with project context or a mix of
+  both" and its first remaining refusal. An agent-path `/rewind`, or a send
+  after deleting the last turn, is captured when its request carries context
+  rows (hook context or AGENTS.md). With none, it stays refused: a one-row
+  replacement with no live checkpoint. The hook-only rule and the agent-path
+  gate were removed from the rewritten-tail proof in the rebase.
+- Decision 9 (TASK-33621.208): the first message in an agent-path fork of an
+  AGENTS.md chat is captured, with or without a hook (point 7's second
+  refusal).
+- The re-record amendment (TASK-33621.207, TASK-33621.216, TASK-42658): after
+  a Stop before any response, the next message records that turn again. With a
+  hook's context it does too, on both paths (measured), so point 8's
+  stopped-reply limit no longer holds.
+
+The Capture Off Regenerate limit stays (TASK-33620.1.18.1.14), as the
+TASK-33621.220 amendment's point 4 also says.
+
+This is the full support the owner's 2026-11-26 ruling on TASK-33620.1.18.1.6
+asked for next ("Notice now, full support next"; option C there). Until it,
+a `UserPromptSubmit` run hook's context was withheld while Capture was On,
+with a notice in its hook row, because the ledger could not own a turn whose
+request carried it; the 2026-11-29 amendment's "Prompt hook context" reading
+did the same for replayed turns and named this task as its replacement. The
+notice and the withholding are gone: the context is sent in both capture
+modes, by a new send and by every replay that runs the hook.
+
+1. **Its own component kind.** The hook's context row is marked with the
+   ephemeral origin `run_hook_context` (stripped, like every ephemeral origin,
+   before a provider sees the row) and is a `hook_context` provider artifact
+   (`TraceProvenanceSource.HOOK_CONTEXT`), stored once under the call's
+   frozen policy like any other artifact. It is admitted in the active
+   request and in the compactable-history provenance category, never in the
+   system, memory or mandatory categories. (Compact now stops at the first turn
+   that carries a hook row: TASK-33620.1.18.1.11.)
+2. **On the wire it is still a plain user row.** The marker is for the trace
+   only. The row is not runtime guidance: the provider projection does not
+   treat it as a control, so a reviewed Qwen template does not wrap it in
+   `<tool_response>` and Gemma 4 does not fold it into a tool result, with
+   Capture On or Off, on the agent and the plain path (before this, the marker
+   made it a control, and a captured send failed with "runtime guidance
+   requires its result/control source"). It does not start a reasoning
+   exchange (`starts_reasoning_exchange`), as project context does not, so
+   its user row starts the active request; nothing sits between the two, so
+   thinking replay is unchanged.
+3. **Turn context.** Project context (clarification 2026-09-07) and hook
+   context are now one family, *turn context*: provider-only rows that ride a
+   user turn after its saved row, each with its own marker and source
+   (`TURN_CONTEXT_SOURCE_BY_ORIGIN`). Every rule that named project context
+   names the family:
+   - turn ownership steps back over trailing turn-context rows to the saved
+     user only while each row's marker and its artifact source agree (a hook
+     marker on a project artifact, or the reverse, is refused,
+     `trace_turn_unavailable`);
+   - a response prefill may follow the turn context (either kind; before
+     this, a prefill had to follow the saved user directly): ownership steps
+     past the prefill and then over the turn context under the same rule, so
+     a first send of [user, hook context, prefill] belongs to the saved user;
+   - the completed-turn transition and the rewritten tail count turn-context
+     rows after the current user (`project_context_count` counts both kinds),
+     and binding checks that each row's marker names its descriptor's source;
+   - a prior run's removed suffix may hold turn-context rows of either kind,
+     and `has_completed_project_context` and the call's message tail look past
+     both.
+   Any other vanished provider-only row is still refused
+   (`completed_tool_turn_range`).
+4. **Replay rule.** A turn's hook context is that turn's own row. A later send
+   does not replay it, with Capture On or Off: its saved row is a hook-origin
+   System row, which provider history excludes. The trace accounts for it as a
+   vanished per-turn component, as for project context: the earlier call keeps
+   its `hook_context` component, and the next send's call replaces it with the
+   saved reply, the new user and that send's own hook context.
+5. **Message actions.** Retry, Resend and Continue run the hook again and append
+   the same marked row (`HookContextRow`), so a captured Retry, Resend or
+   Continue of the latest reply records it as its turn's `hook_context`, and
+   the chat's last hook row shows the context sent (the 2026-11-29 reading's
+   row rules, with the context in place of the notice). Regenerate, Edit &
+   resend, Retry anyway and Retry response do not run the hook (unchanged).
+6. **Closed turns look past hook rows too.** The 2026-11-29 reading "A run
+   hook's rows in the branch" lets the re-recorded turn's proof pass over a run
+   hook's SYSTEM rows (`history_parents`). With the context in the surface, the
+   message after a failed turn must drop that turn's `hook_context`, so the
+   closed-turn proofs (`_closed_turn_assistant`, `operational_replacement_attempt`)
+   now find the current user's parent the same way; before, they wanted it
+   directly below the failed reply and refused the message (TASK-33621.212's
+   shape). They pass over a run hook's System rows (hook origin: its
+   context, also in the "Hook context sent with the retry of …" form, the old
+   withholding notice, and "Send blocked by hook: …") and no other row.
+7. **Forks, `/rewind` and other rewritten tails (owner decision 2026-11-30:
+   support them).** The 2026-11-26 amendment left "project context in a
+   rewritten tail of any other send" refused. A rewritten tail of any other
+   send (a `fresh` or `agent_first` call that is neither an action's call nor
+   the send after an action's run, which keep their 2026-11-26 rules) may now
+   end with hook-context rows, counted in `project_context_count` under the
+   call's frozen policy, but never with project context or a mix of both. The
+   app puts one row there, the send's own context; the trace records the
+   hook-context rows the request carries, as on a first send. Binding rechecks
+   that each row's marker names its descriptor's source (point 3). Such sends
+   include the first message in a fork, the message after a `/rewind` or
+   after the last turn was deleted, and the message after a send, a Capture
+   Off Edit & resend or a Continue of an earlier message that went out with
+   capture off. The replaced tail, including the cut or
+   earlier turn's `hook_context`, is removed like any other replaced rows. No
+   earlier context is carried: saved hook rows are System rows that provider
+   history leaves out, and the witness proves every history row against the
+   saved branch, as for any rewritten tail. Two refusals stay as they are on
+   dev:
+   - On the agent path (`agent_first`), a rewritten tail whose only new rows
+     are the current user and hook-context rows, with no history row, is not
+     admitted. That is an agent-path `/rewind`, or a send after deleting the
+     last turn. The same send without the context is a one-row replacement
+     with no live checkpoint there, and is refused in every shape, so the
+     context does not widen it.
+   - The first message in an agent-path fork of an AGENTS.md chat stays
+     refused, with or without a hook (TASK-33621.208).
+8. **Limits.** On both paths, after a reply stopped before any text
+   (TASK-33621.216) and after a Capture Off Regenerate of the latest reply
+   (`completed_tool_turn_revision`, TASK-33620.1.18.1.14), the next captured
+   message is refused in a chat whose hook prints context. Project context
+   has both limits on the agent path only. In the Regenerate case the
+   completed-turn transition is selected, and its proof wants the reply the
+   call bore; another proof is not tried after it fails. After a Continue of
+   an earlier message, hook context no longer has TASK-42586's limit: point 7
+   admits the next message.
+
+There is no schema change. An older build does not know `hook_context`. In
+a chat whose surface ends with one, its next captured send is refused there
+before anything is sent ("Trace capture could not start"): the reservation
+fails reading that component (`'hook_context' is not a valid
+TraceProvenanceSource`), on the agent and the plain path, and the send is
+never admitted under another rule. Its viewer still rebuilds the call, the
+hook row included. (Measured 2026-11-30 on dev cad3453e54 with a chat this
+build wrote; a silent-hook control is sent and captured there.) Historical
+calls and their reconstruction are unchanged. The dispatch checkpoint needs no
+rule of its own: TASK-33621.70's request comparison already counts a sent hook
+context as something Retry cannot rebuild.
+
 ## Current-owner integration amendment (2026-10-13)
 
 Canonical message/revision identity and predecessor ancestry remain reachable independently of archived payload. The existing admitted checkpoint roots and graph-epoch invalidation remain authoritative before reservation; metadata roots cannot retain deleted payload through another call sharing a policy. Retry capture compares canonical JSON bytes (including boolean/integer/float identity), and frozen arrays thaw only when forming PersistRequest fields.
