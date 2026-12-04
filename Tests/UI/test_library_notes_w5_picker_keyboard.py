@@ -51,7 +51,10 @@ from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
     LibraryFileNotesWorkspace,
 )
 
-pytestmark = pytest.mark.asyncio
+# TASK-34000.30 (N-37): ``bootstrap_profile`` -- the Folder files doors boot
+# the production Library, which died at setup in the CI shape
+# (``RecoveryRequired: raw_source_selection_changed``) without it.
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 WIDE = (235, 52)
 CRITIQUE_COMPACT = (100, 30)
@@ -159,7 +162,8 @@ async def test_folder_files_chooses_a_folder_and_edits_a_file_by_key_presses(
     workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
     try:
         async with _production_workspace_context(workspace, size=WIDE) as pilot:
-            workspace.query_one("#file-notes-choose-root", Button).focus()
+            # TASK-34000.30 (N-37): before a link, the empty state's button.
+            workspace.query_one("#file-notes-empty-choose", Button).focus()
             await pilot.pause()
             await pilot.press("enter")
 

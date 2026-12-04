@@ -979,7 +979,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.30 N-27 fix round 1 (same owner decision): the
     # reveal's focus hand-off only real input withdraws (review I-1), landed
     # through the locator's own fenced tail (M-1): 9440 -> 9467 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9467,
+    # 2026-12-03, TASK-34000.30 N-37 (owner approval 2026-12-03, scope A;
+    # owner decision: expand limits, don't contort code): the unlinked Folder
+    # files empty state and rail budget -- the Files arrival focus, the
+    # unlinked resolve and ``_library_file_notes_layout_previous``:
+    # 9467 -> 9500 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9500,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_

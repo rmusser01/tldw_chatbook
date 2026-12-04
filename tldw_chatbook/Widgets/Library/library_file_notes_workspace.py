@@ -22,7 +22,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
-from textual.events import Resize
+from textual.events import Hide, Resize
 from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widget import Widget
@@ -117,7 +117,8 @@ from tldw_chatbook.Utils.adaptive_reader_state import (
     resolve_adaptive_reader_layout,
 )
 from tldw_chatbook.Utils.Utils import elide_path_middle
-from tldw_chatbook.Utils.input_validation import validate_text_input
+from tldw_chatbook.Utils.input_validation import escape_markup, validate_text_input
+from tldw_chatbook.Utils.library_rail_width import LIBRARY_EMERGENCY_WIDTH
 from tldw_chatbook.Utils.path_validation import (
     validate_existing_absolute_directory,
 )
@@ -421,6 +422,15 @@ class _FolderRowStatus(Static):
         self._seen_width = event.size.width
         if not self.has_class("-empty-root"):
             self._refit()
+
+    def on_hide(self, event: Hide) -> None:
+        """Forget the width: the row is hidden before a folder is linked.
+
+        TASK-34000.30 (N-37): a fit deferred while the row was hidden saw no
+        width and did nothing, and the row shows again at the width it had,
+        which ``on_resize`` would otherwise skip as already fitted.
+        """
+        self._seen_width = -1
 
 
 class FileNotesEditorTextArea(TextArea):
@@ -1229,6 +1239,44 @@ class LibraryFileNotesWorkspace(Vertical):
        the empty state's own copy on a short terminal. */
     #file-notes-body.-no-root {
         min-height: 0;
+    }
+
+    /* TASK-34000.30 (N-37): the one unlinked empty state, centred in the
+       work column (the whole width where the rail is closed). */
+    #file-notes-unlinked-empty {
+        height: 1fr;
+        width: 100%;
+        align: center middle;
+    }
+
+    #file-notes-unlinked-empty > Static {
+        width: 100%;
+        height: auto;
+        text-align: center;
+    }
+
+    #file-notes-unlinked-title {
+        text-style: bold;
+        margin-bottom: 1;
+    }
+
+    #file-notes-unlinked-reason {
+        color: $warning;
+        margin-top: 1;
+    }
+
+    #file-notes-unlinked-actions {
+        width: 100%;
+        height: auto;
+        align: center middle;
+        margin-top: 1;
+    }
+
+    #file-notes-empty-choose,
+    #file-notes-empty-use-sync-folder {
+        width: auto;
+        min-width: 0;
+        margin: 0 1;
     }
 
     #library-file-notes-reader-shell,
@@ -2069,7 +2117,40 @@ class LibraryFileNotesWorkspace(Vertical):
             path_task,
             id="file-notes-editor-pane",
         )
-        return Vertical(editor_pane, id="file-notes-work")
+        # TASK-34000.30 (N-37, owner approval 2026-12-03, scope A): before a
+        # folder is linked the work column holds one centred empty state in
+        # place of the editor, beside the Library rail.
+        editor_pane.display = self._root is not None
+        self._unlinked_choose = Button(
+            "Choose folder…",
+            id="file-notes-empty-choose",
+            classes="console-action-primary",
+            compact=True,
+        )
+        use_configured = Button(
+            "Use folder", id="file-notes-empty-use-sync-folder", compact=True
+        )
+        use_configured.display = False
+        reason = Static("", id="file-notes-unlinked-reason", markup=False)
+        reason.display = False
+        unlinked = Vertical(
+            Static("No folder linked", id="file-notes-unlinked-title", markup=False),
+            Static(
+                FOLDER_FILES_EMPTY_COPY,
+                id="file-notes-unlinked-copy",
+                classes="destination-purpose",
+                markup=False,
+            ),
+            reason,
+            Horizontal(
+                self._unlinked_choose,
+                use_configured,
+                id="file-notes-unlinked-actions",
+            ),
+            id="file-notes-unlinked-empty",
+        )
+        unlinked.display = self._root is None
+        return Vertical(editor_pane, unlinked, id="file-notes-work")
 
     def configure_reader_shell(
         self,
@@ -2141,6 +2222,18 @@ class LibraryFileNotesWorkspace(Vertical):
             # paint the file panes back into the empty state.
             self._sync_body_panes()
         self._schedule_editor_action_layout()
+
+    def _request_layout_for_link_change(self) -> None:
+        """Ask the screen to re-resolve the shared shell when the link changes.
+
+        TASK-34000.30 (N-37, ruling R3): the unlinked layout budgets no file
+        list, so once a folder is linked -- picked, or adopted from config
+        at activation -- nothing else re-resolves it and the list would stay
+        shut. The controller drops the unlinked layout as hysteresis
+        (``_library_file_notes_layout_previous``).
+        """
+        if self._reader_shell_external:
+            self.post_message(AdaptiveReaderShellResized())
 
     def _navigator_hides_work(self, layout: AdaptiveReaderEffectiveLayout) -> bool:
         """Whether the narrow navigator's work pane would be a sliver."""
@@ -2671,17 +2764,8 @@ class LibraryFileNotesWorkspace(Vertical):
                 optional = Button(label, id=button_id, compact=True)
                 optional.display = False
                 yield optional
-        # task-32136: what this mode of Notes IS, on its own wrapping line
-        # -- the folder row is a single nowrap line that leaves the status
-        # 46 cells at 120 columns, far too narrow to carry a sentence.
-        purpose = Static(
-            FOLDER_FILES_EMPTY_COPY,
-            id="file-notes-empty-purpose",
-            classes="destination-purpose",
-            markup=False,
-        )
-        purpose.display = self._root is None
-        yield purpose
+        # task-32136's purpose line moved into the unlinked empty state
+        # (``#file-notes-unlinked-copy``, TASK-34000.30 N-37).
         with Horizontal(id="file-notes-body"):
             yield self._ensure_standalone_reader_shell()
 
@@ -3025,6 +3109,8 @@ class LibraryFileNotesWorkspace(Vertical):
         )
         previous_service = self._service
         was_initialized = self._initialized
+        # Read before the worker: ``_build_runtime`` adopts the root itself.
+        was_linked = self._root is not None
         root, replica, service, warning = await asyncio.to_thread(
             self._build_runtime,
             generation,
@@ -3039,6 +3125,10 @@ class LibraryFileNotesWorkspace(Vertical):
         self._runtime_warning = warning
         self._update_root_surface()
         self._update_controls()
+        if (root is not None) != was_linked:
+            # The configured folder is adopted here, after the screen's first
+            # resolve already ran unlinked -- a link like any other.
+            self._request_layout_for_link_change()
         if service is None:
             self._initialized = True
             self._update_root_surface()
@@ -3267,6 +3357,8 @@ class LibraryFileNotesWorkspace(Vertical):
                 reservation.commit(publish)
             if previous_root != self._root:
                 self.post_message(FileNotesRootChanged(root).set_sender(self))
+                if previous_root is None:
+                    self._request_layout_for_link_change()
             if cancellation is not None:
                 raise cancellation
             return True
@@ -3440,7 +3532,11 @@ class LibraryFileNotesWorkspace(Vertical):
             button = self.query_one(selector, Button)
         except NoMatches:
             return
-        if label is not None and str(button.label) != label:
+        # Compared as painted: an escaped label (``Use \[b]vault``) never
+        # equals its own rendering, and would relabel on every call.
+        if label is not None and str(button.label) != str(
+            button.validate_label(label)
+        ):
             button.label = label
             # A label write repaints without re-layout (lessons-textual,
             # TASK-34000.22): "Change…" kept "Choose folder…"'s 18 cells.
@@ -3506,10 +3602,11 @@ class LibraryFileNotesWorkspace(Vertical):
         adaptive layout never resolved at all and the rail could not open
         even at 235 columns.
 
-        Compact terminals are unchanged because the resolver already closes
-        the rail below the Library's compact breakpoint: at 60 and at 100
-        columns it reports ``library_open=False``, so the unlinked body
-        holds nothing to paint.
+        TASK-34000.30 (N-37, owner approval 2026-12-03, scope A): before a
+        folder is linked the work column shows the one centred empty state
+        in place of the editor, and the rail's grip shows wherever a rail
+        can be seated, so the rail collapses and reopens as on every other
+        Library route. Below that width the empty state takes the canvas.
         """
         linked = self._root is not None
         shell = self._reader_shell
@@ -3517,16 +3614,28 @@ class LibraryFileNotesWorkspace(Vertical):
             # ``library`` is deliberately absent: the resolver owns it.
             shell.items.display = linked and shell.effective_layout.items_open
             shell.items_grip.display = linked
-            shell.library_grip.display = linked
-            hides_work = self._navigator_hides_work(shell.effective_layout)
-            shell.work.display = linked and not hides_work
+            # TASK-34000.30 (N-37): the rail's grip belongs to every width
+            # that can seat a rail; below that the block takes the width.
+            shell.library_grip.display = (
+                linked or self.size.width >= LIBRARY_EMERGENCY_WIDTH
+            )
+            hides_work = linked and self._navigator_hides_work(shell.effective_layout)
+            shell.work.display = not hides_work
             self._navigator_manage.display = linked and hides_work
+        for selector, shown in (
+            ("#file-notes-editor-pane", linked),
+            ("#file-notes-unlinked-empty", not linked),
+        ):
+            try:
+                self.query_one(selector).display = shown
+            except NoMatches:
+                pass
         try:
             body = self.query_one("#file-notes-body")
         except NoMatches:
             return
-        # An empty body must not claim its ``min-height`` back from the
-        # empty state's own copy on a short terminal.
+        # An unlinked body must not claim its ``min-height`` back from the
+        # folder row a folder change shows on a short terminal.
         body.set_class(not linked, "-no-root")
 
     def _update_root_surface(self, *, offline: bool | None = None) -> None:
@@ -3546,6 +3655,25 @@ class LibraryFileNotesWorkspace(Vertical):
         choose.disabled = (
             self._root_transitioning or self._path_transitioning or mutation_active
         )
+        # TASK-34000.30 (N-37): pre-link, the empty state's Choose folder…
+        # follows the row's own gate, and the rows above the body are hidden
+        # -- except during a folder change, whose wait controls live there.
+        self._unlinked_choose.disabled = choose.disabled
+        unlinked = self._root is None and self._structural_wait is None
+        for selector in ("#file-notes-authority", "#file-notes-root-row"):
+            try:
+                self.query_one(selector).display = not unlinked
+            except NoMatches:
+                pass
+        # Review Focus 5: so the reason a folder change ended shows in the
+        # empty state, until the next attempt clears it (as on the row).
+        try:
+            unlinked_reason = self.query_one("#file-notes-unlinked-reason", Static)
+        except NoMatches:
+            pass
+        else:
+            self._update_static_content(unlinked_reason, self._root_action_reason)
+            unlinked_reason.display = bool(self._root_action_reason)
         wait = self._structural_wait
         try:
             structural_cancel = self.query_one(
@@ -3569,10 +3697,23 @@ class LibraryFileNotesWorkspace(Vertical):
         )
         self._show_root_row_button("#file-notes-root-choose-another", slow)
         sync_folder = None if self._root is not None else self._configured_sync_folder()
+        # TASK-34000.30 (N-37, ruling R3): a Button label parses Rich markup,
+        # and the folder name is the user's (CLAUDE.md, TASK-1513) -- escaped
+        # once here for both buttons, which also closes the root row's own gap.
+        use_label = (
+            None
+            if sync_folder is None
+            else f"Use {escape_markup(_folder_label(sync_folder))}"
+        )
         self._show_root_row_button(
             "#file-notes-use-sync-folder",
             wait is None and sync_folder is not None,
-            label=None if sync_folder is None else f"Use {_folder_label(sync_folder)}",
+            label=use_label,
+        )
+        self._show_root_row_button(
+            "#file-notes-empty-use-sync-folder",
+            wait is None and sync_folder is not None,
+            label=use_label,
         )
         self._show_root_row_button(
             "#file-notes-recovery-review",
@@ -3580,12 +3721,6 @@ class LibraryFileNotesWorkspace(Vertical):
             and self._root is not None
             and ACTIVATION_WARNING in self._runtime_warning,
         )
-        try:
-            self.query_one("#file-notes-empty-purpose", Static).display = (
-                self._root is None
-            )
-        except NoMatches:
-            pass
         self._root_status_parts = None
         if wait is not None:
             # task-32055: the wait owns this slot while it runs -- the line
@@ -7595,6 +7730,7 @@ class LibraryFileNotesWorkspace(Vertical):
                 self._poll_timer.resume()
 
     @on(Button.Pressed, "#file-notes-choose-root")
+    @on(Button.Pressed, "#file-notes-empty-choose")
     async def _choose_root(self, event: Button.Pressed) -> None:
         event.stop()
         await self._open_root_picker()
@@ -7631,6 +7767,7 @@ class LibraryFileNotesWorkspace(Vertical):
         )
 
     @on(Button.Pressed, "#file-notes-use-sync-folder")
+    @on(Button.Pressed, "#file-notes-empty-use-sync-folder")
     def _use_configured_sync_folder(self, event: Button.Pressed) -> None:
         """Link the folder ``[notes] sync_directory`` already names."""
         event.stop()

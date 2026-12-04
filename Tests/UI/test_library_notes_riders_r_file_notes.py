@@ -81,7 +81,12 @@ async def _mounted_workspace(*, root: Path | None, size: tuple[int, int]):
 
 @pytest.mark.asyncio
 async def test_folder_files_keeps_the_rail_before_a_folder_is_linked() -> None:
-    """task-32173 AC1/AC4: the mode reads as a mode from the first frame."""
+    """task-32173 AC1/AC4: the mode reads as a mode from the first frame.
+
+    TASK-34000.30 (N-37, owner approval 2026-12-03, scope A): the work
+    column is shown too, holding the one centred empty state in place of
+    the editor.
+    """
     async with _mounted_workspace(root=None, size=WIDE) as (pilot, workspace):
         screen = pilot.app.screen
         rail = screen.query_one("#library-file-notes-rail")
@@ -95,22 +100,30 @@ async def test_folder_files_keeps_the_rail_before_a_folder_is_linked() -> None:
         _library, _library_grip, items, items_grip, work = _shell_panes(workspace)
         assert not items.display
         assert not items_grip.display
-        assert not work.display
+        assert work.display
+        assert workspace.query_one("#file-notes-unlinked-empty").display
+        assert not workspace.query_one("#file-notes-editor-pane").display
 
 
 @pytest.mark.asyncio
-async def test_compact_folder_files_paints_no_shell_before_linking() -> None:
+async def test_compact_folder_files_centres_the_empty_state_before_linking() -> None:
     """task-32173 AC2: compact terminals keep the full-width empty state.
 
-    The adaptive resolver already closes the rail below the Library's
-    compact breakpoint, so at 60 columns the unlinked body holds nothing --
-    exactly what the hidden body used to give.
+    TASK-34000.30 (N-37, owner approval 2026-12-03, scope A): the resolver
+    closes the rail below the Library's rail-and-canvas minimum, and no grip
+    is shown there either, so at 60 columns the work column -- holding the
+    centred empty state -- takes the whole width, and the folder row stays
+    hidden until a folder change starts.
     """
     async with _mounted_workspace(root=None, size=COMPACT) as (pilot, workspace):
         await pilot.pause()
-        assert not any(pane.display for pane in _shell_panes(workspace))
-        assert workspace.query_one("#file-notes-empty-purpose").display
-        assert workspace.query_one("#file-notes-choose-root", Button).display
+        _library, _library_grip, _items, _items_grip, work = _shell_panes(workspace)
+        assert not _library.display
+        assert not _library_grip.display
+        assert work.display
+        assert workspace.query_one("#file-notes-unlinked-empty").display
+        assert workspace.query_one("#file-notes-empty-choose", Button).display
+        assert not workspace.query_one("#file-notes-root-row").display
 
 
 @pytest.mark.parametrize("start_linked", [True, False], ids=["linked", "unlinked"])
@@ -197,7 +210,8 @@ async def test_use_folder_offers_the_modern_file_notes_root(
     async with _mounted_workspace(root=None, size=WIDE) as (pilot, workspace):
         await pilot.pause()
         assert workspace._configured_sync_folder() == modern
-        button = workspace.query_one("#file-notes-use-sync-folder", Button)
+        # TASK-34000.30 (N-37): pre-link the offer is the empty state's.
+        button = workspace.query_one("#file-notes-empty-use-sync-folder", Button)
         assert button.display
         assert str(button.label) == "Use modern-vault"
 

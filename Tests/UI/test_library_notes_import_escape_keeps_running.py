@@ -935,7 +935,8 @@ async def test_f1_closing_over_unfocused_folder_files_lands_its_arrival_target(
 
     Review r11n I-1: the resume landing's last resort was the first content
     control, Notes' "Database" source toggle, where a blind Enter leaves
-    Folder files. With no folder linked, arrival lands Choose folder.
+    Folder files. With no folder linked, arrival lands Choose folder (the
+    empty state's, TASK-34000.30 N-37).
     Review r11n2 N-4: that landing is the app's move, so it records no user
     focus intent (which would veto Notes' own deferred restores).
     """
@@ -950,7 +951,7 @@ async def test_f1_closing_over_unfocused_folder_files_lands_its_arrival_target(
             await _until(
                 pilot,
                 lambda: screen._file_notes_active()
-                and getattr(screen.focused, "id", None) == "file-notes-choose-root",
+                and getattr(screen.focused, "id", None) == "file-notes-empty-choose",
                 lambda: f"the arrival, found {getattr(screen.focused, 'id', None)!r}",
             )
             await pilot.pause()
@@ -959,7 +960,7 @@ async def test_f1_closing_over_unfocused_folder_files_lands_its_arrival_target(
             await _f1_shortcuts(host, screen, pilot)
             await _until(
                 pilot,
-                lambda: getattr(screen.focused, "id", None) == "file-notes-choose-root",
+                lambda: getattr(screen.focused, "id", None) == "file-notes-empty-choose",
                 lambda: (
                     "F1's close to land Folder files' arrival target, found "
                     f"{getattr(screen.focused, 'id', None)!r}"

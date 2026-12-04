@@ -26,9 +26,9 @@ then use the source strip at the top of the canvas: it reads
 **Library notes** | **Folder files**. Click **Folder files** — while the
 workspace loads you'll briefly see "Opening File Notes…". Focus lands in the
 **Files** search box. When the Files pane is closed, as it is on an
-80-column terminal, or no folder is linked yet, focus lands on the folder
-line's **Change…** / **Choose folder…** instead. A later return to Notes from
-the rail lands the same way. At wide sizes,
+80-column terminal, focus lands on the folder line's **Change…** instead;
+with no folder linked yet, it lands on the empty state's **Choose folder…**.
+A later return to Notes from the rail lands the same way. At wide sizes,
 Library navigation and the Folder files tree have separate slim collapse
 grips. Each pane remembers its own choice; collapsing the tree does not also
 collapse Library navigation or the Library notes list. On compact
@@ -64,19 +64,22 @@ Using compact **‹ Files** does not reset it.
   instead.
 - **Library navigation** (left of the workspace) — the same Library rail as
   the rest of the screen, so you can leave for Media, Prompts or Skills
-  without going back through Notes first. The rail is there before a folder
-  is linked too — the file list and the editor are what wait for a folder,
-  not the rail — but its collapse grip arrives with the folder, so before
-  linking the rail is simply always open. Once linked, the grip collapses
-  it. On compact terminals (under about 120 columns) the rail is collapsed
-  whether or not a folder is linked, so the empty state takes the full
-  canvas width there.
-- **Folder link row** (top) — before setup the status reads "Choose a notes
-  folder." with buttons **Details** and **Choose folder…**, and the line
-  under it explains the mode: "Folder files edits Markdown files in a folder
-  on disk, in place. Nothing is copied into the Library." When a notes
-  folder is already configured, a **Use \<folder\>** button offers that
-  folder directly. Once linked, the status becomes "Linked · Local folder:
+  without going back through Notes first. Before a folder is linked, the rail
+  sits where it sits on every other Library route — on the canvas's first row
+  — and opens down to about 80 columns (120x36 included); at 60 columns it
+  closes and the empty state takes the whole width. Its collapse grip is there
+  from the start. Once a folder is linked, the folder row appears above the
+  body, so the rail starts two rows lower; the file list and the editor then
+  share the width with it, so under about 120 columns it starts collapsed to
+  its grip.
+- **Folder link row** (top) — before setup this row is hidden, and the work
+  area shows one centred empty state instead: "No folder linked", the sentence
+  "Folder files edits Markdown files in a folder on disk, in place. Nothing is
+  copied into the Library.", and **Choose folder…** (focused when you arrive).
+  When a notes folder is already configured, **Use \<folder\>** sits beside
+  it. If a folder change ends without linking one, its reason shows in the
+  empty state. While a folder change runs, the row reappears with its wait
+  controls. Once linked, the status becomes "Linked · Local folder:
   \<folder\>" (or "Checking · Local folder: …" / "Offline · Local folder: …"
   when the folder can't be verified, or "Warning · Local folder: …" when its
   recovery copy needs attention) and the button relabels to

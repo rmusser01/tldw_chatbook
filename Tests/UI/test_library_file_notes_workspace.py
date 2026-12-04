@@ -3786,14 +3786,15 @@ async def test_file_notes_root_row_refits_when_its_deferred_fit_beats_layout(
             await pilot.pause()
         assert fits == settled_fits
 
-        # Unlink: the prompt's auto width. Relink with the fit before layout:
-        # it fits the prompt's width, and layout restores the linked width.
+        # Unlink: the row hides (TASK-34000.30 N-37; it was the prompt's auto
+        # width). Relink with the fit before layout: it sees no width, and the
+        # row shows again at the linked width -- which must refit all the same.
         workspace._root = None
         workspace._update_root_surface()
         await _wait_until(
             pilot,
             lambda: status.content_region.width != linked_width,
-            "the unlinked prompt kept the linked width",
+            "the unlinked row kept the linked width",
         )
         # Reading ``region`` can arrange the map before the screen's own
         # layout posts Resize. One pause ends in that layout; the next waits
@@ -3996,10 +3997,10 @@ async def test_empty_offline_and_persisted_root_states(
     empty = LibraryFileNotesWorkspace(root=None, replica=replica)
     async with _WorkspaceHarness(empty).run_test() as pilot:
         await pilot.pause()
-        assert empty.query_one("#file-notes-choose-root", Button).display
-        assert (
-            _static_text(empty, "#file-notes-root-status") == "Choose a notes folder."
-        )
+        # TASK-34000.30 (N-37): before a link the prompt is the empty state's.
+        assert empty.query_one("#file-notes-empty-choose", Button).display
+        assert _static_text(empty, "#file-notes-unlinked-title") == "No folder linked"
+        assert not empty.query_one("#file-notes-root-row").display
 
         root = tmp_path / "chosen"
         root.mkdir()
@@ -4072,18 +4073,27 @@ async def test_empty_root_prompt_and_choose_button_render_adjacent() -> None:
     status (which pushes the button to the far right of whatever it is
     mounted in) is caught even though this harness mounts the workspace
     alone, narrower than the reported full-screen gap.
+
+    TASK-34000.30 (N-37): the prompt is now the centred empty state, so
+    Choose folder… sits directly under its copy, on the same centre line.
     """
     replica = FileNotesReplica(":memory:")
     empty = LibraryFileNotesWorkspace(root=None, replica=replica)
     async with _WorkspaceHarness(empty).run_test(size=(170, 50)) as pilot:
         await pilot.pause()
-        status = empty.query_one("#file-notes-root-status")
-        choose = empty.query_one("#file-notes-choose-root", Button)
-        assert status.has_class("-empty-root")
-        gap = choose.region.x - status.region.right
-        assert gap <= 2, (
-            f"'{_static_text(empty, '#file-notes-root-status')}' and "
-            f"'Choose folder…' are {gap} columns apart -- not adjacent"
+        copy = empty.query_one("#file-notes-unlinked-copy")
+        choose = empty.query_one("#file-notes-empty-choose", Button)
+        gap = choose.region.y - copy.region.bottom
+        assert 0 <= gap <= 2, (
+            f"the copy ends on row {copy.region.bottom} and 'Choose folder…' "
+            f"starts on row {choose.region.y} -- not adjacent"
+        )
+        offset = abs(
+            (choose.region.x + choose.region.width / 2)
+            - (copy.region.x + copy.region.width / 2)
+        )
+        assert offset <= 1, (
+            f"'Choose folder…' is {offset} columns off the copy's centre line"
         )
     replica.close()
 

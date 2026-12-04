@@ -1616,7 +1616,7 @@ MINIMUM_FILES = 3192
 # comparison copy, View imported notes, the Session Git diff, the unlinked
 # Folder files layout and the PR-edited Folder files files. The floor is the
 # measured entry count.
-MINIMUM_FILES = 3203
+MINIMUM_FILES = 3204
 
 
 def read_census(path: Path) -> list[str]:

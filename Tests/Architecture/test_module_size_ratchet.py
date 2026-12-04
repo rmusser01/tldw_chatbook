@@ -1601,7 +1601,12 @@ _BUDGETS: dict[str, int] = {
     # decision): View diff says it is loading and drops a read the index
     # moved under; the review disclosure never sticks on Loading: 10086 ->
     # 10124 (measured).
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10124,
+    # 2026-12-03, TASK-34000.30 N-37 (owner approval 2026-12-03, scope A;
+    # owner decision: expand limits, don't contort code): the unlinked Folder
+    # files empty state and rail budget -- the centred empty state, the rows
+    # it hides, the re-resolve on link and the folder row's refit after a
+    # hide: 10124 -> 10261 (measured).
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10261,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.

@@ -4551,3 +4551,12 @@ Tests/UI/test_library_notes_view_imported_reveals_destination.py
 # on opens nothing, a second View diff supersedes the first, and a remounted
 # review reloads its staged diff.
 Tests/UI/test_library_file_notes_git_diff.py
+# TASK-34000.30 N-37 (2026-12-03; owner approval 2026-12-03, scope A): with no
+# folder linked, Folder files puts the Library rail (or its grip) exactly where
+# the same boot's Database Notes puts it at 80x24-235x52 (open at 120x36), no
+# rail or grip at 60x24, and one centred "No folder linked" empty state with
+# Choose folder… focused on arrival and the folder rows hidden; a cancelled
+# folder change's reason shows in the empty state; Use <folder> escapes its
+# folder name; linking (picked, or adopted from config at activation) opens
+# the file list, and the first linked resolve drops the unlinked hysteresis.
+Tests/UI/test_library_folder_files_unlinked_layout.py

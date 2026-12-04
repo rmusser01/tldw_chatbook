@@ -567,6 +567,7 @@ from ...Notes.note_folder_models import NoteFolderChildPage
 from ...Notes.note_folder_repository import LocalNoteFolderRepository
 from ...Third_Party.textual_fspicker import FileSave, SelectDirectory
 from ...Utils.adaptive_reader_state import (
+    AdaptiveReaderEffectiveLayout,
     AdaptiveReaderLayoutPreferences,
     PaneName,
     resolve_adaptive_reader_layout,
@@ -764,6 +765,11 @@ class LibraryNotesController:
     #: mutation owned the interlock. The interlock's release runs it once
     #: (``_release_library_notes_mutation``); any full reload clears it.
     _tree_reload_owed: bool = False
+
+    #: TASK-34000.30 (N-37): whether the last Folder files layout was resolved
+    #: with no folder linked. The first linked resolve after it drops the
+    #: unlinked layout as hysteresis (``_library_file_notes_layout_previous``).
+    _file_notes_layout_was_unlinked: bool = False
 
     #: TASK-34000.29 (N-29, ruling T8-d): a Trash page read a Previous/Next
     #: press asked for while a Restore held the interlock -- the pressed
@@ -2146,11 +2152,14 @@ class LibraryNotesController:
         if target is None:
             if authority == "files":
                 # TASK-41601: the Files search box when its pane is open,
-                # else Choose folder… (Change… once linked). With no folder
-                # linked the pane is hidden but may not be yet.
+                # else Change… on the folder row. TASK-34000.30 (N-37):
+                # before a folder is linked, the empty state's Choose
+                # folder…; the folder row's control last.
                 workspace = self._library_file_notes_workspace
                 linked = workspace is not None and workspace.root is not None
-                selectors = ("#file-notes-search",) if linked else ()
+                selectors = (
+                    ("#file-notes-search",) if linked else ("#file-notes-empty-choose",)
+                )
                 selectors += ("#file-notes-choose-root",)
             else:
                 selectors = (
@@ -3099,6 +3108,21 @@ class LibraryNotesController:
             NotesWorkSessionEvent.EDITABLE_ITEM_OPENED,
             reader_width=reader_width,
         )
+    def _library_file_notes_layout_previous(
+        self,
+        previous: AdaptiveReaderEffectiveLayout | None,
+        *,
+        unlinked: bool,
+    ) -> AdaptiveReaderEffectiveLayout | None:
+        """The layout to use as hysteresis for this resolve, or None.
+
+        TASK-34000.30 (N-37): an unlinked layout budgets no file list, so as
+        the previous layout it would keep the list shut near a breakpoint on
+        the first linked resolve. That resolve is a fresh visit instead.
+        """
+        crossed_to_linked = self._file_notes_layout_was_unlinked and not unlinked
+        self._file_notes_layout_was_unlinked = unlinked
+        return None if crossed_to_linked else previous
     def _sync_library_file_notes_reader_layout_from_shell(
         self,
         priority: Literal["library", "items"] | None = None,
@@ -3130,7 +3154,11 @@ class LibraryNotesController:
             and previous.items_width == 0
         ):
             previous = None
-        if priority is None and automatic_priority:
+        unlinked = workspace.root is None
+        previous = self._library_file_notes_layout_previous(
+            previous, unlinked=unlinked
+        )
+        if priority is None and automatic_priority and not unlinked:
             if workspace.narrow and workspace._narrow_view == "navigator":
                 priority = "items"
             elif previous is not None and previous.priority_pane == "items":
@@ -3138,7 +3166,12 @@ class LibraryNotesController:
         preferences = self._library_notes_work_first_preferences(
             self._library_file_notes_reader_preferences
         )
-        if workspace.narrow and workspace._narrow_view == "editor":
+        if unlinked:
+            # TASK-34000.30 (N-37): no file list or editor before a folder is
+            # linked, so the rail is budgeted against the empty state alone
+            # (open at 120x36). Not persisted.
+            preferences = dataclasses.replace(preferences, items_open=False)
+        elif workspace.narrow and workspace._narrow_view == "editor":
             preferences = dataclasses.replace(preferences, items_open=False)
         layout = resolve_adaptive_reader_layout(
             width,
