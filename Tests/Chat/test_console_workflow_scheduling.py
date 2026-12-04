@@ -798,6 +798,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
 
     from Tests.Chat.test_console_agent_bridge import _run as original_parent
     from Tests.Chat.workflow_rig import WorkflowFleetProvider
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Agents.execution_capacity import WorkOrigin
     from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
@@ -806,12 +807,14 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
     from tldw_chatbook.Chat.console_chat_store import ConsoleMessageRole
     from tldw_chatbook.Chat.console_workflow_runs import ConsoleWorkflowCoordinator
     from tldw_chatbook.Chat.console_workflow_wave import _WorkflowWave
+    from tldw_chatbook.config import save_setting_to_cli_config
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 
     os.environ["TLDW_AGENTS_MAX_LIVE_SUBAGENTS"] = "2"
     os.environ["TLDW_AGENTS_RESERVED_MANUAL_SUBAGENTS"] = "0"
     os.environ["TLDW_AGENTS_SUBAGENTS_OUTLIVE_TURN"] = "true"
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     causal = sys.argv[2] == "event"
     provider = WorkflowFleetProvider()
     rig = await build_workflow_rig(tmp_path, monkeypatch, provider, change_review=True)
@@ -996,7 +999,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
             return
         if event != "return":
             return
-        if causal and frame.f_code is AgentService._run_owned.__code__:
+        if causal and frame.f_code is agent_native_execution._run_owned.__code__:
             assert frame.f_locals.get("execution_owner") is owner
             assert result[0] == handle.run_id and result[1].status == "done"
             child_body_returns.append((thread, result))
@@ -1121,7 +1124,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
                 saved["service"] = service
                 saved["context"] = service._automatic_work
                 saved["chain"] = service._work_chain_id
-            elif frame.f_code is AgentService._run_owned.__code__:
+            elif frame.f_code is agent_native_execution._run_owned.__code__:
                 if frame.f_locals["self"] is saved.get("service"):
                     saved["owner"] = frame.f_locals.get("owner")
                     saved["original_result"] = result
