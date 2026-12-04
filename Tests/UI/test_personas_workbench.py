@@ -140,6 +140,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
 from tldw_chatbook.Widgets.Persona_Widgets.personas_preview_pane import (
     PersonasPreviewPane,
 )
+from tldw_chatbook.Widgets.Persona_Widgets.roleplay_item_list import RoleplayItemList
 
 pytestmark = pytest.mark.asyncio
 
@@ -808,29 +809,26 @@ class TestWorkbenchShell:
             await pilot.pause()
             context = screen._shortcut_context()
             rendered = context.render()
-            assert "new" in rendered.lower()
-            assert "search" in rendered.lower()
-            # task-445: unavailable actions are dropped from the rendered
-            # hint entirely rather than shown with a literal "unavailable"
-            # suffix. F-031 auto-selects the first row on first paint, so
-            # draft IS available here; "save" (no editor open) is the
-            # remaining dropped hint.
+            # Frame slice B3 (spec 4.8): arrival focuses the list, and the
+            # footer names that context's keys (F-038's accelerators among
+            # them); ctrl+f and ctrl+n are F1 only, and no hint shows a key
+            # that does nothing here (task-445).
+            assert rendered.startswith(
+                "enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark"
+            )
+            assert "F6 next pane" in rendered
             assert "save" not in rendered.lower()
-            # task-2232: the footer names the one secondary CTA verbatim.
             assert "attach" not in rendered.lower()
-            assert "ctrl+enter send to console draft" in rendered.lower()
-            # F-038: the always-on accelerators are advertised, not hidden.
-            assert "f6 pane" in rendered.lower()
-            assert "c/p/d/l mode" in rendered.lower()
-            assert "[ ]" in rendered
-            # space toggle is dictionaries-only, so it stays hidden here.
+            # Frame slice B3 (G9c): the screen-level ctrl+enter is retired.
+            assert "ctrl+enter" not in rendered.lower()
+            assert "ctrl+f" not in rendered and "ctrl+n" not in rendered
+            # space on/off is for book kinds, so it stays hidden here.
             assert "space" not in rendered.lower()
             assert context.source == "personas"
             # task-264: the registration lands on the SCREEN's own footer,
             # not the harness's default-screen stand-in.
             footer = screen.query_one(AppFooterStatus)
-            assert "new" in footer.shortcut_text.lower()
-            assert "search" in footer.shortcut_text.lower()
+            assert footer.shortcut_text.startswith(rendered)
             await pilot.app.pop_screen()
             await pilot.pause()
             # task-264: the context dies WITH the screen -- its footer is
@@ -846,7 +844,18 @@ class TestWorkbenchShell:
     async def test_footer_advertises_space_toggle_in_dictionaries_mode(
         self, mock_app_instance, stub_characters, stub_scope_service
     ):
-        """F-038: the dictionary row toggle key is disclosed only in its mode."""
+        """F-038: the dictionary row toggle key is disclosed only in its mode,
+        and (frame slice B3, B2a's R-040) only while the list it acts on holds
+        focus with a row under its cursor."""
+        mock_app_instance.chat_dictionary_scope_service = SimpleNamespace(
+            list_dictionaries=AsyncMock(
+                return_value={
+                    "dictionaries": [
+                        {"id": 7, "name": "Slang", "entry_count": 1, "enabled": True}
+                    ]
+                }
+            )
+        )
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test() as pilot:
             screen = await _mounted(pilot)
@@ -854,9 +863,18 @@ class TestWorkbenchShell:
             await pilot.pause()
             assert "space" not in screen._shortcut_context().render().lower()
             await screen._apply_mode("dictionaries")
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            item_list = screen.query_one(RoleplayItemList)
+            item_list.focus()
+            item_list.highlighted = 0
             await pilot.pause()
             rendered = screen._shortcut_context().render().lower()
-            assert "space toggle" in rendered
+            assert "space on/off" in rendered
+            screen.query_one("#personas-library-search").focus()
+            await pilot.pause()
+            assert "space" not in screen._shortcut_context().render().lower()
+            item_list.focus()
             await screen._apply_mode("characters")
             await pilot.pause()
             assert "space" not in screen._shortcut_context().render().lower()
@@ -6576,17 +6594,14 @@ class TestConversationsPanel:
             screen = await self._open_conversation(pilot)
             inspector_actions = screen.query_one("#personas-inspector-actions")
             assert inspector_actions.display is False
+            # Frame slice B3 (G9c): no screen-level ctrl+enter to advertise.
             assert "ctrl+enter" not in screen._shortcut_context().render().lower()
-            await pilot.press("ctrl+enter")
-            await pilot.pause()
-            app.open_chat_with_handoff.assert_not_called()
 
             await pilot.click("#personas-conversation-back")
             await pilot.pause()
             assert inspector_actions.display is True
-            assert "ctrl+enter send to console draft" in (
-                screen._shortcut_context().render().lower()
-            )
+            assert "ctrl+enter" not in screen._shortcut_context().render().lower()
+            app.open_chat_with_handoff.assert_not_called()
 
     async def test_conversation_actions_have_three_row_hierarchy(
         self, mock_app_instance, stub_characters, stub_conversations
@@ -7153,24 +7168,28 @@ class TestConversationsPanel:
             assert navigation.region.y - send.region.y == 3
             assert back.region.y == navigation.region.y == library.region.y
 
-    async def test_conversation_preview_f6_and_tab_order_start_at_resume(
+    async def test_conversation_preview_f6_lands_on_the_transcript_and_tab_reaches_its_actions(
         self, mock_app_instance, stub_characters, stub_conversations
     ):
+        """Frame slice B3 (spec I2, R12): F6 never lands on Resume chat, whose
+        Enter leaves Roleplay (dev's F6 did); the transcript's scroll is the
+        work pane's stop, and Shift+Tab still reaches every transcript action
+        in order."""
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test(size=(160, 50)) as pilot:
             screen = await self._open_conversation(pilot)
             screen.query_one("#personas-library-rows").focus()
             await pilot.press("f6")
             await pilot.pause()
-            assert pilot.app.focused.id == "personas-conversation-resume"
+            assert pilot.app.focused.id == "personas-transcript-scroll"
             expected = (
-                "personas-conversation-continue-console",
-                "personas-conversation-back",
                 "personas-conversation-open-library",
-                "personas-transcript-scroll",
+                "personas-conversation-back",
+                "personas-conversation-continue-console",
+                "personas-conversation-resume",
             )
             for focus_id in expected:
-                await pilot.press("tab")
+                await pilot.press("shift+tab")
                 await pilot.pause()
                 assert pilot.app.focused.id == focus_id
 
@@ -7917,10 +7936,12 @@ class TestConsoleActions:
         app = PersonasTestApp(mock_app_instance)
         app.open_chat_with_handoff = Mock()
         async with app.run_test(size=(160, 50)) as pilot:
-            await _mounted(pilot)
+            screen = await _mounted(pilot)
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
-            await pilot.press("ctrl+enter")
+            # The Send-to-Console-draft button's own path (frame slice B3
+            # retired the screen-level ctrl+enter that used to reach it).
+            await screen._attach_selection_to_console(intent="attach")
             await pilot.pause()
         app.open_chat_with_handoff.assert_not_called()
 
@@ -8243,7 +8264,9 @@ class TestConsoleActions:
             ).text = "edited"
             await pilot.pause()
             assert screen.state.has_unsaved_changes is True
-            await pilot.press("ctrl+enter")
+            # The Send-to-Console-draft button's own path (frame slice B3
+            # retired the screen-level ctrl+enter that used to reach it).
+            await screen._attach_selection_to_console(intent="attach")
             await pilot.pause()
         app.open_chat_with_handoff.assert_not_called()
 
@@ -8594,22 +8617,6 @@ class TestConsoleActions:
         ) in captured
         assert not any(severity == "information" for _msg, severity in captured)
 
-    async def test_ctrl_enter_attaches_selected_character(
-        self, mock_app_instance, stub_characters, stub_conversations
-    ):
-        """Ctrl+Enter stages the selected character, same as the Attach button."""
-        app = PersonasTestApp(mock_app_instance)
-        app.open_chat_with_handoff = Mock()
-        async with app.run_test(size=(160, 50)) as pilot:
-            await self._select_first_character(pilot)
-            await pilot.press("ctrl+enter")
-            await pilot.pause()
-        app.open_chat_with_handoff.assert_called_once()
-        payload = app.open_chat_with_handoff.call_args.args[0]
-        assert payload.source == "personas"
-        assert payload.metadata["selected_kind"] == "character"
-        assert payload.metadata["selected_record_id"] == "1"
-
     async def test_attach_warns_when_handoff_unavailable(
         self, mock_app_instance, stub_characters, stub_conversations
     ):
@@ -8809,7 +8816,8 @@ class TestServerCharacterSourceIsolation:
     async def test_server_footer_does_not_advertise_local_character_creation(
         self, mock_app_instance, stub_characters
     ):
-        """Switching to server Characters removes the unsupported Ctrl+N hint."""
+        """Server Characters never advertise local character creation (frame
+        slice B3, spec 4.6: Ctrl+N is F1 only, in either source)."""
         mock_app_instance.runtime_backend = "local"
         mock_app_instance.active_server_id = "server-a"
         mock_app_instance.character_persona_scope_service = self._server_service()
@@ -8818,15 +8826,15 @@ class TestServerCharacterSourceIsolation:
         async with app.run_test(size=(160, 50)) as pilot:
             screen = await _mounted(pilot)
             footer = screen.query_one(AppFooterStatus)
-            assert "ctrl+n new" in footer.shortcut_text.lower()
+            assert "ctrl+n" not in footer.shortcut_text.lower()
 
             await screen.handle_runtime_backend_changed("server")
             await pilot.pause()
             rendered = screen._shortcut_context().render().lower()
             footer_copy = footer.shortcut_text.lower()
 
-            assert "ctrl+n new" not in rendered
-            assert "ctrl+n new" not in footer_copy
+            assert "new" not in rendered
+            assert "ctrl+n" not in footer_copy
 
     async def test_server_tag_request_does_not_schedule_local_worker(
         self, mock_app_instance
@@ -12459,6 +12467,9 @@ class TestBulkLibraryActions:
             screen = await _mounted(pilot)
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
+            # Frame slice B3 (B2a's R-040): s acts on the focused list only.
+            screen.query_one(RoleplayItemList).focus()
+            await pilot.pause()
             assert "s sort" in screen._shortcut_context().render().lower()
             await screen._apply_mode("dictionaries")
             await pilot.pause()
@@ -13039,7 +13050,9 @@ class TestKeyboardInteraction:
             await pilot.press("x")
             await pilot.pause()
             confirms = self._bypass_confirm(screen, True)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
@@ -13057,7 +13070,9 @@ class TestKeyboardInteraction:
             await pilot.press("x")  # real edit; the guard must fire
             await pilot.pause()
             confirms = self._bypass_confirm(screen, False)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
@@ -13095,6 +13110,48 @@ class TestKeyboardInteraction:
             # Back returns focus to the conversations list in the inspector.
             focused = pilot.app.focused
             assert focused is not None and focused.id == "personas-conversations-list"
+
+    @pytest.mark.parametrize("closing", ["editor", "transcript"])
+    async def test_focus_after_editor_cancel_and_transcript_back_is_never_none(
+        self, mock_app_instance, stub_characters, stub_conversations, closing
+    ):
+        """Spec I1: Escape closing the editor (two presses: leave the field,
+        then cancel the clean draft) or the transcript from inside it (rung 4)
+        hides the widget that held focus; focus then sits on a displayed
+        control inside the screen's content, never on None or a hidden
+        sibling."""
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test(size=(160, 50)) as pilot:
+            if closing == "editor":
+                screen = await self._open_create_editor(pilot)
+                presses = 2
+            else:
+                screen = await _mounted(pilot)
+                await select_roleplay_item(pilot, screen, "character:1", via="click")
+                await pilot.app.workers.wait_for_complete()
+                await pilot.pause()
+                await pilot.click("#personas-conversation-row-conv-1")
+                await pilot.app.workers.wait_for_complete()
+                await pilot.pause()
+                # Focus inside the transcript, which Back hides (rung 4).
+                screen.query_one("#personas-transcript-scroll").focus()
+                await pilot.pause()
+                presses = 1
+            for _ in range(presses):
+                await pilot.press("escape")
+                await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert screen._edit_mode == "view"
+            transcript = screen.query_one("#personas-conversation-transcript-view")
+            assert transcript.display is False
+            focused = screen.focused
+            assert focused is not None and focused in screen.focus_chain, focused
+            assert any(node.id == "screen-content" for node in focused.ancestors)
+            for node in focused.ancestors_with_self:
+                if node is screen:
+                    break
+                assert node.display, node
 
     async def test_escape_blurs_search_input(self, mock_app_instance, stub_characters):
         app = PersonasTestApp(mock_app_instance)
@@ -13179,6 +13236,10 @@ class TestKeyboardInteraction:
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
             assert screen._edit_mode == "view"
+            # Frame slice B3 (owner decision O1, spec 4.8 L6): a stray press
+            # says so at the head of the footer.
+            footer = screen.query_one(AppFooterStatus)
+            assert footer.shortcut_text.startswith("ctrl+s: nothing to save here | ")
         assert created == []
 
     async def test_footer_save_hint_flips_with_edit_mode(
@@ -13194,22 +13255,35 @@ class TestKeyboardInteraction:
             await pilot.pause()
             assert screen._edit_mode == "view"
 
-            def _save_action(context):
-                return next(a for a in context.actions if a.label == "save")
+            def _save_shown(context):
+                # Frame slice B3 (spec 4.8): the footer lists only what it shows.
+                return "ctrl+s save" in context.render()
 
-            assert _save_action(screen._shortcut_context()).available is False
+            assert _save_shown(screen._shortcut_context()) is False
             await start_new(pilot, via="ctrl+n")
             await pilot.pause()
             assert screen._edit_mode == "create"
-            assert _save_action(screen._shortcut_context()).available is True
+            assert _save_shown(screen._shortcut_context()) is True
             # The footer was re-registered on the transition.
             # task-264: the registration lands on the SCREEN's own footer,
             # not the harness's default-screen stand-in.
             footer = screen.query_one(AppFooterStatus)
             assert "ctrl+s save unavailable" not in footer.shortcut_text
             assert "ctrl+s save" in footer.shortcut_text
+            # Frame slice B3 (owner decision O1): Ctrl+S saves, and the hint
+            # shows, only while the editor holds focus.
+            name = screen.query_one("#personas-char-editor-name")
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
+            assert _save_shown(screen._shortcut_context()) is False
+            assert "ctrl+s" not in footer.shortcut_text
+            name.focus()
+            await pilot.pause()
+            assert _save_shown(screen._shortcut_context()) is True
             confirms = self._bypass_confirm(screen, True)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
@@ -13217,7 +13291,7 @@ class TestKeyboardInteraction:
             # (change-based dirty tracking).
             assert confirms == []
             assert screen._edit_mode == "view"
-            assert _save_action(screen._shortcut_context()).available is False
+            assert _save_shown(screen._shortcut_context()) is False
             # task-445: unavailable hints are dropped entirely rather than
             # rendered with a literal "unavailable" suffix.
             assert "ctrl+s save" not in footer.shortcut_text
@@ -13229,13 +13303,11 @@ class TestKeyboardInteraction:
         async with app.run_test() as pilot:
             screen = await _mounted(pilot)
             await pilot.pause()
-            # Single-letter mode keys (ADR-152): p = Personas. Printable keys
-            # only fire the binding outside text inputs, so make sure focus is
-            # not sitting in the library search field.
-            search = screen.query_one("#personas-library-search")
-            if search.has_focus:
-                await pilot.press("escape")
-                await pilot.pause()
+            # Single-letter mode keys (ADR-152): p = Personas. Since frame
+            # slice B3 they act only on navigation surfaces (check_action), so
+            # the keys are pressed from the items list.
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
             await pilot.press("p")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
@@ -13271,7 +13343,9 @@ class TestKeyboardInteraction:
         async with app.run_test() as pilot:
             screen = await self._open_create_editor(pilot)
             self._bypass_confirm(screen, True)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
@@ -13488,20 +13562,6 @@ class TestDirtyTracking:
             screen = await _mounted(pilot)
             await pilot.pause()
             assert screen._console_action_allowed() is False  # no prior selection
-            draft = next(
-                a
-                for a in screen._shortcut_context().actions
-                if a.label == "Send to Console draft"
-            )
-            assert draft.available is False  # no prior selection
-            # task-264: the registration lands on the SCREEN's own footer,
-            # not the harness's default-screen stand-in.
-            footer = screen.query_one(AppFooterStatus)
-            # task-445: unavailable hints are dropped entirely rather than
-            # rendered with a literal "unavailable" suffix.
-            assert (
-                "ctrl+enter send to console draft" not in footer.shortcut_text.lower()
-            )
             await screen._import_character_from_path(str(source))
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
@@ -14632,6 +14692,74 @@ async def test_roleplay_profile_suggestion_requires_character_choice_and_exact_f
             )
         ]
         assert screen._character_tts_profile_suggestion is None
+
+
+@pytest.mark.parametrize("move", ["key", "typing"])
+async def test_the_tts_selector_never_steals_focus_after_a_key(
+    mock_app_instance, stub_characters, monkeypatch, move
+) -> None:
+    """Frame slice B3 (R3): the Voice Profile hand-off focuses the card's
+    profile selector after a refresh, but stands down when a key or click
+    came after it was scheduled, or while the user is typing in a field
+    outside the editors (``_focus_steal_blocked``). On dev it focused the
+    selector regardless; B3 fixes it."""
+    profile = replace(_character_tts_profile(1), revision=2)
+    service = _CharacterTTSProfileService(
+        page=TTSProfilePageSnapshot(
+            repository_generation=7,
+            profiles=(profile,),
+            total=1,
+        ),
+        assigned=LoadedCharacterTTSAssignment(7, None),
+    )
+    _configure_character_tts_app(mock_app_instance, service)
+    suggestion = personas_screen_module.CharacterTTSProfileSuggestion(
+        profile_id=profile.profile_id,
+        repository_generation=7,
+        profile_revision=2,
+    )
+    app = PersonasTestApp(mock_app_instance)
+    screen = PersonasScreen(mock_app_instance)
+    screen.apply_navigation_context(
+        {"view": "characters", "voice_profile_suggestion": suggestion}
+    )
+
+    async with app.run_test() as pilot:
+        await app.push_screen(screen)
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        held = []
+        original = screen.call_after_refresh
+
+        def hold(callback, *args, **kwargs):
+            name = getattr(callback, "__name__", "")
+            if name == "_focus_character_tts_profile_selector":
+                held.append((callback, args, kwargs))
+                return True
+            return original(callback, *args, **kwargs)
+
+        monkeypatch.setattr(screen, "call_after_refresh", hold)
+        await screen._select_character("1", "Detective Sam")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert len(held) == 1
+        if move == "key":
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
+            await pilot.press("down")
+        else:
+            screen.query_one("#personas-library-search").focus()
+        await pilot.pause()
+        chosen = app.focused
+        callback, args, kwargs = held[0]
+        callback(*args, **kwargs)
+        await pilot.pause()
+        assert app.focused is chosen
+        selector = screen.query_one(
+            "#personas-character-card-tts .personas-character-tts-profile",
+            Select,
+        )
+        assert app.focused is not selector
 
 
 async def test_roleplay_profile_suggestion_clears_when_generation_or_revision_is_stale(

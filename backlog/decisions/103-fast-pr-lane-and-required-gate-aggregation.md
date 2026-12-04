@@ -155,14 +155,16 @@ cron entry on `dev`.
   path-scoped guard (perf-guard), instead of approximately thirteen. It has
   grown since: the UI lane currently runs 17 shards, all 17 at once (TASK-37236, TASK-37266..37268, TASK-43400 and the
   dated capacity amendments below), the Console P0 gate is a third lane (TASK-33621.27), and the PR
-  Fast Lane's admission-sensitive half (two jobs since TASK-35575, three since Roleplay frame B2b), the Dreams
+  Fast Lane's admission-sensitive half (two jobs since TASK-35575, three since Roleplay frame B2b,
+  four since owner decision 2026-11-18, five since Roleplay frame B3), the Dreams
   tracking tests, the Dreams and Guardian boundary contracts, the
   Architecture guard contracts, the architecture-review tests, the
   recovered suites and native plugin recovery UI are jobs of their own
   (TASK-34916, TASK-34929, TASK-34986, TASK-38989, PR #3399, owner decision
-  2026-11-06, TASK-41217, owner decision 2026-11-18), so an
+  2026-11-06, TASK-41217, owner decision 2026-11-18, Roleplay frame B3's owner
+  decision O5 of 2026-11-29), so an
   ordinary unlabeled,
-  non-GGUF PR now requests 33 test runners in parallel, 34 with perf-guard
+  non-GGUF PR now requests 34 test runners in parallel, 35 with perf-guard
   (see the dated notes below).
 - That figure is not a global maximum. The two path-scoped GGUF
   evidence matrices can add six jobs, and a synchronize event on a PR carrying
@@ -410,7 +412,7 @@ Even ideal balance at 27 shards has a lower-bound forecast of 1027.70 seconds un
 
 ## Amendment (2026-10-28, TASK-37266..37268): enroll native publication and export controls
 
-Current UI lane: 17 shards. The current total is 33 eligible test jobs per PR
+Current UI lane: 17 shards. The current total is 34 eligible test jobs per PR
 (2026-11-02: includes the third admission-sensitive lane; 2026-11-06: and the
 Architecture guard contracts job, TASK-38989, and the architecture-review
 tests' own job, `pr-fast-lane-arch`, split out of the PR Fast Lane at its
@@ -419,7 +421,8 @@ shards, below; 2026-11-13: and two more Console P0 profile jobs, TASK-40724;
 2026-11-15: and two more UI shards and native plugin recovery UI, below;
 2026-11-17: and four more UI shards, below; 2026-11-24: and a fourth Console
 P0 profile job, TASK-42533, below; 2026-11-30: and 25 fewer UI shards,
-TASK-43400, below).
+TASK-43400, below; 2026-11-29: and a fifth admission-sensitive job, Roleplay
+frame B3, below).
 As of this amendment, the `max-parallel: 17` ceiling (18 since 2026-11-07,
 19 since 2026-11-15, 21 since 2026-11-17, below), minimal dependencies, serial execution, 20-minute job cap,
 180-second test timeout and fail-closed required aggregation remain unchanged.
@@ -898,3 +901,33 @@ A fifth matrix profile, `traced`, runs a named set of each file's test functions
 Sized from per-function times measured serially (826.3 s and 1341.4 s), scaled to each file's slowest CI run. At that speed the profiles come to about 20.0 (sandboxed), 19.5 (restore) and 21.8 (traced) of 35 min.
 
 It is one more job: 33 eligible test jobs per PR on the full tier, 33 concurrent test runners, 34 with perf-guard. Under tiered CI that applies to the nightly and PRs into main.
+
+## Amendment (2026-11-29, TASK-33910.5): a fifth admission-sensitive job
+
+Owner decision O5 of 2026-11-29, "New admission lane 5 (Recommended)".
+Roleplay frame B3 (keyboard foundations) adds 132 mounted tests of the
+Roleplay items list (118 when they moved; B3's final review added 14). In
+`Tests/UI/test_roleplay_item_list_app.py` the 118 took that file and its
+Import sibling in `pr-fast-lane-admission-3` from 583 to 1017 s serially on
+one host (B3 branch only, never on dev), and at 2.24x that local time (the
+ratio of lane 3's fastest green CI step to its two Roleplay files) the job
+would have run 37.0-48.6 of its 35 min over its last 19 green PR runs
+(20.8-32.4 min).
+The tests move verbatim into `Tests/UI/test_roleplay_item_list_keys_app.py`,
+which `pr-fast-lane-admission-5` ("PR Fast Lane (admission-sensitive 5)")
+runs, shaped like lane 3 (`Tests/CI`'s `ADMISSION_5_TARGETS` pins it). The
+item list's own file stays in lane 3, which keeps its 21-32 min. Measured
+on B3's head, serially with the job's flags on 2026-12-01 at load 1.4-1.6:
+the new file 132 passed in 200.0 s, about 7.5 CI-min of pytest at 2.24x and
+about 11.4 on lane 3's slowest observed run (1.52x its fastest over its last
+19 green runs), so 9.0-13.4 of its 35 min with 1.5-2 min of setup (the 118
+moved tests took 218 s on 2026-11-29, at load 7-11). Lane 3's two Roleplay
+files take about dev's time after the move: 510.6 s against 506.1 s on dev
+d7bab8ee25, re-measured on 2026-12-01 at load 1.4-2.4 (a first reading of
+611 against 669 s was load noise). Moving the whole item-list file instead
+(654 s) would have put lane 5 at about 24-38 of its 35 min.
+
+One more job: 34 eligible test jobs per PR on the full tier, 34 concurrent
+test runners, 35 counting perf-guard. In hybrid mode (`UI_LANE_MODE=hybrid`,
+TASK-43400) it is one more as well: 24, 24 and 25 (23, 23 and 24 on dev
+since TASK-43740's fifth Console P0 profile).

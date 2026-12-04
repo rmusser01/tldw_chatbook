@@ -9,6 +9,7 @@ from textual.app import ComposeResult
 from textual.css.match import match
 from textual.css.parse import parse_selectors
 from textual.css.query import QueryError
+from textual.css.tokenizer import TokenError
 from textual.geometry import Region
 from textual.screen import Screen
 from textual.containers import Container
@@ -78,6 +79,38 @@ class BaseAppScreen(Screen):
     #: traversable -- the Library task-32052 / Console TASK-2154.11 rule as one
     #: shared seam.
     TAB_REGION: ClassVar[str | None] = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Reject an invalid ``TAB_REGION`` when the subclass is defined.
+
+        Roleplay frame B3 (a B0 carry-over): the selector used to be parsed
+        on the first Tab press, inside a binding action, where an error
+        becomes an app exit. Only a class that sets ``TAB_REGION`` itself is
+        checked; an inherited value was checked on the class that set it.
+
+        Args:
+            **kwargs: Forwarded to ``Screen.__init_subclass__`` (the
+                DOMNode/Widget keywords such as ``inherit_bindings``).
+
+        Raises:
+            TypeError: ``TAB_REGION`` is neither ``None`` nor a selector
+                string that parses to at least one selector.
+        """
+        super().__init_subclass__(**kwargs)
+        region = cls.__dict__.get("TAB_REGION")
+        if region is None:
+            return
+        try:
+            selectors = parse_selectors(region) if isinstance(region, str) else ()
+        except TokenError as error:
+            raise TypeError(
+                f"{cls.__qualname__}.TAB_REGION is not a valid selector: {region!r}"
+            ) from error
+        if not selectors:
+            raise TypeError(
+                f"{cls.__qualname__}.TAB_REGION must be a non-empty selector"
+                f" string or None, not {region!r}"
+            )
 
     BINDINGS = [
         # Replaces Screen's ("tab", "app.focus_next") and ("shift+tab",
@@ -307,14 +340,18 @@ class BaseAppScreen(Screen):
     def arrival_focus_target(self) -> "Widget | None":
         """Where Tab lands when this opted-in screen has nothing focused.
 
-        Consulted only by ``_move_region_focus`` while ``TAB_REGION`` is set
-        and nothing holds focus -- never at first paint in B0, where
-        ``App.AUTO_FOCUS`` still decides (the nav bar's mount settling
-        depends on it). Roleplay (B3) overrides it to return its items list.
-        An override returns a focusable widget inside ``TAB_REGION``, or
-        ``None`` to fall back to the region walk. A target outside the region
-        is ignored the same way: the default can return the nav bar when the
-        content holds nothing focusable yet.
+        ``_move_region_focus`` consults it while ``TAB_REGION`` is set and
+        nothing holds focus, or focus sits on a content control the layout
+        has hidden (outside the focus chain). First paint is still ``AUTO_FOCUS``'s (the App's
+        by default, which the nav bar's mount settling expects); a screen
+        that lands its own arrival names the same widget here (Roleplay,
+        frame slice B3). An override returns a widget in this screen's
+        ``focus_chain`` (displayed, enabled, with every ancestor displayed)
+        inside ``TAB_REGION``, or ``None`` to fall back to the region walk.
+        A target outside the region or outside the focus chain is ignored
+        the same way: the default can return the nav bar when the content
+        holds nothing focusable yet, and ``focusable`` alone passes a widget
+        under a ``display: none`` container.
 
         Returns:
             ``_first_focusable_in_content()`` by default.
@@ -351,12 +388,19 @@ class BaseAppScreen(Screen):
             return self.focused
         focused = self.focused
         selector_set = parse_selectors(region)
-        if focused is None:
+        chain = self.focus_chain
+        # A content control outside the chain counts as no focus: hiding the
+        # pane that held focus leaves it on a hidden sibling, not on None
+        # (Textual's _reset_focus; lessons-textual TASK-41129), and Tab must
+        # not walk on from a control nobody can see (Roleplay frame B3, I1).
+        if focused is None or (focused not in chain and match(selector_set, focused)):
             target = self.arrival_focus_target()
-            # Only a target inside the region: the default hook falls back to
-            # the screen's first focusable widget (often the nav bar) when the
-            # content holds nothing focusable yet.
-            if target is not None and target.focusable and match(selector_set, target):
+            # Only a target inside the region and in the focus chain: the
+            # default hook falls back to the screen's first focusable widget
+            # (often the nav bar) when the content holds nothing focusable
+            # yet, and ``focusable`` reads visibility, not an ancestor's
+            # ``display`` (a target in a hidden pane would focus unseen).
+            if target is not None and target in chain and match(selector_set, target):
                 self.set_focus(target)
                 return self.focused
             selector = region

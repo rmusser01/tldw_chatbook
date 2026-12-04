@@ -625,7 +625,56 @@ _BUDGETS: dict[str, int] = {
     # pack load starts after the editor shows: +3 (17,062 -> 17,065).
     # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
     # +13 (17,065 -> 17,078).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17078,
+    # Roleplay frame B3 (TASK-33910.5), each line one commit that grows it:
+    # owner decision (expand limits, never contort code), TASK-33910.5, 2026-11-26.
+    # Rebased 2026-12-03 onto dev 6d60c2b7b1: each count starts from dev's 17,078.
+    # T2, arrival on the items list (AUTO_FOCUS, arrival_focus_target, the
+    # mount landing and the one-pane re-land): +69 (17,078 -> 17,147).
+    # T3, TAB_REGION (Tab stays inside the content): +4 (17,147 -> 17,151).
+    # T5, check_action and the letter scope (_focus_role, _focus_facts,
+    # _key_layout, _key_state): +100 (17,151 -> 17,251).
+    # T6, the screen-level ctrl+enter retired (its binding, action and footer
+    # hint): -14 (17,251 -> 17,237); the row follows it down.
+    # T7, the Escape ladder (action_roleplay_escape and its rung helpers
+    # replace action_personas_escape; _key_state's Escape fields;
+    # _guard_would_confirm): +47 (17,237 -> 17,284).
+    # T8, the footer follows focus (_push_footer's skip-when-unchanged,
+    # on_descendant_focus/blur, the cursor watch, the refresh after a list
+    # paint; _shortcut_context returns the projection): +20 (17,284 -> 17,304).
+    # T9, F1 help from the projection (action_show_workbench_help; the key
+    # state's loaded_name): +26 (17,304 -> 17,330).
+    # T10, Ctrl+S through editor_save (action_roleplay_save, on_key and the
+    # stray chip, _shown_save_buttons; action_personas_save stays the guard's
+    # worker): +62 (17,330 -> 17,392).
+    # T11, `/` and Ctrl+F (the priority bindings, action_roleplay_search,
+    # _focus_items_search's reopen; check_action's `/` branch): +33
+    # (17,392 -> 17,425).
+    # T12, `n` and `i` (their bindings and actions, `n`'s read-only guidance,
+    # _create_allowed; check_action's branch names the three keys): +34
+    # (17,425 -> 17,459).
+    # T13, `del` (its binding, action_roleplay_delete, _cursor_row,
+    # _begin_delete_rows generalised from _begin_delete_marked, the worker's
+    # bulk flag and one-row toast noun; _GATED_KEY_ACTIONS): +54
+    # (17,459 -> 17,513).
+    # T14, the blocked chip and the F6 list (_BlockedChip, the Enter path
+    # beside the click; F6's targets name no leaving control, the list first,
+    # the transcript scroll; arrival's redundant leaves check gone): +26
+    # (17,513 -> 17,539).
+    # T15, the focus-intent fence (_focus_intent and its bumps in on_key,
+    # on_mouse_down and the priority focus keys; the deep-link return's
+    # four checks; the TTS hand-off's intent and steal checks): +50
+    # (17,539 -> 17,589).
+    # T17, the kind strip's label reads "Kind:" (its comment): +2
+    # (17,589 -> 17,591).
+    # The final review's fix wave: owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-12-01.
+    # A1, arrival's last fallback (the active kind chip), its two None guards
+    # and the landing on resume: +14 (17,591 -> 17,605).
+    # A2, Escape's rung 8 from an items-pane control lands on the list: +3
+    # (17,605 -> 17,608).
+    # A3, a Select's open menu reads as its own focus role (Escape's rung 1):
+    # +2 (17,608 -> 17,610).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17610,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -666,7 +715,44 @@ _BUDGETS: dict[str, int] = {
     # TASK-33910.4, 2026-10-26: B2b changes it by +463 lines (855 -> 1,318).
     # The row rises to the measurement, never squeezed code; applied
     # 2026-10-30 after the final fix wave (B2b rows).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 818,
+    # Roleplay frame B3 (TASK-33910.5), each line one commit that grows it:
+    # owner decision (expand limits, never contort code), TASK-33910.5, 2026-11-26.
+    # T2, the arrival id and the controls that leave (ARRIVAL_FOCUS_ID,
+    # LEAVES_SCREEN_IDS, LEAVES_SCREEN_CLASSES, leaves_screen): +56 (818 -> 874).
+    # T4, the key projection's contexts and keys (FocusFacts, KeyLayout,
+    # KeyState, KeyHint, KeyRow, KEY_TABLE, focus_context, armed_keys,
+    # key_armed): +311 (874 -> 1,185).
+    # T7, the Escape ladder (EscapeRung, escape_rung, the field exits,
+    # marks_cleared_toast; KeyState's Escape fields): +130 (1,185 -> 1,315).
+    # T8, the footer projection (footer_context, Enter's verb, the after-esc
+    # chip; KeyRow's footer and after_esc columns; cursor_name): +176
+    # (1,315 -> 1,491).
+    # T9, F1 help (RoleplayHelp, help_state, the surfaces and notes; KeyRow's
+    # help column; loaded_name): +128 (1,491 -> 1,619).
+    # T10, Ctrl+S (SAVE_REGIONS, SaveTarget, editor_save, the state chips; the
+    # ctrl+s key row; save_buttons, stray_chip): +89 (1,619 -> 1,708).
+    # T11, `/` (its key row, the footer's find slot, the placeholder's `/`
+    # hint): +15 (1,708 -> 1,723).
+    # T12, `n` and `i` (their key rows, KeyRow's advertised column and
+    # _offered, the create slot, create_allowed, `n new book`): +53
+    # (1,723 -> 1,776).
+    # T13, `del` (its key row, delete_allowed and deletable, the marks
+    # line's `del delete N marked`, F1's Now rows the footer leaves out):
+    # +32 lines measured (1,776 -> 1,808); the row was set to 1,809.
+    # T14, R11's blocked chip copy, the unsaved chip yielding first, the
+    # chip's Enter label): +11 lines measured (1,808 -> 1,819); the row was
+    # set to 1,820.
+    # T19, the guide's key table from the projection (KeyRow's guide column
+    # and each row's guide text, GUIDE_FOCUS_ROWS, guide_key_rows): +125
+    # (1,819 -> 1,944).
+    # The final review's fix wave: owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-12-01.
+    # A3, Escape's rung 1 for a Select's open menu (the menu focus role):
+    # +5 (1,944 -> 1,949).
+    # B, the footer's escaped Enter label and F1's plain one, Clear's Enter
+    # verb, save_buttons kept out of the hash, the F6 guide text and comment
+    # corrections: +14 (1,949 -> 1,963).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1963,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
@@ -705,7 +791,13 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-30 after the final fix wave (1,573), then +5 the same day for
     # the wave's residual (a failed Retry refocuses only if the focus is
     # still where the blank left it) (B2b rows).
-    "tldw_chatbook/Widgets/Persona_Widgets/personas_library_pane.py": 992,
+    # Roleplay frame B3 (TASK-33910.5), owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-11-26: T16, focus on a marks action
+    # a narrower bar drops moves to the list: +5 (992 -> 997).
+    # The final review's fix wave: owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-12-01. A5, the pane reads its own
+    # screen's focus, never a covering modal's: +3 (997 -> 1,000).
+    "tldw_chatbook/Widgets/Persona_Widgets/personas_library_pane.py": 1000,
     # TASK-33007.8 (closes task-31202): pinned at its measured size after
     # model-config Phase 7 moved the Providers & Models card out (34,179 at
     # the branch base 9b28ce1479 -> 33,607). task-1378 owns the rest of the

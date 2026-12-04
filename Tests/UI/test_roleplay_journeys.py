@@ -8,9 +8,9 @@ reading the save back.
 
 From frame slice B2a: J1 fast, ``/ isolde ⏎ ⏎ o`` (spec 1.6, 5.7.3), as a
 passing prefix test of the steps delivered so far plus a strict
-``xfail(raises=NotYetDelivered)`` full-journey test (RC-7). ``/`` is frame
-slice B3's key and ``o`` is B5c's; until B3, Ctrl+F is the prefix's search key
-(spec 0.4 keeps ``Ctrl+F > name > Enter > Enter``). Later slices add J1-J4.
+``xfail(raises=NotYetDelivered)`` full-journey test (RC-7). Frame slice B3
+binds ``/``, and ``o`` is B5c's; Ctrl+F stays a prefix of its own (spec 0.4
+keeps ``Ctrl+F > name > Enter > Enter``). Later slices add J1-J4.
 
 From frame slice B2b: J1, import a PNG card and chat with it (spec 5.7.3), the
 same way: a passing prefix (Import, the one picker, the card selected and
@@ -21,10 +21,11 @@ Chat now step is B5b-2's and whose provider request is B5c's.
 from __future__ import annotations
 
 import pytest
-from textual.widgets import Static, TextArea
+from textual.widgets import Button, Static, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
+import tldw_chatbook.UI.Persona_Modules.roleplay_frame_state as frame_state
 from Tests.UI.roleplay_frame_harness import (
     ISOLDE,
     NotYetDelivered,
@@ -34,16 +35,26 @@ from Tests.UI.roleplay_frame_harness import (
     not_yet_delivered,
     open_styled_roleplay,
     open_volume_db,
+    painted_rows,
     roleplay_full_app,
     select_roleplay_item,
     settle,
     styled_tiers,
+    visible_item_ids,
     volume_db_path,
     wait_until,
 )
 from Tests.UI.roleplay_import_fixtures import png_card_bytes
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.UI.Navigation.main_navigation import (
+    MainNavigationBar,
+    NavigateToScreen,
+    NavigationButton,
+)
+from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
 from tldw_chatbook.UI.Workbench.workbench_widgets import FittedText
+from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -92,8 +103,10 @@ async def test_editing_shows_the_unsaved_chip_and_saving_clears_it(
             # Save -> reload: leave the editor and load the character again
             # through the screen's own select path (the one a row click takes),
             # which re-reads the record from the database. The card shows the
-            # edit, and the database holds it.
-            await pilot.press("escape")
+            # edit, and the database holds it. Frame slice B3 (spec 4.5): the
+            # first Escape leaves the field for Cancel, the second closes the
+            # saved (clean) editor.
+            await pilot.press("escape", "escape")
             await wait_until(
                 pilot, lambda: screen._edit_mode == "view", what="the card"
             )
@@ -137,8 +150,8 @@ async def _start_on_another_card(pilot, db) -> str:
 
 async def test_j1_fast_prefix_ctrl_f_isolde_enter_enter_opens_the_card(volume_348):
     """B2a AC#3 on the 348-character volume profile, on the real app: four
-    keystrokes with no waits between them open Isolde's card. ``/`` arrives
-    with frame slice B3; Ctrl+F is the same search box (spec 0.4)."""
+    keystrokes with no waits between them open Isolde's card. Ctrl+F opens
+    the same search box as ``/`` (spec 0.4)."""
     isolde = str(volume_348.get_character_card_by_name(ISOLDE)["id"])
     async with roleplay_full_app(size=(120, 36), character_db=volume_348) as pilot:
         screen = pilot.app.screen
@@ -157,22 +170,43 @@ async def test_j1_fast_prefix_ctrl_f_isolde_enter_enter_opens_the_card(volume_34
         assert highlighted_item_id(screen) == f"character:{isolde}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NotYetDelivered,
-    reason="J1 fast: / is frame slice B3's key, o is B5c's",
-)
-async def test_j1_fast_full_journey_slash_isolde_enter_enter_o(volume_348):
-    """``/ isolde ⏎ ⏎ o``: the card opens and ``o`` starts its chat (spec 1.6).
-    Every undelivered step raises ``NotYetDelivered``; the slice that delivers
-    a step replaces its raise with the step."""
+async def test_j1_fast_prefix_slash_isolde_enter_enter_opens_the_card(volume_348):
+    """AC#6 (spec 1.6), keyboard only from the arrival focus: ``/`` moves
+    from the list to the items search, ``isolde`` types there, the first
+    Enter goes to the list and the second opens Isolde's card. On dev ``/``
+    was unbound; B3 binds it."""
     isolde = str(volume_348.get_character_card_by_name(ISOLDE)["id"])
     async with roleplay_full_app(size=(120, 36), character_db=volume_348) as pilot:
         screen = pilot.app.screen
         await _start_on_another_card(pilot, volume_348)
-        screen.query_one("#personas-library-rows").focus()
+        assert screen.focused is screen.query_one("#personas-library-rows")
+        await pilot.press("slash", *"isolde", "enter", "enter")
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id == isolde,
+            what="Isolde's card",
+        )
         await settle(pilot)
-        not_yet_delivered("/ focuses the items search from the list", "B3")
+        card_name = screen.query_one("#personas-character-card-name", Static)
+        assert str(card_name.render()) == f"Name: {ISOLDE}"
+        assert screen.query_one("#personas-library-search").value == "isolde"
+        assert highlighted_item_id(screen) == f"character:{isolde}"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=NotYetDelivered,
+    reason="J1 fast: o is frame slice B5c's key",
+)
+async def test_j1_fast_full_journey_slash_isolde_enter_enter_o(volume_348):
+    """``/ isolde ⏎ ⏎ o``: the card opens and ``o`` starts its chat (spec 1.6).
+    Every undelivered step raises ``NotYetDelivered``; the slice that delivers
+    a step replaces its raise with the step. From frame slice B3 the ``/``
+    step runs from the arrival focus."""
+    isolde = str(volume_348.get_character_card_by_name(ISOLDE)["id"])
+    async with roleplay_full_app(size=(120, 36), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        await _start_on_another_card(pilot, volume_348)
         await pilot.press("slash", *"isolde", "enter", "enter")
         await wait_until(
             pilot,
@@ -255,3 +289,370 @@ async def test_j1_full_journey_import_png_chat_now_provider_received_one_request
         assert await pilot.click("#personas-start-chat")
         not_yet_delivered("the provider received one request", "B5c")
         assert screen.state.selected_entity_name == J1_CARD
+
+
+# ---- Frame slice B3: arrival on the items list (spec 4.3, AC#1) ----
+
+#: AC#1's two sizes.
+b3_sizes = pytest.mark.parametrize(
+    "size", [(120, 36), (160, 45)], ids=lambda size: f"{size[0]}x{size[1]}"
+)
+
+
+def _inside_screen_content(widget) -> bool:
+    return widget is not None and any(
+        ancestor.id == "screen-content" for ancestor in widget.ancestors
+    )
+
+
+@b3_sizes
+@pytest.mark.parametrize("entry", ["initial_tab", "ctrl+4"], ids=["initial", "ctrl+4"])
+async def test_arrival_focuses_the_items_list(size, entry, volume_348):
+    """AC#1, first paint: by either real route, the items list holds focus
+    inside the screen's content (on dev the nav bar's first button does)."""
+    async with roleplay_full_app(
+        size=size, entry=entry, character_db=volume_348
+    ) as pilot:
+        focused = pilot.app.focused
+        assert _inside_screen_content(focused), focused
+        assert focused is pilot.app.screen.query_one("#personas-library-rows")
+
+
+@b3_sizes
+async def test_a_library_round_trip_returns_focus_to_the_list(size, volume_348):
+    """AC#1, return: Ctrl+3 to the Library, then Ctrl+4 back, lands on the list."""
+    async with roleplay_full_app(
+        size=size, entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        await pilot.press("ctrl+3")
+        await wait_until(
+            pilot,
+            lambda: type(app.screen).__name__ == "LibraryScreen",
+            what="the Library",
+        )
+        await settle(pilot)
+        await pilot.press("ctrl+4")
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, PersonasScreen)
+                and bool(visible_item_ids(app.screen))
+            ),
+            what="Roleplay's list again",
+        )
+        await settle(pilot)
+        assert _inside_screen_content(app.focused), app.focused
+        assert app.focused is app.screen.query_one("#personas-library-rows")
+
+
+async def test_arrival_never_swallows_the_next_nav_focus(volume_348):
+    """The nav bar's mount settle (task-4024) closes at arrival, so the
+    user's first move onto the bar counts as deliberate, not as the
+    screen's automatic focus placement."""
+    async with roleplay_full_app(
+        size=(120, 36), entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        bar = screen.query_one(MainNavigationBar)
+        assert bar._mount_settled is True
+        assert bar._settle_after_next_focus is False
+        assert bar._deliberate_focus_id is None
+        screen.query_one("#nav-home").focus()
+        await wait_until(
+            pilot,
+            lambda: bar._deliberate_focus_id == "nav-home",
+            what="nav-home recorded as a deliberate focus",
+        )
+
+
+# ---- Frame slice B3: the Tab region (spec 4.3, AC#2) ----
+
+
+@b3_sizes
+async def test_sixty_tabs_never_reach_a_navigation_button(size, volume_348):
+    """AC#2: from arrival, 60 Tabs and then 60 Shift+Tabs stay inside the
+    screen's content (on dev Tab walks out through the footer into the nav
+    bar)."""
+    async with roleplay_full_app(
+        size=size, entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        for key in ("tab", "shift+tab"):
+            for step in range(60):
+                await pilot.press(key)
+                focused = app.focused
+                assert not isinstance(focused, NavigationButton), (key, step, focused)
+                assert _inside_screen_content(focused), (key, step, focused)
+
+
+# ---- Frame slice B3: the Escape ladder never leaves the screen (spec 4.5, I3; AC#2) ----
+
+
+async def _escape_start(pilot, screen, start: str) -> None:
+    """Put focus where a run of Escapes starts."""
+    if start == "search":
+        screen.query_one("#personas-library-search").focus()
+        await pilot.pause()
+        await pilot.press(*"Character 00")
+        await wait_until(
+            pilot,
+            lambda: screen.state.search_query == "Character 00",
+            what="the search",
+        )
+    elif start == "editor":
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id is not None,
+            what="the auto-selected character",
+        )
+        await settle(pilot)
+        assert await pilot.click("#personas-card-edit-character")
+        await wait_until(pilot, lambda: screen._edit_mode == "edit", what="Edit")
+        await settle(pilot)
+        screen.query_one("#personas-char-editor-description").focus()
+    elif start == "inspector":
+        screen.query_one("#personas-delete").focus()
+    elif start == "chip":
+        screen.query_one("#personas-mode-characters").focus()
+    await settle(pilot)
+
+
+@pytest.mark.parametrize("start", ["list", "search", "editor", "inspector", "chip"])
+async def test_fifteen_escapes_never_leave_the_screen(start, volume_348):
+    """AC#2 / I3: from the list, the search box, a clean editor field, an
+    Inspector button or a kind chip, 15 Escapes keep the screen stack and the
+    screen as they are: each runs the rung that applies (leave the field,
+    cancel the clean edit, go to the list, clear the search, the kind chip)
+    and then nothing (rung 11)."""
+    async with roleplay_full_app(
+        size=(160, 45), entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        depth = len(app.screen_stack)
+        await _escape_start(pilot, screen, start)
+        assert _inside_screen_content(app.focused), app.focused
+        for step in range(15):
+            await pilot.press("escape")
+            assert len(app.screen_stack) == depth, (start, step)
+            assert app.screen is screen, (start, step, app.screen)
+        await settle(pilot)
+        assert app.focused is screen.query_one("#personas-mode-characters")
+        assert screen._edit_mode == "view" and screen.state.search_query == ""
+
+
+# ---- Frame slice B3: the header's blocked chip from the keyboard (R11) ----
+
+
+async def test_enter_on_the_focused_blocked_chip_opens_provider_settings(
+    volume_348, monkeypatch
+):
+    """R11 (AC#15): the header's blocked chip is a Tab stop (Shift+Tab from
+    the first kind chip reaches it), shows its focus (``bold underline
+    reverse``, hover is ``bold underline``), and Enter on it opens Settings
+    for the chat provider, as a click does. It is in LEAVES_SCREEN_IDS: no
+    F6 target names it, and arrival falls back to the active kind's chip
+    before Tab's region walk could start on it. On dev (B1's interim) it was
+    click-only; B3 makes it keyboard-reachable."""
+    async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        monkeypatch.setattr(
+            screen.preview,
+            "console_handoff_readiness",
+            lambda: (False, "No chat provider is configured."),
+        )
+        screen._update_title()
+        chip = screen.query_one("#personas-header-blocked")
+        await wait_until(
+            pilot,
+            lambda: chip.display and chip.region.width > 0,
+            what="the blocked chip, laid out",
+        )
+        await settle(pilot)
+        posted = []
+        original = screen.post_message
+
+        def spy(message):
+            posted.append(message)
+            return original(message)
+
+        monkeypatch.setattr(screen, "post_message", spy)
+        screen.query_one("#personas-mode-characters").focus()
+        await settle(pilot)
+        await pilot.press("shift+tab")
+        await settle(pilot)
+        assert screen.focused is chip
+        assert "reverse" in str(chip.styles.text_style)
+        # The focus cue is the chip's own text in reverse: the app's `*:focus`
+        # outline (core/_reset.tcss) paints over a one-row widget's only line,
+        # and the live capture showed a box where the chip's words were.
+        region = chip.region
+        painted = painted_rows(screen)[region.y][region.x : region.right]
+        assert "not ready" in painted, painted
+        await pilot.press("enter")
+        await wait_until(
+            pilot,
+            lambda: any(isinstance(m, NavigateToScreen) for m in posted),
+            what="the Settings request",
+        )
+        navigations = [m for m in posted if isinstance(m, NavigateToScreen)]
+        assert [m.screen_name for m in navigations] == ["settings"]
+
+
+# ---- Frame slice B3: a focused kind chip never reads as the active one (RC-10) ----
+
+
+def _label_style(screen, chip):
+    """The painted style of the chip's first label cell (inside its padding)."""
+    region = chip.content_region
+    return screen.get_style_at(region.x, region.y)
+
+
+@styled_tiers
+async def test_a_focused_chip_never_reads_as_active_and_the_active_chip_shows_focus(
+    styled_tier, mock_app_instance, volume_348
+):
+    """RC-10 (AC#14): the app's ``Button:focus`` paints ``bold underline``,
+    the active kind chip's own signature, so on dev a keyboard user on the
+    strip saw two chips read as active, and the active chip looked the same
+    focused or not. The underline stays the active chip's alone (the Lab
+    strip's rule), the active chip shows its focus by ``reverse``, and the
+    strip's label reads ``Kind:`` (dev ``Modes:``)."""
+    async with open_styled_roleplay(
+        styled_tier, mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        chips = list(screen.query(".personas-mode-chip").results(Button))
+        active = screen.query_one(f"#personas-mode-{screen.state.active_mode}", Button)
+        other = next(chip for chip in chips if chip is not active)
+        assert active.has_class("is-active") and not other.has_class("is-active")
+        strip = screen.query_one("#personas-mode-strip")
+        assert painted_rows(screen)[strip.region.y].lstrip().startswith("Kind:")
+        assert screen.focused is not active
+        resting = _label_style(screen, active)
+        assert resting.bold and resting.underline and not resting.reverse
+
+        other.focus()
+        await settle(pilot)
+        focused = _label_style(screen, other)
+        assert focused.bold and not focused.underline, focused
+        assert not focused.reverse, focused
+
+        active.focus()
+        await settle(pilot)
+        active_focused = _label_style(screen, active)
+        assert active_focused.bold and active_focused.underline, active_focused
+        assert active_focused.reverse, active_focused
+        assert active_focused != resting
+
+
+# ---- Frame slice B3: the "all jobs" journey (spec 5.7.3; AC#10, AC#2) ----
+
+
+@b3_sizes
+async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
+    size, volume_348
+):
+    """AC#10, keyboard only from Ctrl+4: the items list holds focus inside
+    the screen's content; 60 Tabs move through more than one control and
+    never reach the nav bar or leave the content; 15 Escapes never change
+    the screen or the stack and end on the active kind's chip; F1 lists
+    every chip the footer shows there (find and non-find keys alike), and
+    Escape closes it back onto Roleplay. A passing journey from B3 on (spec
+    5.7.3)."""
+    async with roleplay_full_app(
+        size=size, entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        depth = len(app.screen_stack)
+        assert _inside_screen_content(app.focused), app.focused
+        assert app.focused is screen.query_one("#personas-library-rows")
+        visited = set()
+        for step in range(60):
+            await pilot.press("tab")
+            focused = app.focused
+            assert not isinstance(focused, NavigationButton), (step, focused)
+            assert _inside_screen_content(focused), (step, focused)
+            visited.add(focused)
+        assert len(visited) > 1, visited
+        for step in range(15):
+            await pilot.press("escape")
+            assert len(app.screen_stack) == depth, step
+            assert app.screen is screen, (step, app.screen)
+        await settle(pilot)
+        assert app.focused is screen.query_one("#personas-mode-characters")
+        footer = screen.query_one(AppFooterStatus)
+        chips = [action for action in footer._context_actions if action.key]
+        assert footer._shortcut_source == "personas" and chips
+        find = {row.chip: row for row in frame_state.KEY_TABLE if row.group == "find"}
+        assert any(chip.key in find for chip in chips), chips
+        assert any(chip.key not in find for chip in chips), chips
+        await pilot.press("f1")
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        rows = {row for _, group in app.screen.state.shortcut_groups for row in group}
+        for chip in chips:
+            if chip.key in find:
+                row = find[chip.key]
+                assert set(row.help or ((row.chip, row.label),)) <= rows, chip
+            else:
+                assert (chip.key, chip.label) in rows, chip
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: app.screen is screen, what="Roleplay")
+        assert len(app.screen_stack) == depth
+        assert _inside_screen_content(app.focused), app.focused
+
+
+# ---- Frame slice B3: F1 closes inside the screen after its opener hid (spec 4.3, I1) ----
+
+
+@pytest.mark.parametrize(
+    "opener",
+    ["#personas-library-rows", "#personas-delete"],
+    ids=["items list", "inspector button"],
+)
+async def test_closing_f1_after_the_opener_hid_lands_inside_the_screen(
+    opener, volume_348
+):
+    """F1 over a resize (spec I1): F1 opened on the items list or an Inspector
+    button, then a resize to 60 columns under the help panel hides the
+    opener's pane. Closing the panel lands on the narrow arrival target, a
+    displayed control inside the screen's content, never on the hidden
+    opener, a hidden sibling or None."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+
+    async with roleplay_full_app(
+        size=(160, 45), entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        widget = screen.query_one(opener)
+        widget.focus()
+        await settle(pilot)
+        assert app.focused is widget
+        await pilot.press("f1")
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        await pilot.resize_terminal(60, 24)
+        await wait_until(
+            pilot,
+            lambda: widget not in screen.focus_chain,
+            what="the opener hidden under the panel",
+        )
+        await settle(pilot)
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: app.screen is screen, what="Roleplay")
+        await settle(pilot)
+        focused = app.focused
+        assert focused is not None
+        assert focused in screen.focus_chain, focused
+        assert _inside_screen_content(focused), focused
+        assert focused is screen.arrival_focus_target()

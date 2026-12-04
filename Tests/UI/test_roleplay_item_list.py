@@ -1331,21 +1331,22 @@ def test_the_rail_title_yields_to_import_below_about_100_columns():
 
 
 @pytest.mark.parametrize("mode", _MODES)
-def test_the_search_placeholder_names_the_kind_and_carries_no_slash_hint(mode):
-    """Owner decision D4: no "/" hint until frame slice B3 binds the key; the
-    long form names the kind, and the fit falls back to "Search…" where the
-    long one does not fit."""
+def test_the_search_placeholder_names_the_kind_and_its_slash_key(mode):
+    """Spec 1.5.1: ``Search characters… /``, short ``Search… /``. The ``/``
+    hint arrives with frame slice B3, which binds the key (owner decision D4
+    kept it off until then); the long form names the kind, and the fit falls
+    back to the short one where the long one does not fit."""
     noun = frame_state.ITEM_KINDS[frame_state.KIND_FOR_MODE[mode]][1]
-    assert frame_state.search_placeholder(mode, short=False) == f"Search {noun}…"
-    assert frame_state.search_placeholder(mode, short=True) == "Search…"
+    assert frame_state.search_placeholder(mode, short=False) == f"Search {noun}… /"
+    assert frame_state.search_placeholder(mode, short=True) == "Search… /"
     for width in (12, 24, 35, 50):
         fit = frame_state.fit_items_toolbar(mode, width=width, sort_key="name_asc")
-        assert "/" not in fit.labels["search"]
+        assert fit.labels["search"].endswith(" /")
         search_cells = width if fit.rows > 1 else width - _row_cells(fit, mode)
         inside = search_cells - frame_state.SEARCH_CHROME_CELLS
         assert (
             cell_len(fit.labels["search"]) <= inside
-            or fit.labels["search"] == "Search…"
+            or fit.labels["search"] == "Search… /"
         )
 
 
@@ -1354,7 +1355,7 @@ def test_the_toolbar_follows_the_ascii_glyph_mode(ascii_mode):
     measures the words it paints."""
     fit = frame_state.fit_items_toolbar("characters", width=20, sort_key="name_asc")
     assert fit.labels["import"] == "Import..."
-    assert fit.labels["search"] == "Search..."
+    assert fit.labels["search"] == "Search... /"
     assert fit.title is False  # 20 - 1 - 9 - 3 leaves 7 cells; "Library" needs 9
 
 

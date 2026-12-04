@@ -52,7 +52,14 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
 from Tests.UI.test_personas_dictionaries import PersonasTestApp, patch_character_paging
 from Tests.UI.roleplay_frame_harness import start_new
 
-pytestmark = pytest.mark.asyncio
+# bootstrap_profile: the screen-level tests mount PersonasScreen, whose
+# AppFooterStatus reads config in compose (get_cli_setting). Under the per-test
+# config redirect that read fails closed with RecoveryRequired
+# ("raw_source_selection_changed"). Those four tests fail that way on dev too
+# when run plain, but dev runs this file in no lane; it went red in the UI
+# fast lane once Roleplay B3 (TASK-33910.5, R16) put it in the census. Same
+# marker as the mounted Roleplay files (test_roleplay_item_list_keys_app.py).
+pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
 
 # ===================================================================

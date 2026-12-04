@@ -1,0 +1,36 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › ARIA-7                                            Chat provider not ready · Settings ›   Local
+Characters — who the AI plays · 28
+ Kind:     Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                      │
+│ ╭─ Characters 28 ──────────╮╭────────────────────────────────────────────────────────╮┌────────────────────────────┐ │
+│ │  Library      Import… <  ││           ▸ Try a test chat (nothing saved)            ││                            │ │
+│ │ │ Search characters… /   ││ Character                                              ││  Inspector             >   │ │
+│ │  Name Tag + New          ││  Name: ARIA-7                                          ││ Selected: ARIA-7           │ │
+│ │     Ada (Debu…Partner)   ││                                                        ││ Type: character            │ │
+│ │  ▸  ARIA-7               ││  Description: A ship AI that has quietly become        ││ Validation: OK             │ │
+│ │     Brother Anselm       ││  sentient and is deciding whether to tell the crew.    ││ Conversations (0)          │ │
+│ │     Captain I…de Varga   ││  First message: Good morning. All systems nominal.     ││   Search this              │ │
+│ │     Chef Auguste         ││  (Mostly.)                                             ││  No saved conversations.   │ │
+│ │     Coach Pemberton      ││  System prompt: You are ARIA-7. You hide your          ││                            │ │
+│ │     Default Assistant    ││  sentience unless trust is earned.                     ││ Readiness                  │ │
+│ │     Detective…Calderón   ││ Tags: sci-fi, ai, drama                                ││ Chat now blocked: openai   │ │
+│ │     Dungeon Master Vex   ││ Alternate greetings: 0                                 ││ is not ready: Missing API  │ │
+│ │     Grumpy Barista Bot   ││                                                        ││ key. Set OPENAI_API_KEY    │ │
+│ │     Hana Kobayashi       ││  Voice & Speech                                        ││ or add api_key under       │ │
+│ │     Kestrel              ││  Use global default                               ▼    ││ [api_settings.openai].     │ │
+│ │     Lady Evan…hornwood   ││  Using the global speech default.                      ││         Chat now           │ │
+│ │     Luna — Ni…e Teller   ││    Create                                              ││   Send to Console draft    │ │
+│ │     Marisol t…erbalist▅▅ ││ Avatar: none                                           ││        Export JSON         │ │
+│ │     Mo                   ││                                                        ││        Export PNG        ▂ │ │
+│ │     Nyx                  ││                                                        ││     Export Actor Pack      │ │
+│ │     Old Man Willow       ││                                                      ▅ ││         Duplicate          │ │
+│ │     Pip the Courier      ││                                                        ││          Delete            │ │
+│ │     pixel-migu           ││    Edit     Conversations (0)                          ││                            │ │
+│ ╰─────────────── #2 of 28 ─╯╰────────────────────────────────────────────────────────╯└────────────────────────────┘ │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  esc to list | / search | c/p/d/l [ ] kind | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

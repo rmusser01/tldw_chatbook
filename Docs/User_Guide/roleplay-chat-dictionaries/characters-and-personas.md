@@ -14,10 +14,15 @@ off a character; come here for a persona when a full character is overkill.
 
 Press **Ctrl+4** (or **Ctrl+P** → "Tab Navigation: Switch to Roleplay &
 Chat Dictionaries"), then pick
-the **Characters** chip in the Modes strip — it is the mode the screen opens
+the **Characters** chip in the Kind strip — it is the mode the screen opens
 on. **Personas** is the chip beside it. Once you are on this screen,
-**c** and **p** jump to those two modes (they type into a focused text box
-instead — see [Keyboard & commands](#keyboard--commands)).
+**c** and **p** jump to those two modes from a list, a kind chip or a pane
+handle; a text box types the letter and a button ignores it. An editor
+field's first Escape stops on the editor's **Cancel**, where the letters do
+nothing, so from a field press **Shift+F6** to the Library's list (or
+**F6** until focus reaches it) or **Escape** in the search box, or click
+the chip — see
+[Keyboard & commands](#keyboard--commands).
 
 ## Layout tour
 
@@ -434,10 +439,9 @@ previews on this screen, `{{user}}` comes out as the literal word "User".
 |---|---|
 | Ctrl+N | Open the **New** chooser on the current mode's Blank (Enter creates it) |
 | Ctrl+F | Jump to the Library rail's search box |
-| Ctrl+S | Save — works in both the character editor and the persona editor |
-| Escape | Cancel the open editor (the **Cancel** path, unsaved guard included) |
-| Ctrl+Enter | Attach the selection to Console (does nothing when Attach is unavailable) |
-| c / p | Switch to the Characters / Personas mode — **only when focus is not in a text box** (in a text box they type the letter) |
+| Ctrl+S | Save, while focus is in the character or persona editor; anywhere else it saves nothing and says "ctrl+s: nothing to save here" |
+| Escape | In an editor field, leave the field for the editor's **Cancel**; on **Cancel** (or anywhere else in the open editor), cancel it — the unsaved guard included |
+| c / p | Switch to the Characters / Personas mode, from a list, a kind chip or a pane handle (a text box types the letter; a button, the editor's **Cancel** included, ignores it) |
 
 **Ctrl+1 – Ctrl+4 always change screens here** — the mode keys are the single
 letters above (and **d** / **l** reach Dictionaries / Lore). To leave, click a
@@ -446,7 +450,7 @@ nav label, press **Ctrl+P**, or use any Ctrl+digit chord.
 ## Related settings & docs
 
 - [Roleplay & Chat Dictionaries](../roleplay-chat-dictionaries.md) — the
-  parent screen: the Modes strip, the Library rail, the Inspector, and the
+  parent screen: the Kind strip, the Library rail, the Inspector, and the
   unsaved-changes guard.
 - [Chat dictionaries](chat-dictionaries.md) and [Lore books](lore-books.md) —
   the two things you can copy into a character;

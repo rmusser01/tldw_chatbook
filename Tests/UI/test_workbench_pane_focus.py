@@ -182,8 +182,10 @@ async def test_personas_f6_cycles_between_workbench_panes_from_text_input():
         await pilot.press("f6")
         await _wait_for_focused_id(app, pilot, "personas-conversations-list")
 
+        # Roleplay frame B3 (R12, spec 4.4): F6 into the items pane lands on
+        # the list, not its search box.
         await pilot.press("f6")
-        await _wait_for_focused_id(app, pilot, "personas-library-search")
+        await _wait_for_focused_id(app, pilot, "personas-library-rows")
 
         await pilot.press("shift+f6")
         await _wait_for_focused_id(app, pilot, "personas-conversations-list")

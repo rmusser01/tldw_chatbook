@@ -98,6 +98,30 @@
     text-style: bold underline;
 }
 
+/* Frame slice B3 (R11): the chip is a Tab stop; focus reads apart from
+   hover, and no border, so the row's height never changes. No outline
+   either: the app's `*:focus` outline (core/_reset.tcss) paints over a
+   one-row widget's only line, so the chip's words vanished behind a box;
+   the reverse text is the cue. */
+#personas-header-blocked:focus {
+    text-style: bold underline reverse;
+    outline: none;
+}
+
+/* Frame slice B3 (RC-10): a focused kind chip never reads as the active
+   one. The app's Button:focus paints bold underline, the active chip's own
+   signature, so the underline stays exclusive to .is-active (the Lab strip's
+   rule, features/_lab.tcss), and the active chip shows its focus by reverse
+   (components/_agentic_terminal.tcss gives it no focus cue of its own). */
+#personas-mode-strip .personas-mode-chip:focus {
+    text-style: bold;
+    outline: none;
+}
+
+#personas-mode-strip .personas-mode-chip.is-active:focus {
+    text-style: bold underline reverse;
+}
+
 /* Adaptive pane shell (spec 2.12 item 2): the Library's shell and grip rules
    (features/_library.tcss) keyed to Roleplay's destination classes
    (ROLEPLAY_PANE_CLASS_NAMES in UI/Persona_Modules/roleplay_frame_state.py).

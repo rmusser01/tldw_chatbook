@@ -8,6 +8,7 @@ escaping of untrusted text -- is a plain function of plain values.
 from __future__ import annotations
 
 import ast
+import inspect
 import itertools
 from pathlib import Path
 from types import SimpleNamespace
@@ -232,19 +233,47 @@ def test_unsaved_chip_is_short_below_100_columns_and_absent_when_clean():
     assert fs.build_header_view(dirty, 100).unsaved_chip == "Unsaved changes"
     clean = fs.RoleplayHeaderInputs(mode="characters")
     assert fs.build_header_view(clean, 160).unsaved_chip == ""
+    # Frame slice B3: where the long unsaved chip leaves no room, it yields
+    # before the server label and the blocked chip do (R11's longer chip).
+    tight = fs.RoleplayHeaderInputs(
+        mode="dictionaries",
+        unsaved=True,
+        provider_blocked=True,
+        runtime_source="server",
+        server_label="home",
+    )
+    view = fs.build_header_view(tight, 100)
+    assert (view.unsaved_chip, view.blocked_chip, view.status_plain) == (
+        "Unsaved",
+        "Chat provider not ready · Settings ›",
+        "Server · read-only",
+    )
 
 
 def test_blocked_chip_shows_only_for_a_blocked_destination():
+    """R11 (frame slice B3): one copy for every not-ready reason (a missing
+    key, invalid settings, an unknown provider), never only "no provider";
+    B1's "No chat provider" said that for each of them."""
     blocked = fs.RoleplayHeaderInputs(mode="characters", provider_blocked=True)
     assert fs.build_header_view(blocked, 160).blocked_chip == (
-        "No chat provider · Settings ›"
+        "Chat provider not ready · Settings ›"
     )
     assert fs.build_header_view(blocked, 66).blocked_chip in {
-        "No chat provider · Settings ›",
-        "No chat provider ›",
+        "Chat provider not ready · Settings ›",
+        "Chat not ready ›",
     }
     ready = fs.RoleplayHeaderInputs(mode="characters")
     assert fs.build_header_view(ready, 160).blocked_chip == ""
+
+
+def test_the_blocked_chip_reads_in_ascii_mode(ascii_mode):
+    """The blocked chip: the separator and the "go there" mark follow the ASCII
+    glyph mode, and the chip is measured in the cells it paints."""
+    blocked = fs.RoleplayHeaderInputs(mode="characters", provider_blocked=True)
+    assert fs.build_header_view(blocked, 160).blocked_chip == (
+        "Chat provider not ready - Settings >"
+    )
+    assert fs._blocked_text(2) == "Chat not ready >"
 
 
 def test_server_status_is_escaped_for_the_markup_header_but_measured_plain():
@@ -396,9 +425,9 @@ def test_degrade_order_is_pinned_at_each_step_boundary():
     full = ("Server: home-tldw.example.internal:8000 · read-only", fs._blocked_text(0))
     forms = [
         full,
-        ("Server · read-only", "No chat provider · Settings ›"),
-        ("Server · read-only", "No chat provider ›"),
-        ("Server", "No chat provider ›"),
+        ("Server · read-only", "Chat provider not ready · Settings ›"),
+        ("Server · read-only", "Chat not ready ›"),
+        ("Server", "Chat not ready ›"),
     ]
     needed = [
         fs._required_cells(kind, ("", blocked), status) for status, blocked in forms
@@ -418,3 +447,1050 @@ def test_degrade_order_is_pinned_at_each_step_boundary():
     # Below the last step's need nothing shortens further.
     assert painted(needed[-1] - 10) == forms[-1]
     assert fs.LAST_DEGRADE_STEP == len(forms) - 1
+
+
+# ---- Frame slice B3: arrival and the controls that leave (spec 4.3, I2) ----
+
+#: Every control on today's layout whose Enter leaves Roleplay (spec I2,
+#: ruling R13), with the module that builds it: a rename there turns this red.
+LEAVING_IDS = {
+    "personas-start-chat": "Widgets/Persona_Widgets/personas_inspector_pane.py",
+    "personas-attach-to-console": "Widgets/Persona_Widgets/personas_inspector_pane.py",
+    "personas-conversation-resume": "UI/Screens/personas_screen.py",
+    "personas-conversation-continue-console": "UI/Screens/personas_screen.py",
+    "personas-conversation-back-source": "UI/Screens/personas_screen.py",
+    "personas-conversation-open-library": "UI/Screens/personas_screen.py",
+    "personas-header-blocked": "UI/Screens/personas_screen.py",
+    "personas-preview-configure": "Widgets/Persona_Widgets/personas_preview_pane.py",
+    "personas-preview-open-console": "Widgets/Persona_Widgets/personas_preview_pane.py",
+}
+#: The character Voice & Speech actions that leave carry a class and no id.
+LEAVING_CLASSES = {
+    "personas-character-tts-create",
+    "personas-character-tts-preview",
+    "personas-character-tts-dependency-primary",
+    "personas-character-tts-dependency-advisory",
+}
+TTS_WIDGET = "Widgets/Persona_Widgets/personas_character_tts_widget.py"
+
+
+def test_leaves_screen_ids_names_every_control_that_leaves():
+    assert fs.LEAVES_SCREEN_IDS == frozenset(LEAVING_IDS)
+    assert fs.LEAVES_SCREEN_CLASSES == frozenset(LEAVING_CLASSES)
+    package = ROOT / "tldw_chatbook"
+    for widget_id, module in LEAVING_IDS.items():
+        assert f'"{widget_id}"' in (package / module).read_text(encoding="utf-8"), (
+            widget_id
+        )
+    tts = (package / TTS_WIDGET).read_text(encoding="utf-8")
+    for name in LEAVING_CLASSES:
+        assert name in tts, name
+    for widget_id in LEAVING_IDS:
+        assert fs.leaves_screen(widget_id)
+    for name in LEAVING_CLASSES:
+        assert fs.leaves_screen(None, {"console-action-subdued", name})
+    assert not fs.leaves_screen(fs.ARRIVAL_FOCUS_ID, {"personas-mode-chip"})
+    assert not fs.leaves_screen(None)
+
+
+def test_no_f6_stop_leaves_and_the_items_pane_starts_at_the_list():
+    """R12, spec I2 and 4.4: F6's static targets name no id in
+    LEAVES_SCREEN_IDS (a clean literal; dev's had Resume chat and Send to
+    Console draft), and F6 into the items pane lands on the list, not the
+    search box."""
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+    targets = PersonasScreen._WORKBENCH_FOCUS_TARGETS
+    ids = [widget_id for target in targets for widget_id in target.preferred_focus_ids]
+    assert ids and not [widget_id for widget_id in ids if fs.leaves_screen(widget_id)]
+    items = next(t for t in targets if t.pane_id == fs.ITEMS_PANE_ID)
+    assert items.preferred_focus_ids[0] == fs.ARRIVAL_FOCUS_ID
+
+
+def test_arrival_target_and_auto_focus_name_the_same_widget():
+    """R2 probe P-A: first paint (``AUTO_FOCUS``) and the Tab-from-nothing
+    hook land on the same widget, the items list (spec 4.3)."""
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+    assert PersonasScreen.AUTO_FOCUS == f"#{fs.ARRIVAL_FOCUS_ID}"
+    assert fs.ARRIVAL_FOCUS_ID == "personas-library-rows"
+    hook = inspect.getsource(PersonasScreen.arrival_focus_target)
+    assert "frame_state.ARRIVAL_FOCUS_ID" in hook
+
+
+# ---- Frame slice B3: the key projection's contexts and armed keys (spec 4.2, 4.6) ----
+
+#: Where each control on today's layout sits: its ancestors' ids, nearest
+#: first, up to the screen (what ``PersonasScreen._focus_facts`` reports).
+_CONTENT = ("personas-workbench", "personas-shell", "screen-content")
+_WORK = ("personas-detail-stack", "personas-work-area", *_CONTENT)
+_LORE = ("personas-lore-tabs", "personas-lore-detail", *_WORK)
+_PREVIEW = ("personas-preview-body", "personas-preview-pane", "personas-work-area")
+WHERE = {
+    "strip": ("personas-mode-strip", "personas-shell", "screen-content"),
+    "items grip": ("personas-library-rail-handle", *_CONTENT),
+    "inspector grip": ("personas-inspector-rail-handle", *_CONTENT),
+    "items": ("personas-library-pane", *_CONTENT),
+    "toolbar": ("personas-library-toolbar", "personas-library-pane", *_CONTENT),
+    "marks": ("personas-library-marks", "personas-library-pane", *_CONTENT),
+    "nomatch": ("personas-library-nomatch", "personas-library-pane", *_CONTENT),
+    "inspector": ("personas-inspector-pane", *_CONTENT),
+    "card": ("ccp-character-card-view", *_WORK),
+    "char editor": ("ccp-character-editor-view", *_WORK),
+    "persona editor": ("ccp-persona-editor-view", *_WORK),
+    "lore entries": ("personas-lore-tab-entries", *_LORE),
+    "lore tabs": _LORE,
+    "dict entries": ("personas-dict-tab-entries", "personas-dictionary-detail", *_WORK),
+    "preview": (*_PREVIEW, *_CONTENT),
+    "transcript": ("personas-conversation-transcript-view", *_WORK),
+    "persona select": ("personas-editor-mode", "ccp-persona-editor-view", *_WORK),
+    "entry select": (
+        "personas-lore-entry-position",
+        "personas-lore-tab-entries",
+        *_LORE,
+    ),
+    "header": (
+        "personas-header-tail",
+        "personas-header",
+        "personas-shell",
+        "screen-content",
+    ),
+    "nav bar": ("main-navigation",),
+    "nowhere": (),
+}
+#: (the context, widget id, where, role) on the three-pane layout.
+CLASSIFIED = {
+    "chip": ("NAV", "personas-mode-lore", "strip", "button"),
+    "items grip": ("NAV", "personas-library-rail-open", "items grip", "button"),
+    "inspector grip": (
+        "NAV",
+        "personas-inspector-rail-open",
+        "inspector grip",
+        "button",
+    ),
+    "search box": ("LIST_TEXT", "personas-library-search", "toolbar", "text"),
+    "items list": ("LIST", "personas-library-rows", "items", "list"),
+    "toolbar sort": ("LIST_BTN", "personas-library-sort", "toolbar", "button"),
+    "toolbar new": ("LIST_BTN", "personas-library-new", "toolbar", "button"),
+    "title import": ("LIST_BTN", "personas-library-import", "items", "button"),
+    "items collapse": ("LIST_BTN", "personas-library-rail-collapse", "items", "button"),
+    "marks clear": ("LIST_BTN", "personas-library-marks-clear", "marks", "button"),
+    "also in": ("LIST_BTN", "personas-library-also-in-lore", "nomatch", "button"),
+    "retry": ("LIST_BTN", "personas-library-retry", "items", "button"),
+    "lore entries": ("ENTRIES", "personas-lore-entries-table", "lore entries", "list"),
+    "dict entries": ("ENTRIES", "personas-dict-entries-table", "dict entries", "list"),
+    "conversations": ("WLIST", "personas-conversations-list", "inspector", "list"),
+    "chats filter": ("WORK_TEXT", "personas-conversations-search", "inspector", "text"),
+    "inspector delete": ("WORK_BTN", "personas-delete", "inspector", "button"),
+    "card edit": ("WORK_BTN", "personas-card-edit-character", "card", "button"),
+    "editor name": ("WORK_TEXT", "personas-char-editor-name", "char editor", "text"),
+    "editor switch": ("WORK_FORM", "personas-editor-enabled", "persona editor", "form"),
+    "entry position": (
+        "WORK_FORM",
+        "personas-lore-entry-position",
+        "lore entries",
+        "form",
+    ),
+    "preview input": ("WORK_TEXT", "personas-preview-input", "preview", "text"),
+    "editor menu": ("WORK_FORM", None, "persona select", "menu"),
+    "entries menu": ("WORK_FORM", None, "entry select", "menu"),
+    "lore tab": (
+        "WORK_BTN",
+        "--content-tab-personas-lore-tab-entries",
+        "lore tabs",
+        "other",
+    ),
+    "transcript": ("WORK_BTN", "personas-transcript-scroll", "transcript", "other"),
+    "blocked chip": ("WORK_BTN", "personas-header-blocked", "header", "other"),
+    "nav bar": ("NONE", "nav-home", "nav bar", "button"),
+    "nothing focused": ("NONE", None, "nowhere", "none"),
+}
+#: The same controls where the layout hides their pane: (the context, the
+#: control's name above, the layout). At 60 columns or fewer one stage shows.
+_NARROW_LIST = fs.KeyLayout(compact=True, inspector_shown=False)
+_NARROW_WORK = fs.KeyLayout(compact=True, items_shown=False, inspector_shown=False)
+HIDDEN = {
+    "items collapsed": ("NONE", "items list", fs.KeyLayout(items_shown=False)),
+    "inspector collapsed": (
+        "NONE",
+        "conversations",
+        fs.KeyLayout(inspector_shown=False),
+    ),
+    "narrow list stage": ("LIST", "items list", _NARROW_LIST),
+    "narrow, list hides work": ("NONE", "card edit", _NARROW_LIST),
+    "narrow, list hides inspector": ("NONE", "conversations", _NARROW_LIST),
+    "narrow work stage": ("WORK_BTN", "card edit", _NARROW_WORK),
+    "narrow, work hides items": ("NONE", "items list", _NARROW_WORK),
+}
+
+
+@pytest.mark.parametrize("name", [*CLASSIFIED, *HIDDEN])
+def test_focus_context_classifies_every_roleplay_control(name):
+    """Spec 4.2 on today's layout: the chips and the rail grips are NAV (owner
+    decision O2); any other items-pane control is LIST_BTN (outline 4); a
+    control in a pane the layout hides holds no context (spec I1: no key acts
+    on what the user cannot see)."""
+    expected, control, layout = HIDDEN.get(name, (None, name, fs.KeyLayout()))
+    context, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role)
+    assert fs.focus_context(focus, layout) == (expected or context)
+
+
+#: The keys bound today and the contexts that arm each (spec 4.6; R7: the
+#: entries and conversations lists arm only the kind keys and ``/``).
+ARMED_IN = {
+    "kind": {"NAV", "LIST", "ENTRIES", "WLIST"},
+    "/": {"NAV", "LIST", "ENTRIES", "WLIST"},
+    "n": {"NAV", "LIST"},
+    "i": {"NAV", "LIST"},
+    "del": {"LIST"},
+    "m": {"LIST"},
+    "s": {"LIST"},
+    "space": {"LIST"},
+}
+
+
+@pytest.mark.parametrize("ctx", fs.FOCUS_CONTEXTS)
+@pytest.mark.parametrize("key", list(ARMED_IN))
+def test_letters_are_armed_only_on_navigation_contexts(key, ctx):
+    """I5: a letter acts only on a navigation surface; never on a button, a
+    text field or a form control (AC#4). The state is one where each key has
+    something to act on (a cursor row, ``s`` a sortable kind, ``space`` a book
+    kind)."""
+    mode = "lore" if key == "space" else "characters"
+    state = fs.KeyState(mode=mode, cursor_name="Isolde")
+    assert fs.key_armed(key, ctx, state) is (ctx in ARMED_IN[key])
+
+
+def _printable(key_name: str) -> bool:
+    return len(key_name) == 1 or key_name in (
+        "space",
+        "slash",
+        "left_square_bracket",
+        "right_square_bracket",
+    )
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("ctx", ["LIST_TEXT", "WORK_TEXT"])
+def test_no_printable_key_is_armed_while_typing(ctx, mode):
+    """AC#3: while a text field holds focus no printable key is armed, so the
+    field gets every letter (and the footer can never advertise one)."""
+    state = fs.KeyState(mode=mode)
+    printable = [row for row in fs.KEY_TABLE if any(map(_printable, row.keys))]
+    assert printable  # the kind keys, m, s, space
+    assert [row.key for row in printable if fs.key_armed(row.key, ctx, state)] == []
+    hints = {hint.key for hint in fs.armed_keys(ctx, state)}
+    assert hints.isdisjoint(row.chip for row in printable)
+
+
+def test_armed_keys_name_the_list_verbs_from_the_state():
+    """The list's chips follow its cursor row and kind (spec 4.6): ``m mark``
+    or ``m unmark``; ``s sort`` only where the kind sorts; ``space on/off``
+    only for book kinds; ``m`` and ``space`` only with a cursor row."""
+
+    def hints(mode, **state):
+        state.setdefault("cursor_name", "Isolde")
+        return {
+            hint.key: (hint.label, hint.available)
+            for hint in fs.armed_keys("LIST", fs.KeyState(mode=mode, **state))
+        }
+
+    characters = hints("characters")
+    assert characters["m"] == ("mark", True)
+    assert characters["s"] == ("sort", True)
+    assert characters["space"] == ("on/off", False)
+    assert characters["c/p/d/l [ ]"] == ("kind", True)
+    assert hints("characters", cursor_marked=True)["m"] == ("unmark", True)
+    lore = hints("lore")
+    assert lore["s"] == ("sort", False) and lore["space"] == ("on/off", True)
+    empty = hints("lore", cursor_name=None)
+    assert empty["m"] == ("mark", False) and empty["space"] == ("on/off", False)
+    # ctrl+s is armed everywhere (bound screen-wide, owner decision O1); where
+    # it presses a Save is ``editor_save``'s, read by the footer and F1 only.
+    assert {hint.key for hint in fs.armed_keys("WORK_BTN", fs.KeyState())} == {
+        "ctrl+f",
+        "ctrl+n",
+        "ctrl+s",
+        "F6",
+        "tab",
+    }
+    # NONE arms no context key; the screen-wide rows stay armed.
+    assert {hint.key for hint in fs.armed_keys("NONE", fs.KeyState())} == {
+        "ctrl+f",
+        "ctrl+n",
+        "ctrl+s",
+        "F6",
+        "tab",
+    }
+    assert fs.key_armed("no-such-key", "LIST", fs.KeyState()) is False
+
+
+def test_n_and_ctrl_n_stay_armed_but_unadvertised_where_new_is_off():
+    """ADR-299 task-1340 ("bound with guidance"): in server Characters
+    ``+ New`` is off, so ``n`` stays armed in its contexts (a press says
+    why) while the footer, F1 and the search box's ``after esc:`` chip name
+    neither it nor Ctrl+N. ``i import`` stays (Import is offered in every
+    kind), and books read ``n new book`` (spec 4.8 L5)."""
+    off = fs.KeyState(**_CURSOR, create_allowed=False)
+    items = _footer_focus("items list")
+    assert fs.key_armed("n", "LIST", off) and fs.key_armed("n", "NAV", off)
+    assert fs.key_armed("ctrl+n", "LIST", off)
+    assert fs.footer_context("LIST", items, off).render() == (
+        "enter open | / search | i import | c/p/d/l [ ] kind | m mark | s sort"
+        " | F6 next pane"
+    )
+    keys = {key for key, _ in _help_rows(fs.help_state("LIST", items, off))}
+    assert {"i", "/"} <= keys and keys.isdisjoint({"n", "ctrl+n"}), keys
+    search = _footer_focus("search box")
+    typing = fs.footer_context("LIST_TEXT", search, off).render()
+    assert "after esc: c/p/d/l i |" in typing, typing
+    lore = fs.KeyState(**_CURSOR, mode="lore")
+    books = fs.footer_context("LIST", items, lore).render()
+    assert "| n new book | i import |" in books, books
+
+
+def test_del_leads_the_marks_line_and_is_f1_only_on_the_plain_list():
+    """Owner decision O4, spec 4.8 L0/L4 and 4.9: ``del`` deletes the marks,
+    else the cursor row. With rows marked the footer names its target right
+    after the count (``del delete 2 marked``, exception 1); on the plain list
+    the footer leaves it out (L0 teaches ``/ n i``, the kind keys, ``m s``)
+    and F1's Now lists it once. In server Characters (read-only) it stays
+    armed and nothing names it; with no row it is not armed."""
+    items = _footer_focus("items list")
+    plain = fs.KeyState(**_CURSOR)
+    assert fs.key_armed("del", "LIST", plain)
+    assert "del" not in fs.footer_context("LIST", items, plain).render()
+    rows = _help_rows(fs.help_state("LIST", items, plain))
+    assert [row for row in rows if row[0] == "del"] == [
+        ("del", "delete row or marked (asks)")
+    ]
+    marked = fs.KeyState(**_CURSOR, marked=2)
+    rows = _help_rows(fs.help_state("LIST", items, marked))
+    assert [row for row in rows if row[0] == "del"] == [("del", "delete 2 marked")]
+    read_only = fs.KeyState(**_CURSOR, marked=2, delete_allowed=False)
+    assert fs.key_armed("del", "LIST", read_only)
+    line = fs.footer_context("LIST", items, read_only).render()
+    assert line.startswith("2 marked | m mark | esc clear marks | "), line
+    rows = _help_rows(fs.help_state("LIST", items, read_only))
+    assert "del" not in {key for key, _ in rows}
+    assert not fs.key_armed("del", "LIST", fs.KeyState())
+    assert not fs.key_armed("del", "LIST_BTN", plain)
+
+
+def test_key_state_hashes_and_compares_its_save_buttons():
+    """``KeyState`` is frozen, so it hashes; its ``save_buttons`` map takes
+    part in equality but not in the hash (a dict cannot be hashed)."""
+    shown = fs.KeyState(save_buttons={"personas-char-editor-save": True})
+    assert hash(shown) == hash(fs.KeyState())
+    assert shown != fs.KeyState()
+    assert shown == fs.KeyState(save_buttons={"personas-char-editor-save": True})
+
+
+def test_every_key_table_row_has_a_binding_on_personas_screen():
+    """``KEY_TABLE`` is the one source the bindings, check_action, the footer,
+    F1 and the guide read (spec I4): every key a row names is bound, to one of
+    the row's actions, on the class that owns it."""
+    from textual.actions import parse
+
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+    from tldw_chatbook.Widgets.Persona_Widgets.roleplay_item_list import (
+        RoleplayItemList,
+    )
+
+    owners = {"screen": PersonasScreen, "list": RoleplayItemList}
+    missing = []
+    for row in fs.KEY_TABLE:
+        bound = {}
+        for binding in owners[row.owner].BINDINGS:
+            for key in binding.key.split(","):
+                bound.setdefault(key, set()).add(parse(binding.action)[1])
+        for key in row.keys:
+            if not bound.get(key, set()) & set(row.actions):
+                missing.append(f"{row.key}: {key!r} -> {row.actions} on {row.owner}")
+    assert missing == []
+    assert len({row.key for row in fs.KEY_TABLE}) == len(fs.KEY_TABLE)
+
+
+# ---- Frame slice B3: the Escape ladder (spec 4.5; R4, R5; owner decision O3) ----
+
+#: (the control's name in CLASSIFIED or a field below, the state, the rung's
+#: number, label and target).
+_FIELDS = {
+    "char editor name": ("personas-char-editor-name", "char editor"),
+    "char editor scenario": ("personas-char-editor-scenario", "char editor"),
+    "persona editor name": ("personas-editor-name", "persona editor"),
+    "lore entry keys": ("personas-lore-entry-keys", "lore entries"),
+}
+ESCAPE_CASES = {
+    "resume, a work button": (
+        "card edit",
+        {"resume_opening": True},
+        (2, "cancel", None),
+    ),
+    "resume, nothing focused": (
+        "nothing focused",
+        {"resume_opening": True},
+        (2, "cancel", None),
+    ),
+    "resume, the list waits": (
+        "items list",
+        {"resume_opening": True},
+        (10, "", "personas-mode-characters"),
+    ),
+    "no match, box clears first (D9)": (
+        "search box",
+        {"search_active": True, "no_match_showing": True},
+        (8, "clear search", None),
+    ),
+    "matches, box leaves": (
+        "search box",
+        {"search_active": True},
+        (3, "leave field", "personas-library-rows"),
+    ),
+    "empty box leaves": ("search box", {}, (3, "leave field", "personas-library-rows")),
+    "chats filter": (
+        "chats filter",
+        {},
+        (3, "leave field", "personas-conversations-list"),
+    ),
+    "character field -> Cancel (O3)": (
+        "char editor name",
+        {"editing": "character"},
+        (3, "leave field", "personas-char-editor-cancel"),
+    ),
+    "character scenario -> Cancel": (
+        "char editor scenario",
+        {"editing": "character"},
+        (3, "leave field", "personas-char-editor-cancel"),
+    ),
+    "persona field -> Cancel (O3)": (
+        "persona editor name",
+        {"editing": "persona"},
+        (3, "leave field", "personas-editor-cancel"),
+    ),
+    "preview input -> its body": (
+        "preview input",
+        {},
+        (3, "leave field", "personas-preview-pane"),
+    ),
+    "entry field -> its tab": (
+        "lore entry keys",
+        {},
+        (3, "leave field", "personas-lore-tab-entries"),
+    ),
+    "transcript (R4)": (
+        "conversations",
+        {"transcript_open": True},
+        (4, "back to chats", "personas-conversations-list"),
+    ),
+    "editor button": ("card edit", {"editing": "character"}, (5, "cancel edit", None)),
+    "an editor's open menu (rung 1)": (
+        "editor menu",
+        {"editing": "persona", "editor_dirty": True},
+        (1, "close menu", None),
+    ),
+    "a read view's open menu, ahead of resume": (
+        "entries menu",
+        {"resume_opening": True},
+        (1, "close menu", None),
+    ),
+    "dirty editor button": (
+        "editor switch",
+        {"editing": "persona", "editor_dirty": True},
+        (5, "cancel edit…", None),
+    ),
+    "work button": ("card edit", {}, (7, "to list", "personas-library-rows")),
+    "work form": ("entry position", {}, (7, "to list", "personas-library-rows")),
+    "entries list": ("lore entries", {}, (7, "to list", "personas-library-rows")),
+    "conversations": ("conversations", {}, (7, "to list", "personas-library-rows")),
+    "inspector button": (
+        "inspector delete",
+        {"marked": 3},
+        (7, "to list", "personas-library-rows"),
+    ),
+    "list, search and marks": (
+        "items list",
+        {"search_active": True, "marked": 2},
+        (8, "clear search", "personas-library-rows"),
+    ),
+    "toolbar, search -> the list": (
+        "toolbar sort",
+        {"search_active": True},
+        (8, "clear search", "personas-library-rows"),
+    ),
+    "marks bar, search -> the list": (
+        "marks clear",
+        {"search_active": True, "marked": 1},
+        (8, "clear search", "personas-library-rows"),
+    ),
+    "list, marks": ("items list", {"marked": 2}, (9, "clear marks", None)),
+    "marks bar, marks": ("marks clear", {"marked": 1}, (9, "clear marks", None)),
+    "list -> the kind chip": (
+        "items list",
+        {"mode": "lore"},
+        (10, "", "personas-mode-lore"),
+    ),
+    "retry -> the kind chip": ("retry", {}, (10, "", "personas-mode-characters")),
+    "chip (rung 11)": ("chip", {"marked": 2, "search_active": True}, None),
+    "grip (rung 11)": ("items grip", {"editing": "character"}, None),
+    "nothing focused": ("nothing focused", {"marked": 2}, None),
+    "nav bar": ("nav bar", {"transcript_open": True}, None),
+}
+
+
+@pytest.mark.parametrize("name", list(ESCAPE_CASES))
+def test_escape_rung_table(name):
+    """Spec 4.5 on today's layout: first match wins, read against the pane
+    that holds focus. D9 (R5) puts rung 8 ahead of rung 3 in a no-match box;
+    an Edit field leaves to its editor's Cancel (O3), so two presses cancel;
+    the chips and grips are rung 11 (nothing, check_action False)."""
+    control, overrides, expected = ESCAPE_CASES[name]
+    if control in _FIELDS:
+        widget_id, where = _FIELDS[control]
+        role = "text"
+    else:
+        _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role)
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    rung = fs.escape_rung(ctx, focus, fs.KeyState(**overrides))
+    got = None if rung is None else (rung.number, rung.label, rung.target_id)
+    assert got == expected
+
+
+def test_the_dirty_cancel_label_uses_ascii_dots_in_ascii_mode(ascii_mode):
+    focus = fs.FocusFacts("personas-card-edit-character", WHERE["card"], "button")
+    state = fs.KeyState(editing="character", editor_dirty=True)
+    rung = fs.escape_rung("WORK_BTN", focus, state)
+    assert rung is not None and rung.label == "cancel edit..."
+
+
+@pytest.mark.parametrize(
+    ("count", "text"), [(1, "1 mark cleared"), (12, "12 marks cleared")]
+)
+def test_marks_cleared_toast_counts_in_words(count, text):
+    assert fs.marks_cleared_toast(count) == text
+
+
+# ---- Frame slice B3: the footer (spec 4.8; R23, R35) ----
+
+#: Controls the footer cases need besides CLASSIFIED: (widget id, where, role).
+_FOOTER_CONTROLS = {
+    "editor generate": (
+        "personas-char-editor-generate-first-message",
+        "char editor",
+        "button",
+    ),
+    "editor save": ("personas-char-editor-save", "char editor", "button"),
+    "tryit sample": ("personas-lore-tryit-sample", "lore entries", "text"),
+    "preview toggle": ("personas-preview-toggle", "preview", "button"),
+    "inspector duplicate": ("personas-duplicate", "inspector", "button"),
+}
+_CURSOR = {"cursor_name": "Ada (Debugging Partner)"}
+#: Character Edit with its Save shown and enabled (``PersonasScreen._key_state``).
+_EDITING = {"editing": "character", "save_buttons": {"personas-char-editor-save": True}}
+#: (the control, its button label, the state, the footer's own half). Each
+#: line was read live at 120x36 and 160x45 on the golden profile (the
+#: isolated live harness, spec 5.7.5), where the footer adds the global half (``F1 help · Ctrl+P palette · Ctrl+Q
+#: quit``, ``F1 · Ctrl+P · Ctrl+Q`` on the longest lines at 120). The keys
+#: bound after those captures (``/``, ``n``, ``i``) sit in their spec 4.8
+#: slots: find, then create, after Escape and the context's own verbs and
+#: before the kind keys (item 2: with no item verbs shown, the create chips
+#: precede the kind chip). ``del`` shows only on the marks line (L4), where
+#: it names its target; elsewhere F1 lists it (L0, "Marks announce their
+#: target before del").
+FOOTER_CASES = {
+    "L0 list (arrival)": (
+        "items list",
+        "",
+        _CURSOR,
+        "enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark"
+        " | s sort | F6 next pane",
+    ),
+    "list with no cursor row": (
+        "items list",
+        "",
+        {"search_active": True},
+        "esc clear search | / search | n new | i import | c/p/d/l [ ] kind"
+        " | s sort | F6 next pane",
+    ),
+    "L3 search active": (
+        "items list",
+        "",
+        {**_CURSOR, "search_active": True},
+        "enter open | esc clear search | / search | n new | i import"
+        " | c/p/d/l [ ] kind | m mark | s sort | F6 next pane",
+    ),
+    "L4 two marked": (
+        "items list",
+        "",
+        {**_CURSOR, "cursor_marked": True, "marked": 2},
+        "2 marked | del delete 2 marked | m unmark | esc clear marks | enter open"
+        " | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "L5 lore books": (
+        "items list",
+        "",
+        {**_CURSOR, "mode": "lore"},
+        "enter open | space on/off | / search | n new book | i import"
+        " | c/p/d/l [ ] kind | m mark | F6 next pane",
+    ),
+    "NAV the active chip": (
+        "chip",
+        "",
+        {"mode": "lore"},
+        "/ search | n new book | i import | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "NAV another chip": (
+        "chip",
+        "",
+        {},
+        "enter switch kind | / search | n new | i import | c/p/d/l [ ] kind"
+        " | F6 next pane",
+    ),
+    "NAV a grip": (
+        "items grip",
+        "",
+        {},
+        "enter show pane | / search | n new | i import | c/p/d/l [ ] kind"
+        " | F6 next pane",
+    ),
+    "toolbar sort": ("toolbar sort", "Name", {}, "enter change sort | F6 next pane"),
+    "marks bar Clear": (
+        "marks clear",
+        "Clear esc",
+        {"marked": 1},
+        "enter clear marks | esc clear marks | F6 next pane",
+    ),
+    "also in": (
+        "also in",
+        "Lore books (1)",
+        {"search_active": True, "no_match_showing": True},
+        "enter switch kind | esc clear search | F6 next pane",
+    ),
+    "T2 search box": (
+        "search box",
+        "",
+        {},
+        "typing in field | enter go to list | esc leave field"
+        " | after esc: c/p/d/l n i | F6 next pane",
+    ),
+    "T2 nothing matches": (
+        "search box",
+        "",
+        {"search_active": True, "no_match_showing": True},
+        "typing in field | enter go to list | esc clear search | F6 next pane",
+    ),
+    "T1 editor field": (
+        "editor name",
+        "",
+        _EDITING,
+        "typing in field | esc leave field | ctrl+s save | F6 next pane",
+    ),
+    "editor button, unsaved": (
+        "editor generate",
+        "Generate",
+        {**_EDITING, "editor_dirty": True},
+        "ctrl+s save | enter generate | esc cancel edit… | F6 next pane",
+    ),
+    "editor Save": (
+        "editor save",
+        "Save",
+        _EDITING,
+        "ctrl+s save | enter save | esc cancel edit | F6 next pane",
+    ),
+    "chats filter": (
+        "chats filter",
+        "",
+        {},
+        "typing in field | esc leave field | after esc: c/p/d/l | F6 next pane",
+    ),
+    "preview input": (
+        "preview input",
+        "",
+        {},
+        "typing in field | enter send | esc leave field | F6 next pane",
+    ),
+    "Try-it sample": (
+        "tryit sample",
+        "",
+        {},
+        "typing in field | esc leave field | F6 next pane",
+    ),
+    "work button": (
+        "preview toggle",
+        "▸ Try a test chat (nothing saved)",
+        {},
+        "enter try a test chat | esc to list | F6 next pane",
+    ),
+    "inspector button": (
+        "inspector duplicate",
+        "Duplicate",
+        {},
+        "enter duplicate | esc to list | F6 next pane",
+    ),
+    "work form": ("entry position", "", {}, "esc to list | F6 next pane"),
+    "an editor's open menu": (
+        "editor menu",
+        "",
+        {"editing": "persona", "save_buttons": {"personas-editor-save": True}},
+        "ctrl+s save | esc close menu | F6 next pane",
+    ),
+    "a read view's open menu": (
+        "entries menu",
+        "",
+        {},
+        "esc close menu | F6 next pane",
+    ),
+    "blocked chip": (
+        "blocked chip",
+        "",
+        {},
+        "enter open Settings | esc to list | F6 next pane",
+    ),
+    "conversations": (
+        "conversations",
+        "",
+        {},
+        "esc to list | / search | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "entries": (
+        "lore entries",
+        "",
+        {},
+        "esc to list | / search | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "a control the layout hides": ("title import", "Import…", {}, "F6 next pane"),
+}
+#: The cases read under another layout than the three panes.
+_FOOTER_LAYOUTS = {"a control the layout hides": fs.KeyLayout(items_shown=False)}
+
+
+def _footer_focus(control: str, label: str = "") -> fs.FocusFacts:
+    if control in _FOOTER_CONTROLS:
+        widget_id, where, role = _FOOTER_CONTROLS[control]
+    else:
+        _, widget_id, where, role = CLASSIFIED[control]
+    return fs.FocusFacts(widget_id, WHERE[where], role, label)
+
+
+@pytest.mark.parametrize("name", list(FOOTER_CASES))
+def test_the_footer_names_each_context_in_its_order(name):
+    """Spec 4.8 on today's layout, minus the keys not bound yet: a state chip
+    and what resolves it lead, then Enter's verb, Escape by its rung, the
+    context's own verbs, find (``/``), the kind keys, the list verbs and F6;
+    while typing only non-printable keys show (item 3). Pinned from the live
+    captures."""
+    control, label, overrides, line = FOOTER_CASES[name]
+    focus = _footer_focus(control, label)
+    ctx = fs.focus_context(focus, _FOOTER_LAYOUTS.get(name, fs.KeyLayout()))
+    context = fs.footer_context(ctx, focus, fs.KeyState(**overrides))
+    assert context.source == "personas"
+    assert all(action.available for action in context.actions)
+    assert context.render() == line
+
+
+#: States the armed-chip sweep reads every control under.
+_SWEEP_STATES = (
+    {},
+    _CURSOR,
+    {**_CURSOR, "mode": "lore"},
+    {**_CURSOR, "mode": "personas", "search_active": True},
+    {**_CURSOR, "cursor_marked": True, "marked": 3},
+    {"editing": "persona", "editor_dirty": True},
+    {"transcript_open": True, "resume_opening": True},
+    {"search_active": True, "no_match_showing": True},
+    {**_CURSOR, "create_allowed": False, "delete_allowed": False},
+)
+
+
+@pytest.mark.parametrize("state", _SWEEP_STATES, ids=lambda state: ",".join(state))
+@pytest.mark.parametrize("control", list(CLASSIFIED))
+def test_every_footer_chip_is_armed_where_it_shows(control, state):
+    """I4, AC#3: advertised is a subset of armed. Each key-table chip in the
+    footer is armed in the context it shows in, the Escape chip names the
+    rung that will run, and no chip names a printable key while typing."""
+    _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role, "Edit")
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    key_state = fs.KeyState(**state)
+    rows = {row.chip: row for row in fs.KEY_TABLE}
+    rung = fs.escape_rung(ctx, focus, key_state)
+    for action in fs.footer_context(ctx, focus, key_state).actions:
+        if action.key in rows:
+            assert fs.key_armed(rows[action.key].key, ctx, key_state), action
+        elif action.key == "esc":
+            assert rung is not None and action.label == rung.label
+        else:
+            assert action.key in ("", "enter", "ctrl+s"), action
+        if ctx in ("LIST_TEXT", "WORK_TEXT"):
+            assert action.key in ("", "enter", "esc", "ctrl+s", "F6"), action
+
+
+@pytest.mark.parametrize(
+    ("label", "chip"),
+    [
+        ("<", None),
+        ("Back to card", "enter back to card"),
+        ("Send to Console draft", "enter send to Console draft"),
+        ("Delete…", "enter delete…"),
+        ("Re\nlabel", "enter re label"),
+        ("A" + "b" * 40, "enter a" + "b" * 22 + "…"),
+    ],
+)
+def test_enter_names_a_button_by_its_label_as_a_short_verb(label, chip):
+    """The Enter chip repeats a work button's label as a verb on one line,
+    cut so a long label never takes the footer; a symbol-only label (a rail
+    collapse) names nothing."""
+    focus = fs.FocusFacts("personas-some-button", WHERE["card"], "button", label)
+    context = fs.footer_context("WORK_BTN", focus, fs.KeyState())
+    enter = [f"{a.key} {a.label}" for a in context.actions if a.key == "enter"]
+    assert enter == ([chip] if chip else [])
+
+
+# ---- Frame slice B3: F1 help from the projection (spec 4.9; RP-036) ----
+
+_LOADED = {"loaded_name": "Captain Isolde Varga"}
+#: (the control, the state, F1's title).
+HELP_TITLES = {
+    "the list, an item open": (
+        "items list",
+        {**_CURSOR, **_LOADED},
+        "Roleplay keys — Characters · list (Captain Isolde Varga open)",
+    ),
+    "the search box, nothing open": (
+        "search box",
+        {"mode": "lore"},
+        "Roleplay keys — Lore books · search",
+    ),
+    "a kind chip": (
+        "chip",
+        {"mode": "dictionaries"},
+        "Roleplay keys — Chat dictionaries · kind strip",
+    ),
+    "a grip": ("items grip", {}, "Roleplay keys — Characters · pane grip"),
+    "the items toolbar": (
+        "toolbar sort",
+        {},
+        "Roleplay keys — Characters · items pane",
+    ),
+    "an editor field": (
+        "editor name",
+        {"editing": "character", **_LOADED},
+        "Roleplay keys — Characters · editor (Captain Isolde Varga open)",
+    ),
+    "the Inspector": ("inspector delete", {}, "Roleplay keys — Characters · Inspector"),
+    "the work pane": ("card edit", {}, "Roleplay keys — Characters · work pane"),
+    "the entries": (
+        "lore entries",
+        {"mode": "lore"},
+        "Roleplay keys — Lore books · entries",
+    ),
+    "the chats": ("conversations", {}, "Roleplay keys — Characters · chats"),
+    "nothing focused": (
+        "nothing focused",
+        {},
+        "Roleplay keys — Characters · nothing focused",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(HELP_TITLES))
+def test_f1_names_the_kind_the_surface_and_the_open_item(name):
+    """Spec 4.9: ``Roleplay keys — <Kind> · <focus surface> (<item> open)``."""
+    control, overrides, title = HELP_TITLES[name]
+    focus = _footer_focus(control)
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    assert fs.help_state(ctx, focus, fs.KeyState(**overrides)).title == title
+
+
+def _help_rows(help_state) -> list[tuple[str, str]]:
+    return [row for _, rows in help_state.groups for row in rows]
+
+
+@pytest.mark.parametrize("state", _SWEEP_STATES, ids=lambda state: ",".join(state))
+@pytest.mark.parametrize("control", list(CLASSIFIED))
+def test_f1_includes_the_footer_and_lists_only_armed_keys(control, state):
+    """I4 (spec 4.9 "truthful"): "Now" holds every key chip the footer shows
+    here (the ones its width drops too) besides the find keys, which "Find
+    and move" lists while they are armed; the Escape ladder stays prose."""
+    _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role, "Edit")
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    key_state = fs.KeyState(**state)
+    help_state = fs.help_state(ctx, focus, key_state)
+    rows = _help_rows(help_state)
+    find = {row.chip: row for row in fs.KEY_TABLE if row.group == "find"}
+    for action in fs.footer_context(ctx, focus, key_state).actions:
+        if not action.key:
+            continue
+        if action.key in find:
+            row = find[action.key]
+            assert fs.key_armed(row.key, ctx, key_state), action
+            assert set(row.help or ((action.key, action.label),)) <= set(rows)
+        else:
+            assert (action.key, action.label) in rows, action
+    offered = {hint.key for hint in fs.armed_keys(ctx, key_state) if hint.available}
+    for row in find.values():
+        listed = set(row.help or ((row.chip, row.label),)) & set(rows)
+        assert bool(listed) is (row.chip in offered), row.key
+    rung = fs.escape_rung(ctx, focus, key_state)
+    escapes = [label for key, label in rows if key == "esc"]
+    assert escapes == ([rung.label or fs.KIND_STRIP_RUNG_HELP] if rung else [])
+    notes = help_state.notes
+    assert any(note.startswith("Escape never leaves Roleplay: ") for note in notes)
+
+
+def test_the_help_title_puts_a_hostile_name_on_one_cut_line():
+    """Untrusted (spec R33): a loaded name with a line break or one too long
+    for the panel's title row is one line, cut with the ellipsis."""
+    focus = _footer_focus("items list")
+    name = "Line\nbreak " + "x" * 40
+    title = fs.help_state("LIST", focus, fs.KeyState(loaded_name=name)).title
+    assert "\n" not in title
+    assert title.endswith(f"(Line break {'x' * 12}… open)")
+
+
+# ---- Frame slice B3: Ctrl+S presses the visible Save (spec 4.6; O1, R10) ----
+
+_CHAR_SAVE = "personas-char-editor-save"
+_PERSONA_SAVE = "personas-editor-save"
+_CHAR_SHOWN = {_CHAR_SAVE: True}
+_PERSONA_SHOWN = {_PERSONA_SAVE: True}
+_CHAR_VIEW = WHERE["char editor"]
+_PERSONA_VIEW = WHERE["persona editor"]
+#: (widget id, its ancestors, the shown Saves, what Ctrl+S does: the pressed
+#: id or the state chip).
+SAVE_CASES = {
+    "character field": (
+        "personas-char-editor-name",
+        _CHAR_VIEW,
+        _CHAR_SHOWN,
+        _CHAR_SAVE,
+    ),
+    "character Save": (_CHAR_SAVE, _CHAR_VIEW, _CHAR_SHOWN, _CHAR_SAVE),
+    "character Cancel": (
+        "personas-char-editor-cancel",
+        _CHAR_VIEW,
+        _CHAR_SHOWN,
+        _CHAR_SAVE,
+    ),
+    "character visual identity (R10)": (
+        "personas-visual-identity-save",
+        ("personas-char-editor-visual-identity-host", *_CHAR_VIEW),
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "character portrait performance (R10)": (
+        "portrait-performance-import",
+        ("portrait-performance-editor", *_CHAR_VIEW),
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "persona field": (
+        "personas-editor-name",
+        _PERSONA_VIEW,
+        _PERSONA_SHOWN,
+        _PERSONA_SAVE,
+    ),
+    "persona Save": (_PERSONA_SAVE, _PERSONA_VIEW, _PERSONA_SHOWN, _PERSONA_SAVE),
+    "persona switch": (
+        "personas-editor-enabled",
+        _PERSONA_VIEW,
+        _PERSONA_SHOWN,
+        _PERSONA_SAVE,
+    ),
+    "persona shared visual identity": (
+        "personas-shared-visual-identity-save",
+        ("personas-editor-shared-visual-identity-host", *_PERSONA_VIEW),
+        _PERSONA_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "persona visual pack": (
+        "personas-persona-visual-results",
+        (
+            "personas-persona-visual-body",
+            "personas-editor-persona-visual-pack",
+            *_PERSONA_VIEW,
+        ),
+        _PERSONA_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "persona tool policy": (
+        "personas-policy-rules-list",
+        ("personas-policy-rules-editor", *_PERSONA_VIEW),
+        _PERSONA_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "the items list while editing": (
+        "personas-library-rows",
+        WHERE["items"],
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "a kind chip while editing": (
+        "personas-mode-lore",
+        WHERE["strip"],
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "the card (a read view)": (
+        "personas-card-edit-character",
+        WHERE["card"],
+        {},
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "a Save whose container is hidden": (
+        "personas-char-editor-name",
+        _CHAR_VIEW,
+        {},
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "a disabled Save": (
+        "personas-char-editor-name",
+        _CHAR_VIEW,
+        {_CHAR_SAVE: False},
+        fs.SAVE_NO_CHANGES_CHIP,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(SAVE_CASES))
+def test_editor_save_contexts_by_editors(name):
+    """O1, spec 4.6: Ctrl+S presses the visible, enabled Save of the editor
+    that holds focus, from a field or a button of it; a self-saving section
+    inside the view is elsewhere until B11 (R10, K22); elsewhere it presses
+    nothing and names why. The footer shows ``ctrl+s save`` exactly where
+    it presses."""
+    widget_id, ancestors, shown, expected = SAVE_CASES[name]
+    focus = fs.FocusFacts(widget_id, ancestors, "button")
+    editing = "persona" if _PERSONA_SAVE in shown else "character"
+    state = fs.KeyState(editing=editing if shown else "", save_buttons=shown)
+    target = fs.editor_save(focus, state)
+    pressed = expected in (_CHAR_SAVE, _PERSONA_SAVE)
+    assert target == (
+        fs.SaveTarget(expected) if pressed else fs.SaveTarget(None, expected)
+    )
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    footer = fs.footer_context(ctx, focus, state)
+    assert (("ctrl+s", "save") in [(a.key, a.label) for a in footer.actions]) is pressed
+
+
+def test_a_stray_ctrl_s_chip_leads_the_footer():
+    """Spec 4.8 L6: after a press that saves nothing, the state chip leads
+    the footer line (until the next key or focus move)."""
+    focus = _footer_focus("items list")
+    state = fs.KeyState(**_CURSOR, stray_chip=fs.SAVE_NOTHING_CHIP)
+    assert fs.footer_context("LIST", focus, state).render() == (
+        "ctrl+s: nothing to save here | enter open | / search | n new | i import"
+        " | c/p/d/l [ ] kind | m mark | s sort | F6 next pane"
+    )
+
+
+def test_f1_says_where_ctrl_s_works():
+    """Spec 4.9 notes: where Ctrl+S works (O1)."""
+    help_state = fs.help_state("LIST", _footer_focus("items list"), fs.KeyState())
+    assert (
+        "ctrl+s saves the character or persona editor you are in; anywhere "
+        "else it does nothing."
+    ) in help_state.notes
