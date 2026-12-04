@@ -51,7 +51,13 @@ class _Branch:
             CREATE TABLE messages(
                 id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
                 parent_message_id TEXT, deleted INTEGER NOT NULL DEFAULT 0,
-                role TEXT, metadata_json TEXT);
+                role TEXT, metadata_json TEXT,
+                -- What a reply the request skips is read by (TASK-33621.240):
+                -- every fake message holds text, so none is skipped.
+                content TEXT DEFAULT 'text', assistant_generation_state TEXT,
+                image_data BLOB, image_mime_type TEXT,
+                provider_continuation_json TEXT, thinking_blocks_json TEXT);
+            CREATE TABLE message_attachments(message_id TEXT);
             CREATE TABLE console_conversation_memories(
                 id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
                 boundary_message_id TEXT, active INTEGER NOT NULL DEFAULT 1);
@@ -239,6 +245,34 @@ def test_a_compacted_history_hangs_off_the_active_memory_boundary(branch):
         anchor_message_id=branch.a1,
         memory_anchor=True,
     )
+
+
+@pytest.mark.parametrize("parent", ["last_kept_row", "another_row"])
+def test_a_tail_may_hang_off_a_skipped_reply_only_after_the_last_kept_row(
+    branch, parent
+):
+    """Owner decision 15 (TASK-33621.240): the oldest row may hang off a
+    reply the request skips (here an empty one, as a Stop leaves) only when
+    that reply's parent is the last kept row."""
+
+    skipped = branch.message(branch.a1 if parent == "last_kept_row" else branch.q1)
+    branch.db.execute(
+        "UPDATE messages SET role = 'assistant', content = '' WHERE id = ?",
+        (skipped,),
+    )
+    user = branch.message(skipped)
+    reply = branch.message(user)
+    current = branch.message(reply)
+    retained = [branch.saved(branch.q1), branch.saved(branch.a1)]
+    incoming = [branch.saved(m) for m in (user, reply, current)]
+
+    witness = branch.build(retained, incoming, current)
+
+    if parent == "last_kept_row":
+        assert witness is not None and witness.unanswered_anchor
+        assert witness.anchor_message_id == skipped
+    else:
+        assert witness is None
 
 
 def test_a_memory_anchor_may_follow_retained_saved_rows(branch):

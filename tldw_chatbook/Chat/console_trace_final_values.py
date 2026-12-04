@@ -553,9 +553,10 @@ class RewrittenTailWitness:
             after an action's run, carries them.
         after_call_id: For the send after an action's run, the run's latest
             call; its rows after the re-recorded user are the range.
-        unanswered_anchor: True when ``anchor_message_id`` is a failed,
-            empty reply whose parent is the last retained row: that run's
-            own, or one before an action's own turn (2026-11-27).
+        unanswered_anchor: True when ``anchor_message_id`` is a reply the
+            request skips (failed, or holding nothing) whose parent is the
+            last retained row (2026-11-27; any tail since owner decision 15
+            of 2026-12-03).
         after_rerecord: The send re-records a turn whose last call's
             delivery is unknown or that was answered without capture
             (ADR-337 amendment 2026-11-30); ``after_call_id`` is that call.

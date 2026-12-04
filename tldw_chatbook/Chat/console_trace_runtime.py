@@ -121,9 +121,7 @@ def _current_text_revision_ids(descriptor: TraceProvenance) -> Iterator[str]:
                 yield from _current_text_revision_ids(nested)
 
 
-#: The refusals a re-record may lift (ADR-337 amendment 2026-11-30). Not
-#: `surface_replacement_checkpoint_unavailable`: after a stopped Continue in a
-#: mix-in chat the re-recorded turn's next message would be refused instead.
+#: The refusals a re-record may lift (ADR-337 amendment 2026-11-30).
 _REFUSALS_A_RERECORD_MAY_LIFT = frozenset(
     {
         "unsupported_surface_change",
@@ -972,7 +970,12 @@ class ConsoleTraceBoundaryFactory:
                             assistant_revision_id = None
                         if (
                             assistant_revision_id is not None
+                            # Restoring the source alone proves only a turn
+                            # that failed or stopped (2026-09-08): a complete
+                            # one whose reply is gone goes to the rewritten
+                            # tail (TASK-33621.241).
                             or source_revision_id is not None
+                            and terminal.state is not TraceCallState.COMPLETE
                             or discarded_assistant_id is not None
                             or closed_assistant_id is not None
                         ):

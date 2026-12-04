@@ -89,7 +89,14 @@ composer as `Not sent: Last send is blocked; resolve it first` with
 prompt, a character, or a `/generate-image` result capture and send normally,
 including chats with project instructions (AGENTS.md) or prompt mix-ins: the
 image's text, as the provider receives it, is recorded as part of the next
-message's call.
+message's call. Deleting a message, a reply or the image does not stop
+capture: your next messages are captured. One case still stops, on the agent
+path in a chat with project instructions (AGENTS.md) or prompt mix-ins: after
+you delete a message and send the next one, deleting that next message's reply
+makes the message after it stop at **Trace capture could not start**
+(TASK-33621.243). **Send without capture** sends it, but the next captured
+message stops again; a **Regenerate** of the last reply clears it, and your
+messages after it are captured.
 
 When the trace record fails *after* the message was saved, the callout stays
 until that send finishes. If **Send without capture** then finds the provider
@@ -118,10 +125,7 @@ contacted". On this callout:
   the reply it got, and the failed call stays in the trace as it was. In a
   chat with a pinned response prefill your next message may stop at **Trace
   capture could not start** instead (TASK-42583); **Send without capture**
-  sends it. After a Continue you stopped before any of its reply arrived, your
-  next captured messages stop again (TASK-33621.221). To clear it, press
-  **Continue** on the last reply: that Continue and your messages after it are
-  captured.
+  sends it.
 - **Cancel send** ends the send, even when the trace reservation's state is
   unknown, and puts your message back in the composer if the composer is
   empty. Any reservation left behind is closed as not sent by Console's
@@ -299,7 +303,8 @@ transcript:
   requests and replies, so a regenerated turn lists both calls. Your next
   message is captured as usual, also when the action's own reply failed (even
   with the partial text of a reply that stopped mid-stream, which is not sent
-  again), and an action on the turn after a failed reply is captured too. If the
+  again), and an action on the turn after a failed reply is captured too, and
+  so is your message after that action. If the
   trace refuses the action before anything is sent, the action is undone: its
   empty reply (and, for Edit & resend, the edited message) is removed, the
   transcript is as it was, and Console says "Not sent: trace capture could not
@@ -367,16 +372,27 @@ transcript:
   several such Stops in a row: it records that turn again. The interrupted
   call stays in the trace; after a crash, Console's startup trace maintenance
   closes it as delivery unknown. Pressing **Retry** or **Resend** first works
-  too. After a Continue you stopped before any of its reply arrived, your next
-  message usually stops at **Trace capture could not start** (TASK-33621.221):
-  only in a chat with project instructions on the agent path is it captured,
-  and there, with prompt mix-ins on too, the message after it stops.
-  **Send without capture** sends the stopped message, but the next captured one
-  stops again. To clear it right after the Stop, press **Continue** on the reply
-  you continued: that Continue is sent without capture, and your messages after
-  it are captured. After a **Send without capture**, press **Continue** on the
-  last reply instead: that Continue and your messages after it are captured. In a
-  character chat a captured
+  too. After a Continue you stopped before any of its reply arrived, your
+  next messages are captured as well, and the stopped Continue stays in the
+  trace as delivery unknown. Retry and Resend do not apply to it ("Only failed
+  messages can be retried.", "Only the last broken turn can be resent."), and
+  a Regenerate of that reply is not sent ("Not sent: trace capture could not
+  start ...") while its turn holds the stopped call: send your next message
+  instead. On the agent path, **Compact now** right after such a Continue
+  makes your next captured messages stop at **Trace capture could not start**
+  (TASK-33621.242): **Send without capture** sends one, but the next stops
+  again, and a Continue or Regenerate of the last reply is not sent. A
+  message you send with Capture off right after a Stop changes nothing, with
+  one exception: after a stopped message (not a Continue) in a chat with
+  prompt mix-ins, your next captured message stops at **Trace capture could
+  not start**.
+  **Send without capture** sends it, but the next captured message stops
+  again, and a Continue or Regenerate of the last reply is not sent. To clear
+  it, delete the empty reply the Stop left (or the Capture off message), or
+  Edit & resend the stopped message; your next messages are then captured.
+  All of this holds for requests whose new rows are your message, its
+  project instructions and its prompt mix-ins; other context the request
+  carries for its turn may still stop it. In a character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of
   the request.

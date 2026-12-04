@@ -5178,33 +5178,168 @@ async def test_the_message_after_stops_in_a_row_is_captured(
         assert _states(app)[1 : stops + 1] == ["dispatch_unknown"] * stops
 
 
+#: The shapes whose trace planner lines differ (per-test line coverage of the
+#: six planner modules, review rounds 2 and 3 of round 31): on the plain path
+#: AGENTS.md goes into the system prompt and changes no planner line, and the
+#: other shapes take lines these four already reach.
+_STOPPED_CONTINUE_SHAPES = [
+    ("bare", False),
+    ("bare", True),
+    ("agents_md", False),
+    ("mixins", False),
+]
+
+
+def _shape_ids(values):
+    return {True: "plain_path", False: "agent"}.get(values, values)
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    ("shape", "plain_path", "captured"),
-    [
-        ("agents_md", False, 2),
-        ("agents_md+mixins", False, 1),
-        ("mixins", False, 0),
-        ("mixins", True, 0),
-        ("bare", False, 0),
-    ],
-    ids=[
-        "agents_md-agent",
-        "agents_md+mixins-agent",
-        "mixins-agent",
-        "mixins-plain_path",
-        "bare-agent",
-    ],
+    ("shape", "plain_path"), _STOPPED_CONTINUE_SHAPES, ids=_shape_ids
 )
 async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusal(
-    tmp_path, monkeypatch, shape, plain_path, captured
+    tmp_path, monkeypatch, shape, plain_path
 ):
-    """A Continue stopped before any reply: with AGENTS.md on the agent path
-    the next messages re-record its turn and are captured, and no refused
-    trace reservation is logged for them (TASK-33621.216). With prompt mix-ins
-    too, only the next one is: the one after it stops. In the other chats the
-    next message stops at the trace card, as on dev: its refusal is not one a
-    re-record lifts (TASK-33621.221)."""
+    """A Continue stopped before any reply. The next message replaces the
+    Continue's instruction row with its own, a one-item replacement (with
+    AGENTS.md on the agent path its project rows come too, and the re-record
+    plans it instead), and the message after it is a send after a send, so
+    both are captured and no refused trace reservation is logged. The stopped
+    call keeps `dispatch_unknown` and bears no response (TASK-33621.221)."""
+    from tldw_chatbook.Chat import console_send_diagnostics
+
+    stopped_call = (
+        "SELECT state, response_started_at, settled_at, outcome, ("
+        "SELECT COUNT(*) FROM console_trace_response_links l "
+        "WHERE l.call_id = c.call_id) FROM console_trace_calls c "
+        "ORDER BY rowid LIMIT 1 OFFSET 2"
+    )
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+        replies=replies,
+    ) as app:
+        await _stop_a_continue(app, replies)
+        with app.db.transaction() as cursor:
+            stopped = tuple(cursor.execute(stopped_call).fetchone())
+        stages = []
+        record = console_send_diagnostics.record_send_stage
+
+        def recorded(phase, status="entered", **kwargs):
+            stages.append((phase, status))
+            return record(phase, status, **kwargs)
+
+        monkeypatch.setattr(console_send_diagnostics, "record_send_stage", recorded)
+
+        await _two_captured(app)
+
+        assert ("trace_reservation", "failed") not in stages
+        assert stopped[:2] == ("dispatch_unknown", None) and stopped[4] == 0
+        with app.db.transaction() as cursor:
+            assert tuple(cursor.execute(stopped_call).fetchone()) == stopped
+
+
+# A rewritten tail's oldest kept row may hang off a reply the request skips
+# (ADR-337 amendment 2026-12-03, owner decision 15; TASK-33621.240).
+
+
+def _call_rows(app):
+    """Every call's state, response start, settlement, outcome and number
+    of response links, oldest first: what the trace reports about it."""
+    with app.db.transaction() as cursor:
+        return [
+            tuple(row)
+            for row in cursor.execute(
+                "SELECT call_id, state, response_started_at, settled_at, outcome, "
+                "(SELECT COUNT(*) FROM console_trace_response_links l "
+                "WHERE l.call_id = c.call_id) FROM console_trace_calls c "
+                "ORDER BY rowid"
+            ).fetchall()
+        ]
+
+
+async def _stopped_then_off(app, replies, stopped):
+    """A Continue (or a send) stopped before any reply, then one message
+    sent with a one-time Capture Off; returns the calls before it."""
+    import threading
+
+    if stopped == "continue":
+        await _stop_a_continue(app, replies)
+    else:
+        done = threading.Event()
+        await _send(app, "Hello")
+        replies.append(_stopped_while_held(app, done))
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+        await _settled(app, done)
+    assert _states(app)[-1] == "dispatch_unknown"
+    before = _call_rows(app)
+    _one_time_capture(app, False)
+    await _send(app, "Off")
+    assert _call_rows(app) == before
+    return before
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [("agents_md", False), ("bare", True), ("mixins", True)],
+    ids=_shape_ids,
+)
+async def test_a_capture_off_message_after_a_stopped_continue_then_captured_ones(
+    tmp_path, monkeypatch, shape, plain_path
+):
+    """A Continue stopped before any reply, then one message with Capture
+    Off: the next messages' rewritten history starts at that message, which
+    hangs off the stopped Continue's empty reply; the request skips it, and
+    the messages are captured. The stopped call keeps its row (owner
+    decision 15; TASK-33621.240)."""
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+        replies=replies,
+    ) as app:
+        before = await _stopped_then_off(app, replies, "continue")
+
+        await _two_captured(app)
+
+        assert _call_rows(app)[: len(before)] == before
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "refused"),
+    [
+        ("bare", True, None),
+        ("agents_md", False, None),
+        ("mixins", True, "count_or_span"),
+        ("agents_md+mixins", False, "count_or_span"),
+    ],
+    ids=[
+        "bare-plain_path",
+        "agents_md-agent",
+        "mixins-plain_path",
+        "agents_md+mixins-agent",
+    ],
+)
+async def test_a_capture_off_message_after_a_stopped_send_then_a_captured_one(
+    tmp_path, monkeypatch, shape, refused, plain_path
+):
+    """The same after a stopped send. In mix-in chats the next request
+    restores the stopped turn's saved user, and the Capture Off message
+    hangs off its empty reply inside the history, not at its oldest row:
+    still refused (`unsupported_surface_change`, `count_or_span`), before
+    the provider is contacted (owner decision 15 keeps 4 of 8 refused)."""
     from tldw_chatbook.Chat import console_send_diagnostics
 
     replies = []
@@ -5217,31 +5352,130 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
         mixins="mixins" in shape,
         replies=replies,
     ) as app:
-        await _stop_a_continue(app, replies)
-        stages = []
+        before = await _stopped_then_off(app, replies, "send")
+        kinds = []
         record = console_send_diagnostics.record_send_stage
 
         def recorded(phase, status="entered", **kwargs):
-            stages.append((phase, status))
+            kinds.append(kwargs.get("surface_refusal_kind"))
             return record(phase, status, **kwargs)
 
         monkeypatch.setattr(console_send_diagnostics, "record_send_stage", recorded)
+        sent = len(app.sent)
 
-        for text in ("And then?", "Finally?")[:captured]:
-            await _send(app, text)
+        if refused is None:
+            await _send(app, "And then?")
             _assert_traced_as_sent(app, every_request=False)
-        assert ("trace_reservation", "failed") not in stages
-        if captured < 2:
-            await app.controller.submit_draft("One more?", session_id=app.session.id)
-            assert app.reservation_errors == [
-                "unsupported_surface_change"
-                if captured
-                else "surface_replacement_checkpoint_unavailable"
-            ]
+        else:
+            await app.controller.submit_draft("And then?", session_id=app.session.id)
+            assert app.reservation_errors == ["unsupported_surface_change"]
+            assert [kind for kind in kinds if kind] == [refused]
+            assert len(app.sent) == sent
+
+        assert _call_rows(app)[: len(before)] == before
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("how", ["refused", "error", "own"])
+@pytest.mark.parametrize(
+    ("first", "action", "plain_path"),
+    [
+        ("send", "regenerate", False),
+        ("continue", "regenerate", True),
+        ("edit", "regenerate", False),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_message_after_an_action_over_a_skipped_failed_reply_in_a_mixin_chat(
+    tmp_path, monkeypatch, first, action, plain_path
+):
+    """A reply fails empty (a send's outage, or a failed Continue or Edit &
+    resend) and the request skips it; the next turn is sent, then
+    Regenerated or edited and resent. The message after that action's run
+    restores the run's user, which hangs off the skipped reply: captured,
+    and the failed calls keep their rows (owner decision 15;
+    TASK-33621.240). Every shape with a Regenerate or Edit & resend as the
+    action was refused before (a Continue as the action was captured); these
+    three cover every line of the trace planner modules the twelve reach
+    (per-test coverage, review round 2), and the probe measured all of
+    them captured."""
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project=False,
+        hosted=True,
+        plain_path=plain_path,
+        mixins=True,
+        replies=replies,
+    ) as app:
+        await _after_a_skipped_failed_reply(app, replies, first)
+        before = _call_rows(app)
+
+        assert (await _act(app, action)).accepted
+        await _send(app, "And after?")
+
+        _assert_traced_as_sent(app, every_request=False)
+        assert _call_rows(app)[: len(before)] == before
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_skipped_reply_that_changes_before_binding_is_refused(
+    tmp_path, monkeypatch
+):
+    """The skip is proven again at dispatch binding: when the stopped
+    Continue's empty reply gains text between planning and binding, the
+    binding refuses (`rewritten_tail_unavailable`), nothing reaches the
+    provider, and the stopped call keeps its row (TASK-33621.240)."""
+    from tldw_chatbook.Chat import console_trace_rewritten_tail as tails
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        before = await _stopped_then_off(app, replies, "continue")
+        (skipped,) = [
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if row.role.value == "assistant" and not row.content
+        ]
+        persist, validate = ConsoleTraceService.persist_request, tails.validate_rewritten_tail
+        refusals = []
+
+        def late_text(self, *args, **kwargs):
+            monkeypatch.setattr(ConsoleTraceService, "persist_request", persist)
+            # The messages after it stay, so only the skip's own recheck
+            # (`unanswered_reply`) can refuse.
+            assert app.store.persistence.update_message_content(
+                message_id=skipped.persisted_message_id,
+                content="Late text.",
+                image_data=None,
+                image_mime_type=None,
+                preserve_descendants=True,
+            )
+            return persist(self, *args, **kwargs)
+
+        def recheck(*args, **kwargs):
+            try:
+                return validate(*args, **kwargs)
+            except ValueError as exc:
+                refusals.append(exc.args)
+                raise
+
+        monkeypatch.setattr(ConsoleTraceService, "persist_request", late_text)
+        monkeypatch.setattr(tails, "validate_rewritten_tail", recheck)
+        sent = len(app.sent)
+
+        await app.controller.submit_draft("And then?", session_id=app.session.id)
+
+        assert refusals == [("rewritten_tail_unavailable",)]
+        assert len(app.sent) == sent
+        assert app.controller.run_state.status.value == "blocked"
+        assert _call_rows(app)[: len(before)] == before
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("how", ["refused", "error", "own", "outside"])
 async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
     tmp_path, monkeypatch, how
 ):
@@ -5250,6 +5484,10 @@ async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
     re-record is refused with a code that records nothing, or an error is
     raised after the record was kept back, that record is written; when the
     re-record plan records its own refusal, only that one is (TASK-33621.216).
+    Since owner decision 15 (TASK-33621.240) the real first plan admits this
+    journey, so the test makes it refuse as the shape planner does. A first
+    refusal outside `_REFUSALS_A_RERECORD_MAY_LIFT` (`outside`) is never
+    re-recorded: no re-record plan runs, and that refusal stands.
     """
     from tldw_chatbook.Chat import (
         console_send_diagnostics,
@@ -5269,23 +5507,34 @@ async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
                 return read(*args, **kwargs)
 
             monkeypatch.setattr(console_trace_runtime, "after_action_call", failed)
-        else:
-            service = console_trace_service.ConsoleTraceService
-            plan = service.prepare_current_surface_delta
+        service = console_trace_service.ConsoleTraceService
+        rerecords = []
 
-            def planned(self, *args, **kwargs):
-                if not getattr(kwargs.get("after_action"), "rerecord", None):
-                    return plan(self, *args, **kwargs)
-                if how == "refused":
-                    raise ValueError("trace_turn_unavailable")
+        def planned(self, *args, **kwargs):
+            if not getattr(kwargs.get("after_action"), "rerecord", None):
                 kwargs["deferred_refusals"].append(
                     lambda: console_send_diagnostics.record_send_stage(
-                        "trace_reservation", "failed", surface_refusal_kind="own"
+                        "trace_reservation",
+                        "failed",
+                        surface_refusal_kind="count_or_span",
                     )
                 )
-                raise ValueError("unsupported_surface_change")
+                raise ValueError(
+                    "completed_tool_turn_policy"
+                    if how == "outside"
+                    else "unsupported_surface_change"
+                )
+            rerecords.append(how)
+            if how == "refused":
+                raise ValueError("trace_turn_unavailable")
+            kwargs["deferred_refusals"].append(
+                lambda: console_send_diagnostics.record_send_stage(
+                    "trace_reservation", "failed", surface_refusal_kind="own"
+                )
+            )
+            raise ValueError("unsupported_surface_change")
 
-            monkeypatch.setattr(service, "prepare_current_surface_delta", planned)
+        monkeypatch.setattr(service, "prepare_current_surface_delta", planned)
         kinds = []
         record = console_send_diagnostics.record_send_stage
 
@@ -5302,11 +5551,13 @@ async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
                 "refused": "trace_turn_unavailable",
                 "error": "disk I/O error",
                 "own": "unsupported_surface_change",
+                "outside": "completed_tool_turn_policy",
             }[how]
         ]
         assert [kind for kind in kinds if kind is not None] == [
             "own" if how == "own" else "count_or_span"
         ]
+        assert rerecords == ([how] if how in {"refused", "own"} else [])
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
@@ -5871,6 +6122,157 @@ async def test_a_rewritten_history_carries_a_generated_image(
         await _two_captured(app)
 
         assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "image", "deleted"),
+    [
+        ("bare", False, True, "message"),
+        ("mixins", False, False, "message"),
+        ("mixins", True, False, "message"),
+        ("mixins", True, True, "image"),
+    ],
+    ids=[
+        "bare-agent-image",
+        "mixins-agent",
+        "mixins-plain_path",
+        "mixins-plain_path-image_deleted",
+    ],
+)
+async def test_the_message_after_a_deleted_message_is_captured(
+    tmp_path, monkeypatch, shape, plain_path, image, deleted
+):
+    """Two answered messages (and a generated image), a third message, then
+    that message or the image deleted: the next message replaces the deleted
+    row with its own, a one-item replacement over a cold parent built from
+    committed references, and the message after it is captured too
+    (TASK-33621.222)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        if image:
+            _generate_image(app.store, app.session.id)
+        await _send(app, "Later")
+        (gone,) = [
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if (row.generation_metadata if deleted == "image" else row.content == "Later")
+        ]
+        app.store.delete_message(gone.id)
+        before = len(_calls(app))
+
+        await _two_captured(app)
+
+        assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [("mixins", True), ("agents_md+mixins", False)],
+    ids=_shape_ids,
+)
+async def test_the_message_after_a_deleted_last_reply_is_captured(
+    tmp_path, monkeypatch, shape, plain_path
+):
+    """Only the last reply is deleted. The next request restores that
+    turn's saved user and appends the new one without a reply between: the
+    completed-turn transition cannot prove it (its call completed), so it no
+    longer claims it, and the rewritten tail proves the saved branch
+    (TASK-33621.241). The deleted reply's call keeps its row."""
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins=True,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        await _send(app, "Later")
+        app.store.delete_message(_last(app, "assistant").id)
+        before = _call_rows(app)
+
+        await _two_captured(app)
+
+        assert _call_rows(app)[: len(before)] == before
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("journey", "shape", "plain_path", "restart"),
+    [
+        ("deleted", "mixins", True, False),
+        ("stopped_continue", "bare", False, True),
+    ],
+    ids=[
+        "deleted-mixins-plain_path-warm",
+        "stopped_continue-bare-agent-restarted",
+    ],
+)
+async def test_a_disclosure_change_plans_alike_warm_and_after_a_restart(
+    tmp_path, monkeypatch, journey, shape, plain_path, restart
+):
+    """PII redaction is turned on before the message after a deleted message
+    or a stopped Continue. A live parent whose rows carry another policy is
+    set aside, as after a restart, and the cold parent proves every kept row
+    again under the new policy: both factories capture the next messages
+    (TASK-33621.222 review). Before, the live one refused
+    `trace_policy_mismatch`."""
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project=False,
+        hosted=True,
+        plain_path=plain_path,
+        mixins=shape == "mixins",
+        replies=replies,
+    ) as app:
+        session = app.session.id
+        await _send(app, "Hello, write to bob@example.org")
+        if journey == "deleted":
+            await _send(app, "And now?")
+            await _send(app, "Later")
+            app.store.delete_message(_last(app, "user").id)
+        else:
+            await _stop_a_continue(app, replies)
+        app.store.replace_session_trace_privacy_override(
+            session,
+            capture_enabled=True,
+            pii_redaction_enabled=True,
+            expected_policy_revision=app.controller.capture_policy_snapshot(
+                session
+            ).policy_revision,
+        )
+        if restart:
+            app.restart_factory()
+
+        for text in ("And then?", "Finally?"):
+            calls = len(_calls(app))
+            await _send(app, text)
+            assert app.reservation_errors == []
+            assert app.controller.run_state.status.value == "completed"
+            assert len(_calls(app)) == calls + 1
+            # The trace records exactly the request, the address masked.
+            traced = json.dumps(_traced(app))
+            assert "bob@example.org" not in traced
+            assert _rows(json.loads(traced)) == _rows(
+                json.loads(
+                    json.dumps(app.wire()).replace("bob@example.org", "[PII omitted]")
+                )
+            )
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

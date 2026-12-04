@@ -196,7 +196,7 @@ async def test_following_captured_sends_after_discarded_tool_run(
         for followup_index in range(failed_followups):
 
             def reject_successor(instance, *args, **kwargs):
-                raise ValueError("surface_replacement_checkpoint_unavailable")
+                raise ValueError("surface_replacement_target_unavailable")
 
             with monkeypatch.context() as fault:
                 fault.setattr(
@@ -383,7 +383,7 @@ async def test_following_captured_sends_after_discarded_tool_run(
                 )
         assert app.reservation_errors == (
             ["unsupported_surface_change"]
-            + ["surface_replacement_checkpoint_unavailable"] * failed_followups
+            + ["surface_replacement_target_unavailable"] * failed_followups
         )
 
 

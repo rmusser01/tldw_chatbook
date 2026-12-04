@@ -559,11 +559,6 @@ def build_rewritten_tail_witness(
         memory_anchor = False
     elif (
         anchor is not None
-        and (
-            user_index is not None
-            or after_action is not None
-            and after_action.response_revision_id is None
-        )
         and retained_message is not None
         and unanswered_reply(
             cursor,
@@ -572,9 +567,9 @@ def build_rewritten_tail_witness(
         )
         == retained_message
     ):
-        # A reply that failed with nothing in it, after the last retained
-        # row: the run's own, or one before an action's turn (ADR-337
-        # amendment 2026-11-26, point 4); the request skips it.
+        # A reply that failed, or holds nothing, after the last retained row;
+        # the request skips it. Any rewritten tail may hang off one (ADR-337
+        # amendment 2026-12-03, owner decision 15; TASK-33621.240).
         memory_anchor, unanswered = False, True
     elif anchor is not None and _active_memory_boundary(
         cursor, conversation_id, anchor
@@ -678,7 +673,7 @@ def validate_rewritten_tail(
                 segment_id=segment_id,
                 repository=repository,
             )
-            or (witness.unanswered_anchor or witness.skipped_reply_id is not None)
+            or witness.skipped_reply_id is not None
             and after.response_revision_id is not None
         ):
             raise ValueError("rewritten_tail_unavailable")
