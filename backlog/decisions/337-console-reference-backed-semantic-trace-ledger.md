@@ -1702,6 +1702,12 @@ exact accepted request, may proceed over its own unresolved call. The call stays
   controller marks only that press (`held` on the route descriptor, never part of
   its identity); it is the plain path's case after a failed dispatch checkpoint,
   where the call was committed as dispatching and then closed `dispatch_unknown`.
+  Since 2026-12-03 it is the agent path's case too (TASK-33621.223): ADR-079's
+  decision 14 moved a held Retry response's start to provider entry, after the
+  trace's dispatch commit, so a press whose start was refused (its press ended,
+  or its own checkpoint write failed) leaves its call `dispatch_unknown`. The
+  agent's first primary call of the next press carries `held`; its child calls
+  never do.
 - **What the trace says.** The earlier call keeps `dispatch_unknown`. The new call
   is recorded after a re-dispatch record of the turn (2026-11-29, point 2) and
   records exactly its request.

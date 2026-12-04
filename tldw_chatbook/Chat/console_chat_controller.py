@@ -13287,8 +13287,11 @@ class ConsoleChatController:
                         if effective_capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
                         else None
                     ),
+                    # A held press of a queued turn too: its card comes back
+                    # (TASK-33621.223 review round 2).
                     propagate_trace_call_persistence_errors=(
                         continuation.origin is ConsoleSubmissionOrigin.MANUAL
+                        or continuation.held_retry_response
                     ),
                     trusted_profile_user_message_id=(
                         commit.user_message_id

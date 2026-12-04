@@ -577,9 +577,10 @@ def _reopened_labels(path, conversation_id):
         return [row.label for row in card.actions]
 
 
-async def _hold(app, monkeypatch, text="Hello"):
+async def _hold(app, monkeypatch, text="Hello", *, queued=False):
     """Send a message whose dispatch checkpoint cannot start: Chatbook holds
-    its accepted request, and its card offers Retry response."""
+    its accepted request, and its card offers Retry response. ``queued``: the
+    message is sent from the prompt queue."""
     with monkeypatch.context() as patch:
 
         def fails(*_args, **_kwargs):
@@ -588,7 +589,45 @@ async def _hold(app, monkeypatch, text="Hello"):
         patch.setattr(
             app.store.persistence.console_dispatch_repository, "cas_state", fails
         )
-        await app.controller.submit_draft(text, session_id=app.session.id)
+        if queued:
+            await _send_queued(app, text)
+        else:
+            await app.controller.submit_draft(text, session_id=app.session.id)
+
+
+async def _send_queued(app, text):
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleRunState,
+        ConsoleRunStatus,
+        ConsoleSubmissionOrigin,
+    )
+    from tldw_chatbook.Chat.console_prompt_queue_coordinator import _PromptChain
+
+    session_id, controller = app.session.id, app.controller
+    coordinator = controller.prompt_queue_coordinator
+    registry = coordinator.registry
+    begun = registry.begin_chain(
+        session_id,
+        context_epoch=0,
+        expected_revision=registry.snapshot(session_id).revision,
+    )
+    registry.admit(session_id, text=text, expected_revision=begun.snapshot.revision)
+    coordinator._chains[session_id] = _PromptChain()
+    controller._set_run_state(
+        ConsoleRunState(ConsoleRunStatus.COMPLETED), session_id=session_id
+    )
+
+    async def submit(draft, **kwargs):
+        return await controller.submit_draft(
+            draft,
+            session_id=kwargs["session_id"],
+            origin=ConsoleSubmissionOrigin.QUEUED,
+            queue_entry_id=kwargs["entry_id"],
+            queue_authorization=kwargs["authorization"],
+        )
+
+    coordinator._submit_queued = submit
+    await coordinator._drain_waiting(session_id, ConsoleRunStatus.COMPLETED)
 
 
 def _held_card(app):
@@ -876,22 +915,24 @@ async def test_a_cancelled_held_retry_response_keeps_its_card_and_its_worker_can
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("queued", [False, True], ids=["manual", "queued"])
 @pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
 async def test_a_held_retry_response_whose_start_write_fails_keeps_its_card(
-    tmp_path, monkeypatch, plain_path
+    tmp_path, monkeypatch, plain_path, queued
 ):
     """Capture Off: a held Retry response's own accepted -> dispatch_started
     write fails at provider entry. Nothing went out, so the card keeps Retry
     response, enabled, and its reply waits. On the agent path it showed the
     trace card ("Trace capture could not start...") behind which the card's
     actions were disabled (TASK-33621.223 review round 1); on the plain path
-    it failed the reply and deleted the checkpoint. Pressed again, it is sent
-    once."""
+    it failed the reply and deleted the checkpoint. A queued turn's press
+    lost its card on the agent path too: its trace refusal was not handed back
+    (review round 2). Pressed again, it is sent once."""
     async with _traced_console(
         tmp_path, monkeypatch, hosted=True, plain_path=plain_path
     ) as app:
         _chat_capture_off(app)
-        await _hold(app, monkeypatch)
+        await _hold(app, monkeypatch, queued=queued)
         held = _held_card(app)
 
         result = await _hold_press(app, monkeypatch)
@@ -918,6 +959,49 @@ async def _hold_press(app, monkeypatch):
             app.store.persistence.console_dispatch_repository, "cas_state", fails
         )
         return await _retry_anyway(app)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+async def test_a_queued_held_retry_response_the_trace_refuses_keeps_its_card(
+    tmp_path, monkeypatch, plain_path
+):
+    """A held Retry response of a turn sent from the prompt queue, Capture On:
+    the trace refuses its call at the reservation. Nothing went out, so the
+    card keeps Retry response, enabled (a queued turn has no trace card). On
+    the agent path the refusal was not handed back for a queued turn: the run
+    failed ("Agent run failed: trace capture could not be saved...") and the
+    card and its checkpoint were gone (TASK-33621.223 review round 2). Pressed
+    again, it is sent once."""
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    async with _traced_console(
+        tmp_path, monkeypatch, hosted=True, plain_path=plain_path
+    ) as app:
+        await _hold(app, monkeypatch, queued=True)
+        held = _held_card(app)
+        with monkeypatch.context() as patch:
+            reserve = ConsoleTraceService.prepare_current_surface_delta
+
+            def refused(self, *args, **kwargs):
+                patch.setattr(
+                    ConsoleTraceService, "prepare_current_surface_delta", reserve
+                )
+                raise ValueError("unsupported_surface_change")
+
+            patch.setattr(ConsoleTraceService, "prepare_current_surface_delta", refused)
+            result = await _retry_anyway(app)
+
+        assert app.sent == []
+        assert result.visible_copy == "Accepted turn is retained for recovery."
+        assert _held_card(app) == held
+        app.reservation_errors.clear()
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
 
 
 MIXIN_UNSAVED = "Mix-in attempt could not be saved; response was not sent."
