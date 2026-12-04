@@ -277,3 +277,23 @@ def test_group_scoped_archive_with_an_empty_legacy_root_restores(
         assert not shared.exists()
     finally:
         service.close()
+
+
+def test_tokenizer_folder_copy_is_not_posix_only():
+    """Review r2 (cr2-N2): the remedy reads for every platform restore runs on.
+
+    Backup and restore run on Windows too (``Utils/platform_files`` projects
+    Windows ACLs onto the owner-only check), but the copy gave only
+    ``mkdir -m 700`` / ``chmod 700``. It now states the requirement in
+    platform-neutral words, names the Windows location, and labels the POSIX
+    command as the macOS and Linux remedy.
+    """
+    from tldw_chatbook.Backup_Recovery.recovery_service import issue_message
+
+    message = issue_message(_CODE)
+    assert "accessible only to your user account" in message
+    assert "%USERPROFILE%\\.config\\tldw_cli\\tokenizers" in message
+    assert "On macOS and Linux: mkdir -m 700 ~/.config/tldw_cli/tokenizers" in message
+    posix = message.index("On macOS and Linux:")
+    assert "chmod 700" not in message[:posix]
+    assert "mkdir" not in message[:posix]
