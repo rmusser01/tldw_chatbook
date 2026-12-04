@@ -1,6 +1,6 @@
 """Veto same-installation replacements that cannot preserve purge authority."""
 
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import sqlite3
 import stat
@@ -35,32 +35,6 @@ def canonical_purge_issue(connection: sqlite3.Connection) -> str | None:
     ).fetchone():
         return PROOF_PRESENT
     return None
-
-
-def _canonical_issues(path: Path) -> tuple[str, ...]:
-    from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
-    from tldw_chatbook.DB.recovery_sqlite import _validate_sqlite
-    from tldw_chatbook.Personal_Context.recovery import (
-        VERSION_QUERY,
-        canonical_storage_catalogs,
-    )
-
-    catalogs = tuple(sorted(canonical_storage_catalogs()))
-    with closing(
-        connect_private_sqlite(
-            "recovery.personal_context.repository", path, read_only=True
-        )
-    ) as connection:
-        connection.execute("BEGIN")
-        issues = _validate_sqlite(
-            connection,
-            tuple(sorted({version for version, _ in catalogs})),
-            catalogs,
-            version_query=VERSION_QUERY,
-        )
-        if not issues and (issue := canonical_purge_issue(connection)):
-            return (issue,)
-        return issues
 
 
 def _proof_path(path: Path) -> bool:
@@ -114,13 +88,14 @@ def _file_present(path: Path) -> bool:
 
 
 def _check_live_root(root: Path, prepared, *, recovering: bool) -> None:
+    from tldw_chatbook.Personal_Context.recovery import purge_replacement_issues
     from tldw_chatbook.Sync_Interop.recovery import recovery_adapters
     from .journal import _matches
 
     (sync_adapter,) = recovery_adapters()
     for leaf, validate in (
         (REGISTRY_LEAF, sync_adapter.validate),
-        (CANONICAL_LEAF, _canonical_issues),
+        (CANONICAL_LEAF, purge_replacement_issues),
     ):
         path = root / leaf
         if _file_present(path):

@@ -783,6 +783,7 @@ def _pending(
     committed=None,
     plan=None,
     config_scopes=(),
+    allow_unregistered=False,
 ):
     raw_targets = tuple(targets)
     pending, _ = _records(Path(context.bootstrap_root))
@@ -797,7 +798,8 @@ def _pending(
     absent_commit = (
         not matching and committed is not None and committed.event == "committed"
     )
-    if matching != [expected] and not absent_commit:
+    unregistered_preparation = allow_unregistered and not durable and not matching
+    if matching != [expected] and not (absent_commit or unregistered_preparation):
         raise ValueError("publication_pending_mismatch")
     if targets:
         with pinned_directory(journal.root) as parent:
@@ -1339,6 +1341,7 @@ def _prepare(
     *,
     replacement_profiles=(),
     incoming_credentials=None,
+    defer_pending=False,
 ):
     with journal._locked(exclusive=True) as parent:
         records = journal._records(parent)
@@ -1395,6 +1398,7 @@ def _prepare(
             targets=[path for _, path in (*plan.restore, *plan.retire)],
             plan=plan,
             config_scopes=config_scopes,
+            allow_unregistered=defer_pending,
         )
         recheck_targets(plan)
         document = _descriptor(candidate, plan)

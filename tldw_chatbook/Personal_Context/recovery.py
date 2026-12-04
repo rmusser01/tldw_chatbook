@@ -155,6 +155,31 @@ def canonical_storage_catalogs() -> frozenset[tuple[int, tuple[str, ...]]]:
     return frozenset(catalogs)
 
 
+def purge_replacement_issues(path: Path) -> tuple[str, ...]:
+    """Check the live owner catalog and purge fence in one read transaction."""
+
+    from tldw_chatbook.Backup_Recovery.purge_preservation import canonical_purge_issue
+    from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+    from tldw_chatbook.DB.recovery_sqlite import _validate_sqlite
+
+    catalogs = tuple(sorted(canonical_storage_catalogs()))
+    with closing(
+        connect_private_sqlite(
+            "recovery.personal_context.repository", path, read_only=True
+        )
+    ) as connection:
+        connection.execute("BEGIN")
+        issues = _validate_sqlite(
+            connection,
+            tuple(sorted({version for version, _ in catalogs})),
+            catalogs,
+            version_query=VERSION_QUERY,
+        )
+        if not issues and (issue := canonical_purge_issue(connection)):
+            return (issue,)
+        return issues
+
+
 class _Repository(_SQLiteDeclaration):
     def _state(self, connection) -> tuple[str, ...]:
         from tldw_chatbook.DB.recovery_sqlite import _validate_sqlite

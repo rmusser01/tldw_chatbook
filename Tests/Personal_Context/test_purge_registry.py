@@ -59,6 +59,25 @@ def test_fresh_provisioning_returns_durable_registry_without_profile_keys(instal
         ]
 
 
+def test_unavailable_startup_keyring_does_not_consume_first_install(installation, monkeypatch):
+    from Tests.Personal_Context.test_purge_key_durability import SecureKeyring
+
+    root = installation["data_dir"]
+    canonical = installation["canonical_db_path"]
+    options = {"data_dir": root, "canonical_db_path": canonical, "client_id": "app"}
+    initialize = registry_module().open_or_provision_installation_purge_registry
+
+    with pytest.raises(ProfileLockedError):
+        initialize(**options)
+    assert not (root / SYNC_FILE).exists()
+    assert not (root / RECEIPT_DIR).exists()
+    assert not list(root.glob(".personal-context-lifecycle-*.lock"))
+
+    backend = SecureKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: backend)
+    assert initialize(**options).state_repository.is_durable
+
+
 def test_existing_registry_reopens_without_lazy_initialization(
     installation, monkeypatch
 ):

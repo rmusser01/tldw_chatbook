@@ -55,10 +55,10 @@ class TrackingProtector(InMemoryProfileKeyProtector):
         self.calls = []
         self.before = lambda operation: None
 
-    def load_or_create(self, reference):
+    def create(self, reference):
         self.calls.append("create")
         self.before("create")
-        return super().load_or_create(reference)
+        return super().create(reference)
 
     def load(self, reference):
         self.calls.append("load")
@@ -183,7 +183,7 @@ def test_offline_pending_and_terminal_barriers_block_content_activation(
 
 
 @pytest.mark.parametrize("operation", ["create", "load", "replace"])
-def test_constructor_custody_never_holds_a_sqlite_transaction(installation, operation):
+def test_profile_custody_never_holds_a_sqlite_transaction(installation, operation):
     path, _registry, protector = installation
     manifest = None
     if operation != "create":
@@ -210,6 +210,9 @@ def test_constructor_custody_never_holds_a_sqlite_transaction(installation, oper
             "expected_recovery_profile_id": manifest.profile_id,
         }
     reopened = PersonalContextRepository(path, key_protector=protector, **options)
+    if operation == "create":
+        assert checked == []
+        reopened.create_provisional_profile()
     assert checked == [operation]
     if manifest is not None:
         assert reopened.get_manifest() == manifest

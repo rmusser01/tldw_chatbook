@@ -719,15 +719,12 @@ class SyncStateRepository(BaseDB):
         self._require_purge_custody()
         with repository_participant(self).operation():
             core_access(self)
-            conn = connect_private_sqlite(
-                "db.base",
-                self.db_path_str,
+            conn = super()._get_connection(
                 must_exist=True,
                 expected_identity=expected_identity,
             )
             try:
                 register_core_connection(self, conn)
-                conn.row_factory = sqlite3.Row
                 # The existing core participant requires db.base provenance;
                 # its must-exist URI cannot create a file. Forbid writes before
                 # any schema read rather than widen BaseDB's owner policy.

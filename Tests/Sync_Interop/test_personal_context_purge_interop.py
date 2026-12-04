@@ -74,7 +74,7 @@ from tldw_chatbook.Sync_Interop.local_first_sync_service import LocalFirstSyncSe
 from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
 
 REVISION = "d47a545c4be1d282cab3d0fcb9f64380ace0d0d0"
-CURRENT_DEV_BASE = "5fa43123456383e31e949d80b95891f5fa9b0a39"
+CURRENT_DEV_BASE = "0ed0e67b424b71da4a9fe4a9a8073f061f517aa3"
 pytestmark = [
     pytest.mark.asyncio,
     pytest.mark.loopback_network,

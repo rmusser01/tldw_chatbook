@@ -981,6 +981,11 @@ class ServerSyncService:
                         or SERIALIZED_SCHEMA_VERSION,
                     },
                     "personal_context_wrapping_public_key": public_key,
+                    **(
+                        {"personal_context_signed_purge_ack_version": 1}
+                        if self._purge_ack_signer is not None
+                        else {}
+                    ),
                 },
             )
         )

@@ -1661,8 +1661,6 @@ def replace(
             "manifest_digest": proof.manifest_digest,
         }
     journal.record_candidate(candidate, plan, archive)
-    register_pending(root, operation, names, control_root, selectors)
-    authority = admission_authority(root)
     with (
         authority.maintenance((*names, UNBOUND_NAMESPACE), 30) as session,
         ExitStack() as guards,
@@ -1683,6 +1681,7 @@ def replace(
             generation=operation,
             replacement_profiles=identities,
             incoming_credentials=incoming,
+            defer_pending=True,
         )
         with journal._locked(exclusive=False) as parent:
             prepared = _Prepared.model_validate(
@@ -1693,6 +1692,10 @@ def replace(
             )
         guards.enter_context(guard_replacement(plan, prepared, session))
         verify_incoming_proof(prepared, cancel)
+        reader._check(cancel)
+        # The held gates and lifecycle locks cover preflight through publication.
+        # Fence startup only after proof validation, before any live mutation.
+        register_pending(root, operation, names, control_root, selectors)
         rollback = capture_verify_rollback(
             candidate,
             plan,

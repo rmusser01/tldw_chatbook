@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import replace
 
 import httpx
+import keyring
 import pytest
 import pytest_asyncio
 
@@ -15,6 +16,7 @@ from Tests.Personal_Context import test_purge_service as coordinator
 from Tests.Personal_Context.conftest import record_factory as _record_factory
 from Tests.Personal_Context.test_purge_bootstrap import commit_barrier
 from Tests.Personal_Context.test_purge_bootstrap import installation as _installation
+from Tests.Personal_Context.test_purge_key_durability import SecureKeyring
 from Tests.Sync_Interop import test_personal_context_committed_purge_ack as ack
 from tldw_chatbook import app_feature_glue
 from tldw_chatbook.app import TldwCli
@@ -23,6 +25,7 @@ from tldw_chatbook.Personal_Context.interview_draft_repository import (
     InterviewDraftRepository,
 )
 from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from tldw_chatbook.runtime_policy.server_parity_state import SYNC_STATE_DB_FILENAME
 from tldw_chatbook.Sync_Interop.local_first_sync_service import LocalFirstSyncService
 from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
 from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
@@ -58,6 +61,74 @@ def _forbidden(*_args, **_kwargs):
     raise AssertionError("ordinary content, credential or network work forbidden")
 
 
+@pytest.mark.parametrize("prior_storage", ["none", "sync", "canonical-v8", "both-v9"])
+def test_startup_provisions_before_content_without_test_factory(
+    tmp_path, monkeypatch, prior_storage
+):
+    from tldw_chatbook.Personal_Context.recovery import canonical_storage_catalogs
+
+    path = tmp_path / "profile.db"
+    sync_path = tmp_path / SYNC_STATE_DB_FILENAME
+    scope = {
+        "server_profile_id": "legacy-server",
+        "authenticated_principal_id": "legacy-user",
+        "workspace_scope": None,
+    }
+    if prior_storage in {"canonical-v8", "both-v9"}:
+        source_version = 8 if prior_storage == "canonical-v8" else 9
+        catalog = min(
+            sql
+            for version, sql in canonical_storage_catalogs()
+            if version == source_version
+            and not any("canonical_purge_fence" in row for row in sql)
+        )
+        with closing(sqlite3.connect(path)) as connection, connection:
+            for ddl in sorted(catalog, key=lambda sql: not sql.startswith("CREATE TABLE")):
+                connection.execute(ddl)
+            connection.execute(
+                "INSERT INTO personal_context_schema VALUES (1, ?)", (source_version,)
+            )
+        path.chmod(0o600)
+    if prior_storage in {"sync", "both-v9"}:
+        with monkeypatch.context() as patches:
+            def record_v9(_repo, connection):
+                with connection:
+                    connection.execute("DELETE FROM schema_version")
+                    connection.execute("INSERT INTO schema_version VALUES (9)")
+
+            patches.setattr(SyncStateRepository, "_migrate_purge_control_schema", record_v9)
+            SyncStateRepository(sync_path).set_sync_v2_profile_state(
+                **scope, profile_mode="local_first_sync", device_id="legacy-device",
+                dataset_id="legacy-dataset",
+            )
+
+    backend = SecureKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: backend)
+    monkeypatch.setattr(app_feature_glue, "get_user_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path", lambda: path
+    )
+    app = TldwCli.__new__(TldwCli)
+    app.client_notifications_db = ClientNotificationsDB(":memory:")
+    try:
+        app._wire_server_parity_state_repositories()
+
+        registry = app._personal_context_purge_registry
+        assert registry is not None
+        assert app.sync_state_repository is registry.state_repository
+        assert registry.lifecycle.committed_records(commit_owner(path)) == ()
+        if prior_storage in {"sync", "both-v9"}:
+            assert registry.state_repository.get_sync_v2_profile_state(**scope)[
+                "device_id"
+            ] == "legacy-device"
+        if prior_storage in {"none", "sync"}:
+            assert not path.exists()
+        assert PersonalContextRepository(path).create_provisional_profile()
+    finally:
+        app.server_parity_state.close()
+        app.client_notifications_db.close()
+
+
 @pytest.fixture
 def startup_app(installation, monkeypatch):
     path, _registry, _keys = installation
@@ -77,6 +148,26 @@ def startup_app(installation, monkeypatch):
     if hasattr(app, "server_parity_state"):
         app.server_parity_state.close()
     app.client_notifications_db.close()
+
+
+@pytest.mark.parametrize("remove_custody", [False, True])
+def test_startup_does_not_recreate_a_lost_terminal_registry(
+    startup_app, installation, remove_custody
+):
+    path, registry, _keys = installation
+    commit_barrier(path, registry, terminal=True)
+    sync_path = registry.state_repository.db_path
+    sync_path.rename(path.parent / "saved-sync.db")
+    if remove_custody:
+        (path.parent / "personal_context_purge_receipts").rename(
+            path.parent / "saved-receipts"
+        )
+
+    startup_app._wire_server_parity_state_repositories()
+
+    assert startup_app._personal_context_purge_registry is None
+    assert not startup_app.sync_state_repository.is_durable
+    assert not sync_path.exists()
 
 
 @pytest.mark.parametrize("terminal", [False, True])

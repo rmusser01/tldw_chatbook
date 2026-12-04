@@ -19,6 +19,14 @@ both directions under the installation lock, refuse a replacement that would
 overwrite a journaled fence. Ordinary installations with verified absence of
 purge proof can still restore.
 
+Production startup can provision before ordinary Personal Context admission
+when there is no prior purge lifecycle, receipt directory, or SQLite sidecar,
+and each participating database is absent or recognizable as pre-purge.
+Accept the released v8 and native-custody dev v9 canonical catalogs only when
+they contain no destroyed or advanced-generation profile, and the current
+dev v9 Sync layout with no purge controls. Never initialize missing proof
+for an installation with a prior lifecycle lock or a purge-aware database.
+
 ## Context
 
 The released v8 lineage split. Both branches assigned v9 to different

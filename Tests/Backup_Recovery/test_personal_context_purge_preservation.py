@@ -235,7 +235,12 @@ def test_real_replacement_and_later_rollback_keep_purge_proof(
 ):
     from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
     from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
-    from tldw_chatbook.Backup_Recovery import credentials, crypto, replacement
+    from tldw_chatbook.Backup_Recovery import (
+        bootstrap,
+        credentials,
+        crypto,
+        replacement,
+    )
     from tldw_chatbook.Backup_Recovery.journal import Journal
     from tldw_chatbook.Backup_Recovery.later_rollback import (
         execute_rollback,
@@ -283,7 +288,9 @@ def test_real_replacement_and_later_rollback_keep_purge_proof(
 
         if fence_before == "replacement":
             add_fence_after_review()
-            with pytest.raises(ValueError, match="purge_proof_present"):
+            with pytest.raises(
+                ValueError, match="^personal_context_purge_proof_present$"
+            ):
                 replacement.replace(
                     plan,
                     candidate,
@@ -297,10 +304,13 @@ def test_real_replacement_and_later_rollback_keep_purge_proof(
                 assert connection.execute(
                     "SELECT purge_generation FROM personal_context_purge_owner_fences"
                 ).fetchone() == (1,)
+            assert bootstrap.startup_permission(
+                selector, bootstrap.default_bootstrap_root()
+            ) == (True, "startup_allowed")
             return
 
         if fence_before == "interrupted":
-            from tldw_chatbook.Backup_Recovery import bootstrap, publication
+            from tldw_chatbook.Backup_Recovery import publication
 
             def interrupt(*args, **kwargs):
                 raise KeyboardInterrupt
@@ -316,6 +326,9 @@ def test_real_replacement_and_later_rollback_keep_purge_proof(
                         cancel=Event(),
                     )
             assert live.stat().st_ino != original_inode
+            assert bootstrap.startup_permission(
+                selector, bootstrap.default_bootstrap_root()
+            ) == (False, "recovery_pending")
             pending, _ = bootstrap._records(bootstrap.default_bootstrap_root())
             (entry,) = pending
             assert (
@@ -330,6 +343,9 @@ def test_real_replacement_and_later_rollback_keep_purge_proof(
             )
             assert live.stat().st_ino == original_inode
             assert selector.read_bytes() == original_config
+            assert bootstrap.startup_permission(
+                selector, bootstrap.default_bootstrap_root()
+            ) == (True, "startup_allowed")
             return
 
         operation = replacement.replace(

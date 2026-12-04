@@ -275,22 +275,27 @@ def test_verified_safety_copy_cannot_use_prepublication_abort(
 def test_abort_validator_does_not_clear_pending_or_mint_public_proof(
     tmp_path, monkeypatch
 ):
-    with replacement_case(tmp_path, monkeypatch, prepared=False):
-        _abort_child(tmp_path, "start", "pending", expected=91)
-        pending, _ = bootstrap._records(tmp_path / "bootstrap")
-        operation = pending[0]["operation_id"]
-        journal = Journal(tmp_path / "control", operation)
+    from tldw_chatbook.Backup_Recovery.control_records import register_pending
+
+    with replacement_case(tmp_path, monkeypatch, prepared=False) as case:
+        _, _, journal, _, _, selector = case
+        root = tmp_path / "bootstrap"
+        control = tmp_path / "control"
+        operation = journal.operation_id
+        # Older replacements registered pending before recording preparation.
+        register_pending(root, operation, ("profile",), control, (selector,))
+        pending, _ = bootstrap._records(root)
         replacement.validate_replacement_abort(
-            operation, control_root=tmp_path / "control", cancel=Event()
+            operation, control_root=control, cancel=Event()
         )
-        assert bootstrap._records(tmp_path / "bootstrap")[0] == pending
+        assert bootstrap._records(root)[0] == pending
         with pytest.raises(ValueError, match="recovery_execution_required"):
             journal.record("prepublication_aborted", {})
         for action in ("finish", "rollback"):
             with pytest.raises(ValueError, match="prepublication_abort_required"):
                 replacement.recover_replacement(
                     operation,
-                    control_root=tmp_path / "control",
+                    control_root=control,
                     action=action,
                     rollback_password=b"unused",
                     cancel=Event(),
@@ -299,6 +304,14 @@ def test_abort_validator_does_not_clear_pending_or_mint_public_proof(
             assert [row.event for row in journal._records(parent)] == [
                 "candidate_staged"
             ]
+        assert replacement.recover_replacement(
+            operation,
+            control_root=control,
+            action="abort",
+            rollback_password=None,
+            cancel=Event(),
+        ) == "aborted"
+        assert bootstrap.startup_permission(selector, root) == (True, "startup_allowed")
 
 
 def test_aborted_unchanged_operation_can_retry_as_a_new_verified_replacement(
