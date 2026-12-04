@@ -1333,6 +1333,14 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "NOT-PER-TICK: unavailable content clears only a nonempty displayed body; "
         "the transcript key resets so the same recovered target renders again."
     ),
+    (
+        "tldw_chatbook/UI/Watchlists_Modules/artifacts_pane.py",
+        "ArtifactsPane._update_view_state_ui",
+        "status",
+    ): (
+        "NOT-PER-TICK: reached by name from WatchlistsCollectionsScreen.refresh; "
+        "only called when ArtifactsPane.view_state or view_message changes."
+    ),
 }
 
 
@@ -1656,6 +1664,15 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "tldw_chatbook/UI/Screens/home_screen.py",
             "HomeScreen",
             "_home_auto_refresh_tick",
+        ),
+        # Watchlists article listening status poll (TASK-41181); ListeningTransport
+        # status line passes layout=False, notes are equality-gated, and
+        # ArtifactsPane._update_view_state_ui is NOT-PER-TICK.
+        (
+            "set_interval",
+            "tldw_chatbook/UI/Screens/watchlists_collections_screen.py",
+            "WatchlistsCollectionsScreen",
+            "refresh",
         ),
         # Controlled audio output confirmation modal request-liveness poll
         # (TASK-41034); dismisses if superseded, no `.update(` reachable.
