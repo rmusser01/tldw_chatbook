@@ -51,8 +51,8 @@ class WritingQuickJumpModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | 
     #writing-quick-jump-dialog {
         width: 72;
         max-width: 94%;
-        max-height: 84%;
-        height: auto;
+        height: 88%;
+        max-height: 22;
         border: round $primary;
         background: $panel;
         padding: 1 2;
@@ -60,26 +60,23 @@ class WritingQuickJumpModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | 
 
     #writing-quick-jump-heading {
         text-style: bold;
-        margin-bottom: 1;
+        height: 1;
     }
 
     #writing-quick-jump-input {
         width: 100%;
         height: 3;
-        margin-bottom: 1;
     }
 
     #writing-quick-jump-list {
         width: 100%;
-        height: 8;
-        max-height: 12;
-        margin-bottom: 1;
+        height: 1fr;
+        min-height: 3;
     }
 
     #writing-quick-jump-empty {
         color: $text-muted;
         display: none;
-        margin-bottom: 1;
     }
 
     #writing-quick-jump-actions {
@@ -552,8 +549,8 @@ class WritingVersionsModal(SafeModalDismissMixin, ModalScreen[int | None]):
     #writing-versions-dialog {
         width: 72;
         max-width: 94%;
-        max-height: 84%;
-        height: auto;
+        height: 92%;
+        max-height: 24;
         border: round $primary;
         background: $panel;
         padding: 1 2;
@@ -561,33 +558,30 @@ class WritingVersionsModal(SafeModalDismissMixin, ModalScreen[int | None]):
 
     #writing-versions-heading {
         text-style: bold;
-        margin-bottom: 1;
+        height: 1;
     }
 
     #writing-versions-notice {
         color: $warning;
         display: none;
-        margin-bottom: 1;
+        height: auto;
     }
 
     #writing-versions-list {
         width: 100%;
-        height: 8;
-        max-height: 10;
-        margin-bottom: 1;
+        height: 1fr;
+        min-height: 3;
     }
 
     #writing-versions-empty {
         color: $text-muted;
         display: none;
-        margin-bottom: 1;
     }
 
     #writing-versions-preview {
         color: $text-muted;
         height: auto;
-        max-height: 4;
-        margin-bottom: 1;
+        max-height: 3;
     }
 
     #writing-versions-actions {
@@ -777,8 +771,8 @@ class WritingTrashModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | None
     #writing-trash-dialog {
         width: 72;
         max-width: 94%;
-        max-height: 84%;
-        height: auto;
+        height: 88%;
+        max-height: 22;
         border: round $primary;
         background: $panel;
         padding: 1 2;
@@ -786,26 +780,24 @@ class WritingTrashModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | None
 
     #writing-trash-heading {
         text-style: bold;
-        margin-bottom: 1;
+        height: 1;
     }
 
     #writing-trash-notice {
         color: $warning;
         display: none;
-        margin-bottom: 1;
+        height: auto;
     }
 
     #writing-trash-list {
         width: 100%;
-        height: 9;
-        max-height: 12;
-        margin-bottom: 1;
+        height: 1fr;
+        min-height: 3;
     }
 
     #writing-trash-empty {
         color: $text-muted;
         display: none;
-        margin-bottom: 1;
     }
 
     #writing-trash-actions {
