@@ -100,7 +100,7 @@ ConsoleDispatchRecoveryRegion Static {
 }
 
 ConsoleDispatchRecoveryRegion #console-dispatch-recovery-warning {
-    color: $warning;
+    color: $text-warning;
 }
 
 ConsoleDispatchRecoveryRegion #console-dispatch-recovery-actions {

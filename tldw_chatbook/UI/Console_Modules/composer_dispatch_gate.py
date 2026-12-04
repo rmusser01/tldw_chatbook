@@ -4,12 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import re
 from typing import Any, Literal
 
 from rich.cells import cell_len
+from textual.color import Color
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
+from textual.message_pump import NoActiveAppError
 from textual.widgets import Button
+
+from tldw_chatbook.Widgets.glyph_fallback import (
+    resolve_chrome_glyphs,
+    resolve_glyph,
+)
 
 from tldw_chatbook.Chat.console_display_state import (
     _SETUP_STRIP_COPY,
@@ -57,6 +65,56 @@ WAKE_TURN_TOOLTIP = (
 RUN_BLOCKED_TOOLTIP = "Wait for the active Console run to finish before sending."
 
 _STOCK_SEND_GATE_CODE: object | None = None
+_ALPHA_SUFFIX_RE = re.compile(r"(.+)\s+(\d{1,3})%")
+
+
+def resolve_placeholder_color(theme_variables: Mapping[str, str] | None) -> str:
+    """Resolve `$ds-text-placeholder` (`$text-muted`) over `$surface` for Rich text.
+
+    Returns a `#RRGGBB` hex string when the active theme exposes truecolor
+    `text-muted` and `surface` values, or `"dim"` when unmounted or using ANSI
+    default colors.
+    """
+    if not theme_variables:
+        return "dim"
+    surface_raw = theme_variables.get("surface")
+    muted_raw = theme_variables.get("text-muted")
+    if not surface_raw or not muted_raw:
+        return "dim"
+    try:
+        bg = Color.parse(str(surface_raw))
+    except Exception:  # noqa: BLE001 - unparseable/transparent surface uses dim fallback
+        return "dim"
+    if bg.a < 1 or bg.ansi is not None:
+        return "dim"
+    raw = str(muted_raw).strip()
+    if raw.startswith("auto"):
+        parts = raw.split()
+        alpha = float(parts[1].rstrip("%")) / 100 if len(parts) > 1 else 1.0
+        return (bg + bg.get_contrast_text(alpha)).hex
+    suffixed = _ALPHA_SUFFIX_RE.fullmatch(raw)
+    try:
+        if suffixed:
+            color = Color.parse(suffixed.group(1)).multiply_alpha(
+                int(suffixed.group(2)) / 100
+            )
+        else:
+            color = Color.parse(raw)
+    except Exception:  # noqa: BLE001 - unmeasurable theme value uses dim fallback
+        return "dim"
+    if color.ansi is not None:
+        return "dim"
+    return (bg + color).hex
+
+
+def resolve_widget_placeholder_style(widget: Any, fallback: str = "dim") -> str:
+    """Resolve `$ds-text-placeholder` for a mounted widget, else ``fallback``."""
+    if not getattr(widget, "is_mounted", False):
+        return fallback
+    try:
+        return resolve_placeholder_color(widget.app.theme_variables)
+    except (NoActiveAppError, AttributeError):
+        return fallback
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +184,7 @@ def _derive_raw_cli_gate(
             mode="raw_cli",
             can_submit=False,
             can_acknowledge_optimistic=False,
-            primary_label="Arm…",
+            primary_label=f"Arm{resolve_glyph('…')}",
             primary_variant="warning",
             primary_disabled=False,
             primary_tooltip=RAW_CLI_UNARMED_TOOLTIP,
@@ -861,9 +919,11 @@ def apply_composer_action_state(
 
     send_button.disabled = gate.primary_disabled
     if gate.mode == "raw_cli":
-        raw_status_copy = raw_cli_presentation.get(raw_authority, ("",))[0]
+        raw_status_copy = resolve_chrome_glyphs(
+            raw_cli_presentation.get(raw_authority, ("",))[0]
+        )
         send_button.tooltip = (
-            f"{raw_status_copy} — {gate.primary_tooltip}"
+            f"{raw_status_copy} {resolve_glyph('—')} {gate.primary_tooltip}"
             if composer._raw_cli_inline_collapsed and raw_status_copy
             else gate.primary_tooltip
         )

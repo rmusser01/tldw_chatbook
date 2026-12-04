@@ -181,3 +181,131 @@ def test_tab_label_uses_ascii_markers_in_ascii_mode(ascii_mode):
     assert label.startswith("[~]")
     assert "[*]" in label
     assert not any(char in label for char in ("●", "◌"))
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_mode):
+    """ADR-375 (F-18): every composer, status, and menu chrome label emits pure
+    ASCII in ASCII mode while keeping user text untouched by frame punctuation."""
+    from textual.app import App, ComposeResult
+    from textual.widgets import Button, Static
+
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
+    from tldw_chatbook.Chat.console_display_state import ConsoleControlState
+    from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
+        derive_composer_dispatch_gate,
+    )
+    from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
+        build_composer_menu_entries,
+    )
+    from tldw_chatbook.Widgets.Console.console_status_chips import (
+        ConsoleStatusChips,
+        ConsoleStatusText,
+    )
+
+    expected_markers = {
+        "▴": "^",
+        "◀": "<",
+        "▶": ">",
+        "■": "#",
+        "▲": "^",
+        "📋": "[P]",
+    }
+    for glyph, substitute in expected_markers.items():
+        assert ASCII_GLYPH_FALLBACKS[glyph] == substitute
+        assert resolve_glyph(glyph) == substitute
+        assert resolve_glyph_text(f"x {glyph}") == f"x {substitute}"
+
+    # Unarmed raw CLI primary label and menu entries use pure ASCII chrome.
+    unarmed = derive_composer_dispatch_gate(
+        draft_text="! ls",
+        raw_cli_kind="raw",
+        raw_cli_authority="unarmed",
+    )
+    assert unarmed.primary_label == "Arm..."
+    assert unarmed.primary_label.isascii()
+
+    entries = build_composer_menu_entries(
+        draft_available=True,
+        improvement_undo_available=True,
+        ephemeral=True,
+        mixin_count=2,
+    )
+    for entry in entries:
+        assert entry.label.isascii(), f"non-ASCII menu label: {entry.label!r}"
+    unavailable_prompts = next(
+        e
+        for e in build_composer_menu_entries(mixin_count=None)
+        if e.action_id == "prompts"
+    )
+    assert unavailable_prompts.label == "Prompts - choices unavailable..."
+    assert unavailable_prompts.label.isascii()
+
+    class _ChromeApp(App):
+        CSS_PATH = str(BUNDLED_STYLESHEET)
+
+        def compose(self) -> ComposeResult:
+            yield ConsoleComposerBar(
+                id="console-native-composer",
+                raw_cli_authority_provider=lambda: "unarmed",
+            )
+            yield ConsoleStatusChips(
+                ConsoleControlState(
+                    provider_label="Provider: OpenAI",
+                    model_label="Model: gpt-4o",
+                    assistant_label="Assistant: General",
+                    rag_label="Library",
+                    sources_label="Sources: 0 staged",
+                    tools_label="Tools: 0 ready",
+                    approvals_label="Approvals: 0 pending",
+                ),
+                id="console-status-chips",
+            )
+
+    app = _ChromeApp()
+    async with app.run_test(size=(140, 16)) as pilot:
+        await pilot.pause()
+        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+        collapse_label = str(
+            composer.query_one("#console-composer-collapse", Button).label
+        )
+        expand_label = str(
+            composer.query_one("#console-composer-expand", Button).label
+        )
+        assert collapse_label == "Composer v"
+        assert expand_label == "Expand ^"
+        assert collapse_label.isascii()
+        assert expand_label.isascii()
+
+        composer.load_draft("! ls")
+        composer._raw_cli_prefix_typed = True
+        composer._sync_raw_cli_state()
+        await pilot.pause()
+        raw_status = str(
+            composer.query_one("#console-raw-cli-status", Static).renderable
+        )
+        assert raw_status == "RAW CLI - NOT ARMED"
+        assert raw_status.isascii()
+
+        collapsed_status = composer._collapsed_status_text()
+        assert collapsed_status.isascii(), collapsed_status
+
+        chips = app.query_one("#console-status-chips", ConsoleStatusChips)
+        left_arrow = str(
+            chips.query_one("#console-status-scroll-left", Button).label
+        )
+        right_arrow = str(
+            chips.query_one("#console-status-scroll-right", Button).label
+        )
+        assert left_arrow == "<"
+        assert right_arrow == ">"
+        status_text = chips.query_one("#console-status-text", ConsoleStatusText)
+        renderable = status_text.renderable
+        rendered_line = (
+            renderable.plain
+            if hasattr(renderable, "plain")
+            else str(status_text.render())
+        )
+        assert " - " in rendered_line
+        assert rendered_line.isascii(), rendered_line

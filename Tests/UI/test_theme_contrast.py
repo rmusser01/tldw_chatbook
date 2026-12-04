@@ -47,6 +47,8 @@ def test_core_variables_do_not_freeze_readable_tokens_to_literals():
     for token in (
         "ds-focus-bg",
         "ds-status-error-readable",
+        "ds-status-ready-readable",
+        "ds-status-warning-readable",
         "ds-text-placeholder",
         "ds-text-disabled-readable",
         # TASK-31429: Console rail grammar (active = primary hue, value =
@@ -1645,4 +1647,178 @@ def test_first_run_provider_status_styles_clear_aa_on_every_theme(theme: Theme) 
         assert ratio >= AA, (
             f"{theme.name}: the pinned strip {foreground.hex} on {background.hex} "
             f"is {ratio:.2f}:1"
+        )
+
+
+@pytest.mark.parametrize("theme", MEASURABLE_THEMES, ids=lambda t: t.name)
+def test_opaque_focus_fill_and_muted_contrast_on_every_theme(theme: Theme) -> None:
+    """ADR-375 (F-06): `$tldw-focus-fill` must be opaque (`a == 1.0`) so focused
+    buttons inside a focused `$ds-input-focus-bg` composer container never
+    double-composite, and must keep both `$text` (`>= 4.5:1`) and
+    `$text-muted` (`>= 3.0:1`) readable across every measurable theme."""
+    from tldw_chatbook.css.Themes.themes import FOCUS_FILL_VARIABLE
+
+    resolved = _resolved_variables(theme)
+    fill = Color.parse(resolved[FOCUS_FILL_VARIABLE])
+    assert fill.a == 1, (
+        f"{theme.name}: ${FOCUS_FILL_VARIABLE} {fill.hex} is translucent (a={fill.a}); "
+        "must be opaque to prevent double-compositing inside $ds-input-focus-bg"
+    )
+    text_ink = _resolve_color(resolved["text"], fill)
+    text_ratio = _ratio(text_ink.hex, fill.hex)
+    assert text_ratio >= AA, (
+        f"{theme.name}: text {text_ink.hex} on ${FOCUS_FILL_VARIABLE} {fill.hex} "
+        f"is {text_ratio:.2f}:1 (needs {AA}:1)"
+    )
+    muted_ink = _resolve_color(resolved["text-muted"], fill)
+    muted_ratio = _ratio(muted_ink.hex, fill.hex)
+    assert muted_ratio >= NON_TEXT, (
+        f"{theme.name}: text-muted {muted_ink.hex} on ${FOCUS_FILL_VARIABLE} {fill.hex} "
+        f"is {muted_ratio:.2f}:1 (needs {NON_TEXT}:1)"
+    )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_composer_focused_buttons_primary_and_status_tokens_clear_contrast() -> None:
+    """ADR-375 (F-06): live compositor checks for focused secondary and
+    unavailable Dictate buttons on `high_contrast_yellow_black` inside the
+    focused composer container, `Button.-primary` on `textual-dark`, and
+    readable Console status tokens across light/dark/HC themes."""
+    from textual.widgets import Button
+
+    from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        ConsoleDispatchRecoveryRegion,
+    )
+    from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
+
+    # Token usage invariants in stylesheets and widget CSS.
+    console_css = (CSS_ROOT / "features/_console.tcss").read_text(encoding="utf-8")
+    panels_css = (CSS_ROOT / "features/_console_panels.tcss").read_text(
+        encoding="utf-8"
+    )
+    def _rule_bodies(css_text: str, selector: str) -> str:
+        return "\n".join(
+            m.group(1)
+            for m in re.finditer(
+                rf"^\s*{re.escape(selector)}\s*\{{([^}}]*)\}}",
+                css_text,
+                re.M,
+            )
+        )
+
+    assert "solid $ds-status-ready-readable" in _rule_bodies(
+        console_css, "#console-native-composer.console-composer-has-draft"
+    )
+    assert "$ds-status-warning-readable" in _rule_bodies(
+        console_css,
+        "#console-native-composer.console-composer-setup-blocked #console-command-visible-text",
+    )
+    assert "$ds-status-warning-readable" in _rule_bodies(
+        console_css, ".console-composer-recovery"
+    )
+    assert "$ds-status-warning-readable" in _rule_bodies(
+        console_css, ".console-send-disabled-reason"
+    )
+    assert "$ds-active-fg" in _rule_bodies(console_css, ".console-voice-status")
+    assert "$ds-status-error-readable" in _rule_bodies(
+        console_css, ".console-voice-status-error"
+    )
+    assert "$ds-status-ready-readable" in _rule_bodies(
+        panels_css, "#console-prompt-improvement-status"
+    )
+    assert "$ds-status-warning-readable" in _rule_bodies(
+        panels_css, "#console-attachment-block-copy"
+    )
+    assert "$ds-status-warning-readable" in ConsoleDispatchRecoveryRegion.BUNDLED_CSS
+
+    # Readable status tokens clear AA / 3:1 across audited light, dark, and HC themes.
+    for theme_name in (
+        "textual-dark",
+        "textual-light",
+        "paper_light",
+        "high_contrast_yellow_black",
+    ):
+        theme = next(
+            t for t in (*ALL_THEMES, *BUILTIN_THEMES.values()) if t.name == theme_name
+        )
+        table = _painted_variables(theme)
+        for key in ("surface", "panel"):
+            bg = Color.parse(table[key])
+            _assert_ink_readable(
+                theme, table, "ds-status-ready-readable", bg, "ds-status-ready-readable"
+            )
+            _assert_ink_readable(
+                theme,
+                table,
+                "ds-status-warning-readable",
+                bg,
+                "ds-status-warning-readable",
+            )
+            _assert_ink_readable(
+                theme, table, "ds-status-error-readable", bg, "ds-status-error-readable"
+            )
+            _assert_ink_readable(theme, table, "ds-active-fg", bg, "ds-active-fg")
+
+    class ComposerHarness(ConsolidatedCSSApp):
+        def compose(self):
+            yield ConsoleComposerBar(id="console-native-composer")
+            yield Button("Primary", id="probe-primary", variant="primary")
+
+    def _first_button_cell(app, widget) -> tuple[str, str]:
+        strips = app.screen._compositor.render_strips()
+        for y in range(widget.region.y, widget.region.bottom):
+            x = 0
+            for seg in strips[y]:
+                nx = x + seg.cell_length
+                if x < widget.region.right and nx > widget.region.x and seg.text.strip():
+                    st = seg.style
+                    if st.color and st.color.triplet and st.bgcolor and st.bgcolor.triplet:
+                        return (
+                            Color(*st.color.triplet).hex,
+                            Color(*st.bgcolor.triplet).hex,
+                        )
+                x = nx
+        raise AssertionError(f"no painted cell for #{widget.id}")
+
+    app = ComposerHarness(css_path=[str(path) for path in APP_STYLESHEETS])
+    async with app.run_test(size=(120, 16)) as pilot:
+        for theme in ALL_THEMES:
+            app.register_theme(theme)
+        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+        composer.set_dictation_availability(available=False, tooltip="no mic")
+
+        app.theme = "high_contrast_yellow_black"
+        await pilot.pause()
+        for btn_id, floor in (
+            ("console-composer-collapse", AA),
+            ("console-composer-menu", AA),
+            ("console-dictation", NON_TEXT),
+        ):
+            btn = composer.query_one(f"#{btn_id}", Button)
+            app.set_focus(btn)
+            await pilot.pause()
+            fg, bg = _first_button_cell(app, btn)
+            ratio = _ratio(fg, bg)
+            assert ratio >= floor, (
+                f"high_contrast_yellow_black focused #{btn_id}: {fg} on {bg} "
+                f"is {ratio:.2f}:1 (needs {floor}:1)"
+            )
+
+        app.theme = "textual-dark"
+        primary_btn = app.query_one("#probe-primary", Button)
+        app.set_focus(None)
+        await pilot.pause()
+        fg_rest, bg_rest = _first_button_cell(app, primary_btn)
+        assert _ratio(fg_rest, bg_rest) >= AA, (
+            f"textual-dark primary rest: {fg_rest} on {bg_rest} is "
+            f"{_ratio(fg_rest, bg_rest):.2f}:1"
+        )
+        app.set_focus(primary_btn)
+        await pilot.pause()
+        fg_foc, bg_foc = _first_button_cell(app, primary_btn)
+        assert _ratio(fg_foc, bg_foc) >= AA, (
+            f"textual-dark primary focus: {fg_foc} on {bg_foc} is "
+            f"{_ratio(fg_foc, bg_foc):.2f}:1"
         )

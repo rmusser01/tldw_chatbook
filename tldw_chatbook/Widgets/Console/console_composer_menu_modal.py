@@ -23,6 +23,7 @@ from tldw_chatbook.Chat.console_ephemeral import (
     SAVE_CHAT_LABEL,
     blocked_reason,
 )
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 #: Action ids returned by the menu. Stable strings, not indexes: the
@@ -123,12 +124,14 @@ def build_composer_menu_entries(
         if can_save_chatbook
         else "No Chatbook artifact is available to save yet"
     )
+    dot = resolve_glyph("·")
+    ellipsis = resolve_glyph("…")
     entries = (
         *(
             (
                 ComposerMenuEntry(
                     ACTION_IMPROVE_CURRENT_DRAFT,
-                    "Improve current draft…",
+                    f"Improve current draft{ellipsis}",
                     "Improve the unsent message with the current provider and model",
                 ),
             )
@@ -139,7 +142,7 @@ def build_composer_menu_entries(
             (
                 ComposerMenuEntry(
                     ACTION_SAVE_PROMPT_DRAFT,
-                    "Save draft to shelf…",
+                    f"Save draft to shelf{ellipsis}",
                     "Save the unsent message without sending it",
                 ),
             )
@@ -148,9 +151,9 @@ def build_composer_menu_entries(
         ),
         ComposerMenuEntry(
             ACTION_PROMPTS,
-            f"Prompts · {mixin_count} mix-ins…"
+            f"Prompts {dot} {mixin_count} mix-ins{ellipsis}"
             if mixin_count is not None
-            else "Prompts · choices unavailable…",
+            else f"Prompts {dot} choices unavailable{ellipsis}",
             "Browse saved Prompts and Recipes; manage enabled mix-ins for this chat",
         ),
         ComposerMenuEntry(
@@ -164,7 +167,7 @@ def build_composer_menu_entries(
         ),
         ComposerMenuEntry(
             ACTION_LIBRARY_ACCESS,
-            "Library access…",
+            f"Library access{ellipsis}",
             "View and edit this conversation's Library policy",
         ),
         ComposerMenuEntry(
@@ -203,7 +206,7 @@ def build_composer_menu_entries(
         ),
         ComposerMenuEntry(
             ACTION_BUDDY,
-            "Buddy…",
+            f"Buddy{ellipsis}",
             "Manage Buddy artwork, follow target, and Persona",
         ),
     )

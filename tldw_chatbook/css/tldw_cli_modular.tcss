@@ -45,6 +45,8 @@ $ds-status-error-readable: $text-error;
 
 $ds-status-warning-readable: $text-warning;
 
+$ds-status-ready-readable: $text-success;
+
 $ds-text-placeholder: $text-muted;
 
 $ds-text-disabled-readable: $text-muted;
@@ -1303,10 +1305,10 @@ Button:hover:focus {
 }
 
 
-Button.-primary:focus { background: $primary; }
-Button.-success:focus { background: $success; }
-Button.-warning:focus { background: $warning; }
-Button.-error:focus { background: $error; }
+Button.-primary:focus { background: $primary; color: $button-color-foreground; }
+Button.-success:focus { background: $success; color: $button-color-foreground; }
+Button.-warning:focus { background: $warning; color: $button-color-foreground; }
+Button.-error:focus { background: $error; color: $button-color-foreground; }
 
 
 Button:disabled,
@@ -7073,7 +7075,7 @@ Button.console-rail-focus-carrier:focus {
 }
 
 #console-native-composer.console-composer-has-draft {
-    border-left: solid $ds-status-ready;
+    border-left: solid $ds-status-ready-readable;
 }
 
 #console-native-composer.console-composer-focused {
@@ -7087,7 +7089,7 @@ Button.console-rail-focus-carrier:focus {
 }
 
 #console-native-composer.console-composer-setup-blocked #console-command-visible-text {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 #console-composer-expanded,
@@ -7174,7 +7176,7 @@ Button.console-rail-focus-carrier:focus {
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     background: $ds-surface-raised;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
@@ -7187,7 +7189,7 @@ Button.console-rail-focus-carrier:focus {
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     background: $ds-surface-raised;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
@@ -7205,14 +7207,14 @@ Button.console-rail-focus-carrier:focus {
     margin: $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     background: $ds-surface-raised;
-    color: $ds-status-running;
+    color: $ds-active-fg;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
 }
 
 .console-voice-status-error {
-    color: $ds-status-error;
+    color: $ds-status-error-readable;
 }
 
 #console-composer-status {
@@ -8497,12 +8499,6 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     margin: $ds-space-0;
 }
 
-.console-composer-menu-item:disabled {
-    text-style: none;
-    text-opacity: 1;
-    color: rgb(245,245,245);
-}
-
 
 .console-frame-solid, .console-frame-quiet { border: none !important; }
 .console-frame-solid.console-frame-top { border-top: solid $ds-console-frame !important; }
@@ -9678,7 +9674,7 @@ Button.console-inspector-action:disabled {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
     content-align: left middle;
     padding: $ds-space-0 $ds-space-1;
 }
@@ -10191,7 +10187,7 @@ ChatScreen.-focus #console-workbench-header {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;

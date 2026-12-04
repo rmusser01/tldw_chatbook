@@ -52,6 +52,7 @@ from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCa
 from tldw_chatbook.Widgets.Console.console_retrieval_scope_row import (
     UNSCOPED_LABEL as SCOPE_ROW_UNSCOPED_LABEL,
 )
+from tldw_chatbook.Widgets.glyph_fallback import resolve_chrome_glyphs, resolve_glyph
 
 
 def _items_word(count: int) -> str:
@@ -280,7 +281,7 @@ class ConsoleStatusText(Static):
         visible = self.visible_segments
         for segment in visible:
             if column:
-                parts.append(" · ")
+                parts.append(f" {resolve_glyph('·')} ")
                 column += 3
             plain = self._plain_label(segment)
             # Cell length, not len(): user-data labels (CJK/emoji names)
@@ -643,7 +644,10 @@ class ConsoleStatusChips(Horizontal):
             self.ephemeral, capture_on=self.temporary_capture_on
         )
         return StatusSegment(
-            name="temporary", label=label, visible=not hidden, actionable=True
+            name="temporary",
+            label=resolve_chrome_glyphs(label),
+            visible=not hidden,
+            actionable=True,
         )
 
     def _scope_segment(self) -> StatusSegment:
@@ -824,9 +828,9 @@ class ConsoleStatusChips(Horizontal):
         # collapse/expand button pair cost a tab stop, a second presentation,
         # and persisted config state for no remaining value. The scroll
         # shell composes directly, flanked by the ◀ ▶ click-to-page arrows.
-        left_arrow = Button("◀", id="console-status-scroll-left",
+        left_arrow = Button(resolve_glyph("◀"), id="console-status-scroll-left",
                             classes="console-status-arrow", compact=True)
-        right_arrow = Button("▶", id="console-status-scroll-right",
+        right_arrow = Button(resolve_glyph("▶"), id="console-status-scroll-right",
                              classes="console-status-arrow", compact=True)
         for arrow in (left_arrow, right_arrow):
             # Click-only affordances: keyboard users page with Shift+arrows

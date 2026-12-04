@@ -1269,7 +1269,7 @@ Button.console-inspector-action:disabled {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
     content-align: left middle;
     padding: $ds-space-0 $ds-space-1;
 }
@@ -1830,7 +1830,7 @@ ChatScreen.-focus #console-workbench-header {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;

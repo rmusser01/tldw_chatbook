@@ -464,3 +464,120 @@ async def test_console_send_records_to_shared_prompt_history(tmp_path, monkeypat
 
         # The accepted send also ended history navigation at the live draft.
         assert composer._history_index == 0
+
+
+@pytest.mark.asyncio
+async def test_placeholder_and_ghost_use_theme_text_placeholder_not_bright_black(
+    monkeypatch,
+):
+    """ADR-375 (F-06): placeholder and ghost text resolve `$ds-text-placeholder`
+    (`$text-muted`) with `italic` on ghost text rather than hardcoded
+    `"bright_black"`, clearing `>= 4.5:1` across dark, light, HC, and NO_COLOR."""
+    from textual.app import App, ComposeResult
+    from textual.color import Color
+
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
+    from Tests.UI.test_theme_contrast import _ratio
+    from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
+        resolve_placeholder_color,
+    )
+    from tldw_chatbook.css.Themes.themes import ALL_THEMES
+
+    assert ConsoleComposerBar.GHOST_TEXT_STYLE != "bright_black"
+    assert "italic" in ConsoleComposerBar.GHOST_TEXT_STYLE
+    unmounted = ConsoleComposerBar._draft_renderable("", focused=True)
+    assert all("bright_black" not in str(span.style) for span in unmounted.spans)
+    assert (
+        resolve_placeholder_color({"surface": "ansi_default", "text-muted": "auto 60%"})
+        == "dim"
+    )
+
+    def _rendered_draft_colors(host_app, widget) -> set[tuple[str, str]]:
+        strips = host_app.screen._compositor.render_strips()
+        pairs: set[tuple[str, str]] = set()
+        for y in range(widget.region.y, widget.region.bottom):
+            x = 0
+            for seg in strips[y]:
+                nx = x + seg.cell_length
+                if x < widget.region.right and nx > widget.region.x and seg.text.strip():
+                    st = seg.style
+                    if (
+                        st.color
+                        and st.color.triplet
+                        and st.bgcolor
+                        and st.bgcolor.triplet
+                    ):
+                        pairs.add(
+                            (
+                                Color(*st.color.triplet).hex,
+                                Color(*st.bgcolor.triplet).hex,
+                            )
+                        )
+                x = nx
+        return pairs
+
+    class _ComposerThemeApp(App):
+        CSS_PATH = str(BUNDLED_STYLESHEET)
+
+        def compose(self) -> ComposeResult:
+            composer = ConsoleComposerBar(id="console-native-composer")
+            composer.set_prompt_history(_seeded_history("explain quantum computing"))
+            yield composer
+
+    for theme_name, use_no_color in (
+        ("textual-dark", False),
+        ("textual-light", False),
+        ("paper_light", False),
+        ("high_contrast_yellow_black", False),
+        ("textual-dark", True),
+    ):
+        if use_no_color:
+            monkeypatch.setenv("NO_COLOR", "1")
+        else:
+            monkeypatch.delenv("NO_COLOR", raising=False)
+        app = _ComposerThemeApp()
+        async with app.run_test(size=(120, 16)) as pilot:
+            for theme in ALL_THEMES:
+                app.register_theme(theme)
+            app.theme = theme_name
+            composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+            visible_draft = composer.query_one("#console-command-visible-text", Static)
+            composer.focus()
+            await pilot.pause()
+            await pilot.pause()
+            composer._cursor_blink_timer.pause()
+
+            # Placeholder while empty and focused must not paint bright_black.
+            assert all(
+                "bright_black" not in str(span.style)
+                for span in visible_draft.renderable.spans
+            )
+            placeholder_pairs = _rendered_draft_colors(app, visible_draft)
+            assert placeholder_pairs
+            for fg, bg in placeholder_pairs:
+                assert _ratio(fg, bg) >= 4.5, (
+                    f"{theme_name} (NO_COLOR={use_no_color}) placeholder "
+                    f"{fg} on {bg} is {_ratio(fg, bg):.2f}:1"
+                )
+
+            # Ghost text uses italic + theme placeholder color and clears AA.
+            composer.insert_text("explain qu")
+            await pilot.pause()
+            ghost_spans = [
+                span
+                for span in visible_draft.renderable.spans
+                if "italic" in str(span.style)
+            ]
+            assert ghost_spans, (
+                f"{theme_name}: expected italic ghost span, got "
+                f"{visible_draft.renderable.spans!r}"
+            )
+            assert all(
+                "bright_black" not in str(span.style)
+                for span in visible_draft.renderable.spans
+            )
+            for fg, bg in _rendered_draft_colors(app, visible_draft):
+                assert _ratio(fg, bg) >= 4.5, (
+                    f"{theme_name} (NO_COLOR={use_no_color}) ghost/draft "
+                    f"{fg} on {bg} is {_ratio(fg, bg):.2f}:1"
+                )

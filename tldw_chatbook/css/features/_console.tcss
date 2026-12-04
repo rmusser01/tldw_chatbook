@@ -973,7 +973,7 @@ Button.console-rail-focus-carrier:focus {
 }
 
 #console-native-composer.console-composer-has-draft {
-    border-left: solid $ds-status-ready;
+    border-left: solid $ds-status-ready-readable;
 }
 
 #console-native-composer.console-composer-focused {
@@ -990,7 +990,7 @@ Button.console-rail-focus-carrier:focus {
 }
 
 #console-native-composer.console-composer-setup-blocked #console-command-visible-text {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 #console-composer-expanded,
@@ -1078,7 +1078,7 @@ Button.console-rail-focus-carrier:focus {
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     background: $ds-surface-raised;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
@@ -1091,7 +1091,7 @@ Button.console-rail-focus-carrier:focus {
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     background: $ds-surface-raised;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
@@ -1110,14 +1110,14 @@ Button.console-rail-focus-carrier:focus {
     margin: $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     background: $ds-surface-raised;
-    color: $ds-status-running;
+    color: $ds-active-fg;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
 }
 
 .console-voice-status-error {
-    color: $ds-status-error;
+    color: $ds-status-error-readable;
 }
 
 #console-composer-status {
@@ -2594,12 +2594,6 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 .console-composer-menu-item {
     text-align: left;
     margin: $ds-space-0;
-}
-
-.console-composer-menu-item:disabled {
-    text-style: none;
-    text-opacity: 1;
-    color: rgb(245,245,245);
 }
 
 /* Explicit Console frame states (ADR-161): replace inline edge painting.

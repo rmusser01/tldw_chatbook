@@ -33,6 +33,7 @@ $ds-status-blocked: $error;
 $ds-status-error: $error;
 $ds-status-error-readable: $text-error;
 $ds-status-warning-readable: $text-warning;
+$ds-status-ready-readable: $text-success;
 $ds-text-placeholder: $text-muted;
 $ds-text-disabled-readable: $text-muted;
 $ds-status-paused: $warning;

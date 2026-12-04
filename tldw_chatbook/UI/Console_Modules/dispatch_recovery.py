@@ -89,7 +89,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
     }
 
     ConsoleDispatchRecoveryRegion #console-dispatch-recovery-warning {
-        color: $warning;
+        color: $ds-status-warning-readable;
     }
 
     ConsoleDispatchRecoveryRegion #console-dispatch-recovery-actions {

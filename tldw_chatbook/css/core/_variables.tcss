@@ -71,6 +71,11 @@ $ds-status-error-readable: $text-error;
    (and $error in 40); Textual's generated $text-warning clears AA on all 70
    (Tests/UI/test_theme_contrast.py; Tests/UI/test_roleplay_stylesheet.py). */
 $ds-status-warning-readable: $text-warning;
+/* ADR-375 (F-06): readable positive/ready foreground, sibling of
+   $ds-status-error-readable and $ds-status-warning-readable. $success
+   measured 1.08:1-1.51:1 on light canvases; Textual's generated
+   $text-success clears AA across all measurable themes. */
+$ds-status-ready-readable: $text-success;
 /* task-14824 (3): Textual's stock placeholder colour ($text-disabled)
    measured 3.52:1 on an enabled ingest field and 3.49:1 on a disabled one
    -- below AA for normal text, and a 0.03 delta means a placeholder is

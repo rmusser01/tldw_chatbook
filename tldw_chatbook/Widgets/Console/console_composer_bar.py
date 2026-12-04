@@ -66,7 +66,7 @@ from ...UI.Console_Modules.composer_dispatch_gate import (
     DEFAULT_QUEUE_CAP,
     SEND_READY_TOOLTIP as _GATE_SEND_READY_TOOLTIP,
     apply_composer_action_state,
-    compute_inline_advisory_caps,
+    compute_inline_advisory_caps, resolve_widget_placeholder_style,
 )
 
 # TASK-22504: the dictation STATE_* constants are loaded on first voice
@@ -105,7 +105,7 @@ from ...config import (
     coerce_int_setting,
 )
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
-from ...Widgets.glyph_fallback import resolve_glyph, resolve_glyph_text
+from ...Widgets.glyph_fallback import resolve_chrome_glyphs, resolve_glyph, resolve_glyph_text
 
 _CollapseState = Literal["literal", "collapsed", "confirm", "expanded"]
 _DictationState = Literal["idle", "starting", "recording", "transcribing"]
@@ -718,9 +718,10 @@ class ConsoleComposerBar(Horizontal):
     FALLBACK_DRAFT_WIDTH = 80
     PASTE_TOKEN_STYLE = "bold cyan"
     PASTE_CONFIRM_STYLE = "bold black on yellow"
-    #: TASK-1364: ghost-text history suggestions render in the same dim style
-    #: as the empty-draft placeholder -- visibly "not your text yet".
-    GHOST_TEXT_STYLE = "bright_black"
+    #: TASK-1364: ghost-text history suggestions use italic + active theme's
+    #: `$ds-text-placeholder` (fallback `italic dim` unmounted).
+    PLACEHOLDER_TEXT_STYLE = "dim"
+    GHOST_TEXT_STYLE = "italic dim"
     CURSOR_GLYPH = "▌"  # LEFT HALF BLOCK, terminal-style caret
     CURSOR_BLINK_INTERVAL = 0.53
     #: TASK-1281: max entries kept per undo/redo stack; the oldest entry is
@@ -1226,7 +1227,7 @@ class ConsoleComposerBar(Horizontal):
     def _raw_cli_status_label(self) -> str:
         """Return the raw-mode status copy for the current authority, or ''."""
         authority = self.raw_cli_draft_authority()
-        return "" if authority is None else _RAW_CLI_PRESENTATION[authority][0]
+        return "" if authority is None else resolve_chrome_glyphs(_RAW_CLI_PRESENTATION[authority][0])
 
     def refresh_raw_cli_authority(self) -> None:
         """Repaint a raw draft after the arm changed elsewhere (TASK-33622.9)."""
@@ -2433,8 +2434,8 @@ class ConsoleComposerBar(Horizontal):
             # cannot smuggle in styling or a second action.
             if self.has_class("console-composer-setup-blocked"):
                 reason_content = Content.from_markup(
-                    "[@click=app.run_setup_wizard]$reason ›[/]",
-                    reason=reason,
+                    "[@click=app.run_setup_wizard]$reason $arrow[/]",
+                    reason=reason, arrow=resolve_glyph("›"),
                 )
             else:
                 reason_content = Content(reason)
@@ -2834,7 +2835,7 @@ class ConsoleComposerBar(Horizontal):
             "idle": "Dictate",
             "starting": "Cancel",
             "recording": "Dictating",
-            "transcribing": "Dictate…",
+            "transcribing": f"Dictate{resolve_glyph('…')}",
         }
         tooltips = {
             "idle": self.DICTATION_IDLE_TOOLTIP,
@@ -3377,6 +3378,9 @@ class ConsoleComposerBar(Horizontal):
             )
         return shifted
 
+    def _placeholder_style(self) -> str:
+        return resolve_widget_placeholder_style(self, self.PLACEHOLDER_TEXT_STYLE)
+
     @classmethod
     def _draft_renderable(
         cls,
@@ -3388,6 +3392,7 @@ class ConsoleComposerBar(Horizontal):
         cursor_visible: bool = True,
         cursor_index: int | None = None,
         ghost_suffix: str = "",
+        placeholder_style: str | None = None, ghost_style: str | None = None,
     ) -> Text:
         if text:
             # Reserve the same glyph in BOTH blink phases. A space has the
@@ -3423,7 +3428,7 @@ class ConsoleComposerBar(Horizontal):
                         (
                             caret_position + 1,
                             caret_position + 1 + len(ghost),
-                            cls.GHOST_TEXT_STYLE,
+                            ghost_style or cls.GHOST_TEXT_STYLE,
                         )
                     ]
             else:
@@ -3518,13 +3523,12 @@ class ConsoleComposerBar(Horizontal):
                         output_offset += 1
             return rendered
 
+        ph_style = placeholder_style or cls.PLACEHOLDER_TEXT_STYLE
         if focused:
-            placeholder = Text(
-                resolve_glyph(cls.CURSOR_GLYPH) if cursor_visible else " "
-            )
-            placeholder.append(cls.DRAFT_PLACEHOLDER, style="bright_black")
+            placeholder = Text(resolve_glyph(cls.CURSOR_GLYPH) if cursor_visible else " ")
+            placeholder.append(cls.DRAFT_PLACEHOLDER, style=ph_style)
             return placeholder
-        return Text(cls.DRAFT_PLACEHOLDER, style="bright_black")
+        return Text(cls.DRAFT_PLACEHOLDER, style=ph_style)
 
     def _placeholder_renderable(self, *, width: int) -> Text:
         """Return the empty composer placeholder copy."""
@@ -3533,6 +3537,7 @@ class ConsoleComposerBar(Horizontal):
             width=width,
             focused=self.draft_has_focus,
             cursor_visible=getattr(self, "_cursor_visible", True),
+            placeholder_style=self._placeholder_style(),
         )
 
     @classmethod
@@ -3644,7 +3649,7 @@ class ConsoleComposerBar(Horizontal):
         if self._queued_prompt_count:
             state = "Paused" if self._queue_paused else "Queued"
             parts.append(f"{state} {self._queued_prompt_count}")
-        return " · ".join(parts)
+        return f" {resolve_glyph('·')} ".join(parts)
 
     def sync_prompt_queue_state(self, *, count: int, paused: bool) -> None:
         """Sync the collapsed composer's content-free queue indicator."""
@@ -4051,6 +4056,7 @@ class ConsoleComposerBar(Horizontal):
             self._draft_selection_range,
             self._history_index,
             None if history is None else (id(history), history.revision),
+            self._placeholder_style(),
         )
 
     def _current_visible_draft_renderable(self, draft: str, width: int) -> Text:
@@ -4082,6 +4088,7 @@ class ConsoleComposerBar(Horizontal):
     def _build_visible_draft_renderable(self, draft: str, width: int) -> Text:
         """Build the Text renderable for the current draft/placeholder state."""
         cue = self._fitting_focus_cue(draft, width)
+        ph_style = self._placeholder_style()
         if draft:
             focused = self.draft_has_focus
             style_ranges = self._display_draft_style_ranges()
@@ -4107,12 +4114,13 @@ class ConsoleComposerBar(Horizontal):
                 # history changes while the draft idles reach the next tick
                 # through the history revision in the memo key.
                 ghost_suffix=self._ghost_suffix() if focused else "",
+                placeholder_style=ph_style, ghost_style=f"italic {ph_style}",
             )
         if cue:
             # Cue first: the placeholder row clips at its right edge.
             return Text.assemble(
-                (f"{self.FOCUS_CUE} · ", self.FOCUS_CUE_STYLE),
-                (self.DRAFT_PLACEHOLDER, "bright_black"),
+                (f"{self.FOCUS_CUE} {resolve_glyph('·')} ", self.FOCUS_CUE_STYLE),
+                (self.DRAFT_PLACEHOLDER, ph_style),
             )
         return self._placeholder_renderable(width=width)
 
@@ -4144,7 +4152,7 @@ class ConsoleComposerBar(Horizontal):
                 return ""
         except NoScreen:
             return ""
-        return f" · {self.FOCUS_CUE}"
+        return f" {resolve_glyph('·')} {self.FOCUS_CUE}"
 
     def _fitting_focus_cue(self, draft: str, width: int) -> str:
         """Return `_focus_cue_suffix` unless it would grow the draft by a row.
@@ -4318,6 +4326,7 @@ class ConsoleComposerBar(Horizontal):
         self._sync_cursor_blink_state()
         self._refresh_visible_draft()
         self.watch(self.screen, "focused", self._sync_focus_cue)
+        self.watch(self.app, "theme", lambda *_: self.call_after_refresh(self._refresh_visible_draft), init=False)
         self._sync_interaction_classes()
         self._sync_improvement_recovery()
         self._sync_current_action_state()
@@ -7120,7 +7129,7 @@ class ConsoleComposerBar(Horizontal):
         collapsed.styles.display = "block" if self._collapsed else "none"
         with collapsed:
             yield self._bounded_button(
-                "Expand ▴",
+                resolve_glyph_text("Expand ▴"),
                 width=12,
                 id="console-composer-expand",
                 classes="destination-action-button console-composer-toggle",
