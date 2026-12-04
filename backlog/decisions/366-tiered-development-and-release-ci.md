@@ -196,3 +196,55 @@ At these medians, the last 60 merges cost about 26,700 runner-minutes under the 
 The cost report's warning budget now follows the tier (review M4): light 60, light with the UI lane 750, full 1,000, and nightly or release qualification 1,500 runner-minutes. Each is above that tier's median, so the warning flags an outlier rather than every UI-source PR.
 
 **Cost accepted.** A change to CI itself, a conftest, the profile harness or the schema can land on dev after the sanity checks alone. If it breaks a lane, a migration or a suite under that conftest, the 09:17 UTC nightly or the release run catches it, attributed across one day's merges. A new census entry first runs in the UI lane at nightly or release, unless the PR also changes UI source. Use `ci:full` on a PR that should prove itself on the full run, such as one that restructures the lanes.
+
+## Amendment: the UI-gate tests that import a changed application module (2026-12-04, TASK-45217)
+
+Proposed in TASK-45217's pull request; it is in force once the owner merges that pull request.
+
+**Why.** Under the amendment above the UI lane runs on a dev PR only when the change holds UI source. The UI census also gates tests that import application code outside those three directories, and nothing ran them on the PR that changed that code.
+- PR 3878 (merged 2026-12-03 02:06 UTC) changed `tldw_chatbook/Study_Interop/server_study_service.py`. Its preflight logged `"ui": false`, "No UI source change", and five targets: the smoke set and the PR's two test files. `Tests/UI/test_study_flashcards_real_service_contract.py`, a census file that imports the module, ran nowhere.
+- The node was green in the nightly of 2026-12-02 and red in the nightlies of 2026-12-03 and 2026-12-04, in its stream and again in its serial re-run. In those three nightlies it was the only gated node that failed both ways. Eight of their 72 streams stopped at their deadline, so the tests those streams had not reached were not observed.
+- Of the 125 pull-request runs whose UI lane ran between the merge and 2026-12-04 21:03 UTC, 55 failed on that node (53 heads). In 21 of them it was the only failed UI node; those 21 runs spent 13,187 UI runner-minutes, re-run attempts included.
+- Of the 76 PRs merged into dev under the amendment above (2026-11-29 22:35 UTC to 2026-12-04 20:10 UTC), 54 added or modified an application module and 39 of them a module that a census test file imports directly. The run of 24 executed none of those files (a median of 2 files, at most 63), 4 ran some that the selector's samples of the PR's changed test files happened to include, 10 ran them all in the UI lane, and one had a cancelled UI shard. Counted from each PR's own diff (`git diff M^1 M`), an AST pass over the census files at its merge commit, and the plan its "CI preflight" job logged.
+
+**Decision.** A dev PR that adds or modifies `tldw_chatbook/**/*.py` and holds no UI source also runs, in the light job, census test files that import the changed modules.
+- A module's files are the census test files that import it or name its dotted module, the rule a removed module already uses (`_module_readers`), searched in the census only.
+- They are taken cheapest first, by the UI lane's recorded serial seconds (`scripts/ui_lane_durations.json`) plus 5 s for the file's own pytest process (`GATED_PROCESS_SECONDS`). An entry the lane has not timed is charged 6 s, as the lane's deal charges it.
+- They are dealt in turn across the changed modules, so each module gets its cheapest file before any gets a second.
+- A file is added only while it fits what is left of 120 s (`GATED_BUDGET_SECONDS`) and of the 20-file cap. They come after everything else the plan selects, so the PR's own files are never cut for them.
+- A census file listed by node runs those nodes. A file the light job cannot run is passed over.
+- With UI source in the change the UI lane runs the whole census, so nothing is added. Without a readable recording nothing is added, and the plan says so.
+- The plan's reason says how many ran: `ran 1 of 1 UI-gate files that import the changed application modules (120 s budget)`.
+- No job, required check, time cap or file cap changes.
+
+**Why a budget in seconds.** The selector's file caps do not bound the cost. One census file records 1,073 s, and 79 of the 608 census files cost more than two minutes. With the existing caps alone (8 files a module, 20 files a PR), the added files of one of the 76 PRs (PR 3874, 7 files) record 1,777 s. The light job's cap is 40 minutes; over the same PRs it took a median 7.5 minutes and at most 35.4.
+
+**Expected cost.** Replayed with this selector on the merge tree of each of the 76 PRs, against today's recording, each file charged its recorded seconds plus 5 s:
+- it adds files to 25 of the 76: a median of 2 files and 53 s, 114 s at the 90th percentile, 26 runner-minutes over the 76 PRs. One PR came to 133 s, because its older census listed a file whole that today's recording times by node; no other is over 120 s;
+- 11 PRs held UI source and get nothing added, and the other 40 have no census file that imports what they changed, or none that fits;
+- PR 3878 gets exactly the Study contract test (7.9 s recorded);
+- of the 24 PRs that ran none of their gated direct importers, 22 now run at least one and 11 run all of them. The other two are PR 3833, whose own files fill the 20-file cap, and PR 3868, whose one gated importer records 1,073 s;
+- the slowest light job of the span (PR 3971, 35.4 minutes) gets two entries, 78 s recorded;
+- the selection itself took a median 1.0 s and at most 4.6 s a plan with the tree already read, on a loaded Windows machine.
+
+The same replay on all 225 PRs merged from 2026-11-20 adds files to 58: a median of 5 files and 94 s, 79 runner-minutes in all. A 60 s budget costs 16 runner-minutes over the 76 PRs, 180 s costs 37 and 300 s costs 49; each still runs PR 3878's test. On these 76 PRs 60 s covers as much as 120 s (the same 22 of 24 PRs). 120 s was taken because 64 of the 608 census files cost between 60 and 120 s and could never run under 60 s.
+
+The replay was checked against CI: for the 96 light plans whose tested base is the commit the PR merged onto, replaying the tree's own selector gives exactly the targets CI logged (96 of 96; of 11 more where dev had moved before the merge, 8 are equal).
+
+The alternatives, over the same 76 PRs, counting each PR's gated direct importers:
+
+| Alternative | PRs it adds to | Files, median / most | Seconds, median / most | Runner-minutes | Runs PR 3878's test |
+|---|---|---|---|---|---|
+| No change | 0 | - | - | 0 | no |
+| A smoke row for `tldw_chatbook/Study_Interop/` naming that test | 2 | 1 / 1 | 13 / 13 | under 1 | yes, and nothing else |
+| This amendment (120 s) | 25 | 2 / 11 | 53 / 120 | 26 | yes |
+| The selector's file caps alone (8 a module, 20 a PR) | 25 | 2 / 13 | 125 / 1,812 | 138 | yes |
+| Every gated direct importer | 28 | 2 / 63 | 231 / 5,310 | 544 | yes |
+| The whole UI lane for such a PR | 28 | the census | a median 543 UI runner-minutes a run | about 15,200 | yes |
+
+**Cost accepted.** It is a sample, like the other samples of this policy.
+- A census file dearer than the budget never runs this way.
+- A test that reaches the changed module only through another application module is not found: only what test files import or name is.
+- When the PR's own files fill the 20-file cap, nothing is added.
+- The nightly covers all three.
+- A gated file that is red on dev now also fails the light job of a PR that changes a module it imports, as it already fails the UI lane of a PR that changes UI source.

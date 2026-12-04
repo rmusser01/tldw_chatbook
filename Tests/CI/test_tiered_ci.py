@@ -3236,7 +3236,11 @@ def test_ui_source_in_the_change_leaves_the_gate_files_to_the_ui_lane(tmp_path):
 
 def test_gate_importers_are_dealt_cheapest_first_in_turn_within_the_budget(tmp_path):
     """Each changed module's next cheapest importer in turn, while it fits."""
-    unit = (policy.GATED_BUDGET_SECONDS - 3 * policy.GATED_PROCESS_SECONDS) / 12
+    twelfth = policy.GATED_BUDGET_SECONDS / 12
+
+    def recorded(twelfths):  # so that the file, with its process, costs that much
+        return twelfths * twelfth - policy.GATED_PROCESS_SECONDS
+
     quiz = "tldw_chatbook/Study_Interop/quiz.py"
     quiz_import = "from tldw_chatbook.Study_Interop.quiz import Y\n"
     files = {
@@ -3247,21 +3251,22 @@ def test_gate_importers_are_dealt_cheapest_first_in_turn_within_the_budget(tmp_p
         "Tests/UI/test_e_quiz_cheap.py": quiz_import,
     }
     seconds = {
-        "Tests/UI/test_a_dear.py": 7 * unit,
-        "Tests/UI/test_b_mid.py": 5 * unit,
-        "Tests/UI/test_c_cheap.py": 1 * unit,
-        "Tests/UI/test_d_quiz_dear.py": 6 * unit,
-        "Tests/UI/test_e_quiz_cheap.py": 2 * unit,
+        "Tests/UI/test_a_dear.py": recorded(8),
+        "Tests/UI/test_b_mid.py": recorded(4),
+        "Tests/UI/test_c_cheap.py": recorded(3),
+        "Tests/UI/test_d_quiz_dear.py": recorded(7),
+        "Tests/UI/test_e_quiz_cheap.py": recorded(3),
     }
     root = _gate(_tree(tmp_path, []), seconds, files)
     plan = policy.select_changes([("M", quiz), ("M", _STUDY)], root)
-    # Turn 1: quiz's 2 and study's 1. Turn 2: quiz's 6 fits the 9 left, and
-    # study's 5 no longer fits the 3 left after it (each file also pays its
-    # process). The 7 never fits.
+    # Of twelve twelfths: quiz's 3 and study's 3 in the first turn. In the
+    # second, quiz's 7 does not fit the 6 left and study's 4 does; study's 8
+    # never fits. Quiz taking all it could first would run its 7 and leave
+    # study nothing; path order would start with the dear files.
     assert _gated(plan) == {
-        "Tests/UI/test_c_cheap.py",
         "Tests/UI/test_e_quiz_cheap.py",
-        "Tests/UI/test_d_quiz_dear.py",
+        "Tests/UI/test_c_cheap.py",
+        "Tests/UI/test_b_mid.py",
     }
     assert _gate_note(3, 5) in plan["reason"]
 
@@ -3320,23 +3325,30 @@ def test_a_gate_file_listed_by_node_runs_those_nodes_and_costs_their_sum(tmp_pat
 
 
 def test_gate_importers_take_only_the_room_the_file_cap_leaves(tmp_path):
-    """They come last: the PR's own files are never cut for them."""
+    """They come last: the PR's own files are never cut for them, and a turn
+    across the changed modules stops at the cap."""
     own = [
         f"Tests/Study_Interop/test_own_{n:02d}.py" for n in range(policy.LIGHT_FILE_CAP)
     ]
-    gate = {f"Tests/UI/test_gate_{n}.py": 1.0 for n in range(3)}
-    root = _gate(_tree(tmp_path, own), gate)
-    changes = [("M", _STUDY), *(("M", f) for f in own)]
+    quiz = "tldw_chatbook/Study_Interop/quiz.py"
+    files = {
+        "Tests/UI/test_gate_quiz.py": "from tldw_chatbook.Study_Interop.quiz import Y\n",
+        "Tests/UI/test_gate_study_0.py": _STUDY_IMPORT,
+        "Tests/UI/test_gate_study_1.py": _STUDY_IMPORT,
+    }
+    root = _gate(_tree(tmp_path, own), dict.fromkeys(files, 1.0), files)
+    changes = [("M", quiz), ("M", _STUDY), *(("M", f) for f in own)]
     plan = policy.select_changes(changes, root)
     assert _gated(plan, *own) == set()
     assert set(own) <= set(plan["targets"])
     assert _gate_note(0, 3) in plan["reason"]
-    plan = policy.select_changes(changes[:-2], root)  # two slots free
-    assert _gated(plan, *own) == {
-        "Tests/UI/test_gate_0.py",
-        "Tests/UI/test_gate_1.py",
-    }
-    assert _gate_note(2, 3) in plan["reason"]
+    # One slot free: the first module in turn takes it, the second gets none.
+    plan = policy.select_changes(changes[:-1], root)
+    assert _gated(plan, *own) == {"Tests/UI/test_gate_quiz.py"}
+    assert _gate_note(1, 3) in plan["reason"]
+    plan = policy.select_changes(changes[:-3], root)  # three slots free
+    assert _gated(plan, *own) == set(files)
+    assert _gate_note(3, 3) in plan["reason"]
 
 
 def test_a_gate_file_the_light_job_cannot_run_is_passed_over(tmp_path):
