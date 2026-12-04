@@ -304,10 +304,10 @@ def peer(tmp_path_factory):
                 root / "tldw_Server_API/app/core/Sync/v2/factory.py"
             )
 
-            def inspect(binding, *, archive=False):
+            def inspect(binding, *, archive=False, relay=False):
                 request_id = uuid4().hex
                 command = {
-                    "operation": "archive" if archive else "inspect",
+                    "operation": "archive" if archive else ("relay" if relay else "inspect"),
                     "request_id": request_id,
                     "user_id": binding.authenticated_principal_id.removeprefix(
                         "jwt-sub:"
@@ -659,6 +659,22 @@ async def linked(peer, installation, record_factory, tmp_path):
         http_client = await client._get_client()
         http_client.event_hooks["request"].append(observe)
         http_client.event_hooks["response"].append(observe_response)
+        if os.environ.get("TLDW_PURGE_INTEROP_SERVER_REVISION") is not None:
+            marker = f"retained.fixture.{uuid4().hex}"
+            retained_record = record_factory(binding.profile_id).model_dump(mode="json")
+            retained_record["payload"]["subject"] = marker
+            retained_record["semantic_key"]["subject"] = marker
+            scopes = await client._request("GET", "/api/v1/personal-context/scopes")
+            await client._request(
+                "POST", "/api/v1/personal-context/records",
+                json_data={
+                    "scope_id": scopes["items"][0]["scope_id"],
+                    "payload": retained_record["payload"],
+                    "controls": retained_record["controls"],
+                    "semantic_key": retained_record["semantic_key"],
+                },
+            )
+            assert peer.inspect(binding, relay=True)["retained_profile_payloads"] > 0
         yield SimpleNamespace(
             peer=peer,
             binding=binding,

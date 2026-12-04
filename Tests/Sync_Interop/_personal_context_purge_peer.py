@@ -31,6 +31,17 @@ def _inspect_owner(command):
         values.pop("updated_at")
         values["archived_at"] = "2026-10-06T12:00:00+00:00"
         dataset = service.store.enroll_dataset(SyncDatasetCreate(**values))
+    elif command["operation"] == "relay":
+        profile = dataset.metadata["personal_context"]["profile_id"]
+        for _attempt in range(6):
+            result = service.personal_context_relay.relay_profile(
+                user_id=command["user_id"], profile_id=profile, dataset_id=dataset.dataset_id,
+                after_server_cursor=None, wall_time_ms=500,
+            )
+            if result.continuation == "complete":
+                break
+        else:
+            pytest.fail("Peer did not publish the test profile history.")
     else:
         assert command["operation"] == "inspect"
     state = dataset.metadata["personal_context"]

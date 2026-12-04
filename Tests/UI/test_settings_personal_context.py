@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from time import monotonic
 from types import SimpleNamespace
 
@@ -32,7 +33,7 @@ from Tests.UI.test_destination_shells import (
     _visible_text,
 )
 from Tests.UI.test_personal_context_provenance import until as _until
-from Tests.UI.test_screen_navigation import _build_test_app
+from Tests.UI.test_screen_navigation import _build_test_app as _build_app
 from Tests.UI.test_settings_category_sweep import (
     _click_settings_category,
     _settle_settings,
@@ -66,11 +67,10 @@ from tldw_chatbook.Widgets.Settings_Widgets.personal_context_panel import (
     RecoveryPassphraseDialog,
 )
 
-# Real config getters retain the private source selected at collection.
-pytestmark = pytest.mark.bootstrap_profile
-
 # Real app imports bind config at collection; retain its hermetic test profile.
 pytestmark = pytest.mark.bootstrap_profile
+
+_build_test_app = partial(_build_app, provision_profile_registry=True)
 
 NOW = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
 

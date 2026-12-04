@@ -350,6 +350,7 @@ def _build_test_app(
     preserve_profile_admission: bool = False,
     config_overrides: Mapping[str, Any] | None = None,
     user_data_dir: Path | None = None,
+    provision_profile_registry: bool = False,
 ) -> TldwCli:
     """Build a TldwCli instance with every real I/O seam faked out.
 
@@ -363,6 +364,8 @@ def _build_test_app(
         user_data_dir: Existing private test profile directory. Factory-created
             handles still retire through exact-owner cleanup; the caller owns
             directory deletion. Defaults to a fresh factory-owned directory.
+        provision_profile_registry: Provision an empty durable purge registry
+            for tests exercising the ordinary Personal Context UI.
         preserve_profile_admission: Defaults to False, which clears
             ``library_new_profile_admission``. `app.py` sets that flag from
             `first_profile_created_this_session()`, and the per-test config
@@ -579,6 +582,22 @@ def _build_test_app(
             ),
         ):
             stack.enter_context(ctx)
+        if provision_profile_registry:
+            from Tests.Personal_Context.installation import prepare_installation, receipt_passphrase
+            from tldw_chatbook.Personal_Context.purge_registry import open_purge_registry
+
+            path = user_data_dir / "tldw_chatbook_personal_context.db"
+            prepare_installation(path)
+            stack.enter_context(patch(
+                "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path",
+                return_value=path,
+            ))
+            stack.enter_context(patch(
+                "tldw_chatbook.Personal_Context.purge_registry.open_purge_registry",
+                side_effect=lambda **options: open_purge_registry(
+                    **options, passphrase_provider=receipt_passphrase,
+                ),
+            ))
         app = TldwCli()
         _created_apps.append(app)
         handle = app._instance_lock_status.handle
