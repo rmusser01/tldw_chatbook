@@ -1580,6 +1580,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
 
     from Tests.Chat.test_console_agent_bridge import _run as original_parent
     from Tests.Chat.workflow_rig import WorkflowFleetProvider
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Agents.execution_capacity import OwnedOperation, WorkOrigin
     from tldw_chatbook.Agents.goal_storage_lifetime import owned_goal_storage
@@ -1590,10 +1591,12 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
         ConsoleFleetWakeCoordinator,
         autowake_enabled,
     )
+    from tldw_chatbook.config import save_setting_to_cli_config
 
     os.environ["TLDW_AGENTS_MAX_LIVE_SUBAGENTS"] = "2"
     os.environ["TLDW_AGENTS_RESERVED_MANUAL_SUBAGENTS"] = "0"
     os.environ["TLDW_AGENTS_SUBAGENTS_OUTLIVE_TURN"] = "true"
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     provider = WorkflowFleetProvider()
     notification_failure = sys.argv[2] in {
         "queued-notify-error",
@@ -1699,7 +1702,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
         function.__code__
         for function in (
             AgentService.__init__,
-            AgentService._run_owned,
+            agent_native_execution._run_owned,
             threading.Thread.start,
             type(wake).retry_soon,
             type(wake)._deliver,
@@ -1720,7 +1723,6 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             WorktreeActivitySettlement.settle,
         )
     )
-    child_target_codes = set()
     from tldw_chatbook.Chat import console_workflow_wave as native_waves
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.store_kernel import SQLiteStoreKernel
@@ -1769,6 +1771,9 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             type(wake)._attempt.__code__,
             type(rig.coordinator)._release.__code__,
         }
+
+    # The process-wide observer only needs the identity of these original methods.
+    observed_code_ids = set(map(id, observed_codes))
 
     def queued_observe(frame, event, result):
         code, local = frame.f_code, frame.f_locals
@@ -1840,7 +1845,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 queued_state["waves"].append(result)
         elif code is metadata_code and local["cell"] is actual.final_metadata:
             cell, proof = local["cell"], local["cell"].proof
-            read, producer, retired, callback = proof
+            read, producer, retired = proof
+            callback = read.callback
             invocation = inspect.getclosurevars(callback).nonlocals
             guarded = invocation["guarded_read"]
             originals = inspect.getclosurevars(local["original_sources"]).nonlocals
@@ -1909,7 +1915,9 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             record_checks("metadata", identities)
             if not all(identities):
                 return
-            queued_state.update(cell=cell, proof=proof, view=local["result"][1])
+            queued_state.update(
+                cell=cell, proof=proof, callback=callback, view=local["result"][1]
+            )
             queued_state["hold_deadline"] = time.monotonic() + 10
             queued_entered.set()
             if not queued_release.wait(10):
@@ -2432,7 +2440,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                         record.proof[0] is read,
                         record.proof[1] is read._producer,
                         record.proof[2] is read.retired,
-                        record.proof[3] is callback,
+                        record.proof[0].callback is record.callback,
                     ),
                 )
                 workflow_source_reads.append(
@@ -2559,7 +2567,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             event == "call"
             and frame.f_code is threading.Thread.start.__code__
             and caller is not None
-            and caller.f_code is AgentService._launch_prepared_child_result.__code__
+            and caller.f_code
+            is agent_native_execution._launch_prepared_child_result.__code__
             and caller.f_locals.get("self") is saved.get("service")
             and caller.f_locals.get("fleet") is original_fleet
             and threading.current_thread() is parent
@@ -2574,14 +2583,15 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 )
             )
             saved.setdefault("targets", {})[thread] = thread._target
-            child_target_codes.add(thread._target.__code__)
+            observed_code_ids.add(id(thread._target.__code__))
         if not normal_return(frame, event):
             return
         if frame.f_code is AgentService.__init__.__code__:
             saved["service"] = frame.f_locals["self"]
-        elif frame.f_code is AgentService._run_owned.__code__ and frame.f_locals[
-            "self"
-        ] is saved.get("service"):
+        elif (
+            frame.f_code is agent_native_execution._run_owned.__code__
+            and frame.f_locals["self"] is saved.get("service")
+        ):
             saved.update(owner=frame.f_locals["owner"], returned=result)
 
     def host_observe(frame, event, result):
@@ -2717,10 +2727,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             tree_returns.append((instance, instance.retired))
 
     def observe(frame, event, result):
-        if event not in {"call", "return"} or (
-            frame.f_code not in observed_codes
-            and frame.f_code not in child_target_codes
-        ):
+        if event not in {"call", "return"} or id(frame.f_code) not in observed_code_ids:
             return
         if (
             notification_failure
@@ -2742,7 +2749,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             ):
                 actual = queued_state["run"]
                 cell = queued_state["cell"]
-                read, producer, retired, _callback = queued_state["proof"]
+                read, producer, retired = queued_state["proof"]
                 binding = notifying.f_locals["binding"]
                 # This one intentional injection is outside the fact-only observer.
                 assert asyncio.current_task() is actual.driver
@@ -3074,7 +3081,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             await asyncio.shield(close_task)
             check_observer()
             cell = queued_state["cell"]
-            read, producer, retired, callback = queued_state["proof"]
+            read, producer, retired = queued_state["proof"]
+            callback = queued_state["callback"]
             assert run.final_metadata is cell and cell.proof is queued_state["proof"]
             assert read.task is run.driver and read.callback is callback
             assert read._producer is producer and read.retired is retired
@@ -3197,7 +3205,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 await asyncio.shield(run.driver)
             await asyncio.shield(approval)
             cell = queued_state["cell"]
-            read, producer, retired, callback = queued_state["proof"]
+            read, producer, retired = queued_state["proof"]
+            callback = queued_state["callback"]
             assert cell is run.final_metadata and cell.proof is queued_state["proof"]
             assert (
                 cell.run is run
@@ -3367,7 +3376,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 assert producer.exception() is None
                 assert retired.done() and not retired.cancelled()
                 assert retired.result() is None
-                actual = producer.result()
+                actual = read.result
                 assert len(actual) == 10 and all(
                     actual[index] is expected
                     for index, expected in enumerate(
@@ -3375,11 +3384,13 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                             record,
                             prepared,
                             issuing,
-                            callback,
+                            read,
                             proof,
                             owner,
                             claim,
                             operation,
+                            record.result,
+                            record.body_error,
                         )
                     )
                 )
@@ -4144,6 +4155,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
 
     from Tests.Chat.test_console_agent_bridge import _run as original_parent
     from Tests.Chat.workflow_rig import WorkflowFleetProvider
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.activation import _guard
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Agents.automatic_work_runtime import (
@@ -4174,12 +4186,14 @@ async def planning_wake_journey(tmp_path, monkeypatch):
         current_workflow_preparation,
         prepare_workflow_planning,
     )
+    from tldw_chatbook.config import save_setting_to_cli_config
     from tldw_chatbook.Workspaces.change_review_ownership import (
         _SnapshotSource,
         _SnapshotTicket,
     )
     from tldw_chatbook.Workspaces.worktree_activity import WorktreeActivitySettlement
 
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     os.environ["TLDW_AGENTS_MAX_LIVE_SUBAGENTS"] = "2"
     os.environ["TLDW_AGENTS_RESERVED_MANUAL_SUBAGENTS"] = "0"
     os.environ["TLDW_AGENTS_SUBAGENTS_OUTLIVE_TURN"] = "true"
@@ -4244,7 +4258,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
         invoke_code,
         concurrent.futures.Future.result.__code__,
         AgentService.__init__.__code__,
-        AgentService._run_owned.__code__,
+        agent_native_execution._run_owned.__code__,
         threading.Thread.start.__code__,
         type(wake).retry_soon.__code__,
         type(wake)._attempt_all.__code__,
@@ -4296,6 +4310,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
     event_types = monitor.events
     post_codes = frozenset(codes)
     post_code_ids = frozenset(map(id, post_codes))
+    # Children add their actual thread targets to the process-wide observer.
+    profile_code_ids = set(post_code_ids)
     tool_id = 3
     monitor_owned = local_mode = profile_attempted = global_attempted = False
     saved_callbacks, armed_codes = {}, []
@@ -4357,11 +4373,11 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             and read._producer is producer
             and read.retired is retired,
             "same_return_tuple": type(returned_read) is tuple
-            and len(returned_read) == 4
+            and len(returned_read) == 3
             and all(
                 left is right
                 for left, right in zip(
-                    returned_read, (read, producer, retired, callback)
+                    returned_read, (read, producer, retired)
                 )
             ),
             "producer_pending": not producer.done() and not producer.cancelled(),
@@ -4806,17 +4822,17 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             coroutine = coroutine.cr_await
         returned_read = prepared._planning_read_return if prepared is not None else None
         report["planning_read_captured"] = (
-            type(returned_read) is tuple and len(returned_read) == 4
+            type(returned_read) is tuple and len(returned_read) == 3
         )
         report["original_read_found"] = read is not None
         if read is not None:
             report["captured_read_matches"] = (
                 type(returned_read) is tuple
-                and len(returned_read) == 4
+                and len(returned_read) == 3
                 and returned_read[0] is read
                 and returned_read[1] is read._producer
                 and returned_read[2] is read.retired
-                and returned_read[3] is callback
+                and returned_read[0].callback is callback
             )
             for label, future in (
                 ("producer", read._producer),
@@ -5183,7 +5199,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 and cell.issuing is run.driver
                 and not cell.disposed.done()
             )
-            read, producer, retired, callback = cell.proof
+            read, producer, retired = cell.proof
+            callback = read.callback
             ancestor = frame.f_back
             while ancestor is not None and not (
                 ancestor.f_code is reader_code
@@ -5365,7 +5382,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             if event == "call" and code is threading.Thread.start.__code__:
                 caller = frame.f_back
                 if (
-                    caller.f_code is AgentService._launch_prepared_child_result.__code__
+                    caller.f_code
+                    is agent_native_execution._launch_prepared_child_result.__code__
                     and caller.f_locals.get("self") is original.get("service")
                     and caller.f_locals.get("fleet") is state["fleet"]
                     and "child_owner" in caller.f_locals
@@ -5380,11 +5398,11 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                             caller.f_locals["child_run_id"],
                         )
                     )
-                    codes.add(target.__code__)
+                    profile_code_ids.add(id(target.__code__))
             if returned(frame, event):
                 if code is AgentService.__init__.__code__:
                     original["service"] = local["self"]
-                elif code is AgentService._run_owned.__code__ and (
+                elif code is agent_native_execution._run_owned.__code__ and (
                     local["self"] is original.get("service")
                 ):
                     original["owner"] = local["owner"]
@@ -5445,7 +5463,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             assert result_frame is frame and invoke is frame.f_back
             if not returned(frame, event):
                 return
-            read, producer, retired, callback = prepared._planning_read_return
+            read, producer, retired = prepared._planning_read_return
+            callback = state["invocation"][5]
             assert callback.__code__ is invoke_code and read.callback is callback
             assert read.task is state["driver"] and read.source is prepared
             assert read.creator is rig.controller
@@ -5513,7 +5532,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 if direct:
                     assert run is None and caller.f_locals["_publication"] is None
                     assert caller.f_locals["_popped_run"] is None
-                    assert notification_caller is returned_release[0][5]
+                    assert notification_caller is direct_driver.get_coro().cr_frame
                     assert notification_caller.f_code is run_code
                     assert (
                         notification_caller.f_locals["release_return"]
@@ -5755,7 +5774,10 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 physical.append((code, result, dict(local)))
 
     def record_checked(frame, event, result):
-        if frame.f_code not in codes or event not in {"call", "return", "yield"}:
+        if (
+            event not in {"call", "return", "yield"}
+            or id(frame.f_code) not in profile_code_ids
+        ):
             return
         try:
             record(frame, event, result)
@@ -5776,7 +5798,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             ):
                 try:
                     cell, read, producer, retired = state["metadata_hold"]
-                    callback = cell.proof[3]
+                    callback = cell.proof[0].callback
                     assert (
                         frame.f_code is reader_code
                         and frame.f_locals["read"] is read
@@ -6142,7 +6164,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 run.workflow_id not in rig.coordinator._runs
                 and run.final_metadata.disposed.result() is True
             )
-            read, producer, retired, callback = prepared._planning_release_return[1]
+            read, producer, retired = prepared._planning_release_return[1]
+            callback = state["invocation"][5]
             assert (
                 read.task is run.driver
                 and read.source is prepared
@@ -6185,7 +6208,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 failure = run.driver.exception()
                 assert (
                     type(failure) is PermissionError
-                    and str(failure) == "planning wake shutdown fence unproven"
+                    and str(failure) == "planning wake shutdown pending"
                 )
                 tb = failure.__traceback__
                 while tb.tb_next is not None:
@@ -6415,7 +6438,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                     and inner is external.value is schedule_error
                 )
                 assert run.driver.exception() is schedule_error
-            read, producer, retired, callback = prepared._planning_read_return
+            read, producer, retired = prepared._planning_read_return
+            callback = state["invocation"][5]
             assert (
                 read.callback is callback
                 and read.task is run.driver
@@ -6488,7 +6512,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 for code, _, local in physical
             )
             assert run.workflow_id not in rig.coordinator._runs
-        read, producer, retired, callback = prepared._planning_read_return
+        read, producer, retired = prepared._planning_read_return
+        callback = state["invocation"][5]
         assert read.callback is callback and read._producer is producer
         assert (
             producer.done()
