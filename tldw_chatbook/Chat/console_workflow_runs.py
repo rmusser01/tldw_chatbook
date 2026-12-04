@@ -347,7 +347,7 @@ async def _accept_remaining_workflow_phase(
                 owner.mark_cleanup_unproven()
             raise
 
-    with runtime._first_send_source_scope():
+    async with runtime._first_send_source_scope_async():  # TASK-43755: held
         error = None
         try:
             await run_preparation_read(

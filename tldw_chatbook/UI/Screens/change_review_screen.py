@@ -3257,7 +3257,7 @@ class ChangeReviewScreen(Screen):
             ]
 
         try:
-            undo = capture_undo(provider)
+            undo = await capture_undo(provider)
             edited = (
                 await undo.prepare(
                     prepare,

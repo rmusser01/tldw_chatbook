@@ -128,7 +128,7 @@ async def test_app_provider_cannot_revert_without_original_confirmation(undo_hos
 
     h.provider._undo_native = None
     with pytest.raises(RevertRefusedError):
-        capture_undo(h.provider)
+        await capture_undo(h.provider)
     with pytest.raises(RevertRefusedError):
         await asyncio.to_thread(h.provider.revert, h.row, ["edit.txt"])
 
@@ -1233,7 +1233,7 @@ async def test_undo_capture_refuses_before_generation_capture_during_publication
     h.runtime._first_send_publishing = True
     try:
         with pytest.raises(RuntimeError, match="being saved"):
-            capture_undo(h.provider)
+            await capture_undo(h.provider)
         assert not h.provider._undo_native.pending
         assert h.runtime._first_send_sources == 0
         assert not h.runtime.execution_capacity.snapshot().executions

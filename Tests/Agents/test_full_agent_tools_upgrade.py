@@ -1862,18 +1862,31 @@ async def test_a_queued_prompt_waiting_on_the_check_is_refused_by_name(monkeypat
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
     from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
 
+    from tldw_chatbook.Chat.console_prompt_queue import ConsolePromptQueueRegistry
+
     _short_hold(monkeypatch)
+    registry = ConsolePromptQueueRegistry()
+    registry.begin_chain("s", context_epoch=1, expected_revision=0)
+    chained = registry.snapshot("s")
+    first = registry.admit(
+        "s", text="already queued", expected_revision=chained.revision
+    )
+    assert first.status is QueueMutationStatus.APPLIED
+    before = registry.snapshot("s")
     controller = SimpleNamespace(
         _hooks_v2_runtime=_scope_runtime(_boot_gate("in_flight")),
         _maintenance_calls={},
         _maintenance_paused=False,
-        prompt_queue_registry=SimpleNamespace(snapshot=lambda _session: None),
+        prompt_queue_registry=registry,
     )
     result = await ConsoleChatController.queue_prompt(
-        controller, "s", text="later", expected_revision=0
+        controller, "s", text="later", expected_revision=before.revision
     )
     assert result.status is QueueMutationStatus.INVALID
     assert result.detail == _SEND_COPY
+    # The refusal kept the real queue as it was: same entry, same revision.
+    after = registry.snapshot("s")
+    assert after == before and after.total_count == 1
 
 
 @pytest.mark.asyncio
@@ -1900,12 +1913,13 @@ async def test_a_queue_dispatch_waiting_on_the_check_is_refused_by_name(monkeypa
 
     _short_hold(monkeypatch)
     notices: list[str] = []
+    commits: list[str] = []
     runtime = _scope_runtime(_boot_gate("in_flight"))
     controller = SimpleNamespace(_hooks_v2_runtime=runtime)
     ui = SimpleNamespace(
         _launch_chain_async=None,
-        _commit_captured_draft=None,
-        _commit_queued_draft=None,
+        _commit_captured_draft=lambda *a, **k: commits.append("captured"),
+        _commit_queued_draft=lambda *a, **k: commits.append("queued"),
         _guardian_checker_getter=None,
         _blocked_reason_accessor=lambda: None,
         _setup_blocked_reason_accessor=lambda: "",
@@ -1915,20 +1929,119 @@ async def test_a_queue_dispatch_waiting_on_the_check_is_refused_by_name(monkeypa
     result = await ConsolePromptQueueUIController.dispatch(ui, "hello", session_id="s")
     assert result.status is ConsolePromptDispatchStatus.REFUSED
     assert result.detail == _SEND_COPY and notices == [_SEND_COPY]
+    # Nothing was committed, so the composer's draft is still the user's.
+    assert commits == []
+
+
+def _undo_provider(runtime):
+    return SimpleNamespace(_undo_native=SimpleNamespace(runtime=runtime))
 
 
 @pytest.mark.asyncio
 async def test_a_change_revert_waiting_on_the_check_says_the_changes_were_kept(
     monkeypatch,
 ) -> None:
-    from tldw_chatbook.Workspaces.change_revert_ownership import _UndoConfirmation
+    from tldw_chatbook.Workspaces import change_revert_ownership as owner
     from tldw_chatbook.Workspaces.change_tracking import RevertRefusedError
 
     _short_hold(monkeypatch)
-    source = SimpleNamespace(runtime=_scope_runtime(_boot_gate("in_flight")))
+    built: list[int] = []
+    monkeypatch.setattr(owner, "_UndoConfirmation", lambda *a: built.append(1))
+    runtime = _scope_runtime(_boot_gate("in_flight"))
     with pytest.raises(RevertRefusedError) as refused:
-        await _UndoConfirmation._admit(source, applying=False)
+        await owner.capture_undo(_undo_provider(runtime))
     assert str(refused.value) == (
         "Agent tools are still being set up. Your changes were kept; undo again in a moment."
     )
-    assert source.runtime._first_send_sources == 0
+    assert built == [] and runtime._first_send_sources == 0
+
+
+@pytest.mark.asyncio
+async def test_an_undo_held_for_the_check_captures_after_it_wrote_and_is_not_refused(
+    monkeypatch,
+) -> None:
+    """The hold sits BEFORE the baseline: the check's write cannot refuse it."""
+    import asyncio
+
+    from tldw_chatbook import config
+    from tldw_chatbook.Workspaces import change_revert_ownership as owner
+
+    baselines: list[int] = []
+
+    class _Confirmation:
+        def __init__(self, issuer, provider):
+            self.config_generation = config.get_runtime_config_generation()
+            baselines.append(self.config_generation)
+
+        def still_current(self):  # what check_memory compares
+            return config.get_runtime_config_generation() == self.config_generation
+
+    monkeypatch.setattr(owner, "_UndoConfirmation", _Confirmation)
+    gate = _boot_gate("in_flight")
+    task = asyncio.create_task(owner.capture_undo(_undo_provider(_scope_runtime(gate))))
+    await asyncio.sleep(0.3)
+    assert not task.done() and baselines == [], "captured while the check could write"
+    monkeypatch.setattr(config, "_CONFIG_GENERATION", config._CONFIG_GENERATION + 1)
+    gate.complete(_CHECK)  # the check wrote, then its worker ended
+    undo = await asyncio.wait_for(task, 30)
+    assert baselines == [config.get_runtime_config_generation()]
+    assert undo.still_current()
+
+
+# Item 2: a send pressed between the Console's first paint and ``_ui_ready``
+# has no gate to find yet. Evidence (code trace): ``_push_initial_screen``
+# sets ``_initial_screen_pushed`` and the Console composer is live from then;
+# no send guard reads ``_ui_ready``; ``_post_mount_setup`` awaits before it
+# sets ``_ui_ready``; the gate (and the check) is built synchronously after.
+# So such a send can be in flight when the check writes; it holds instead.
+
+
+def _app_view(*, pushed, ready, shutting=False, gate=None):
+    from tldw_chatbook.app import TldwCli
+
+    ns = SimpleNamespace(
+        _boot_worker_gate=gate,
+        _initial_screen_pushed=pushed,
+        _ui_ready=ready,
+        _shutting_down=shutting,
+    )
+    return TldwCli._full_agent_tools_check_pending(ns)
+
+
+@pytest.mark.parametrize(
+    ("kw", "expected"),
+    [
+        (dict(pushed=False, ready=False), False),  # no Console yet
+        (dict(pushed=True, ready=False), True),  # first paint to ready
+        (dict(pushed=True, ready=True), False),  # ready, gate not built (check skipped)
+        (dict(pushed=True, ready=False, shutting=True), False),
+    ],
+)
+def test_the_hold_covers_the_window_before_the_boot_gate_exists(kw, expected) -> None:
+    assert _app_view(**kw) is expected
+
+
+@pytest.mark.asyncio
+async def test_a_send_pressed_before_ui_ready_waits_for_the_check() -> None:
+    import asyncio
+
+    from tldw_chatbook.app import TldwCli
+
+    app = SimpleNamespace(
+        _boot_worker_gate=None,
+        _initial_screen_pushed=True,
+        _ui_ready=False,
+        _shutting_down=False,
+    )
+    runtime = _scope_runtime(None)
+    runtime._tools_check_pending = lambda: TldwCli._full_agent_tools_check_pending(app)
+    entered: list[bool] = []
+    task = asyncio.create_task(_enter(runtime, entered))
+    await asyncio.sleep(0.3)
+    assert not entered
+    app._ui_ready, app._boot_worker_gate = True, _boot_gate("in_flight")
+    await asyncio.sleep(0.15)
+    assert not entered, "went on while the check could still write"
+    app._boot_worker_gate.complete(_CHECK)
+    await asyncio.wait_for(task, 30)
+    assert entered == [True]

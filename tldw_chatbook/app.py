@@ -4784,7 +4784,17 @@ class TldwCli(
     def _full_agent_tools_check_pending(self) -> bool:
         """Whether the one-time Full agent tools check can still write (TASK-43755)."""
         gate = self._boot_worker_gate
-        return gate is not None and gate.holds(FULL_AGENT_TOOLS_UPGRADE_KEY)
+        if gate is None:
+            # First paint to ``_ui_ready``: the Console is up but the gate
+            # (and so the check) does not exist yet. A send pressed now
+            # would still be in flight when the check writes, so it holds
+            # too; ``_ui_ready`` and the gate follow with no await between.
+            return (
+                getattr(self, "_initial_screen_pushed", False) is True
+                and not getattr(self, "_ui_ready", True)
+                and not getattr(self, "_shutting_down", False)
+            )
+        return gate.holds(FULL_AGENT_TOOLS_UPGRADE_KEY)
 
     def _start_staggered_boot_workers(self) -> None:
         """Open the admission gate for the post-readiness boot fleet.
