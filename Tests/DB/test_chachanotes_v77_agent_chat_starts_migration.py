@@ -421,7 +421,9 @@ def _seed_native76_machine_owner(db, acceptance):
 def _legacy_native76(path, *, dictionary=False, subscriptions=False):
     """Replay the previously shipped feature SQL over its actual v75 chain."""
     if subscriptions:
-        _v2_subscriptions(path)
+        from Tests.DB.historical_subscriptions import historical_database
+
+        historical_database(path, version=2, source_index=False)
     with chachanotes_db_at_version(path, 75) as db:
         db.get_connection().executescript(_FROZEN_NATIVE76_MIGRATION)
         db.get_connection().execute(
@@ -602,10 +604,19 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
                 "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
             )
         )
+        from tldw_chatbook.DB.recovery_operations import (
+            _LISTENING_OBJECTS,
+            _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
+        )
+        from tldw_chatbook.DB.subscriptions_schema import listening_catalog
+
         # A fresh shared file pairs the current primary catalog with the
-        # Subscriptions catalog that has idx_subscriptions_source (task-34399).
+        # Subscriptions v4 catalog that has idx_subscriptions_source (task-34399).
         expected = (
-            _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS[1]
+            listening_catalog(
+                _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS[1],
+                _LISTENING_OBJECTS,
+            )
             if subscriptions
             else CHACHANOTES_V90_SCHEMAS[0]
         )
