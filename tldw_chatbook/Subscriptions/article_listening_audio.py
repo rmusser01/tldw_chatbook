@@ -368,28 +368,31 @@ class ArticleWavAssembly:
             raise ArticleSpeechError("invalid_article_audio")
         encoded.seek(0)
         if fmt == "wav":
-            with wave.open(encoded, "rb") as reader:
-                channels, width, rate, _, compression, _ = reader.getparams()
-                if compression != "NONE":
-                    raise ArticleSpeechError("invalid_article_audio")
-                # wave locates data past any ancillary chunks. Its reported
-                # frame count rounds down, so use the actual chunk byte count.
-                payload_start = encoded.tell()
-                encoded.seek(payload_start - 4)
-                data_size = int.from_bytes(encoded.read(4), "little")
-                available = nbytes - payload_start
-                if data_size == 0xFFFFFFFF:
-                    encoded.seek(4)
-                    if encoded.read(4) == b"\xff" * 4:
-                        # A streaming writer can leave both RIFF sizes unknown.
-                        # append has already consumed the full, bounded response.
-                        data_size = available
-                encoded.seek(payload_start)
-                frames, partial = divmod(data_size, channels * width)
-                if data_size > available or partial:
-                    raise ArticleSpeechError("invalid_article_audio")
-                self._conversion_budget(nbytes, frames, width, rate, channels)
-                raw = reader.readframes(frames)
+            try:
+                with wave.open(encoded, "rb") as reader:
+                    channels, width, rate, _, compression, _ = reader.getparams()
+                    if compression != "NONE":
+                        raise ArticleSpeechError("invalid_article_audio")
+                    # wave locates data past any ancillary chunks. Its reported
+                    # frame count rounds down, so use the actual chunk byte count.
+                    payload_start = encoded.tell()
+                    encoded.seek(payload_start - 4)
+                    data_size = int.from_bytes(encoded.read(4), "little")
+                    available = nbytes - payload_start
+                    if data_size == 0xFFFFFFFF:
+                        encoded.seek(4)
+                        if encoded.read(4) == b"\xff" * 4:
+                            # A streaming writer can leave both RIFF sizes unknown.
+                            # append has already consumed the full, bounded response.
+                            data_size = available
+                    encoded.seek(payload_start)
+                    frames, partial = divmod(data_size, channels * width)
+                    if data_size > available or partial:
+                        raise ArticleSpeechError("invalid_article_audio")
+                    self._conversion_budget(nbytes, frames, width, rate, channels)
+                    raw = reader.readframes(frames)
+            except wave.Error:
+                raise ArticleSpeechError("invalid_article_audio") from None
         elif fmt == "pcm":
             channels, width, rate, frames = 1, 2, 24000, nbytes // 2
             self._conversion_budget(nbytes, frames, width, rate, channels)
@@ -683,6 +686,8 @@ class ArticleListeningAudio:
                 raise ArticleSpeechError("article_conversion_unavailable")
             if reason := await self.readiness():
                 raise ArticleSpeechError(reason)
+            if self.tts is None:
+                raise ArticleSpeechError("article_audio_unavailable")
             check()
             claim = await asyncio.to_thread(
                 store.reserve_audio,
@@ -744,7 +749,10 @@ class ArticleListeningAudio:
                 finally:
                     try:
                         await response.aclose()
-                    except BaseException:
+                    except asyncio.CancelledError:
+                        self._unretired = response
+                        raise
+                    except Exception:
                         self._unretired = response
                     if self._unretired is not None:
                         raise ArticleSpeechError(
@@ -779,6 +787,9 @@ class ArticleListeningAudio:
                     await asyncio.to_thread(store.cancel_audio, claim)
                 except ListeningConflict:
                     pass
+                except asyncio.CancelledError:
+                    self._unretired = self._unretired or claim
+                    raise
                 except Exception:
                     self._unretired = self._unretired or claim
                     raise ArticleSpeechError("article_retirement_unconfirmed") from None

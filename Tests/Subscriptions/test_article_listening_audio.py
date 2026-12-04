@@ -1359,3 +1359,11 @@ async def test_streaming_wav_charges_retained_pcm_before_reading_more(monkeypatc
     with pytest.raises(ValueError, match="article_audio_limit"):
         await assembly.append(fragmented_wav(streamed), audio_format="wav")
     assert assembly.size == retained
+
+
+@pytest.mark.asyncio
+async def test_corrupt_wav_header_raises_invalid_article_audio():
+    with pytest.raises(ValueError, match="invalid_article_audio"):
+        await api().ArticleWavAssembly().append(
+            fragmented_wav(b"NOT_A_RIFF_WAV_HEADER_DATA"), audio_format="wav"
+        )
