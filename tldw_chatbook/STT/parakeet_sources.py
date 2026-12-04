@@ -731,6 +731,54 @@ class ParakeetSourceService:
             raise TypeError("key must be a ParakeetSourceKey")
 
 
+def parakeet_source_available(
+    key: ParakeetSourceKey,
+    *,
+    read_setting: _ReadSetting = get_cli_setting,
+    active_managed: _ActiveManaged = active_managed_parakeet_dir,
+) -> bool:
+    """Whether `ParakeetSourceService.resolve(key)` has a local source to try.
+
+    For callers that only choose a provider (Console dictation): it walks
+    `resolve()`'s source order -- a saved preference, then an active managed
+    install, then the legacy v2 INT8 folder -- and checks presence only: a
+    folder that exists, an artifact the store lists as ready and active. It
+    writes nothing, hashes nothing, does not migrate the legacy setting and
+    does not check the VAD dependency; `resolve()` does all of that when the
+    model is loaded, and reports any failure there.
+
+    Args:
+        key: The exact Parakeet root to look for.
+        read_setting: Config reader, ``get_cli_setting``'s signature.
+        active_managed: Managed-store lookup, ``active_managed_parakeet_dir``'s
+            signature.
+
+    Returns:
+        True when `resolve(key)` would find a source to verify and load.
+    """
+
+    ParakeetSourceService._require_key(key)  # noqa: SLF001 - same module
+    try:
+        record = ParakeetSourceService._parse_records(  # noqa: SLF001
+            read_setting("transcription", "parakeet_external_sources", {})
+        ).get(key)
+        if record is not None and record.preferred_source is not None:
+            if record.preferred_source is ParakeetSourcePreference.EXTERNAL:
+                return record.directory is not None and record.directory.is_dir()
+            return active_managed(key.model_id, key.precision) is not None
+        if active_managed(key.model_id, key.precision) is not None:
+            return True
+        legacy = read_setting("transcription", "parakeet_onnx_model_dir", "")
+        return (
+            key is ParakeetSourceKey.V2_INT8
+            and type(legacy) is str
+            and bool(legacy.strip())
+            and Path(legacy).is_dir()
+        )
+    except OSError:
+        return False
+
+
 __all__ = [
     "ExternalSourceConfigCommit",
     "ManagedCopyConsent",
@@ -742,4 +790,5 @@ __all__ = [
     "ParakeetSourceRecord",
     "ParakeetSourceService",
     "PreparedExternalSelection",
+    "parakeet_source_available",
 ]

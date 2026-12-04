@@ -86,6 +86,12 @@ ALLOWED_BOOT_WORKERS: frozenset[tuple[str, str]] = frozenset(
             "research-quick-notes-startup-reconciliation",
         ),
         ("_sweep_research_paste_staging", "research_paste_staging_startup"),
+        # TASK-45163: the one-line speech-stack diagnostic, one timer tick
+        # past `_ui_ready`, moved from a UI-loop timer callback to a thread
+        # worker: with the Parakeet runtime installed, resolving the
+        # dictation provider imports the Parakeet source stack and reads the
+        # managed model store (0.2-0.3 s measured on Windows).
+        ("_record_speech_stack_diagnostics", "speech-stack-diagnostics"),
         # TASK-38954: Research held-job startup reconcile, one bounded scan
         # (limit 50) once the ingest restore attaches its store. It was
         # always meant to start here; it never did, so it had no row.

@@ -150,7 +150,7 @@ you exactly what is missing.
 | Piece | Install | Notes |
 |---|---|---|
 | Mic capture + VAD | `pip install 'tldw_chatbook[speech_recording]'` | Includes `sounddevice` (mic + playback) and `webrtcvad`. On Linux, building `pyaudio` (also included) needs `dnf install portaudio-devel gcc` — `sounddevice` alone is enough to capture |
-| Speech-to-text | `pip install 'tldw_chatbook[transcription_faster_whisper]'` | First run downloads the model (several minutes) |
+| Speech-to-text | `pip install 'tldw_chatbook[transcription_faster_whisper]'`, or Parakeet: `pip install 'tldw_chatbook[transcription_parakeet_onnx]'` plus its model from Lab ▸ Models | faster-whisper downloads its model on the first run (several minutes); Parakeet never downloads during dictation |
 | Reply audio output | Built in for WAV/PCM via `sounddevice`; compressed formats (MP3/Opus/AAC/FLAC) need a player binary | Linux: `dnf install mpv` (or `apt install mpv`). `pw-play`/`paplay` cover WAV/FLAC |
 
 If a machine cannot play the configured format at all, Console speech
@@ -158,6 +158,26 @@ automatically requests **WAV** instead — you can also set Settings ▸
 Speech & TTS ▸ Output format to WAV to make it explicit. When nothing can
 play audio, hands-free warns once on entry ("replies will be silent") and
 each fully-silent reply says so.
+
+### Which speech-to-text engine dictation uses
+
+No Settings panel chooses the dictation engine; it comes from
+`config.toml`, in this order:
+
+1. `[dictation] provider`, when it names an engine that is installed on
+   this computer (`faster-whisper`, `parakeet-onnx`, …). `auto` or blank
+   means no choice; a cloud engine or one that is not installed is ignored.
+2. Parakeet, when its package and a Parakeet model (from Lab ▸ Models, the
+   Library import rail, or a folder you chose) are installed and
+   `[transcription] default_provider` is still the shipped `faster-whisper`
+   (or unset).
+3. `[transcription] default_provider`.
+4. The first installed engine — and the app tells you it substituted one.
+
+So installing Parakeet is enough for dictation to use it. To keep
+faster-whisper anyway, set `provider = "faster-whisper"` under
+`[dictation]`. `[dictation] model` picks the model for that engine; a
+Whisper model name there keeps dictation on faster-whisper.
 
 ### Linux notes (Fedora and friends)
 
@@ -196,7 +216,8 @@ each fully-silent reply says so.
 - **"Dictation failed: The '…' speech model could not be downloaded or
   loaded."** — nothing was recorded and Hands-free turns Off. Check the
   network and turn Hands-free on (or press **Dictate**) to try again, or
-  choose another model in Settings ▸ Speech & TTS; the app log names the
+  pick another engine with `[dictation] provider` (see "Which
+  speech-to-text engine dictation uses" above); the app log names the
   underlying error. Current speech adapters have no exact download observer,
   so quiet native loading is not reported as a stalled download. **Cancel**
   leaves the attempt while background preparation finishes. Retry waits for

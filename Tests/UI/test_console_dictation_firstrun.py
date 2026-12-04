@@ -690,7 +690,9 @@ def _assert_plain_failure_toast(text: str) -> None:
     assert "microphone" not in lowered
     # The Hands-free entry shows this same toast: it names no one button.
     assert "press dictate" not in lowered
-    assert "settings ▸ speech & tts" in lowered
+    # TASK-45163: the engine is picked in config.toml; no Settings panel does it.
+    assert "dictation.provider in config.toml" in lowered
+    assert "speech & tts" not in lowered
 
 
 async def _wait_for_notices(notify, pilot, count: int, timeout: float = 4.0):
