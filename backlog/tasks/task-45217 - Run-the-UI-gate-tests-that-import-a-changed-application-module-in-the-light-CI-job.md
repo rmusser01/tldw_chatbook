@@ -1,0 +1,152 @@
+---
+id: TASK-45217
+title: >-
+  Run the UI-gate tests that import a changed application module in the light CI
+  job
+status: In Progress
+assignee:
+  - '@claude'
+created_date: '2026-12-04T21:04:00Z'
+updated_date: '2026-12-04T21:54:00Z'
+labels:
+  - ci
+  - tests
+dependencies: []
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+PR 3878 (merged 2026-12-03) changed `tldw_chatbook/Study_Interop/server_study_service.py`. Its CI skipped the UI Fast Lane, because the change held no UI source, and its light job ran only the smoke set and the pull request's two test files. `Tests/UI/test_study_flashcards_real_service_contract.py` is in the UI pull request gate (`scripts/ui_pr_gate_census.txt`) and imports that module. No job ran it, the change turned it red, and the red sat on dev and failed the UI Fast Lane of later, unrelated pull requests until TASK-45071 repaired the test.
+
+The UI lane protects the gated tests only against changes to UI source. A gated test that imports other application code has no protection on the pull request that changes that code. This task measures how often that happens, costs the ways to close it, and delivers the cheapest one that would have caught PR 3878. The owner is short of CI runner capacity, so any added CI work has to come with its measured cost.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 The selector rule that kept PR 3878's CI from running the gated Study contract test is named from the code and from that run's logs
+- [x] #2 The gap is measured over the pull requests merged into dev from 2026-11-20 to 2026-12-04: how many changed an application module that a UI-gate test file imports directly while their run executed none of those files, with the counting method and what was not counted
+- [x] #3 Each candidate fix is costed in added files and seconds per pull request over the same pull requests (median and worst case), from the UI lane's recorded seconds and real light-job times, with whether it catches PR 3878
+- [ ] #4 A dev pull request that changes an application module without UI source runs, in the light job, UI-gate test files that import the module, within a fixed budget of recorded seconds, and the plan's reason says how many ran
+- [ ] #5 The change of PR 3878 selects Tests/UI/test_study_flashcards_real_service_contract.py on the real tree, pinned by a test
+- [ ] #6 A change with UI source, a tree without a UI gate and a tree whose recording cannot be read select what they selected before
+- [x] #7 No required check, time cap or file cap is changed, and no job is added
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Confirm the incident: read PR 3878's plan from its CI preflight log, name the selector rule that left the gated test out, and check the nightlies before and after the merge.
+2. Measure the gap: for every pull request merged into dev from 2026-11-20 to 2026-12-04, take its own diff, find the gated test files that import each changed module at its merge commit, and compare with what its run executed (the logged plan and the jobs that ran).
+3. Cost the candidates from the UI lane's recorded seconds and from per-file wall times in real light jobs: every gated importer, the selector's existing file caps, a seconds budget, the whole UI lane, and no change.
+4. Implement the cheapest candidate that catches PR 3878 in scripts/ci/tier_policy.py, with tests in Tests/CI/test_tiered_ci.py and a negative control for each rule.
+5. Replay the new selector on every merged tree of the window, validate the replay against the plans CI logged, and read the added files and seconds per pull request.
+6. Update scripts/ci/README.md and ADR-366, run Tests/CI and preflight, and open a draft pull request that says what was and was not verified.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The light job now runs, within a 120 s budget, the UI-gate test files that import a changed application module. The measurements behind it are below. No required check, time cap or file cap changed, and no job was added. Criteria 4 to 6 are implemented and pass locally, but they stay unticked and the task stays In Progress: the new tests have not run on Linux, and the pull request is a draft awaiting the owner's decision. Selector change in `scripts/ci/tier_policy.py`, tests in `Tests/CI/test_tiered_ci.py`, rule recorded in `scripts/ci/README.md` and as an amendment to ADR-366.
+
+**1. The incident, from the code and the logs.**
+- PR 3878's "CI preflight" job (run 47012632624, attempt 2, job 143934171919) printed its plan: `"full": false`, `"ui": false`, `"ui_reason": "No UI source change"`, and five targets: the three smoke files and the PR's own `Tests/Study_Interop/test_study_scope_service.py` and `test_typed_quiz_and_deck_contract.py`. "UI Fast Lane" was `skipped`; "Dev smoke and affected contracts" passed.
+- The rule: in `select_changes`, a changed path outside `Tests/` got no dependents at all (`elif not path.startswith("Tests/"): continue`, "docs, backlog, census files and other sources: smoke only"). An added or modified `tldw_chatbook/` module ran only its `SUBSYSTEM_TESTS` smoke nodes, and `tldw_chatbook/Study_Interop/` has none. Only a removed module ran its importers (TASK-43230). And `ui_lane` runs the census only for a path under `UI_SOURCE_PREFIXES` (`tldw_chatbook/UI/`, `Widgets/`, `css/`).
+- `Tests/UI/test_study_flashcards_real_service_contract.py` is a census entry and imports `tldw_chatbook.Study_Interop.server_study_service` and `study_scope_service`, both changed by the PR. It is the only census file that imports either.
+- Nightly on dev, UI lane in hybrid mode: on 2026-12-02 (run 46851863567, dev dd853d98f3, before the merge) the node ran and passed. On 2026-12-03 (run 47078066782, dev 8915d6bede) and 2026-12-04 (run 47332553567, dev 467160a2de) it failed in its stream and again in its serial re-run (`TypeError` from `_FakeServerFlashcardsClient`). In those three nightlies it is the only node that failed a serial re-run. 8 of their 72 streams stopped at their deadline, so the tests those streams had not reached were not observed.
+- What it cost: of the 347 pull-request runs of the workflow created from the merge (2026-12-03 02:06 UTC) to 2026-12-04 21:03 UTC, 125 ran the UI lane, and 55 of those (53 heads) have the node as `FAILED` in a UI shard's log. In 21 of the 55 it was the only failed UI node; those 21 runs spent 13,187 UI runner-minutes, re-run attempts included. TASK-45071 (PR 3998, open when this was written) repairs the test.
+
+**2. The size of the gap.** Counted over the 225 pull requests merged into dev from 2026-11-20 02:32 UTC to 2026-12-04 20:10 UTC.
+- How: for each PR, its own change is `git diff --no-renames --name-status M^1 M` at its merge commit M. A "product module" is an added or modified `tldw_chatbook/**/*.py`. A "gated test file" is a file named in `scripts/ui_pr_gate_census.txt` at M. "Imports directly" is an AST pass over each gated file at M: `import a.b`, `from a.b import x`, or `from a import b`, at any depth of the file. What the run executed comes from the plan its "CI preflight" job logged (all 225 logs parsed) and from the jobs API: every census file when the UI lane's shards all ran, otherwise the light job's targets. Each PR has one Derived Artifacts run on its final head; every attempt of it was read.
+- Three policies were in force in the window, so the count is split by the plan each run logged:
+
+| Plan the run logged | PRs | Changed a product module | ...that a gated file imports directly | Ran none of those files | Ran some | Ran all |
+|---|---|---|---|---|---|---|
+| Full run (2026-11-20 to 2026-11-29) | 117 | 82 | 67 | 0 | 0 | 66 |
+| Light, before TASK-43230 (2026-11-24 to 2026-11-29) | 32 | 20 | 14 | 8 | 4 | 2 |
+| Light under TASK-43230, today's policy (2026-11-29 22:35 UTC on) | 76 | 54 | 39 | 24 | 4 | 10 |
+| All | 225 | 156 | 120 | 32 | 8 | 78 |
+
+- Under today's policy: 24 of 76 merged PRs (32%), or 24 of the 39 that changed such a module. They missed 276 file runs in all: a median of 2 files a PR, at most 63. The 24 are PRs 3812, 3816, 3842, 3841, 3857, 3868, 3874, 3872, 3878, 3887, 3888, 3886, 3889, 3911, 3871, 3901, 3904, 3891, 3867, 3971, 3833, 3898, 3870 and 3884. The 4 that ran some (3844, 3761, 3859, 3918) ran one or two gated files that the selector's samples of the PR's changed test files happened to include. The 10 that ran all changed UI source too, so the UI lane ran.
+- Not counted:
+  - Two PRs whose UI lane had a cancelled shard (3785 and 3852): which census files ran is unknown, so they are in no column.
+  - Tests that reach a changed module only through another application module. Only what a test file itself imports was read.
+  - Changes to non-Python files under `tldw_chatbook/` (14 PRs) and removed modules (1 PR, which the selector already handles).
+  - Gated tests outside the UI census. With every PR-lane file counted as gated (my own parse of the workflow, approximate), 47 of the 76 touched a module with a laned direct importer and none ran all of them: a dev PR never runs those lanes.
+  - Whether a missed file would have failed. The only evidence is the nightlies in item 1.
+  - Runs on earlier heads of a PR.
+
+**3. The candidates, costed.** Seconds are the UI lane's recorded serial seconds (`scripts/ui_lane_durations.json`, each entry at its slowest of three nightlies; an untimed entry 6 s).
+- Calibration against real light jobs: 69 sessions in the window ran a gated whole file in its own process and passed (44 distinct files, 69 of 69 green). Their wall time summed to 4,613 s against 4,682 s recorded. For the 10 sessions of files recorded under 15 s, wall time was a median 3.8 to 5.9 s above the record (at most 11.1 s): a process of its own costs about 5 s that the record does not hold.
+- The census: 608 files, 521 recorded minutes. 235 files cost at most 15 s with their process, 79 cost more than 120 s, and the dearest records 1,073 s.
+- The light job under today's policy (70 jobs): median 7.5 min, 90th percentile 26.7, slowest 35.4 of a 40-minute cap.
+
+Over the 76 pull requests merged under today's policy. Seconds are recorded seconds plus 5 s a file. The budget rows are the real selector replayed on each PR's merge tree; the other rows are computed from each PR's gated direct importers.
+
+| Candidate | PRs it adds to | Files, median / most | Seconds, median / most | Runner-minutes over the 76 | Runs PR 3878's test |
+|---|---|---|---|---|---|
+| No change | 0 | - | - | 0 | no |
+| A smoke row for `tldw_chatbook/Study_Interop/` naming that test | 2 | 1 / 1 | 13 / 13 | under 1 | yes, and nothing else |
+| Budget of 60 s | 25 | 2 / 6 | 41 / 79 | 16 | yes |
+| **Budget of 120 s (implemented)** | 25 | 2 / 11 | 53 / 120 | 26 | yes |
+| Budget of 180 s | 25 | 2 / 16 | 88 / 179 | 37 | yes |
+| Budget of 300 s | 25 | 2 / 16 | 95 / 291 | 49 | yes |
+| The selector's file caps alone (8 a module, 20 a PR) | 25 | 2 / 13 | 125 / 1,812 | 138 | yes |
+| Every gated direct importer | 28 | 2 / 63 | 231 / 5,310 | 544 | yes |
+| The whole UI lane for such a PR | 28 | the census | a median 543 UI runner-minutes a run (103 runs of 2026-12-03 and 12-04) | about 15,200 | yes |
+
+- At 120 s the 90th percentile is 114 s. One PR (3859) came to 133 s in the replay, because its older census listed a file whole that today's recording times by node; no other is over 120 s.
+- The same replay on all 225 PRs of the window (today's policy applied to every tree) adds files to 58: a median of 5 files and 94 s, at most 120 s apart from PR 3859, 79 runner-minutes in all.
+- The file caps alone do not bound the cost: PR 3874's 7 files record 1,777 s, and PR 3868's one gated importer records 1,073 s. The light job's slowest run was already 35.4 minutes of 40.
+- The replay was checked against CI. For the 96 light plans whose tested base is the commit the PR merged onto, replaying the tree's own selector gives exactly the targets CI logged, 96 of 96. For 11 more, dev had moved between the run and the merge: 8 are equal, 3 differ (PRs 3833, 3857, 3971). The UI lane decision is equal in 75 of 75.
+
+**4. Recommendation: the seconds budget, at 120 s.** It catches PR 3878, adds no job, and has a bounded cost: 26 runner-minutes over five days of merges (a mean of 20 s a PR), against 21 pull-request runs and 13,187 UI runner-minutes that the one incident failed with no other red UI test.
+- Coverage of the measured gap: of the 24 PRs that ran none of their gated direct importers, 22 now run at least one and 11 run all of them. The other two are PR 3833, whose own files fill the 20-file cap, and PR 3868, whose one gated importer records 1,073 s. Across the 29 PRs that missed any gated direct importer, 41 of the 55 changed modules that have one get at least one run.
+- On these 76 PRs a 60 s budget does as well: it also catches PR 3878 and runs at least one gated importer on the same 22 PRs, for 16 runner-minutes instead of 26. 120 s is my choice all the same, because 64 of the 608 census files cost between 60 and 120 s and could never run under 60 s, and the difference is 10 runner-minutes in five days. The budget is one constant (`GATED_BUDGET_SECONDS`); the choice between 60 and 120 is the owner's.
+- The slowest light job of the span (PR 3971, 35.4 minutes) gets two entries, 78 s recorded.
+- No change was rejected because the nightly that found the red started 7.5 hours after the merge and that did not stop it: the fix was still open 43 hours after the merge, and 55 pull-request runs had failed their UI lane on the node by then.
+- The smoke row was rejected because it covers 2 of the 24 PRs, both in `Study_Interop`. The whole UI lane was rejected on cost: about 15,200 runner-minutes over the same 76 PRs.
+- It stays a sample. A census file dearer than the budget never runs this way (79 of 608), a test that reaches the changed module only through another application module is not found, and nothing is added when the PR's own files fill the 20-file cap. The nightly covers those.
+
+**What changed in the code.**
+- `select_changes` collects the added or modified `tldw_chatbook/**/*.py` paths. When the change holds no UI source and the tree has a census, it reads the recording and, per module, the census files that import or name it (`_module_readers`, searched in the census only). They are queued cheapest first and dealt in turn; a file is added while it fits the budget and the 20-file cap, after the PR's own files, the samples and a conftest pick. Constants: `GATED_BUDGET_SECONDS = 120`, `GATED_PROCESS_SECONDS = 5.0`, `GATED_UNTIMED_SECONDS = 6.0` (pinned equal to the lane's `UNTIMED_SECONDS` by a test).
+- `_module_readers` skips the AST parse of a file that has no `from <package> import` text. Same result, and a changed module with a common last name (`config`) no longer parses every file holding that word.
+- One existing test was changed: `test_other_changes_run_sanity_checks_only` asserted that a changed application module selects exactly the smoke set. It now asserts the smoke set plus, at most, census entries. Its three application paths still select exactly the smoke set today.
+
+**Evidence.** Local runs on Windows 10, Python 3.12.10, private test profile, 2026-12-04. Until PR 3802 (TASK-42689) merged at 22:05 UTC, dev's selector under-selected on Windows (backslash keys), so the selector tests were first run on a local-only merge of this branch with PR 3802's branch. That merge had no conflict. The branch was then rebased onto dev d08564259a, which holds PR 3802, and `Tests/CI/test_tiered_ci.py` was run on the branch itself: 253 passed.
+- `Tests/CI/test_tiered_ci.py` on that merge: 253 passed, and 253 passed again on the final head after the rebase onto dev 3a8e4024b7. All of `Tests/CI` with `-n 4` on that merge, with the two strengthened tests in: 2,334 passed, 22 skipped, 11 failed, none of them in the selector's file. 8 of the 11 were in the Canvas asset checker, 7 of them from three stale CRLF copies of Canvas files in this worktree; with those restored the file has 1 failure, the symlink test, which needs a Windows privilege. The other 3 are deadline tests of the hybrid lane runner (`test_ui_lane_hybrid.py`), which fail the same way on this branch's unchanged base (9c8342b6c3).
+- Negative controls, each applied to `tier_policy.py`, run against the 27 tests that touch the rule, and put back (`mutate.py`, `mutate2.py` in the harness folder). Each one turned tests red:
+
+  | Break | Tests that failed |
+  |---|---|
+  | The changed modules are never collected (rule off) | 14 |
+  | The budget is ignored | 5 |
+  | UI source no longer skips the rule | 1 |
+  | The 5 s process charge is dropped | 3 |
+  | Path order instead of cheapest first | 1 |
+  | An unreadable recording is charged as untimed instead of skipped | 3 |
+  | A recording whose entries are not a table is read anyway | 1 |
+  | A file the light job cannot run is not passed over | 1 |
+  | A turn does not stop at the file cap | 1 |
+  | The file cap is ignored altogether | 1 |
+  | An untimed entry is charged nothing | 1 |
+  | One module takes all it can before the next (not in turn) | 1 |
+  | The `from <package> import` shortcut rejects every file | 3 |
+  | Only whole-file census entries are priced | 1 |
+
+  The first round passed two of these (the cap inside a turn, and "not in turn") with every test green. Both tests were weak: one had a single changed module, the other used numbers on which both orders pick the same files. They were rewritten, and each control then failed its test.
+- Replay on the 225 merge trees (item 3): PR 3878's plan gains exactly `Tests/UI/test_study_flashcards_real_service_contract.py`, with the reason `ran 1 of 1 UI-gate files that import the changed application modules (120 s budget)`. With a zero budget the candidate selects exactly what the tree's own selector selects on 68 of the 76 trees under today's policy; the other 8 hold an older selector and differ only by the two architecture guards that today's smoke list has gained since.
+- On Windows before PR 3802 merged (base 9c8342b6c3), the selector's test file failed 84 tests on the unchanged base and 94 on this branch: the same 84 plus 10 of the new cases, which need the selector to find a file's importers. No test that passed on the base fails. The other 6 new cases pass there too.
+- `ruff check` (0.16.6, the version CI pins) passes on both changed Python files. `ruff format --diff` reports the same number of hunks on each file as on dev (5 and 18): nothing new.
+- `git merge-tree --write-tree` of this branch with dev and with each open pull request that edits the selector or its tests (3802, 3815, 3817) and with 3998: no conflict.
+- `./scripts/preflight.sh` on the branch with this task file in place: 12 of 13 checks pass. "Canvas Mermaid generated assets" fails on this machine because it needs Python 3.12.11 and 3.12.10 is installed; the change touches no Canvas file.
+
+**Not verified.**
+- Nothing had run on Linux when these notes were written: a draft pull request gets no CI since PR 3997. The owner then answered "Mark ready" (2026-12-04), so the first Linux run of the new tests is the light job of the pull request's first ready run.
+- The replay computes plans; it does not run the added test files. That the Study contract test fails on PR 3878's tree rests on the nightlies and on TASK-45071's reproduction, not on a run of mine.
+- The 120 s is recorded time, not a measured wall time of the added files. The calibration above is from other sessions of gated files.
+- How the added files behave beside the light job's extra plugins (`hypothesis`, `pytest-xdist`) beyond the 69 green sessions.
+
+Modified: `scripts/ci/tier_policy.py`, `Tests/CI/test_tiered_ci.py`, `scripts/ci/README.md`, `backlog/decisions/366-tiered-development-and-release-ci.md`, `backlog/docs/lessons-testing-evidence.md`. The measurement scripts and their data are in the session's shared notes folder (`TASK-45217-harness`), outside the repository.
+<!-- SECTION:NOTES:END -->
