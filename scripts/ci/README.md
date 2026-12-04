@@ -10,7 +10,7 @@ runners. The owner canceled the entire self-hosted CI effort and benchmark on
 | Event | Checks | Blocking result |
 | --- | --- | --- |
 | PR into dev, opt-in unset | Existing artifact preflight and broad PR regression census | Existing Derived artifacts context |
-| PR into dev, opt-in true | Preflight, CI contracts, core smoke, the PR's changed test files with a capped sample of their importers, and smoke nodes for changed Chat/UI/Widgets/Notes/CSS sources; never the full lanes. A change that used to force the full run is a `broad input` note | Same context, fail-closed |
+| PR into dev, opt-in true | Preflight, CI contracts, core smoke, the PR's changed test files with a capped sample of their importers, the UI-gate test files that import a changed application module (within 120 recorded seconds), and smoke nodes for changed Chat/UI/Widgets/Notes/CSS sources; never the full lanes. A change that used to force the full run is a `broad input` note | Same context, fail-closed |
 | PR into dev that changes UI source (`tldw_chatbook/UI/`, `Widgets/`, `css/`) or edits the `ui-fast-lane` job | The above plus the UI Fast Lane (all census shards) | Same context; the UI lane must pass |
 | Dev PR labelled `ci:full` | Existing broad census; no test command removed | Same context |
 | Protected dev push, opt-in true | Preflight, CI contracts and core smoke on the merged tree | Push result; does not rerun every PR matrix |
@@ -82,6 +82,19 @@ Everything else runs light:
   20 test files: its own changed files first, then the rest in turn. When no PR
   lane runs any dependent, the plan stays light and says so. The plan's reason
   names what was sampled, skipped or cut.
+- the UI-gate (census) test files that import a changed application module,
+  when the PR holds no UI source (TASK-45217). For each added or modified
+  `tldw_chatbook/**/*.py`, the census test files that import it or name its
+  dotted module are taken cheapest first, by the UI lane's recorded seconds in
+  `scripts/ui_lane_durations.json` plus 5 s for the file's own pytest process
+  (an entry the lane has not timed is charged 6 s). They are dealt in turn
+  across the changed modules, and a file is added only while it fits what is
+  left of 120 s (`GATED_BUDGET_SECONDS`) and of the 20-file cap, after
+  everything above. A file listed in the census by node runs those nodes. With
+  UI source in the change the UI lane runs the whole census instead, and
+  without a readable recording nothing is added. The reason says how many ran.
+  It is a sample: a file dearer than the budget, and a test that reaches the
+  module only through another application module, are left to the nightly.
 
 Docs and backlog changes run preflight and smoke only. The nightly and release
 runs are the broad gates.

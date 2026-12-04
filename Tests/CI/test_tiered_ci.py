@@ -88,10 +88,17 @@ def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
     ],
 )
 def test_other_changes_run_sanity_checks_only(path):
-    """TASK-42521: the nightly and release runs are the broad gates for these."""
+    """TASK-42521: the nightly and release runs are the broad gates for these.
+    TASK-45217: an application module may add UI-gate entries that import it."""
     plan = policy.select_changes([("M", path)], ROOT)
     assert not plan["full"]
-    assert plan["targets"] == sorted(policy.BASE_TESTS)
+    extra = set(plan["targets"]) - set(policy.BASE_TESTS)
+    assert set(policy.BASE_TESTS) <= set(plan["targets"])
+    if path.startswith("tldw_chatbook/"):
+        census = {t for t, ids in policy._lanes(ROOT)[0].items() if "ui-census" in ids}
+        assert extra <= census
+    else:
+        assert not extra
 
 
 def _tree(tmp_path, files):
@@ -2722,8 +2729,288 @@ def test_a_removed_application_module_runs_the_tests_that_import_it(tmp_path):
     plan = policy.select_changes([("D", "tldw_chatbook/Feature/lonely.py")], root)
     assert _sampled(plan) == set()
     assert "nothing imports or names tldw_chatbook/Feature/lonely.py" in plan["reason"]
-    # A modified module is not searched this way: its tests are its own.
+    # A modified module is not searched this way: its tests are its own. Only
+    # its UI-gate importers run (TASK-45217, below), and this tree has no gate.
     assert _sampled(policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)) == set()
+
+
+# TASK-45217: a changed application module runs the UI-gate files that import it.
+
+_STUDY = "tldw_chatbook/Study_Interop/server_study_service.py"
+_STUDY_IMPORT = "from tldw_chatbook.Study_Interop.server_study_service import X\n"
+
+
+def _gate(root, seconds, files=None, recording=True):
+    """A UI gate for a synthetic tree: the census `seconds` names (entry ->
+    recorded seconds, None for an entry the lane has not timed), its lane job,
+    and the lane's recording. Each census file imports `_STUDY` unless `files`
+    gives its text."""
+    files = files or {}
+    for name in {entry.split("::", 1)[0] for entry in seconds} | set(files):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(files.get(name, _STUDY_IMPORT))
+    _lane_workflow(
+        root, {"ui-fast-lane": ["python scripts/check_ui_pr_gate_census.py --shard 1"]}
+    )
+    census = root / policy.UI_CENSUS
+    census.parent.mkdir(parents=True, exist_ok=True)
+    census.write_text("# header\n\n" + "".join(f"{entry}\n" for entry in seconds))
+    if recording:
+        rows = {e: {} if s is None else {"seconds": s} for e, s in seconds.items()}
+        (root / policy.UI_DURATIONS).write_text(json.dumps({"entries": rows}))
+    return root
+
+
+def _gate_note(ran, of):
+    return (
+        f"ran {ran} of {of} UI-gate files that import the changed application"
+        f" modules ({policy.GATED_BUDGET_SECONDS} s budget)"
+    )
+
+
+@pytest.mark.parametrize("status", ["M", "A"])
+def test_a_changed_application_module_runs_the_ui_gate_files_that_import_it(
+    tmp_path, status
+):
+    """PR 3878: the module changed, the UI lane was skipped (no UI source), and
+    the gated test that imports the module ran nowhere."""
+    files = {
+        "Tests/UI/test_from_module.py": _STUDY_IMPORT,
+        "Tests/UI/test_from_package.py": (
+            "def test_x():\n"
+            "    from tldw_chatbook.Study_Interop import (\n"
+            "        other,\n        server_study_service,\n    )\n"
+        ),
+        "Tests/UI/test_patch.py": (
+            'TARGET = "tldw_chatbook.Study_Interop.server_study_service.fetch"\n'
+        ),
+        # No readers: another module, a longer name, prose, and the same last
+        # name in another package.
+        "Tests/UI/test_other.py": "from tldw_chatbook.Study_Interop.local import X\n",
+        "Tests/UI/test_longer.py": (
+            "import tldw_chatbook.Study_Interop.server_study_service_extra\n"
+        ),
+        "Tests/UI/test_prose.py": "# server_study_service is mentioned only\n",
+        "Tests/UI/test_elsewhere.py": "from tldw_chatbook.Other import server_study_service\n",
+    }
+    root = _gate(_tree(tmp_path, []), {name: 1.0 for name in files}, files)
+    # An importer outside the gate is the module's own test, as before.
+    (root / "Tests/Study_Interop").mkdir()
+    (root / "Tests/Study_Interop/test_unit.py").write_text(_STUDY_IMPORT)
+    plan = policy.select_changes([(status, _STUDY)], root)
+    assert _sampled(plan) == {
+        "Tests/UI/test_from_module.py",
+        "Tests/UI/test_from_package.py",
+        "Tests/UI/test_patch.py",
+    }
+    assert plan["reason"] == (
+        f"Sanity checks; {_gate_note(3, 3)}; nightly and release runs are the broad gates"
+    )
+    assert not plan["broad"]
+
+
+def test_ui_source_in_the_change_leaves_the_gate_files_to_the_ui_lane(tmp_path):
+    """The UI lane runs the whole census then, so the light job repeats none."""
+    root = _gate(_tree(tmp_path, []), {"Tests/UI/test_contract.py": 1.0})
+    changes = [("M", _STUDY), ("M", "tldw_chatbook/UI/Screens/study_screen.py")]
+    assert policy.ui_lane(changes, "a" * 40, "b" * 40)[0]
+    plan = policy.select_changes(changes, root)
+    assert "Tests/UI/test_contract.py" not in plan["targets"]
+    assert "UI-gate" not in plan["reason"]
+
+
+def test_gate_importers_are_dealt_cheapest_first_in_turn_within_the_budget(tmp_path):
+    """Each changed module's next cheapest importer in turn, while it fits."""
+    twelfth = policy.GATED_BUDGET_SECONDS / 12
+
+    def recorded(twelfths):  # so that the file, with its process, costs that much
+        return twelfths * twelfth - policy.GATED_PROCESS_SECONDS
+
+    quiz = "tldw_chatbook/Study_Interop/quiz.py"
+    quiz_import = "from tldw_chatbook.Study_Interop.quiz import Y\n"
+    files = {
+        "Tests/UI/test_a_dear.py": _STUDY_IMPORT,  # sorts first, costs most
+        "Tests/UI/test_b_mid.py": _STUDY_IMPORT,
+        "Tests/UI/test_c_cheap.py": _STUDY_IMPORT,
+        "Tests/UI/test_d_quiz_dear.py": quiz_import,
+        "Tests/UI/test_e_quiz_cheap.py": quiz_import,
+    }
+    seconds = {
+        "Tests/UI/test_a_dear.py": recorded(8),
+        "Tests/UI/test_b_mid.py": recorded(4),
+        "Tests/UI/test_c_cheap.py": recorded(3),
+        "Tests/UI/test_d_quiz_dear.py": recorded(7),
+        "Tests/UI/test_e_quiz_cheap.py": recorded(3),
+    }
+    root = _gate(_tree(tmp_path, []), seconds, files)
+    plan = policy.select_changes([("M", quiz), ("M", _STUDY)], root)
+    # Of twelve twelfths: quiz's 3 and study's 3 in the first turn. In the
+    # second, quiz's 7 does not fit the 6 left and study's 4 does; study's 8
+    # never fits. Quiz taking all it could first would run its 7 and leave
+    # study nothing; path order would start with the dear files.
+    assert _sampled(plan) == {
+        "Tests/UI/test_e_quiz_cheap.py",
+        "Tests/UI/test_c_cheap.py",
+        "Tests/UI/test_b_mid.py",
+    }
+    assert _gate_note(3, 5) in plan["reason"]
+
+
+def test_a_gate_file_costs_its_recorded_seconds_plus_its_own_process(tmp_path):
+    """A file fits when its seconds and its process equal what is left, and a
+    file dearer than the whole budget never runs this way."""
+    fits = policy.GATED_BUDGET_SECONDS - policy.GATED_PROCESS_SECONDS
+    root = _gate(_tree(tmp_path, []), {"Tests/UI/test_contract.py": fits})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _sampled(plan) == {"Tests/UI/test_contract.py"}
+    root = _gate(root, {"Tests/UI/test_contract.py": fits + 0.01})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _sampled(plan) == set()
+    assert _gate_note(0, 1) in plan["reason"]
+
+
+def test_an_untimed_gate_entry_is_charged_as_the_lane_deal_charges_it(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "check_ui_pr_gate_census_for_tiers", ROOT / "scripts/check_ui_pr_gate_census.py"
+    )
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    assert policy.GATED_UNTIMED_SECONDS == checker.UNTIMED_SECONDS
+    assert ROOT / policy.UI_DURATIONS == checker.DURATIONS_PATH
+    process, untimed = policy.GATED_PROCESS_SECONDS, policy.GATED_UNTIMED_SECONDS
+    # After the one timed file, the budget holds this many untimed files.
+    fit = int((policy.GATED_BUDGET_SECONDS - process - 1) // (process + untimed))
+    assert 2 <= fit < policy.LIGHT_FILE_CAP - 1
+    names = [f"Tests/UI/test_untimed_{n:02d}.py" for n in range(fit + 1)]
+    root = _gate(
+        _tree(tmp_path, []), {"Tests/UI/test_timed.py": 1.0, **dict.fromkeys(names)}
+    )
+    # Every other untimed entry has no row at all (added to the census since
+    # the recording); the rest have a row without seconds.
+    recording = root / policy.UI_DURATIONS
+    rows = json.loads(recording.read_text())
+    for name in names[::2]:
+        del rows["entries"][name]
+    recording.write_text(json.dumps(rows))
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _sampled(plan) == {"Tests/UI/test_timed.py", *names[:fit]}
+    assert _gate_note(fit + 1, fit + 2) in plan["reason"]
+
+
+def test_a_gate_file_listed_by_node_runs_those_nodes_and_costs_their_sum(tmp_path):
+    nodes = "Tests/UI/test_nodes.py"
+    half = (policy.GATED_BUDGET_SECONDS - policy.GATED_PROCESS_SECONDS) / 2
+    root = _gate(
+        _tree(tmp_path, []), {f"{nodes}::test_a": half, f"{nodes}::test_b": half}
+    )
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _sampled(plan) == {f"{nodes}::test_a", f"{nodes}::test_b"}
+    root = _gate(root, {f"{nodes}::test_a": half, f"{nodes}::test_b": half + 0.01})
+    assert _sampled(policy.select_changes([("M", _STUDY)], root)) == set()
+
+
+def test_gate_importers_take_only_the_room_the_file_cap_leaves(tmp_path):
+    """They come last: the PR's own files are never cut for them, and a turn
+    across the changed modules stops at the cap."""
+    own = [
+        f"Tests/Study_Interop/test_own_{n:02d}.py" for n in range(policy.LIGHT_FILE_CAP)
+    ]
+    quiz = "tldw_chatbook/Study_Interop/quiz.py"
+    files = {
+        "Tests/UI/test_gate_quiz.py": "from tldw_chatbook.Study_Interop.quiz import Y\n",
+        "Tests/UI/test_gate_study_0.py": _STUDY_IMPORT,
+        "Tests/UI/test_gate_study_1.py": _STUDY_IMPORT,
+    }
+    root = _gate(_tree(tmp_path, own), dict.fromkeys(files, 1.0), files)
+    changes = [("M", quiz), ("M", _STUDY), *(("M", f) for f in own)]
+    plan = policy.select_changes(changes, root)
+    assert _sampled(plan, *own) == set()
+    assert set(own) <= set(plan["targets"])
+    assert _gate_note(0, 3) in plan["reason"]
+    # One slot free: the first module in turn takes it, the second gets none.
+    plan = policy.select_changes(changes[:-1], root)
+    assert _sampled(plan, *own) == {"Tests/UI/test_gate_quiz.py"}
+    assert _gate_note(1, 3) in plan["reason"]
+    plan = policy.select_changes(changes[:-3], root)  # three slots free
+    assert _sampled(plan, *own) == set(files)
+    assert _gate_note(3, 3) in plan["reason"]
+
+
+def test_a_gate_file_the_light_job_cannot_run_is_passed_over(tmp_path):
+    heavy = "Tests/UI/test_library_shell.py"
+    assert heavy in policy.HEAVY_TEST_FILES
+    root = _gate(_tree(tmp_path, []), {heavy: 1.0, "Tests/UI/test_contract.py": 2.0})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _sampled(plan) == {"Tests/UI/test_contract.py"}
+    assert _gate_note(1, 2) in plan["reason"]
+
+
+@pytest.mark.parametrize("recording", [None, "not json", "[]", '{"entries": []}'])
+def test_without_a_readable_recording_no_gate_importer_runs(tmp_path, recording):
+    """No file runs on a guessed cost: the plan says so and stays as it was."""
+    root = _gate(
+        _tree(tmp_path, []), {"Tests/UI/test_contract.py": 1.0}, recording=False
+    )
+    if recording is not None:
+        (root / policy.UI_DURATIONS).write_text(recording)
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert plan["targets"] == sorted(policy.BASE_TESTS)
+    assert (
+        f"UI-gate importers not run: {policy.UI_DURATIONS} could not be read"
+        in plan["reason"]
+    )
+
+
+def test_a_tree_without_a_ui_gate_selects_as_before(tmp_path):
+    root = _tree(tmp_path, {"Tests/UI/test_contract.py": _STUDY_IMPORT})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert plan["targets"] == sorted(policy.BASE_TESTS)
+    assert plan["reason"] == (
+        "Sanity checks; nightly and release runs are the broad gates"
+    )
+
+
+def test_the_change_of_pr_3878_runs_the_study_contract_test():
+    """The real tree: PR 3878's own files (merged 2026-12-03). Its plan was
+    the smoke set and its two test files; the contract test it turned red ran
+    nowhere, and failed UI Fast Lane (8) on later PRs until TASK-45071."""
+    contract = "Tests/UI/test_study_flashcards_real_service_contract.py"
+    own = [
+        "Tests/Study_Interop/test_study_scope_service.py",
+        "Tests/Study_Interop/test_typed_quiz_and_deck_contract.py",
+    ]
+    changes = [
+        ("M", "Docs/Architecture/study.md"),
+        *(("M", path) for path in own),
+        ("M", "tldw_chatbook/Study_Interop/quiz_scope_service.py"),
+        ("M", "tldw_chatbook/Study_Interop/server_quiz_service.py"),
+        ("M", _STUDY),
+        ("M", "tldw_chatbook/Study_Interop/study_scope_service.py"),
+    ]
+    assert not policy.ui_lane(changes, "a" * 40, "b" * 40)[0]
+    plan = policy.select_changes(changes, ROOT)
+    # If the contract test is renamed or leaves the census, point this at
+    # another UI-gate file that imports a Study_Interop module.
+    assert contract in plan["targets"], plan["reason"]
+    assert set(own) <= set(plan["targets"])
+    assert "UI-gate files that import the changed application modules" in plan["reason"]
+
+
+def test_real_gate_importers_stay_within_the_budget_and_the_file_cap():
+    """The real tree and recording: a widely imported module adds at most the
+    budget's worth of census entries, each one a real lane target."""
+    steps, _, _ = policy._lanes(ROOT)
+    census = [t for t, ids in steps.items() if "ui-census" in ids]
+    cost = policy._gated_seconds(ROOT, census)
+    assert cost
+    for module in ("tldw_chatbook/app.py", "tldw_chatbook/config.py"):
+        plan = policy.select_changes([("M", module)], ROOT)
+        added = set(plan["targets"]) - set(policy.BASE_TESTS)
+        assert added and added <= set(census), module
+        files = {target.split("::", 1)[0] for target in added}
+        assert len(files) <= policy.LIGHT_FILE_CAP
+        assert sum(cost[name] for name in files) <= policy.GATED_BUDGET_SECONDS
 
 
 # TASK-43230 review I2: broad inputs are visible on the PR at no runner cost.
