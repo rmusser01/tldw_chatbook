@@ -209,3 +209,16 @@ def test_a_blocked_test_fails_by_name_whatever_its_first_timeout_hit(tmp_path):
     assert "--- thread MainThread\n" in output, output
     assert ", in test_every_timeout_is_swallowed\n" in output, output
     assert child.returncode == 1, (child.returncode, output)
+
+
+def test_the_root_conftest_registers_the_repeat_and_backstop(request):
+    """TASK-41029: every run gets the wrapper from Tests/conftest.py.
+
+    The pin above loads it into its child with ``-p``; this one checks the
+    session itself, which no ``-p`` reaches.
+    """
+    hooks = request.config.pluginmanager.hook.pytest_timeout_set_timer
+    assert any(
+        impl.function.__module__ == "Tests.private_profile"
+        for impl in hooks.get_hookimpls()
+    ), [impl.function.__module__ for impl in hooks.get_hookimpls()]

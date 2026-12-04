@@ -318,8 +318,12 @@ def pytest_runtest_teardown(
     restore_config_source_consumers()
 
 
-# TASK-41135: keep teardown timed out after a failed test.
-from Tests.private_profile import pytest_exception_interact  # noqa: E402,F401
+# TASK-41135: keep teardown timed out after a failed test. TASK-41029: repeat
+# the SIGALRM failure, and end by name a test it cannot interrupt.
+from Tests.private_profile import (  # noqa: E402,F401
+    pytest_exception_interact,
+    pytest_timeout_set_timer,
+)
 
 # ========== Path and File System Fixtures ==========
 
