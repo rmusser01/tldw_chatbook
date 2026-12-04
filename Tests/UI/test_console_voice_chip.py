@@ -336,10 +336,22 @@ async def test_busy_presentation_suppresses_and_restores_staged_attachment():
     async with app.run_test(size=(80, 12)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         indicator = composer.query_one("#console-attachment-indicator", Static)
+        draft = composer.query_one("#console-command-visible-text", Static)
         clear_button = composer.query_one("#console-clear-attachment")
         actions = composer.query_one("#console-composer-actions")
 
+        # ADR-375 Interim F-01: at 80 cols the inline attachment chip yields to
+        # preserve the draft floor while the clear control remains available.
         composer.set_pending_attachment_label("2 files", count=2, total=5)
+        await pilot.pause()
+        assert not _visible(indicator)
+        assert draft.content_region.width >= 19
+        assert _visible(clear_button)
+        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
+        assert actions.region.width == 37
+
+        # Widening to >=120 cols restores the inline attachment indicator cleanly.
+        await pilot.resize_terminal(120, 12)
         await pilot.pause()
         assert "2 files" in _painted(indicator)
         assert _visible(indicator)

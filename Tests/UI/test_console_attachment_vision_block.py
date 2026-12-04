@@ -191,7 +191,14 @@ async def test_the_chip_the_block_copy_and_both_actions_are_painted_whole(size):
         await pilot.pause()
 
         chip = composer.query_one("#console-attachment-indicator", Static)
-        assert "leaf.png · 116 B" in _row_text(host, chip)
+        draft = composer.query_one("#console-command-visible-text", Static)
+        if size[0] < 120:
+            # ADR-375 Interim F-01: narrow widths collapse inline attachment chip
+            # so `#console-command-visible-text` never crushes below readable floor.
+            assert not chip.display
+            assert draft.content_region.width >= 19
+        else:
+            assert "leaf.png · 116 B" in _row_text(host, chip)
         block = console.query_one("#console-attachment-block")
         copy = block.query_one("#console-attachment-block-copy", Static)
         assert _row_text(host, copy).strip() == NOTICE

@@ -440,9 +440,13 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
             await pilot.pause()
 
             indicator = composer.query_one("#console-attachment-indicator", Static)
+            draft = composer.query_one("#console-command-visible-text", Static)
             clear_button = composer.query_one("#console-clear-attachment", Button)
             actions = composer.query_one("#console-composer-actions")
-            assert "2 files" in _painted(indicator)
+            # ADR-375 Interim F-01: at 80 cols the inline attachment badge yields
+            # so the draft retains readable width while Clear stays accessible.
+            assert not indicator.display
+            assert draft.content_region.width >= 19
             assert clear_button.display
             assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
             assert actions.region.width == 37
@@ -485,11 +489,14 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
 
             assert console._console_dictation_state == "idle"
             assert store.pending_attachments(session.id) == staged
-            assert "2 files" in _painted(indicator)
-            assert indicator.display
             assert clear_button.display
             assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
             assert actions.region.width == 37
+
+            await pilot.resize_terminal(120, 42)
+            await pilot.pause()
+            assert "2 files" in _painted(indicator)
+            assert indicator.display
     finally:
         service.start_gate.set()
 
