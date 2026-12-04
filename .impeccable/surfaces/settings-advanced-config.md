@@ -9,7 +9,7 @@ PRODUCT.md and DESIGN.md remain the product and visual authority; no new visual
 system is introduced. ADR-303 owns the guarded raw-TOML commit model, and ADR-299
 owns shortcut honesty and discard confirmation.
 
-The controller in `UI/Screens/settings_advanced_config.py` owns the live draft,
+The controller in `UI/Settings_Modules/settings_advanced_config.py` owns the live draft,
 validation revision, exact file/profile baseline, and operation state. The
 existing memory-only screen-state store retains that session across Settings
 recreation. App-owned workers finish after navigation; views attach/detach
