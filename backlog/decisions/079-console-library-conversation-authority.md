@@ -240,7 +240,11 @@ it before its worker existed, so a trace refusal left no card and a crash
 there reopened as Retry anyway. Its start is fenced like a rebuilt one (below);
 a held press that ends before its request goes out (its task is cancelled)
 keeps its card with Retry response, and a start whose own write fails refuses
-itself, so the card comes back as it was. A refused held start leaves its call
+itself, so the card comes back as it was. A held press that ends (cancelled or
+Stopped) while its own write is in flight first waits for that write; its
+card then follows what the write left: Retry response if it did not commit,
+Retry anyway if it did (the conservative record), and the request never goes
+out after the press ended (review round 3). A refused held start leaves its call
 `dispatch_unknown`; the next held press may proceed over it, on the agent path
 too, under owner decision 11's rule for a held Retry response (the agent's
 first call carries the held mark).
@@ -253,7 +257,8 @@ re-arms the held turn's shared run signals, never an earlier run's calls.
 That mark applies only to a start that has not been written: once a call has
 started the checkpoint, the run's later calls (a fleet child that outlives the
 turn among them) go out as before (review round 3). An unwritten start checks
-the mark on the controller's loop before it writes. So an agent worker that
+the mark on the controller's loop before it writes, and again once its write
+returns, since a held start's write runs off the loop. So an agent worker that
 outlives a cancelled press can never start the checkpoint or send (review
 rounds 1 and 2). Retry anyway has the same fence since 2026-12-03
 (TASK-33621.225): its request goes out through a start that writes nothing,

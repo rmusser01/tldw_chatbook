@@ -455,7 +455,9 @@ _BUDGETS: dict[str, int] = {
     # and a held start whose own write fails refuses itself.
     # 2026-12-04, TASK-33621.223 review round 2 (growth only): 29110 -> 29113
     # (+3), exact. A held press of a queued turn hands its trace refusal back.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29113,
+    # 2026-12-04, review round 3: 29113 -> 29112 (-1), exact. A held press that
+    # ends during its own start write drains it before restoring its card.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29112,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

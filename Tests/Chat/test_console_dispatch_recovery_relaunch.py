@@ -16,6 +16,7 @@ leaves on disk). The relaunch restores from that copy.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
@@ -1023,6 +1024,139 @@ async def test_a_queued_held_retry_response_the_trace_refuses_keeps_its_card(
 
         assert len(app.sent) == 1
         assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize(
+    ("ended_by", "plain_path"),
+    [("cancel", False), ("stop", False), ("cancel", True)],
+    ids=["cancel-agent", "stop-agent", "cancel-plain"],
+)
+@pytest.mark.parametrize("captured", [False, True], ids=["off", "on"])
+async def test_a_held_press_ended_while_its_start_write_commits_sends_nothing(
+    tmp_path, monkeypatch, captured, ended_by, plain_path
+):
+    """A held Retry response's own accepted -> dispatch_started write commits
+    in its thread, which stalls before it returns, and the press ends there
+    (its task is cancelled, or the user presses Stop). Its request never goes
+    out after its press ended. The write did commit, so the card says
+    delivery unknown with Retry anyway (ADR-079's conservative record), and
+    pressing it sends once. On the agent path the worker used to send after
+    its press ended and leave the chat stuck, "Another send is still
+    preparing..."; a cancelled plain press left it stuck too, as on dev
+    (TASK-33621.223 review round 3). A Stop on the plain path ends stopped
+    with no card, as before."""
+    import threading
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+
+    async with _traced_console(
+        tmp_path, monkeypatch, hosted=True, project=captured, plain_path=plain_path
+    ) as app:
+        if not captured:
+            _chat_capture_off(app)
+        await _hold(app, monkeypatch)
+        repository = app.store.persistence.console_dispatch_repository
+        write = repository.cas_state
+        committed, release, worker_done = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
+        )
+
+        def commit_then_stall(transition, *args, **kwargs):
+            result = write(transition, *args, **kwargs)
+            started = ConsoleDispatchCheckpointState.DISPATCH_STARTED
+            if transition.new_state is started and not committed.is_set():
+                committed.set()
+                release.wait(60)
+            return result
+
+        call = bridge._StreamingModelAdapter.chat_call
+
+        def first_call(self, **kwargs):
+            try:
+                return call(self, **kwargs)
+            finally:
+                worker_done.set()
+
+        monkeypatch.setattr(repository, "cas_state", commit_then_stall)
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", first_call)
+        press = asyncio.create_task(_retry_anyway(app))
+        try:
+            assert await asyncio.to_thread(committed.wait, 60)
+            if ended_by == "cancel":
+                press.cancel()
+            else:
+                assert app.controller.stop_active_run()
+            await asyncio.wait({press}, timeout=1)
+        finally:
+            release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(press, 60)
+        if not plain_path:  # its worker reaches provider entry, then gives up
+            assert await asyncio.to_thread(worker_done.wait, 60)
+        await asyncio.sleep(0.2)
+
+        assert app.sent == []  # its press ended: it never went out
+        assert _held_card(app) == (
+            "Response delivery status is unknown.",
+            [("Retry anyway", True), ("Discard", True)],
+        )
+        monkeypatch.setattr(repository, "cas_state", write)
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", call)
+        app.reservation_errors.clear()
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+        assert (
+            await app.controller.submit_draft("Next", session_id=app.session.id)
+        ).accepted
+        assert len(app.sent) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_held_press_cancelled_after_its_request_went_out_keeps_no_card(
+    tmp_path, monkeypatch
+):
+    """Agent path, Capture Off: a held Retry response's request went out (its
+    start finished), and the press is cancelled while the provider holds it.
+    Only a press that ended before its request went out keeps its card: this
+    one ends as before, its reply failed and no card offering a retry of a
+    request that was answered (TASK-33621.223 review round 3)."""
+    import threading
+
+    replies, holding, release = [], threading.Event(), threading.Event()
+
+    def held_by_the_provider():
+        holding.set()
+        release.wait(60)
+
+    async with _traced_console(
+        tmp_path, monkeypatch, hosted=True, replies=replies
+    ) as app:
+        _chat_capture_off(app)
+        await _hold(app, monkeypatch)
+        replies.append(held_by_the_provider)
+        press = asyncio.create_task(_retry_anyway(app))
+        try:
+            assert await asyncio.to_thread(holding.wait, 60)
+            press.cancel()
+            await asyncio.wait({press}, timeout=1)
+        finally:
+            release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(press, 60)
+
+        assert app.store.dispatch_recovery_for_presentation(app.session.id) is None
+        assert _last(app, "assistant").status == "failed"
 
 
 MIXIN_UNSAVED = "Mix-in attempt could not be saved; response was not sent."

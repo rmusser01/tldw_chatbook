@@ -92,9 +92,16 @@ class ProviderEntryGate:
             raise TraceCallPersistenceError(reservation_status="not_established")
         if self._start is not None:
             await self._start()
+        if self.refused:  # its press ended while it started (review round 3)
+            raise TraceCallPersistenceError(reservation_status="not_established")
         self._written = True
         if self._then is not None:
             await self._then()
+
+    @property
+    def started(self) -> bool:
+        """Whether its start finished, so its run's calls may go out."""
+        return self._written
 
 
 class RetryDispatchCheckpoint(ProviderEntryGate):

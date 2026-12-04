@@ -13336,6 +13336,10 @@ class ConsoleChatController:
                 continuation=continuation,
             )
         except ConsoleDispatchSettlementError as exc:
+            if held_gate is not None and not held_gate.started:
+                # Its press ended (a Stop) while its start ran: its card follows
+                # what its write left (review round 3).
+                await self._drain_dispatch_transition(commit.assistant_message_id)
             before_dispatch = stop_authority.accepted_before_dispatch(
                 continuation, commit.assistant_message_id
             )
@@ -13435,17 +13439,12 @@ class ConsoleChatController:
                             stopped.content,
                             terminal_status=ConsoleRunStatus.STOPPED,
                         )
-                elif (
-                    held_gate is not None
-                    and commit.assistant_message_id
-                    not in self._pending_dispatch_transitions
-                    and "checkpoint_transition"
-                    not in self.store.durable_completed_effects_for(
-                        preparation_id, fingerprint=fingerprint
-                    )
-                ):
+                elif held_gate is not None and not held_gate.started:
                     # A held Retry response's press ended before its request
-                    # went out: its card stays (owner decision 14, TASK-33621.223).
+                    # went out: its card stays (owner decision 14, TASK-33621.223),
+                    # Retry anyway if its own write committed (review round 3).
+                    held_gate.refused = True
+                    await self._drain_dispatch_transition(commit.assistant_message_id)
                     self._restore_dispatch_recovery_after_settlement_failure(
                         session_id, commit.assistant_message_id
                     )
