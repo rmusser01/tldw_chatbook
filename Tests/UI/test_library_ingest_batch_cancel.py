@@ -22,6 +22,9 @@ from Tests.UI.test_library_shell import (
 )
 from tldw_chatbook.Library.library_ingest_jobs import IngestJobState, LibraryIngestJob
 from tldw_chatbook.Library.library_ingest_state import build_library_ingest_state
+from tldw_chatbook.Library.server_ingest_reconcile import reconcile_remote_ingest_jobs
+from tldw_chatbook.STT.contracts import TranscriptionFailureCode
+from tldw_chatbook.STT.executor import ExecutorFailure
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -186,3 +189,107 @@ async def test_cancel_with_nothing_running_settles_at_once(tmp_path, monkeypatch
             pilot, lambda: _receipts(toasts), timeout=10.0, message="no settle receipt",
         )
         assert _receipts(toasts) == ["Import finished — 2 imported · 4 cancelled"]
+
+
+async def _settled_receipt(pilot, toasts: list[str], count: int) -> str:
+    await _wait_for_condition(
+        pilot, lambda: len(_receipts(toasts)) >= count, timeout=10.0,
+        message=lambda: f"receipt {count} never arrived: {_receipts(toasts)}",
+    )
+    return _receipts(toasts)[count - 1]
+
+
+async def test_a_receipt_with_cancellations_states_the_imported_count_even_when_zero(
+    tmp_path, monkeypatch
+):
+    """AC#5 (review Minor 4): the receipt states how many were imported AND
+    how many were cancelled, "0 imported" included. A batch with nothing
+    cancelled reads exactly as before: no "0 imported", no cancelled part."""
+    app, host, toasts = await _seeded_screen(tmp_path, monkeypatch)
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        registry = app.library_ingest_jobs
+
+        # Every file was still waiting: all cancelled, none imported.
+        for n in range(3):
+            registry.submit(source_path=f"/data/inbox/file-{n}.md", batch_id=BATCH)
+        (await _wait_for_selector(screen, pilot, BUTTON)).press()
+        assert await _settled_receipt(pilot, toasts, 1) == (
+            "Import finished — 0 imported · 3 cancelled"
+        )
+
+        # Nothing cancelled, nothing imported: unchanged, no "0 imported".
+        failing = [
+            registry.submit(source_path=f"/data/two/f-{n}.md", batch_id="local-fedcba987654")
+            for n in range(2)
+        ]
+        for job in failing:
+            registry.mark_parsing(job.job_id)
+            registry.mark_failed(job.job_id, error="Bad codec")
+        assert await _settled_receipt(pilot, toasts, 2) == "Import finished — 2 failed"
+
+        # Nothing cancelled, one imported: unchanged.
+        done, failed = [
+            registry.submit(source_path=f"/data/three/f-{n}.md", batch_id="local-0a1b2c3d4e5f")
+            for n in range(2)
+        ]
+        registry.mark_parsing(done.job_id)
+        registry.mark_writing(done.job_id)
+        registry.mark_done(done.job_id, media_id=7)
+        registry.mark_parsing(failed.job_id)
+        registry.mark_failed(failed.job_id, error="Bad codec")
+        assert await _settled_receipt(pilot, toasts, 3) == (
+            "Import finished — 1 imported · 1 failed"
+        )
+
+
+async def test_the_receipt_counts_a_transcription_row_cancel_and_a_server_cancel(
+    tmp_path, monkeypatch
+):
+    """Review Minor 6: the receipt counts every cancelled file, not only the
+    ones Cancel remaining stopped. Pinned so the change is deliberate: before
+    TASK-34000.33 a lone transcription stopped from its row's Cancel settled
+    with no receipt at all, and a server import's cancelled files went
+    unmentioned beside its imported ones. Both outcomes are driven through
+    the app's own paths: the local-STT executor-failure handler and the
+    server-status reconciler."""
+    app, host, toasts = await _seeded_screen(tmp_path, monkeypatch)
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        registry = app.library_ingest_jobs
+
+        # A server import: the server reports one file done, two cancelled.
+        for n in range(3):
+            job = registry.submit(source_path=f"/data/srv/clip-{n}.mp4", origin="server")
+            registry.attach_remote(
+                job.job_id, remote_job_id=f"remote-{n}", batch_id="server-batch-1"
+            )
+        reconcile_remote_ingest_jobs(
+            registry,
+            [
+                {"id": "remote-0", "status": "completed"},
+                {"id": "remote-1", "status": "cancelled"},
+                {"id": "remote-2", "status": "cancelled"},
+            ],
+        )
+        assert await _settled_receipt(pilot, toasts, 1) == (
+            "Import finished — 1 imported · 2 cancelled"
+        )
+
+        # A transcription stopped with its row's Cancel: the executor reports
+        # CANCELLED and the app records it.
+        talk = registry.submit(source_path="/data/talks/talk.wav", detected_type="audio")
+        registry.mark_parsing(talk.job_id, detected_type="audio")
+        app._ingest_local_stt_jobs[talk.job_id] = (1, "talk-attempt-1")
+        app._on_ingest_local_stt_failure(
+            talk.job_id,
+            ExecutorFailure(1, "talk-attempt-1", TranscriptionFailureCode.CANCELLED),
+        )
+        assert registry.get_job(talk.job_id).state is IngestJobState.CANCELLED
+        assert await _settled_receipt(pilot, toasts, 2) == (
+            "Import finished — 0 imported · 1 cancelled"
+        )

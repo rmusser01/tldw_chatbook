@@ -192,7 +192,10 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   Empty state: "No import jobs yet."
   When a batch settles, one notification sums it up ("Import finished —
   3 imported · 1 failed", or "… · 54 cancelled" after a Cancel remaining),
-  not one per file.
+  not one per file. Cancelled files count however they were stopped — by
+  Cancel remaining, a row's Cancel, or on the server — and once anything
+  was cancelled the notification also says how many were imported, even
+  none ("Import finished — 0 imported · 3 cancelled").
   When jobs are left needing attention, the Library landing's card names
   the counts rather than just flagging them: "Last import: 4 files
   failed, 2 skipped." with a **Review** button back to the queue.
