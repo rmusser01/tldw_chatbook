@@ -1,7 +1,7 @@
 """Run the light tier's selected tests in a separate pytest invocation per file.
 
 bootstrap_profile and sandboxed suites must not share a process (TASK-32873),
-so each file gets its own. The CI contracts and larger trace suites use
+so each file gets its own. The CI contracts and larger Console suites use
 xdist workers to fit the light tier's time budget. Every failure is reported.
 """
 
@@ -15,11 +15,13 @@ import sys
 NO_TESTS_COLLECTED = 5
 # TASK-42628: the CI contracts took about 10 min serially, most of a light run.
 CONTRACT_WORKERS = ["-n", "4"]
-# These trace suites exceeded the smoke budget when run serially.
+# These suites have been qualified with four workers to meet the smoke budget.
 PARALLEL_SUITES = {
     "Tests/CI",
     "Tests/Chat/test_console_trace_action_calls.py",
+    "Tests/Chat/test_workflow_phase_wave_native.py",
     "Tests/UI/test_console_trace_recovery_after_provider_error.py",
+    "Tests/UI/test_console_workflow_controls.py",
 }
 
 
