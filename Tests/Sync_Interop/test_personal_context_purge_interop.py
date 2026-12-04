@@ -299,7 +299,8 @@ def peer(tmp_path_factory):
             text=True,
         )
         try:
-            ready = _wait_json(directory / "ready.json", process)
+            # A cold peer runs the full PostgreSQL auth migrations before binding.
+            ready = _wait_json(directory / "ready.json", process, timeout=360)
             assert ready["sync_source"] == str(
                 root / "tldw_Server_API/app/core/Sync/v2/factory.py"
             )
