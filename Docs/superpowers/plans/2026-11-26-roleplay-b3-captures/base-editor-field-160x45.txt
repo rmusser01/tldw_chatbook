@@ -1,0 +1,45 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm · editing                                                                         No chat provider · Settings ›   Local
+Characters — who the AI plays · 28
+ Modes:    Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                                                              │
+│ ╭─ Characters 28 ─────────────────────╮╭────────────────────────────────────────────────────────────────────────────╮┌─────────────────────────────────────┐ │
+│ │  Library                 Import… <  ││                     ▸ Try a test chat (nothing saved)                      ││                                     │ │
+│ │ │ Search…            Name Tag + New ││ Character Editor                                                           ││  Inspector                       >  │ │
+│ │     Ada (Debugging Partner)         ││  Context: whole character  Generate whole character…                       ││ Selected: Brother Anselm            │ │
+│ │     ARIA-7                          ││  Name                                                                      ││ Type: character                     │ │
+│ │  ▸  Brother Anselm                  ││  ┌─────────────────────────────────────────────────────────────────────┐   ││ Validation: editing...              │ │
+│ │     Captain Isolde Varga            ││  │  Brother Anselm                                                     │   ││ Conversations (0)                   │ │
+│ │     Chef Auguste                    ││  └─────────────────────────────────────────────────────────────────────┘   ││   Search this character's chats     │ │
+│ │     Coach Pemberton                 ││  First message  Generate                                                   ││  No saved conversations.            │ │
+│ │     Default Assistant               ││  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎   ││                                     │ │
+│ │     Detective Rosa Calderón         ││  ▊ Peace be with you. Now taste this and tell me it isn't divine.      ▎   ││ Readiness                           │ │
+│ │     Dungeon Master Vex              ││  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ ▂ ││ Chat now blocked: openai is not     │ │
+│ │     Grumpy Barista Bot              ││  Description  Generate                                                     ││ ready: Missing API key. Set         │ │
+│ │     Hana Kobayashi                  ││  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎   ││ OPENAI_API_KEY or add api_key under │ │
+│ │     Kestrel                         ││  ▊ A monastery brewer with strong opinions about hops and theology.    ▎   ││ [api_settings.openai].              │ │
+│ │     Lady Evangeline Thornwood       ││  ▊                                                                     ▎   ││              Chat now               │ │
+│ │     Luna — Night Marke…une Teller   ││  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎   ││        Send to Console draft        │ │
+│ │     Marisol the Herbalist           ││  Personality  Generate                                                     ││             Export JSON             │ │
+│ │     Mo                              ││  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎   ││             Export PNG              │ │
+│ │     Nyx                             ││  ▊                                                                     ▎   ││          Export Actor Pack          │ │
+│ │     Old Man Willow                  ││  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎   ││              Duplicate              │ │
+│ │     Pip the Courier                 ││  System prompt  Generate                                                   ││               Delete                │ │
+│ │     pixel-migu                      ││  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎   ││            Manage Buddy             │ │
+│ │     Professor Bartholo…th Archive   ││  ▊                                                                     ▎   ││             Show Buddy              │ │
+│ │     Samira “Sammy” Vadem            ││  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎   ││             Close Buddy             │ │
+│ │     Ser Corwin of the Ashen Vale    ││                                                                            ││            Disable Buddy            │ │
+│ │     Sir Reginald the Unready        ││  Voice & Speech                                                            ││                                     │ │
+│ │     Spanish Tutor Elena             ││  Use global default                                                   ▼    ││                                     │ │
+│ │     The Lighthouse Keeper           ││  Using the global speech default.                                          ││                                     │ │
+│ │     Wren Halloway                   ││                                                                            ││                                     │ │
+│ │     Zed, the Retired Assassin       ││    Save     Cancel                                                         ││                                     │ │
+│ │                                     ││                             ▸ Dictionaries (0)                             ││                                     │ │
+│ │                                     ││                             ▸ World Books (0)                              ││                                     │ │
+│ ╰────────────────────────── #3 of 28 ─╯╰────────────────────────────────────────────────────────────────────────────╯└─────────────────────────────────────┘ │
+│                                                                                                                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  ctrl+n new | ctrl+f search | ctrl+s save | esc back | ctrl+enter Send to Console draft | f6 pane | c/p/d/l mode | [ ] mode | F1 · Ctrl+P · Ctrl+Q

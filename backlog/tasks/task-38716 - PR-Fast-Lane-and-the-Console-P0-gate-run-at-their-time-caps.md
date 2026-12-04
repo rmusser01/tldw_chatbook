@@ -58,4 +58,6 @@ Both jobs are back where TASK-34916 and TASK-34986 started. Those tasks fixed it
 - 1 skipped.
 
 **Console P0 regression gate.** It was cancelled at its 20-minute cap on #3412: job 127602265822 in run 42127370254, branch fu/r8-endpoint, started 23:32:24Z, cancelled 23:52:42Z (20.3 min).
+
+- 2026-12-03 (Roleplay frame B3, TASK-33910.5): one more data point, filed here instead of a new task. On PR #3981 (label ci:full, run 47183209854, a heavily loaded day with 50+ queued runs repo-wide), `PR Fast Lane` (job 144547741637, started 21:03:10Z) was cancelled at 21:38:25Z (35.2 min) at 84% of its tests. Its slowest file was `Tests/UI/test_mcp_workbench.py`, at about 630 s under runner contention. B3 adds only seconds to this lane, and the lane was also red on dev's four module-ratchet rows. The cap overrun exists on dev today; B3 does not fix it.
 <!-- SECTION:NOTES:END -->

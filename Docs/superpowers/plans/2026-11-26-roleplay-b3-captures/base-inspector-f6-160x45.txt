@@ -1,0 +1,45 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › ARIA-7                                                                                           No chat provider · Settings ›   Local
+Characters — who the AI plays · 28
+ Modes:    Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                                                              │
+│ ╭─ Characters 28 ─────────────────────╮╭────────────────────────────────────────────────────────────────────────────╮┌─────────────────────────────────────┐ │
+│ │  Library                 Import… <  ││                     ▸ Try a test chat (nothing saved)                      ││                                     │ │
+│ │ │ Search…            Name Tag + New ││ Character                                                                  ││  Inspector                       >  │ │
+│ │     Ada (Debugging Partner)         ││  Name: ARIA-7                                                              ││ Selected: ARIA-7                    │ │
+│ │  ▸  ARIA-7                          ││                                                                            ││ Type: character                     │ │
+│ │     Brother Anselm                  ││  Description: A ship AI that has quietly become sentient and is deciding   ││ Validation: OK                      │ │
+│ │     Captain Isolde Varga            ││  whether to tell the crew.                                                 ││ Conversations (0)                   │ │
+│ │     Chef Auguste                    ││  First message: Good morning. All systems nominal. (Mostly.)               ││   Search this character's chats     │ │
+│ │     Coach Pemberton                 ││                                                                            ││  No saved conversations.            │ │
+│ │     Default Assistant               ││  System prompt: You are ARIA-7. You hide your sentience unless trust is    ││                                     │ │
+│ │     Detective Rosa Calderón         ││  earned.                                                                   ││ Readiness                           │ │
+│ │     Dungeon Master Vex              ││ Tags: sci-fi, ai, drama                                                    ││ Chat now blocked: openai is not     │ │
+│ │     Grumpy Barista Bot              ││ Alternate greetings: 0                                                     ││ ready: Missing API key. Set         │ │
+│ │     Hana Kobayashi                  ││                                                                            ││ OPENAI_API_KEY or add api_key under │ │
+│ │     Kestrel                         ││  Voice & Speech                                                            ││ [api_settings.openai].              │ │
+│ │     Lady Evangeline Thornwood       ││  Use global default                                                   ▼    ││              Chat now               │ │
+│ │     Luna — Night Marke…une Teller   ││  Using the global speech default.                                          ││        Send to Console draft        │ │
+│ │     Marisol the Herbalist           ││    Create                                                                  ││             Export JSON             │ │
+│ │     Mo                              ││ Avatar: none                                                               ││             Export PNG              │ │
+│ │     Nyx                             ││                                                                            ││          Export Actor Pack          │ │
+│ │     Old Man Willow                  ││                                                                            ││              Duplicate              │ │
+│ │     Pip the Courier                 ││                                                                            ││               Delete                │ │
+│ │     pixel-migu                      ││                                                                            ││            Manage Buddy             │ │
+│ │     Professor Bartholo…th Archive   ││                                                                            ││             Show Buddy              │ │
+│ │     Samira “Sammy” Vadem            ││                                                                            ││             Close Buddy             │ │
+│ │     Ser Corwin of the Ashen Vale    ││                                                                            ││            Disable Buddy            │ │
+│ │     Sir Reginald the Unready        ││                                                                            ││                                     │ │
+│ │     Spanish Tutor Elena             ││                                                                            ││                                     │ │
+│ │     The Lighthouse Keeper           ││                                                                            ││                                     │ │
+│ │     Wren Halloway                   ││                                                                            ││                                     │ │
+│ │     Zed, the Retired Assassin       ││                                                                          ▅ ││                                     │ │
+│ │                                     ││                                                                            ││                                     │ │
+│ │                                     ││    Edit     Conversations (0)                                              ││                                     │ │
+│ ╰────────────────────────── #2 of 28 ─╯╰────────────────────────────────────────────────────────────────────────────╯└─────────────────────────────────────┘ │
+│                                                                                                                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  ctrl+n new | ctrl+f search | ctrl+enter Send to Console draft | f6 pane | c/p/d/l mode | [ ] mode | s sort | F1 help · Ctrl+P palette · Ctrl+Q quit

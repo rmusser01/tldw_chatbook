@@ -1,0 +1,45 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm                                                                            Chat provider not ready · Settings ›   Local
+Characters — who the AI plays · 1
+ Kind:     Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                                                              │
+│ ╭─ Characters 1 of 28 ────────────────╮╭────────────────────────────────────────────────────────────────────────────╮┌─────────────────────────────────────┐ │
+│ │  Library                 Import… <  ││                     ▸ Try a test chat (nothing saved)                      ││                                     │ │
+│ │ █ Isol          Relevance Tag + New ││ Character                                                                  ││  Inspector                       >  │ │
+│ │     Captain Isolde Varga            ││  Name: Brother Anselm                                                      ││ Selected: Brother Anselm            │ │
+│ │                                     ││                                                                            ││ Type: character                     │ │
+│ │                                     ││  Description: A monastery brewer with strong opinions about hops and       ││ Validation: OK                      │ │
+│ │                                     ││  theology.                                                                 ││ Conversations (0)                   │ │
+│ │                                     ││  First message: Peace be with you. Now taste this and tell me it isn't     ││   Search this character's chats     │ │
+│ │                                     ││  divine.                                                                   ││  No saved conversations.            │ │
+│ │                                     ││ Tags: historical, comedy                                                   ││                                     │ │
+│ │                                     ││ Alternate greetings: 0                                                     ││ Readiness                           │ │
+│ │                                     ││                                                                            ││ Chat now blocked: openai is not     │ │
+│ │                                     ││  Voice & Speech                                                            ││ ready: Missing API key. Set         │ │
+│ │                                     ││  Use global default                                                   ▼    ││ OPENAI_API_KEY or add api_key under │ │
+│ │                                     ││  Using the global speech default.                                          ││ [api_settings.openai].              │ │
+│ │                                     ││    Create                                                                  ││              Chat now               │ │
+│ │                                     ││ Avatar: none                                                               ││        Send to Console draft        │ │
+│ │                                     ││                                                                            ││             Export JSON             │ │
+│ │                                     ││                                                                            ││             Export PNG              │ │
+│ │                                     ││                                                                            ││          Export Actor Pack          │ │
+│ │                                     ││                                                                            ││              Duplicate              │ │
+│ │                                     ││                                                                            ││               Delete                │ │
+│ │                                     ││                                                                            ││            Manage Buddy             │ │
+│ │                                     ││                                                                            ││             Show Buddy              │ │
+│ │                                     ││                                                                            ││             Close Buddy             │ │
+│ │                                     ││                                                                            ││            Disable Buddy            │ │
+│ │                                     ││                                                                            ││                                     │ │
+│ │                                     ││                                                                            ││                                     │ │
+│ │                                     ││                                                                            ││                                     │ │
+│ │                                     ││                                                                            ││                                     │ │
+│ │                                     ││                                                                            ││                                     │ │
+│ │                                     ││                                                                          ▇ ││                                     │ │
+│ │                                     ││    Edit     Conversations (0)                                              ││                                     │ │
+│ ╰─────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────╯└─────────────────────────────────────┘ │
+│                                                                                                                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | enter go to list | esc leave field | after esc: c/p/d/l n i | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit
