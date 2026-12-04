@@ -19,6 +19,7 @@ budget.
 from __future__ import annotations
 
 from collections.abc import Callable
+import inspect
 import time
 from typing import Any
 
@@ -71,6 +72,14 @@ class _FakeServerFlashcardsClient:
     This is the one seam that is faked: the wire. The service, the scope
     router and the handler are the production objects, so every keyword the
     handler passes is checked by the real signatures.
+
+    The fake has to stay inside the real client's signatures as well, or it
+    hides a bad call the way the old handler fakes did:
+    ``test_fake_server_client_takes_only_real_client_parameters`` checks each
+    method here against the ``TLDWAPIClient`` method of the same name.
+    ``list_flashcard_decks`` answers a scope the way the server's
+    ``GET /api/v1/flashcards/decks`` does, so a deck request that names no
+    workspace never returns a workspace deck.
     """
 
     def __init__(self) -> None:
@@ -104,12 +113,14 @@ class _FakeServerFlashcardsClient:
         items = list(self.decks)
         if workspace_id is not None:
             items = [deck for deck in items if deck.get("workspace_id") == workspace_id]
-        elif include_workspace_items is False:
+        elif not include_workspace_items:
+            # False is the server's default: a request that leaves the flag
+            # out gets the global decks only, never a mixed page.
             items = [deck for deck in items if deck.get("workspace_id") is None]
         return items[offset : offset + limit]
 
-    async def create_flashcard_deck(self, request: Any):
-        payload = request.model_dump(mode="json")
+    async def create_flashcard_deck(self, request_data: Any):
+        payload = request_data.model_dump(mode="json")
         self.calls.append(("create_flashcard_deck", payload))
         deck = {
             "id": 9,
@@ -129,8 +140,8 @@ class _FakeServerFlashcardsClient:
         ]
         return {"items": items[offset : offset + limit]}
 
-    async def create_flashcard(self, request: Any):
-        payload = request.model_dump(mode="json")
+    async def create_flashcard(self, request_data: Any):
+        payload = request_data.model_dump(mode="json")
         self.calls.append(("create_flashcard", payload))
         card = {
             "uuid": f"card-{len(self.cards) + 1}",
@@ -218,6 +229,19 @@ def _deck_options(app) -> list[str]:
         for option in app.screen.query_one("#deck-select", Select)._options
         if not str(option[1]).startswith("Select.")
     ]
+
+
+def _deck_request_scopes(
+    client: _FakeServerFlashcardsClient,
+) -> list[tuple[str | None, bool | None]]:
+    """``(workspace_id, include_workspace_items)`` of each deck request, as sent."""
+    scopes: list[tuple[str | None, bool | None]] = []
+    for name, arguments in client.calls:
+        if name != "list_flashcard_decks":
+            continue
+        _deleted, workspace_id, include_workspace_items, _limit, _offset = arguments
+        scopes.append((workspace_id, include_workspace_items))
+    return scopes
 
 
 def _is_blank(value: Any) -> bool:
@@ -403,8 +427,9 @@ async def test_real_service_create_deck_select_deck_and_add_card_in_local_mode()
 @pytest.mark.asyncio
 async def test_real_service_workspace_scope_lists_and_creates_through_real_signatures():
     """Workspace scope (server mode) goes through the real ``ServerStudyService``:
-    decks are scope-filtered by ``list_decks``; the card list and create for the
-    selected deck pass only what the real signatures accept."""
+    the deck picker asks the client for the workspace's own page (TASK-44246)
+    and ``list_decks`` keeps only that scope's rows; the card list and create
+    for the selected deck pass only what the real signatures accept."""
     client = _FakeServerFlashcardsClient()
     app, _db = _build_real_study_app(runtime="server", server_client=client)
 
@@ -425,7 +450,8 @@ async def test_real_service_workspace_scope_lists_and_creates_through_real_signa
         )
         controller = app.screen.query_one(StudyWindow).flashcards_controller
 
-        # the workspace deck only (scope-filtered by the real list_decks)
+        # the workspace deck only: asked for by scope, and scope-checked
+        # again by the real list_decks
         await _wait_until(
             pilot, lambda: _deck_options(app) == ["8"], what="the workspace deck list"
         )
@@ -458,6 +484,56 @@ async def test_real_service_workspace_scope_lists_and_creates_through_real_signa
 
         created = [call for call in client.calls if call[0] == "create_flashcard"]
         assert len(created) == 1 and created[0][1]["deck_id"] == 8
+
+        # The deck scope went over the wire (TASK-44246); it was not merely
+        # accepted. Every deck request that names a workspace names this one
+        # and asks for no global rows with it, and no request asks for a mixed
+        # page. The requests that name no workspace are the dashboard's, made
+        # in the global scope before the switch; the fake answers those with
+        # global decks only, so deck 8 above came from a scoped request.
+        deck_scopes = _deck_request_scopes(client)
+        assert {scope for scope in deck_scopes if scope[0] is not None} == {
+            ("workspace-1", False)
+        }, deck_scopes
+        assert not any(mixed for _workspace_id, mixed in deck_scopes), deck_scopes
+
+
+def test_fake_server_client_takes_only_real_client_parameters():
+    """A parameter only the fake takes would let a bad call pass here.
+
+    That is the failure this file exists for, one layer down: the handler
+    fakes took ``scope_type``, which the real service rejects. So every
+    parameter of every fake method must be one the ``TLDWAPIClient`` method of
+    the same name takes, with the same kind and default. The fake may take
+    fewer (a call that uses one it lacks fails with ``TypeError`` until the
+    fake models it), never more, and never ``**kwargs``.
+    """
+    from tldw_chatbook.tldw_api import TLDWAPIClient
+
+    def parameters(function: Callable[..., Any]) -> dict[str, tuple[Any, Any]]:
+        return {
+            parameter.name: (parameter.kind, parameter.default)
+            for parameter in inspect.signature(function).parameters.values()
+        }
+
+    fake_methods = {
+        name: member
+        for name, member in vars(_FakeServerFlashcardsClient).items()
+        if inspect.iscoroutinefunction(member)
+    }
+    assert fake_methods, "the fake client has no methods to check"
+    for name, fake_method in fake_methods.items():
+        real_method = getattr(TLDWAPIClient, name)
+        real = parameters(real_method)
+        only_fake = sorted(
+            parameter
+            for parameter, shape in parameters(fake_method).items()
+            if real.get(parameter) != shape
+        )
+        assert not only_fake, (
+            f"_FakeServerFlashcardsClient.{name} takes {only_fake} unlike "
+            f"TLDWAPIClient.{name}{inspect.signature(real_method)}"
+        )
 
 
 # --- TASK-36949.2 review M-2: the dashboard's no-scope-service fallback -------
