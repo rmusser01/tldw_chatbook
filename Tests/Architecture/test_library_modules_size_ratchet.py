@@ -322,8 +322,10 @@ _BUDGETS: dict[str, int] = {
     # header "Cancel remaining (N)" is routed to the registry
     # (`_cancel_library_ingest_batch_remaining`, which leaves a transcription
     # whose executor hand-off is in flight to start) and the settle receipt
-    # counts cancelled files: 3297 -> 3332 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3332,
+    # counts cancelled files: 3297 -> 3332 (measured). Fix round 1 (review
+    # Minor 4): a receipt with cancellations also states "0 imported" (AC#5):
+    # 3332 -> 3334 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3334,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A
