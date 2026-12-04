@@ -3699,18 +3699,24 @@ class PersonalContextRepository(RepositoryKeyCustody):
 
     def read_export_snapshot(
         self,
+        *,
+        include_proposals: bool = True,
     ) -> tuple[
         ProfileManifest,
         tuple[ProfileScope, ...],
         tuple[ProfileRecord, ...],
         tuple[ProfileProposal, ...],
     ]:
-        """Read all canonical export heads from one SQLite snapshot."""
+        """Read authenticated heads in one transaction, with proposals for full exports."""
 
         with self._connection() as connection:
-            return self._read_export_snapshot(connection)
+            return self._read_export_snapshot(
+                connection, include_proposals=include_proposals
+            )
 
-    def _read_export_snapshot(self, connection: sqlite3.Connection) -> tuple:
+    def _read_export_snapshot(
+        self, connection: sqlite3.Connection, *, include_proposals: bool
+    ) -> tuple:
         try:
             connection.execute("BEGIN")
             self._require_legacy_on_connection(
@@ -3776,7 +3782,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                         connection=connection,
                     )
                 )
-                for row in current_rows("proposal")
+                for row in (current_rows("proposal") if include_proposals else ())
             )
             connection.commit()
             return manifest, scopes, records, proposals

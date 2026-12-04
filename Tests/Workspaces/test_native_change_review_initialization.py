@@ -12,6 +12,7 @@ from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_turn_context import capture_change_review_admission
 from tldw_chatbook.Workspaces.change_review_consent import RootReadinessState
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -926,6 +927,7 @@ def _console_rig(h, monkeypatch, tmp_path):
         store.persistence.db
     )
     h.runtime.set_chat_store(store)
+    bind_runtime_app(controller, h.runtime)
     h.runtime.set_chat_controller(controller)
     h.registry.create_workspace(workspace_id="elsewhere", name="Elsewhere")
 

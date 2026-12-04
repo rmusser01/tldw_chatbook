@@ -19,6 +19,7 @@ from Tests.Chat.test_console_fleet_wake import (
     _survivor,
     _terminal_subagent_run,
 )
+from Tests.Chat.console_controller_factory import bind_runtime_app, bound_app
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
@@ -27,10 +28,11 @@ def _attach_runtime(controller):
     """Attach the same native runtime sources before these consuming tests send."""
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
-    runtime = ConsoleRuntime(app=getattr(controller, "app", None))
+    runtime = ConsoleRuntime(app=bound_app(controller))
     runtime.set_chat_store(controller.store)
     runtime.set_provider_gateway(controller.provider_gateway)
     runtime.set_agent_bridge(controller._agent_bridge)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     return runtime
 

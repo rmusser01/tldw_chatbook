@@ -28,7 +28,8 @@ The same page lets you:
   searches Dreams runs, and it fills `{region}` in a tracked question's
   search. A story is labelled with it as its location only when it
   literally appears in the story's source text — a location is never
-  guessed;
+  guessed. After **Enter** the field shows the region as it was stored, for
+  example with repeated spaces folded into one;
 - manage **your topics**: add a topic you care about with a weight
   (default 0.5), or remove one. Topics you add are yours — the signal
   refresh at the start of each cycle never overwrites them. Goals are

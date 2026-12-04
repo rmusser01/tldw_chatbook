@@ -393,3 +393,46 @@ def test_a_raising_progress_callback_cannot_destroy_the_run(targets):
     assert len(conversations) == 2
     assert [c.turns[0].reply for c in conversations] == ["ok-1", "ok-2"]
     assert not any(c.error for c in conversations)
+
+
+@pytest.mark.asyncio
+async def test_blocked_large_grid_bounds_live_tasks_and_stops_new_calls(targets):
+    import threading
+    from tldw_chatbook.Evals.character_probe.runner import CancelToken
+
+    entered = threading.Event()
+    release = threading.Event()
+    token = CancelToken()
+    calls = []
+    progress = []
+
+    def chat(**kwargs):
+        calls.append(kwargs["seed"])
+        entered.set()
+        assert release.wait(5)
+        return "done"
+
+    probe_set = ProbeSet(probes=(Probe(turns=("Question",)),))
+    before = set(asyncio.all_tasks())
+    running = asyncio.create_task(
+        CharacterProbeRunner(chat, token).run(
+            [_card()],
+            probe_set,
+            targets,
+            _config(samples_per_cell=4000, seed=10, concurrency=1),
+            progress=lambda done, total: progress.append((done, total)),
+        )
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        live_at_first_call = len(asyncio.all_tasks() - before)
+    finally:
+        token.cancel()
+        release.set()
+    evidence = await running
+    assert live_at_first_call <= 3
+    assert len(evidence) == 4000
+    assert [c.sample_index for c in evidence] == list(range(4000))
+    assert calls == [10]
+    assert progress == [(i, 4000) for i in range(1, 4001)]
+    assert not (asyncio.all_tasks() - before)

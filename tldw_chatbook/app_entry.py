@@ -735,7 +735,7 @@ def main_cli_runner() -> object:
             loguru_logger.error("\nFor development installations:")
             loguru_logger.error('  pip install -e ".[web]"')
             loguru_logger.error("\n" + "=" * 60 + "\n")
-            return
+            return 1
 
         loguru_logger.info("Starting tldw_chatbook in web server mode")
         run_web_server(

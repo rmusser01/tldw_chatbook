@@ -54,6 +54,7 @@ from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from Tests.Chat.console_controller_factory import bind_fleet_marks, bind_runtime_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -101,8 +102,10 @@ class _WakeRig:
     def _wire(self) -> None:
         self.runtime = ConsoleRuntime(self.app)
         self.runtime.set_chat_store(self.store)
+        bind_runtime_app(self.controller, self.runtime)
         self.runtime.set_chat_controller(self.controller)
-        self.controller.fleet_wake.wire(app=self.app)
+        bind_fleet_marks(self.controller, self.app)
+        self.controller.fleet_wake.wire()
 
     def _remember_conversation(self) -> None:
         session = next(s for s in self.store.sessions() if s.id == _SESSION)

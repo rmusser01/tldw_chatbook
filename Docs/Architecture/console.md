@@ -566,6 +566,8 @@ TASK33621.102: command work is not accepted-turn custody.
 
 ## Crash and dispatch recovery
 
+When opening a conversation, the transcript loads the primary run history for its markers. The overview and fleet share a separate worker read. It selects the latest primary, its step count and five visible steps, and the last meaningful detail for each child from one SQLite snapshot. Both inline legacy steps and newer step rows are included.
+
 Interrupted turns persist a `ProviderContinuationCheckpoint`; the resume path validates the target/settings and stamps visible warnings, offering retry or discard. `ConsoleDispatchRecoveryState` plus the recovery region present retry/discard from the durable `ConsoleDispatchCheckpoint`. The 0.2 s transcript sync timer plus a 1 s "survivor tick" keep sub-agent activity visible after the primary turn settles.
 
 Native handoff freezes two identities before admission (`console_library_destination.resolve_console_destination`): the exact selected provider and the canonical execution provider/protocol/full credential-free API base. The latter tuple lives in destination JSON V2 inside the existing dispatch column; the display origin stays origin-only. Ephemeral session-only bases never enter that tuple. `ConsoleTurnContext` copies it, and dispatch retry compares the entire destination. The 2048-byte destination limit is unchanged.

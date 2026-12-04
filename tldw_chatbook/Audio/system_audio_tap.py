@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -202,22 +203,6 @@ def dev_helper_path(data_dir: Path) -> Path:
     return Path(data_dir) / "bin" / f"{HELPER_NAME}-{digest}"
 
 
-def _discard_partial_helper(target) -> None:
-    """Remove a compile output that was never proven complete.
-
-    ``ensure_helper`` short-circuits on ``target.exists()``, so an output
-    ``swiftc`` had already begun writing when the compile timed out (or
-    failed after producing something) would be accepted by every later
-    call -- Meetings would relaunch the same truncated helper forever
-    instead of recompiling it. Best effort: a target we cannot remove is
-    no worse than before.
-    """
-    try:
-        target.unlink()
-    except OSError:
-        pass
-
-
 def ensure_helper(
     data_dir: Path,
     *,
@@ -254,26 +239,30 @@ def ensure_helper(
     if swiftc is None:
         return None
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        result = run(
-            [swiftc, "-O", "-o", str(target), str(helper_source_path()),
-             "-framework", "CoreAudio", "-framework", "AVFoundation"],
-            capture_output=True, text=True,
-            timeout=SWIFTC_COMPILE_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
-        logger.warning(
-            "audiotap helper compile timed out after {}s", SWIFTC_COMPILE_TIMEOUT_SECONDS
-        )
-        _discard_partial_helper(target)
-        return None
-    if getattr(result, "returncode", 1) != 0 or not target.exists():
-        logger.warning(
-            "audiotap helper compile failed: {}",
-            redact_user_paths(str(getattr(result, "stderr", ""))),
-        )
-        _discard_partial_helper(target)
-        return None
+    # Compile beside the cache entry so publication is a single rename. Another
+    # process may prepare the same source independently. Neither can read or
+    # delete the other's intermediate output, even if a compiler is killed.
+    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+        output = Path(staging) / target.name
+        try:
+            result = run(
+                [swiftc, "-O", "-o", str(output), str(helper_source_path()),
+                 "-framework", "CoreAudio", "-framework", "AVFoundation"],
+                capture_output=True, text=True,
+                timeout=SWIFTC_COMPILE_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "audiotap helper compile timed out after {}s", SWIFTC_COMPILE_TIMEOUT_SECONDS
+            )
+            return None
+        if getattr(result, "returncode", 1) != 0 or not output.is_file():
+            logger.warning(
+                "audiotap helper compile failed: {}",
+                redact_user_paths(str(getattr(result, "stderr", ""))),
+            )
+            return None
+        output.replace(target)
     return target
 
 

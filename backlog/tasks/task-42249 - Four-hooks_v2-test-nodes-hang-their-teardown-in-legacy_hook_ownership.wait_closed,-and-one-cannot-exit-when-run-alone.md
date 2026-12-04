@@ -4,7 +4,7 @@ title: "Four hooks_v2 test nodes hang their teardown in legacy_hook_ownership.wa
 status: To Do
 assignee: []
 created_date: 2026-11-22 00:17
-updated_date: 2026-11-22 00:17
+updated_date: 2026-12-01 02:27
 labels:
 - follow-up
 - tests
@@ -28,6 +28,8 @@ Found by the consoleb stream (TASK-42155 and TASK-42156, round 19). Four nodes l
 - `Tests/Chat/test_hooks_v2_continuations.py::test_lost_scheduler_response_never_returns_machine_work_to_queue`
 
 One of them cannot exit when run alone. This is the same mechanism as TASK-41028, which is still open (To Do) at e5626ea043; the two are filed separately and neither depends on the other.
+
+**2026-11-30 (TASK-36947.4.1).** On dev 3fd4756b9f the same test hung a 24-file `-n 4` chunk for about 13 hours, and the test alone hit a 20-minute deadline on both that dev and a branch over it. Its other two parameters, `test_mounted_stop_button_cancels_pending_stop_proposal[size0-False]` and `[size0-True]`, are flaky on both sides. Each was run alone 3 times per side. `[size0-False]` failed 2 of 3 on the branch, and 1 of 3 plus one deadline on dev. `[size0-True]` failed 2 of 3 on the branch and 1 of 3 on dev. The failures have the same shape on both sides: `assert not controller.prompt_queue_coordinator._chains`, or the `stop-entered` file missing.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

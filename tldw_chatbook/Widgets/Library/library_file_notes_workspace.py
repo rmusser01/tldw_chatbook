@@ -2235,6 +2235,18 @@ class LibraryFileNotesWorkspace(Vertical):
         """Return the current editor save state."""
         return self._save_state
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether the open file is unsaved, read from the live editor (TASK-41049).
+
+        Raises:
+            TypeError: An unknown save state, so the backup probe refuses.
+        """
+        unsaved = self.save_state in {"dirty", "saving", "conflict", "error"}
+        if not unsaved and self.save_state not in {"idle", "saved"}:
+            raise TypeError("unknown file notes state")
+        body = "" if self._opened is None else self._opened.body
+        return self._editor_widget.text != body or unsaved
+
     @property
     def reload_confirmation_active(self) -> bool:
         """Return whether destructive conflict reload awaits a decision."""

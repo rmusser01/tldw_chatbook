@@ -4,6 +4,7 @@ import importlib
 import sqlite3
 
 import pytest
+from Tests.Chat.console_controller_factory import bind_runtime_app, bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -472,10 +473,11 @@ async def test_lazy_goal_service_attachment_does_not_revoke_live_fleet_owner(tmp
 
     rig = _controller_rig(tmp_path)
     controller, ledger, gateway = rig[7], rig[2].automatic_work, rig[5]
-    runtime = ConsoleRuntime(controller.app)
+    runtime = ConsoleRuntime(bound_app(controller))
     runtime.set_chat_store(rig[3])
     runtime.set_provider_gateway(gateway)
     runtime.set_agent_bridge(rig[6])
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     gateway.stream_gate = asyncio.Event()
     controller.fleet_wake.start_recovery()

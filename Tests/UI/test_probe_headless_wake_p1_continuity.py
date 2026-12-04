@@ -15,6 +15,10 @@ into `ScreenStateStore`, and `_restore_native_console_state` rebuilds the
 store from THAT payload and never re-reads ChaChaNotes -- so a headless
 (DB-only) writer is invisible and divergent at remount.
 
+The snapshot is gone since: the app-owned runtime's store carries the history,
+and leaving Console detaches its view without shutting the controller down
+(TASK-41059). The regression tests are in `test_console_store_continuity.py`.
+
 Everything here runs through the REAL navigation API
 (`app.handle_screen_navigation(NavigateToScreen(...))`), the real
 `ChatScreen`, a real on-disk ChaChaNotes DB, and the production
@@ -34,6 +38,9 @@ from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
 from Tests.Chat.test_console_fleet_wake import _RecordingWakeGateway
+
+# The app factory reads the config that collection bound (TASK-32908).
+pytestmark = pytest.mark.bootstrap_profile
 
 HEADLESS_SYSTEM = "HEADLESS-SYSTEM-ROW-P1"
 HEADLESS_ASSISTANT = "HEADLESS-ASSISTANT-ROW-P1"
@@ -98,8 +105,12 @@ async def test_probe_p1_db_rows_written_while_console_is_unmounted(tmp_path):
         await pilot.pause()
         findings.append(f"after nav-away screen={type(app.screen).__name__}")
         assert chat not in app.screen_stack, "Console must actually unmount"
-        assert controller._shutdown_requested.is_set(), (
-            "leaving Console must shut the controller down"
+        # Since b7dd8e53f2 (2026-09-08) leaving Console only detaches its view.
+        assert controller is app.console_runtime.chat_controller, (
+            "the app-owned controller must outlive the Console screen"
+        )
+        assert not controller._shutdown_requested.is_set(), (
+            "leaving Console must not shut the controller down"
         )
 
         # ---- append rows to the conversation with NO Console mounted ----
@@ -131,7 +142,7 @@ async def test_probe_p1_db_rows_written_while_console_is_unmounted(tmp_path):
         await pilot.pause()
         chat2 = app.screen
         assert isinstance(chat2, ChatScreen), type(chat2).__name__
-        assert chat2 is not chat, "screens are never cached"
+        assert chat2 is not chat, "the probe's own screen was never installed"
         await _wait_for_selector(chat2, pilot, "#console-native-composer")
 
         store2 = chat2._console_chat_store

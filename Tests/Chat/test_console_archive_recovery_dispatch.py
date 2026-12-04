@@ -12,6 +12,7 @@ from Tests.Chat.test_archive_recovery_operations import (
 )
 from tldw_chatbook.Chat.archive_recovery.contracts import ArchiveRecoveryError
 from tldw_chatbook.Chat.archive_recovery.runtime import ArchiveRecoveryRuntime
+from Tests.Chat.console_controller_factory import bind_fleet_marks, bind_runtime_app
 
 # Native Windows profile admission precedes the fake gateway; this is a
 # bounded integration wait, not the archive service operation deadline.
@@ -255,6 +256,7 @@ async def test_real_console_native_dispatch_waits_for_exact_confirmation(
             else LibraryRagToolProvider(None)
         ),
     )
+    bind_runtime_app(controller, owner)
     owner.set_chat_controller(controller)
     controller._archive_recovery_runtime = recovery
     approval_ready = asyncio.Event()
@@ -366,7 +368,8 @@ async def test_real_console_native_dispatch_waits_for_exact_confirmation(
         )
 
         app.conversation_local_marks_service = ConversationLocalMarksService(db)
-        controller.fleet_wake.wire(app=app)
+        bind_fleet_marks(controller, app)
+        controller.fleet_wake.wire()
         proof = recovery.issue_user_proof(source.id)
         # Try carrying a genuine UI-issued proof into the real unattended
         # producer; admission must still honor the executed wake origin.
@@ -787,6 +790,7 @@ async def test_ordinary_archive_provider_requires_the_original_turn(recovery_sto
     session = store.create_session()
     controller = ConsoleChatController(store=store, provider_gateway=None)
     owner.set_chat_store(store)
+    bind_runtime_app(controller, owner)
     owner.set_chat_controller(controller)
     recovery = owner.ensure_archive_recovery()
     recovery.is_answerable = lambda session_id: session_id == session.id
@@ -852,6 +856,7 @@ async def test_console_terminal_session_close_revokes_recovery_state(recovery_st
     source = store.create_session(title="Source")
     controller = ConsoleChatController(store=store, provider_gateway=None)
     owner.set_chat_store(store)
+    bind_runtime_app(controller, owner)
     owner.set_chat_controller(controller)
     runtime = owner.ensure_archive_recovery()
     await runtime.search(source.id, {}, model_visible=False)
@@ -987,6 +992,7 @@ async def test_first_queue_edit_initializes_recovery_for_the_existing_controller
     app, _, _ = recovery_stores
     owner = app.console_runtime = ConsoleRuntime(app)
     controller = SimpleNamespace()
+    bind_runtime_app(controller, owner)
     owner.set_chat_controller(controller)
     assert owner._archive_recovery is None
     editor = ConsolePromptQueueUIController.__new__(ConsolePromptQueueUIController)

@@ -59,7 +59,21 @@ accepted edits or clear even while the parent's Changed message is queued, and
 a discarded import emits no success notification (TASK-36363).
 
 
+The audiobook generator requests WAV from the selected narrator or character
+voice. Long segments split at the configured character limit, with pauses only
+between voices and chapters. It assembles PCM in a private temporary directory
+and uses ffmpeg for compressed exports. M4B embeds the reviewed titles and
+chapter offsets in the same encode. Failure or cancellation discards staging
+files, and each completed export has its own path.
+
 ## Backends
+
+Meetings and local ingestion resolve the SpeechBrain diarization loader
+directory under the active user's `models/diarization/speechbrain` directory.
+Both use the exact model source to identify its workspace. SpeechBrain retains
+its native shared download-cache configuration and links fetched assets into
+that workspace. Starting the app in a different directory reuses the same
+workspace.
 
 | Backend | Transport | Notes |
 | --- | --- | --- |

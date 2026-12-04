@@ -8,9 +8,9 @@ echo.
 
 REM Check Python version
 echo [INFO] Checking Python version...
-python --version 2>nul
+python "%~dp0verify_higgs_installation.py" --check-python
 if %errorlevel% neq 0 (
-    echo [ERROR] Python is not installed or not in PATH
+    echo [ERROR] Python 3.12 or higher is required on PATH
     pause
     exit /b 1
 )
@@ -46,7 +46,7 @@ if %errorlevel% neq 0 (
 REM Step 2: Install Higgs Audio
 echo [INFO] Installing Higgs Audio dependencies...
 cd higgs-audio
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 if %errorlevel% neq 0 (
     echo [ERROR] Failed to install Higgs Audio requirements
     cd ..
@@ -55,7 +55,7 @@ if %errorlevel% neq 0 (
 )
 
 echo [INFO] Installing Higgs Audio...
-pip install -e .
+python -m pip install -e .
 if %errorlevel% neq 0 (
     echo [ERROR] Failed to install Higgs Audio
     cd ..
@@ -66,7 +66,7 @@ cd ..
 
 REM Step 3: Install tldw_chatbook with Higgs support
 echo [INFO] Installing tldw_chatbook with Higgs support...
-pip install -e ".[higgs_tts]"
+python -m pip install -e ".[higgs_tts]"
 if %errorlevel% neq 0 (
     echo [ERROR] Failed to install tldw_chatbook with Higgs support
     pause

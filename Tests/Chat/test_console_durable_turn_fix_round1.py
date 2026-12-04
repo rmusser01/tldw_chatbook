@@ -63,6 +63,7 @@ from tldw_chatbook.Chat.console_turn_preparation import (
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Tools.workspace_file_roots import run_file_sandbox
 from tldw_chatbook.UI.Console_Modules import retrieval as retrieval_module
+from Tests.Chat.console_controller_factory import bind_app
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
@@ -646,7 +647,7 @@ async def test_retry_anyway_follows_the_turns_automatic_library_choice(
             model="test-model",
             agent_runtime_enabled=False,
         )
-        controller.app = SimpleNamespace(library_rag_search_service=service)
+        bind_app(controller, SimpleNamespace(library_rag_search_service=service))
         owned_durable_controllers(db, controller)
         return controller
 

@@ -1,14 +1,16 @@
 """
 Example custom animation effect for TLDW CLI splash screens.
-Place this file in your project and import it in splash_animations.py
+Import this module before selecting a card that uses one of its registered effects.
 """
 
 import math
+import random
 import time
 from typing import Optional, Any
-from splash_animations import BaseEffect
+from tldw_chatbook.UI.Splash_Screens import BaseEffect, register_effect
 
 
+@register_effect("example_fire")
 class FireEffect(BaseEffect):
     """Creates an animated ASCII fire effect."""
 
@@ -86,6 +88,7 @@ class FireEffect(BaseEffect):
                     self.fire_grid[y][x] = max(0, min(1, self.fire_grid[y][x]))
 
 
+@register_effect("example_rainbow_wave")
 class RainbowWaveEffect(BaseEffect):
     """Creates a rainbow wave effect across the text."""
 
@@ -145,6 +148,7 @@ class RainbowWaveEffect(BaseEffect):
         return output
 
 
+@register_effect("example_particles")
 class ParticleEffect(BaseEffect):
     """Creates a particle system effect around the content."""
 
@@ -242,29 +246,3 @@ class ParticleEffect(BaseEffect):
 
         # Convert to string
         return "\n".join("".join(row) for row in display)
-
-
-# Example usage in splash_screen.py:
-"""
-# Import the custom effect
-from examples.custom_splash_cards.custom_animation_effect import FireEffect
-
-# Add to built_in_cards
-"fire_card": {
-    "type": "animated",
-    "effect": "fire",  # This will map to FireEffect
-    "content": get_ascii_art("default"),
-    "style": "bold red on black",
-    "fire_height": 5,
-    "animation_speed": 0.1
-}
-
-# In _start_card_animation method, add:
-elif effect_type == "fire":
-    self.effect_handler = FireEffect(
-        self,
-        content=self.card_data.get("content", self.DEFAULT_SPLASH),
-        fire_height=self.card_data.get("fire_height", 5),
-        speed=self.card_data.get("animation_speed", 0.1)
-    )
-"""

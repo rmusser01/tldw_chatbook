@@ -3210,25 +3210,24 @@ def _grep_relative_files(pattern: str | re.Pattern[str], *, workspace: Path, mod
         except (UnicodeDecodeError, OSError):
             continue
         rel = str(relative)
-        hits = []
+        hits = 0
         for i, line in enumerate(text.splitlines(), 1):
             if rx.search(line):
-                hits.append(f'{i}:{line}')
+                hits += 1
+                if mode == 'files':
+                    break
+                if mode == 'content':
+                    total += 1
+                    if len(shown) < max_results:
+                        shown.append(f'{rel}:{i}:{line}')
             elif rx_ci.search(line):
                 ci_near_total += 1
                 if ci_near_example is None:
                     ci_near_example = f'{rel}:{i}'
-        if not hits:
-            continue
-        if mode == 'content':
-            for hit in hits:
-                total += 1
-                if len(shown) < max_results:
-                    shown.append(f'{rel}:{hit}')
-        else:
+        if hits and mode != 'content':
             total += 1
             if len(shown) < max_results:
-                shown.append(rel if mode == 'files' else f'{rel}:{len(hits)}')
+                shown.append(rel if mode == 'files' else f'{rel}:{hits}')
     if total > max_results:
         shown.append(f'… ({total - max_results} more, truncated)')
     if shown:
@@ -5860,4 +5859,4 @@ REMOTE_SENSITIVE_PATHS: tuple[str, ...] = (
 #: ``build_remote_worker_bundle.expected_bundle_stamp``. The remote
 #: worker's ``ping`` echoes it so callers can confirm which bundle the
 #: remote actually executed.
-BUNDLE_SHA256 = _enter_worker_exchange("5f351a3e1cce215225e41654b19e75d38c5197e33cda76cef08cc7d4b1c0eac4")
+BUNDLE_SHA256 = _enter_worker_exchange("aa17b9724b5add5b19e9461283d553a5424b290ffcfa8a27f0e0738e13c87437")
