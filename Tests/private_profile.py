@@ -473,9 +473,12 @@ def pytest_exception_interact(node, call, report):
 
 
 #: How many of its own timeouts a test may run, counted from its first arming,
-#: before its process is ended (TASK-41029). The SIGALRM failure repeats at
-#: each timeout, so this leaves it two tries and half a timeout for the second
-#: one's unwinding; a failure's re-arm does not restart the count.
+#: before its process is ended (TASK-41029); a failure's re-arm does not
+#: restart the count. A call that times out at T has had one SIGALRM try, and
+#: its teardown gets the next one plus half a timeout to unwind. After an
+#: ordinary failure late in the first T, the re-armed alarms come T after the
+#: failure, so the teardown may get only one SIGALRM try before the backstop
+#: ends the process by name.
 _BACKSTOP_TIMEOUTS = 2.5
 
 

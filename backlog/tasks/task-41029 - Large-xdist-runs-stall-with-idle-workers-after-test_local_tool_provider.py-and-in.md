@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: '2026-12-04 05:05'
+updated_date: '2026-12-04 05:36'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -134,7 +134,7 @@ Criterion #3 stays open until the Agents and 680-file holders are shown in a sta
   None of the four reached a timeout, so the hook did not act on them.
 
 **Fix round 1 (review fu-FT-rev1, 7 Minor).**
-- **M2: the backstop counts from the first arming.** `pytest_exception_interact` marks its re-arm, and the wrapper keeps that item's first-arming time. A call that times out at T and then hangs in teardown is ended at 2.5 T, not 3.5 T.
+- **M2: the backstop counts from the first arming.** `pytest_exception_interact` marks its re-arm, and the wrapper keeps that item's first-arming time. A call that times out at T and then hangs in teardown is ended at 2.5 T, not 3.5 T. The trade (review round 2, N1): the backstop runs 2.5 T from the first arming whatever the failure. A re-arm restarts the alarm's phase, so after an ordinary (non-timeout) failure in the second half of T the teardown may get only one SIGALRM try before the backstop ends the process by name.
   - Pin `test_the_backstop_counts_from_the_first_arming`: red at 10.55 s (3 + 7.5); green inside 6.0-9.5 s.
 - **M3: private-profile parents keep their child's lead.**
   - `_extend_own_alarm` keeps the repeat interval.
