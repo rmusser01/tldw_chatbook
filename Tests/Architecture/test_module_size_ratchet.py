@@ -1508,7 +1508,10 @@ _BUDGETS: dict[str, int] = {
     # decision: expand limits, don't contort code): stderr cap and extra
     # environment on _run_status_command, any non-zero exit an error, stdout
     # vs stderr overflow, Git-missing check: 11622 -> 11658 (measured).
-    "tldw_chatbook/Notes/file_notes_git_service.py": 11658,
+    # 2026-12-03, TASK-34000.30 N-36 (UI) (owner decision: expand limits,
+    # don't contort code): escaping and bounding the diff run off the event
+    # loop: 11658 -> 11660 (measured).
+    "tldw_chatbook/Notes/file_notes_git_service.py": 11660,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
     # TASK-36950.3/.4, 2026-11-13: _run_one's fleet and run-log tool closures

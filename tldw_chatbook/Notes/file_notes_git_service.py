@@ -9507,7 +9507,9 @@ class FileNotesGitService:
                 )
                 chunks.append(chunk)
                 retained += len(chunk)
-        text, shortened = bounded_session_diff(chunks)
+        # Off the event loop: escaping and bounding a worst-case diff measured
+        # 118 ms (TASK-34000.30 N-36 UI), long enough to freeze the app.
+        text, shortened = await asyncio.to_thread(bounded_session_diff, chunks)
         return SessionGitDiff(
             staged,
             "ready" if text.strip() else "empty",

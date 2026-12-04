@@ -1055,3 +1055,34 @@ async def test_git_missing_after_trust_reads_as_unavailable(tmp_path) -> None:
     assert diff.state == "unavailable", diff
     assert diff.message and "Git is not installed" in diff.message
     assert trusted is not None
+
+
+async def test_bounding_and_escaping_run_off_the_event_loop(tmp_path, monkeypatch) -> None:
+    """TASK-34000.30 N-36 (UI): escaping and bounding a worst-case diff (480 KB
+    of ESC) measured 118 ms; on the event loop that froze the whole app while
+    View diff loaded. It runs on a worker thread. The real function is spied
+    on (it still runs). RED on dev: both calls ran on the loop's own thread."""
+    import threading
+
+    import tldw_chatbook.Notes.file_notes_git_diff as diff_module
+
+    threads: list[int] = []
+    real_bound = diff_module.bounded_session_diff
+
+    def recording_bound(chunks):
+        threads.append(threading.get_ident())
+        return real_bound(chunks)
+
+    monkeypatch.setattr(diff_module, "bounded_session_diff", recording_bound)
+    repository = _disposable_repository(tmp_path)
+    (repository.path / "tracked.md").write_text("edited\n", encoding="utf-8")
+    binding, service = await _trusted(repository, _change(1, "modified", "tracked.md"))
+    loop_thread = threading.get_ident()
+    try:
+        unstaged = await service.start_diff(binding, (1,), staged=False)
+        staged = await service.start_diff(binding, (1,), staged=True)
+    finally:
+        await service.shutdown()
+    assert unstaged.state == "ready" and "+edited" in unstaged.text
+    assert staged.state == "empty"
+    assert len(threads) == 2 and loop_thread not in threads, threads
