@@ -6,6 +6,7 @@ regions with the production ``LibraryScreen`` and consolidated stylesheet.
 """
 
 import pytest
+from textual import events
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Static
 
@@ -14,6 +15,7 @@ from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     DoubleShrinkLibraryMediaScopeService,
     GatedFailingSecondLibraryMediaScopeService,
+    GatedLibraryMediaScopeService,
     LibraryHarness,
     LibraryProductionCSSHarness,
     StaticLibraryMediaScopeService,
@@ -27,6 +29,10 @@ from Tests.UI.test_library_shell import (
 )
 from tldw_chatbook.Library.library_media_state import MediaBrowseScope
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+from tldw_chatbook.Widgets.Library.library_media_canvas import (
+    LibraryMediaRowGeometryChanged,
+    LibraryMediaRowScroll,
+)
 
 #: Wide regime: the shell grid measures >= the compact breakpoint (120).
 WIDE_SIZE = LIBRARY_TEST_SIZE  # (170, 48)
@@ -421,9 +427,69 @@ async def test_compact_media_viewer_back_wheel_scroll_cancels_stored_restore() -
         assert int(scroll.scroll_y) == 0
 
 
+async def _refresh_before_retiring_media_geometry(
+    screen, pilot, media, media_id, monkeypatch
+):
+    """Deliver the loading page's real Resize after the reordered page is accepted."""
+    browse = screen._library_media_browse_controller
+    service = GatedLibraryMediaScopeService(media)
+    service.facet_release.set()
+    monkeypatch.setattr(screen.app_instance, "media_reading_scope_service", service)
+    held = []
+    post_message = LibraryMediaRowScroll.post_message
+
+    def hold_geometry(owner, message):
+        if browse.loading and isinstance(message, LibraryMediaRowGeometryChanged):
+            held.append(message)
+            return True
+        return post_message(owner, message)
+
+    monkeypatch.setattr(LibraryMediaRowScroll, "post_message", hold_geometry)
+    sync = screen._media_controller._sync_library_media_browse_state
+    observed = []
+
+    def sync_then_deliver(focus_identity):
+        sync(focus_identity)
+        if held and not browse.loading:
+            event = held[-1]
+            held.clear()
+            old_first = event.owner.query_one("#library-media-row-0").media_id
+            observed.append((old_first, browse.retained_items[0]["id"]))
+            screen._media_controller._handle_library_media_row_geometry_changed(event)
+
+    monkeypatch.setattr(
+        screen._media_controller, "_sync_library_media_browse_state", sync_then_deliver
+    )
+    screen._media_controller._request_library_media_browse(
+        browse.mutation_refresh_scope, focus_identity=None
+    )
+    try:
+        await _wait_for_condition(
+            pilot, lambda: bool(held), message="Loading page did not publish geometry."
+        )
+        owner = held[-1].owner
+        owner.on_resize(
+            events.Resize(owner.size, owner.virtual_size, owner.container_size)
+        )
+        assert held[-1].geometry is owner.latest_geometry
+        assert held[-1].geometry.virtual_size == owner.virtual_size
+    finally:
+        service.page_release.set()
+    await _wait_for_condition(
+        pilot,
+        lambda: bool(observed),
+        message="Retiring owner did not report its geometry.",
+    )
+    old_first, accepted_first = observed[0]
+    assert old_first != media_id and accepted_first == media_id
+
+
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
-async def test_compact_media_viewer_back_survives_targeted_reorder() -> None:
+@pytest.mark.parametrize("timing", ["during-return", "after-return", "retiring-rows"])
+async def test_compact_media_viewer_back_survives_targeted_reorder(
+    timing: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = _build_media_test_app()
     media = _many_media_items()
     _seed_conversations(app, _two_conversations(), media=media)
@@ -445,14 +511,24 @@ async def test_compact_media_viewer_back_survives_targeted_reorder() -> None:
             message="Initial viewer return did not restore its Media row.",
         )
 
+        if timing == "after-return":
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen._library_pending_list_entry_focus,
+                message="Initial return did not settle.",
+            )
         backing_id = int(media_id.rsplit(":", 1)[1])
         moved = next(item for item in media if item["id"] == f"media-{backing_id}")
         moved["last_modified"] = "2030-01-01T00:00:00Z"
         controller = screen._library_media_browse_controller
-        screen._media_controller._request_library_media_browse(
-            controller.mutation_refresh_scope,
-            focus_identity=None,
-        )
+        if timing == "retiring-rows":
+            await _refresh_before_retiring_media_geometry(
+                screen, pilot, media, media_id, monkeypatch
+            )
+        else:
+            screen._media_controller._request_library_media_browse(
+                controller.mutation_refresh_scope, focus_identity=None
+            )
         await _wait_for_condition(
             pilot,
             lambda: not controller.loading,
