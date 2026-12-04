@@ -394,8 +394,14 @@ class LibraryLocalRagSearchService:
             ``(mode, disclosure label)`` read from the active profile, or
             ``None`` when a runtime is cached, the profile could not be read,
             or it kept changing under the read -- the caller then resolves
-            the runtime as before, so an unreadable profile never turns into
-            a guessed keyword search.
+            the runtime as before, so this read never turns an unreadable
+            profile into a guessed keyword search. One later path does
+            (TASK-34100.35): when that runtime also resolves to None and the
+            caller opted into the keyword fallback without the RAG extras,
+            ``_search_rag`` runs keyword search anyway, labelled "Active RAG
+            profile" (no profile name was read) and marked as the fallback
+            (the keyword-fallback diagnostic and route note), never as the
+            profile's own keyword route.
         """
         if self._rag_cache_getter() is not None:
             return None
