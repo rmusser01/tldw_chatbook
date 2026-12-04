@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: '2026-12-04 04:31'
+updated_date: '2026-12-04 05:05'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -34,7 +34,7 @@ These stalls were not re-run end to end on ecad404bd4, because each reproduction
 <!-- AC:BEGIN -->
 - [ ] #1 The task notes name a run set that reproduces each stall in the description, and that set runs to completion at `-n 4` on dev, three runs in a row
 - [x] #2 A test that blocks is reported as a pytest-timeout failure that names the test, not left as an idle worker
-- [x] #3 The task notes name the cause of each stall in the description
+- [ ] #3 The task notes name the cause of each stall in the description
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -60,7 +60,15 @@ Checked on dev a0005ed972 (2026-12-03/04), with the stall-era dev 26b2e677dd in 
 - **Still true after TASK-41135, and the gap that held the 2026-11-30 run for 13 h.** The signal method raises its failure once. If it lands in an asyncio task that is not the test's, that task dies and the test waits on. If the test blocks again on its way out (a thread pool's exit join), nothing interrupts it. Measured with `--timeout=5`: 50.01 s and 45.01 s. Under `--timeout=2`, the first shape even PASSED, after 91 s, so no failure ever re-armed the timer. A teardown after such a call has no timer left.
 - **"Idle workers in lock waits" are mostly workers with nothing left to run.** An idle xdist worker waits in execnet's `integrate_as_primary_thread` or xdist's `torun.get()`, and both are a `Condition.wait`. In the 2026-11-30 samples, three of the four workers had that shallow stack. The fourth was stuck in a test: `builtin_next` → `gen_iternext` → `kevent`, a sync fixture's teardown running an event loop.
 
-**What held each stall.**
+**What held each stall: proven by a stack or inferred.**
+- **2026-11-30 stall (not in the description; used as the live case): proven by stacks.**
+- **The 85 outside files: proven by stacks** at their base.
+- **The Agents covering set: inferred.** Its parts complete alone at base, and its set contains the outside files' two held nodes. No stack of the original stall exists.
+- **The 680-file set: inferred from code.** Two `to_thread(wait_closed)` sites or one of seven Console drains are candidates. It was not reproduced.
+- **Shared by all three described stalls: supported by dates and code.** There was no timer after a failure before TASK-41135. Each of their runs had failing nodes.
+
+Criterion #3 stays open until the Agents and 680-file holders are shown in a stack.
+
 - **2026-11-30 (`-n 4 --dist loadfile`, 13 h at 96%): reproduced on dev.** Run set: `Tests/Chat/test_hooks_v2_teardown.py` at `-n 4 --dist loadfile`, alone or with the other three files of the 11-30 chunk.
   - In `test_mounted_stop_button_cancels_pending_stop_proposal[*]`, the test fails, and then its `finally` (`disposed_mounted_hook_rig`) cannot dispose. `ConsoleRuntime._drain_ordinary_turns` (`Chat/console_runtime.py:6048`) waits for a turn's retirement and catches `CancelledError`. The `console-v2-hook-cleanup` task waits in `HookEngine._drain` → `self._native_commands.join_closed()` (`Agents/hooks_v2/engine.py:1323`). That is the only wait in `_drain` without a `cleanup_end` deadline.
   - The call then blocks until its alarm.
@@ -87,7 +95,7 @@ Checked on dev a0005ed972 (2026-12-03/04), with the stall-era dev 26b2e677dd in 
 **Criterion #2, in the test infrastructure.**
 - **What changed.** `Tests/private_profile.py` gets a `pytest_timeout_set_timer` wrapper.
   - It makes the SIGALRM failure repeat every `timeout` seconds until pytest-timeout cancels it.
-  - It also starts a daemon backstop timer. At 2.5 timeouts, if the test has not ended, the backstop names the test, writes every thread's stack to the real stderr (`_stacks_text`, main thread first) and ends the process.
+  - It also starts a daemon backstop timer. At 2.5 timeouts counted from the test's first arming (a failure's re-arm keeps that deadline), if the test has not ended, the backstop names the test, writes every thread's stack to the real stderr (`_stacks_text`, main thread first) and ends the process.
   - Under xdist the controller then reports the item as `worker 'gwN' crashed while running '<nodeid>'` and starts a new worker.
   - The thread method (Windows) is left alone, and a debugger session is respected (`is_debugging`).
 - **Pin.** `Tests/CI/test_pytest_timeout_rearm.py::test_a_blocked_test_fails_by_name_whatever_its_first_timeout_hit` runs a pytest child with three shapes: the alarm lands in another task, the alarm is followed by an exit join, and a test swallows every alarm.
@@ -98,8 +106,8 @@ Checked on dev a0005ed972 (2026-12-03/04), with the stall-era dev 26b2e677dd in 
   - Under `loadfile`/`loadscope`, xdist puts the crashed item back in the queue with its file, so it crashed again on the replacement. A test that always hangs costs one cycle per allowed restart; the release qualification passes `--max-worker-restart=3`.
 - **Registered in `Tests/conftest.py`** beside TASK-41135's import (coordinator ruling, 2026-12-04). That is a separate hunk from every open PR's conftest change; `gh pr diff`/`files`, read-only, puts the nearest at line 415, #3739.
   - New pin `test_the_root_conftest_registers_the_repeat_and_backstop`: red with the old import (only `pytest_timeout`'s implementation registered); green with the new one. The file passes plain: 3 passed.
-- **Through conftest alone** (no `-p`, the default 300 s timeout), `Tests/Chat/test_hooks_v2_teardown.py` at `-n 4` ended by itself in 1,075 s: 8 failed, 7 passed.
-  - The backstop named `[size0-True]` and `[size1-True]` ("still running 750s after its 300s timeout was armed"). Each main thread was in `_scoped_runner` → `_cancel_all_tasks`.
+- **Through conftest alone** (no `-p`, the default 300 s timeout), `Tests/Chat/test_hooks_v2_teardown.py` at `-n 4` ended by itself in 1,075 s. It printed 8 failed, 7 passed, but each backstopped node is counted twice (its call failure and xdist's crash report): 6 distinct red nodes of 13. The 9-failed figures under criterion #1 double-count the same way.
+  - The backstop named `[size0-True]` and `[size1-True]` ("still running 750s after its 300s timeout was armed"). That run predates fix round 1, when the backstop still restarted at the re-arm: 1,050 s into the test, 3.5 T. Each main thread was in `_scoped_runner` → `_cancel_all_tasks`.
   - xdist replaced both workers. No worker was left idle.
 
 **Criterion #1.** Met for the stalls below, each with three completed runs on this branch at `-n 4`. It stays open for the 680-file stall.
@@ -108,7 +116,7 @@ Checked on dev a0005ed972 (2026-12-03/04), with the stall-era dev 26b2e677dd in 
   - 339 s (9 failed, 7 passed, 3 backstops; same);
   - 69 s (6 failed, 7 passed; same);
   - and through conftest alone, at the default timeout, 1,075 s (above).
-- **Outside-files stall** (and the Agents covering stall, whose holders are the same nodes): the 88 outside-Agents files. It reproduced at 26b2e677dd (above). On this branch:
+- **Outside-files stall** (and, by inference only, the Agents covering stall, whose set contains these files): the 88 outside-Agents files. It reproduced at 26b2e677dd (above). On this branch:
   - 1,993 s (106 failed, 3698 passed, 2 skipped, 1 error; hook by `-p`);
   - 2,153 s (107 failed, 3697 passed, 2 skipped, 1 error; through conftest);
   - 2,637 s (110 failed, 3694 passed, 2 skipped, 1 error; through conftest, under load 20-39).
@@ -125,9 +133,33 @@ Checked on dev a0005ed972 (2026-12-03/04), with the stall-era dev 26b2e677dd in 
 
   None of the four reached a timeout, so the hook did not act on them.
 
-**Proposed follow-ups.**
-- `HookEngine._drain`'s `self._native_commands.join_closed()` (`Agents/hooks_v2/engine.py:1323`) has no deadline, unlike every other wait in `_drain`. With `ConsoleRuntime._drain_ordinary_turns` catching `CancelledError`, a Console disposal that meets an open hooks_v2 native-command custody never returns. `test_mounted_stop_button_cancels_pending_stop_proposal` is red on dev and hits exactly this; the backstop now ends it by name instead of a 13 h stall. The fix is product custody (ADR-285/148), not a small one: give the wait a deadline or a retained-custody exit, or have the test release the custody it opens.
-- Under `--dist loadfile` or `loadscope`, xdist re-queues a crashed test with its file, so the backstop's crash re-runs a test that always hangs once per allowed worker restart (16 by default at `-n 4`; the release qualification passes 3). A controller-side `pytest_handlecrashitem` could mark it done.
+**Fix round 1 (review fu-FT-rev1, 7 Minor).**
+- **M2: the backstop counts from the first arming.** `pytest_exception_interact` marks its re-arm, and the wrapper keeps that item's first-arming time. A call that times out at T and then hangs in teardown is ended at 2.5 T, not 3.5 T.
+  - Pin `test_the_backstop_counts_from_the_first_arming`: red at 10.55 s (3 + 7.5); green inside 6.0-9.5 s.
+- **M3: private-profile parents keep their child's lead.**
+  - `_extend_own_alarm` keeps the repeat interval.
+  - A `@private_profile_test` gets a backstop of at least T + `_CHILD_LEAD_SECONDS` + `_PARENT_RESERVE_SECONDS`.
+  - The `_DUMP_LIMIT` comment now says a child writes one dump per alarm.
+  - Pin `test_a_private_profile_parent_keeps_its_child_lead` (2 s limit, an 8 s stand-in child): red, "Timeout backstop: ... still running 5s" ended the parent while its child was in budget. Green: `1 passed`.
+- **M4: what the backstop's `os._exit` skips**, now in `_end_the_hung_test`'s docstring:
+  - the main thread's `finally` blocks, including a private-profile parent's child kill;
+  - session-fixture finalizers;
+  - `pytest_sessionfinish`: it removes the owned `tldw_test_config_*` root and runs the real-profile session check;
+  - `atexit` handlers: `real_profile_guard`'s sandbox removal and late-refusal report;
+  - JUnit, JSON and coverage output.
+
+  Under xdist the controller keeps the report and sandbox, and only the dead worker's coverage and fixtures are lost. A run without xdist loses its whole report, leaves its `tldw_test_config_*` root, and orphans children as a SIGKILL would.
+- **M5: the pin is portable and has more margin.**
+  - It is skipped where there is no SIGALRM or `killpg`.
+  - It runs at `--timeout=3`, so the second alarm comes 1.5 s before the backstop.
+  - It asserts that the main thread's stack precedes the backstop thread's.
+- **M6: one owner for the repeat.** The trailing `signal.setitimer` in `pytest_exception_interact` is removed; `pytest_timeout_set_timer` owns the repeat, and the docstring says so.
+- **M7:** criterion #3 is unticked, with each holder marked proven or inferred (above).
+- **M1:** the two follow-ups are filed: TASK-43610 and TASK-43611.
+
+**Proposed follow-ups** (filed).
+- **TASK-43611:** `HookEngine._drain`'s `self._native_commands.join_closed()` (`Agents/hooks_v2/engine.py:1323`) has no deadline, unlike every other wait in `_drain`. With `ConsoleRuntime._drain_ordinary_turns` catching `CancelledError`, a Console disposal that meets an open hooks_v2 native-command custody never returns. `test_mounted_stop_button_cancels_pending_stop_proposal` is red on dev and hits exactly this; the backstop now ends it by name instead of a 13 h stall. The fix is product custody (ADR-285/148), not a small one: give the wait a deadline or a retained-custody exit, or have the test release the custody it opens.
+- **TASK-43610:** under `--dist loadfile` or `loadscope`, xdist re-queues a crashed test with its file, so the backstop's crash re-runs a test that always hangs once per allowed worker restart (16 by default at `-n 4`; the release qualification passes 3). A controller-side `pytest_handlecrashitem` could mark it done.
 
 **Files.** `Tests/private_profile.py`, `Tests/conftest.py`, `Tests/CI/test_pytest_timeout_rearm.py`, `backlog/docs/lessons-testing-evidence.md` (lesson added).
 <!-- SECTION:NOTES:END -->
