@@ -201,7 +201,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-43106 (owner rule: raise by the change's own lines): 5,729
     # -> 5,740 (+11), search_themes opens the stable palette, beside
     # action_command_palette.
-    "tldw_chatbook/app.py": 5740,
+    # 2026-12-04, TASK-45163: 5,740 -> 5,680 (-60), the speech-stack startup
+    # diagnostic and its new thread-worker starter moved to app_speech.py
+    # behind two stubs; exact measurement.
+    "tldw_chatbook/app.py": 5680,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.

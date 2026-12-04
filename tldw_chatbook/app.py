@@ -3257,88 +3257,10 @@ class TldwCli(
         return await _speech()._close_owned_tts_resources(self)
 
     def _start_speech_stack_diagnostics_worker(self) -> None:
-        """Run `_record_speech_stack_diagnostics` on a thread worker.
-
-        TASK-45163: choosing the dictation provider can now import the
-        Parakeet source stack and read the managed model store, which is
-        over the 100 ms a UI-loop callback may take. The diagnostic only
-        reads and persists, so a thread is enough; it never fails the app.
-        """
-        self.run_worker(
-            self._record_speech_stack_diagnostics,
-            thread=True,
-            group="speech-stack-diagnostics",
-            exclusive=True,
-            exit_on_error=False,
-        )
+        _speech()._start_speech_stack_diagnostics_worker(self)
 
     def _record_speech_stack_diagnostics(self) -> None:
-        """Record this interpreter's speech-stack availability (one line).
-
-        Moved out of `on_mount` (TASK-22504): the `console_voice_input`
-        import this needs pulls the STT coordinator stack, and the
-        diagnostic is a persistent-diagnostics record, not first-frame
-        work -- `_post_mount_setup` schedules it past `_ui_ready`. The
-        body is unchanged; the function-body import below still reads the
-        LIVE module attribute, so tests that patch
-        `console_voice_input.resolve` before it runs keep reaching it.
-        """
-        # Which interpreter's speech stack this run actually has. Dictation
-        # degrades silently and differently per missing package -- without
-        # `webrtcvad` no segment can finalize mid-capture (so nothing appears
-        # until stop and no voice command can fire), and without the
-        # configured provider's package the resolver quietly picks another.
-        # Both were diagnosed only after several live rounds because the run
-        # left no record of its own environment (2026-08-01); one line here
-        # dates every future report to a specific interpreter.
-        #
-        # TASK-2110: a provider substitution is its own degradation, reported
-        # as such. The resolver's `was_overridden` (console_voice_input
-        # `resolve()`) means the configured provider's package is missing and
-        # another was substituted; recording only the substitute with
-        # `status=ok` is exactly the report that made the 2026-08-03 live gate
-        # read a degraded run as healthy. Status precedence: a substitution is
-        # `fallback` (VAD present) or `degraded-fallback` (both degradations);
-        # with no substitution the status keeps its original VAD-only meaning
-        # so the healthy path's shape is unchanged.
-        try:
-            from importlib.util import find_spec
-
-            from .Chat.console_voice_input import resolve as _resolve_dictation
-
-            # The provider dictation would actually use, not merely one that
-            # is installed: the resolver's config precedence is exactly what
-            # went wrong before, so recording its answer is the point.
-            _effective = _resolve_dictation()
-            _vad_available = find_spec("webrtcvad") is not None
-            _provider_substituted = (
-                _effective is not None and _effective.was_overridden
-            )
-            if _provider_substituted:
-                _status = "fallback" if _vad_available else "degraded-fallback"
-            else:
-                _status = "ok" if _vad_available else "degraded"
-            _speech_fields = {
-                "status": _status,
-                "provider": _effective.provider if _effective else "none",
-                "model": (_effective.model if _effective else None)
-                or "provider-default",
-            }
-            if _provider_substituted:
-                _speech_fields["configured_provider"] = (
-                    _effective.configured_provider
-                )
-            persist_event(
-                "dictation",
-                "speech_stack_available",
-                # WARNING, not ERROR: dictation still works, on a provider the
-                # user did not choose -- same severity the first-capture
-                # `VoiceProviderOverridden` toast uses for the same fact.
-                level=logging.WARNING if _provider_substituted else logging.INFO,
-                **_speech_fields,
-            )
-        except Exception:
-            pass
+        _speech()._record_speech_stack_diagnostics(self)
 
     def on_mount(self) -> None:
         """Configure logging and schedule post-mount setup."""
