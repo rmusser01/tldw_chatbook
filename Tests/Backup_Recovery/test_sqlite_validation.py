@@ -17,6 +17,8 @@ from Tests.Backup_Recovery.test_domain_owners import (  # noqa: F401
 from Tests.Backup_Recovery.test_operational_owners import STORES, operational_adapter
 from Tests.Backup_Recovery.test_participant_lifetimes import (
     local_root as local_root,  # noqa: PLC0414
+    # Register the cleanup fixture used by domain_store and study_store.
+    opened as opened,  # noqa: PLC0414
 )
 from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
 from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
