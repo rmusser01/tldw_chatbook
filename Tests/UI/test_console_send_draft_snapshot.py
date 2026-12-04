@@ -1578,6 +1578,12 @@ async def test_refusal_recovery_restore_never_overwrites_another_visible_owner(
         assert store.session_draft(session.id) == "A private draft"
         assert store.session_draft(other.id) == "B private draft"
         assert composer.draft_text() == "B private draft"
+        # The test switched the visible chat to B on purpose; let that
+        # widget swap finish before the app shuts down. Under load it was
+        # still pruning children when _shutdown gathered their tasks, which
+        # raised CancelledError after every assertion had passed (r31 review 2).
+        await pilot.pause()
+        await _wait_for_selector(console, pilot, "#console-native-composer")
 
 
 @pytest.mark.asyncio

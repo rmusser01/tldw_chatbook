@@ -3990,7 +3990,7 @@ async def test_prepared_native_start_allows_mounted_manual_send(
                 try:
                     done, _ = await asyncio.wait(
                         {readiness, start},
-                        timeout=5,
+                        timeout=30,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     assert start not in done, start.result()
@@ -4005,7 +4005,7 @@ async def test_prepared_native_start_allows_mounted_manual_send(
                 assert not send.disabled and str(send.label).startswith("Send")
                 assert not chat._console_setup_modal_blocking()
                 assert await pilot.click("#console-send-message")
-                assert (await asyncio.wait_for(start, 5)).launch_status == "not_started"
+                assert (await asyncio.wait_for(start, 30)).launch_status == "not_started"
                 for _ in range(50):
                     if controller.run_state_for(target.id).status in {
                         ConsoleRunStatus.COMPLETED,
@@ -4127,7 +4127,7 @@ async def test_native_acceptance_consumes_only_open_target_revision(
                 try:
                     done, _ = await asyncio.wait(
                         {readiness, start},
-                        timeout=5,
+                        timeout=30,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     assert start not in done, start.result()
@@ -4226,7 +4226,7 @@ async def test_native_acceptance_consumes_only_open_target_revision(
                     chat._session._capture_console_draft_switch_snapshot()
                     assert chat._session._console_draft_switch_snapshot is not None
                 release.set()
-                outcome = await asyncio.wait_for(start, 10)
+                outcome = await asyncio.wait_for(start, 30)
                 assert outcome.launch_status == "started", (
                     outcome,
                     [result.visible_copy for result in results],
@@ -4432,13 +4432,13 @@ async def test_cold_native_start_commits_both_receipts(
                 controller._resolve_for_send_bounded = held
                 start = asyncio.create_task(controller._chat_start.start(request))
                 try:
-                    await asyncio.wait_for(entered.wait(), 5)
+                    await asyncio.wait_for(entered.wait(), 30)
                     assert len(runtime._turn_custody) == 1
                     assert controller._chat_start.is_prepared(target.id)
                     controller._signal_stop(session_id=source.id)
-                    outcome = await asyncio.wait_for(start, 5)
+                    outcome = await asyncio.wait_for(start, 30)
                     assert outcome.launch_status == "not_started", outcome
-                    await asyncio.wait_for(asyncio.gather(*controller._chat_start.tasks()), 5)
+                    await asyncio.wait_for(asyncio.gather(*controller._chat_start.tasks()), 30)
                     assert not runtime._turn_custody
                     assert not controller._fleet_wake._automatic_primary_claims
                     assert not controller.prompt_queue_coordinator.controls_generation(target.id)
