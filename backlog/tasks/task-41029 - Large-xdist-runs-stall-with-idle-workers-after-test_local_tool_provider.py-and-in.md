@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: '2026-12-04 02:44'
+updated_date: '2026-12-04 04:31'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -33,8 +33,8 @@ These stalls were not re-run end to end on ecad404bd4, because each reproduction
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 The task notes name a run set that reproduces each stall in the description, and that set runs to completion at `-n 4` on dev, three runs in a row
-- [ ] #2 A test that blocks is reported as a pytest-timeout failure that names the test, not left as an idle worker
-- [ ] #3 The task notes name the cause of each stall in the description
+- [x] #2 A test that blocks is reported as a pytest-timeout failure that names the test, not left as an idle worker
+- [x] #3 The task notes name the cause of each stall in the description
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -78,7 +78,7 @@ Checked on dev a0005ed972 (2026-12-03/04), with the stall-era dev 26b2e677dd in 
   - At 94% the other two workers had finished and were waiting in execnet's `integrate_as_primary_thread`, which is the described shape: two idle, two held. I stopped the run 28 min into the hold, after the dumps.
   - A `control-peer.py serve` orphan of an unknown-peer child was alive, as reported (TASK-41030, since fixed); I killed it by its recorded PID. The unknown-peer nodes the task names were the last lines another worker printed. At that base each of them ends at its 40.0 s child bound, because the child cannot exit (TASK-40716).
 - **The Agents covering set (88% after `test_local_tool_provider.py`).** That set is `Tests/Agents` plus the same outside files. `Tests/Agents` alone at 26b2e677dd completes (194 failed, 5302 passed, 51 errors, 800 s). The 23 files around `test_local_tool_provider.py` also complete (30 failed, 929 passed, 55 s). So its stall is the outside-files stall above, reached in a 3 h run: two workers held, two waiting for work. This is inferred: the whole set takes more than the 90-minute bound.
-- **The 680-file Phase 3 set: not reproduced.** The archive-recovery file alone at 26b2e677dd completes (3 failed, 40 passed, 288 s), and 680 files are beyond the bound. Named from the code at that base, not from a stack:
+- **The 680-file Phase 3 set: not reproduced; cause inferred from code.** The archive-recovery file alone at 26b2e677dd completes (3 failed, 40 passed, 288 s), and 680 files are beyond the bound. Inferred from the code at that base, not shown in a stack:
   - an untimed teardown after a failure;
   - holding on the same `asyncio.to_thread(... wait_closed)` waits (`engine.py:1263`, and Console legacy-hook cleanup at `console_runtime.py:5277`), or on one of the seven Console drains that loop on `except asyncio.CancelledError`.
 
@@ -96,19 +96,38 @@ Checked on dev a0005ed972 (2026-12-03/04), with the stall-era dev 26b2e677dd in 
   - Green: 2 passed, child 13.7 s.
 - **Real stall, with the hook loaded by `-p Tests.private_profile`.** The run used `--timeout=90` and `-n 4 --dist loadfile`. The backstop printed `+++ Timeout backstop: ...[size0-False] still running 225s after its 90s timeout was armed`, its main-thread stack was `_scoped_runner` → `_cancel_all_tasks`, and xdist reported the crash and replaced the worker.
   - Under `loadfile`/`loadscope`, xdist puts the crashed item back in the queue with its file, so it crashed again on the replacement. A test that always hangs costs one cycle per allowed restart; the release qualification passes `--max-worker-restart=3`.
-- **Not yet active in plain runs.** The parent session registers only what `Tests/conftest.py` imports from `Tests/private_profile.py`, and open PRs (#3096, #3237, #3513, #3739, #3820) change `Tests/conftest.py`. The one line that activates it (beside TASK-41135's import, `conftest.py:321-322`; no open PR's hunk is within 90 lines) is held for the coordinator:
-  `from Tests.private_profile import (  # noqa: E402,F401` / `pytest_exception_interact,` / `pytest_timeout_set_timer,` / `)` (one name per line).
+- **Registered in `Tests/conftest.py`** beside TASK-41135's import (coordinator ruling, 2026-12-04). That is a separate hunk from every open PR's conftest change; `gh pr diff`/`files`, read-only, puts the nearest at line 415, #3739.
+  - New pin `test_the_root_conftest_registers_the_repeat_and_backstop`: red with the old import (only `pytest_timeout`'s implementation registered); green with the new one. The file passes plain: 3 passed.
+- **Through conftest alone** (no `-p`, the default 300 s timeout), `Tests/Chat/test_hooks_v2_teardown.py` at `-n 4` ended by itself in 1,075 s: 8 failed, 7 passed.
+  - The backstop named `[size0-True]` and `[size1-True]` ("still running 750s after its 300s timeout was armed"). Each main thread was in `_scoped_runner` → `_cancel_all_tasks`.
+  - xdist replaced both workers. No worker was left idle.
 
-**Criterion #1.** Three runs in a row of `Tests/Chat/test_hooks_v2_teardown.py` at `-n 4`, with the hook loaded by `-p Tests.private_profile` and `--timeout=90`, all ran to completion:
-- 9 failed, 6 passed in 344 s (2 backstops);
-- 9 failed, 7 passed in 339 s (3 backstops);
-- 6 failed, 7 passed in 69 s (none).
+**Criterion #1.** Met for the stalls below, each with three completed runs on this branch at `-n 4`. It stays open for the 680-file stall.
+- **2026-11-30 stall:** `Tests/Chat/test_hooks_v2_teardown.py`. It reproduced on dev without the hook (`q03-r1`, `D-dev-r1`). With the hook:
+  - 344 s (9 failed, 6 passed, 2 backstops; `-p`, `--timeout=90`);
+  - 339 s (9 failed, 7 passed, 3 backstops; same);
+  - 69 s (6 failed, 7 passed; same);
+  - and through conftest alone, at the default timeout, 1,075 s (above).
+- **Outside-files stall** (and the Agents covering stall, whose holders are the same nodes): the 88 outside-Agents files. It reproduced at 26b2e677dd (above). On this branch:
+  - 1,993 s (106 failed, 3698 passed, 2 skipped, 1 error; hook by `-p`);
+  - 2,153 s (107 failed, 3697 passed, 2 skipped, 1 error; through conftest);
+  - 2,637 s (110 failed, 3694 passed, 2 skipped, 1 error; through conftest, under load 20-39).
 
-Without the hook, the same file stalled under `--dist loadfile` (`q03-r1` and `D-dev-r1`). The outside-files set reproduced its stall at 26b2e677dd (above); one run of it on dev with the hook: 106 failed, 3698 passed, 2 skipped, 1 error in 1,993 s, completed, with no backstop needed (TASK-41028 has fixed both held nodes on dev). The Agents and 680-file sets were not reproduced within the bound, so criterion #1 is met for the 2026-11-30 stall and in part for the outside-files stall.
+  No backstop was needed: TASK-41028 fixed both held nodes on dev.
+- **680-file Phase 3 stall: not reproduced.** The archive-recovery file alone completes at 26b2e677dd (3 failed, 40 passed, 288 s). The 680-file set itself is beyond the 90-minute bound and its list was not recorded. The criterion stays open for it.
 
-**Not done here (proposed follow-ups).**
-- `test_mounted_stop_button_cancels_pending_stop_proposal` is red on dev, and its disposal hangs on the open hooks_v2 native-command custody. This is product custody (ADR-285/148 keeps unproven custody), so it is not a small fix: either `HookEngine._drain`'s `join_closed` needs a deadline or retained-custody exit like the other waits in `_drain`, or the test must release the custody it opens.
-- Make the activation line in `Tests/conftest.py` once the conftest PRs land.
+**Regression check** (hook loaded by conftest, against the dispatch base a0005ed972):
+- `Tests/CI` at `-n 4`: 1 failed, 2320 passed, 2 skipped, 153 s. The base gives 1 failed, 2318 passed, 2 skipped; its one failure is the same load-sensitive `test_ui_lane_hybrid.py::test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids`, which passes alone.
+- `Tests/Agents` plus the private-profile files `Tests/test_keyring_isolation.py` and `Tests/UI/test_audiobook_import_source_integrity.py`: 180 failed, 5735 passed, 4 skipped, 42 errors in 976 s. The base gives 177 failed, 5738 passed, 4 skipped, 40 errors in 767 s. Compared by JUnit ids: 184 red at head, 181 at base; 4 red only at head, 1 only at base. Rerun serially, at both sides:
+  - Red on both: the two `test_workflow_launch_freshness.py` nodes.
+  - `test_real_paused_capped_child_releases_logically_before_physical_worker[explicit_cancel]` passed.
+  - `test_real_human_wait_pauses_only_capped_child_then_wall_boundary_stops_it` failed once at head, while the outside-files run loaded the machine. The child asserted a capacity count, `assert 2 == 1`, with no timeout involved. Alone it then passed 3/3 at head and 3/3 at base.
 
-**Files.** `Tests/private_profile.py`, `Tests/CI/test_pytest_timeout_rearm.py`, `backlog/docs/lessons-testing-evidence.md` (lesson added).
+  None of the four reached a timeout, so the hook did not act on them.
+
+**Proposed follow-ups.**
+- `HookEngine._drain`'s `self._native_commands.join_closed()` (`Agents/hooks_v2/engine.py:1323`) has no deadline, unlike every other wait in `_drain`. With `ConsoleRuntime._drain_ordinary_turns` catching `CancelledError`, a Console disposal that meets an open hooks_v2 native-command custody never returns. `test_mounted_stop_button_cancels_pending_stop_proposal` is red on dev and hits exactly this; the backstop now ends it by name instead of a 13 h stall. The fix is product custody (ADR-285/148), not a small one: give the wait a deadline or a retained-custody exit, or have the test release the custody it opens.
+- Under `--dist loadfile` or `loadscope`, xdist re-queues a crashed test with its file, so the backstop's crash re-runs a test that always hangs once per allowed worker restart (16 by default at `-n 4`; the release qualification passes 3). A controller-side `pytest_handlecrashitem` could mark it done.
+
+**Files.** `Tests/private_profile.py`, `Tests/conftest.py`, `Tests/CI/test_pytest_timeout_rearm.py`, `backlog/docs/lessons-testing-evidence.md` (lesson added).
 <!-- SECTION:NOTES:END -->
