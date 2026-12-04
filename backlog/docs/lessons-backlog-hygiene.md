@@ -1545,6 +1545,12 @@ resuming an interrupted branch, search dev by the code: `git log origin/dev
 with the pre-rebase list; a commit missing from it was dropped against what dev
 already carries, and the PR's scope has changed.
 
+## A gate red on dev was already repaired in 20 open PRs, and a search by test name found none (TASK-45071, 2026-12-04)
+
+**Incident.** `test_real_service_workspace_scope_lists_and_creates_through_real_signatures` was red on dev and failed the UI gate of every pull request. A search of the open pull requests for the test's name and for `list_flashcard_decks` found no repair. The repair was there all the same: fetching the head of each of the 135 open pull requests into dev and reading the test file's blob id on each showed 20 heads with one identical repaired blob. 17 carried it as a one-file commit (eight commit ids, one `git patch-id`), three inside a larger commit. A new repair with other bytes in that hunk would have conflicted with all 20 on rebase.
+
+**What to do.** Before repairing a gate that blocks every pull request, tally the file's blob across the open heads: `git fetch origin +refs/pull/<n>/head:refs/tmp/pr<n>` for each open number, then `git rev-parse refs/tmp/pr<n>:<path>`, sorted and counted (delete `refs/tmp` afterwards). If a repair is already riding along, cherry-pick that commit unchanged as your first commit and put your own changes in a second. `git rebase` then drops the other branches' copy ("skipped previously applied commit"; `git cherry <yours> <theirs>` marks it `-`): a real rebase of PR 3945's head finished with no conflict. A copy inside a larger commit has another patch id and still conflicts wherever your second commit touches the same lines; PR 3970's head stopped on one line.
+
 ---
 
 ## An AC restated to fit your own trade-off is not met until the owner says so (TASK-33620.15.4, 2026-10-24)
