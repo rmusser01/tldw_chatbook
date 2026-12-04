@@ -1797,19 +1797,7 @@ class LibraryMediaController:
             != (geometry.size, geometry.virtual_size, geometry.container_size)
         ):
             return False
-        last_outcome = self._library_media_last_settlement_outcome
-        if (
-            last_outcome is not None
-            and last_outcome[0] == request.request_id
-            and last_outcome[2] == geometry.revision
-        ):
-            return True
-        last_exact = self._library_media_last_exact_settlement
-        if (
-            last_exact is not None
-            and last_exact[0].request_id == request.request_id
-            and last_exact[1] >= geometry.revision
-        ):
+        if self._media_state.has_return_outcome(request.request_id, geometry.revision):
             return True
         desired = request.receipt.scroll_offset
         if desired is None:
@@ -1853,13 +1841,24 @@ class LibraryMediaController:
         ):
             return
         request = self._library_media_return_settlement
-        if request is None:
-            self._disarm_library_list_entry_focus()
+        if request is not None and request.request_id != request_id:
             return
-        if request.request_id != request_id:
+        receipt = self._library_pending_list_entry_media_return
+        if request is None:
+            row_return = self._media_state.settled_row_return(receipt, outer_generation)
+            if (
+                row_return is not None
+                and self.focused is None
+                and any(
+                    canvas.has_pending_recompose_callback
+                    for canvas in self.query("#library-media-canvas")
+                )
+            ):
+                self._arm_library_list_entry_focus(media_return=row_return)
+            else:
+                self._disarm_library_list_entry_focus()
             return
         tree = self._library_media_settlement_tree()
-        receipt = self._library_pending_list_entry_media_return
         if (
             tree is None
             or receipt is None
