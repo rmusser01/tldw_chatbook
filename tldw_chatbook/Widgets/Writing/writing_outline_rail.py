@@ -246,11 +246,16 @@ class WritingOutlineRail(Tree[dict[str, Any]]):
                     manuscript_id=manuscript_id or None,
                 )
 
-            direct_scenes = (
-                ms_entry.get("direct_scenes")
-                if isinstance(ms_entry, Mapping) and "direct_scenes" in ms_entry
-                else _mapping_get(manuscript, "direct_scenes", [])
-            )
+            direct_scenes: Any = None
+            if isinstance(ms_entry, Mapping):
+                if ms_entry.get("scenes"):
+                    direct_scenes = ms_entry.get("scenes")
+                elif ms_entry.get("direct_scenes"):
+                    direct_scenes = ms_entry.get("direct_scenes")
+            if direct_scenes is None:
+                direct_scenes = _mapping_get(manuscript, "scenes", None)
+                if not direct_scenes:
+                    direct_scenes = _mapping_get(manuscript, "direct_scenes", [])
             for scene in direct_scenes or []:
                 self._add_scene_leaf(
                     ms_node,

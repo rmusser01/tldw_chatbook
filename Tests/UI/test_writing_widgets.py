@@ -12,6 +12,9 @@ from tldw_chatbook.Widgets.Writing.writing_leader_popup import WritingLeaderPopu
 from tldw_chatbook.Widgets.Writing.writing_outline_rail import WritingOutlineRail
 from tldw_chatbook.Widgets.Writing.writing_prose_editor import WritingProseEditor
 from tldw_chatbook.Widgets.detach_safe_text_area import DetachSafeTextArea
+from tldw_chatbook.Writing_Interop.writing_normalizers import (
+    normalize_writing_structure,
+)
 
 
 class _EditorHarness(App[None]):
@@ -313,6 +316,100 @@ async def test_outline_rail_structure_navigation_and_enter_behavior() -> None:
         await pilot.press("enter")
         await pilot.pause()
         assert app.opened_scenes == ["sc-1"]
+
+
+@pytest.mark.asyncio
+async def test_outline_rail_renders_normalized_flat_structure_with_direct_manuscript_scenes() -> (
+    None
+):
+    app = _OutlineHarness()
+    projects = [{"id": "proj-1", "title": "Normalized Novel", "version": 1}]
+    normalized_structure = normalize_writing_structure(
+        "local",
+        {
+            "project_id": "proj-1",
+            "manuscripts": [
+                {
+                    "id": "ms-1",
+                    "project_id": "proj-1",
+                    "title": "Book One",
+                    "version": 1,
+                    "chapters": [
+                        {
+                            "id": "ch-1",
+                            "project_id": "proj-1",
+                            "manuscript_id": "ms-1",
+                            "title": "Chapter 1",
+                            "version": 1,
+                            "scenes": [
+                                {
+                                    "id": "sc-1",
+                                    "chapter_id": "ch-1",
+                                    "title": "Chapter Scene",
+                                    "version": 2,
+                                }
+                            ],
+                        }
+                    ],
+                    "scenes": [
+                        {
+                            "id": "sc-direct",
+                            "manuscript_id": "ms-1",
+                            "chapter_id": None,
+                            "title": "Direct Manuscript Prologue",
+                            "version": 1,
+                        }
+                    ],
+                }
+            ],
+            "unassigned_chapters": [
+                {
+                    "id": "ch-loose",
+                    "project_id": "proj-1",
+                    "title": "Loose Chapter",
+                    "version": 1,
+                    "scenes": [
+                        {
+                            "id": "sc-loose",
+                            "chapter_id": "ch-loose",
+                            "title": "Loose Scene",
+                            "version": 1,
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+
+    async with app.run_test() as pilot:
+        rail = app.query_one("#rail", WritingOutlineRail)
+        rail.set_structure(
+            projects,
+            active_project_id="proj-1",
+            structure=normalized_structure,
+            active_scene_id="sc-1",
+        )
+        rail.focus()
+        await pilot.pause()
+
+        assert rail.find_node("project", "proj-1") is not None
+        assert rail.find_node("manuscript", "ms-1") is not None
+        assert rail.find_node("chapter", "ch-1") is not None
+        assert rail.find_node("scene", "sc-1") is not None
+        assert rail.find_node("chapter", "ch-loose") is not None
+        assert rail.find_node("scene", "sc-loose") is not None
+
+        direct_node = rail.find_node("scene", "sc-direct")
+        assert direct_node is not None
+        assert direct_node.data is not None
+        assert direct_node.data["kind"] == "scene"
+        assert direct_node.data["manuscript_id"] == "ms-1"
+        assert direct_node.data["chapter_id"] is None
+
+        rail.move_cursor(direct_node)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.opened_scenes == ["sc-direct"]
 
 
 @pytest.mark.asyncio
