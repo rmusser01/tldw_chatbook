@@ -3256,6 +3256,22 @@ class TldwCli(
     async def _close_owned_tts_resources(self) -> None:
         return await _speech()._close_owned_tts_resources(self)
 
+    def _start_speech_stack_diagnostics_worker(self) -> None:
+        """Run `_record_speech_stack_diagnostics` on a thread worker.
+
+        TASK-45163: choosing the dictation provider can now import the
+        Parakeet source stack and read the managed model store, which is
+        over the 100 ms a UI-loop callback may take. The diagnostic only
+        reads and persists, so a thread is enough; it never fails the app.
+        """
+        self.run_worker(
+            self._record_speech_stack_diagnostics,
+            thread=True,
+            group="speech-stack-diagnostics",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
     def _record_speech_stack_diagnostics(self) -> None:
         """Record this interpreter's speech-stack availability (one line).
 
@@ -4480,9 +4496,12 @@ class TldwCli(
 
         # TASK-22504: the speech-stack diagnostic's `console_voice_input`
         # import stays off the first-paint leg; one timer tick past ready.
+        # TASK-45163: and off the UI loop -- with the Parakeet runtime
+        # installed, `resolve()` imports the Parakeet source stack and reads
+        # the managed model store (about 0.2-0.3 s measured on Windows).
         self.set_timer(
             DEFERRED_SPEECH_STACK_DIAGNOSTICS_DELAY_SECONDS,
-            self._record_speech_stack_diagnostics,
+            self._start_speech_stack_diagnostics_worker,
         )
 
         self.loguru_logger.info("App _post_mount_setup: Post-mount setup completed.")

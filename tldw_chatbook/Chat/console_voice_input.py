@@ -40,6 +40,7 @@ from ..Utils.local_stt_providers import (  # noqa: F401 - re-exported API
     LOCAL_STT_PROVIDERS,
     installed_local_providers,
     module_installed as _module_installed,
+    normalize_provider_id,
     provider_installed as _provider_installed,
 )
 
@@ -120,13 +121,16 @@ WARMUP_DETAIL_FIRST_RUN = (
 #: raw error (errno values, cache paths, parakeet-mlx's misleading local-path
 #: fallback) goes to the log only. Dictate and Hands-free both reach this
 #: copy, so the retry names neither button, and a cause the network does not
-#: explain (a bad model name, a corrupt cache) gets the settings pointer.
+#: explain (a bad model name, a corrupt cache) gets the config pointer: no
+#: Settings panel edits the dictation engine (TASK-45163), so naming one sent
+#: users to Settings ▸ Speech & TTS, which has no transcription controls.
 WARMUP_REASON_TEMPLATE = (
     "The '{provider}' speech model could not be downloaded or loaded."
 )
 WARMUP_REMEDY = (
     "Nothing was recorded. Check your network connection and try again, or "
-    "choose another model in Settings ▸ Speech & TTS. The log has the details."
+    "pick another engine with dictation.provider in config.toml. The log has "
+    "the details."
 )
 #: Only an explicitly owned active HTTP artifact earns an inactivity failure.
 WARMUP_STALLED_REASON_TEMPLATE = (
@@ -134,8 +138,8 @@ WARMUP_STALLED_REASON_TEMPLATE = (
 )
 WARMUP_STALLED_REMEDY = (
     "Nothing was recorded. Background preparation may still be finishing. "
-    "Try again when ready, or quit to stop it. Check the network or model "
-    "in Settings ▸ Speech & TTS."
+    "Try again when ready, or quit to stop it. Check the network, or pick "
+    "another engine with dictation.provider in config.toml."
 )
 #: Chip text while a model download is visibly running. "◐ " plus this plus
 #: "1.2 GB" stays inside WARMUP_MESSAGE_MAX_CELLS.
@@ -348,6 +352,129 @@ def _dictation_model_override() -> str | None:
     return value or None
 
 
+#: The provider `resolve()` may choose over the shipped default when its model
+#: is installed (TASK-45163). Exact id, as `LOCAL_PROVIDER_MODULES` spells it.
+PARAKEET_ONNX_PROVIDER = "parakeet-onnx"
+
+#: `dictation.provider` values that mean "no explicit choice". The STTS
+#: Dictation view saves `auto` by default.
+_DICTATION_PROVIDER_UNSET = frozenset({"", "auto"})
+
+
+def _dictation_provider_override(installed: tuple[str, ...]) -> str | None:
+    """Read `dictation.provider`, the explicit dictation engine (TASK-45163).
+
+    Honoured only when it names an installed local provider. `auto` or blank
+    means no choice; a cloud provider (the STTS Dictation view offers two) is
+    ignored because the Console never sends audio off the machine; and a
+    local provider that is not installed is ignored rather than failing the
+    press, with an info line in the log. A legacy id is read through
+    `normalize_provider_id`, never written back.
+
+    Args:
+        installed: `installed_local_providers()`'s answer for this resolution.
+
+    Returns:
+        The provider to use, or `None` when there is no usable explicit choice.
+    """
+    raw = get_cli_setting("dictation", "provider", None)
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        logger.warning(
+            "dictation.provider must be a string (got {}); ignoring",
+            type(raw).__name__,
+        )
+        return None
+    value = normalize_provider_id(raw.strip())
+    if value in _DICTATION_PROVIDER_UNSET:
+        return None
+    if value in installed:
+        return value
+    logger.info(
+        "dictation.provider '{}' is not an installed local engine; ignoring it",
+        value,
+    )
+    return None
+
+
+def _parakeet_source_ready(model: str | None) -> bool:
+    """Whether Parakeet ONNX has a local model to load for this dictation.
+
+    Asks `STT.parakeet_sources.parakeet_source_available` about the exact
+    root the Console's Parakeet path would load: `model` (or Parakeet v2 when
+    unset) at `transcription.default_precision`, the same two values
+    `TranscriptionService.transcribe_buffer` resolves. A `model` that is not
+    a Parakeet model (a Whisper name in `dictation.model`) has no root, so
+    the answer is False and dictation stays on faster-whisper.
+
+    Imported here, not at module top: the Parakeet source stack pulls in the
+    model-artifact store, and `resolve()` runs at app start. Callers reach
+    this only once `parakeet-onnx` is installed. Config reads go through this
+    module's `get_cli_setting`, the seam tests patch.
+
+    Args:
+        model: The `dictation.model` override, or `None`.
+
+    Returns:
+        True when a source exists; False when none does, or when looking
+        failed (logged), so a probe fault never breaks the press.
+    """
+    try:
+        from ..Local_Ingestion.stt_batch_routing import PARAKEET_V2_MODEL
+        from ..STT.parakeet_sources import (
+            ParakeetSourceKey,
+            parakeet_source_available,
+        )
+
+        precision = (
+            str(get_cli_setting("transcription", "default_precision", "int8") or "int8")
+            .strip()
+            .lower()
+        )
+        try:
+            key = ParakeetSourceKey.from_values(model or PARAKEET_V2_MODEL, precision)
+        except ValueError:
+            return False
+        return parakeet_source_available(key, read_setting=get_cli_setting)
+    except Exception:  # noqa: BLE001 - a probe fault must not break dictation
+        logger.opt(exception=True).warning(
+            "Console dictation could not check for an installed Parakeet model"
+        )
+        return False
+
+
+def _installed_parakeet_replaces_default(
+    configured: str,
+    installed: tuple[str, ...],
+    dictation_model: str | None,
+) -> bool:
+    """Whether an installed Parakeet should win over the shipped default.
+
+    A fresh config on Windows and Linux writes `faster-whisper`, and nothing
+    that installs Parakeet (Lab ▸ Models, the Library import rail) changes it,
+    so before TASK-45163 a user with Parakeet installed still had Whisper
+    downloaded on the first press. The owner's rule (2026-12-04): while the
+    configured provider is unset or still `faster-whisper`, an installed
+    Parakeet with a model on disk wins; any other configured provider is a
+    deliberate choice and stays. `dictation.provider` is the way to keep
+    faster-whisper anyway.
+
+    Args:
+        configured: The configured transcription provider ("" when unset).
+        installed: `installed_local_providers()`'s answer.
+        dictation_model: The `dictation.model` override, or `None`.
+
+    Returns:
+        True when `resolve()` should choose `parakeet-onnx`.
+    """
+    if configured not in ("", DICTATION_FAST_MODEL_PROVIDER):
+        return False
+    if PARAKEET_ONNX_PROVIDER not in installed:
+        return False
+    return _parakeet_source_ready(dictation_model)
+
+
 def resolve() -> EffectiveConfig | None:
     """Choose the provider before the dictation service gets the chance.
 
@@ -385,6 +512,13 @@ def resolve() -> EffectiveConfig | None:
     exactly the "no model given" case they use for direct calls, so this
     needs no matching change on that side.
 
+    Provider precedence (TASK-45163): `dictation.provider` when it names an
+    installed local provider; then `parakeet-onnx` when the configured
+    provider is unset or the shipped `faster-whisper` default and a Parakeet
+    model is installed (`_installed_parakeet_replaces_default`); then the
+    configured provider; then the first installed one, which alone sets
+    `was_overridden`.
+
     Returns:
         The settings to run with, or None when no local provider is installed.
     """
@@ -401,12 +535,30 @@ def resolve() -> EffectiveConfig | None:
         "transcription", "default_provider", None
     ) or get_cli_setting("STT_settings", "default_stt_provider", "")
     configured = str(configured or "")
+    dictation_model = _dictation_model_override()
 
-    if configured in installed:
+    # TASK-45163, in precedence order: an explicit `dictation.provider`; an
+    # installed Parakeet over the shipped `faster-whisper` default; the
+    # configured provider; the first installed one. Only that last step is a
+    # substitution the user is told about (`was_overridden`) -- the first two
+    # are the user's own choice and the documented default.
+    substituted = False
+    explicit_provider = _dictation_provider_override(installed)
+    if explicit_provider is not None:
+        provider = explicit_provider
+    elif _installed_parakeet_replaces_default(configured, installed, dictation_model):
+        provider = PARAKEET_ONNX_PROVIDER
+        logger.info(
+            "Console dictation using the installed Parakeet model instead of "
+            "the default '{}'",
+            configured or DICTATION_FAST_MODEL_PROVIDER,
+        )
+    elif configured in installed:
         provider = configured
     else:
         # Preference order is LOCAL_PROVIDER_MODULES' declaration order.
         provider = installed[0]
+        substituted = bool(configured)
         if configured:
             logger.info(
                 "Console dictation provider '{}' unavailable; using '{}'",
@@ -432,7 +584,6 @@ def resolve() -> EffectiveConfig | None:
     configured_model_raw = get_cli_setting("transcription", "default_model", None)
     configured_model = str(configured_model_raw) if configured_model_raw else None
 
-    dictation_model = _dictation_model_override()
     fast_default_displaced_configured_model = False
     if dictation_model is not None:
         model = dictation_model
@@ -459,7 +610,7 @@ def resolve() -> EffectiveConfig | None:
         model=model,
         language=str(language or DEFAULT_LANGUAGE),
         configured_provider=configured,
-        was_overridden=bool(configured) and provider != configured,
+        was_overridden=substituted,
         model_overridden_for_dictation=model_overridden_for_dictation,
         configured_model=configured_model,
         fast_default_displaced_configured_model=fast_default_displaced_configured_model,
