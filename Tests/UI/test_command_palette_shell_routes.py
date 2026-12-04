@@ -57,8 +57,8 @@ def test_command_palette_has_one_entry_per_shell_destination(request):
 
     # One labeled palette command per destination; nothing else.
     assert command_tab_ids == TabNavigationProvider.navigation_tab_ids()
-    # Plugins and Kanban append destinations after ADR-240 retired MCP.
-    assert len(command_tab_ids) == len(SHELL_DESTINATION_ORDER) == 15
+    # Plugins, Kanban, and Writing (ADR-360) append destinations after ADR-240 retired MCP.
+    assert len(command_tab_ids) == len(SHELL_DESTINATION_ORDER) == 16
 
     # Legacy route ids are aliases, not separate labeled commands.
     legacy_tab_ids = set(ALL_TABS) - set(command_tab_ids)
@@ -85,6 +85,7 @@ def test_legacy_routes_are_searchable_alias_terms_on_their_destination(request):
             "watchlists_collections",
             "lab",
             "settings",
+            "writing",
         )
     }
 
@@ -92,7 +93,16 @@ def test_legacy_routes_are_searchable_alias_terms_on_their_destination(request):
     assert {"media", "Media", "search", "Search", "study", "Study"} <= alias_terms[
         "library"
     ]
-    assert {"writing", "Writing", "ingest", "Ingest"} <= alias_terms["library"]
+    assert {"ingest", "Ingest"} <= alias_terms["library"]
+    assert "writing" not in alias_terms["library"]
+    assert {
+        "writing",
+        "Writing",
+        "manuscript",
+        "chapters",
+        "scenes",
+        "prose",
+    } <= alias_terms["writing"]
     assert "research" not in alias_terms["library"]
     assert {
         "research",

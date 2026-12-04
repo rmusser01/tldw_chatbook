@@ -20,6 +20,7 @@ DESTINATION_BODIES = {
     "research": "#research-chat-pane",
     "meetings": "#meetings-transcript",
     "kanban": "#kanban-board-root",
+    "writing": "#writing-window",
 }
 
 
