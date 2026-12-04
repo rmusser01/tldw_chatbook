@@ -181,6 +181,18 @@ def tool_worker_active() -> bool:
     )
 
 
+def tool_worker_sources(guard: RecoveryAdmissionGuard) -> tuple | None:
+    """Read the issuing task's source observations from its live native guard."""
+    worker = _tool_worker.get()
+    if not tool_worker_active() or guard.context not in worker.bindings:
+        return None
+    state = worker.context.get(guard.context)
+    if state is None:
+        raise guard.error()
+    state.check(guard.error)
+    return state.sources
+
+
 async def tool_io(function, /, *args, **kwargs):
     """Run and join a synchronous tool operation with its issuing context."""
     worker = _tool_worker.get()

@@ -12,6 +12,8 @@ Give each executing tool call a task-owned native worker for its synchronous adm
 
 Use the same worker for the stock store's governance and audit I/O. Keep session operations, live dispatch checks and injected loop-affine callbacks on their owning loop. A rejected review prevents dispatch. Cancellation drains any submitted admission, governance or audit operation before closing its leases. An already-running native tool body retains its own independent lease and keeps the existing interruptible-waiter contract.
 
+While a hook dispatches, the transport task can compare its original agent storage paths with the paths held by its native worker. The worker retains the leases. A child task or a saved context used after the scope ends must establish its own observation.
+
 ## Alternatives
 
 Moving the transport to a second event loop would change the owner of existing sessions and asyncio primitives. Ordinary independent executor submissions for guard entry and exit can run on different threads. Caching a prior allow decision would omit the current-generation review that ADR-126 requires.
