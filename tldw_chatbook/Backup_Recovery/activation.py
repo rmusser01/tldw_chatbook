@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +20,9 @@ from .native_files import create_private_directory, flush_directory, pinned_dire
 from .native_platform import flush_file
 from .profile_paths import lexical_path
 from .qualification import qualified_for
+
+if TYPE_CHECKING:
+    from .storage_admission import StorageLease
 
 
 def bind_activation(
@@ -75,6 +81,12 @@ def _activation_permission_with_records(
     namespaces: tuple[str, ...] | None = None,
     ordinary_only: bool = False,
 ) -> bool:
+    """Evaluate one owner's activation permission from already-read records.
+
+    Callers must supply ``profiles``/``associations``/``registry`` from a single
+    fresh read made inside the current call; never pass cached or cross-call
+    records (ADR-126 gates look now).
+    """
     names = set()
     if namespaces is not None:
         names.update(Admission._names(namespaces))
@@ -190,10 +202,14 @@ def _source_scope_admitted_with_records(
     path: Path,
     profiles: list[dict],
     associations: list[dict],
-    registry: dict | None = None,
-    *,
-    has_registry: bool = False,
+    read_registry: Callable[[], dict | None] | None = None,
 ) -> bool:
+    """Evaluate restored shared-source admission from already-read records.
+
+    ``read_registry`` is consulted only when restored namespaces are uncovered;
+    it defaults to a fresh ``bootstrap._registry(root)`` read. Callers must not
+    supply records or a registry reader that outlive the current call.
+    """
     restored = {
         name
         for record in profiles + associations
@@ -202,8 +218,9 @@ def _source_scope_admitted_with_records(
     uncovered = restored - set(names)
     if not uncovered:
         return True
-    if not has_registry:
-        registry = bootstrap._registry(root)
+    registry = (
+        read_registry() if read_registry is not None else bootstrap._registry(root)
+    )
     if registry is None or not uncovered <= registry.keys():
         return False
     selected = lexical_path(path)
@@ -242,21 +259,52 @@ def _source_scope_admitted(root: Path, names: tuple[str, ...], path: Path) -> bo
     )
 
 
+@dataclass(slots=True)
+class _RootSnapshot:
+    """One fresh read of a bootstrap root's control evidence for a single call.
+
+    Never stored beyond the ``_check_execution_scopes`` call that created it.
+    """
+
+    root: Path
+    pending: list[dict]
+    profiles: list[dict]
+    associations: list[dict]
+    registry_read: bool = False
+    registry_value: dict | None = None
+    startup_allowed: bool | None = None
+
+    def registry(self) -> dict | None:
+        """Read the registry at most once for this snapshot."""
+        if not self.registry_read:
+            self.registry_value = bootstrap._registry(self.root)
+            self.registry_read = True
+        return self.registry_value
+
+
 def _check_execution_scopes(
-    checks: tuple[tuple[tuple[str, ...], Path | None, object], ...]
-    | list[tuple[tuple[str, ...], Path | None, object]],
+    checks: Sequence[tuple[tuple[str, ...], Path | None, StorageLease]],
 ) -> bool:
     """Validate one call's retained execution scopes with one fresh read per root.
 
-    Reads ``_control_records`` and ``_registry`` at most once per distinct
-    bootstrap root within this single call (no cross-call caching or window).
+    Equivalent to entering ``execution_scope(owners, path, retained=lease)`` for
+    each check in order, except that ``_control_records`` and ``_registry`` are
+    read at most once per distinct bootstrap root within this single call. No
+    result is kept across calls and no observation window is introduced.
+
+    Args:
+        checks: ``(owners, path, retained_lease)`` triples, all leases live.
+
+    Returns:
+        True only when every check is admitted; False on any refusal or on the
+        same exceptions ``execution_scope`` treats as refusal.
     """
     from .storage_admission import StorageLease
 
     try:
         selected = bootstrap.effective_config_path()
         selected_lexical = lexical_path(selected)
-        snapshots: dict[Path, list] = {}
+        snapshots: dict[Path, _RootSnapshot] = {}
         verified_owners: set[tuple[Path, tuple[str, ...] | None, str]] = set()
         for owners, path, lease in checks:
             if type(lease) is not StorageLease:
@@ -270,47 +318,45 @@ def _check_execution_scopes(
             snap = snapshots.get(root_key)
             if snap is None:
                 pending, profiles, associations = bootstrap._control_records(root_key)
-                # [pending, profiles, associations, has_registry, registry, startup_ok]
-                snap = [pending, profiles, associations, False, None, None]
+                snap = _RootSnapshot(root_key, pending, profiles, associations)
                 snapshots[root_key] = snap
-            if path is not None:
-                if not _source_scope_admitted_with_records(
-                    root_key,
-                    names or (),
-                    path,
-                    snap[1],
-                    snap[2],
-                    snap[4],
-                    has_registry=snap[3],
+            if path is not None and not _source_scope_admitted_with_records(
+                root_key,
+                names or (),
+                path,
+                snap.profiles,
+                snap.associations,
+                snap.registry,
+            ):
+                return False
+            if not owners:
+                continue
+            for owner in owners:
+                _identifier(owner)
+            registry = snap.registry()
+            if snap.startup_allowed is None:
+                snap.startup_allowed = bootstrap._startup_permission_from_records(
+                    selected_lexical, root_key, snap.pending, snap.profiles, registry
+                )[0]
+            if not snap.startup_allowed:
+                return False
+            for owner in owners:
+                # The result depends only on (owner, selector, snapshot, names);
+                # the selector is fixed for this call and the snapshot per root.
+                owner_key = (root_key, names, owner)
+                if owner_key in verified_owners:
+                    continue
+                if not _activation_permission_with_records(
+                    owner,
+                    selected_lexical,
+                    snap.profiles,
+                    snap.associations,
+                    registry,
+                    namespaces=names,
+                    ordinary_only=names is None,
                 ):
                     return False
-            if owners:
-                for owner in owners:
-                    _identifier(owner)
-                if not snap[3]:
-                    snap[4] = bootstrap._registry(root_key)
-                    snap[3] = True
-                if snap[5] is None:
-                    snap[5] = bootstrap._startup_permission_from_records(
-                        selected_lexical, root_key, snap[0], snap[1], snap[4]
-                    )[0]
-                if not snap[5]:
-                    return False
-                for owner in owners:
-                    owner_key = (root_key, names, owner)
-                    if owner_key in verified_owners:
-                        continue
-                    if not _activation_permission_with_records(
-                        owner,
-                        selected_lexical,
-                        snap[1],
-                        snap[2],
-                        snap[4],
-                        namespaces=names,
-                        ordinary_only=names is None,
-                    ):
-                        return False
-                    verified_owners.add(owner_key)
+                verified_owners.add(owner_key)
         return True
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
         return False

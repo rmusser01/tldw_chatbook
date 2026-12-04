@@ -175,6 +175,15 @@ class RecoveryAdmissionGuard:
         )
         with ExitStack() as stack:
             try:
+                # Stock readers: defer every retained-scope check until all
+                # leases are held, then validate them in source order against
+                # one fresh control/registry read per root, taken after the
+                # last acquisition (never earlier than the old per-source read).
+                # Accepted deviation, refusal path only: later sources'
+                # acquire_storage/admit_source now run before an earlier
+                # source is refused; the ExitStack still closes every lease and
+                # the outcome is still self.error(). Any patched seam keeps the
+                # original interleaved per-source execution_scope route.
                 batch_scopes = (
                     execution_scope is _activation._STOCK_EXECUTION_SCOPE
                     and _activation.execution_scope is _activation._STOCK_EXECUTION_SCOPE

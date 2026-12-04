@@ -11,6 +11,7 @@ eliminating redundant identical disk walks and hold probes within one call.
 from __future__ import annotations
 
 import inspect
+import os
 import sys
 import threading
 import time
@@ -31,6 +32,13 @@ from tldw_chatbook.Backup_Recovery.admission import Admission, AdmissionCancelle
 from tldw_chatbook.Backup_Recovery.control_records import (
     bind_profile,
     register_pending,
+)
+
+# On Windows the control readers are wrapped by a verified snapshot that may
+# serve a warm result without entering the inner reader, so exact inner-call
+# counts are a POSIX contract only.
+_POSIX_COUNTS = pytest.mark.skipif(
+    os.name == "nt", reason="Windows control-record snapshot serves warm reads"
 )
 
 
@@ -64,6 +72,7 @@ class _GuardDenied(PermissionError):
     pass
 
 
+@_POSIX_COUNTS
 def test_activation_permission_reads_control_records_and_registry_once(
     local_scope,
 ):
@@ -83,6 +92,7 @@ def test_activation_permission_reads_control_records_and_registry_once(
     assert counts["registry"] == 1
 
 
+@_POSIX_COUNTS
 def test_execution_scope_reads_control_records_and_registry_once_for_multiple_owners(
     local_scope,
 ):
@@ -104,6 +114,7 @@ def test_execution_scope_reads_control_records_and_registry_once_for_multiple_ow
     assert counts["registry"] == 1
 
 
+@_POSIX_COUNTS
 def test_recovery_admission_guard_reads_control_records_once_across_all_sources(
     local_scope, monkeypatch
 ):
@@ -235,6 +246,175 @@ def test_monkeypatched_activation_readers_bypass_fast_path(
         with guard.execution():
             pass
     assert seen_owners == ["config"]
+
+
+_DIFF_OWNERS = ("config", "db.chachanotes", "agents.history")
+
+
+def _restore(root, selected, authority, control):
+    register_pending(root, "restore-1", ("profile",), control, (selected,))
+    with authority.maintenance(("profile",), 2) as session:
+        activation.bind_activation(
+            root, "restore-1", selected, "gen-1", _DIFF_OWNERS, session=session
+        )
+    (root / ("pending-" + bootstrap._key("restore-1") + ".json")).unlink()
+    return activation.ActivationStore(control / "activation")
+
+
+def _setup_semantic_scenario(name, root, selected, authority, control):
+    if name == "unbound":
+        return
+    if name == "bound":
+        bind_profile(root, selected, ("profile",), root / "admission")
+    elif name == "pending_overlap":
+        bind_profile(root, selected, ("profile",), root / "admission")
+        register_pending(root, "op-overlap", ("profile",), control, (selected,))
+    else:
+        store = _restore(root, selected, authority, control)
+        approved = {
+            "restored_unapproved": (),
+            "restored_partial": ("config", "db.chachanotes"),
+            "restored_approved": _DIFF_OWNERS,
+        }[name]
+        for owner in approved:
+            store.approve("gen-1", owner)
+
+
+def _permission_outcomes(root, selected):
+    return (
+        tuple(
+            activation.activation_permission(
+                owner,
+                config_selector=selected,
+                bootstrap_root=root,
+                namespaces=("profile",),
+            )
+            for owner in _DIFF_OWNERS
+        ),
+        tuple(
+            activation.activation_permission(
+                owner,
+                config_selector=selected,
+                bootstrap_root=root,
+                ordinary_only=True,
+            )
+            for owner in _DIFF_OWNERS
+        ),
+    )
+
+
+def _semantic_outcomes(root, selected, data):
+    with activation.execution_scope(_DIFF_OWNERS, data / "agents.json") as scoped:
+        scope_allowed = scoped
+    guard = admission_runtime.RecoveryAdmissionGuard(
+        "test-differential",
+        error=_GuardDenied,
+        sources=lambda _svc: (
+            ("db.chachanotes", data / "a.db"),
+            ("agents.history", data / "b"),
+            ("db.chachanotes", data / "c.db"),
+        ),
+        owners=lambda owner: ("config", owner),
+    )
+    try:
+        with guard.execution():
+            guard_allowed = True
+    except _GuardDenied:
+        guard_allowed = False
+    return (*_permission_outcomes(root, selected), scope_allowed, guard_allowed)
+
+
+def _force_fallback(monkeypatch):
+    monkeypatch.setattr(activation, "_control_readers_stock", lambda: False)
+    monkeypatch.setattr(activation, "_execution_scope_readers_stock", lambda: False)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "unbound",
+        "bound",
+        "pending_overlap",
+        "restored_unapproved",
+        "restored_partial",
+        "restored_approved",
+    ],
+)
+def test_fast_path_matches_original_route_for_admission_scenarios(
+    local_scope, tmp_path, monkeypatch, scenario
+):
+    root, selected, data, authority = local_scope
+    control = tmp_path / "control"
+    control.mkdir(mode=0o700)
+    _setup_semantic_scenario(scenario, root, selected, authority, control)
+
+    with _count_calls(("batch", activation._check_execution_scopes)) as fast_calls:
+        fast = _semantic_outcomes(root, selected, data)
+    with monkeypatch.context() as patched:
+        _force_fallback(patched)
+        with _count_calls(
+            ("batch", activation._check_execution_scopes)
+        ) as fallback_calls:
+            fallback = _semantic_outcomes(root, selected, data)
+
+    # An overlapping pending record already refuses storage acquisition, so
+    # neither route reaches the retained-scope checks in that scenario.
+    if scenario != "pending_overlap":
+        assert fast_calls["batch"] > 0
+    assert fallback_calls["batch"] == 0
+    assert fast == fallback
+    expected_scope = {
+        "bound": True,
+        "pending_overlap": False,
+        "restored_unapproved": False,
+        "restored_partial": False,
+        "restored_approved": True,
+    }.get(scenario)
+    if expected_scope is not None:
+        assert fast[2:] == (expected_scope, expected_scope)
+
+
+def _write_private(path, text="{}"):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(text)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["unknown_record", "activation_update_intent", "registry_pending"],
+)
+def test_fast_path_refuses_damaged_control_evidence_like_original_route(
+    local_scope, monkeypatch, damage
+):
+    root, selected, data, _ = local_scope
+    bind_profile(root, selected, ("profile",), root / "admission")
+    target = data / "agents.json"
+    damaged = {
+        "unknown_record": root / "unexpected.json",
+        "activation_update_intent": root / "activation-update-intent.json",
+        "registry_pending": root / "admission" / "registry.pending.json",
+    }[damage]
+
+    def outcomes(lease):
+        with activation.execution_scope(
+            _DIFF_OWNERS, target, retained=lease
+        ) as scoped:
+            return (*_permission_outcomes(root, selected), scoped)
+
+    with storage.acquire_storage(target) as lease:
+        assert outcomes(lease) == ((True,) * 3, (True,) * 3, True)
+        _write_private(damaged)
+        try:
+            fast = outcomes(lease)
+            with monkeypatch.context() as patched:
+                _force_fallback(patched)
+                fallback = outcomes(lease)
+        finally:
+            damaged.unlink()
+
+    assert fast == fallback
+    assert fast == ((False,) * 3, (False,) * 3, False)
 
 
 def test_persona_visual_files_acquires_and_probes_once_for_multi_path_batch(
