@@ -246,6 +246,51 @@ ACCORDION_PAGE = (
 )
 
 
+# Final review I-1: prose paragraphs that merely START with a call-to-action
+# word. The line filter dropped each one whole (both arms); only a short
+# standalone line is a call to action.
+PROSE_STARTING_WITH_CTA_WORDS = (
+    "Sign up for an account first, then open Settings and choose the plan that "
+    "fits your team and its budget.",
+    "Read more carefully than you think you need to: the scheduler settings "
+    "change how often each card returns.",
+    "Newsletter issues from the last three years become searchable once the "
+    "import of each issue has finished.",
+)
+SHORT_CALL_TO_ACTION = "Sign up now"
+PROSE_CTA_PAGE = (
+    "<!doctype html><html><head><title>Getting started</title></head><body><main>"
+    "<h1>Getting started</h1>"
+    + "".join(f"<p>{paragraph}</p>" for paragraph in PROSE_STARTING_WITH_CTA_WORDS)
+    + f"<p>{SHORT_CALL_TO_ACTION}</p><p>Everything else is optional.</p>"
+    "</main></body></html>"
+)
+# Final review M1: a <header> inside a <section> holds that section's
+# heading -- section-level, not page chrome.
+SECTION_TEXT = (
+    "Methods first: each participant reviewed forty cards a day for six weeks "
+    "on a fixed schedule.",
+    "Results second: recall after a month was higher for the spaced group than "
+    "for the massed group.",
+)
+SECTION_HEADER_PAGE = (
+    "<!doctype html><html><head><title>Study report</title></head><body>"
+    f"{_SITE_HEADER}"
+    "<section><header><h2>Part one: methods</h2></header>"
+    f"<p>{SECTION_TEXT[0]}</p></section>"
+    "<section><header><h2>Part two: results</h2></header>"
+    f"<p>{SECTION_TEXT[1]}</p><footer><p>Table 2 holds the raw counts.</p></footer>"
+    "</section>"
+    f"{_SITE_FOOTER}</body></html>"
+)
+ARTICLE_HEADER_STORY_PAGE = (
+    "<!doctype html><html><head><title>Story | Example</title></head><body>"
+    "<article><header><h1>Story</h1><p class=byline>By A. Reporter</p></header>"
+    "<p>The body of the story is long enough to read as an article, and it "
+    f"follows the byline.</p><p>{LEAD}</p></article></body></html>"
+)
+
+
 @pytest.fixture(params=["trafilatura", "fallback"])
 def extractor(request, monkeypatch) -> str:
     """Run one extraction arm; the payload's ``html_extractor`` proves which ran.
@@ -639,3 +684,97 @@ def test_a_page_without_a_title_takes_its_h1(extractor, page, expected):
     an inline SVG's). It used to search only the pruned root, so an h1 in
     a page-level title block or beside an image-only <main> gave None."""
     assert html_article_text.extract_html_article(page).title == expected
+
+
+def test_prose_that_starts_with_a_call_to_action_word_is_kept(extractor, tmp_path):
+    """Final review I-1: the boilerplate line filter (dev's URL-only filter,
+    now on every local ``.html`` import) dropped any paragraph opening with
+    "Sign up", "Read more" or "Newsletter" -- whole ~100-character prose
+    paragraphs, silently. Only a short standalone line is a call to action;
+    "Sign up now" still goes. The ``fallback`` arm runs in PR CI."""
+    source = tmp_path / "getting-started.html"
+    source.write_text(PROSE_CTA_PAGE, encoding="utf-8")
+
+    payload = parse_local_file_for_ingest(str(source), {})
+
+    content = payload["content"]
+    for paragraph in PROSE_STARTING_WITH_CTA_WORDS:
+        assert content.count(paragraph) == 1, (paragraph, content)
+    lines = [line.strip() for line in content.splitlines()]
+    assert SHORT_CALL_TO_ACTION not in lines, content
+    assert "Everything else is optional." in content
+    assert payload["metadata"]["html_extractor"] == extractor
+
+
+@pytest.mark.parametrize(
+    ("line", "dropped"),
+    [
+        ("Sign up now", True),
+        ("  Read more  ", True),
+        ("Subscribe now to get each new issue the morning it comes out", True),
+        ("Subscribe now to get each new issue the morning it comes out.", False),
+        ("Newsletter issues from the last three years become searchable once "
+         "the import of each issue has finished.", False),
+    ],
+    ids=["short", "short-padded", "60-chars", "61-chars", "paragraph"],
+)
+def test_the_boilerplate_filter_drops_only_short_standalone_lines(line, dropped):
+    """Final review I-1, the bound: a matching line goes only when it is at
+    most 60 characters after strip (calls to action are short)."""
+    text = f"Kept heading\n\n{line}\n\nKept tail"
+
+    assert (line.strip() not in html_article_text.strip_boilerplate(text)) is dropped
+
+
+def test_a_section_header_keeps_its_heading(extractor, tmp_path):
+    """Final review M1: a ``<header>``/``<footer>`` inside a ``<section>``
+    belongs to that section, not the page; the built-in reader dropped both
+    headings (and the section's footer). Page-level header and footer still
+    go. The ``fallback`` arm is the PR-CI pin."""
+    source = tmp_path / "study.html"
+    source.write_text(SECTION_HEADER_PAGE, encoding="utf-8")
+
+    content = parse_local_file_for_ingest(str(source), {})["content"]
+
+    for paragraph in SECTION_TEXT:
+        assert content.count(paragraph) == 1, (paragraph, content)
+    for chrome in SITE_CHROME:
+        assert chrome not in content, (chrome, content)
+    if extractor == "fallback":
+        for heading in ("## Part one: methods", "## Part two: results"):
+            assert content.count(heading) == 1, (heading, content)
+        assert "Table 2 holds the raw counts." in content, content
+    # trafilatura 2.0 drops every heading of a page with no <main>/<article>
+    # on its own -- with no prune_xpath at all, and for an <h2> outside any
+    # <header> too (probe, 2026-12-03) -- and its own cleaning removes every
+    # <footer>, so the headings are pinned on the built-in reader only.
+
+
+def test_an_article_header_keeps_its_heading_once(extractor, tmp_path):
+    """Final review M1, the controller's pin: the article's own header."""
+    source = tmp_path / "story.html"
+    source.write_text(ARTICLE_HEADER_STORY_PAGE, encoding="utf-8")
+
+    content = parse_local_file_for_ingest(str(source), {})["content"]
+
+    heading_lines = [line for line in content.splitlines() if "Story" in line]
+    assert heading_lines == ["# Story"], content
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    ["Untitled", "Untitled document", "Document", "Home", "index", "   ", "UNTITLED DOCUMENT"],
+)
+def test_a_placeholder_title_does_not_hide_the_h1(extractor, placeholder):
+    """Final review M2: an editor's default ``<title>`` ("Untitled
+    Document", Emmet's "Document") hid the page's real ``<h1>``: the import
+    took the file stem, or stored "Document" as the title. A placeholder
+    ``<title>`` or og:title now gives way to the first meaningful candidate,
+    in the order ``<title>``, og:title, h1."""
+    page = (
+        f"<!doctype html><html><head><title>{placeholder}</title>"
+        f'<meta property="og:title" content="{placeholder}"></head><body><main>'
+        f"<h1>{HEADING}</h1><p>{BODY}</p></main></body></html>"
+    )
+
+    assert html_article_text.extract_html_article(page).title == HEADING

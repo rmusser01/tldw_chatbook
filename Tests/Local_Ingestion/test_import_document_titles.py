@@ -221,6 +221,19 @@ def test_placeholder_metadata_titles_fall_back_to_the_stem(tmp_path, junk):
     assert payload["title"] == "paper-retrieval-practice"
 
 
+@pytest.mark.parametrize("placeholder", ["Untitled Document", "Document"])
+def test_a_placeholder_html_title_gives_way_to_its_h1(tmp_path, placeholder):
+    """Final review M2: the h1 is the title, not the stem or "Document"."""
+    source = tmp_path / "saved-page.html"
+    source.write_text(
+        f"<html><head><title>{placeholder}</title></head><body><main>"
+        "<h1>Heading of the article</h1>"
+        "<p>Body text that is long enough to be the article.</p></main></body></html>",
+        encoding="utf-8",
+    )
+    assert parse_local_file_for_ingest(str(source), {})["title"] == "Heading of the article"
+
+
 @pytest.mark.parametrize(
     "name",
     # "Q3 report.docx": the space defeats the file-name pattern, so only the
@@ -299,6 +312,8 @@ def test_markdown_title_prefers_front_matter_then_first_h1(text, expected):
         "Untitled", "untitled document", " ", "Unknown", "draft.docx", "Microsoft Word - draft.docx", "paper.pdf", None, 7,
         # Word's PDF export keeps the file's spaces after its prefix.
         "Microsoft Word - Quarterly report v2.docx",
+        # Final review M2: editor and site defaults (Emmet's "Document").
+        "Document", "HOME", "index",
     ],
 )
 def test_meaningful_rejects_placeholders_and_file_names(value):
