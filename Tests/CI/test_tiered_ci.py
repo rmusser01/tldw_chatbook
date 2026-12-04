@@ -7,7 +7,7 @@ import json
 import os
 import random
 import shlex
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
 
 import pytest
@@ -216,6 +216,78 @@ def test_the_sample_is_the_same_whatever_order_the_tree_is_walked(
     assert _sampled(plans[0], shared) == set(users[: policy.IMPORTER_CAP])
 
 
+class _WindowsCheckout(type(Path())):
+    """A checkout as Windows presents it, on any platform (TASK-42689).
+
+    Its relative paths join their parts with a backslash, and a read that names
+    no encoding gets cp1252. CI runs these contracts on Linux only, where
+    neither default can differ from git's forward-slash paths and UTF-8 text,
+    so a regression would stay green there without this.
+    """
+
+    def relative_to(self, *args, **kwargs):
+        return PureWindowsPath(*super().relative_to(*args, **kwargs).parts)
+
+    def read_text(self, encoding=None, *args, **kwargs):
+        return super().read_text(encoding or "cp1252", *args, **kwargs)
+
+
+def test_a_windows_checkout_finds_the_dependents_a_linux_one_does(
+    tmp_path, monkeypatch
+):
+    """TASK-42689: keyed by `str(path)`, the tree had backslashes that no path
+    from git has, so on Windows a change had no importers and no package files."""
+    files = {
+        "Tests/Pkg/__init__.py": "",
+        "Tests/Pkg/test_in.py": "",
+        "Tests/Other/test_out.py": "from Tests.Pkg import thing\n",
+    }
+    root = _WindowsCheckout(_tree(tmp_path, files))
+    # The policy's own name logic, as Windows runs it.
+    monkeypatch.setattr(policy, "Path", PureWindowsPath)
+    plan = policy.select_changes([("M", "Tests/Pkg/__init__.py")], root)
+    assert _sampled(plan) == {"Tests/Pkg/test_in.py", "Tests/Other/test_out.py"}
+
+
+def test_a_windows_checkout_reads_the_tree_as_utf8(tmp_path):
+    """TASK-42689: read as cp1252, the bytes of a left quotation mark end in a
+    letter that joins the word after it, and an accented letter in a node id
+    becomes two other characters. Each of the policy's four reads is pinned."""
+    data = "Tests/UI/shortfall.tsv"
+    by_census = "Tests/UI/test_census.py::test_a[caf\u00e9]"
+    by_lane = "Tests/UI/test_lane.py::test_b[na\u00efve]"
+    schema = "tldw_chatbook/Feature/store.py"
+    changed = [by_census.split("::")[0], by_lane.split("::")[0]]
+    root = _WindowsCheckout(_tree(tmp_path, [data, *changed]))
+    texts = {
+        "Tests/UI/test_reader.py": '"""Reads \u201cshortfall.tsv\u201d."""\n',
+        "scripts/ui_pr_gate_census.txt": by_census + "\n",
+        ".github/workflows/derived-artifacts.yml": (
+            f"jobs:\n  ui-fast-lane:\n    steps:\n      - run: pytest '{by_lane}'\n"
+            "  derived-artifacts:\n    needs: [preflight, ui-fast-lane]\n"
+        ),
+        schema: "# \u201cCREATE TABLE things\u201d\n",
+    }
+    for name, text in texts.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    plan = policy.select_changes([("M", path) for path in (data, *changed)], root)
+    assert _sampled(plan, *changed) == {"Tests/UI/test_reader.py", by_census, by_lane}
+    _noted(policy.select_changes([("M", schema)], root), f"Schema code: {schema}")
+
+
+def test_a_windows_checkout_runs_a_test_below_a_changed_conftest(tmp_path, monkeypatch):
+    """TASK-42689: no tracked path starts with a folder joined by a backslash, so
+    on Windows a changed conftest.py found nothing selected or runnable below it."""
+    files = {"Tests/Pl/conftest.py": "", "Tests/Pl/test_laned.py": ""}
+    root = _WindowsCheckout(_tree(tmp_path, files))
+    _lane_workflow(root, {"pr-fast-lane": ["pytest Tests/Pl/test_laned.py"]})
+    # The policy's own name logic, as Windows runs it.
+    monkeypatch.setattr(policy, "Path", PureWindowsPath)
+    plan = policy.select_changes([("M", "Tests/Pl/conftest.py")], root)
+    assert _sampled(plan) == {"Tests/Pl/test_laned.py"}, plan["reason"]
+
+
 def test_the_file_cap_keeps_the_prs_own_changed_files_first(tmp_path):
     """TASK-42626: over LIGHT_FILE_CAP, the PR's own files stay and importers go."""
     own = [f"Tests/Zeta/test_f{n:02d}.py" for n in range(policy.LIGHT_FILE_CAP - 4)]
@@ -349,6 +421,21 @@ def test_the_tests_tree_is_read_once_per_state_and_an_edit_is_seen(tmp_path):
     assert path.stat().st_mtime_ns == before.st_mtime_ns
     assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user}
 
+
+def test_where_ctime_hides_a_rewrite_the_files_are_read_again(tmp_path, monkeypatch):
+    """TASK-42689: on Windows ctime is the creation time, so a quick same-size
+    rewrite can leave every field of the cache stamp as it was."""
+    name = "Tests/Chat/test_a.py"
+    root = _tree(tmp_path, [name])
+    monkeypatch.setattr(policy, "CTIME_SHOWS_REWRITES", False)
+    read = policy._tree_cache(root)
+    assert policy._tree_cache(root) is read  # the same text keeps the index
+    # New text under an unchanged stamp, as such a rewrite presents it.
+    monkeypatch.setattr(policy, "_read", lambda path: "import os\n")
+    again = policy._tree_cache(root)
+    assert again is not read and again["corpus"][name] == "import os\n"
+
+
 _CONFTEST_TREE = {
     "Tests/conftest.py": (
         "from Tests import real_guard as _real_guard, net_guard  # noqa: F401\n"
@@ -402,7 +489,7 @@ def test_the_real_conftests_load_the_profile_harness_and_shared_doubles():
     plan = policy.select_changes([("M", "Tests/network_guard.py")], ROOT)
     _noted(plan, "Loaded by conftest.py: Tests/network_guard.py")
     corpus = {
-        str(f.relative_to(ROOT)): f.read_text(errors="replace")
+        f.relative_to(ROOT).as_posix(): policy._read(f)
         for f in (ROOT / "Tests").rglob("*.py")
     }
     assert {
@@ -455,10 +542,12 @@ def test_diff_preserves_deletions_and_odd_filenames(tmp_path, monkeypatch):
     git("add", ".")
     git("commit", "-qm", "before")
     base = git("rev-parse", "HEAD")
-    (tmp_path / "old.py").rename(tmp_path / "a\nb.py")
-    git("add", "-A")
-    git("commit", "-qm", "after")
-    changes = policy.changed_paths(base, git("rev-parse", "HEAD"))
+    # The rename is committed as git objects, never made on disk: Windows has no
+    # file name with a newline, and the diff reads commits, not the checkout.
+    entry = f"100644 blob {git('rev-parse', 'HEAD:old.py')}\ta\nb.py\0"
+    tree = subprocess.check_output(["git", "mktree", "-z"], input=entry.encode())
+    head = git("commit-tree", tree.decode().strip(), "-p", base, "-m", "after")
+    changes = policy.changed_paths(base, head)
     assert set(changes) == {("D", "old.py"), ("A", "a\nb.py")}
     with pytest.raises(ValueError):
         policy.changed_paths("--output=/tmp/no", base)
@@ -2511,7 +2600,8 @@ def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkey
 # TASK-43230 review I1: a conftest edit runs a test below it.
 
 _REAL_CONFTESTS = sorted(
-    str(path.relative_to(ROOT)) for path in (ROOT / "Tests").rglob("conftest.py")
+    path.relative_to(ROOT).as_posix()
+    for path in (ROOT / "Tests").rglob("conftest.py")
 )
 
 
@@ -2519,7 +2609,7 @@ _REAL_CONFTESTS = sorted(
 def test_a_changed_real_conftest_runs_a_test_below_it(conftest):
     """Each real conftest selects a test file below its directory, unless no PR
     lane runs any test there (the full run never did either), which it says."""
-    below = f"{Path(conftest).parent}/"
+    below = f"{Path(conftest).parent.as_posix()}/"
     plan = policy.select_changes([("M", conftest)], ROOT)
     _noted(plan, f"CI, build or test configuration: {conftest}")
     ran = [t for t in plan["targets"] if t.startswith(below)]

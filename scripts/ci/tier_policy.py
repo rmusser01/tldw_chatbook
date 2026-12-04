@@ -150,6 +150,13 @@ def _is_test_file(path: str) -> bool:
     )
 
 
+def _read(path: Path) -> str:
+    """The file's text, decoded as UTF-8 on every machine. A locale's own
+    encoding changes what a pattern sees: read as cp1252, Windows' default, the
+    bytes of a left quotation mark end in a letter that joins the next word."""
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
 def _full_reason(status: str, path: str) -> str | None:
     """Why this change once sent a dev PR broad (now a `broad input` note, and
     a test file with a reason here is one the light job cannot run), or None."""
@@ -459,7 +466,7 @@ def _importers(
     for current in queue:  # appended to while iterating: breadth first
         init = Path(current).name == "__init__.py"
         token = Path(current).parent.name if init else Path(current).stem
-        package = f"{Path(current).parent}/"
+        package = f"{Path(current).parent.as_posix()}/"
         # Only files with the module's name as a word can import it; a package's
         # own files load its __init__.py without naming it.
         named = index.get(token, [])
@@ -497,18 +504,24 @@ def _loads(name: str, text: str, target: str) -> bool:
     return imported is None or target in imported
 
 
-# One read of the Tests tree per root and tree state, with its derived word
-# index and conftest closure. CI calls select_changes once; Tests/CI calls it on
-# the repository dozens of times, and each call re-read ~6,000 files and
-# re-indexed them (5-10 s a call), which took test_tiered_ci.py from ~40 s to
-# ~5.6 min in the PR Fast Lane once #3837 landed. Callers only read these.
+# The Tests tree's text, word index and conftest closure, built once per root and
+# tree state. CI calls select_changes once; Tests/CI calls it on the repository
+# dozens of times, and each call re-read ~6,000 files and re-indexed them (5-10 s
+# a call), which took test_tiered_ci.py from ~40 s to ~5.6 min in the PR Fast
+# Lane once #3837 landed. Callers only read these.
 _TREES: dict[Path, tuple[tuple[tuple[str, int, int, int, int], ...], dict]] = {}
+
+# Whether a rewrite shows in a file's st_ctime. Not on Windows, where that is
+# the creation time and a quick same-size rewrite can leave mtime as it was too.
+CTIME_SHOWS_REWRITES = os.name != "nt"
 
 
 def _tree_cache(root: Path) -> dict:
     # A rewrite changes ctime even when mtime is set back or lands in the same
     # coarse tick, and a replace changes the inode. Not caught: a rewrite of
     # the same size within one ctime tick (no test here writes that fast).
+    # Where ctime does not show a rewrite, every call reads the files again and
+    # keeps the derived index only if they read the same.
     files = sorted((root / "Tests").rglob("*.py"))
     stamp = tuple(
         (str(f), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
@@ -516,15 +529,12 @@ def _tree_cache(root: Path) -> dict:
         for st in [f.stat()]
     )
     cached = _TREES.get(root)
-    if cached is None or cached[0] != stamp:
-        # Sorted, so every machine draws the same sample.
-        corpus = dict(
-            sorted(
-                (str(f.relative_to(root)), f.read_text(errors="replace"))
-                for f in files
-            )
-        )
-        cached = _TREES[root] = (stamp, {"corpus": corpus})
+    if cached is None or cached[0] != stamp or not CTIME_SHOWS_REWRITES:
+        # Keyed as git prints paths (forward slashes, on Windows too) and
+        # sorted, so every machine draws the same sample.
+        corpus = dict(sorted((f.relative_to(root).as_posix(), _read(f)) for f in files))
+        same = cached is not None and cached[1]["corpus"] == corpus
+        cached = _TREES[root] = (stamp, cached[1] if same else {"corpus": corpus})
     return cached[1]
 
 
@@ -564,7 +574,7 @@ def _lanes(root: Path) -> tuple[dict[str, set[str]], set[str], set[str]]:
     """What the PR lanes run: target -> step ids, the ids they deselect, and the
     targets other jobs (push to dev, nightly) name."""
     path = root / LANE_WORKFLOW
-    workflow = path.read_text(errors="replace") if path.is_file() else ""
+    workflow = _read(path) if path.is_file() else ""
     parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):[ \t]*\n", workflow)
     jobs = dict(zip(parts[1::2], parts[2::2], strict=True))
     needs = re.search(r"needs:\s*\[([^\]]*)\]", jobs.get("derived-artifacts", ""))
@@ -590,7 +600,7 @@ def _lanes(root: Path) -> tuple[dict[str, set[str]], set[str], set[str]]:
                     other.add(word)
     census = root / UI_CENSUS
     if census.is_file():
-        for line in census.read_text(errors="replace").splitlines():
+        for line in _read(census).splitlines():
             if line.strip().startswith("Tests/"):
                 steps.setdefault(line.strip(), set()).add("ui-census")
     return steps, deselected, other
@@ -696,7 +706,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
         paths = [n for n in output.split("\0") if n]
         if not paths:
             paths = [
-                str(f.relative_to(root))
+                f.relative_to(root).as_posix()
                 for f in (root / "Tests").rglob("*")
                 if "__pycache__" not in f.parts and f.is_file()
             ]
@@ -746,9 +756,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
             and path.endswith(".py")
         ):
             source = root / path
-            if source.is_file() and SCHEMA_TEXT.search(
-                source.read_text(errors="replace")
-            ):
+            if source.is_file() and SCHEMA_TEXT.search(_read(source)):
                 reason = f"Schema code: {path}"
         if reason:
             broad.append(reason)
@@ -908,7 +916,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
     for _, path in changes:
         if not path.startswith("Tests/") or Path(path).name != "conftest.py":
             continue
-        below = f"{Path(path).parent}/"
+        below = f"{Path(path).parent.as_posix()}/"
         selected = {t.split("::", 1)[0] for t in targets} | set(own)
         if any(t.startswith(below) for t in selected):
             continue
