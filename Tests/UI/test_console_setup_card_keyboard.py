@@ -417,3 +417,60 @@ async def test_the_detected_action_takes_focus_once_and_every_stop_then_holds(
 
         await pilot.press("shift+tab")
         await _card_focus_on(host, console, pilot, _DETECTED)
+
+
+@pytest.mark.asyncio
+async def test_setup_modal_space_activates_focused_button() -> None:
+    """F-12: Space on a focused setup action button activates it, not typing-locked."""
+
+    class _SpaceCaptureApp(_StyledCardApp):
+        def __init__(self) -> None:
+            super().__init__(detected=False)
+            self.received: list[str] = []
+
+        def on_workbench_action_requested(
+            self, event: WorkbenchActionRequested
+        ) -> None:
+            self.received.append(event.action_id)
+
+    app = _SpaceCaptureApp()
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = app.query_one(ConsoleSetupModal)
+        await pilot.pause(0.05)
+        primary = modal.query_one(_PRIMARY, Button)
+        primary.focus()
+        await pilot.pause()
+        await pilot.press("space")
+        await pilot.pause(0.05)
+        assert app.received == ["provider-recovery"], (
+            "Space on focused setup button must activate it, not toast typing-locked"
+        )
+        assert modal._typing_hint_shown is False
+
+
+@pytest.mark.asyncio
+async def test_setup_modal_modified_chords_pass_through_without_typing_locked_toast() -> (
+    None
+):
+    """F-12: Alt+/Ctrl+ modified chords with printable characters pass through unconsumed."""
+
+    class _ChordCaptureApp(_StyledCardApp):
+        def __init__(self) -> None:
+            super().__init__(detected=False)
+            self.seen_keys: list[str] = []
+
+        def on_key(self, event) -> None:
+            self.seen_keys.append(event.key)
+
+    app = _ChordCaptureApp()
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = app.query_one(ConsoleSetupModal)
+        await pilot.pause(0.05)
+        await pilot.press("alt+m")
+        await pilot.pause(0.05)
+        assert "alt+m" in app.seen_keys, (
+            f"Modified chord alt+m was swallowed by ConsoleSetupModal.on_key ({app.seen_keys})"
+        )
+        assert modal._typing_hint_shown is False

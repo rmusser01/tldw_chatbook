@@ -45,6 +45,7 @@ from tldw_chatbook.Chat.console_onboarding_state import (
     ConsoleSetupStep,
 )
 from tldw_chatbook.UI.Workbench.workbench_widgets import WorkbenchActionRequested
+from .console_composer_bar import _is_modified_chord
 
 
 CONSOLE_SETUP_MODAL_STEP_COUNT = 3
@@ -75,6 +76,14 @@ def _coerce_card_state(value: object) -> ConsoleSetupCardState:
     if isinstance(value, ConsoleSetupCardState):
         return value
     return ConsoleSetupCardState(mode="quiet")
+
+
+class _SetupActionButton(Button):
+    """Setup-card button supporting Space activation alongside Enter (F-12)."""
+
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("space", "press", "Press button", show=False),
+    ]
 
 
 class ConsoleSetupModal(Vertical):
@@ -175,7 +184,7 @@ class ConsoleSetupModal(Vertical):
             # ``border: none !important``, so no sheet could give them an
             # edge); the border and the focus outline live in the Console
             # sheet's ``.console-setup-modal-action`` rules.
-            action = Button(
+            action = _SetupActionButton(
                 self._action_label,
                 id=CONSOLE_SETUP_MODAL_ACTION_ID,
                 classes="console-setup-modal-action",
@@ -186,7 +195,7 @@ class ConsoleSetupModal(Vertical):
             # task-32140: needs no provider -- shown whenever the card is
             # blocking, unlike the detected-server action which depends on
             # discovery finding something.
-            notes_action = Button(
+            notes_action = _SetupActionButton(
                 CONSOLE_SETUP_NOTES_ACTION_LABEL,
                 id=CONSOLE_SETUP_MODAL_NOTES_ACTION_ID,
                 classes="console-setup-modal-action",
@@ -194,7 +203,7 @@ class ConsoleSetupModal(Vertical):
             notes_action.tooltip = CONSOLE_SETUP_NOTES_ACTION_TOOLTIP
             notes_action.display = blocking
             yield notes_action
-            detected = Button(
+            detected = _SetupActionButton(
                 self._detected_action_label(),
                 id=CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID,
                 classes="console-setup-modal-action console-setup-modal-detected-action",
@@ -202,7 +211,7 @@ class ConsoleSetupModal(Vertical):
             detected.tooltip = self._detected_action_tooltip()
             detected.display = blocking and self._detected_action is not None
             yield detected
-            look_again = Button(
+            look_again = _SetupActionButton(
                 "Look again for a local server",
                 id=CONSOLE_SETUP_MODAL_LOOK_AGAIN_ID,
                 classes="console-setup-modal-action",
@@ -403,9 +412,14 @@ class ConsoleSetupModal(Vertical):
         ignores them). While blocking, consume printable character keys -- this
         also keeps the screen's transcript j/k/c/e/r bindings inert under the
         overlay -- and raise one informational toast per blocking episode.
-        Enter/Tab/Escape and other non-printables pass through untouched.
+        Enter/Tab/Escape, Space on focused setup buttons, modified chords, and
+        other non-printables pass through untouched (ADR-375, F-12).
         """
         if not self.is_blocking:
+            return
+        if (
+            event.key == "space" and isinstance(self.app.focused, Button)
+        ) or _is_modified_chord(event.key):
             return
         character = event.character
         if not character or not character.isprintable():

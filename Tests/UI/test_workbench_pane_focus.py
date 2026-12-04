@@ -120,7 +120,10 @@ async def _wait_for_focused_id(app, pilot, widget_id: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_console_f6_cycles_wraps_backward_and_targets_expand_when_collapsed():
+@private_profile_test
+async def test_console_f6_cycles_wraps_backward_and_targets_expand_when_collapsed(
+    request,
+):
     app = _build_test_app()
     app.app_config["_first_run"] = False
     app._initial_tab_value = "chat"
@@ -137,9 +140,12 @@ async def test_console_f6_cycles_wraps_backward_and_targets_expand_when_collapse
         await pilot.pause()
         console.query_one("#console-native-composer").focus()
 
-        # TASK-32321: F6 now lands each rail on its first CONTENT control,
-        # not the collapse button (a reflexive Enter used to hide the pane
-        # the user just entered).
+        # TASK-32321 / ADR-375: F6 cycles the 5 reading-order Console regions
+        # (Top Bar -> Left Rail -> Transcript -> Right Rail -> Control Deck),
+        # landing each rail on its first CONTENT control, not the collapse button.
+        await pilot.press("f6")
+        await _wait_for_focused_id(app, pilot, "console-auto-speak")
+
         await pilot.press("f6")
         await _wait_for_focused_id(app, pilot, "console-terminal-open")
 

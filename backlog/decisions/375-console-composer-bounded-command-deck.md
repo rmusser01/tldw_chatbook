@@ -1,6 +1,6 @@
 # ADR-375: Console Composer Bounded 3-Layer Command Deck, CUA Input Contract, and Native TextArea Hybrid
 
-Status: Proposed (Option B approved by owner on 2026-12-03; pending doc review before implementation)
+Status: Accepted
 Date: 2026-12-03
 Related Task: N/A (docs-only design package; Backlog tasks created upon plan approval)
 Related Review: [Console Composer UX Review 2026-12-03](../../Docs/QA/console-composer-ux-review-2026-12-03.md)

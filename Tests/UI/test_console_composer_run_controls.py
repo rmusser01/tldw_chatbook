@@ -1611,8 +1611,308 @@ def test_palette_lists_stop_and_the_composer_menu_actions_class_safe():
         "Console: Save as Chatbook",
         "Console: Impersonate",
         "Console: Improve current draft…",
+        "Console: Clear staged evidence",
+        "Console: Manage prompt queue",
+        "Console: Retry interrupted turn",
+        "Console: Discard interrupted turn",
     ):
         assert expected in labels, expected
+
+
+async def _mount_active_deck_strips_for_focus_test(console) -> str:
+    """Populate staged evidence, dispatch recovery, prompt queue, and vision block."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_dispatch_queue_recovery import (
+        _destination,
+        _truth,
+    )
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+    from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+    from tldw_chatbook.Chat.console_provider_gateway import resolve_console_destination
+
+    await console._session._create_native_console_session_from_active_context(
+        ephemeral=True
+    )
+    await _select_llamacpp_console(console)
+    controller = console._ensure_console_chat_controller()
+    store = controller.store
+    session_id = store.active_session_id
+    config_snapshot = controller.resolve_turn_configuration_snapshot(session_id)
+    selection = config_snapshot.provider_selection
+    live_resolution = SimpleNamespace(
+        provider=selection.provider,
+        base_url=selection.base_url or "",
+        model=selection.explicit_model or selection.configured_model or "test-model",
+    )
+    resolved_destination = resolve_console_destination(live_resolution)
+    authority = await controller._capture_turn_library_authority(
+        session_id,
+        config_snapshot,
+    )
+    console._pending_console_launch_context = ConsoleLiveWorkLaunch.from_values(
+        source="Library Search/RAG",
+        title="Staged evidence",
+        payload={"source_id": "note-1", "query": "test"},
+        status="staged",
+    )
+    user = store.append_message(
+        session_id,
+        role=ConsoleMessageRole.USER,
+        content="interrupted prompt",
+        persist=False,
+    )
+    assistant = store.append_message(
+        session_id,
+        role=ConsoleMessageRole.ASSISTANT,
+        content="",
+        persist=False,
+    )
+    store.register_ephemeral_dispatch_recovery(
+        session_id,
+        user_message_id=user.id,
+        assistant_message_id=assistant.id,
+        preparation_id="prep-deck-focus",
+        attempt_id=authority.attempt_id,
+        checkpoint_state=ConsoleDispatchCheckpointState.ACCEPTED,
+        origin="manual",
+        queue_entry_id=None,
+        frozen_authority=authority,
+        resolved_destination=resolved_destination or _destination(),
+        reconstructability=_truth(),
+        runtime_active=True,
+    )
+    store.mark_dispatch_recovery_needed(session_id, assistant.id)
+    snapshot = controller.prompt_queue_registry.snapshot(session_id)
+    begin = controller.prompt_queue_registry.begin_chain(
+        session_id, context_epoch=1, expected_revision=snapshot.revision
+    )
+    controller.prompt_queue_registry.admit(
+        session_id,
+        text="queued follow-up",
+        expected_revision=begin.snapshot.revision,
+    )
+    store.add_pending_attachment(session_id, _staged_image_attachment())
+    console._sync_console_pending_launch_surfaces()
+    console._sync_console_control_bar()
+    return session_id
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
+    request,
+):
+    """ADR-375 (F-03): Tab inside Control Deck reaches all deck strips without
+    teleporting to the top header, and F6 cycles the 5 reading-order regions."""
+    gateway, host = _held_run_host(_PaletteConsoleHarness)
+    async with host.run_test(size=(160, 48)) as pilot:
+        console, composer = await _mounted(host, pilot)
+        console._set_console_rail_preference(
+            left_open=True, right_open=True, notify_on_failure=False
+        )
+        await _mount_active_deck_strips_for_focus_test(console)
+        await _wait_for(
+            pilot,
+            lambda: (
+                console.query_one("#console-staged-evidence-strip").display
+                and console.query_one("#console-dispatch-recovery").display
+                and console.query_one("#console-prompt-queue").display
+                and console.query_one("#console-attachment-block").display
+            ),
+            "all four deck strips never mounted/displayed",
+        )
+        await pilot.pause(0.1)
+
+        composer.focus()
+        await pilot.pause()
+        visited_ids: list[str] = []
+        for _ in range(30):
+            await pilot.press("tab")
+            focused = host.focused
+            if focused is not None and focused.id:
+                visited_ids.append(focused.id)
+
+        assert "console-unstage-evidence" in visited_ids, visited_ids
+        assert any(i.startswith("console-dispatch-recovery-") for i in visited_ids), (
+            visited_ids
+        )
+        assert "console-prompt-queue-manage" in visited_ids, visited_ids
+        assert "console-attachment-block-remove" in visited_ids, visited_ids
+        assert "console-status-text" in visited_ids, visited_ids
+        assert "console-composer-menu" in visited_ids, visited_ids
+        assert "console-native-composer" in visited_ids, visited_ids
+        # Tab inside Control Deck must NEVER teleport to top header or nav chrome
+        assert "console-workbench-header" not in visited_ids, visited_ids
+        assert "console-auto-speak" not in visited_ids, visited_ids
+        assert "console-control-bar" not in visited_ids, visited_ids
+        assert not any(i.startswith("console-control-") for i in visited_ids), (
+            visited_ids
+        )
+        assert not any(i.startswith("nav-") for i in visited_ids), visited_ids
+
+        # F6 cycles the 5 reading-order regions:
+        # Control Deck -> Top Bar -> Left Rail -> Transcript -> Right Rail -> Control Deck
+        composer.focus()
+        await pilot.pause()
+        f6_panes: list[str | None] = []
+        for _ in range(5):
+            await pilot.press("f6")
+            await pilot.pause()
+            f6_panes.append(console._console_workbench_focus_id_for_widget(host.focused))
+        assert f6_panes == [
+            "console-top-bar",
+            "console-left-rail",
+            "console-transcript-surface",
+            "console-right-rail",
+            "console-native-composer",
+        ], f6_panes
+
+        # Focus mode hides #console-workbench-header while keeping control bar/tabs
+        # visible: F6 from Control Deck still lands on visible top-bar controls.
+        console.app_instance.focus_mode = True
+        console._apply_focus_chrome()
+        await pilot.pause()
+        assert console.query_one("#console-workbench-header").display is False
+        composer.focus()
+        await pilot.pause()
+        await pilot.press("f6")
+        await pilot.pause()
+        assert (
+            console._console_workbench_focus_id_for_widget(host.focused)
+            == "console-top-bar"
+        ), host.focused
+        assert host.focused is not None and host.focused.id != "console-auto-speak"
+        gateway.release.set()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_palette_registers_and_invokes_deck_recovery_queue_and_evidence_twins(
+    request, monkeypatch
+):
+    """ADR-011 / ADR-375: deck actions have working Ctrl+P palette twins."""
+    from Tests.Chat.test_console_dispatch_queue_recovery import (
+        _destination,
+        _truth,
+    )
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+    from tldw_chatbook.Widgets.Console.console_prompt_queue_modal import (
+        ConsolePromptQueueModal,
+    )
+
+    gateway, host = _held_run_host(_PaletteConsoleHarness)
+    async with host.run_test(size=(160, 48)) as pilot:
+        console, _composer = await _mounted(host, pilot)
+        session_id = await _mount_active_deck_strips_for_focus_test(console)
+        await _wait_for(
+            pilot,
+            lambda: (
+                console.query_one("#console-staged-evidence-strip").display
+                and console.query_one("#console-dispatch-recovery").display
+                and console.query_one("#console-prompt-queue").display
+            ),
+            "deck strips never displayed",
+        )
+
+        # 1. Clear staged evidence
+        await _run_palette_command(
+            host, pilot, "clear staged evidence", "Clear staged evidence"
+        )
+        await _wait_for(
+            pilot,
+            lambda: console._pending_console_launch_context is None
+            and not console.query_one("#console-staged-evidence-strip").display,
+            "palette Clear staged evidence did not clear staged evidence",
+        )
+
+        # 2. Manage prompt queue
+        await _run_palette_command(
+            host, pilot, "manage prompt queue", "Manage prompt queue"
+        )
+        await _wait_for(
+            pilot,
+            lambda: isinstance(host.screen_stack[-1], ConsolePromptQueueModal),
+            "palette Manage prompt queue did not open ConsolePromptQueueModal",
+        )
+        await pilot.press("escape")
+        await _wait_for(
+            pilot,
+            lambda: host.screen_stack[-1] is console,
+            "queue modal did not dismiss",
+        )
+
+        # 3. Retry interrupted turn / Discard interrupted turn
+        dispatched: list[str] = []
+        original_dispatch = console._dispatch_console_recovery_action
+
+        def spy_dispatch(sid, assistant_id, action, on_complete):
+            dispatched.append(action)
+            return original_dispatch(sid, assistant_id, action, on_complete)
+
+        monkeypatch.setattr(console, "_dispatch_console_recovery_action", spy_dispatch)
+        gateway.release.set()
+        await _run_palette_command(
+            host, pilot, "retry interrupted turn", "Retry interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: "retry_response" in dispatched,
+            f"palette Retry interrupted turn did not dispatch retry ({dispatched})",
+        )
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+
+        # Re-arm recovery (or use remaining one) and invoke Discard
+        controller = console._ensure_console_chat_controller()
+        store = controller.store
+        if store.dispatch_recovery_for_session(session_id) is None:
+            config_snapshot = controller.resolve_turn_configuration_snapshot(session_id)
+            authority = await controller._capture_turn_library_authority(
+                session_id, config_snapshot
+            )
+            user = store.append_message(
+                session_id, role=ConsoleMessageRole.USER, content="p2", persist=False
+            )
+            assistant = store.append_message(
+                session_id,
+                role=ConsoleMessageRole.ASSISTANT,
+                content="",
+                persist=False,
+            )
+            store.register_ephemeral_dispatch_recovery(
+                session_id,
+                user_message_id=user.id,
+                assistant_message_id=assistant.id,
+                preparation_id="prep-discard",
+                attempt_id=authority.attempt_id,
+                checkpoint_state=ConsoleDispatchCheckpointState.ACCEPTED,
+                origin="manual",
+                queue_entry_id=None,
+                frozen_authority=authority,
+                resolved_destination=_destination(),
+                reconstructability=_truth(),
+                runtime_active=True,
+            )
+            store.mark_dispatch_recovery_needed(session_id, assistant.id)
+            console._sync_console_control_bar()
+            await pilot.pause()
+
+        await _run_palette_command(
+            host, pilot, "discard interrupted turn", "Discard interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: "discard" in dispatched
+            and store.dispatch_recovery_for_session(session_id) is None,
+            f"palette Discard interrupted turn did not discard ({dispatched})",
+        )
 
 
 @pytest.mark.asyncio

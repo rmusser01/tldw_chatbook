@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Amended by: [ADR-210](210-console-region-ownership.md) (accepted 2026-10-01)
+- Amended by: [ADR-375](375-console-composer-bounded-command-deck.md)
 - Amended: 2026-10-03 — `ctrl+s` is the editor Save key (owner ruling, TASK-34000; see the refinement at the end)
 - Amended: 2026-10-27 — Console single letters fire only in an announced list mode; other typing goes to the composer (owner ruling, TASK-33622.3; see the refinement at the end)
 - Date: 2026-08-03

@@ -158,13 +158,12 @@ def _is_displayed(widget) -> bool:
 
 def _visible_workbench_focus_ids(console: ChatScreen) -> set[str]:
     visible: set[str] = set()
-    for pane_id, target_ids in CONSOLE_FOCUS_TARGETS_BY_PANE.items():
-        pane = console.query_one(f"#{pane_id}")
-        if not _is_displayed(pane):
+    for pane_id in CONSOLE_FOCUS_TARGETS_BY_PANE:
+        if not console._console_pane_is_reachable(pane_id):
             continue
-        for widget_id in target_ids:
+        for widget_id in console._console_workbench_focus_targets(pane_id):
             widget = console.query_one(f"#{widget_id}")
-            if _is_displayed(widget):
+            if _is_displayed(widget) and not getattr(widget, "disabled", False):
                 visible.add(widget_id)
                 break
     return visible

@@ -859,6 +859,7 @@ REMOTE_IMAGE_SCAN_WINDOW = 20
 REMOTE_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 CONSOLE_FOCUS_REGISTRY = WorkbenchFocusRegistry(
     (
+        "console-top-bar",
         "console-left-rail",
         "console-transcript-surface",
         "console-right-rail",
@@ -895,7 +896,23 @@ CONSOLE_PANE_COLLAPSED_STAND_IN = {
 #: Enter collapsed the whole rail). The collapse buttons stay as fallbacks
 #: one stop later. Right rail follows TASK-24703's alt+i reasoning
 #: (authority summary first); left rail targets the pinned Terminal action.
+#: ADR-375 (F-03): top bar lists leaf controls only so container shells
+#: never become Tab stops, and Focus mode skips hidden header switches cleanly.
 CONSOLE_FOCUS_TARGETS_BY_PANE = {
+    "console-top-bar": (
+        "console-auto-speak",
+        "console-hands-free-switch",
+        "console-control-new-tab",
+        "console-control-settings",
+        "console-control-hooks",
+        "console-control-attach-context",
+        "console-control-run-library-rag",
+        "console-control-help",
+        "console-auto-speak-retry",
+        "console-auto-speak-resume",
+        "console-new-chat-tab",
+        "console-new-temporary-tab",
+    ),
     "console-left-rail": (
         "console-terminal-open",
         "console-context-rail-collapse",
@@ -912,38 +929,37 @@ CONSOLE_FOCUS_TARGETS_BY_PANE = {
     ),
     "console-native-composer": ("console-native-composer",),
 }
-#: TASK-2154.11 (AC-02): Tab/Shift+Tab cycle WITHIN the focused widget's
-#: Console region instead of walking the app-level focus chain (which dragged
-#: the tour through all 15 nav buttons between the composer and the control
-#: bar). Each tuple is one region's root ids; the union of their subtrees is
-#: the region's Tab cycle. F6/Shift+F6 remain the way to move BETWEEN panes.
-#: The control bar pairs with the composer (the Console's two command
-#: surfaces) so its buttons stay keyboard-reachable; the status chips pair
-#: with the transcript region they annotate; each rail handle pairs with its
-#: rail so a collapsed rail's open button still cycles sanely. Hidden panes
-#: (display:none rails/handles) drop out of Textual's focus chain on their
-#: own, so no explicit hidden-pane handling is needed here.
+#: ADR-375 (F-03) / ADR-210: Tab/Shift+Tab cycle WITHIN the focused widget's
+#: reading-order Console region (Top Bar, Left Rail, Transcript, Right Rail,
+#: Control Deck); F6/Shift+F6 move between the 5 regions. Nearest-ancestor
+#: matching in `step_console_tab_region` keeps `#console-native-tab-strip`
+#: scoped to Top Bar despite its DOM nesting under `#console-transcript-region`.
 CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
+    ("console-workbench-header", "console-control-bar", "console-native-tab-strip"),
+    ("console-context-rail-handle", "console-left-rail"),
+    ("console-transcript-region",),
+    ("console-inspector-rail-handle", "console-right-rail"),
     (
-        "console-workbench-header",
-        "console-control-bar",
-        "console-attachment-block",  # TASK-33620.2: its two actions
+        "console-staged-evidence-strip",
+        "console-dispatch-recovery",
+        "console-prompt-queue",
+        "console-attachment-block",
+        "console-status-chips",
         "console-native-composer",
     ),
-    ("console-context-rail-handle", "console-left-rail"),
-    ("console-transcript-region", "console-status-chips"),
-    ("console-inspector-rail-handle", "console-right-rail"),
 )
-#: TASK-2154.11: widgets that live BETWEEN the four F6 panes in the shell --
-#: the control bar, the status chips, and each collapsed rail's handle -- map
-#: to their logical pane (the same pairing as CONSOLE_TAB_REGIONS) so F6 from
-#: one of them continues the pane cycle from that pane instead of restarting
-#: at the first pane ("focus not in a pane" -> visible[0]).
+#: Map every Console region/strip root back to its owning F6 pane id so
+#: F6/Shift+F6 advances from the current reading-order region cleanly.
 CONSOLE_FOCUS_PANE_FOR_WIDGET = {
-    "console-workbench-header": "console-native-composer",
-    "console-control-bar": "console-native-composer",
+    "console-workbench-header": "console-top-bar",
+    "console-control-bar": "console-top-bar",
+    "console-native-tab-strip": "console-top-bar",
+    "console-transcript-region": "console-transcript-surface",
+    "console-staged-evidence-strip": "console-native-composer",
+    "console-dispatch-recovery": "console-native-composer",
+    "console-prompt-queue": "console-native-composer",
     "console-attachment-block": "console-native-composer",
-    "console-status-chips": "console-transcript-surface",
+    "console-status-chips": "console-native-composer",
     "console-context-rail-handle": "console-left-rail",
     "console-inspector-rail-handle": "console-right-rail",
 }
@@ -1922,11 +1938,10 @@ class ChatScreen(BaseAppScreen):
         if focused is None:
             self._focus_console_workbench_target("console-native-composer")
             return
-        selector = self._console_tab_region_selector(focused)
-        if selector is None:
+        if not run_controls.step_console_tab_region(
+            self, focused, CONSOLE_TAB_REGIONS, direction=1
+        ):
             self.focus_next()
-            return
-        self.focus_next(selector)
 
     def action_focus_previous(self) -> None:
         """Move focus to the previous widget within the focused Console region.
@@ -1939,11 +1954,10 @@ class ChatScreen(BaseAppScreen):
         if focused is None:
             self._focus_console_workbench_target("console-native-composer")
             return
-        selector = self._console_tab_region_selector(focused)
-        if selector is None:
+        if not run_controls.step_console_tab_region(
+            self, focused, CONSOLE_TAB_REGIONS, direction=-1
+        ):
             self.focus_previous()
-            return
-        self.focus_previous(selector)
 
     async def handle_model_catalog_refreshed(self, event) -> None:
         """Re-merge options when startup refresh updated the active provider.
@@ -4807,28 +4821,10 @@ class ChatScreen(BaseAppScreen):
         return None
 
     def _console_tab_region_selector(self, focused: object | None) -> str | None:
-        """Return a CSS selector scoping Tab to the focused widget's region.
-
-        TASK-2154.11 (AC-02): walks the focused widget's ancestor chain for a
-        ``CONSOLE_TAB_REGIONS`` root; on a match, returns a selector union of
-        that region's roots and their descendants, which Textual's
-        ``Screen.focus_next``/``focus_previous`` use to filter the focus
-        chain -- so Tab wraps within the region and never crosses into
-        app-level chrome. Returns None when focus sits outside every Console
-        region (nav bar, footer, header), where the default chain applies.
-        """
-        region_roots: tuple[str, ...] | None = None
-        current = focused
-        while current is not None:
-            current_id = getattr(current, "id", None)
-            if current_id is not None:
-                for roots in CONSOLE_TAB_REGIONS:
-                    if current_id in roots:
-                        region_roots = roots
-                        break
-            if region_roots is not None:
-                break
-            current = getattr(current, "parent", None)
+        """Return a CSS selector scoping Tab to the focused widget's region."""
+        region_roots = run_controls.tab_region_roots_for_widget(
+            focused, CONSOLE_TAB_REGIONS
+        )
         if region_roots is None:
             return None
         return ", ".join(
@@ -4836,18 +4832,8 @@ class ChatScreen(BaseAppScreen):
         )
 
     def _focus_console_workbench_target(self, widget_id: str) -> None:
-        """Focus a visible Console Workbench target if it is available."""
-        for target_id in self._console_workbench_focus_targets(widget_id):
-            if not self._is_console_widget_displayed(target_id):
-                continue
-            try:
-                widget = self.query_one(f"#{target_id}")
-            except QueryError:
-                continue
-            widget.can_focus = True
-            widget.focus()
-            self._last_console_workbench_focus_id = widget_id
-            return
+        """Focus a visible, enabled Console Workbench target if available."""
+        run_controls.focus_console_workbench_target(self, widget_id)
 
     def _console_workbench_focus_targets(self, pane_id: str) -> tuple[str, ...]:
         """Return visible focus candidates for a Console Workbench pane."""
@@ -4872,19 +4858,10 @@ class ChatScreen(BaseAppScreen):
         return targets
 
     def _console_pane_is_reachable(self, pane_id: str) -> bool:
-        """Return whether F6 can land on a pane in its current form.
-
-        TASK-24604: ``_is_console_widget_displayed`` alone answered "is the
-        rail open", which is not the same question. A collapsed rail is still
-        reachable -- through its handle -- and treating it as hidden dropped
-        the Inspector out of the F6 cycle in its default state.
-        """
-        if self._is_console_widget_displayed(pane_id):
-            return True
-        if pane_id == "console-transcript-surface" and self._console_terminal_open:
-            return self._terminal.owns_widget(self._console_terminal_workspace)
-        stand_in = CONSOLE_PANE_COLLAPSED_STAND_IN.get(pane_id)
-        return stand_in is not None and self._is_console_widget_displayed(stand_in)
+        """Return whether F6 can land on a pane in its current form."""
+        return run_controls.console_pane_is_reachable(
+            self, pane_id, CONSOLE_PANE_COLLAPSED_STAND_IN.get(pane_id)
+        )
 
     def _focus_console_setup_modal_if_blocking(self) -> bool:
         """Trap pane cycling on the setup modal while it blocks the workbench."""
@@ -4899,14 +4876,9 @@ class ChatScreen(BaseAppScreen):
 
     def _ensure_console_workbench_targets_focusable(self) -> None:
         """Make mounted visible Console Workbench focus targets focusable."""
-        for pane_id in CONSOLE_FOCUS_REGISTRY.pane_order:
-            for widget_id in self._console_workbench_focus_targets(pane_id):
-                if not self._is_console_widget_displayed(widget_id):
-                    continue
-                try:
-                    self.query_one(f"#{widget_id}").can_focus = True
-                except QueryError:
-                    continue
+        run_controls.ensure_console_workbench_targets_focusable(
+            self, CONSOLE_FOCUS_REGISTRY.pane_order
+        )
 
     def _restore_console_workbench_focus(self) -> None:
         """Retain visible control focus, including a collapsed rail handle."""
@@ -4926,8 +4898,13 @@ class ChatScreen(BaseAppScreen):
             self._focus_console_workbench_target("console-native-composer")
             return
         current = self._console_workbench_focus_id_for_widget(self.app.focused)
-        focused_id = getattr(self.app.focused, "id", None) or current
-        if current is not None and self._is_console_widget_displayed(focused_id):
+        focused_id = getattr(self.app.focused, "id", None)
+        is_visible = (
+            self._is_console_widget_displayed(focused_id)
+            if focused_id
+            else (current is not None and self._console_pane_is_reachable(current))
+        )
+        if current is not None and is_visible:
             self._last_console_workbench_focus_id = current
             return
         target = run_controls.workbench_restore_target(self)
