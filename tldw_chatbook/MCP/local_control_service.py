@@ -5,7 +5,7 @@ import json
 import os
 import re
 from datetime import datetime, timezone
-from typing import Any, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 from uuid import uuid4
 
 from loguru import logger
@@ -24,6 +24,7 @@ from tldw_chatbook.Library.library_tool_contract import (
 
 from .activation import batch_guard, guarded, request_guard
 from .client import MCPClient
+from .tool_results import MCPToolResult, current_dispatch, transport_failure
 from .local_runtime_delegate import LocalMCPRuntimeDelegate
 from .local_store import (
     LocalApprovalRequest,
@@ -31,6 +32,11 @@ from .local_store import (
     LocalGovernanceRule,
     LocalMCPStore,
 )
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Plugins.authority import DataRoot
+    from tldw_chatbook.Plugins.models import PackageInspection
+
 
 _ENV_PLACEHOLDER_PATTERN = re.compile(
     r"^\$(?:\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<plain>[A-Za-z_][A-Za-z0-9_]*))$"
@@ -106,6 +112,8 @@ _TOOL_ACTION_IDS = {
     "create_note": "notes.create.local",
     "search_notes": "notes.list.local",
     "list_characters": "character.persona.list.local",
+    "create_character": "character.persona.create.local",
+    "update_character": "character.persona.update.local",
     "get_conversation_history": "chat.detail.local",
     "export_conversation": "chat.detail.local",
     **{
@@ -177,9 +185,12 @@ class LocalMCPControlService:
         manifest_provider: Callable[[], dict[str, Any]] | None = None,
         policy_enforcer: Any | None = None,
         runtime_delegate: LocalMCPRuntimeDelegate | None = None,
+        credential_service=None,
+        storage_provider: Callable[[], Any] | None = None,
     ) -> None:
         self._producer_lifetime = ProducerLifetime()
         self.store = store
+        self.credential_service = credential_service
         self.client = client
         self.manifest_provider = manifest_provider or _default_manifest_provider
         self.policy_enforcer = policy_enforcer
@@ -190,12 +201,333 @@ class LocalMCPControlService:
         self.runtime_delegate = runtime_delegate or LocalMCPRuntimeDelegate(
             manifest_provider=self.manifest_provider,
             policy_enforcer=self.policy_enforcer,
+            storage_provider=storage_provider,
         )
         if isinstance(self.client, MCPClient):
             self.client._definition_store = self.store
         if isinstance(self.runtime_delegate, LocalMCPRuntimeDelegate):
             self.runtime_delegate._definition_store = self.store
         self._runtime_activity_limit = 50
+        self._goal_connected_profiles: dict[str, tuple[object, str]] = {}
+        self.connection_ownership = None
+
+    def save_owned_profile(
+        self,
+        *,
+        installation_id: str,
+        inspection: PackageInspection,
+        component_id: str,
+        data_root: DataRoot | None = None,
+        session_isolation: str = "separate",
+        protocol_version: str = "2026-07-28",
+        credential_reference: str | None = None,
+        credential_generation: int | None = None,
+        development_loopback: bool = False,
+    ) -> dict:
+        """Save exact host configuration data. This never connects or grants tools."""
+        from dataclasses import asdict
+        from pathlib import Path
+
+        from tldw_chatbook.Plugins.package_files import canonical_json
+
+        self._require_allowed("mcp.external_profiles.configure.local")
+        component = inspection.inventory[component_id]
+        if (
+            component.kind != "mcp"
+            or component.activation_blockers
+            or component.support != "supported"
+        ):
+            raise PermissionError("plugin_mcp_unavailable")
+        definition = json.loads(component.definition_json)
+        root = str(Path(inspection.materialized_identity).resolve(strict=True))
+        if data_root is not None and data_root.installation_id != installation_id:
+            raise PermissionError("plugin_data_owner_changed")
+        command, args, cwd, environment = self._owned_launch_values(
+            definition, root, str(data_root.path) if data_root is not None else None
+        )
+        transport = "stdio" if definition["type"] == "stdio" else "streamable_http"
+        ref = asdict(data_root) if data_root is not None else None
+        if ref is not None:
+            ref["path"] = str(ref["path"])
+        owner = {
+            "installation_id": installation_id,
+            "revision_digest": inspection.effective_digest,
+            "component_id": component_id,
+            "definition_digest": hashlib.sha256(
+                canonical_json(definition).encode()
+            ).hexdigest(),
+            "environment": environment,
+            "data_root": ref,
+            "session_isolation": session_isolation,
+            "literal_headers": definition.get("headers", {}),
+        }
+        configuration = {
+            "transport": transport,
+            "command": command,
+            "args": args,
+            "cwd": cwd,
+            "url": definition.get("url", ""),
+            "protocol_version": protocol_version,
+            "development_loopback": development_loopback,
+            "credential_reference": credential_reference,
+            "credential_generation": credential_generation,
+            "plugin_owner": owner,
+        }
+        profile_id = (
+            "plugin-"
+            + hashlib.sha256(canonical_json(configuration).encode()).hexdigest()[:56]
+        )
+        record = LocalExternalMCPProfile(profile_id=profile_id, **configuration)
+        return self.store.save_profile(record).to_dict()
+
+    @staticmethod
+    def _owned_launch_values(definition, root, data_path, baseline=None):
+        """Expand retained portable fields once, with host variables assigned last."""
+        import shutil
+        from pathlib import Path
+
+        if definition["type"] == "stdio" and data_path is None:
+            raise ValueError("plugin_configuration_unresolved")
+        variables = {"PLUGIN_ROOT": root}
+        if data_path is not None:
+            variables["PLUGIN_DATA"] = data_path
+
+        def expand(value):
+            def substitute(match):
+                if match.group(1) not in variables:
+                    raise ValueError("plugin_configuration_unresolved")
+                return variables[match.group(1)]
+
+            return re.sub(r"\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}", substitute, value)
+
+        source_env = definition.get("env", {})
+        if source_env.keys() & {"PLUGIN_ROOT", "PLUGIN_DATA"}:
+            raise ValueError("plugin_reserved_variable")
+        baseline = os.environ if baseline is None else baseline
+        environment = {
+            key: baseline[key] for key in _SPAWN_ENV_BASELINE_KEYS if key in baseline
+        }
+        environment.update({key: expand(value) for key, value in source_env.items()})
+        environment.update(variables)
+        if definition["type"] != "stdio":
+            return "", (), None, {}
+        token = definition["command"]
+        if token.startswith("./"):
+            command = str(Path(root) / token)
+        elif Path(token).is_absolute():
+            command = shutil.which(token)
+        else:
+            host_cwd = Path.cwd()
+            lookup_path = baseline.get("PATH", "")
+            if not lookup_path:
+                raise ValueError("plugin_executable_unavailable")
+            # Anchor empty and relative host entries before child cwd/PATH.
+            lookup_path = os.pathsep.join(
+                str(host_cwd / entry) for entry in lookup_path.split(os.pathsep)
+            )
+            command = shutil.which(token, path=lookup_path)
+            if command:
+                command = str(host_cwd / command)
+        if not command:
+            raise ValueError("plugin_executable_unavailable")
+        args = tuple(expand(value) for value in definition.get("args", []))
+        cwd = expand(definition.get("cwd", "${PLUGIN_ROOT}"))
+        if not Path(cwd).is_absolute():
+            cwd = str(Path(root) / cwd)
+        return command, args, cwd, environment
+
+    def _credentials(self):
+        if self.credential_service is None:
+            from tldw_chatbook.config import create_mcp_credential_service
+
+            self.credential_service = create_mcp_credential_service(
+                self.store.path.parent
+            )
+        return self.credential_service
+
+    def capture_connection_mapping(
+        self,
+        *,
+        installation_id: str,
+        mapping_id: str,
+        inspection,
+        component_id: str,
+        profile_id: str,
+    ) -> dict:
+        """Capture an existing host profile and retained MCP definition.
+
+        This is metadata capture, not reviewed publication or execution permission.
+        M4 owns registration into the coordinator's durable mutation protocol.
+        """
+        from tldw_chatbook.Plugins.authority import Mapping as PluginMapping
+        from tldw_chatbook.Skills_Interop.skill_trust_crypto import (
+            canonical_json,
+            sha256_hex,
+        )
+
+        from .credential_bindings import CredentialError, endpoint_origin
+
+        try:
+            component = inspection.inventory[component_id]
+            profile = self.store.get_profile(profile_id)
+            if (
+                component.kind != "mcp"
+                or component.support != "supported"
+                or component.selection != "selected"
+                or component.activation_blockers
+                or profile is None
+            ):
+                raise CredentialError("credential_mapping_invalid")
+            definition = json.loads(component.definition_json)
+            if profile.plugin_owner is not None:
+                owner = profile.plugin_owner
+                if (
+                    owner["installation_id"],
+                    owner["component_id"],
+                    owner["revision_digest"],
+                    owner["definition_digest"],
+                ) != (
+                    installation_id,
+                    component_id,
+                    inspection.effective_digest,
+                    sha256_hex(canonical_json(definition)),
+                ):
+                    raise CredentialError("credential_mapping_invalid")
+                data_root = owner["data_root"]
+                if (
+                    data_root is not None
+                    and data_root["installation_id"] != installation_id
+                ):
+                    raise CredentialError("credential_mapping_invalid")
+                lookup_baseline = dict(owner["environment"])
+                if "PATH" in definition.get("env", {}):
+                    # A saved child overlay is not executable lookup authority.
+                    # Compare the captured absolute executable with trusted host
+                    # lookup; a changed host selection requires a fresh review.
+                    lookup_baseline["PATH"] = os.environ.get("PATH", "")
+                expected = self._owned_launch_values(
+                    definition,
+                    inspection.materialized_identity,
+                    data_root["path"] if data_root else None,
+                    lookup_baseline,
+                )
+                if (
+                    expected
+                    != (
+                        profile.command,
+                        profile.args,
+                        profile.cwd,
+                        owner["environment"],
+                    )
+                    or profile.url != definition.get("url", "")
+                    or owner["literal_headers"] != definition.get("headers", {})
+                ):
+                    raise CredentialError("credential_mapping_invalid")
+            elif (
+                definition.get("type") != "streamable-http"
+                or definition.get("url") != profile.url
+            ):
+                raise CredentialError("credential_mapping_invalid")
+            configuration = profile.to_input_dict()
+            configuration.pop("created_at")
+            configuration.pop("updated_at")
+            bindings = []
+            if profile.credential_reference is not None:
+                bindings.append(
+                    self._credentials().snapshot_binding(
+                        profile.credential_reference,
+                        profile.credential_generation,
+                        endpoint_origin(profile.url),
+                    )
+                )
+            result = PluginMapping.model_validate(
+                {
+                    "installation_id": installation_id,
+                    "mapping_id": mapping_id,
+                    "component_id": component_id,
+                    "revision_digest": inspection.effective_digest,
+                    "kind": "connection",
+                    "target_reference": "local:" + profile.profile_id,
+                    "definition_digest": sha256_hex(canonical_json(definition)),
+                    "configuration_digest": sha256_hex(canonical_json(configuration)),
+                    "credential_bindings": bindings,
+                }
+            )
+            return result.model_dump(mode="json")
+        except CredentialError:
+            raise
+        except Exception:  # noqa: BLE001 -- sanitized authority boundary
+            raise CredentialError("credential_mapping_invalid") from None
+
+    def capture_tool_mapping(
+        self, connection: dict, inspection, tool_name: str
+    ) -> dict:
+        """Bind a discovered tool to its reviewed connection and exact definition."""
+        from .credential_bindings import CredentialError
+        from .permission_store import definition_hash
+
+        self.validate_connection_mapping(connection, inspection)
+        profile_id = connection["target_reference"].removeprefix("local:")
+        snapshot = self.store.get_discovery_snapshot(profile_id) or {}
+        tools = [
+            tool for tool in snapshot.get("tools", ()) if tool.get("name") == tool_name
+        ]
+        if (
+            len(tools) != 1
+            or not isinstance(tool_name, str)
+            or not tool_name
+            or "::" in tool_name
+        ):
+            raise CredentialError("mcp_tool_mapping_invalid")
+        tool = tools[0]
+        return {
+            **connection,
+            "kind": "tool",
+            "mapping_id": "tool-"
+            + hashlib.sha256(
+                (connection["mapping_id"] + "\0" + tool_name).encode()
+            ).hexdigest(),
+            "target_reference": connection["target_reference"] + "::" + tool_name,
+            "definition_digest": definition_hash(
+                tool.get("description", ""), tool.get("inputSchema", {})
+            ),
+        }
+
+    def validate_connection_mapping(self, mapping: dict, inspection) -> None:
+        """Validate every mapping field against retained material/current owners."""
+        from .credential_bindings import CredentialError
+
+        try:
+            reference = mapping["target_reference"]
+            if mapping["kind"] == "tool":
+                profile, separator, name = reference.partition("::")
+                if not separator:
+                    raise CredentialError("mcp_tool_mapping_invalid")
+                connection = self.capture_connection_mapping(
+                    installation_id=mapping["installation_id"],
+                    mapping_id=mapping["component_id"],
+                    inspection=inspection,
+                    component_id=mapping["component_id"],
+                    profile_id=profile.removeprefix("local:"),
+                )
+                if self.capture_tool_mapping(connection, inspection, name) != mapping:
+                    raise CredentialError("credential_mapping_changed")
+                return
+            if mapping["kind"] != "connection" or not reference.startswith("local:"):
+                raise CredentialError("credential_mapping_unsupported")
+            current = self.capture_connection_mapping(
+                installation_id=mapping["installation_id"],
+                mapping_id=mapping["mapping_id"],
+                inspection=inspection,
+                component_id=mapping["component_id"],
+                profile_id=reference.removeprefix("local:"),
+            )
+            if current != mapping:
+                raise CredentialError("credential_mapping_changed")
+        except CredentialError:
+            raise
+        except Exception:  # noqa: BLE001 -- sanitized authority boundary
+            raise CredentialError("credential_mapping_invalid") from None
 
     def get_overview(self) -> dict[str, Any]:
         self._require_allowed("mcp.runtime.observe.local")
@@ -242,7 +574,6 @@ class LocalMCPControlService:
             ``discovery_snapshot`` and ``is_connected``.
         """
         self._require_allowed("mcp.external_profiles.list.local")
-        servers: list[dict[str, Any]] = []
         client = self.client
         active_sessions = getattr(client, "sessions", {}) if client is not None else {}
         catalog_reader = getattr(self.store, "get_external_catalog", None)
@@ -255,15 +586,92 @@ class LocalMCPControlService:
                 (profile, self.store.get_discovery_snapshot(profile.profile_id))
                 for profile in self.store.list_profiles()
             ]
-        for profile, snapshot in catalog:
+        records = [
+            {**profile.to_dict(), "discovery_snapshot": snapshot}
+            for profile, snapshot in catalog
+        ]
+        return self._project_external_catalog(records, active_sessions=active_sessions)
+
+    def _project_external_catalog(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        active_sessions: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Project checked public catalog fields using live caller connections."""
+        servers: list[dict[str, Any]] = []
+        for record in records:
+            profile_id = record["profile_id"]
             servers.append(
                 {
-                    **profile.to_dict(),
-                    "discovery_snapshot": snapshot,
-                    "is_connected": profile.profile_id in active_sessions,
+                    **record,
+                    "is_connected": (
+                        self._profile_connected(
+                            profile_id, record.get("plugin_owner") is not None,
+                            active_sessions,
+                        )
+                    ),
                 }
             )
         return servers
+
+
+    def _profile_connected(self, profile_id, plugin_owned, active_sessions) -> bool:
+        if plugin_owned and self.connection_ownership is not None:
+            return self.connection_ownership.is_connected(profile_id)
+        return profile_id in active_sessions and not getattr(
+            active_sessions[profile_id], "_closed", False
+        )
+
+    def connection_states(self, profiles=()) -> tuple[bool, ...]:
+        """``is_connected`` as ``get_external_servers`` reports it, per profile.
+
+        Args:
+            profiles: ``(profile_id, plugin_owned)`` pairs.
+        """
+        client = self.client
+        active_sessions = getattr(client, "sessions", {}) if client is not None else {}
+        return tuple(
+            self._profile_connected(profile_id, owned, active_sessions)
+            for profile_id, owned in profiles
+        )
+
+    def catalog_fingerprint(self, profiles=()) -> tuple:
+        """What a catalog composition reads from this service, as of now.
+
+        TASK-33620.15.1: the governance checks ``get_external_servers`` and
+        ``get_inventory`` make (a refusal raises), the store's admission-checked
+        content identity, the built-in manifest's source, and the connection
+        state of ``profiles`` (``(profile_id, plugin_owned)`` pairs).
+
+        Returns:
+            ``(store identity, manifest identity, connection states)``.
+        """
+        self._require_allowed("mcp.external_profiles.list.local")
+        self._require_allowed("mcp.inventory.list.local")
+        return (
+            *self._catalog_fingerprint_sources(),
+            self.connection_states(profiles),
+        )
+
+    def _catalog_fingerprint_sources(self) -> tuple:
+        """The fingerprint's reads: the manifest's identity, then the store's.
+
+        TASK-33620.15.38: a Console run start makes these off the UI loop
+        (``console_snapshot.read_run_catalog_fingerprint``); this is the one
+        body both routes run.
+
+        Returns:
+            ``(store identity, manifest identity)``.
+        """
+        if self.manifest_provider is _default_manifest_provider:
+            from pathlib import Path
+
+            source = Path(__file__).with_name("server.py").read_bytes()
+            manifest: Any = ("source", hashlib.sha256(source).hexdigest())
+        else:
+            manifest = ("manifest", self.manifest_provider() or {})
+        return (self.store.catalog_fingerprint(), manifest)
 
     def save_external_profile(
         self,
@@ -276,6 +684,11 @@ class LocalMCPControlService:
             else profile
         )
         record = LocalExternalMCPProfile.from_input_dict(strict_input)
+        existing = self.store.get_profile(record.profile_id)
+        if record.plugin_owner is not None or (
+            existing is not None and existing.plugin_owner is not None
+        ):
+            raise PermissionError("plugin_owned_profile")
         return self.store.save_profile(record).to_dict()
 
     @producer_call
@@ -302,24 +715,79 @@ class LocalMCPControlService:
                 capability discovery fails.
             OSError: Snapshot persistence fails.
         """
+        from tldw_chatbook.Agents.mcp_tool_provider import (
+            check_mcp_invocation_policies,
+            current_mcp_invocation_policies,
+        )
+
+        check_mcp_invocation_policies()
+        if current_mcp_invocation_policies():
+            raise PermissionError("hook_mcp_connection_required")
         self._require_allowed("mcp.external_profiles.launch.local")
         profile = self.store.get_profile(profile_id)
         if profile is None:
             raise KeyError(f"Unknown profile_id: {profile_id}")
         profile_id = profile.profile_id
+        if profile.plugin_owner is not None:
+            from .connection_ownership import owned_invocation
+
+            context = owned_invocation.get()
+            if context is None or context.ownership is not self.connection_ownership:
+                raise PermissionError("plugin_connection_authority_required")
+            identity = await context.ownership.connect(
+                context.snapshot, context.component_id, profile_id
+            )
+            return await self._get_client().describe_server(identity)
 
         client = self._get_client()
-        resolved_env = self._build_spawn_env(profile)
-        connected = await client.connect_to_server(
-            profile.profile_id,
-            profile.command,
-            args=list(profile.args),
-            env=resolved_env,
-        )
+        if profile.credential_reference is not None and isinstance(client, MCPClient):
+            client.credential_service = self._credentials()
+        from .local_store import TransportProfile
+
+        if hasattr(client, "connect_profile"):
+            connected = await client.connect_profile(
+                TransportProfile(
+                    profile_id=profile.profile_id,
+                    transport=profile.transport,
+                    protocol_version=profile.protocol_version,
+                    command=profile.command,
+                    args=profile.args,
+                    cwd=profile.cwd,
+                    env=(
+                        self._build_spawn_env(profile)
+                        if profile.transport == "stdio"
+                        else None
+                    ),
+                    url=profile.url,
+                    development_loopback=profile.development_loopback,
+                    credential_reference=profile.credential_reference,
+                    credential_generation=profile.credential_generation,
+                )
+            )
+        elif profile.transport == "stdio" and profile.protocol_version == "2025-03-26":
+            # Explicit legacy injected-client compatibility, without claiming HTTP.
+            connected = await client.connect_to_server(
+                profile.profile_id,
+                profile.command,
+                args=list(profile.args),
+                env=self._build_spawn_env(profile),
+            )
+        else:
+            raise RuntimeError("mcp_transport_unsupported")
         if connected is False:
-            raise RuntimeError(f"Failed to connect profile: {profile.profile_id}")
+            diagnostic = getattr(client, "connection_diagnostics", {}).get(
+                profile.profile_id
+            )
+            raise RuntimeError(
+                diagnostic or f"Failed to connect profile: {profile.profile_id}"
+            )
 
         session = getattr(client, "sessions", {}).get(profile_id)
+        if session is not None:
+            self._goal_connected_profiles[profile_id] = (
+                session,
+                self._goal_profile_digest(profile),
+            )
         try:
             snapshot = await client.describe_server(profile.profile_id)
             if not self._has_capabilities(snapshot):
@@ -338,9 +806,90 @@ class LocalMCPControlService:
                 await self._disconnect_best_effort(client, profile_id)
             raise
 
+    @staticmethod
+    def _goal_profile_digest(profile) -> str:
+        """Hash launch arguments and unresolved environment references only."""
+        import hashlib
+
+        payload = (
+            profile.command,
+            profile.args,
+            profile.cwd,
+            profile.transport,
+            profile.protocol_version,
+            tuple(sorted(profile.env.items())),
+        )
+        return hashlib.sha256(
+            json.dumps(payload, separators=(",", ":")).encode()
+        ).hexdigest()
+
+    def goal_tool_binding(self, profile_id: str, tool_name: str, *, tool_id: str):
+        """Snapshot an exact configured target and its currently discovered shape."""
+        from tldw_chatbook.Agents.goal_models import GoalMCPBinding
+        from tldw_chatbook.MCP.permission_store import definition_hash
+
+        profile = self.store.get_profile(profile_id)
+        if (
+            profile is None
+            or profile.transport != "stdio"
+            or profile.plugin_owner is not None
+        ):
+            raise ValueError("Goal MCP requires a selected local stdio profile")
+        tools = self._get_client().get_server_tools(profile_id)
+        tool = next((item for item in tools if item["name"] == tool_name), None)
+        if tool is None:
+            raise ValueError("MCP definition missing")
+        return GoalMCPBinding(
+            tool_id=tool_id,
+            server_key="local:" + profile_id,
+            tool_name=tool_name,
+            profile_sha256=self._goal_profile_digest(profile),
+            definition_sha256=definition_hash(
+                tool.get("description"), tool.get("inputSchema")
+            ),
+        )
+
+    def _check_goal_tool_binding(self, goal, profile_id, tool_name, *, connected):
+        from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+
+        binding = next(
+            (
+                item
+                for item in goal.goal.request.tool_scope.mcp_bindings
+                if item.server_key == "local:" + profile_id
+                and item.tool_name == tool_name
+            ),
+            None,
+        )
+        profile = self.store.get_profile(profile_id)
+        if (
+            binding is None
+            or profile is None
+            or self._goal_profile_digest(profile) != binding.profile_sha256
+        ):
+            raise AutomaticWorkRefused("mcp_binding_changed")
+        if connected:
+            session, digest = self._goal_connected_profiles.get(
+                profile_id, (None, None)
+            )
+            if (
+                session is None
+                or session is not self._get_client().sessions.get(profile_id)
+                or digest != binding.profile_sha256
+            ):
+                raise AutomaticWorkRefused("mcp_connection_changed")
+            if (
+                self.goal_tool_binding(profile_id, tool_name, tool_id=binding.tool_id)
+                != binding
+            ):
+                raise AutomaticWorkRefused("mcp_definition_changed")
+
     @producer_call
     async def disconnect_profile(self, profile_id: str) -> bool:
         self._require_allowed("mcp.external_profiles.launch.local")
+        profile = self.store.get_profile(profile_id)
+        if profile is not None and profile.plugin_owner is not None:
+            raise PermissionError("plugin_owned_profile")
         client = self._get_client()
         return await client.disconnect_from_server(profile_id)
 
@@ -356,6 +905,19 @@ class LocalMCPControlService:
             "resources": len(snapshot.get("resources", [])),
             "prompts": len(snapshot.get("prompts", [])),
         }
+
+    @producer_call
+    @guarded
+    async def execute_external_tool_result(
+        self,
+        profile_id: str,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> MCPToolResult:
+        """Execute through the existing gates, retaining the complete MCP result."""
+        return await self._execute_external_tool(
+            profile_id, tool_name, arguments, typed_result=True
+        )
 
     @producer_call
     @guarded
@@ -379,18 +941,73 @@ class LocalMCPControlService:
             PermissionError: If governance denies the trigger action.
             RuntimeError: If the client reports an error payload.
         """
+        return await self._execute_external_tool(profile_id, tool_name, arguments)
+
+    async def _execute_external_tool(
+        self,
+        profile_id: str,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        typed_result: bool = False,
+    ) -> MCPToolResult | dict[str, Any]:
+        from tldw_chatbook.Agents.mcp_tool_provider import (
+            check_mcp_invocation_policies,
+            current_mcp_invocation_policies,
+        )
+
+        check_mcp_invocation_policies()
         self._require_allowed("mcp.external_profiles.trigger.local")
         from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
 
         automatic_work = current_automatic_work()
         if automatic_work is not None:
             automatic_work.check()
+        goal = automatic_work.goal if automatic_work is not None else None
+        if goal is not None:
+            self._check_goal_tool_binding(goal, profile_id, tool_name, connected=False)
         client = self._get_client()
+        profile = self.store.get_profile(profile_id)
+        if profile is not None and profile.plugin_owner is not None:
+            from .connection_ownership import owned_invocation
+
+            context = owned_invocation.get()
+            if context is None or context.ownership is not self.connection_ownership:
+                raise PermissionError("plugin_connection_authority_required")
+            result = await context.ownership.invoke(
+                context,
+                profile_id,
+                tool_name,
+                arguments or {},
+                client.call_tool_result,
+                automatic_work=automatic_work,
+            )
+            if typed_result:
+                return result
+            from .tool_results import project_tool_result
+
+            return project_tool_result(result)
         sessions = getattr(client, "sessions", {})
+        if current_mcp_invocation_policies():
+            from .connection_ownership import ConnectionOwnership
+
+            session = sessions.get(profile_id)
+            if session is None or ConnectionOwnership._session_unavailable(session):
+                raise PermissionError("hook_mcp_connection_required")
         if profile_id not in sessions:
             await self.connect_profile(profile_id)
+        check_mcp_invocation_policies()
         if automatic_work is not None:
             automatic_work.check()
+        if goal is not None:
+            self._check_goal_tool_binding(goal, profile_id, tool_name, connected=True)
+        if typed_result:
+            call = getattr(client, "call_tool_result", None)
+            if not callable(call):
+                return transport_failure(
+                    "mcp_typed_result_unavailable", current_dispatch()
+                )
+            return await call(profile_id, tool_name, arguments or {})
         payload = await client.call_tool(profile_id, tool_name, arguments or {})
         if isinstance(payload, dict) and "error" in payload:
             raise RuntimeError(payload["error"])
@@ -448,6 +1065,9 @@ class LocalMCPControlService:
 
     def delete_external_profile(self, profile_id: str) -> bool:
         self._require_allowed("mcp.external_profiles.configure.local")
+        profile = self.store.get_profile(profile_id)
+        if profile is not None and profile.plugin_owner is not None:
+            raise PermissionError("plugin_owned_profile")
         return self.store.delete_profile(profile_id)
 
     def get_governance(self) -> list[dict[str, Any]]:
@@ -793,9 +1413,17 @@ class LocalMCPControlService:
                 error=str(exc),
             )
             raise
-        result = await self.runtime_delegate.execute_tool(
-            normalized_tool_name, normalized_arguments
-        )
+        observation = current_dispatch()
+        observation.state = "uncertain"
+        try:
+            result = await self.runtime_delegate.execute_tool(
+                normalized_tool_name, normalized_arguments
+            )
+        except Exception:
+            # A known raised invocation is settled; cancellation stays uncertain.
+            observation.state = "settled"
+            raise
+        observation.state = "settled"
         self._record_runtime_activity(
             action_name="tool.execute",
             target=normalized_tool_name,
@@ -966,6 +1594,29 @@ class LocalMCPControlService:
             raise KeyError(f"Unknown profile_id: {profile_id}")
 
         client = self._get_client()
+        if profile.plugin_owner is not None:
+            from .connection_ownership import owned_invocation
+
+            context = owned_invocation.get()
+            if context is None or context.ownership is not self.connection_ownership:
+                raise PermissionError("plugin_connection_authority_required")
+            ownership = context.ownership
+            owner_id = ownership._owner_id(context.snapshot)
+            existing = {
+                connection.connection_id
+                for connection in ownership.connections.values()
+                if connection.profile is not None
+                and connection.profile.profile_id == profile_id
+                and owner_id in connection.owners
+            }
+            identity = await ownership.connect(
+                context.snapshot, context.component_id, profile_id
+            )
+            try:
+                return await client.describe_server(identity)
+            finally:
+                if not keep_connected and identity not in existing:
+                    await ownership.detach(identity, owner_id)
         sessions = getattr(client, "sessions", {})
         was_connected = profile_id in sessions
         if not was_connected:
@@ -1267,3 +1918,46 @@ class LocalMCPControlService:
             action_id=action_id,
             runtime_state_override=RuntimeSourceState(active_source="local"),
         )
+
+
+# Callable provenance captured at definition time; no native authority is retained.
+_CONSOLE_STANDARD_METHODS = (
+    ("get_external_servers", LocalMCPControlService.get_external_servers),
+    ("_project_external_catalog", LocalMCPControlService._project_external_catalog),
+    ("get_inventory", LocalMCPControlService.get_inventory),
+    ("_require_allowed", LocalMCPControlService._require_allowed),
+    ("manifest_provider", _default_manifest_provider),
+    ("catalog_fingerprint", LocalMCPControlService.catalog_fingerprint),
+    (
+        "_catalog_fingerprint_sources",
+        LocalMCPControlService._catalog_fingerprint_sources,
+    ),
+)
+
+
+# Pin only catalog callbacks whose bodies the joined Console reader consumes.
+# Keep the original guarded body as well as its public wrapper.
+_CONSOLE_STANDARD_BODY_BINDINGS = tuple(
+    (
+        name,
+        callback,
+        getattr(callback, "__wrapped__", None),
+        tuple(
+            (
+                function,
+                function.__code__,
+                function.__globals__,
+                (
+                    function.__defaults__,
+                    function.__kwdefaults__,
+                    tuple((function.__kwdefaults__ or {}).items()),
+                    function.__closure__,
+                    tuple((cell, cell.cell_contents) for cell in function.__closure__ or ()),
+                ),
+            )
+            for function in (callback,)
+            + ((callback.__wrapped__,) if hasattr(callback, "__wrapped__") else ())
+        ),
+    )
+    for name, callback in _CONSOLE_STANDARD_METHODS
+)

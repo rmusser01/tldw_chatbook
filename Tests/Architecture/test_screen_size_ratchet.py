@@ -35,7 +35,7 @@ that made it hard to change.
 from __future__ import annotations
 
 import ast
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -73,6 +73,15 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 #: feature tree measured 17,000/565. PR #2050 removes two remaining
 #: compatibility methods and keeps fork state behind the message controller;
 #: the final merged tree measures 16,966/563.
+# 2026-10-31: user waived size limits for the PR backlog. PR3148 rebase
+# pins changed owners at measured sizes without extra size-only moves.
+# 2026-10-31, PR #3162: the user explicitly waived size limits for this
+# backlog rebase. Affected rows are pinned to exact measured values; see
+# Docs/superpowers/qa/2026-10-31-pr3162-backlog-rebase.md.
+# 2026-10-31 PR3166: exact final integration measurements under the user
+# backlog size-limit waiver; no spare budget and no behavioral guard changes.
+# 2026-10-31 PR3295: user-authorized backlog size waiver; changed ChatScreen
+# pinned to exact 24,504 lines / 741 methods, with no spare budget.
 _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: Re-pinned 2026-09-19 (core-review TASK-32809.1). The ratchet had
     #: gone red on dev -- ~8,400 lines of feature work re-consumed the
@@ -82,7 +91,329 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: tracks reality and the file can only shrink from here; nothing is
     #: raised above measured. Decomposition candidates are recorded in
     #: TASK-32809.3, none opened here. 16966/563 -> 25353/762.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 25363, 762),
+    #: Lowered by TASK-33001.6, which removed the palette-only
+    #: CONSOLE_PROVIDER consumer and its helpers: 25363/762 -> 25174/757.
+    #: Re-measured on top of dev (dev had grown the file to 25375 lines
+    #: against its own 25363 row): the combined tree measures 25218/759,
+    #: still under dev's 25363/762, so nothing rises.
+    #: TASK-34415 moves checked config refresh into Console_Modules: the
+    #: original tree measures 25204/759. The latest-dev replay also retires
+    #: two unreferenced control helpers and the one-use widget lookup:
+    #: combined tree measures 25204/756; no ceiling rises.
+    #: TASK-34918 brought the file back under this row after dev had grown
+    #: it to 25349/762: dead code (a never-run first copy of
+    #: `on_button_pressed`, a byte-identical second copy of
+    #: `_restore_collapsible_states`, four uncalled methods) and two moved
+    #: helpers. Lowered to the exact measurement: 24985/754.
+    #: PR3023 current-dev integration measured 24369/740 after rebase;
+    #: lower both ceilings to retain the decomposition gain.
+    #: Model-config Phase 9 adds no line here: TASK-35190's own-pair memory
+    #: went to Chat/console_settings_apply.py::remember_session_pair (with the
+    #: draft builder, now ::initial_settings_draft), TASK-33006.20's rail-focus
+    #: footer to Console_Modules/left_rail.py::rail_focus_shortcuts and
+    #: TASK-33005.7's composer setup copy to Chat/console_display_state.py::
+    #: console_setup_blocked_reason. Dev 69771c1811 measured 24378/737 (over
+    #: this row); with Phase 9, 24332/736, and the row comes down to that so
+    #: the decomposition gain is kept. Rebased onto dev 8e879de639, whose
+    #: #3177 (TASK-35640) removes 2 lines: 24330/736.
+    #: Raised 24330 -> 24335 (methods unchanged) 2026-10-20, owner decision
+    #: (a genuine fix raises the row rather than contorting code): TASK-34720's
+    #: P0 crash fix checks the Console owns the screen stack right before
+    #: three dialog pushes (scope picker, character picker, Conversation
+    #: Inspector), two lines each. Dev 2d071d6d71 measured 24329/736; with the
+    #: fix, 24335/736, the exact measurement.
+    #: 2026-10-20, TASK-33620.15.3: owner decision (2026-10-04 ruling: a fix
+    #: over a size ratchet raises the row to the measured value; never move
+    #: or reflow code to make it fit). This task adds 6 lines and no method:
+    #: the idle heap re-freeze's two request points (a conversation painted,
+    #: the transcript poll's stop edge) and their import. Rebased 2026-10-22
+    #: onto dev 7700c63a68 (24335/736, the TASK-34720 row above): 24341/736,
+    #: the exact measurement, never above it.
+    #: Raised 2026-10-20 by TASK-33620.15.1 (owner rule: a fix over a size
+    #: ratchet raises the row with a dated comment rather than contorting
+    #: code): dev 2d071d6d71 measures 24329; the config-sync cadence's hooks
+    #: add 3 (the sync's entry mark, the poll's mark, the stop render and the
+    #: module's import, net of the function-local import it replaces), whose
+    #: logic lives in Console_Modules/config_sync.py. Rebased 2026-10-22 onto
+    #: dev 7700c63a68, which measures 24335 (TASK-34720's row above): 24338,
+    #: the row's new exact measurement.
+    #: Rebased 2026-10-23 onto dev, which measures 24341 (TASK-33620.15.3's row
+    #: above): +3 for the cadence hooks; the row is the exact measurement.
+    #: Lowered by TASK-33620.15.7 (run-tick layout requests): the avatar
+    #: caption sync moved to Console_Modules/left_rail.py::
+    #: sync_character_caption and the blank-avatar test to
+    #: ::character_avatar_spec_is_blank, so the screen's new equality gates
+    #: cost no line. Dev 906497d9b4 measured 24335/736; with the change,
+    #: 24312/736, the exact measurement.
+    #: Rebased 2026-10-23 onto dev 24341/736 (TASK-33620.15.3's row above); the row is
+    #: this branch's exact measurement after the rebase.
+    #: Re-measured 2026-10-23 after rebasing onto dev 5b5920b8e2+ (the cadence's
+    #: +3 landed via #3191): 24321/736, this branch's exact measurement.
+    #: Rebased 2026-10-25 onto dev 7a5e2513c5, which measures 24345 against
+    #: its own 24344 row (the +1 overrun dev commit 9688ac373f, PR #3244,
+    #: left without moving the row): this row stays dev's row - 23 (the branch's
+    #: net removal) and does not absorb dev's line. Re-checked on dev
+    #: e554f25812, which does not touch chat_screen.py.
+    #: 2026-10-25 owner rule (raise the row to the exact measurement): dev itself
+    #: measures one line over its own row (24345 vs 24344); rebased onto it this
+    #: branch measures 24322.
+    #: Raised 24344 -> 24345 (methods unchanged) 2026-10-23 by TASK-33620.15.4,
+    #: owner rule (a fix over a size ratchet raises the row with a dated
+    #: comment; never move or reflow code to make it fit): the run poll's
+    #: start warms the checked config display (one call; the logic lives in
+    #: Console_Modules/config_sync.py::warm_run_presentation). Dev 5b5920b8e2
+    #: measures 24344/736; with the fix, 24345/736, the exact measurement.
+    #: Rebased 2026-10-25 onto dev e554f25812, which measures 24345 against
+    #: its own 24344 row (9688ac373f's line, TASK-36960): this row stays dev's
+    #: row + 1 and does not absorb dev's line.
+    #: 2026-10-25 owner rule (raise the row to the exact measurement): dev itself
+    #: measures one line over its own row (24345 vs 24344); rebased onto it this
+    #: branch measures 24346.
+    #: Lowered 2026-10-26 by TASK-36012 (send-transition layout requests):
+    #: the rail handles' (selector, label, badge) table moved to
+    #: Chat/console_rail_state.py::console_rail_handle_copy, so a badge-only
+    #: rail change can repaint the handles alone at no line cost. Dev
+    #: 0d7e418db1 measured 24323/736; with the change, 24319/736, the exact
+    #: measurement.
+    #: Raised 24319 -> 24322 (methods unchanged) 2026-10-27 by TASK-37000,
+    #: owner rule (a fix over a size ratchet raises the row with a dated
+    #: comment; never move or reflow code to make it fit): the rail cascade's
+    #: opening runs the rebuild a hidden Inspector widget held back (+3, one of
+    #: them its comment), and the Agents section's display write goes through
+    #: the cascade-aware helper (-1, +1 for its import). The deferral itself
+    #: lives in Widgets/Console/console_inspector_section.py and
+    #: console_run_inspector.py. Dev 3be493413a measured 24319/736; with the
+    #: fix, 24322/736, the exact measurement.
+    #: Raised 24322 -> 24324 (methods unchanged) 2026-10-27 by TASK-37000,
+    #: same owner rule: the readiness card's MCP row, written by a chat's
+    #: first agent run, re-writes its copy without a layout inside the
+    #: collapsed rail (+1 comment, +1 import; the call stays one line).
+    #: Rebased onto dev 0923ec0ca2 (24319/736); with the fix, 24324/736.
+    #: Raised 24324 -> 24325 (methods unchanged) 2026-10-27 by TASK-37000's
+    #: review, same owner rule: the rail cascade names its marker through the
+    #: shared CONSOLE_RAIL_PRIOR_DISPLAY constant instead of four string
+    #: literals (+1 for the import). Dev 773cc9729c measured 24319/736.
+    #: Raised 24319 -> 24321 (methods unchanged) 2026-10-27 by
+    #: TASK-33620.15.1.6, owner rule (a fix over a size ratchet raises the row
+    #: with a dated comment; never move or reflow code to make it fit): the
+    #: Environment controller gets the screen's scope stamp (one keyword and
+    #: its import; the stamp lives in Console_Modules/wiring.py::
+    #: environment_scope_stamp). Dev 416feb50ee measures 24319/736; with the
+    #: fix, 24321/736, the exact measurement.
+    #: Raised 24319/736 -> 24321/737 2026-10-27 by TASK-33620.15.17, owner
+    #: rule (a fix over a size ratchet raises the row with a dated comment;
+    #: never move or reflow code to make it fit): keys typed before the
+    #: composer's first focus now land in the draft. The logic lives in
+    #: Console_Modules/composer_run_controls.py (arm_arrival_focus,
+    #: claim_arrival_key, and the restore's fallback-pane order as
+    #: workbench_restore_target, which saved 6 lines); the screen keeps one
+    #: call in on_key and a ScreenResume handler (+1 method), which arms
+    #: only on a real activation, never on the attach reconcile's direct
+    #: replay of on_screen_resume. Dev 0923ec0ca2 measured 24319/736; with
+    #: the fix, 24321/737, the exact measurement.
+    #: Raised 24319 -> 24320 (methods unchanged) 2026-10-27 by TASK-33620.15.22,
+    #: owner rule (a fix over a size ratchet raises the row with a dated
+    #: comment; never move or reflow code to make it fit): the composer is
+    #: built with the send gate's attachment predicate, so Send's readiness
+    #: has one owner (ConsoleComposerBar.has_sendable_payload). Dev 3be493413a
+    #: measures 24319/736; with the fix, 24320/736, the exact measurement.
+    #: Raised 24320 -> 24321 (methods unchanged) 2026-10-27 by the same task's
+    #: review follow-up, same owner rule: the Workbench `send` action's
+    #: readiness now reads has_sendable_payload and the vision block too, so
+    #: it no longer disagrees with Send for a staged image. With it,
+    #: 24321/736, the exact measurement.
+    #: Re-measured 2026-10-29 after rebasing onto dev 3efe8476ce, whose own row
+    #: is 24329/737 (dev grew by itself): with this branch, 24331/737, the
+    #: exact measurement (same owner rule).
+    #: Re-measured 2026-10-30 by TASK-35582 after rebasing onto dev 7536ac3b87,
+    #: whose own row is 24331/737 (TASK-33621.51 used the last headroom): with
+    #: this branch, 24335/737, the exact measurement (same owner rule). The +4
+    #: are the screen-owned half of the Review reports key: the `u` Binding,
+    #: its workbench-shortcut legend entry, the action attribute and the
+    #: `wiring` import that supplies it; the presenter lives in wiring.py.
+    #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
+    #: Retain the notification hooks and bounded shutdown repair in place;
+    #: pin the measured tree exactly, without reflow/extraction to fit.
+    #: Raised 24331 -> 24332 (methods unchanged) 2026-10-30 by TASK-37840,
+    #: owner decision 2026-10-04 (raise the row rather than squeeze unrelated
+    #: code): dev 7536ac3b87 measures 24331/737; the Temporary segment's capture
+    #: state at compose and on every full sync pass adds 1, 24332/737.
+    #: 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24335/737 -> 24336/737.
+    #: 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24377/739 -> 24378/739.
+    #: 2026-10-31, PR #3225 after #3183: user size-limit waiver; exact measurement.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.6 +11.
+    #: 2026-10-20, TASK-34100.6 review v3r1 (R1-01); re-measured 2026-10-29
+    #: after rebasing onto dev (24329/737): this task adds 11 -- the Get
+    #: started card's 'Look again' action and the local_server_found flag
+    #: behind 'No model connected' (AC#9), and the exported-key provider
+    #: 'Set up provider' opens (AC#11). Methods unchanged. 24340/737, the
+    #: exact measurement, never above it.
+    #: 2026-10-31, PR #3294 on dev21fe53a3: explicit user size waiver; exact24500/741.
+    # PR3299, 2026-10-31: user size waiver; exact integrated measurement.
+    #: Raised 24329 -> 24386 (methods unchanged) 2026-10-27 by TASK-33622.5,
+    #: owner rule (a fix over a size ratchet raises the row with a dated
+    #: comment; never move or reflow code to make it fit): the Terminal center
+    #: becomes a focus owner -- branches in the existing focus restore, pane
+    #: and target lookups, footer, input capture and composer-focus paths,
+    #: plus the Terminal footer constant. The logic lives in
+    #: Console_Modules/terminal.py (owns_widget, focus_target_ids,
+    #: sync_terminal_center_chrome). Rebased 2026-10-29 onto dev 3efe8476ce,
+    #: which measures 24329/737; with the fix, 24386/737, the exact measurement.
+    #: Lowered 24386 -> 24380 2026-10-27 by TASK-33622.8: the center swap's
+    #: focus branches moved into Console_Modules/terminal.py
+    #: (finish_center_swap), which also re-syncs the returned transcript.
+    #: Raised 24380 -> 24387 (methods unchanged) 2026-10-29 by TASK-33625.3,
+    #: same owner rule: both rail-state builders apply the Terminal's
+    #: narrow-width rail yield, and an explicit rail request exempts its side
+    #: from it (logic in Console_Modules/terminal.py yield_rails/reclaim_rails
+    #: and Chat/console_rail_state.py); 24387/737 measured.
+    #: Lowered 24387 -> 24385 2026-10-29 on rebase onto dev b5150753eb, which
+    #: measures 24327/737 (2 under its own row); with the three Terminal
+    #: fixes 24385/737, the exact measurement (dev's slack not absorbed).
+    #: Raised 24385 -> 24389 (methods unchanged) 2026-10-29 by TASK-33622.5's
+    #: review fix, same owner rule: with the composer collapsed, the rail's
+    #: Esc exit focuses the open Terminal and the rail footer hint names it
+    #: (one branch in action_focus_console_composer_home, one line in the
+    #: footer); 24389/737 measured on dev b5150753eb plus this branch.
+    #: 2026-10-29: re-measured after rebasing onto dev ff815f8559 (owner rule: the row is the exact measurement): 24391/737 -> 24389/737.
+    #: 2026-10-30: re-measured after rebasing onto dev 7536ac3b87 (owner rule: the row is the exact measurement): 24389/737 -> 24393/737.
+    #: 2026-10-31: re-measured after rebasing onto dev 94a8a85f03 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24335/737 -> 24397/737.
+    #: 2026-10-31: re-measured after rebasing onto dev 14de6845b3 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24289/737 -> 24350/737.
+    #: PR3300 on dev63b764c858: explicit user size waiver; exact24598/741.
+    #: Raised 24319 -> 24323 (methods unchanged) 2026-10-27 by TASK-33620.2,
+    #: comment; never move or reflow code to make it fit): the composer sync
+    #: passes the vision block in its own slot (one kwarg line), compose
+    #: yields its row (one line), and the row joins the composer's Tab region
+    #: and F6 pane map (two lines) so both actions are keyboard-reachable.
+    #: The row, its sync and both actions live in
+    #: Console_Modules/composer_run_controls.py, and Remove image shares the
+    #: clear-attachment handler's selector. Dev f9baac8706 measures
+    #: 24319/736; with the fix, 24323/736, the exact measurement.
+    #: Rebased 2026-10-29 onto dev 3efe8476ce, which measures 24329/737;
+    #: with the same +4, 24333/737, the exact measurement.
+    #: with the same +4, 24333/737. Rebased again 2026-10-29 onto dev
+    #: b5150753eb, which measures 24327/737 (its row kept 24329); with the
+    #: same +4, 24331/737, the exact measurement.
+    #: Raised to 24331/737 on 2026-10-29 by TASK-33620.2, owner rule (a fix
+    #: Raised to 24333/737 on 2026-10-29 by TASK-33620.2, owner rule (a fix
+    #: over a size ratchet raises the row with a dated comment; never move or
+    #: reflow code to make it fit). Dev d36affec9b measures 24329/737; the
+    #: fix adds 4 lines and no methods: the composer sync passes the vision
+    #: block in its own slot (one kwarg line), compose yields its row (one
+    #: line), and the row joins the composer's Tab region and F6 pane map
+    #: (two lines) so both actions are keyboard-reachable. The row, its sync
+    #: and both actions live in Console_Modules/composer_run_controls.py.
+    #: 2026-10-29: re-measured after rebasing onto dev ff815f8559 (owner rule: the row is the exact measurement): 24333/737 -> 24331/737.
+    #: 2026-10-30: re-measured after rebasing onto dev 7536ac3b87 (owner rule: the row is the exact measurement): 24331/737 -> 24335/737.
+    #: 2026-10-31: re-measured after rebasing onto dev 57e330e735 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24335/737 -> 24339/737.
+    #: 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24377/739 -> 24381/739.
+    # PR3301, 2026-10-31: user size waiver; exact integrated measurement.
+    # Final PR3301 on dev59b8fe0249: explicit owner size waiver, exact measurement.
+    # PR3311, 2026-11-01: user size waiver; exact integrated measurement.
+    #: Raised 24590 -> 24596 (methods unchanged) 2026-11-03 by TASK-38650,
+    #: owner rule (a fix over a size ratchet raises the row with a dated
+    #: comment; never move or reflow code to make it fit): the rail cascade
+    #: holds paints until a reopened widget's held rebuild has run (+2 code,
+    #: +4 comment). Dev 18482c1cf7 measures 24590/741; with the fix, 24596/741.
+    #: Raised 24596 -> 24613 (methods unchanged) 2026-11-03 by TASK-38650's
+    #: second review, same owner rule: the hold's release ends the batch once,
+    #: and an asyncio call_later net ends it after 1 s when the child's pump
+    #: drops the release (a raising callback, or a pump whose mount raised).
+    #: The cascade's local helper is +17 lines, 7 of them its comment.
+    #: Dev 18482c1cf7 measures 24590/741; with the fix, 24613/741.
+    # TASK-36534, 2026-11-03: size waiver (owner rule: a fix over a size ratchet
+    # raises the row with a dated comment). The return's revision checks call
+    # settings_revision_held; Chat settings reopens on followed_suspended_draft,
+    # read after context preparation and re-read at construction. On dev
+    # with TASK-38650's row, exact measurement.
+    # TASK-36511.4, 2026-11-04: size waiver (owner waiver 2026-10-31; a fix over
+    # a size ratchet raises the row with a dated comment). The credential poll
+    # defers its first cold config read per episode and commits its pre-gate on
+    # an unchanged snapshot: +6 lines, no methods. Dev bb80905eb3 measures 24601.
+    # TASK-36511.2, 2026-11-05: same waiver. The control-bar sync opens the
+    # tick's workspace-build scope so one sync builds the context once: +9 lines
+    # (one module helper, no methods).
+    # TASK-39044, 2026-11-06: same waiver. ChatScreen.on_unmount releases the
+    # kept fleet rows with the historical read (+1 line, no methods). On the
+    # round-11 stacked tree, after TASK-38950/38967 used the last of the
+    # headroom; exact measurement.
+    # TASK-36948.3, 2026-11-07: same waiver. ChatScreen reports its own unsaved
+    # composer work (has_unsaved_editor_state), so the backup probe stops reading
+    # its private fields (+1 method). Exact measurement after the 2026-11-09
+    # rebase onto dev.
+    # 2026-11-12, same waiver: re-measured on dev 4b90eb860b (24,524 lines);
+    # this branch adds 44 lines and the one method above.
+    # Raised for TASK-40716 unproven-cleanup retention, 2026-11-14: +1 line,
+    # the sync tick pushes the Release rows (Console_Modules/agent.py).
+    # Raised for TASK-41308 on top of TASK-41313, 2026-11-17: the stacked
+    # follow-ups together measure 24,575 lines (41313 +9 on 24,559, 41308 +7).
+    # Raised again for TASK-41307, 2026-11-17: +1 method (the held-slots
+    # segment opens its list; Console_Modules/agent.py) and +11 lines.
+    # 2026-11-18: rebased onto dev 45b1949ca3 (dev's row + this branch's growth, measured): 24592.
+    #: 2026-11-12: re-measured after rebasing onto dev 4b90eb860b (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24608/741 -> 24524/741.
+    #: 2026-11-13: re-measured after rebasing onto dev 531acb8cdc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24568/742 -> 24558/742.
+    #: 2026-11-15: re-measured after rebasing onto dev 2ff0e9a5e5 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24569/742 -> 24559/742.
+    #: 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24592/743 -> 24563/743.
+    #: 2026-11-21: re-measured after rebasing onto dev f864f00762 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24563/743 -> 24532/741.
+    #: 2026-11-21: re-measured after rebasing onto dev fe84affafc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24532/741 -> 24537/741.
+    #: 2026-11-23, TASK-42478 (same rule, exact growth): the credential poll reads the Claude credential only while the active chat's readiness uses the subscription: +6 lines, no methods (24537 -> 24543).
+    #: 2026-11-23, TASK-42478 review (same rule, exact growth): the credential poll leaves its pre-gate open when the control-bar sync defers, so the next tick retries: +1 line, no methods (24543 -> 24544).
+    #: 2026-11-23, TASK-42475 (same rule, exact growth): a public accessor names the Console's pending startup work, and the credential poll's pre-gate moved into one method that it and the poll read: +41 lines, +2 methods (24544/741 -> 24585/743).
+    #: 2026-11-24, TASK-42475 review (same rule, exact growth): the accessor reads the gate the credential poll last recorded instead of reading the credential, and the pre-gate helper went back into the poll: +7 lines, -1 method (24585/743 -> 24592/742).
+    #: 2026-11-23, TASK-34100.16.1 ported onto dev b31e3e9241 (same rule, exact growth): the Console dictionary and world-book pickers run their store reads and writes through run_finite_local_worker, so they keep no pool-thread lease a backup pause cannot revoke: +3 lines (one import, two comment-carrying calls), no methods (24592 -> 24595 on this stack).
+    #: 2026-11-12: re-measured after rebasing onto dev 4b90eb860b (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24608/741 -> 24542/741.
+    #: 2026-11-12, TASK-33628.20 PR #3458 review (owner decision: a fix over a
+    #: size ratchet raises the row): the clearing commands take only their
+    #: captured draft and /doctor takes before its checks. 24542/741 -> 24555/741.
+    #: 2026-11-12: re-measured after rebasing onto dev 26b2e677dd (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24568/742 -> 24599/742.
+    #: 2026-11-13: re-measured after rebasing onto dev 531acb8cdc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24599/742 -> 24589/742.
+    #: 2026-11-15: re-measured after rebasing onto dev 2ff0e9a5e5 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24569/742 -> 24590/742.
+    #: 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24592/743 -> 24594/743.
+    #: 2026-11-21: re-measured after rebasing onto dev f864f00762 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24594/743 -> 24563/741.
+    #: 2026-11-21: re-measured after rebasing onto dev fe84affafc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24563/741 -> 24568/741.
+    #: 2026-11-22: re-measured after rebasing onto dev fe8c87e3e2 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24537/741 -> 24568/741.
+    #: 2026-11-23: re-measured after rebasing onto dev b31e3e9241 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24544/741 -> 24575/741.
+    #: 2026-11-24: re-measured after rebasing onto dev 9fa2bf1b1d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24595/742 -> 24626/742.
+    #: 2026-11-24, TASK-33620.1.12 (owner ruling: /research is held by the emergency stop; same rule, exact growth): /research refuses at start with the stop's copy, as a held send does: +6 lines, no methods (24595 -> 24601).
+    #: 2026-11-25: re-measured after rebasing onto dev 1b9e3f8a55 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24626/742 -> 24632/742.
+    #: 2026-11-12, TASK-33620.8.3 re-measured after rebasing onto dev (owner rule:
+    #: exact): dev's 24,568/742 + 4 lines (the one-time citation-records question
+    #: asked after count discovery) -> 24,572/742.
+    #: 2026-11-15: re-measured after rebasing onto dev 2ff0e9a5e5 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24569/742 -> 24563/742.
+    #: 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24592/743 -> 24567/743.
+    #: 2026-11-21: re-measured after rebasing onto dev dc371f0842 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24567/743 -> 24536/741.
+    #: 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24536/741 -> 24541/741.
+    #: 2026-11-22: re-measured after rebasing onto dev fe8c87e3e2 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24537/741 -> 24541/741.
+    #: 2026-11-23: re-measured after rebasing onto dev b31e3e9241 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24544/741 -> 24548/741.
+    #: 2026-11-24: re-measured after rebasing onto dev 9fa2bf1b1d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24595/742 -> 24599/742.
+    #: 2026-11-25: re-measured after rebasing onto dev 1b9e3f8a55 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24626/742 -> 24630/742.
+    #: 2026-11-26: re-measured after rebasing onto dev 9926834bc8 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24632/742 -> 24636/742.
+    # TASK-36571.1, 2026-11-05: same waiver. The Agent section reads its open
+    # flag (the stored preference, then the fleet force-open) instead of the
+    # whole rail state, and the rail reads the workspace label alone: +17
+    # lines over dev 29592ecc9b's 24604 and two methods (the shared
+    # stored-preference read and the flag): 24616/741 -> 24621/743.
+    # TASK-36571.1 review fix, 2026-11-06: same waiver. The open-flag read
+    # asks for the re-reads the rail-state build it replaced asked for: +2
+    # lines, no methods: 24621/743 -> 24623/743.
+    # TASK-36571.1, 2026-11-12: re-measured after rebasing onto dev
+    # 4b90eb860b (owner rule: exact; dev measures 24524/741, so the branch
+    # adds 19 lines and two methods): 24608/741 -> 24543/743.
+    # TASK-36571.1, 2026-11-12: same waiver. Re-measured after rebasing onto
+    # dev 26b2e677dd (owner rule: exact; dev measures its own row, 24568/742,
+    # and the branch adds 19 lines and two methods): 24568/742 -> 24587/744.
+    #: 2026-11-13: re-measured after rebasing onto dev 531acb8cdc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24587/744 -> 24577/744.
+    #: 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24592/743 -> 24582/745.
+    #: 2026-11-21: re-measured after rebasing onto dev f864f00762 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24582/745 -> 24551/743.
+    #: 2026-11-21: re-measured after rebasing onto dev fe84affafc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24551/743 -> 24556/743.
+    #: 2026-11-22: re-measured after rebasing onto dev fe8c87e3e2 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24537/741 -> 24556/743.
+    #: 2026-11-23: re-measured after rebasing onto dev b31e3e9241 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24544/741 -> 24563/743.
+    #: 2026-11-24: re-measured after rebasing onto dev 9fa2bf1b1d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24595/742 -> 24614/744.
+    #: 2026-11-25: re-measured after rebasing onto dev 1b9e3f8a55 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24626/742 -> 24645/744.
+    #: 2026-11-28: re-measured after rebasing onto dev 2df861ec7d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24636/742 -> 24655/744.
+    # 2026-11-29, TASK-41049 review r1: the attachment stash's name moved to
+    # Chat/console_runtime.py: 24655 -> 24652.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24652, 744),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.
@@ -627,7 +958,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # `_restore_library_media_scope`,
     # `_valid_library_media_trash_delete_ack`), its own 4-line function-local
     # import of the controller class, since a static delegator forwards to the
-    # CLASS and the class is deliberately NOT a module-level name here);
+    # CLASS and the class is deliberately NOT a module-level name here;
+    # TASK-36952.3.8 pruned the two Trash ones once nothing called them);
     # -12 for four module-level constants relocated verbatim (with their
     # comments) to `Library_Modules/screen_constants.py`, because moved bodies
     # read them as bare module globals (`_MEDIA_VIEW_LIST`,
@@ -897,7 +1229,540 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: between decomposition moves. Re-set to the exact measurement (never
     #: above it); decomposition tracked in TASK-32809.3. 33204/1276 ->
     #: 35793/1330.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 35855, 1330),
+    #: 2026-10-09, TASK-34000.8: 35855/1330 -> 36726/1337, owner decision
+    #: (2026-10-04 ruling: a fix over a size ratchet raises the row to the
+    #: measured value; never move or reflow code to make it fit). The row
+    #: was already red on the base on BOTH counts (36701 lines and 1337
+    #: methods of feature work landed since the 35855/1330 pin); this task
+    #: adds 25 lines and no method: the work pane receives the shell's
+    #: resolved reader width (`apply_work_width`) and the footer's Enter
+    #: chip is withheld for a task-row control with no visible region.
+    #: Re-set to the exact measurement, never above it.
+    #: 2026-10-09, TASK-34000.25: 36726/1337 -> 36956/1343, owner decision
+    #: (same 2026-10-04 ruling). This task's code, +230 lines / +6 methods:
+    #: the rail seam keeps a settled local Media item and a New-note note
+    #: across a rail press (`_rail_switch_keeps_media_reader`, the S-02
+    #: reset-block rewrite, the return-leg restore), the Reader's Note action
+    #: (`handle_/action_/_take_library_media_note` and two one-line
+    #: delegators), the `library_media_take_note` gate, key and footer chip,
+    #: and the restore owner's layout-signal wait. Re-set to the exact
+    #: measurement, never above it.
+    #: 2026-10-09, TASK-34000.25 fix round 1: 36956 -> 36965 (+9), same
+    #: owner decision: the Reader's `n` names the veto when a retained
+    #: note's exit flush refuses (review M-2) and the restore budget's
+    #: comment says what it counts (M-3). No new method.
+    #: 2026-10-09, PR #3055 review (Minor 5): 36965 -> 36968 (+3), same
+    #: owner decision: the Reader's Note action titles an untitled document
+    #: with the source line's own `MEDIA_SOURCE_UNTITLED_TITLE` (one import
+    #: line, one two-line comment). No new method.
+    #: 2026-10-09, TASK-34000.21: 36968 -> 36972 (+4), same owner decision
+    #: (2026-10-04: raise the row to the measured value rather than move
+    #: unrelated code to fit): the panel-state builder forwards the gate's
+    #: model (`provider_model=provider_gate.model`, one kwarg and a
+    #: three-line comment) so the quiet line names the model that will be
+    #: billed. No new method.
+    #: 2026-10-09, TASK-34000.23 review 1: 36972/1343 -> 36992/1344 (+20 /
+    #: +1), same owner decision: Escape dismisses the Reports "Set up a
+    #: daily brief…" consent block -- one `check_action`-gated escape
+    #: binding (with its declaration-order comment), its `check_action`
+    #: branch, and the one-line delegating action method
+    #: (`action_library_artifacts_demo_cancel`). Re-set to the exact
+    #: measurement, never above it.
+    #: 2026-10-09, TASK-34000.27: 36992 -> 37008 (+16), same owner decision:
+    #: `flush_pending_work` takes the clicked destination's label and
+    #: says why every refusing draft vetoed the switch (the Notes veto
+    #: through the pure `library_note_flush_veto_notice`, the two formerly
+    #: silent vetoes through their own sentences) -- one kwarg, its Args
+    #: entry, a three-line nested `say`, and the comment. No new method.
+    #: Review 1: 37008 -> 37014 (+6), one click says at most one toast
+    #: (the `spoken` guard). No new method.
+    #: 2026-10-19, TASK-34000.24: the row moved 37014 -> 37134 (+120); the
+    #: FILE grew 36968 -> 37134 (+166) in this task (it was 46 under the row
+    #: before). Same owner decision: the Media reader's hand-off links the
+    #: item on use through the shared seam's one decision
+    #: (`_open_selected_media_handoff`, a screen-resident wiring exclusion,
+    #: rewritten in place), the receipt setter
+    #: `_set_library_media_link_receipt`, the `#library-media-link-undo`
+    #: handler (screen-resident: it needs the depth-state invalidation the
+    #: media controller does not bind; fix round 1 made it say why a stale
+    #: Undo cannot act and clear an already-removed link), two imports and
+    #: the two lambdas that inject the depth state into the Search/RAG
+    #: controller.
+    #: 2026-10-20, fix round 2 (item 4): 37134 -> 37137 (+3), the Undo
+    #: handler says the registry-unavailable sentence for a registry it
+    #: cannot read and "no longer active" only for a moved workspace.
+    #: 2026-10-20, rebased onto dev 2d071d6d71 (same owner decision): dev's own
+    #: file is 36929 there (+7 since the last base); this branch's net
+    #: +215 is unchanged: 37137 -> 37144.
+    #: 2026-10-22, rebased onto dev 7700c63a68 (same owner decision): dev's own
+    #: file is 37062 there (+133 since the last base); this branch's net
+    #: +215 is unchanged: 37144 -> 37277.
+    #: 2026-10-22, TASK-34000 P1-A (.18/.22/.9/.10/.19), owner decision ("expand
+    #: the limits, don't modify other code to make it fit", 2026-10-04): rebased
+    #: onto dev after #3184, whose row is 37277; this batch nets +282 (+355/-73)
+    #: -- the Reader target accessor, the order-based highlight hold, the
+    #: dirty-form refusals at every Reader exit, the autosave resume hook and
+    #: the veto-in-place status: 37277 -> 37559.
+    #: 2026-10-22, P1-A final review C-1 (same owner decision): 37559 -> 37560
+    #: (+1), the ``_library_media_selected_backing_id`` docstring says the
+    #: Reader target is the loaded item whatever the view. Methods 1354.
+    #: 2026-10-23, TASK-34000.20 (owner decision 2026-10-04: a fix over a size
+    #: ratchet raises the row to the measured value). dev `d0d926e11b` was
+    #: ALREADY over this row before the P1-C batch (measured 37586 vs 37560).
+    #: This task adds the ``expand_user_path`` import, the ``path`` pass-through
+    #: from the pre-flight worker into the apply, and the one-expansion-rule
+    #: block in ``_resolve_ingest_source``: 37560 -> 37593 (measured). Methods
+    #: unchanged at 1354.
+    #: 2026-10-23, TASK-34000.20 fix round 2 (same owner decision): ``on_screen_
+    #: suspend`` drops a waiting ingest Enter/Start (any suspend -- another
+    #: tab, a modal, the Browse picker -- is "not a yes"): 37593 -> 37600.
+    #: 2026-10-24, TASK-34000.26 (same owner decision 2026-10-04): the list-
+    #: entry picker never offers a ``_pruning`` row, filter or Media fallback
+    #: control, and the retry tick returns on a detached screen (review S-10,
+    #: the dead keyboard): 37600 -> 37623 (measured). Methods unchanged at 1354.
+    #: 2026-10-24, TASK-34000.26 fix round 1 (same owner decision): the Media
+    #: empty-list fallback stops at a pruning preferred control and the picker
+    #: retries instead of falling through to a lower-preference one (M-4):
+    #: 37623 -> 37630 (measured). Methods unchanged at 1354.
+    #: 2026-10-24, TASK-34000.26 P1-C final fix round (same owner decision):
+    #: the picker retries when every row the query found is being replaced
+    #: instead of parking entry focus on the live filter (M5):
+    #: 37630 -> 37635 (measured). Methods unchanged at 1354.
+    # TASK-36454..36458: completion helpers and pure option projection reduce this owner.
+    #: 2026-10-24, TASK-34000 P1-B rebased onto dev 96cae7eec0 (owner decision,
+    #: expand-the-limits rule): P1-B's .17/.14/.12/.11/.71 screen work on top of
+    #: dev's decomposed screen: 37542 -> 37759 lines, 1354 -> 1361 methods (measured).
+    #: 2026-10-25, TASK-34000.28 (polish-1a task 2 + fix rounds 1-2, rebased
+    #: onto dev e554f25812; owner decision 2026-10-04, expand-the-limits rule):
+    #: the Notes tree's Right/Left folder branch and the Sort strip's Left/Right
+    #: branch in ``on_key``, the Sort control's portable focus role, the pager
+    #: press hand-off (``_library_notes_tree_pager_still_focused`` + the no-row
+    #: branch of ``_focus_library_notes_tree_after_page``) and the
+    #: pager press's own ``set_focus`` parking (fix round 2 replaced the
+    #: round-1 private-API override with it): 37759 -> 37862 lines, methods
+    #: unchanged at 1361 (measured; the override was the round-1 +1).
+    #: 2026-10-25, TASK-34000.28 (polish-1a task 3; owner decision 2026-10-04,
+    #: expand-the-limits rule): the folder pickers page every active folder
+    #: (two call sites rewritten, the picker imported where it opens), the
+    #: locator's newly-opened folders ask the shared slice helper for both
+    #: slices, and two delegators in (``_page_library_notes_folder_targets``,
+    #: ``_ensure_library_notes_folder_slices``) for one out
+    #: (``_library_notes_folder_target_options``): 37862 -> 37897 lines,
+    #: 1361 -> 1362 methods (measured).
+    #: 2026-10-26, TASK-34000.28 (polish-1a task 4 and its fix round 1;
+    #: owner decision 2026-10-04, expand-the-limits rule): the Refresh
+    #: delegator (``handle_library_notes_notice_refresh``, the +1 method) and
+    #: its portable focus role, the derived Refresh offer bound to the
+    #: conflict copy plus the whole-notice status line, the conflict branch
+    #: reading ``FOLDER_CONFLICT_COPY`` (the table itself lives in
+    #: ``Notes/note_folder_models.py``), the delete clearing the selection it
+    #: deleted, and the Unfiled reconcile line: 37897 -> 37926 lines,
+    #: 1362 -> 1363 methods (measured with ``_measure``; the first cut's
+    #: 37955 was taken before the copy table moved out).
+    #: 2026-10-26, TASK-34000.28 / TASK-34000.40 (polish-1a task 5; owner
+    #: decision 2026-10-04, expand-the-limits rule): the Notes filter's Down
+    #: branch in ``on_key`` and its four helpers (``_library_notes_filter_down``,
+    #: ``_library_notes_filter_loading``, ``_first_library_notes_note_row``,
+    #: ``_land_library_notes_filter`` -- the ruling T5-a hand-off), Enter on an
+    #: applied filter opening its first result (``_apply_library_notes_filter``
+    #: split out of the Enter handler), the shared typing-field footer
+    #: transform extracted into ``_library_typing_field_footer`` and called by
+    #: the Notes navigator, editor and Info tiers, Clear filter emptying the
+    #: box, and the link-back delegator plus its focus role: 37926 -> 38076
+    #: lines, 1363 -> 1370 methods (measured with ``_measure``).
+    #: 2026-10-26, TASK-34000.28 / TASK-34000.40 (polish-1a task 5 fix round 1;
+    #: same owner decision): ruling T5-b's ``_library_escape_lands_in_text_field``
+    #: (the typing footer withholds "after esc:" keys when Escape lands in
+    #: another text field), the withdrawable ``(filter, live)`` Down hand-off
+    #: and its failure-branch clear (M4), an emptied box's Down landing on
+    #: ``_first_library_notes_tree_row`` through the browse receipt (M5), and
+    #: ``link_origin`` cleared on every plain open (I-1): 38076 -> 38138 lines,
+    #: 1370 -> 1372 methods (measured with ``_measure``).
+    #: 2026-10-26, TASK-34000.28 (polish-1a task 5 fix round 2; same owner
+    #: decision): ``_withdraw_library_notes_filter_row_handoff`` called from
+    #: every input site ``on_key`` never sees (the wheel, the priority Tab
+    #: pair, Shift+F6) and from ``on_screen_suspend`` (R2-2), and Down from an
+    #: empty, unfiltered box landing on the tree's first row (R2-4): 38138 ->
+    #: 38164 lines, 1372 -> 1373 methods (measured with ``_measure``).
+    #: 2026-10-26, TASK-34000.28 (polish-1a final review M-2; same owner
+    #: decision): a class-level ``_library_notes_filter_row_handoff = None``
+    #: default, so a screen built by ``__new__`` reads it on suspend: 38164 ->
+    #: 38166 lines, 1373 methods (measured with ``_measure``).
+    #: 2026-10-26, PR #3259 CI fix round 1 (TASK-34000.28; same owner
+    #: decision): ``_withdraw_library_notes_filter_row_handoff`` renamed
+    #: ``_withdraw_library_notes_pending_focus_handoffs`` and now also
+    #: withdraws Back's pending row hand-off (a ``/`` pressed before the
+    #: list's source snapshot landed had focus taken back to the row), and
+    #: Down's T5-a landing focuses the painted result at once instead of only
+    #: through the list-entry arm's after-refresh attempt: 38166 -> 38195
+    #: lines, 1373 methods (measured with ``_measure``).
+    #: 2026-10-31, PR #3259: user size waiver; New focus role, exact current measurement.
+    #: 2026-10-31 PR3259: exact integrated measurement under the user size-limit waiver.
+    #: 2026-11-06, TASK-38957 (owner size waiver): a user's focus change in
+    #: Folder files supersedes a compact transition's deferred restore:
+    #: 38177 -> 38180 lines, 1373 methods.
+    #: 2026-11-06, TASK-38981 re-review 3 (same waiver): a pick from the list
+    #: holding the stage lands focus in the opened Prompts or Media item
+    #: (``_focus_opened_item_once_shown``, with a short settle window, and
+    #: ``_land_in_work_pane``): 38180 -> 38272 lines, 1375 methods.
+    #: 2026-11-06, TASK-38981 re-review 4 (same waiver): the timer landing is
+    #: replaced by a one-shot pending landing the detail path runs
+    #: (``_arm_stage_pick_landing``, ``_land_stage_pick``), on the tree
+    #: stacked on the arch tip: exact measurement, 38149 lines, 1375 methods.
+    #: 2026-11-06, TASK-39050 (owner size waiver): a click marks real input in
+    #: ``get_focusable_widget_at``, before Textual focuses its target, so the
+    #: first click after a resize is not read as programmatic: 38149 -> 38161
+    #: lines, 1375 -> 1376 methods.
+    #: 2026-11-10, TASK-39130: Select all and Clear get portable Notes focus
+    #: roles, so their own canvas rebuild no longer drops focus into the
+    #: filter: 38161 -> 38164 lines, 1376 methods.
+    #: 2026-11-13, TASK-40298: one shared rail F6 target replaces six
+    #: search-only ones: 38164 -> 38167 lines, 1376 methods.
+    #: 2026-11-13, TASK-40293: list-entry focus keeps its channel while Media
+    #: loads, waits out a queued canvas recompose, and lands an empty page on
+    #: its recovery action: 38167 -> 38183 lines, 1376 methods.
+    #: 2026-11-13, TASK-40294: footer registration goes through the Notes
+    #: dispatcher (docstring): 38183 -> 38185 lines, 1376 methods.
+    #: 2026-11-13, TASK-40298 review r14lf-rev1: the rail F6 target moves to
+    #: ``library_rail.py`` and the Artifacts shell shares it: 38185 -> 38175
+    #: lines, 1376 methods.
+    #: 2026-11-13, TASK-40328 review r14ls-rev1: one rail-sync helper
+    #: (``_sync_library_rail_state``) shared by the two entry/snapshot
+    #: reconciles and the Collections entry load, which repaints the rail's
+    #: count in place: 38164 -> 38165 lines, 1376 -> 1377 methods (measured).
+    #: 2026-11-13 restack: both stacked, measured 38176 lines, 1377 methods.
+    #: 2026-11-13, TASK-40328 review r14ls-rev2: the restore's focus id kept
+    #: for the Collections shell's first layout sync: 38165 -> 38169 lines
+    #: (measured).
+    #: 2026-11-13 restack: both stacked, measured 38180 lines, 1377 methods.
+    #: (measured). Review r14ls-rev3: the retry also keeps the widget the
+    #: restore parked focus on, and the rail-sync docstring says when it
+    #: recomposes: 38169 -> 38177 lines (measured).
+    #: 2026-11-13 restack: both stacked, measured 38188 lines, 1377 methods.
+    #: 2026-11-17, TASK-41129 (coordinator follow-up): a Notes entry waits
+    #: for rows still loading (``_library_notes_entry_list_settled``), the
+    #: window's expiry lands it if nothing holds focus
+    #: (``_expire_library_list_entry_focus``), and the arm carries the
+    #: TASK-41128 empty-list target: 38188 -> 38232 lines, 1377 -> 1379
+    #: methods (measured).
+    #: 2026-11-17, TASK-41129 review r15lf-rev2: a waiting Notes entry clears
+    #: a grip landing when it arms, is not revoked by the app's own restore or
+    #: a grip reset, counts a grip as unset at expiry, and lands its fallback
+    #: only inside the focus chain: 38232 -> 38268 lines, 1379 methods.
+    #: 2026-11-17, TASK-41129 review r15lf-rev3: a click disarms a waiting
+    #: Notes entry before Textual focuses its target, only the canvas sync's
+    #: own restore landing is exempt, and every rule is limited to the
+    #: Database list (``_library_notes_database_entry``): 38268 -> 38287
+    #: lines, 1379 -> 1380 methods.
+    #: 2026-11-17, review r15lf-rev4: that Database gate is gone (it changed
+    #: nothing a user sees): 38287 -> 38282 lines, 1380 -> 1379 methods.
+    #: 2026-11-15, TASK-36952.3.1 (architecture review F2, media body move
+    #: slice 1 of 8): 19 media bodies (the Reader's Find, the Escape label and
+    #: viewer-back ladder, the Console handoff) moved to
+    #: ``LibraryMediaController``. 11 keep a one-line delegator (-339) and 8
+    #: were pruned (-352); 7 callback kwargs left the controller call and 5
+    #: shell-helper kwargs arrived (-8); 6 imported names only those bodies
+    #: used went with them (-10): 38164 -> 37455 lines, 1376 -> 1368 methods
+    #: (measured with ``_measure``).
+    #: 2026-11-15, TASK-36952.3.1 rebased onto dev cc6006fcf5 (dev's row
+    #: 38188 lines, 1377 methods): the same -709 lines and -8 methods,
+    #: measured 37479 lines, 1369 methods.
+    #: 2026-11-18 (rb5): the media series is rebased onto dev 45b1949ca3,
+    #: so the slices' figures above and below predate dev's TASK-41129
+    #: lines; the row is re-measured per slice.
+    #: 2026-11-15, TASK-36952.3.2 (architecture review F2, media body move
+    #: slice 2 of 8): 24 media bodies (the ADR-055 mutation interlock, bulk
+    #: and single-item delete, Undo, the selection export, the edit save)
+    #: moved to ``LibraryMediaController``. 17 keep a one-line delegator
+    #: (-400) and 7 were pruned (-618); 2 callback kwargs left the controller
+    #: call and 1 getter kwarg arrived (-5); 1 imported name only those bodies
+    #: used went with them (-1): 37455 -> 36431 lines, 1368 -> 1361 methods
+    #: (measured with ``_measure``).
+    #: 2026-11-15, TASK-36952.3.2 rebased onto 3.1's rebase onto dev
+    #: cc6006fcf5: the same -1024 lines and -7 methods, measured 36455 lines,
+    #: 1362 methods.
+    #: 2026-11-15, TASK-36952.3.3 (architecture review F2, media body move
+    #: slice 3 of 8): 23 media bodies (select mode, the row press, the browse
+    #: request and sync, the type filter, the take-note action) moved to
+    #: ``LibraryMediaController``. 16 keep a one-line delegator (-450) and 7
+    #: were pruned (-175); 7 callback kwargs left the controller call and 6
+    #: binding kwargs arrived (-9): 36431 -> 35797 lines, 1361 -> 1354 methods
+    #: (measured with ``_measure``).
+    #: 2026-11-16, TASK-36952.3.3 rebased onto 3.2's rebase onto dev
+    #: cc6006fcf5: the moved browse sync carries dev's 2-line TASK-40293
+    #: branch, so -636 lines (-634 before) and the same -7 methods, measured
+    #: 35819 lines, 1355 methods.
+    #: 2026-11-15, TASK-36952.3.4 (architecture review F2, media body move
+    #: slice 4 of 8): 19 media bodies (the Trash view's state build and sync,
+    #: its focus fallbacks and action gates, open, row, Back, the ``r``/``x``
+    #: accelerators, the permanent delete and the restore) moved to
+    #: ``LibraryMediaController``. 11 keep a one-line delegator (-242) and 8
+    #: were pruned (-321); 6 callback kwargs left the controller call (-20);
+    #: the two Trash failure copies (7 lines with their comment) moved to
+    #: ``screen_constants.py`` and come back as 2 import lines, and 2 imported
+    #: names only those bodies used went with them (-7): 35797 -> 35207 lines,
+    #: 1354 -> 1346 methods (measured with ``_measure``).
+    #: 2026-11-16, TASK-36952.3.4 rebased onto 3.3's rebase onto dev
+    #: cc6006fcf5: the same -590 lines and -8 methods, measured 35229 lines,
+    #: 1347 methods.
+    #: 2026-11-15, TASK-36952.3.5 (architecture review F2, media body move
+    #: slice 5 of 8): 17 media bodies (the Reader's analysis provider gate,
+    #: Generate, dispatch and save, and the bulk Analyze run with its receipt
+    #: actions) moved to ``LibraryMediaController``. 8 keep a one-line
+    #: delegator (-191) and 9 were pruned (-428); 2 callback kwargs left the
+    #: controller call and 1 shell-helper kwarg arrived (-3); the three
+    #: bulk-Analyze constants (21 lines with their comments) moved to
+    #: ``screen_constants.py`` and come back as 3 import lines (-18), and the
+    #: imported names only those bodies used went with them (-5): 35207 ->
+    #: 34562 lines, 1346 -> 1337 methods (measured with ``_measure``).
+    #: 2026-11-16, TASK-36952.3.5 rebased onto 3.4's rebase onto dev
+    #: cc6006fcf5: the same -645 lines and -9 methods, measured 34584 lines,
+    #: 1338 methods.
+    #: 2026-11-15, TASK-36952.3.6 (architecture review F2, media body move
+    #: slice 6 of 8): 16 media bodies (the Reader's detail load, its
+    #: reading-progress fetch, capture, write queue and restore, the memoised
+    #: viewer state and match finder, the speaker-rename facts and handler,
+    #: and the browse rows' review decoration) moved to
+    #: ``LibraryMediaController``. 8 keep a one-line delegator (-517) and 8
+    #: were pruned (-253); 8 callback kwargs left the controller call and 5
+    #: binding kwargs arrived (-9); the ``_library_media_rename_cache`` field
+    #: and its comment left ``__init__`` for ``LibraryMediaState`` (-8); the
+    #: restore-budget constant (8 lines with its comment) moved to
+    #: ``screen_constants.py`` and comes back as 1 import line (-7), and the
+    #: imported names only those bodies used went with them (-10): 34562 ->
+    #: 33758 lines, 1337 -> 1329 methods (measured with ``_measure``).
+    #: 2026-11-17, TASK-36952.3.6 rebased onto 3.5's rebase onto dev
+    #: 5e3c8b2bd4: the same -804 lines and -8 methods, measured 33780 lines,
+    #: 1330 methods.
+    #: 2026-11-17, TASK-36952.3.7 (architecture review F2, media body move
+    #: slice 7 of 8): 23 media bodies (the return-settlement machinery, the
+    #: adaptive reader layout sync with its grip focus and open-time width
+    #: restore, the "‹ Library" rail return, the empty-list focus fallback,
+    #: the rail-switch Reader keep, the surfaces-or-recompose seam, and the
+    #: review-set exit, toggle, Undo and receipt-close actions) moved to
+    #: ``LibraryMediaController``. 17 keep a one-line delegator (-517) and 6
+    #: were pruned (-330); 11 callback kwargs left the controller call and 7
+    #: binding kwargs arrived (-20), and ``ascii_glyph_mode``, imported only
+    #: for those bodies, went with them (-1): 33780 -> 32912 lines,
+    #: 1330 -> 1324 methods (measured with ``_measure``).
+    #: 2026-11-17, TASK-36952.3.8 (architecture review F2, media series
+    #: cleanup slice 8 of 8), commit 1 of 2: ``_sanitize_media_field``'s body
+    #: moved to ``LibraryMediaController`` behind a static delegator (ruling
+    #: R3, 28 -> 9 lines, -19) and its callback kwarg left the controller
+    #: call (-3): 32912 -> 32890 lines, 1324 methods (measured with
+    #: ``_measure``).
+    #: Commit 2 of 2 (ruling R4, the typed host): 30 media delegators nothing
+    #: reached through the screen any more were pruned, the two dead Trash
+    #: statics among them (-157, -30 methods); the
+    #: ``_library_source_total`` shell helper the media controller's
+    #: unfiltered total now calls arrived (+22, +1 method); the three Notes
+    #: getter kwargs left and the stage-pick getter, ``_land_stage_pick`` and
+    #: ``_library_source_total`` kwargs arrived (0); a comment at the
+    #: ``resolve_ingest_analysis_provider`` import (+2): 32890 -> 32757 lines,
+    #: 1324 -> 1295 methods (measured with ``_measure``).
+    #: Fix round 1 (review M1): 8 more media delegators nothing reached
+    #: through the screen, found once the census counted every kind of fake
+    #: attribute the same way, were pruned (-44, -8 methods): 32757 -> 32713
+    #: lines, 1295 -> 1287 methods (measured with ``_measure``).
+    #: Rebased onto dev 45b1949ca3 (rb5): measured 32797 lines, 1289 methods.
+    #: Fix round 2 (re-review N1): 2 more media delegators
+    #: (``_claim_library_media_mutation``,
+    #: ``_reset_library_media_reader_to_no_selection``) whose only string
+    #: references are on the controller (a ``monkeypatch.setattr`` on it, a
+    #: substring check against its methods' source) were pruned (-13, -2
+    #: methods): 32797 -> 32784 lines, 1289 -> 1287 methods (measured with
+    #: ``_measure``).
+    #: Review r2: the prune's orphaned ``Coroutine`` import is dropped:
+    #: 32784 -> 32783 lines (measured with ``_measure``).
+    #: 2026-11-18, TASK-41500 (owner rule 2026-10-04): a reused Library takes
+    #: its landing on a bare return (``apply_generic_reentry``, the hook the
+    #: app calls in place of ``restore_state``). The file grew: measured
+    #: 38272 -> 38280 lines (+8) and 1379 -> 1380 methods (+1); the budget
+    #: moves 38282 -> 38280 lines and 1379 -> 1380 methods.
+    #: 2026-11-18, rebased onto dev 47a05413cb (dev's row 32783/1287 plus this commit's growth): measured 32791 lines, 1288 methods.
+    #: 2026-11-18, TASK-41504: a code-driven switch enters Collections through
+    #: the list entry channel, which waits out its capture loader; TASK-41600
+    #: records the control a click or Tab focused, and the targeted-sync
+    #: delegator forwards the pre-sync focus: 38280 -> 38311 lines, 1380
+    #: methods.
+    #: 2026-11-18, TASK-41504/41600/41601 rebased onto the round-16 stack on dev 908e9840aa (stack row plus this commit's growth): measured 32822 lines, 1288 methods.
+    #: records the control a click or Tab (the narrow emergency Tab too)
+    #: focused: 38280 -> 38313 lines, 1380 methods.
+    #: 2026-11-18, fix round 1 on the round-16 stack (stack row plus this commit's growth): measured 32824 lines, 1288 methods.
+    #: records the control a click or Tab focused: 38280 -> 38312 lines, 1380
+    #: methods.
+    #: 2026-11-18, fix round 2 on the round-16 stack (the unreachable emergency-Tab record removed): measured 32823 lines, 1288 methods.
+    #: 2026-11-19, TASK-41715 (review r17ls-rev1): five late completions read
+    #: ``is_attached`` on its own line before ``app.screen``: 32823 -> 32828
+    #: lines, 1288 methods.
+    #: 2026-11-23, TASK-42422: list entry focus waits out a running recompose
+    #: (module-level ``_library_entry_target_replaced``): 32828 -> 32842
+    #: lines, 1288 methods.
+    #: 2026-11-23, TASK-42422 review fixes: the running-recompose check reads
+    #: the widget lock (no mixin) and the Notes window-close landing waits
+    #: for a repainting filter: 32842 -> 32857 lines, 1288 methods.
+    #: 2026-11-23, TASK-42422 re-review: the lock walk stops below the Screen
+    #: and the window-close retry cap is a named constant: 32857 -> 32866
+    #: lines, 1288 methods.
+    #: 2026-11-22, TASK-41757 (owner ruling 2026-11-22, "the screen implements
+    #: protocols"): the media controller's 43 shell callbacks left its
+    #: constructor call (-128 with their group comment); the screen implements
+    #: the host's four shell-service protocols with a block of 41 public
+    #: names, each an existing method (+51), under a 2-line note at the call:
+    #: 32866 -> 32791 lines, 1288 methods (measured with ``_measure``).
+    #: TASK-41757 fix round 1 (review M5): the 41 public names forward to the
+    #: private methods on each access through a module-level ``_Forward``
+    #: descriptor (+16), on one line each (-2), under a 1-line-shorter
+    #: comment: 32791 -> 32804 lines, 1288 methods.
+    #: TASK-41757 fix round 2 (review N1-N3): ``_Forward``'s docstring states
+    #: the access-time resolution and which name to patch (+7), and a
+    #: type-only ``ReviewSetService`` import annotates two private defs (+1):
+    #: 32804 -> 32812 lines, 1288 methods.
+    #: 2026-11-23, TASK-42473: Media keeps a list entry that has not landed
+    #: yet through Textual's reset onto a pane grip, as Notes does; the
+    #: ``_reset_focus`` override records that landing: +37 lines (32812 -> 32849 on
+    #: dev after TASK-41757), 1288 -> 1289 methods.
+    #: 2026-11-23, TASK-42473 review: the override records only a reset that
+    #: moved focus: 32849 -> 32852 lines, 1289 methods.
+    #: 2026-11-08, TASK-38227 (owner decision "expand limits, never contort
+    #: code"): the note-export docstring now says shell metacharacters are legal
+    #: file-name characters since the validate_path_simple flip: 38161 -> 38162
+    #: lines, 1376 methods.
+    #: 2026-11-24, TASK-38227 rebased onto dev b51b7a15cd (dev's row 32812/1288
+    #: plus this PR's one docstring line): measured 32813 lines, 1288 methods.
+    #: 2026-11-25, TASK-38227 rebased onto dev 692acb43dc (dev's row 32852/1289
+    #: plus this PR's one docstring line): measured 32853 lines, 1289 methods.
+    #: 2026-10-26, TASK-34000.29 (polish-1b Task 6; same owner decision --
+    #: expand limits, don't contort code): a cancelled note export clears its
+    #: token instead of failing it, the leave-veto toast built from the
+    #: veto's own reason (``_library_note_exit_veto_toast`` + the Discard
+    #: visibility predicate), the create path's per-note fact reset, and the
+    #: focus capture reading an operation's origin and a pruned control's
+    #: role: 38166 -> 38233 lines, 1373 -> 1374 methods (measured with
+    #: ``_measure``). Fix round 1 (same decision; review R0 I-1/M-1/M-3): the
+    #: pruned-control substitution narrowed to Textual's own landing, the
+    #: operation-origin capture rule removed (the origin now stays enabled),
+    #: and the Discard tail's docstring: 38233 -> 38228 lines, 1374 methods
+    #: (measured). Rebased 2026-10-26 onto polish-1a's PR #3259 CI fix round
+    #: (its +29 lines above): 38228 -> 38257 lines, 1374 methods (measured).
+    #: 2026-10-26, TASK-34000.29 (polish-1b Task 7, N-14 + TASK-34000.82;
+    #: owner decision "expand limits, don't contort code"): the Notes Space
+    #: binding, its gate and delegator (``_library_notes_space_claims``), the
+    #: select footer's "space toggle" and chooser tiers, Select all asking
+    #: the mounted canvas, the Actions… delegators and focus roles, and the
+    #: selection reconcile waiting out a tree reload
+    #: (``_library_notes_rows_reloading``), and the visit reload standing
+    #: down under a running Notes mutation: 38257 -> 38386 lines, 1374 -> 1379
+    #: methods (measured with ``_measure``).
+    #: 2026-10-27, Task 7 fix round 1 (review R0 I-1, M-1, M-3, M-10; same
+    #: owner decision): the Space gate narrowed to a note row, the deferred
+    #: visit reload (``_release_library_notes_mutation`` and every release
+    #: site through it), Textual's reset landing reported to the canvas whose
+    #: prune caused it (``_library_notes_reset_landing_canvas``), the entry
+    #: reconcile's detach window read through to its outgoing control, and
+    #: ``_ROW_SELECT_KEY``: 38386 -> 38441 lines, 1379 -> 1381 methods
+    #: 2026-10-27, TASK-34000.29 polish-1b Task 8, part 8a (N-29; same owner
+    #: decision -- expand limits, don't contort code): the Recently deleted
+    #: pager's two delegators, the Trash controls' portable focus roles
+    #: (Previous, Next, Back, each Restore) and the real-input withdrawal of
+    #: the Trash landing: 38441 -> 38474 lines, 1381 -> 1383 methods
+    #: 2026-10-27, Task 8 fix round 2 (review R1 N-2; same owner decision):
+    #: the Trash failure line's Retry delegator and its portable role:
+    #: 38474 -> 38484 lines, 1383 -> 1384 methods (measured with ``_measure``).
+    #: 2026-10-27, TASK-34000.40 polish-1b Task 9 (N-33, one Ctrl+S rule;
+    #: same owner decision -- expand limits, don't contort code): the one
+    #: ``ctrl+s`` binding, ``_EDITOR_SAVE_TARGETS``, the focus-decided target
+    #: (``_library_editor_save_target``, ``_library_focus_within``), its
+    #: refusal reading and the one chip seam (``_library_ctrl_s_chip``) at
+    #: every editor tier, the dispatcher (``action_library_editor_save``),
+    #: the notes refusal/clean branches, the skill and Folder files key
+    #: seams and the event-free metadata-form Save: 38484 -> 38735 lines,
+    #: 1384 -> 1394 methods (measured with ``_measure``).
+    #: 2026-10-27, Task 9 fix round 1 (review I-1/I-3/M-3/M-4, rulings
+    #: T9-g..j; same owner decision): the chip-only pending check
+    #: (``_library_editor_save_pending``), the Folder files and skill
+    #: save-state handlers that refresh the footer, the Media forms' busy
+    #: refusals, and the notes refusal on the status line with the conflict
+    #: callout revealed: 38735 -> 38781 lines, 1394 -> 1397 methods
+    #: 2026-10-27, Task 9 fix round 2 (review R1 N-2/N-3/N-6; same owner
+    #: decision): the interlock release clears the metadata form's refusal
+    #: line, the note save passes ``explicit`` to its outcome, and every
+    #: reset of the analysis form resets its save guard: 38781 -> 38796
+    #: lines, 1397 methods (measured with ``_measure``).
+    #: 2026-10-29, TASK-34000.40 Task 10 (N-34; owner decision "expand limits,
+    #: don't contort code"): the Notes import tier's Escape chip splits by phase
+    #: (``esc cancel`` while checking, ``esc notes`` while importing, ruling
+    #: T10-e) and F1 starts from the footer the screen paints, keeping F6:
+    #: 38796 -> 38812 lines, 1397 methods (measured with ``_measure``).
+    #: 2026-10-29, Task 10 fix round 1 (review R0 I-1/M-4; same owner
+    #: decision): the lasting tier's Escape chip names the folder list when
+    #: Escape returns there, and the import tier has one spelling for Escape:
+    #: 38812 -> 38819 lines, 1397 methods (measured with ``_measure``).
+    #: 2026-10-29, TASK-34000.29 Task 8b (N-29, Delete forever; owner ruling
+    #: "yes with confimration" and owner decision "expand limits, don't
+    #: contort code"): the Notes Trash ``x`` binding, its ``check_action``
+    #: gate, the footer's ``x delete forever`` chip read through that gate,
+    #: the Delete forever delegator, the focused-row lookup
+    #: (``_focused_library_notes_trash_delete``) and action, and the
+    #: real-input withdrawal dropping the Trash settling marker (parked R4-1):
+    #: 38819 -> 38885 lines, 1397 -> 1400 methods (measured with ``_measure``).
+    #: 2026-10-29, TASK-34000.29 polish-1b final review I-3 (same owner
+    #: decision): the screen's class-forwarded interlock release goes through
+    #: the controller's ONE release body (its docstring names what a release
+    #: owes): 38885 -> 38891 lines, 1400 methods (measured with ``_measure``).
+    #: 2026-10-29, TASK-34000.40 final review Task 10 N-1 + m-2 (same owner
+    #: decision): the two lasting-sync Back controls and Cancel import name
+    #: their Enter action (one decision with the Escape chip; the import tier
+    #: appends the focus chip), and the Folder files Ctrl+S refusal answers a
+    #: marker, never the raw state: 38891 -> 38912 lines, 1400 methods
+    #: 2026-11-05, rebased onto dev 29592ecc9b: 38177 -> 38894 lines,
+    #: 1373 -> 1400 methods (polish-1b's own +717 lines, +27 methods;
+    #: same owner decision: expand limits, don't contort code).
+    #: 2026-11-05, PR #3423 review m-6 (same owner decision: expand limits,
+    #: don't contort code): Ctrl+S on a plugin-owned skill answers the
+    #: read-only refusal: 38894 -> 38901 lines, 1400 methods (measured with
+    #: 2026-11-06, rebased onto dev 2684e5453f: 38149 -> 38873 lines,
+    #: 1375 -> 1402 methods (polish-1b's own +724 lines, +27 methods;
+    #: same owner decision: expand limits, don't contort code).
+    #: 2026-11-06, rebased onto dev 8b762b52fa: 38161 -> 38885 lines,
+    #: 1376 -> 1403 methods (polish-1b's own +724 lines, +27 methods;
+    #: same owner decision: expand limits, don't contort code).
+    #: 2026-11-12, rebased onto dev 4b90eb860b: 38164 -> 38888 lines,
+    #: 1376 -> 1403 methods (polish-1b's own +724 lines, +27 methods;
+    #: same owner decision: expand limits, don't contort code).
+    #: 2026-11-19, rebased onto dev a6df4d8d48: 32823 -> 33527 lines,
+    #: 1288 -> 1314 methods (polish-1b's own +704 lines, +26 methods; its
+    #: Task 9 lines in the Media bodies and ``_save_library_media_edit_
+    #: from_form`` moved with them to the media controller; same owner
+    #: decision: expand limits, don't contort code).
+    #: 2026-11-20, rebased onto dev d85e90bc9e: 32828 -> 33532 lines,
+    #: 1288 -> 1314 methods (polish-1b's own +704 lines, +26 methods; same
+    #: owner decision: expand limits, don't contort code).
+    #: 2026-11-22, review r11s Probe B (owner decision: expand limits, don't
+    #: contort code): ``on_screen_resume`` suppresses Textual's nav-bar
+    #: auto-focus and lands the route's entry when nothing is focused:
+    #: 33532 -> 33537 lines, methods unchanged (measured).
+    #: 2026-11-22, review r11n M-1 (same owner decision): the lifecycle
+    #: restore keeps a landing action in place instead of the rail's Import:
+    #: 33537 -> 33543 lines, methods unchanged (measured).
+    #: 2026-11-23: re-measured after rebasing onto dev 82055f4750 (owner rule:
+    #: exact, or dev's row + this branch's growth where dev exceeds it):
+    #: dev's TASK-42422 row 32866 + polish-1b's +715 = 33543 -> 33581 lines,
+    #: methods unchanged (measured).
+    #: 2026-11-24: re-measured after rebasing onto dev cf30a398f0 (same owner
+    #: rule): dev's TASK-41757 row 32812 + polish-1b's +715 = 33581 -> 33527
+    #: lines, methods unchanged (measured).
+    #: 2026-11-24: re-measured after rebasing onto dev 9fa2bf1b1d (same owner
+    #: rule): dev's TASK-42473 row 32852/1289 + polish-1b's +715/+26 =
+    #: 33527/1314 -> 33567/1315 (measured).
+    #: 2026-11-28: rebased onto dev 2df861ec7d (same owner decision -- expand
+    #: limits, don't contort code): dev's TASK-38227 row 32853/1289 +
+    #: polish-1b's +715/+26 = 33568/1315 (measured).
+    #: 2026-11-30, TASK-41049 (owner rule 2026-10-04: raise by the change's own
+    #: lines; rebased onto dev 6b2d71de7a): LibraryScreen answers the backup
+    #: check for its note and prompts: 33568 -> 33569 lines, 1315 -> 1316 methods
+    #: (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33569, 1316),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
@@ -908,7 +1773,7 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
 # (20099/633, red for months) added no signal the _BUDGETS row does not.
 
 
-@lru_cache(maxsize=None)
+@cache
 def _measure(rel_path: str, class_name: str) -> tuple[int, int]:
     """Line count of a module and method count of one class inside it.
 
@@ -1011,3 +1876,349 @@ def test_budget_is_not_left_slack_after_a_wave(rel_path: str) -> None:
         f"({methods} vs {max_methods}). Set it to {methods}."
     )
 
+
+# --- LibraryScreen coupling pins (TASK-36952.1, architecture review 2026-10-25 F2) ---
+# Lambdas in ``LibraryScreen.__init__`` are callbacks the Library controllers
+# take instead of typed dependencies. Unbound uses of ``LibraryScreen`` methods
+# under Tests/ (a call on the class, or a method bound to a hand-built fake)
+# run screen code without a mounted screen or the controller that owns it.
+# Both pins are exact: a rise fails, and a fall fails until the pin is lowered
+# to the measurement in the same change. Never raise them.
+# Moving controller construction out of ``__init__`` into a builder method
+# lowers the lambda count without decoupling anything (ChatScreen moved its
+# wiring out of ``__init__`` in wave 4, see ``_BUDGETS`` above): a PR that does
+# so must point ``_library_init_lambdas`` at the builder in the same change.
+#: Measured at dev 26b2e677dd: 416, all passed to controller or note-session
+#: constructors (the review's 413 at 7a5e2513c5 counted the controllers only;
+#: this count was 416 there too).
+#: TASK-36952.3.1 lowered it to 414: the media controller lost 7 callbacks
+#: whose bodies it now owns, and gained 5 shell-helper callbacks they call.
+#: TASK-36952.3.2 lowered it to 413: the media controller lost 2 callbacks
+#: whose bodies it now owns, and gained 1 getter (`_local_source_counts`).
+#: TASK-36952.3.3 lowered it to 412: the media controller lost 7 callbacks
+#: whose bodies it now owns, and gained 2 getters (`_notes_controller`,
+#: `_notes_state`) and 4 shell-helper callbacks.
+#: TASK-36952.3.4 lowered it to 406: the media controller lost 6 callbacks
+#: whose bodies it now owns, and gained none.
+#: TASK-36952.3.5 lowered it to 405: the media controller lost 2 callbacks
+#: whose bodies it now owns, and gained 1 shell-helper callback
+#: (`_update_library_ingest_dynamic_regions`).
+#: TASK-36952.3.6 lowered it to 402: the media controller lost 8 callbacks
+#: whose bodies it now owns, and gained 2 getters
+#: (`_library_snapshot_state_generation`, `_library_entry_reconcile_dirty`),
+#: 1 setter and 2 shell-helper callbacks.
+#: TASK-36952.3.7 lowered it to 398: the media controller lost 11 callbacks
+#: whose bodies it now owns, and gained 5 shell-helper callbacks, 1 getter and
+#: 1 setter (`_review_dismiss_undo_in_flight`).
+#: TASK-36952.3.8 lowered it to 397: the media controller lost its last
+#: media-named callback, `_sanitize_media_field` (ruling R3). Its typed-host
+#: commit (ruling R4) holds it at 397: the three Notes getters collapsed onto
+#: the bound `_notes_state` (-3), and the direct screen reaches became the
+#: `_library_stage_pick_landing` getter and the `_land_stage_pick` and
+#: `_library_source_total` callbacks (+3).
+#: TASK-41757 lowered it to 354: the media controller's 43 screen-method
+#: callbacks became the host's shell-service protocols, which LibraryScreen
+#: implements (owner ruling 2026-11-22); its 30 accessor and setter lambdas
+#: remain.
+_LIBRARY_INIT_LAMBDAS = 354
+#: Measured at dev 26b2e677dd by `_unbound_class_calls` over Tests/**/*.py:
+#: 724 in 59 files. TASK-36952.2 lowered it to 722 (still 59 files): the two
+#: `LibraryScreen.handle_library_media_reader_more(fake, ...)` calls now call
+#: the media controller. Every other media site still reaches a body that
+#: lives on the screen.
+#: - 600 calls: 592 on the class, public handlers included (the review's 370
+#:   named private `_x(fake_self, ...)` calls only), and 8 `.__wrapped__(...)`.
+#:   60 of them call static or class-method helpers (no fake self) and 3 are
+#:   `LibraryScreen.__new__(LibraryScreen)` constructions.
+#: - 122 bindings to a fake: 110 `MethodType` (10 through `getattr`),
+#:   1 `partial`, 1 `.__get__`, and 10 fake-class attributes (`m = C.m`).
+#: Every one reaches the screen class from a test instead of the code's owner,
+#: so read the number as "test sites coupled to LibraryScreen", not as fake
+#: selves. A static helper lowers it by moving to its owner.
+#: Not counted (known limit): 18 references handed to something that calls
+#: them later, 16 `_press(fake, LibraryScreen.x)` (with the fake) and 2
+#: `asyncio.to_thread(LibraryScreen.x, ...)` (a static helper called with a
+#: service); and a class held in a variable.
+#: TASK-36952.3.1 lowered it to 673, in 58 files: the 49 sites that reached
+#: its 19 moved bodies (11 of them inside an `assert`, ruling R1) now name
+#: `LibraryMediaController`.
+#: TASK-36952.3.2 lowered it to 599, in 57 files: the 74 calls and
+#: `MethodType` bindings that reached its 24 moved bodies now name
+#: `LibraryMediaController` (none sits inside an `assert`).
+#: TASK-36952.3.3 lowered it to 571, still in 57 files: the 28 calls,
+#: `MethodType` bindings and `__get__` binding that reached its 23 moved
+#: bodies (3 of them inside an `assert`, ruling R1) now name
+#: `LibraryMediaController`.
+#: TASK-36952.3.4 lowered it to 544, still in 57 files: the 27 calls and
+#: `MethodType` bindings that reached its 19 moved bodies (2 of them inside
+#: an `assert`, ruling R1) now name `LibraryMediaController`. 4 more retargeted
+#: references are bare (`handler = ...` and the ADR-055 guard's handler
+#: tuple), which this count does not see.
+#: TASK-36952.3.5 lowered it to 539, still in 57 files: the 3 calls and
+#: `MethodType` bindings and the 2 `getattr(LibraryScreen, name)` loop
+#: bindings that reached its 17 moved bodies now name `LibraryMediaController`
+#: (none sits inside an `assert`). 16 more retargeted references are
+#: `_press(fake, ...)` handlers, which this count does not see.
+#: TASK-36952.3.6 lowered it to 519, still in 57 files: the 20 calls that
+#: reached its 16 moved bodies (2 of them inside an `assert`, ruling R1) now
+#: name `LibraryMediaController`. 3 more retargeted references are bare
+#: (the two `original = LibraryScreen._refresh_library_media_detail`
+#: captures and the `getattr(LibraryScreen, name)` progress-method loop),
+#: which this count does not see.
+#: TASK-36952.3.7 lowered it to 511, still in 57 files: the 7 calls and the
+#: `MethodType` binding that reached its 23 moved bodies now name
+#: `LibraryMediaController` (none sits inside an `assert`).
+#: 2026-11-19, polish-1b (PR #3423) rebased onto dev a6df4d8d48: 511 -> 539
+#: (+28 in 5 files: test_library_ctrl_s_refusals 11, test_library_notes_
+#: riders_trash +8, test_library_honesty_accessibility +4,
+#: test_library_skills_canvas +4, test_library_notes_deferred_visit_reload
+#: 1). Each reaches a body the screen still owns (the Ctrl+S dispatcher and
+#: its refusals, the Notes Trash and select-mode seams, the skill save key);
+#: the 3 that reached Media bodies TASK-36952.3 moved now name
+#: `LibraryMediaController`. Same owner decision: expand limits, don't
+#: contort code.
+#: 2026-11-19, PR #3423 rebase-8 review m-2: 539 -> 541 (+2 in
+#: test_library_ctrl_s_refusals). The two unpinned N-6 analysis-guard resets
+#: that live in screen bodies (`_select_library_rail_row_after_source_
+#: admission`, `_open_library_item_by_id`) are pinned by calling those real
+#: bodies over a fake; the three controller-owned resets name
+#: `LibraryMediaController`. Same owner decision: expand limits, don't
+#: contort code.
+#: 2026-11-20, polish-1b (PR #3423) rebased onto dev d85e90bc9e: 511 -> 541
+#: (measured; dev measures 511, its pin). polish-1b's own +30 is unchanged,
+#: in 5 files: test_library_ctrl_s_refusals 13, test_library_notes_riders_
+#: trash +8, test_library_honesty_accessibility +4, test_library_skills_
+#: canvas +4, test_library_notes_deferred_visit_reload 1. Same owner
+#: decision: expand limits, don't contort code.
+_LIBRARY_UNBOUND_TEST_CALLS = 541
+
+
+def _library_init_lambdas() -> int:
+    rel_path = "tldw_chatbook/UI/Screens/library_screen.py"
+    tree = ast.parse((_REPO_ROOT / rel_path).read_text(encoding="utf-8"))
+    screens = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.ClassDef) and n.name == "LibraryScreen"
+    ]
+    inits = [
+        n
+        for screen in screens
+        for n in screen.body
+        if isinstance(n, ast.FunctionDef) and n.name == "__init__"
+    ]
+    assert len(inits) == 1, (
+        f"LibraryScreen.__init__ not found in {rel_path}; _LIBRARY_INIT_LAMBDAS is stale."
+    )
+    return sum(isinstance(node, ast.Lambda) for node in ast.walk(inits[0]))
+
+
+def _unbound_class_calls(source: str, class_name: str) -> int:
+    """Unbound uses of ``class_name``'s methods: calls on the class, and bindings.
+
+    A method reference is ``C.m``, ``mod.C.m``, ``Alias.m`` after
+    ``from mod import C as Alias``, or ``getattr(C, name)``. Counts a call of
+    one (``C.m(...)``, ``C.m.__wrapped__(...)``), a binding of one
+    (``MethodType(C.m, fake)``, ``partial(C.m, ...)``, either spelling
+    qualified or bare, ``C.m.__get__(...)``, and ``m = C.m`` in a class body),
+    and the same inside any string constant that parses as Python (a test's
+    subprocess child program).
+
+    Not counted: a reference handed to a helper or executor that calls it
+    later (``_press(fake, C.m)``, ``asyncio.to_thread(C.m, ...)``),
+    and a class held in a variable.
+    """
+    tree = ast.parse(source)
+    names = {class_name} | {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name == class_name and alias.asname
+    }
+
+    def is_class(node: ast.expr) -> bool:
+        return (isinstance(node, ast.Name) and node.id in names) or (
+            isinstance(node, ast.Attribute) and node.attr == class_name
+        )
+
+    def is_method(node: ast.expr) -> bool:
+        return (isinstance(node, ast.Attribute) and is_class(node.value)) or (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and bool(node.args)
+            and is_class(node.args[0])
+        )
+
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            callee = getattr(func, "id", None) or getattr(func, "attr", None)
+            if (
+                is_method(func)
+                or (
+                    callee in ("MethodType", "partial")
+                    and bool(node.args)
+                    and is_method(node.args[0])
+                )
+                or (
+                    isinstance(func, ast.Attribute)
+                    and func.attr in ("__get__", "__wrapped__")
+                    and is_method(func.value)
+                )
+            ):
+                count += 1
+        elif isinstance(node, ast.ClassDef):
+            count += sum(
+                isinstance(stmt, (ast.Assign, ast.AnnAssign)) and is_method(stmt.value)
+                for stmt in node.body
+            )
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and class_name in node.value
+        ):
+            try:
+                count += _unbound_class_calls(node.value, class_name)
+            except (SyntaxError, ValueError):
+                pass  # prose, not a program
+    return count
+
+
+def _library_unbound_test_calls() -> int:
+    total = 0
+    for path in (_REPO_ROOT / "Tests").rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if "LibraryScreen" in source:
+            total += _unbound_class_calls(source, "LibraryScreen")
+    return total
+
+
+def _assert_pinned(count: int, pin: int, what: str, pin_name: str, advice: str) -> None:
+    assert count <= pin, (
+        f"{count} {what} (pinned {pin}, +{count - pin}). {advice} Do NOT raise {pin_name}."
+    )
+    assert count >= pin, (
+        f"{count} {what}, pinned {pin}. Lower {pin_name} to {count} in "
+        "Tests/Architecture/test_screen_size_ratchet.py so the gain is kept."
+    )
+
+
+@pytest.mark.unit
+def test_library_screen_init_lambdas_match_their_pin() -> None:
+    _assert_pinned(
+        _library_init_lambdas(),
+        _LIBRARY_INIT_LAMBDAS,
+        "lambdas in LibraryScreen.__init__",
+        "_LIBRARY_INIT_LAMBDAS",
+        "Give the controller a typed dependency instead of another screen callback.",
+    )
+
+
+@pytest.mark.unit
+def test_unbound_library_screen_calls_in_tests_match_their_pin() -> None:
+    _assert_pinned(
+        _library_unbound_test_calls(),
+        _LIBRARY_UNBOUND_TEST_CALLS,
+        "unbound LibraryScreen method calls and bindings under Tests/",
+        "_LIBRARY_UNBOUND_TEST_CALLS",
+        "Test the controller that owns the method, or a mounted screen, instead of "
+        "calling or binding the screen class's method; move a static helper off "
+        "the screen.",
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("Probe._x(fake)", 1),
+        ("mod.Probe._x(fake)", 1),
+        ("from mod import Probe as P\nP._x(fake)", 1),
+        ("getattr(Probe, name)(fake)", 1),
+        ("run('Probe._x(fake)')", 1),
+        ("f._x = MethodType(Probe._x, f)", 1),
+        ("f._x = types.MethodType(mod.Probe._x, f)", 1),
+        ("partial(Probe._x, f)()", 1),
+        ("functools.partial(getattr(Probe, name), f)", 1),
+        ("Probe._x.__get__(f)", 1),
+        ("Probe._x.__wrapped__(fake)", 1),
+        ("getattr(mod.Probe, name).__wrapped__(fake)", 1),
+        ("class Fake:\n    _x = Probe._x", 1),
+        ("class Fake:\n    _x: object = getattr(mod.Probe, '_x')", 1),
+        ("Probe(fake); Probe._x; getattr(Probe, name); fake._x()", 0),
+        ("MethodType(fake._x, f); partial(print, Probe); fake._x.__get__(f)", 0),
+        ("fake._x.__wrapped__(f)\nclass Fake:\n    _x = fake._x\nsaved = Probe._x", 0),
+        ("'``Probe._x(fake)`` in prose'", 0),
+    ],
+)
+def test_unbound_class_call_counter_sees_each_shape(source: str, expected: int) -> None:
+    assert _unbound_class_calls(source, "Probe") == expected
+
+
+# --- TASK-41129 review r15lf-rev4: the press-only contract ------------------
+# ``LibraryScreen.get_focusable_widget_at`` disarms a waiting Notes entry,
+# because Textual 8.2.8 calls it only while forwarding a MouseDown, just before
+# it focuses the click's target. A Textual that also called it for hover or a
+# tooltip would disarm the entry whenever the pointer moved; this goes red
+# first.
+
+_PRESS_ONLY_NAME = "get_focusable_widget_at"
+
+
+def _press_only_violations(textual_root: Path) -> tuple[list[str], int]:
+    """References outside ``Screen._forward_event``'s MouseDown branch.
+
+    Returns:
+        The ``file:line`` of every reference elsewhere, and how many sit in
+        that branch.
+    """
+    outside: list[str] = []
+    inside = 0
+    for path in sorted(textual_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        parents = {
+            child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+        }
+        for node in ast.walk(tree):
+            if not (
+                (isinstance(node, ast.Attribute) and node.attr == _PRESS_ONLY_NAME)
+                or (isinstance(node, ast.Name) and node.id == _PRESS_ONLY_NAME)
+                or (isinstance(node, ast.Constant) and node.value == _PRESS_ONLY_NAME)
+            ):
+                continue
+            path_up = []
+            current = node
+            while current in parents:
+                path_up.append((parents[current], current))
+                current = parents[current]
+            in_press_branch = any(
+                isinstance(parent, ast.If)
+                and child in parent.body
+                and ast.unparse(parent.test) == "isinstance(event, events.MouseDown)"
+                for parent, child in path_up
+            )
+            scopes = [p for p, _ in path_up if isinstance(p, (ast.FunctionDef, ast.ClassDef))]
+            if (
+                in_press_branch
+                and len(scopes) >= 2
+                and scopes[0].name == "_forward_event"
+                and scopes[1].name == "Screen"
+            ):
+                inside += 1
+            else:
+                outside.append(f"{path.relative_to(textual_root)}:{node.lineno}")
+    return outside, inside
+
+
+def test_textual_calls_get_focusable_widget_at_only_to_forward_a_press() -> None:
+    import textual
+
+    outside, inside = _press_only_violations(Path(textual.__file__).parent)
+    assert inside >= 1, "Screen._forward_event's MouseDown branch no longer calls it"
+    assert outside == [], (
+        f"Textual now references {_PRESS_ONLY_NAME} outside a press: {outside}; "
+        "LibraryScreen's override would disarm a waiting Notes entry on hover"
+    )

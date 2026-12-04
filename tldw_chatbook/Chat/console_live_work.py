@@ -146,6 +146,17 @@ def console_setup_staged_receipt(launch: "ConsoleLiveWorkLaunch | None") -> str:
     return f"{source} evidence staged — finish provider setup to use it."
 
 
+def launch_targets_chatbook_artifact(
+    pending_launch: ConsoleLiveWorkLaunch | None,
+) -> bool:
+    """Whether a pending launch hands off an Artifacts/Chatbooks chatbook."""
+    if pending_launch is None:
+        return False
+    source = str(pending_launch.source or "").strip().lower()
+    target_id = str(pending_launch.payload.get("target_id") or "").strip()
+    return source in {"artifacts", "chatbooks"} and ":chatbook:" in target_id
+
+
 @dataclass(frozen=True)
 class ConsoleLiveWorkStatusCardRow:
     """A stable render row for Console live-work status cards."""
@@ -302,6 +313,7 @@ class ConsoleLiveWorkSourceReadinessState:
         *,
         mcp_tool_count: int | None = None,
         rag_available: bool | None = None,
+        mcp_unavailable_reason: str = "",
     ) -> "ConsoleLiveWorkSourceReadinessState":
         """Build readiness rows in which every status word has a source.
 
@@ -327,6 +339,8 @@ class ConsoleLiveWorkSourceReadinessState:
                 ``None`` when the caller has not looked.
             rag_available: Whether RAG's optional extras are installed, or
                 ``None`` when the caller has not looked.
+            mcp_unavailable_reason: Why Sends carry no MCP tools (the store
+                is unbound), or "" (TASK-41631).
 
         Returns:
             The readiness rows for the Console live-work card.
@@ -363,7 +377,13 @@ class ConsoleLiveWorkSourceReadinessState:
         # for both, which is an assertion the data does not support and made
         # "Not wired" unreachable for the ordinary zero-tool result. "Not
         # wired" is true in every one of those cases, so both map to it.
-        if mcp_tool_count is None or mcp_tool_count == 0:
+        if mcp_unavailable_reason:
+            # TASK-41631: the Inspector row's reason (TASK-41308), winning
+            # over the counts as it does there.
+            mcp_label = "Off"
+            mcp_recovery = mcp_unavailable_reason
+            mcp_classes = unavailable
+        elif mcp_tool_count is None or mcp_tool_count == 0:
             mcp_label = "Not wired"
             mcp_recovery = "MCP servers."
             mcp_classes = unavailable
@@ -385,12 +405,12 @@ class ConsoleLiveWorkSourceReadinessState:
             rag_classes = connected
         else:
             rag_label = "Unavailable"
-            # Kept to one line deliberately. These rows render at a 39-column
-            # content width, and every other row in the card fits: "RAG:
-            # Unavailable - " already spends 19, so the recovery has 20. At
-            # "Install embeddings extras." the row wrapped and took the card's
-            # measured demand from 21 to 22, which moves the live-work swap
-            # geometry the bounded section is pinned against.
+            # Kept short deliberately: the card's measured demand moves the
+            # live-work swap geometry the bounded section is pinned against.
+            # The rows now render at 36 columns with the Inspector open at
+            # 235x52, so this 38-column row wraps to two lines there; the card
+            # (18 rows) still fits the live-work section's 20-row cap
+            # (TASK-42071).
             rag_recovery = "Install embeddings."
             rag_classes = unavailable
 

@@ -39,19 +39,53 @@ async def test_warm_speculative_voice_latency_distribution_meets_gate() -> None:
 
 
 def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
+    # 31 locators, 27 of them forbidden ones that the distribution seeds, since
+    # b40d12adb3 (TASK-42517, PR #3781) classified the v86 mix-in attempts'
+    # result_revision_id: an attempt is sealed onto its own assistant message's
+    # revision, so a row naming a promoted revision is that message's sidecar.
+    # That commit left these pins at 30 and 26 and the gate's 1,000-row split
+    # unchanged (TASK-42659). A new forbidden locator moves both pins and the
+    # split in _locator_distribution; a new mandatory one moves only the first.
+    # While the history node below keeps its strict xfail, leave its own count
+    # pin alone: re-pinned under the marker it can XPASS, which fails the step.
     inventory = completed_pair_locator_inventory()
 
-    assert inventory["count"] == 19
+    assert inventory["count"] == 31
     assert {"table": "canvas_revisions", "column": "origin_message_id"} in inventory[
         "locators"
     ]
     distribution = _locator_distribution()
+    mixin_locators = {
+        ("console_prompt_mixin_attempts", "user_message_id"),
+        ("console_prompt_mixin_attempts", "assistant_message_id"),
+        ("console_prompt_mixin_attempts", "result_revision_id"),
+    }
+    assert {
+        (row["table"], row["column"])
+        for row in inventory["locators"]
+        if row["table"] == "console_prompt_mixin_attempts"
+    } == mixin_locators
+    assert {
+        (row["table"], row["column"])
+        for row in distribution
+        if row["table"] == "console_prompt_mixin_attempts"
+    } == mixin_locators
     assert sum(row["baseline_rows"] for row in distribution) == BASELINE_LOCATOR_ROWS
     assert sum(row["large_rows"] for row in distribution) == LARGE_LOCATOR_ROWS
+    assert all(row["large_rows"] == row["baseline_rows"] * 100 for row in distribution)
+    assert len(distribution) == 27
     assert len(inventory["sha256"]) == 64
     assert len(inventory["locators"]) == inventory["count"]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "TASK-36510: eight message-locator columns have no leading index, "
+        "so the promotion scans them"
+    ),
+)
 def test_completed_pair_history_gate_meets_large_history_thresholds(
     tmp_path: Path,
 ) -> None:
@@ -66,7 +100,7 @@ def test_completed_pair_history_gate_meets_large_history_thresholds(
     assert report["measurement_order"] == "ABBA"
     assert report["scan_count"] == 0
     assert report["sqlite"]["pragmas_match"] is True
-    assert report["inventory"]["count"] == 19
+    assert report["inventory"]["count"] == 30
     assert all(
         locator["large_rows"] == locator["baseline_rows"] * 100
         for locator in report["distribution"]

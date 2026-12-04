@@ -1,5 +1,6 @@
 """Restored MCP definitions stay inert through native accepted execution."""
 
+import psutil
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
@@ -115,7 +116,7 @@ async def run():
         assert result['result']=={'tools':[]}
         return
     if route=='inspection':
-        assert local.get_external_servers()
+        assert local.get_external_servers() == []
         assert delegate.get_status()
         assert (await delegate.request('tools/list'))=={'tools':[]}
         return
@@ -280,6 +281,8 @@ def test_mcp_native_accepted_lifetime(tmp_path, route):
 _TRANSPORT = (
     _APPROVED_SETUP
     + r'''
+# TASK-41030: _run stops this script by 180 s; a killed pytest cannot.
+import faulthandler; faulthandler.dump_traceback_later(240, exit=True)
 from tldw_chatbook.Backup_Recovery.admission import AdmissionTimeout
 from tldw_chatbook.MCP import client as client_module
 
@@ -291,13 +294,15 @@ def assert_held():
 
 server = """
 import json, sys, time
+import os
+owner=os.getppid()
 for line in sys.stdin:
     p=json.loads(line)
     if 'id' not in p: continue
     method=p['method']
     if method=='initialize':
         if sys.argv[1]=='hang': time.sleep(10)
-        result={'protocolVersion':'2025-03-26','capabilities':{},'serverInfo':{}}
+        result={'protocolVersion':'2025-03-26','capabilities':{'tools':{}},'serverInfo':{}}
     elif method=='tools/list': result={'tools':[{'name':'sentinel','inputSchema':{'type':'object'}}]}
     elif method=='resources/list': result={'resources':[]}
     elif method=='prompts/list': result={'prompts':[]}
@@ -315,13 +320,20 @@ async def spawn(*args,**kwargs):
     return process
 asyncio.create_subprocess_exec=spawn
 original_send=client_module._StdioJSONRPCConnection._send_message
-async def send(self,payload):
+async def send(self,payload,*,_dispatch=None):
     if payload.get('method') in ('initialize','tools/list','tools/call'): assert_held()
-    return await original_send(self,payload)
+    return await original_send(self,payload,_dispatch=_dispatch)
 client_module._StdioJSONRPCConnection._send_message=send
 if route=='timeout': client_module.CONNECT_TIMEOUT_SECONDS=.15
 async def run():
     if route=='lifecycle':
+        # TASK-43105: the hub path's first import of RAG_Search admits this
+        # process's startup again (ADR-126). Import it first and close that
+        # lease as the setup closed the first, so only the call's own
+        # admission is observed.
+        import tldw_chatbook.RAG_Search
+        startup=storage._startups.pop((os.getpid(),str(root)),None)
+        if startup is not None: startup.close()
         local_store.save_profile(LocalExternalMCPProfile(profile_id='real',command=sys.executable,args=('-u','-c',server,'ok')))
         await plane.connect_local_profile('real')
         result=await client.call_tool('real','sentinel',{})
@@ -360,7 +372,10 @@ _REQUEST_SETTLEMENT = _REQUEST_SETTLEMENT.replace(
     """elif method=='tools/call':
         from pathlib import Path
         Path(sys.argv[2]).write_text('entered')
-        while not Path(sys.argv[3]).exists(): time.sleep(.01)
+        while not Path(sys.argv[3]).exists():
+            # TASK-41030: the script that started this stub is gone.
+            if os.getppid()!=owner: sys.exit()
+            time.sleep(.01)
         Path(sys.argv[4]).write_text('finished')
         result={'content':[]}""",
 ) + r'''
@@ -379,7 +394,7 @@ async def run():
         if route=='cancel': waiter.cancel()
         try: result=await waiter
         except asyncio.CancelledError: assert route=='cancel'
-        else: assert 'Timed out' in result['error'],result
+        else: assert result['error']=='mcp_transport_unavailable',result
         # Removing a request future is not completion of the child operation.
         assert process.returncode is not None, 'accepted tool still runs after waiter release'
         assert not finished.exists()
@@ -414,8 +429,8 @@ async def run():
     client_module._TERMINATE_TIMEOUT_SECONDS=.4
     sent=asyncio.Event(); stopping=asyncio.Event(); requests=[]
     original_send=session._send_message
-    async def send(payload):
-        await original_send(payload)
+    async def send(payload,*,_dispatch=None):
+        await original_send(payload,_dispatch=_dispatch)
         if payload.get('method')=='tools/call':
             requests.append(payload['id'])
             if len(requests)==2: sent.set()
@@ -446,7 +461,7 @@ async def run():
         results=await asyncio.gather(first,second,return_exceptions=True)
         assert isinstance(results[0],asyncio.CancelledError)
         if route=='repeated': assert isinstance(results[1],asyncio.CancelledError)
-        else: assert 'MCP connection closed' in results[1]['error'],results
+        else: assert results[1]['error']=='mcp_transport_unavailable',results
         assert process.returncode is not None
         assert not finished.exists()
         assert not client.sessions and not client._pending_connections
@@ -471,7 +486,6 @@ async def run():
     entered=base/'entered'; release=base/'release'; finished=base/'finished'
     assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
     session=client.sessions['real']; process=session.process
-    session.request_timeout_seconds=.05
     client_module._TERMINATE_TIMEOUT_SECONDS=.02
     attempted=asyncio.Event()
     original_terminate=process.terminate; original_kill=process.kill
@@ -480,14 +494,21 @@ async def run():
     process.terminate=refused; process.kill=refused
     waiter=asyncio.create_task(client.call_tool('real','sentinel',{}))
     try:
-        await attempted.wait()
+        for _ in range(200):
+            if entered.exists(): break
+            await asyncio.sleep(.01)
+        # TASK-43105: since TASK-38582 a wire deadline keeps the server, so
+        # only an interrupted call still stops it.
+        waiter.cancel()
+        await asyncio.wait_for(attempted.wait(),5)
         await asyncio.sleep(.1)
         assert entered.exists() and not finished.exists()
         assert process.returncode is None and not waiter.done()
         assert_held()
         release.write_text('go')
-        result=await asyncio.wait_for(waiter,2)
-        assert 'Timed out' in result['error'],result
+        try: await asyncio.wait_for(waiter,2)
+        except asyncio.CancelledError: pass
+        else: raise AssertionError('the cancelled call returned')
         assert finished.exists() and process.returncode is not None
     finally:
         process.terminate=original_terminate; process.kill=original_kill
@@ -502,6 +523,39 @@ print('retired and reopened')
 
 def test_mcp_failed_termination_retains_admission_until_natural_exit(tmp_path):
     _run(tmp_path, 'failed_stop', 'approved', script=_FAILED_STOP)
+
+
+_SCRIPT_DIES = _REQUEST_SETTLEMENT.split('async def run():')[0] + r'''
+async def run():
+    entered=base/'entered'; release=base/'release'; finished=base/'finished'
+    assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
+    waiter=asyncio.create_task(client.call_tool('real','sentinel',{}))
+    for _ in range(200):
+        if entered.exists(): break
+        await asyncio.sleep(.01)
+    assert entered.exists()
+    (base/'stub').write_text(str(client.sessions['real'].process.pid))
+    os._exit(3)  # As a crash does: the finally that writes release never runs.
+asyncio.run(run())
+'''
+
+
+def test_mcp_stub_ends_with_a_script_that_dies(tmp_path):
+    """TASK-41030: nothing else can reach the stub once its script is gone."""
+    with pytest.raises(AssertionError, match='assert 3 == 0'):
+        _run(tmp_path, 'dies', 'approved', script=_SCRIPT_DIES)
+    home = tmp_path.resolve() / 'home'
+    try:
+        stub = psutil.Process(int((home / 'stub').read_text()))
+        try:
+            stub.wait(10)
+        except psutil.TimeoutExpired:
+            # The PID may be another process's by now; its argv says.
+            if str(home / 'entered') in stub.cmdline():
+                stub.kill()
+                pytest.fail('the stub outlived its script')
+    except psutil.NoSuchProcess:
+        pass
 
 
 _RESPONSE_OUTCOMES = _REQUEST_SETTLEMENT.split('async def run():')[0] + r'''
@@ -519,11 +573,11 @@ async def run():
     try:
         result=await client.call_tool('real','sentinel',{})
         if route=='server_error':
-            assert 'completed server refusal' in result['error']
+            assert result['error']=='mcp_rpc_error'
             assert process.returncode is None and client.sessions['real'] is session
             assert (await session.list_tools()).tools[0].name=='sentinel'
         else:
-            assert 'MCP transport unavailable' in result['error'],result
+            assert result['error']=='mcp_transport_unavailable',result
             assert process.returncode is not None and not finished.exists()
     finally:
         release.write_text('go')
@@ -568,17 +622,28 @@ async def run():
     entered=base/'entered'; release=base/'release'; finished=base/'finished'
     assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
     session=client.sessions['real']; process=session.process
-    session.request_timeout_seconds=.05
     client_module._TERMINATE_TIMEOUT_SECONDS=.02
-    def refused(): raise PermissionError('disposable signal refusal')
+    refusals=[]
+    def refused():
+        refusals.append(time.monotonic()); raise PermissionError('disposable signal refusal')
     process.terminate=refused; process.kill=refused
     waiter=asyncio.create_task(client.call_tool('real','sentinel',{}))
-    await asyncio.sleep(.3)
+    for _ in range(200):
+        if entered.exists(): break
+        await asyncio.sleep(.01)
+    # TASK-43105: a wire deadline no longer stops the server (TASK-38582), so
+    # cancel the call. Once its stop attempts stop coming, its settlement is
+    # waiting for the child's natural exit, and run() returns into that.
+    waiter.cancel()
+    for _ in range(100):
+        if refusals and time.monotonic()-refusals[-1]>=.2: break
+        await asyncio.sleep(.05)
+    assert refusals, 'the cancelled call never tried to stop the server'
     assert entered.exists() and not finished.exists()
     assert process.returncode is None and not waiter.done()
     assert_held()
     shutdown.set()
-    # Returning normally makes asyncio.run cancel the settlement task itself.
+    # Returning makes asyncio.run cancel that running settlement task itself.
 observer=threading.Thread(target=during_shutdown)
 observer.start()
 try:

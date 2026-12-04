@@ -17,13 +17,18 @@ from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...Chat.console_chat_models import ConsoleFleetCompletionTarget
 from ...Chat.console_live_work import ConsoleLiveWorkLaunch
 from ...Chat.provider_readiness import provider_config_key
-from ...Prompt_Management.prompt_variables import PromptVariableApplication
+from ...Prompt_Management.prompt_variables import APPLICATION_TTL_SECONDS, PromptVariableApplication
+from ...Chat.console_prompt_mixins import MixinSourceRef
 from .audio_cpp_model_handoff import (
     AudioCppModelLibraryRequest,
     AudioCppModelLibraryResult,
 )
-from .conversation_settings_navigation import ConversationSettingsReturnIntent
+from .conversation_settings_navigation import (
+    ConsoleProviderReturnIntent,
+    ConversationSettingsReturnIntent,
+)
 from .vllm_handoff import VllmConsoleIntent, VllmDefaultIntent
+from .llamacpp_handoff import LlamaCppConsoleIntent, LlamaCppDefaultIntent
 from ..Screens.study_scope_models import (
     STUDY_INITIAL_SECTIONS,
     STUDY_ORIGINS,
@@ -33,23 +38,6 @@ from ..Screens.study_scope_models import (
 
 ARTIFACT_CHATBOOK_RECORD_PREFIX = "local:chatbook:"
 _PROVIDER_IDENTIFIER_PATTERN = re.compile(r"[a-z0-9][a-z0-9_]{0,127}")
-
-
-@dataclass(frozen=True, slots=True)
-class ConsoleProviderIntent:
-    """Memory-only request to select one normalized Console provider."""
-
-    provider: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.provider, str):
-            raise TypeError("Console provider must be text")
-        normalized = provider_config_key(self.provider)
-        if not normalized:
-            raise ValueError("Console provider must be non-empty")
-        if _PROVIDER_IDENTIFIER_PATTERN.fullmatch(normalized) is None:
-            raise ValueError("Console provider identifier is invalid")
-        object.__setattr__(self, "provider", normalized)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +96,6 @@ class HandoffChannel(StrEnum):
     CHAT = "chat"
     CONSOLE_LIVE_WORK = "console_live_work"
     CONSOLE_PROMPT_INSERT = "console_prompt_insert"
-    CONSOLE_PROVIDER = "console_provider"
     #: PR3a-2 Task 4: a background sub-agent completion's deep link --
     #: staged by the fleet drain consumer while Console is not the active
     #: screen; the next Console mount claims it and switches to the
@@ -118,6 +105,8 @@ class HandoffChannel(StrEnum):
     CONSOLE_FIRST_CHAT = "console_first_chat"
     VLLM_CONSOLE = "vllm_console"
     VLLM_DEFAULT = "vllm_default"
+    LLAMACPP_CONSOLE = "llamacpp_console"
+    LLAMACPP_DEFAULT = "llamacpp_default"
     STUDY_SCOPE = "study_scope"
     STUDY_INITIAL_SECTION = "study_initial_section"
     STUDY_ORIGIN = "study_origin"
@@ -126,6 +115,37 @@ class HandoffChannel(StrEnum):
     AUDIO_CPP_MODEL_LIBRARY_REQUEST = "audio_cpp_model_library_request"
     AUDIO_CPP_MODEL_LIBRARY_RESULT = "audio_cpp_model_library_result"
     CONVERSATION_SETTINGS_RETURN = "conversation_settings_return"
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleMixinEnableRequest:
+    """Body-free, exact-origin intent; shares Prompt one-shot/expiry ownership."""
+
+    source: MixinSourceRef
+    target_session_id: str
+    target_incarnation_id: str
+    preference_revision: int
+    source_fences: tuple[object, object, object] = field(repr=False)
+    created_monotonic: float = field(default_factory=time.monotonic)
+
+    def __post_init__(self) -> None:
+        if type(self.source_fences) is not tuple or len(self.source_fences) != 3 or any(item is None for item in self.source_fences):
+            raise ValueError("mixin_invalid_source_fences")
+        if type(self.source) is not MixinSourceRef:
+            raise ValueError("mixin_invalid_reference")
+        for value in (self.target_session_id, self.target_incarnation_id):
+            if type(value) is not str or not value.strip() or value != value.strip():
+                raise ValueError("mixin_invalid_target")
+        if type(self.preference_revision) is not int or self.preference_revision < 0:
+            raise ValueError("mixin_invalid_revision")
+        if type(self.created_monotonic) not in (int, float) or not math.isfinite(
+            self.created_monotonic
+        ):
+            raise ValueError("mixin_invalid_expiry")
+
+    def is_expired(self, *, now_monotonic: float) -> bool:
+        """Use the existing Prompt application TTL."""
+        return now_monotonic >= self.created_monotonic + APPLICATION_TTL_SECONDS
 
 
 class HandoffValueError(ValueError):
@@ -385,7 +405,7 @@ class PendingHandoffStore:
         mutated, and no handoff value is returned.
 
         Args:
-            claim: The opaque Conversation settings return claim whose draft
+            claim: The opaque Chat settings return claim whose draft
                 has transferred to its destination modal.
 
         Returns:
@@ -545,7 +565,7 @@ class PendingHandoffStore:
 
     def release_prompt_claim(
         self,
-        claim: HandoffClaim[PromptVariableApplication],
+        claim: HandoffClaim[PromptVariableApplication | ConsoleMixinEnableRequest],
     ) -> HandoffClaimStatus | None:
         """Atomically retry or expire one exact Prompt claim.
 
@@ -616,7 +636,7 @@ class PendingHandoffStore:
         self._slot_for(channel)
         return channel
 
-    def _prompt_is_unexpired(self, value: PromptVariableApplication) -> bool:
+    def _prompt_is_unexpired(self, value: PromptVariableApplication | ConsoleMixinEnableRequest) -> bool:
         try:
             now = self._monotonic_now()
         except HandoffValueError:
@@ -681,6 +701,8 @@ class PendingHandoffStore:
                 raise ValueError("invalid Console launch")
             return copied
         if channel is HandoffChannel.CONSOLE_PROMPT_INSERT:
+            if type(value) is ConsoleMixinEnableRequest:
+                return ConsoleMixinEnableRequest(value.source, value.target_session_id, value.target_incarnation_id, value.preference_revision, value.source_fences, value.created_monotonic)
             if not isinstance(value, PromptVariableApplication):
                 raise TypeError("Console prompt handoff must be typed")
             return PromptVariableApplication(
@@ -694,10 +716,6 @@ class PendingHandoffStore:
                 system_fingerprint=value.system_fingerprint,
                 created_monotonic=value.created_monotonic,
             )
-        if channel is HandoffChannel.CONSOLE_PROVIDER:
-            if not isinstance(value, ConsoleProviderIntent):
-                raise TypeError("Console provider handoff must be typed")
-            return ConsoleProviderIntent(provider=value.provider)
         if channel is HandoffChannel.CONSOLE_FLEET_COMPLETION:
             if not isinstance(value, ConsoleFleetCompletionTarget):
                 raise TypeError("Console fleet completion handoff must be typed")
@@ -715,6 +733,11 @@ class PendingHandoffStore:
                 config_revision=value.config_revision,
             )
         if channel is HandoffChannel.CONVERSATION_SETTINGS_RETURN:
+            # One slot for both returns, so either kind supersedes the other.
+            if isinstance(value, ConsoleProviderReturnIntent):
+                return ConsoleProviderReturnIntent(
+                    value.session_id, value.switcher_provider, value.switcher_model
+                )
             if not isinstance(value, ConversationSettingsReturnIntent):
                 raise TypeError("Conversation settings return handoff must be typed")
             return ConversationSettingsReturnIntent(
@@ -722,6 +745,23 @@ class PendingHandoffStore:
                 settings_revision=value.settings_revision,
                 active_view=value.active_view,
                 focus_control_id=value.focus_control_id,
+            )
+        if channel in {
+            HandoffChannel.LLAMACPP_CONSOLE,
+            HandoffChannel.LLAMACPP_DEFAULT,
+        }:
+            intent_type = (
+                LlamaCppConsoleIntent
+                if channel is HandoffChannel.LLAMACPP_CONSOLE
+                else LlamaCppDefaultIntent
+            )
+            if type(value) is not intent_type:
+                raise TypeError("llama.cpp handoff must be exact")
+            return intent_type(
+                api_url=value.api_url,
+                model_id=value.model_id,
+                generation=value.generation,
+                runtime_owner=value.runtime_owner,
             )
         if channel is HandoffChannel.VLLM_CONSOLE:
             if type(value) is not VllmConsoleIntent:

@@ -56,17 +56,21 @@ def main() -> int:
     leader_birth: float | None = None
     member_birth: float | None = None
     transition_birth: float | None = None
+    # Only this process holds the write end, so however it ends the members
+    # read EOF and end too, handlers installed or not (TASK-41030).
+    until_eof, _write_end = os.pipe()
+    watch = ("--until-eof", str(until_eof))
     try:
         leader = subprocess.Popen(
-            [sys.executable, str(child_fixture), "sleep"],
+            [sys.executable, str(child_fixture), "sleep", *watch],
             process_group=0,
-            close_fds=True,
+            pass_fds=(until_eof,),
         )
         leader_birth = psutil.Process(leader.pid).create_time()
         member = subprocess.Popen(
-            [sys.executable, str(child_fixture), "sleep"],
+            [sys.executable, str(child_fixture), "sleep", *watch],
             process_group=leader.pid,
-            close_fds=True,
+            pass_fds=(until_eof,),
         )
         member_birth = psutil.Process(member.pid).create_time()
         transition_member = subprocess.Popen(
@@ -77,9 +81,10 @@ def main() -> int:
                 str(transition_before),
                 str(transition_go),
                 str(transition_after),
+                *watch,
             ],
             process_group=leader.pid,
-            close_fds=True,
+            pass_fds=(until_eof,),
         )
         transition_birth = psutil.Process(transition_member.pid).create_time()
         deadline = time.monotonic() + 3.0

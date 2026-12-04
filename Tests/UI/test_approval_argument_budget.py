@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import pytest
 
-from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
-    _collapse_pending_calls,
+from tldw_chatbook.Chat.approval_formatting import (
     _summarize_arguments,
     _summarize_row_arguments,
 )
+from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import _collapse_pending_calls
+
+# Keep the collection-admitted private profile for these app/config consumers.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 @pytest.mark.unit
@@ -106,7 +109,7 @@ def test_destination_like_keys_are_recognised(key: str):
     """Args:
     key: An argument name that names WHERE a call acts.
     """
-    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+    from tldw_chatbook.Chat.approval_formatting import (
         _is_destination_key,
     )
 
@@ -127,7 +130,7 @@ def test_ordinary_keys_are_not_mistaken_for_destinations(key: str):
     Args:
         key: An argument name that merely contains a destination word.
     """
-    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+    from tldw_chatbook.Chat.approval_formatting import (
         _is_destination_key,
     )
 
@@ -158,9 +161,9 @@ def test_the_destination_survives_when_it_is_the_last_of_many_arguments():
 
     rendered = _summarize_arguments(arguments)
 
-    assert "IMPORTANT.md" in rendered, (
-        f"the destination was clipped off the end of a long argument list: {rendered!r}"
-    )
+    assert (
+        "IMPORTANT.md" in rendered
+    ), f"the destination was clipped off the end of a long argument list: {rendered!r}"
 
 
 @pytest.mark.unit

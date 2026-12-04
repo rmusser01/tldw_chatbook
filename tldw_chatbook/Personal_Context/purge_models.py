@@ -181,6 +181,28 @@ def canonical_profile_key_reference(owner: PersonalContextOwner) -> str:
     )
 
 
+def canonical_memory_key_prefix(owner: PersonalContextOwner) -> str:
+    """Namespace volatile named accounts to this exact installation path."""
+    digest = hashlib.sha256(os.fsencode(owner.canonical_db_path)).hexdigest()
+    return "personal-context:profile_" + digest + "_"
+
+
+def canonical_key_reference_matches(
+    owner: PersonalContextOwner, reference: object, protector_id: object
+) -> bool:
+    """Check address ownership, independently of any mutable profile pointer."""
+    if not isinstance(reference, str) or not isinstance(protector_id, str):
+        return False
+    if reference == canonical_profile_key_reference(owner):
+        return True
+    prefix = canonical_memory_key_prefix(owner)
+    return (
+        protector_id.startswith("profile-key-memory-v1:")
+        and reference.startswith(prefix)
+        and re.fullmatch(r"[0-9a-f]{32}", reference[len(prefix):]) is not None
+    )
+
+
 def interview_session_key_reference(
     owner: PersonalContextOwner, session_id: str
 ) -> str:
@@ -368,7 +390,15 @@ class PersonalContextPurgeCustodyTarget:
             protector_pattern = r"link-key-memory-v1:[0-9a-f]{64}"
         if (self.key_reference is not None or self.key_protector_id is not None) and (
             expected_reference is None
-            or self.key_reference != expected_reference
+            or (
+                self.key_reference != expected_reference
+                and not (
+                    self.owner_kind == "canonical"
+                    and canonical_key_reference_matches(
+                        self.owner, self.key_reference, self.key_protector_id
+                    )
+                )
+            )
             or type(self.key_protector_id) is not str
             or re.fullmatch(
                 protector_pattern,

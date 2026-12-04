@@ -32,10 +32,9 @@ blank/control-char name; or ``Evals_DB.ConflictError`` from a name
 collision) the error renders in-place in ``#evals-bench-form-error`` and
 NOTHING recomposes -- every other field keeps exactly what the user
 typed. On success this widget posts ``Saved``; ``evals_screen.py`` handles
-that by calling its own ``select(kind="bench", ...)``, which recomposes
-from the freshly persisted row (picking up anything ``save_bench``'s own
-cleaning -- e.g. ``_clean_task_name``'s control-character strip -- changed
-from what was typed).
+that by refreshing Catalog/Inspector and reloading only an unchanged
+originating form from the freshly persisted row (including DB cleaning,
+e.g. ``_clean_task_name``'s control-character strip).
 
 Task 6 (task-1482): targets become editable too, but through a SEPARATE
 mechanism from every field above -- a staged ``self._staged_target_ids``
@@ -66,23 +65,11 @@ bench worker completing while this editor holds unsaved edits degrades to
 a toast instead of calling ``select()``, which would otherwise recompose
 this whole widget and silently discard everything not yet Saved.
 
-Task-1611 whole-branch review fix round (documented, not fixed -- judged
-not to stay cleanly contained): a SUCCESSFUL Save is the one place this
-protection does not reach. ``Saved`` triggers ``evals_screen.py``'s own
-``select()``, which builds a genuinely NEW ``BenchEditor`` instance from
-storage -- the mini-form's own ``self._pending_target_*`` has no path
-from the old instance to the new one, so any typed-but-never-created
-Name/steering text is silently gone the moment Save succeeds, even
-though ``is_dirty()`` itself would have called that exact text worth
-protecting one line earlier. Threading it through ``Saved`` -> the
-screen -> the next ``BenchEditor``'s constructor was considered and
-rejected: ``select()`` is this screen's GENERIC recompose entry point,
-shared by every selection-kind change, not a Save-specific hook, and
-correctly scoping carried state to only the bench just saved (never
-leaking into a later, unrelated selection) is real surface area for a
-strange, hard-to-notice bug in exchange for a minor convenience. This is
-a deliberate boundary: Revert discarding unsaved state IS what "revert"
-means; this is the one place a genuine SUCCESS does the same thing.
+A successful Save still discards uncreated mini-form text already present
+at submission when the form is unchanged. TASK-37031 protects input accepted
+later: Saved carries its originating raw form snapshot, so queued publication
+refreshes persisted metadata without replacing a newer draft or selection.
+Revert remains an explicit discard.
 
 Task-1611 T2: a target's STEERING (``storage.model_steering`` -- a raw-
 mode ``prefix`` or a chat-mode ``system_prompt``, read out of the target's
@@ -142,6 +129,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Sequence
 
+from tldw_chatbook import rendered_target
 from tldw_chatbook.Utils.input_validation import escape_markup
 from rich.text import Text
 from textual import on
@@ -189,7 +177,9 @@ TOP_K_ERROR_TEXT = "Top-K must be a whole number of 1 or more."
 #: separate cost sub-line was tried first and pushed the targets
 #: section's own Add/Create controls off the bottom of a 160x45 terminal,
 #: confirmed live, not merely reasoned about.
-CAPTURE_CONTINUATIONS_LABEL = "Capture a continuation per cell (raw mode: +1 request/cell)"
+CAPTURE_CONTINUATIONS_LABEL = (
+    "Capture a continuation per cell (raw mode: +1 request/cell)"
+)
 
 #: Verbatim tooltip, the fuller cost/content explanation for a mouse user
 #: hovering the checkbox -- never the ONLY place this cost is stated (see
@@ -340,20 +330,17 @@ class BenchEditor(Vertical):
     stays read-only permanently -- see the module docstring."""
 
     class Saved(Message, namespace="bench_editor"):
-        """Posted after ``save_bench`` succeeds. Carries the bench's own
-        ``eval_tasks`` id (unchanged across a save -- this is always an
-        edit, never a create) so the handler can re-select it without
-        this widget reaching into ``self.screen`` itself; see
-        ``evals_screen.py``'s own handler, which recomposes via its public
-        ``select()`` so the reopened form reads back whatever
-        ``save_bench``'s own write path actually persisted (e.g.
-        ``_clean_task_name``'s control-character strip), not merely what
-        was typed.
+        """Successful write and its originating form, for conditional reload.
+
+        The raw snapshot distinguishes later accepted edits from persisted
+        cleanup. It is ephemeral UI state, never stored or logged.
         """
 
-        def __init__(self, bench_id: str) -> None:
+        def __init__(self, editor: BenchEditor) -> None:
             super().__init__()
-            self.bench_id = bench_id
+            self.bench_id = editor._bench_id
+            self.editor = editor
+            self.form_state = editor.save_publication_state()
 
     class CreateTargetRequested(Message, namespace="bench_editor"):
         """Posted when the "+ New target" ``#evals-bench-create-target``
@@ -488,7 +475,8 @@ class BenchEditor(Vertical):
         Computed on demand by re-reading the same widgets
         ``_on_save_pressed`` reads (task-1710: now six, the five fields
         plus the per-cell continuation checkbox) and comparing each to
-        what ``compose()`` loaded -- no field here posts a live
+        what ``compose()`` loaded or the last successful Save submitted -- no
+        field here posts a live
         ``Changed`` message (see the module docstring's "display-only
         until Save" paragraph), so there is no watcher to drive this
         reactively instead. Probes go through ``_parse_probes_text``, the
@@ -606,6 +594,19 @@ class BenchEditor(Vertical):
 
         return False
 
+    def save_publication_state(self) -> tuple[Any, ...]:
+        """Capture raw local form values to detect edits after a successful Save."""
+        return (
+            tuple(
+                (field.id, field.text if isinstance(field, TextArea) else field.value)
+                for field in self.query("Input, Select, TextArea, Checkbox")
+            ),
+            tuple(self._staged_target_ids),
+            self._pending_target_name,
+            self._pending_target_prefix,
+            self._pending_target_system_prompt,
+        )
+
     def compose(self) -> ComposeResult:
         db = self._view_model.db
         if db is None:
@@ -643,7 +644,9 @@ class BenchEditor(Vertical):
         # field -- `save_bench` has no `dataset_id` parameter on its edit
         # path, see that function's own docstring), so the tooltip states
         # that rather than merely omitting an edit control silently.
-        dataset_static = Static(dataset_text, id="evals-detail-bench-dataset", markup=False)
+        dataset_static = Static(
+            dataset_text, id="evals-detail-bench-dataset", markup=False
+        )
         dataset_static.tooltip = (
             "The dataset is set when a bench is created and cannot be changed here."
         )
@@ -675,9 +678,7 @@ class BenchEditor(Vertical):
                         markup=False,
                     )
         else:
-            yield Static(
-                "(no probes yet)", id="evals-bench-probes-preview-empty"
-            )
+            yield Static("(no probes yet)", id="evals-bench-probes-preview-empty")
         yield TextArea("\n".join(config.probes), id="evals-bench-probes")
 
         # task-1710: opt into a per-cell continuation. Part of the form
@@ -786,6 +787,11 @@ class BenchEditor(Vertical):
         """
         db = self._view_model.db
         preflight = self._preflight_map
+        # TASK-42150: each Remove/Add mapped to what it was rendered for, a
+        # new map per rebuild, so a late press from an earlier rebuild
+        # resolves to nothing instead of to whatever row now holds its index.
+        self._target_removers: dict[Button, int] = {}
+        self._target_adders: dict[Button, Select] = {}
         heading = Static(
             f"Targets ({len(self._staged_target_ids)})",
             id="evals-bench-targets-heading",
@@ -806,7 +812,9 @@ class BenchEditor(Vertical):
             # `snippet_editor.py`'s identical `_compose_row` fix for the
             # same principle applied to snippets.
             rows = [
-                self._build_target_row(db, preflight, index, target_id)
+                self._build_target_row(
+                    db, preflight, index, target_id, self._target_removers
+                )
                 for index, target_id in enumerate(self._staged_target_ids)
             ]
             body.append(Vertical(*rows, id="evals-bench-target-table"))
@@ -822,6 +830,7 @@ class BenchEditor(Vertical):
         preflight: dict[str, Any],
         index: int,
         target_id: str,
+        removers: dict[Button, int],
     ) -> Widget:
         """One target row: its readiness ``Static`` (unchanged id/class
         from before Task 6, ``#evals-bench-target-{index}`` /
@@ -870,6 +879,12 @@ class BenchEditor(Vertical):
                 label = f"{base} · system prompt set"
             else:
                 label = base
+        remove = Button(
+            "Remove",
+            id=f"evals-bench-target-remove-{index}",
+            classes="evals-bench-target-remove console-action-secondary",
+        )
+        removers[remove] = index
         return Horizontal(
             Static(
                 label,
@@ -877,11 +892,7 @@ class BenchEditor(Vertical):
                 classes="evals-bench-target-row",
                 markup=False,
             ),
-            Button(
-                "Remove",
-                id=f"evals-bench-target-remove-{index}",
-                classes="evals-bench-target-remove console-action-secondary",
-            ),
+            remove,
             classes="evals-bench-target-row-wrap",
         )
 
@@ -913,24 +924,25 @@ class BenchEditor(Vertical):
             (escape_markup(f"{row['name']} ({row['model_id']})"), row["id"])
             for row in llama_targets
         ]
-        return Horizontal(
-            # compact=True: a bordered Select is 3 rows tall by default
-            # (see Textual's own DEFAULT_CSS) against every other row in
-            # this section's 1-row convention -- the same fix `sources_
-            # pane.py`'s TASK-995 comment applies to a Select inside a
-            # height-constrained strip, for the identical reason: without
-            # it, this row alone could push the section's own fixed Add
-            # control past `#evals-detail-pane`'s clip rectangle at a
-            # realistic viewport (confirmed live via `test_every_pane_
-            # descendant_stays_within_its_pane`).
-            Select(options, allow_blank=False, compact=True, id="evals-bench-add-target"),
-            Button(
-                "Add",
-                id="evals-bench-add-target-button",
-                classes="console-action-secondary",
-            ),
-            id="evals-bench-add-target-row",
+        # compact=True: a bordered Select is 3 rows tall by default
+        # (see Textual's own DEFAULT_CSS) against every other row in
+        # this section's 1-row convention -- the same fix `sources_
+        # pane.py`'s TASK-995 comment applies to a Select inside a
+        # height-constrained strip, for the identical reason: without
+        # it, this row alone could push the section's own fixed Add
+        # control past `#evals-detail-pane`'s clip rectangle at a
+        # realistic viewport (confirmed live via `test_every_pane_
+        # descendant_stays_within_its_pane`).
+        picker = Select(
+            options, allow_blank=False, compact=True, id="evals-bench-add-target"
         )
+        add = Button(
+            "Add",
+            id="evals-bench-add-target-button",
+            classes="console-action-secondary",
+        )
+        self._target_adders[add] = picker
+        return Horizontal(picker, add, id="evals-bench-add-target-row")
 
     def _build_create_target_control(self) -> Widget:
         """The "+ New target" mini-form (task-1611 T2): a Name ``Input``,
@@ -1110,7 +1122,9 @@ class BenchEditor(Vertical):
         from textual.css.query import QueryError  # noqa: PLC0415 -- narrow, matches this module's other local imports
 
         try:
-            self._pending_target_name = self.query_one("#evals-target-name", Input).value
+            self._pending_target_name = self.query_one(
+                "#evals-target-name", Input
+            ).value
         except QueryError:
             pass
         try:
@@ -1201,15 +1215,11 @@ class BenchEditor(Vertical):
         config_data.target_ids` write happens at Save, same as every other
         field this widget edits."""
         event.stop()
-        from textual.css.query import QueryError  # noqa: PLC0415 -- narrow, matches this module's other local imports
-
-        try:
-            picker = self.query_one("#evals-bench-add-target", Select)
-        except QueryError:
-            # Defensive only: this button is never composed without the
-            # picker beside it (see `_build_target_add_control`) -- the
-            # zero-models state means `_build_target_add_control` returned
-            # `None` instead, with no picker/Add button at all.
+        # The picker rendered beside THIS button (TASK-42150): an Add from an
+        # earlier rebuild, or one being removed, is dropped rather than
+        # staging whatever the rebuilt picker shows.
+        picker = rendered_target(self._target_adders, event.button)
+        if picker is None:
             return
         target_id = picker.value
         if target_id is Select.BLANK or not isinstance(target_id, str):
@@ -1228,21 +1238,18 @@ class BenchEditor(Vertical):
 
     @on(Button.Pressed, ".evals-bench-target-remove")
     async def _on_remove_target_pressed(self, event: Button.Pressed) -> None:
-        """Un-stages one target row by INDEX -- see `_build_target_row`'s
-        own comment for why widget ids here are index-, not target_id-,
-        derived. Removing the last target is allowed (a draft state --
-        the zero-target Run gate and readiness copy both read SAVED state,
-        never this widget's staged form state, see the module docstring)."""
+        """Un-stages the row this button was rendered for -- its index in
+        the current rebuild, looked up by the button itself (TASK-42150), not
+        read back from its index-derived id (see `_build_target_row`'s own
+        comment for why ids here are index-, not target_id-, derived): a
+        press from an earlier rebuild would otherwise un-stage whichever
+        target now holds that index. Removing the last target is allowed (a
+        draft state -- the zero-target Run gate and readiness copy both read
+        SAVED state, never this widget's staged form state, see the module
+        docstring)."""
         event.stop()
-        button_id = event.button.id or ""
-        prefix = "evals-bench-target-remove-"
-        if not button_id.startswith(prefix):
-            return
-        try:
-            index = int(button_id[len(prefix):])
-        except ValueError:
-            return
-        if not 0 <= index < len(self._staged_target_ids):
+        index = rendered_target(self._target_removers, event.button)
+        if index is None or not 0 <= index < len(self._staged_target_ids):
             return
         del self._staged_target_ids[index]
         self._capture_pending_target_form()
@@ -1311,7 +1318,9 @@ class BenchEditor(Vertical):
                 value = ""
             prefix = value if value != "" else None
         self.post_message(
-            self.CreateTargetRequested(name=name, prefix=prefix, system_prompt=system_prompt)
+            self.CreateTargetRequested(
+                name=name, prefix=prefix, system_prompt=system_prompt
+            )
         )
 
     @on(Button.Pressed, "#evals-bench-save")
@@ -1390,7 +1399,11 @@ class BenchEditor(Vertical):
         # some of this module's own tests still use.
         resolved_targets = _resolve_bench_targets(db, config.target_ids)
         invalid_target = next(
-            (t for t in resolved_targets if not t.is_valid_for_mode(config.prompt_mode)),
+            (
+                t
+                for t in resolved_targets
+                if not t.is_valid_for_mode(config.prompt_mode)
+            ),
             None,
         )
         if invalid_target is not None:
@@ -1468,34 +1481,10 @@ class BenchEditor(Vertical):
             self._show_form_error(str(exc))
             return
 
-        # Whole-branch review, Minor (judged, documented, not fixed): a
-        # successful Save discards the "+ New target" mini-form's own
-        # typed-but-not-yet-created Name/steering text -- `Saved` triggers
-        # `evals_screen.py`'s `select()`, a full recompose that builds a
-        # BRAND NEW `BenchEditor` (see `Saved`'s own docstring: "always an
-        # edit, never a create" refers to the BENCH, not this widget
-        # instance), and `self._pending_target_*` resets to blank in that
-        # fresh instance's `__init__` -- there is no path from here to it.
-        # This contradicts `is_dirty()`'s own premise one specific way:
-        # that state IS worth protecting from an involuntary recompose
-        # (a completing background worker), yet a VOLUNTARY one the user
-        # just triggered themselves (pressing Save) silently drops it
-        # anyway. Considered threading the mini-form's pending state
-        # through `Saved` -> `evals_screen.py` -> the next `BenchEditor`'s
-        # constructor (mirroring how `save_bench`'s own cleaned name/
-        # description already round-trip through this exact recompose);
-        # rejected as not staying cleanly contained: `select()` is this
-        # screen's GENERIC recompose entry point, shared by every
-        # selection-kind change, not a Save-specific hook -- carrying
-        # state through it correctly requires it be scoped to the EXACT
-        # bench just saved and unconditionally cleared after one use, or
-        # a stray value could leak into an unrelated LATER selection's
-        # freshly-composed editor, a worse and stranger bug than today's
-        # simple, well-understood loss. Documented here, and in the module
-        # docstring's Task-1610 paragraph, as a deliberate boundary:
-        # Revert discarding unsaved state is what "revert" MEANS: this is
-        # the one place Save (a success, not a discard) does too.
-        self.post_message(self.Saved(self._bench_id))
+        # Advance the dirty baseline even if later input prevents a reload.
+        # Reloading an unchanged form still projects the DB's cleaned values.
+        self._loaded_config = config
+        self.post_message(self.Saved(self))
 
     @on(Button.Pressed, "#evals-bench-revert")
     def _on_revert_pressed(self, event: Button.Pressed) -> None:
@@ -1516,7 +1505,9 @@ class ClassicTaskDetail(Vertical):
     ``_compose_inspector_pane``, which renders no button at all for a
     classic selection."""
 
-    def __init__(self, view_model: EvalsViewModel, task: dict[str, Any], **kwargs: Any) -> None:
+    def __init__(
+        self, view_model: EvalsViewModel, task: dict[str, Any], **kwargs: Any
+    ) -> None:
         super().__init__(**kwargs)
         self._view_model = view_model
         # NOT `self._task` -- Textual's own `MessagePump` uses that name
@@ -1563,5 +1554,7 @@ class ClassicTaskDetail(Vertical):
                 )
 
         yield Static(
-            CLASSIC_TASK_DEFERRAL_SENTENCE, id="evals-detail-classic-deferral", markup=False
+            CLASSIC_TASK_DEFERRAL_SENTENCE,
+            id="evals-detail-classic-deferral",
+            markup=False,
         )

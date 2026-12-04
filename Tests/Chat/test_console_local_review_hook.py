@@ -7,25 +7,39 @@ stamps, ONE approval round trip per batch, verdicts only ever "proceed".
 import asyncio
 import contextlib
 import json
+import os
 import threading
 import time
 import weakref
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from Tests.Agents.hook_test_utils import trusted_hook_engine
+from Tests.private_profile import private_profile_test
+
 import tldw_chatbook.Chat.console_chat_controller as controller_mod
 from tldw_chatbook.Agents.agent_models import (
+    RUN_DONE,
+    AgentConfig,
+    ModelTurn,
     normalize_tool_review,
     ToolCall,
+    ToolLoadSelection,
     ToolResult,
 )
+from tldw_chatbook.Agents.agent_runtime import LoopDeps, run_agent_loop
 from tldw_chatbook.Agents.local_tool_provider import (
     LOCAL_AUTHORITY_UNAVAILABLE_REFUSAL,
     LocalApprovalEffect,
     LocalToolProvider,
 )
-from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+from tldw_chatbook.Agents.mcp_tool_provider import (
+    TIMEOUT_REFUSAL,
+    UNRESOLVED_REFUSAL,
+    MCPPendingCall,
+)
 from tldw_chatbook.Agents.run_context import use_run_id
 from tldw_chatbook.Chat.console_chat_controller import (
     ConsoleChatController,
@@ -60,6 +74,7 @@ from tldw_chatbook.MCP.permission_store import EffectiveToolState
 from tldw_chatbook.runtime_policy.bootstrap import default_runtime_policy_path
 from tldw_chatbook.runtime_policy.source_state import RuntimeSourceStateStore
 from tldw_chatbook.runtime_policy.types import RuntimeSourceState
+from Tests.Chat.console_controller_factory import bind_app, bound_app
 
 ASK = EffectiveToolState(state="ask", origin="global_default")
 ALLOW = EffectiveToolState(state="allow", origin="tool_override")
@@ -123,7 +138,7 @@ def test_controller_retains_and_publishes_only_canonical_receipt_identity():
     )
     published: list[tuple[str, ...]] = []
     controller.follow_watchlists_operations = published.append
-    controller.app = SimpleNamespace(call_from_thread=lambda callback: callback())
+    bind_app(controller, SimpleNamespace(call_from_thread=lambda callback: callback()))
 
     controller.observe_watchlists_operation_result(
         "run-1",
@@ -151,7 +166,7 @@ def test_controller_unfollow_survives_view_detach_and_remount():
         store=ConsoleChatStore(),
         provider_gateway=object(),
     )
-    controller.app = SimpleNamespace(call_from_thread=lambda callback: callback())
+    bind_app(controller, SimpleNamespace(call_from_thread=lambda callback: callback()))
     controller.observe_watchlists_operation_result(
         "run-1",
         "call-1",
@@ -196,6 +211,7 @@ def provider(state, tmp_path):
     return LocalToolProvider(workspace_root=tmp_path, resolve_state=lambda hub: state)
 
 
+@pytest.mark.bootstrap_profile
 def test_hook_clears_stamps_before_gating(tmp_path):
     p = provider(ASK, tmp_path)
     p.apply_batch_decisions(RUN, {"fs_list": "approve_once"})
@@ -204,6 +220,7 @@ def test_hook_clears_stamps_before_gating(tmp_path):
     assert p._stamps == {}
 
 
+@pytest.mark.bootstrap_profile
 def test_hook_gates_ask_calls_in_one_batch(tmp_path):
     p = provider(ASK, tmp_path)
     seen = []
@@ -224,6 +241,7 @@ def test_hook_gates_ask_calls_in_one_batch(tmp_path):
     assert p.stamped(RUN, "fs_list") == "approve_once"
 
 
+@pytest.mark.bootstrap_profile
 def test_hook_keeps_same_name_watchlist_decisions_per_call(tmp_path):
     """One denied collection target must not cancel its approved sibling."""
     p = provider(ASK, tmp_path)
@@ -264,6 +282,7 @@ def test_hook_keeps_same_name_watchlist_decisions_per_call(tmp_path):
     assert p.stamped(RUN, "watchlists_create_collection") == "approve_session"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     ("broad", "narrow"),
     [
@@ -311,6 +330,141 @@ def test_local_same_name_broad_approval_scope_survives_later_narrow_scope(
     assert p.stamped(RUN, "watchlists_create_collection") == broad
 
 
+# Both TASK-33082 tests read the [tools] config through LocalToolProvider,
+# which the per-test sandbox's config admission refuses (ADR-126); they need
+# only a tmp_path workspace, so they keep the collection-time test profile.
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize(
+    ("sibling_answer", "refusal", "audit"),
+    [
+        ("timeout", TIMEOUT_REFUSAL, "denied-timeout"),
+        ("surprise", UNRESOLVED_REFUSAL, "denied-unresolved"),
+        (None, UNRESOLVED_REFUSAL, "denied-unresolved"),
+    ],
+)
+def test_sibling_without_its_own_approval_never_dispatches(
+    tmp_path, sibling_answer, refusal, audit
+):
+    """TASK-33082: a reviewed call runs only on its own row's approval.
+
+    One `fs_list` call is approved; its same-name sibling timed out, got an
+    unknown answer, or got no answer. The name-keyed stamp keeps the
+    approval, so before the fix the hook returned "proceed" for the sibling
+    and it ran on its neighbour's stamp. Drives the real hook and the real
+    provider through `run_agent_loop`. The refused sibling is never
+    dispatched, so the hook audits it, once.
+
+    Args:
+        tmp_path: The provider's workspace root.
+        sibling_answer: The unapproved sibling's own card answer; ``None``
+            leaves it out of the map.
+        refusal: The model-facing refusal that answer must produce.
+        audit: The execution-log decision recorded for the refused sibling.
+    """
+    (tmp_path / "sub").mkdir()
+    recorded: list[tuple[str, str]] = []
+    p = LocalToolProvider(
+        workspace_root=tmp_path,
+        resolve_state=lambda hub: ASK,
+        record_decision=lambda hub, decision: recorded.append((hub.name, decision)),
+    )
+    answers = {"call-ok": "approve_once"}
+    if sibling_answer is not None:
+        answers["call-late"] = sibling_answer
+    hook = build_local_review_hook(p, lambda _pending: answers)
+    calls = [
+        ToolCall(name="fs_list", args={"path": "."}, call_id="call-ok"),
+        ToolCall(name="fs_list", args={"path": "sub"}, call_id="call-late"),
+    ]
+    raw_calls = [
+        {
+            "id": call.call_id,
+            "type": "function",
+            "function": {"name": call.name, "arguments": json.dumps(call.args)},
+        }
+        for call in calls
+    ]
+    turns = iter(
+        [
+            ModelTurn(
+                text="",
+                tool_calls=tuple(calls),
+                assistant_message={
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": raw_calls,
+                },
+            ),
+            ModelTurn(text="done"),
+        ]
+    )
+    seen_messages: list[list[dict]] = []
+    dispatched: list[str] = []
+
+    def call_model(messages, _schemas):
+        seen_messages.append([dict(message) for message in messages])
+        return next(turns)
+
+    def invoke(call):
+        dispatched.append(call.call_id)
+        with use_run_id(RUN):
+            return p.invoke(call.name, call.args)
+
+    deps = LoopDeps(
+        call_model=call_model,
+        invoke_tool=invoke,
+        spawn=lambda _task: ToolResult(ok=True, content=""),
+        find_tools=lambda _query: [],
+        load_schemas=lambda _ids, _messages, _call: ToolLoadSelection(),
+        should_cancel=lambda: False,
+        clock=lambda: 0.0,
+        review_tool_calls=lambda batch: hook(batch, RUN),
+    )
+    config = AgentConfig(model="m", system_prompt="s", allowed_tools=("fs_list",))
+
+    out = run_agent_loop(config, [{"role": "user", "content": "list"}], [], deps)
+
+    assert out.status == RUN_DONE
+    assert dispatched == ["call-ok"], (
+        f"a call with no approval of its own was dispatched: {dispatched}"
+    )
+    results = {
+        message["tool_call_id"]: message["content"]
+        for message in seen_messages[1]
+        if message.get("role") == "tool"
+    }
+    assert results["call-late"] == refusal
+    assert p.stamped(RUN, "fs_list") == "approve_once"
+    assert [row for row in recorded if row[1].startswith("denied")] == [
+        ("fs_list", audit)
+    ]
+
+
+@pytest.mark.bootstrap_profile
+def test_lone_timed_out_row_still_reaches_the_provider_refusal(tmp_path):
+    """TASK-33082 leaves a fully timed-out batch on its existing path.
+
+    With no approved sibling the name's stamp is "timeout", so the hook
+    still returns "proceed" and the provider refuses the call at dispatch,
+    recording its audit row, as before.
+
+    Args:
+        tmp_path: The provider's workspace root.
+    """
+    p = provider(ASK, tmp_path)
+    hook = build_local_review_hook(p, lambda _pending: {"call-late": "timeout"})
+
+    verdicts = hook(
+        [ToolCall(name="fs_list", args={"path": "."}, call_id="call-late")], RUN
+    )
+
+    assert {
+        key: normalize_tool_review(value).verdict for key, value in verdicts.items()
+    } == {"fs_list": "proceed", "call-late": "proceed"}
+    assert p.stamped(RUN, "fs_list") == "timeout"
+
+
+@pytest.mark.bootstrap_profile
 def test_local_pending_gate_carries_descriptor_owned_effects(tmp_path):
     gate = provider(ASK, tmp_path).pending_gate_for("fs_list", {"path": "."})
 
@@ -318,6 +472,7 @@ def test_local_pending_gate_carries_descriptor_owned_effects(tmp_path):
     assert gate.effects == (LocalApprovalEffect.PRIVATE_READ,)
 
 
+@pytest.mark.bootstrap_profile
 def test_mounted_approval_row_carries_exact_descriptor_effects(tmp_path):
     """The controller must pass the descriptor-owned effect through unchanged."""
     store = ConsoleChatStore()
@@ -346,9 +501,9 @@ def test_mounted_approval_row_carries_exact_descriptor_effects(tmp_path):
             {call.llm_name: "deny"}, round_id=str(payload["round_id"])
         )
 
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         call_from_thread=lambda callback, *args: callback(*args)
-    )
+    ))
     controller.set_pending_approval = _mount
     controller.park_pending_approval = lambda _session_id: None
 
@@ -360,6 +515,7 @@ def test_mounted_approval_row_carries_exact_descriptor_effects(tmp_path):
     assert row["effects"] != row["arguments"]["effects"]
 
 
+@pytest.mark.bootstrap_profile
 def test_hook_skips_non_ask_calls(tmp_path):
     p = provider(ALLOW, tmp_path)
     hook = build_local_review_hook(
@@ -373,6 +529,7 @@ def test_hook_skips_non_ask_calls(tmp_path):
     } == {}
 
 
+@pytest.mark.bootstrap_profile
 def test_combined_hook_does_not_overwrite_a_local_refusal(tmp_path):
     p1, p2 = provider(ASK, tmp_path), provider(ASK, tmp_path)
     hook = build_combined_review_hook(
@@ -399,6 +556,7 @@ def test_combined_hook_empty_list_is_noop():
     } == {}
 
 
+@pytest.mark.bootstrap_profile
 def test_combined_hook_clears_later_providers_when_earlier_hook_raises(tmp_path):
     """I3 across providers: a raising hook must not strand a LATER provider's
     stale prior-turn stamp for the fail-open runtime to hand to invoke()."""
@@ -423,6 +581,7 @@ def test_combined_hook_clears_later_providers_when_earlier_hook_raises(tmp_path)
     assert p2._stamps == {}
 
 
+@pytest.mark.bootstrap_profile
 def test_combined_hook_runs_remaining_hooks_after_a_raise(tmp_path):
     """A raise in one hook must not skip the remaining hooks entirely: hook 2
     still completes its own clear + round trip with this turn's decisions."""
@@ -443,6 +602,7 @@ def test_combined_hook_runs_remaining_hooks_after_a_raise(tmp_path):
     assert p2.stamped(RUN, "fs_list") == "deny"  # fresh THIS-turn decision
 
 
+@pytest.mark.bootstrap_profile
 def test_hook_level_card_deny_lands_in_the_execution_log_exactly_once(tmp_path):
     """task-32280 fix round (Critical review finding).
 
@@ -476,6 +636,7 @@ def test_hook_level_card_deny_lands_in_the_execution_log_exactly_once(tmp_path):
     )
 
 
+@pytest.mark.bootstrap_profile
 def test_stop_mid_approval_records_only_the_unresolved_row(tmp_path):
     """R23, local half: mirrors `test_mcp_tool_provider.py::
     test_stop_mid_approval_records_only_the_unresolved_row`. A Stop while
@@ -493,14 +654,14 @@ def test_stop_mid_approval_records_only_the_unresolved_row(tmp_path):
     controller = ConsoleChatController(
         store=ConsoleChatStore(), provider_gateway=object()
     )
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         call_from_thread=lambda fn, *a, **kw: fn(*a, **kw),
         unified_mcp_service=SimpleNamespace(
             record_tool_decision=lambda server_key, tool_name, **kw: cancel_rows.append(
                 (server_key, tool_name, kw.get("decision"))
             )
         ),
-    )
+    ))
     controller.set_pending_approval = lambda payload: None
     controller.mcp_approval_timeout_seconds = lambda: 30.0
 
@@ -606,8 +767,12 @@ def _test_execution_context(
 def _bare_controller(app):
     """A controller instance with only what _compose_local_provider touches."""
     controller = object.__new__(ConsoleChatController)
-    controller.app = app
-    from tldw_chatbook.Chat.console_interrupt_rounds import InterruptRoundHost
+    controller.store = ConsoleChatStore()
+    controller._character_read_guards = {}
+    bind_app(controller, app)
+    from Tests.Chat.console_interrupt_test_bindings import (
+        make_interrupt_host as InterruptRoundHost,
+    )
 
     controller.set_pending_question = None
     controller._interrupt_host = InterruptRoundHost(controller)
@@ -663,6 +828,7 @@ def test_compose_local_provider_disabled_flag(monkeypatch, tmp_path):
     ) == (None, None)
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_missing_master_key_defaults_enabled(
     monkeypatch, tmp_path
 ):
@@ -702,6 +868,7 @@ def test_compose_local_provider_coerces_quoted_false_to_disabled(monkeypatch, tm
     ) == (None, None)
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_coerces_quoted_true_to_enabled(monkeypatch, tmp_path):
     """Mirror case: a quoted "true" must still compose the provider."""
     monkeypatch.setattr(
@@ -751,6 +918,7 @@ def test_compose_local_provider_kill_switch_read_failure_fails_closed(
     ) == (None, None)
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_eligible(monkeypatch, tmp_path):
     monkeypatch.setattr(
         controller_mod,
@@ -782,6 +950,7 @@ def test_compose_local_provider_eligible(monkeypatch, tmp_path):
     assert gate is not None and gate.server_key == "local:__local__"
 
 
+@pytest.mark.bootstrap_profile
 def test_default_chat_local_provider_uses_scratch_not_config_or_cwd(
     monkeypatch,
     tmp_path,
@@ -820,6 +989,7 @@ def test_default_chat_local_provider_uses_scratch_not_config_or_cwd(
     assert scratch_spaces.dispose()
 
 
+@pytest.mark.bootstrap_profile
 def test_default_chat_local_provider_rejects_after_scratch_close(tmp_path):
     scratch_spaces = ConsoleScratchSpaceManager(temp_parent=tmp_path)
     snapshot = scratch_spaces.snapshot("chat-a")
@@ -846,18 +1016,17 @@ def test_default_chat_local_provider_rejects_after_scratch_close(tmp_path):
     assert scratch_spaces.wait_for_cleanup(timeout_seconds=2.0)
 
 
+@private_profile_test
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_reuses_app_database_and_loads_runtime_source_per_call(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, request
 ):
     monkeypatch.setattr(
         controller_mod,
         "get_cli_setting",
         _console_settings(workspace_root=str(tmp_path)),
     )
-    profile = tmp_path / "profile" / "config.toml"
-    profile.parent.mkdir()
-    profile.write_text("", encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(profile))
+    profile = Path(os.environ["TLDW_CONFIG_PATH"])
 
     class AppDatabase:
         def __init__(self):
@@ -913,19 +1082,18 @@ def test_compose_local_provider_reuses_app_database_and_loads_runtime_source_per
     assert database.searches == 1
 
 
+@private_profile_test
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_compose_local_provider_wires_transactional_watchlists_commands(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, request
 ):
     monkeypatch.setattr(
         controller_mod,
         "get_cli_setting",
         _console_settings(workspace_root=str(tmp_path)),
     )
-    profile = tmp_path / "profile" / "config.toml"
-    profile.parent.mkdir()
-    profile.write_text("", encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(profile))
+    profile = Path(os.environ["TLDW_CONFIG_PATH"])
     RuntimeSourceStateStore(default_runtime_policy_path()).save(RuntimeSourceState())
     database = SubscriptionsDB(tmp_path / "subscriptions.db")
     local_service = LocalWatchlistsService(db_factory=lambda: database)
@@ -977,6 +1145,7 @@ async def test_compose_local_provider_wires_transactional_watchlists_commands(
     }
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_routes_schedule_through_shared_app_command_service(
     monkeypatch, tmp_path
 ):
@@ -1030,19 +1199,18 @@ def test_compose_local_provider_routes_schedule_through_shared_app_command_servi
     ]
 
 
+@private_profile_test
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_compose_local_provider_routes_long_watchlists_work_to_app_coordinator(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, request
 ):
     monkeypatch.setattr(
         controller_mod,
         "get_cli_setting",
         _console_settings(workspace_root=str(tmp_path)),
     )
-    profile = tmp_path / "profile" / "config.toml"
-    profile.parent.mkdir()
-    profile.write_text("", encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(profile))
+    profile = Path(os.environ["TLDW_CONFIG_PATH"])
     RuntimeSourceStateStore(default_runtime_policy_path()).save(RuntimeSourceState())
 
     class Coordinator:
@@ -1086,18 +1254,17 @@ async def test_compose_local_provider_routes_long_watchlists_work_to_app_coordin
     assert coordinator.briefings == [(5, 2)]
 
 
+@private_profile_test
+@pytest.mark.bootstrap_profile
 def test_console_watchlists_real_reads_leave_app_owned_state_unchanged(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, request
 ):
     monkeypatch.setattr(
         controller_mod,
         "get_cli_setting",
         _console_settings(workspace_root=str(tmp_path)),
     )
-    profile = tmp_path / "profile" / "config.toml"
-    profile.parent.mkdir()
-    profile.write_text("", encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(profile))
+    profile = Path(os.environ["TLDW_CONFIG_PATH"])
     policy_store = RuntimeSourceStateStore(default_runtime_policy_path())
     policy_store.save(RuntimeSourceState())
 
@@ -1175,6 +1342,7 @@ def test_console_watchlists_real_reads_leave_app_owned_state_unchanged(
         database.close()
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_empty_workspace_root_uses_scratch(
     monkeypatch,
     tmp_path,
@@ -1193,6 +1361,7 @@ def test_compose_local_provider_empty_workspace_root_uses_scratch(
     assert local_provider.workspace_root != tmp_path.resolve()
 
 
+@pytest.mark.bootstrap_profile
 def test_console_run_without_admitted_roots_keeps_non_path_local_tools(tmp_path):
     controller = _bare_controller(SimpleNamespace(unified_mcp_service=_FakeService()))
 
@@ -1217,6 +1386,7 @@ def test_console_run_without_admitted_roots_keeps_non_path_local_tools(tmp_path)
     assert callable(review)
 
 
+@pytest.mark.bootstrap_profile
 def test_local_provider_read_only_filters_write_specs_without_global_mutation(tmp_path):
     before = LocalToolProvider(workspace_root=tmp_path)
     read_only = LocalToolProvider(workspace_root=tmp_path, allow_write=False)
@@ -1231,6 +1401,7 @@ def test_local_provider_read_only_filters_write_specs_without_global_mutation(tm
     assert after_names == before_names
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_selected_root_overrides_disabled_fallback(
     monkeypatch, tmp_path
 ):
@@ -1261,6 +1432,7 @@ def test_compose_local_provider_selected_root_overrides_disabled_fallback(
     assert {"fs_write", "fs_edit", "fs_patch"}.isdisjoint(selected_names)
 
 
+@pytest.mark.bootstrap_profile
 def test_selected_root_swap_fails_closed_before_local_invoke(monkeypatch, tmp_path):
     selected = tmp_path / "selected"
     selected.mkdir()
@@ -1296,6 +1468,7 @@ def test_selected_root_swap_fails_closed_before_local_invoke(monkeypatch, tmp_pa
     assert "outside" not in result.error
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_tilde_workspace_root_does_not_grant_home_access(
     monkeypatch, tmp_path
 ):
@@ -1321,6 +1494,7 @@ def test_compose_local_provider_tilde_workspace_root_does_not_grant_home_access(
     assert local_provider.workspace_root != (home / "repo").resolve()
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_persists_session_and_always_allow(
     monkeypatch, tmp_path
 ):
@@ -1346,6 +1520,7 @@ def test_compose_local_provider_persists_session_and_always_allow(
     assert service.persisted_states == [("local:__local__", "fs_list", "allow")]
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_session_approval_skips_reprompt(monkeypatch, tmp_path):
     monkeypatch.setattr(
         controller_mod,
@@ -1381,6 +1556,7 @@ def _composed(monkeypatch, tmp_path, service):
     return local_provider
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_records_deny_via_service(monkeypatch, tmp_path):
     service = _FakeService(
         state=EffectiveToolState(state="deny", origin="tool_override")
@@ -1398,6 +1574,7 @@ def test_compose_local_provider_records_deny_via_service(monkeypatch, tmp_path):
     ]
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_records_timeout_via_service(monkeypatch, tmp_path):
     service = _FakeService()  # ASK state
     local_provider = _composed(monkeypatch, tmp_path, service)
@@ -1411,6 +1588,7 @@ def test_compose_local_provider_records_timeout_via_service(monkeypatch, tmp_pat
     ]
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_allow_records_no_refusal(monkeypatch, tmp_path):
     service = _FakeService(state=ALLOW)
     local_provider = _composed(monkeypatch, tmp_path, service)
@@ -1420,6 +1598,7 @@ def test_compose_local_provider_allow_records_no_refusal(monkeypatch, tmp_path):
     assert service.recorded_decisions == []
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_recording_failure_does_not_break_invoke(
     monkeypatch, tmp_path
 ):
@@ -1457,6 +1636,7 @@ def _registered_task_tools(provider: LocalToolProvider) -> set[str]:
     }
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_without_session_registers_no_todo_spec(
     monkeypatch, tmp_path
 ):
@@ -1476,6 +1656,7 @@ def test_compose_local_provider_without_session_registers_no_todo_spec(
     assert "todo_write" not in {entry.name for entry in local_provider.list_catalog()}
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_wires_the_sessions_exact_todo_store(
     monkeypatch, tmp_path
 ):
@@ -1510,6 +1691,7 @@ def test_compose_local_provider_wires_the_sessions_exact_todo_store(
     assert markers == [(target.id, target.todo_store.list_after(None))]
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_unknown_session_registers_no_todo_spec(
     monkeypatch, tmp_path
 ):
@@ -1530,6 +1712,7 @@ def test_compose_local_provider_unknown_session_registers_no_todo_spec(
     assert _registered_task_tools(local_provider) == set()
 
 
+@pytest.mark.bootstrap_profile
 def test_compose_local_provider_without_bridge_registers_no_todo_spec(
     monkeypatch, tmp_path
 ):
@@ -1551,6 +1734,7 @@ def test_compose_local_provider_without_bridge_registers_no_todo_spec(
     assert _registered_task_tools(local_provider) == set()
 
 
+@pytest.mark.bootstrap_profile
 def test_hook_passes_rationale_onto_local_pending_rows(tmp_path):
     """Qodo review #10: the local owner receives each call's rationale.
 
@@ -1580,6 +1764,7 @@ def test_hook_passes_rationale_onto_local_pending_rows(tmp_path):
     assert seen[0][1].rationale == ""
 
 
+@pytest.mark.bootstrap_profile
 def test_a_no_app_headless_round_is_not_recorded_as_a_local_user_denial(tmp_path):
     """task-32280 (Qodo #2597 #8): `request_mcp_approvals` fails CLOSED when
     no app is wired -- no card is ever shown, so no user decides anything.
@@ -1595,7 +1780,7 @@ def test_a_no_app_headless_round_is_not_recorded_as_a_local_user_denial(tmp_path
     controller = ConsoleChatController(
         store=ConsoleChatStore(), provider_gateway=object()
     )
-    assert controller.app is None  # the branch under test
+    assert bound_app(controller) is None  # the branch under test
 
     p = provider(ASK, tmp_path)
     denials: list[str] = []
@@ -1634,9 +1819,9 @@ def _deny_fs_tools_engine(tmp_path):
     """
     import sys as _sys
 
-    from tldw_chatbook.Agents.run_hooks import HookSpec, RunHooksConfig, RunHooksEngine
+    from tldw_chatbook.Agents.run_hooks import HookSpec, RunHooksConfig
 
-    return RunHooksEngine(
+    return trusted_hook_engine(
         lambda: RunHooksConfig(
             enabled=True,
             hooks=(
@@ -1651,6 +1836,7 @@ def _deny_fs_tools_engine(tmp_path):
     )
 
 
+@pytest.mark.bootstrap_profile
 def test_pretooluse_hook_denies_before_permission_store(tmp_path):
     """A configured exit-2 PreToolUse hook denies the matched call and the
     approval round never carries it (deny-only, spec §5).
@@ -1679,6 +1865,10 @@ def test_pretooluse_hook_denies_before_permission_store(tmp_path):
         ],
         RUN,
     )
+    assert normalize_tool_review(verdicts["git_status"]).approval_decision == "approved"
+    verdicts = {
+        key: normalize_tool_review(value).verdict for key, value in verdicts.items()
+    }
     assert verdicts["fs_list"] != "proceed"
     assert verdicts["fs_list"].startswith("hook: ")
     assert verdicts["git_status"] == "proceed"
@@ -1687,7 +1877,8 @@ def test_pretooluse_hook_denies_before_permission_store(tmp_path):
     assert rounds == [["git_status"]]
 
 
-def test_run_reply_wraps_the_review_chain_with_pretooluse_hooks(tmp_path):
+@pytest.mark.bootstrap_profile
+def test_run_reply_wraps_the_review_chain_with_pretooluse_hooks(tmp_path, request):
     """Task 6 bridge wiring: run_reply must wrap the caller's review chain
     with the engine's PreToolUse layer when the bridge was built with an
     ``ensure_run_hooks`` accessor.
@@ -1751,6 +1942,7 @@ def test_run_reply_wraps_the_review_chain_with_pretooluse_hooks(tmp_path):
         ]
     )
     db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    request.addfinalizer(db.close)
     store = ConsoleChatStore()
     session = store.ensure_session()
     store.append_message(session.id, role=ConsoleMessageRole.USER, content="hi")
@@ -1860,7 +2052,7 @@ def test_approval_requested_fires_with_round_payload():
         ensure_run_hooks=lambda: engine,
     )
     mounted: list[dict | None] = []
-    controller.app = _InlineCallFromThreadApp()
+    bind_app(controller, _InlineCallFromThreadApp())
     controller.set_pending_approval = mounted.append
     controller.mcp_approval_timeout_seconds = lambda: 30.0
     pending = MCPPendingCall(
@@ -1930,7 +2122,7 @@ def test_approval_requested_fires_for_view_detached_round():
         provider_gateway=object(),
         ensure_run_hooks=lambda: engine,
     )
-    controller.app = _InlineCallFromThreadApp()
+    bind_app(controller, _InlineCallFromThreadApp())
     controller.mcp_approval_timeout_seconds = lambda: 30.0
     pending = MCPPendingCall(
         llm_name="local:__local__:fs_write",
@@ -1983,3 +2175,84 @@ def test_approval_requested_fires_for_view_detached_round():
         ],
         "session_active": False,
     }
+
+
+@private_profile_test
+async def test_index_fallback_floor_change_never_persists_conditional_response(
+    tmp_path, request
+):
+    from Tests.Agents.test_project_index_tool import provider
+    from Tests.Workspaces.test_project_index_service import Rig
+    from tldw_chatbook.Agents.run_context import use_tool_call_id
+
+    rig = Rig(tmp_path)
+    try:
+        reads = 0
+        persisted, rows = [], []
+
+        def resolve(hub):
+            nonlocal reads
+            if hub.name == "fs_read":
+                reads += 1
+                return ALLOW if reads == 1 else ASK
+            return ASK
+
+        def approve(pending):
+            rows.extend(pending)
+            return {
+                pending[0].call_id: "always_allow",
+                "fs_search_index": "always_allow",
+            }
+
+        p = provider(
+            rig,
+            resolve_state=resolve,
+            approval_callback=approve,
+            persist_approval=lambda *args: persisted.append(args),
+        )
+        with use_tool_call_id("fallback-call"):
+            result = p._verdict_for("fs_search_index", {"query": "marker"}, RUN)
+        assert result.verdict == "allow"
+        assert rows[0].options == ("approve_once", "deny")
+        assert persisted == []
+        assert rows[0].call_id == "fallback-call"
+        assert result.approval_consumed
+    finally:
+        await rig.close()
+
+
+@private_profile_test
+async def test_index_ordinary_fallback_preserves_existing_name_key(tmp_path, request):
+    from Tests.Agents.test_project_index_tool import provider
+    from Tests.Workspaces.test_project_index_service import Rig
+    from tldw_chatbook.Agents.run_context import use_tool_call_id
+
+    rig = Rig(tmp_path)
+    try:
+        persisted, rows = [], []
+
+        def approve(pending):
+            rows.extend(pending)
+            row = pending[0]
+            return {row.call_id or row.llm_name: "always_allow"}
+
+        p = provider(
+            rig,
+            resolve_state=lambda hub: ALLOW if hub.name == "fs_read" else ASK,
+            approval_callback=approve,
+            persist_approval=lambda *args: persisted.append(args),
+        )
+        with use_tool_call_id("ordinary-call"):
+            result = p._verdict_for("fs_search_index", {"query": "marker"}, RUN)
+        assert result.verdict == "allow"
+        assert rows[0].call_id == ""
+        assert rows[0].options == (
+            "approve_once",
+            "approve_session",
+            "always_allow",
+            "deny",
+        )
+        assert len(persisted) == 1 and persisted[0][1] == "always_allow"
+        assert not result.approval_consumed
+    finally:
+        await rig.close()

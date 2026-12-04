@@ -2,27 +2,29 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-import threading
 
 import pytest
 from textual.widgets import Button, Static
 
+import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
+from tldw_chatbook.UI.Console_Modules import review_selection
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_destination_shells import _wait_for_selector
+from Tests.UI.test_change_review_screen import click_modal_button
 from Tests.UI.test_console_narrow_layout import _compositor_text
+from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
-import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
-from tldw_chatbook.UI.Screens.change_review_screen import (
+from tldw_chatbook.UI.Screens.change_review_screen import ChangeRevertConfirmModal
+from tldw_chatbook.Workspaces.change_review_provider import (
     AgentRunsChangeReviewProvider,
-    ChangeRevertConfirmModal,
     ReviewTurn,
 )
 from tldw_chatbook.Widgets.Console.console_turn_file_card import ConsoleTurnFileCard
@@ -98,14 +100,20 @@ def _row(row_id: int, root: Path, **overrides) -> dict:
     return row
 
 
+#: TASK-42137: the refusal names the turn's folders, never "this workspace".
+_RUN_ACTIVE_UNDO_REFUSAL = (
+    "A run is active in a folder this turn changed — finish or stop the run first."
+)
+
+
 def _prepare(provider: _Provider):
-    prepare = getattr(chat_screen_module, "_prepare_console_turn_undo", None)
+    prepare = getattr(review_selection, "prepare_console_turn_undo", None)
     assert callable(prepare), "turn-level Undo All planner is missing"
     return prepare(provider, "run-1")
 
 
 def _apply(provider: _Provider, plan):
-    apply_plan = getattr(chat_screen_module, "_apply_console_turn_undo", None)
+    apply_plan = getattr(review_selection, "apply_console_turn_undo", None)
     assert callable(apply_plan), "turn-level Undo All executor is missing"
     return apply_plan(provider, plan)
 
@@ -163,11 +171,14 @@ def test_prepare_refuses_duplicate_root_windows_before_any_diff_or_preflight(tmp
             2: [ChangedFile(path="second.txt", status="A", adds=1, dels=0)],
         },
     )
-    ambiguous = getattr(chat_screen_module, "_ConsoleTurnUndoAmbiguousError", None)
+    ambiguous = getattr(review_selection, "ConsoleTurnUndoAmbiguousError", None)
     assert ambiguous is not None, "ambiguous-window refusal type is missing"
 
-    with pytest.raises(ambiguous, match="multiple change windows"):
+    with pytest.raises(ambiguous) as raised:
         _prepare(provider)
+    assert str(raised.value) == (
+        "This turn has multiple change windows for the same folder."
+    )
 
     assert provider.changed_calls == []
     assert provider.preflight_calls == []
@@ -176,7 +187,7 @@ def test_prepare_refuses_duplicate_root_windows_before_any_diff_or_preflight(tmp
 
 def test_prepare_refuses_tracking_error_and_active_run_without_mutation(tmp_path):
     root = tmp_path / "workspace"
-    unavailable = getattr(chat_screen_module, "_ConsoleTurnUndoUnavailableError", None)
+    unavailable = getattr(review_selection, "ConsoleTurnUndoUnavailableError", None)
     assert unavailable is not None, "safe Undo All refusal type is missing"
 
     errored = _Provider(
@@ -192,8 +203,9 @@ def test_prepare_refuses_tracking_error_and_active_run_without_mutation(tmp_path
         {1: [ChangedFile(path="a.txt", status="M", adds=1, dels=1)]},
     )
     active.active = True
-    with pytest.raises(unavailable, match="finish or stop"):
+    with pytest.raises(unavailable) as raised:
         _prepare(active)
+    assert str(raised.value) == _RUN_ACTIVE_UNDO_REFUSAL
     assert active.changed_calls == []
     assert active.revert_calls == []
 
@@ -209,13 +221,37 @@ def test_prepare_refuses_a_background_run_targeting_any_turn_root(tmp_path):
         },
     )
     provider.active_roots.add(str(root_b))
-    unavailable = chat_screen_module._ConsoleTurnUndoUnavailableError
+    unavailable = review_selection.ConsoleTurnUndoUnavailableError
 
-    with pytest.raises(unavailable, match="finish or stop"):
+    with pytest.raises(unavailable) as raised:
         _prepare(provider)
+    assert str(raised.value) == _RUN_ACTIVE_UNDO_REFUSAL
 
     assert provider.changed_calls == []
     assert provider.preflight_calls == []
+    assert provider.revert_calls == []
+
+
+def test_undo_all_refusals_name_a_missing_root_and_a_late_run_as_folders(tmp_path):
+    """TASK-42137: a snapshot's root is a folder, not a workspace."""
+    unavailable = review_selection.ConsoleTurnUndoUnavailableError
+    rootless = _Provider([{**_row(1, tmp_path), "root": ""}], {1: []})
+    with pytest.raises(unavailable) as raised:
+        _prepare(rootless)
+    assert str(raised.value) == (
+        "Undo All is unavailable because a change snapshot has no folder."
+    )
+
+    root = tmp_path / "workspace"
+    provider = _Provider(
+        [_row(1, root)],
+        {1: [ChangedFile(path="a.txt", status="M", adds=1, dels=1)]},
+    )
+    plan = _prepare(provider)
+    provider.active_roots.add(str(root))
+    with pytest.raises(unavailable) as raised:
+        _apply(provider, plan)
+    assert str(raised.value) == _RUN_ACTIVE_UNDO_REFUSAL
     assert provider.revert_calls == []
 
 
@@ -228,7 +264,7 @@ def test_apply_rechecks_preflight_and_refuses_new_edits_before_any_revert(tmp_pa
     )
     plan = _prepare(provider)
     provider.preflight_by_row = {1: ["a.txt"]}
-    stale = getattr(chat_screen_module, "_ConsoleTurnUndoStalePreflightError", None)
+    stale = getattr(review_selection, "ConsoleTurnUndoStalePreflightError", None)
     assert stale is not None, "stale-confirmation refusal type is missing"
 
     with pytest.raises(stale, match="changed while the confirmation was open"):
@@ -248,7 +284,7 @@ def test_apply_refuses_when_an_already_warned_file_changes_again(tmp_path):
     provider.disk_state_by_row = {1: {"a.txt": "sha256:first"}}
     plan = _prepare(provider)
     provider.disk_state_by_row = {1: {"a.txt": "sha256:second"}}
-    stale = chat_screen_module._ConsoleTurnUndoStalePreflightError
+    stale = review_selection.ConsoleTurnUndoStalePreflightError
 
     with pytest.raises(stale, match="changed while the confirmation was open"):
         _apply(provider, plan)
@@ -331,6 +367,7 @@ def _record_real_turn(db, tracker, root: Path, run_id: str) -> None:
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thread(
     tmp_path,
@@ -443,7 +480,7 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
         )
         assert "edited.txt" in warning and "overwrites" in warning
 
-        await pilot.click("#change-revert-no")
+        await click_modal_button(pilot, "#change-revert-no")
         await _wait_for(
             pilot,
             lambda: undo if not undo.disabled else None,
@@ -461,7 +498,7 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
             ),
             "second Undo All confirmation",
         )
-        await pilot.click("#change-revert-yes")
+        await click_modal_button(pilot)
         await _wait_for(
             pilot,
             lambda: target.read_text() == "before\n" or None,
@@ -481,6 +518,7 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
         assert revert_threads and all(tid != main_thread for tid in revert_threads)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_mounted_duplicate_root_undo_refuses_inline_and_routes_to_review(
     tmp_path,
@@ -552,6 +590,7 @@ async def test_mounted_duplicate_root_undo_refuses_inline_and_routes_to_review(
         assert undo.disabled is False
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_mounted_partial_and_provider_failures_name_problem_and_allow_retry(
     tmp_path,
@@ -622,7 +661,7 @@ async def test_mounted_partial_and_provider_failures_name_problem_and_allow_retr
             ),
             "partial-failure confirmation",
         )
-        await pilot.click("#change-revert-yes")
+        await click_modal_button(pilot)
         await _wait_for(
             pilot,
             lambda: undo if not undo.disabled else None,
@@ -647,7 +686,7 @@ async def test_mounted_partial_and_provider_failures_name_problem_and_allow_retr
             ),
             "provider-failure confirmation",
         )
-        await pilot.click("#change-revert-yes")
+        await click_modal_button(pilot)
         await _wait_for(
             pilot,
             lambda: undo if not undo.disabled else None,
@@ -658,3 +697,34 @@ async def test_mounted_partial_and_provider_failures_name_problem_and_allow_retr
             for message, severity in notices
         )
         assert str(undo.label) == "Undo All"
+
+
+@pytest.mark.parametrize("kind", ["refused", "unexpected", "partial"])
+def test_undo_notifications_render_external_text_literally(kind):
+    from rich.text import Text
+
+    from tldw_chatbook.Workspaces.change_revert import RevertRefusedError
+
+    sentinel = "[bold]literal[/bold]"
+    rendered, finished = [], []
+
+    def notify(message, *, markup=True, **kwargs):
+        rendered.append(Text.from_markup(message).plain if markup else message)
+
+    screen = SimpleNamespace(
+        app_instance=SimpleNamespace(notify=notify),
+        _finish_console_turn_undo=lambda *args, **kwargs: finished.append(kwargs),
+    )
+    error = (
+        RevertRefusedError(sentinel)
+        if kind == "refused"
+        else RuntimeError(sentinel)
+        if kind == "unexpected"
+        else None
+    )
+    outcomes = [RevertOutcome(path=sentinel, ok=False, error=sentinel)]
+    chat_screen_module.ChatScreen._publish_console_turn_undo(
+        screen, "token", None, SimpleNamespace(total_files=1), outcomes, error
+    )
+    assert sentinel in rendered[0]
+    assert finished == [{"success": False}]

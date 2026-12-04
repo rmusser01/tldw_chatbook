@@ -18,6 +18,18 @@ from tldw_chatbook.Chat.console_message_actions import (
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
 
+def _canvas_on_service() -> ConsoleMessageActionService:
+    """A service whose Canvas switch is on without reading config (TASK-42650).
+
+    The default reader loads config. In a plain test the per-test profile
+    redirect makes that load refuse (`raw_source_selection_changed`: the config
+    source was bound to the collection-time profile), and the service reads the
+    refusal as Canvas off, on CI as locally. These tests are about fences and
+    dispatch, so they say the switch is on.
+    """
+    return ConsoleMessageActionService(canvas_enabled_reader=lambda: True)
+
+
 def test_mermaid_wrapper_never_creates_script_markup():
     from tldw_chatbook.Canvas.authoring import wrap_mermaid_document
 
@@ -38,7 +50,7 @@ def test_mermaid_wrapper_rejects_empty_over_budget_and_invalid_unicode(source):
 
 
 def test_mermaid_fences_keep_html_ordinals_and_use_distinct_replay_identity():
-    service = ConsoleMessageActionService()
+    service = _canvas_on_service()
     message = ConsoleChatMessage(
         id="mixed", role=ConsoleMessageRole.ASSISTANT,
         persisted_message_id="persisted-mixed",
@@ -75,7 +87,7 @@ def test_oversized_mermaid_keeps_discovery_safe_and_refuses_open():
         content="```mermaid\n" + "é" * 4097 + "\n```",
     )
     assert len(assistant_canvas_html_blocks(message)) == 1
-    result = ConsoleMessageActionService().dispatch("canvas-open-mermaid-0", message)
+    result = _canvas_on_service().dispatch("canvas-open-mermaid-0", message)
     assert result.status == "blocked"
     assert "8 KiB" in result.visible_copy
     assert "é" not in repr(result)
@@ -87,7 +99,7 @@ def test_mermaid_compile_repair_does_not_advertise_v1_diagram_execution():
 
     message = ConsoleChatMessage(id="diagram", role=ConsoleMessageRole.ASSISTANT,
         content="```mermaid\nflowchart TD\nA --> B\n```")
-    reference = ConsoleMessageActionService().dispatch("canvas-open-mermaid-0", message).canvas_block_ref
+    reference = _canvas_on_service().dispatch("canvas-open-mermaid-0", message).canvas_block_ref
     error = CanvasCompileError((CanvasCompatibilityIssue(
         code="profile-unavailable", message="Unavailable"),))
     result = message_actions.canvas_compile_repair_result("canvas-open-mermaid-0", message, reference, error)
@@ -97,7 +109,7 @@ def test_mermaid_compile_repair_does_not_advertise_v1_diagram_execution():
 
 
 def test_canvas_html_actions_use_parsed_fences_and_stable_block_identity():
-    service = ConsoleMessageActionService()
+    service = _canvas_on_service()
     message = ConsoleChatMessage(
         id="assistant-canvas",
         role=ConsoleMessageRole.ASSISTANT,
@@ -138,7 +150,7 @@ def test_canvas_html_actions_use_parsed_fences_and_stable_block_identity():
 
 
 def test_canvas_candidate_defers_compatibility_validation_until_open():
-    service = ConsoleMessageActionService()
+    service = _canvas_on_service()
     message = ConsoleChatMessage(
         id="assistant-incompatible",
         role=ConsoleMessageRole.ASSISTANT,
@@ -158,7 +170,7 @@ def test_canvas_candidate_defers_compatibility_validation_until_open():
 def test_canvas_action_discovery_and_dispatch_do_not_compile_candidates(
     monkeypatch,
 ):
-    service = ConsoleMessageActionService()
+    service = _canvas_on_service()
     message = ConsoleChatMessage(
         id="assistant-many-candidates",
         role=ConsoleMessageRole.ASSISTANT,
@@ -224,6 +236,74 @@ def test_failed_user_row_offers_no_retry_action():
     assert "retry" in [
         action.action_id for action in service.available_actions(failed_assistant)
     ]
+    # TASK-33661: the broken LAST user turn offers Resend instead -- still
+    # never Retry, which is the failed assistant row's own action.
+    broken_ids = [
+        action.action_id
+        for action in service.available_actions(failed_user, resend_available=True)
+    ]
+    assert "resend" in broken_ids
+    assert "retry" not in broken_ids
+
+
+def test_broken_last_user_row_swaps_regenerate_for_resend_and_drops_continue():
+    """TASK-33661: Resend takes the disabled ♻ slot on a broken last user row.
+
+    Continue is dropped there, mirroring the failed-assistant Retry swap:
+    continuing from a broken turn parented the reply under its stale failure
+    row instead of re-running the turn.
+    """
+    message = ConsoleChatMessage(
+        role=ConsoleMessageRole.USER, content="question", id="user-broken"
+    )
+
+    groups = ConsoleMessageActionService().action_groups(
+        message,
+        fork_eligibility=ConsoleForkEligibility(True),
+        resend_available=True,
+    )
+
+    assert tuple(action.action_id for action in groups.primary) == (
+        "copy",
+        "edit",
+        "fork",
+        "resend",
+        "more",
+    )
+    resend = next(action for action in groups.primary if action.action_id == "resend")
+    assert (resend.label, resend.enabled) == ("Resend", True)
+    assert tuple(action.action_id for action in groups.overflow) == (
+        "save-as",
+        "feedback-up",
+        "feedback-down",
+        "delete",
+        "summarize-note",
+        "save-transcript-note",
+    )
+
+
+def test_resend_is_never_offered_on_an_assistant_row():
+    service = ConsoleMessageActionService()
+    for status in ("complete", "failed", "stopped"):
+        message = ConsoleChatMessage(
+            role=ConsoleMessageRole.ASSISTANT, content="", status=status
+        )
+        ids = [
+            action.action_id
+            for action in service.available_actions(message, resend_available=True)
+        ]
+        assert "resend" not in ids, status
+
+
+def test_resend_dispatch_targets_the_user_message():
+    service = ConsoleMessageActionService()
+    message = ConsoleChatMessage(
+        role=ConsoleMessageRole.USER, content="question", id="user-broken"
+    )
+
+    result = service.dispatch("resend", message)
+
+    assert (result.status, result.target_message_id) == ("completed", "user-broken")
 
 
 def test_streaming_assistant_message_shows_completed_actions_disabled_with_reasons():
@@ -1194,6 +1274,7 @@ def test_original_attempt_is_an_exceptional_diagnostic_in_more() -> None:
         "more",
     )
     assert tuple(action.action_id for action in groups.overflow) == (
+        "copy-all",
         "save-as",
         "view-original-attempt",
         "feedback-up",
@@ -1331,12 +1412,26 @@ def test_diff_only_tool_marker_offers_expansion_labeled_diff():
     assert action.label == "Diff"
 
 
-def test_full_output_tool_marker_keeps_full_output_label():
-    """TASK-1860 copy is unchanged for a marker with hidden full text."""
+@pytest.mark.parametrize(
+    "status", [None, "success", "failed", "timed_out", "stopped", "done"]
+)
+def test_full_output_tool_marker_keeps_full_output_label(status: str | None):
+    """TASK-1860 copy is unchanged for a marker with hidden full text.
+
+    TASK-33621.34 review: a tool that RAN -- and then failed, timed out or
+    was stopped -- produced the text it hides, so only a refusal status may
+    take the "Sent to the model" relabel. Without these cases, relabelling
+    every non-success status passed the whole file.
+    """
     message = ConsoleChatMessage(
         role=ConsoleMessageRole.TOOL,
         content="calculator → 42",
         tool_output_full="the whole untruncated result",
+        activity_presentation=(
+            None
+            if status is None
+            else ConsoleActivityPresentation("tool", "calculator", status)
+        ),
     )
 
     action = _tool_output_action(message)
@@ -1383,6 +1478,45 @@ def test_refused_tool_marker_says_the_body_went_to_the_model(status: str):
 
     assert action is not None
     assert action.label == "Sent to the model"
+
+
+@pytest.mark.parametrize("lifecycle_state", ["cancelled", "timed_out"])
+def test_stopped_raw_cli_marker_keeps_full_output_label(lifecycle_state: str):
+    """TASK-33621.34: the refusal relabel must not reach a raw-CLI row.
+
+    A cancelled or timed-out command's header status is ``blocked`` -- a
+    refusal-status word -- but what it hides is the command's own stdout and
+    stderr, which the model never received as a refusal.
+    """
+    from tldw_chatbook.Chat.console_chat_models import RawCliPresentation
+    from tldw_chatbook.Chat.console_raw_cli import raw_cli_activity_presentation
+
+    activity = raw_cli_activity_presentation(lifecycle_state, None)
+    assert activity.status == "blocked", "precondition: the header reads blocked"
+    message = ConsoleChatMessage(
+        role=ConsoleMessageRole.TOOL,
+        content="Command:\nsleep 60\n\nstdout:\n(no output)",
+        tool_output_full="stdout:\npartial line\n\nstderr:\n(no output)",
+        activity_presentation=activity,
+        raw_cli_presentation=RawCliPresentation(
+            invocation_id="raw-1",
+            caller="model",
+            lifecycle_state=lifecycle_state,
+            command="sleep 60",
+            shell="/bin/bash",
+            cwd="/tmp/project",
+            started_at_monotonic=10.0,
+            elapsed_seconds=0.5,
+            exit_code=None,
+            truncated=False,
+            cleanup_proven=True,
+        ),
+    )
+
+    action = _tool_output_action(message)
+
+    assert action is not None
+    assert action.label == "Full output"
 
 
 def test_plain_tool_marker_offers_no_expansion():
@@ -1451,6 +1585,25 @@ def test_action_row_guide_names_variant_navigation_when_present():
     guide = action_row_guide(service.available_actions(message))
 
     assert "</> Variants" in guide
+
+
+def test_action_row_guide_names_r_for_resend_and_retry_swaps():
+    """TASK-33661 AC#5: `r` runs the row's Resend or Retry, so the guide says so."""
+    service = ConsoleMessageActionService()
+    user = ConsoleChatMessage(role=ConsoleMessageRole.USER, content="question")
+    failed = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content="", status="failed"
+    )
+
+    user_guide = action_row_guide(
+        service.available_actions(user, resend_available=True)
+    )
+    failed_guide = action_row_guide(service.available_actions(failed))
+
+    assert "r Resend" in user_guide
+    assert "r ♻ Regenerate" not in user_guide
+    assert "---> Continue" not in user_guide
+    assert "r Retry" in failed_guide
 
 
 def test_action_row_guide_without_glyph_actions_keeps_the_key_frame():
@@ -1605,6 +1758,7 @@ def test_action_groups_separate_primary_overflow_and_media_actions() -> None:
         "more",
     ]
     assert [action.label for action in groups.overflow] == [
+        "Copy all",
         "Save as…",
         "Helpful",
         "Not helpful",
@@ -1693,7 +1847,7 @@ def test_user_and_stopped_assistant_action_groups_are_exact(
     )
 
     assert tuple(action.action_id for action in groups.primary) == expected_primary
-    assert tuple(action.action_id for action in groups.overflow) == (
+    expected_overflow = (
         "save-as",
         "feedback-up",
         "feedback-down",
@@ -1701,6 +1855,9 @@ def test_user_and_stopped_assistant_action_groups_are_exact(
         "summarize-note",
         "save-transcript-note",
     )
+    if message.role is ConsoleMessageRole.ASSISTANT:
+        expected_overflow = ("copy-all", *expected_overflow)
+    assert tuple(action.action_id for action in groups.overflow) == expected_overflow
     assert groups.media == ()
 
 
@@ -1732,6 +1889,7 @@ def test_video_actions_are_an_exact_separate_media_group() -> None:
         "more",
     )
     assert tuple(action.action_id for action in groups.overflow) == (
+        "copy-all",
         "save-as",
         "feedback-up",
         "feedback-down",

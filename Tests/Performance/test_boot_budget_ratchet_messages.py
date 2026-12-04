@@ -149,7 +149,8 @@ def test_snapshots_are_real_not_hollow(ratchet) -> None:
     assert len(ready) > len(boot)
 
     css = ratchet.load_json_snapshot("boot-css-bytes")
-    assert len(css["per_source"]) == 6, "expected the six boot-parsed sources"
+    # Three CSS_PATH sheets + the two consolidated widget-defaults sheets.
+    assert len(css["per_source"]) == 5, "expected the five boot-parsed sources"
     assert len(css["per_segment"]) >= 150
     assert css["total"] == sum(css["per_source"].values())
     assert css["total"] == sum(css["per_segment"].values())
@@ -162,6 +163,17 @@ def test_snapshots_are_real_not_hollow(ratchet) -> None:
         union |= set(row["modules"])
     assert len(union) == pre["pass_added_modules"]
     assert sum(row["loc"] for row in routes.values()) == pre["pass_added_loc"]
+
+    # TASK-33620.15.13: the pass's first-send warm-up, its own row.
+    warm = ratchet.load_json_snapshot("first-send-warmup")
+    entries = warm["entries"]
+    assert "tldw_chatbook.Agents.hooks_v2.lifecycle" in entries
+    assert set(entries) <= set(warm["listed"])
+    warm_union: set[str] = set()
+    for row in entries.values():
+        warm_union |= set(row["modules"])
+    assert len(warm_union) == warm["warmup_added_modules"] > 60
+    assert sum(row["loc"] for row in entries.values()) == warm["warmup_added_loc"]
 
 
 @pytest.mark.unit

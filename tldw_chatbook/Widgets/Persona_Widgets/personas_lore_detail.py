@@ -63,9 +63,12 @@ class LoreEntriesReorderRequested(Message):
 
 
 class LoreBookSettingsSaveRequested(Message):
-    def __init__(self, payload: dict) -> None:
+    def __init__(
+        self, payload: dict, *, submitted_snapshot: tuple | None = None
+    ) -> None:
         super().__init__()
         self.payload = payload
+        self.submitted_snapshot = submitted_snapshot
 
 
 class LoreBookExportRequested(Message):
@@ -122,6 +125,9 @@ class PersonasLoreDetailWidget(Vertical):
         self._suppress_enabled_toggle: bool = (
             False  # True while we set the Switch programmatically
         )
+        # settings_snapshot() as loaded or last saved; None while no book is
+        # loaded (TASK-33910.48 interim, read only by the import landing).
+        self._loaded_settings: tuple | None = None
 
     # ----- compose -----
 
@@ -305,6 +311,7 @@ class PersonasLoreDetailWidget(Vertical):
         self._set_enabled_switch(bool(record.get("enabled", True)))
         self.update_entries(list(record.get("entries") or []))
         self.query_one("#personas-lore-status", Static).update("")
+        self._loaded_settings = self.settings_snapshot()
 
     def update_entries(self, entries: list[dict]) -> None:
         """Re-render the entries table from a fresh service response.
@@ -359,7 +366,9 @@ class PersonasLoreDetailWidget(Vertical):
         if table.row_count == 0 or table.cursor_row is None or table.cursor_row < 0:
             return None
         try:
-            return str(table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value)
+            return str(
+                table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value
+            )
         except Exception:
             return None
 
@@ -374,6 +383,7 @@ class PersonasLoreDetailWidget(Vertical):
             None.
         """
         self._entries = []
+        self._loaded_settings = None
         self.query_one("#personas-lore-entries-table", DataTable).clear()
         self.query_one("#personas-lore-name", Input).value = ""
         self.query_one("#personas-lore-description", TextArea).text = ""
@@ -487,6 +497,42 @@ class PersonasLoreDetailWidget(Vertical):
             "regex": regex,
         }
 
+    def settings_snapshot(self) -> tuple:
+        """Capture raw submitted controls without normalizing unfinished input.
+
+        Enabled is the last field (``has_unsaved_settings`` leaves it out).
+        """
+        return (
+            self.query_one("#personas-lore-name", Input).value,
+            self.query_one("#personas-lore-description", TextArea).text,
+            self.query_one("#personas-lore-scan-depth", Input).value,
+            self.query_one("#personas-lore-token-budget", Input).value,
+            self.query_one("#personas-lore-recursive", Switch).value,
+            self.query_one("#personas-lore-enabled", Switch).value,
+        )
+
+    @property
+    def has_unsaved_settings(self) -> bool:
+        """Whether the Settings tab differs from the book as loaded or saved.
+
+        TASK-33910.48 interim (owner ruling 2026-11-05): only the import
+        landing reads this; B9a (TASK-33910.14) replaces it with a lore
+        settings domain in the unsaved-changes aggregate. Enabled is not part
+        of the draft: each toggle saves at once (``LoreBookEnableToggled``).
+        """
+        return (
+            self._loaded_settings is not None
+            and self.settings_snapshot()[:-1] != self._loaded_settings[:-1]
+        )
+
+    def mark_settings_saved(self, submitted_snapshot: tuple) -> None:
+        """Take the saved controls as the new baseline; newer edits stay unsaved.
+
+        Args:
+            submitted_snapshot: ``settings_snapshot()`` when Save was pressed.
+        """
+        self._loaded_settings = tuple(submitted_snapshot)
+
     def settings_payload(self) -> dict:
         raw_scan_depth = (
             self.query_one("#personas-lore-scan-depth", Input).value.strip() or "3"
@@ -521,7 +567,9 @@ class PersonasLoreDetailWidget(Vertical):
         invalid/too-complex key or secondary-key pattern, else None."""
         if not payload.get("regex"):
             return None
-        for pat in list(payload.get("keys", [])) + list(payload.get("secondary_keys", [])):
+        for pat in list(payload.get("keys", [])) + list(
+            payload.get("secondary_keys", [])
+        ):
             try:
                 validate_regex_pattern(pat)
             except ValueError as exc:
@@ -644,7 +692,11 @@ class PersonasLoreDetailWidget(Vertical):
     @on(Button.Pressed, "#personas-lore-settings-save")
     def _settings_save_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self.post_message(LoreBookSettingsSaveRequested(self.settings_payload()))
+        self.post_message(
+            LoreBookSettingsSaveRequested(
+                self.settings_payload(), submitted_snapshot=self.settings_snapshot()
+            )
+        )
 
     @on(Button.Pressed, "#personas-lore-export")
     def _export_pressed(self, event: Button.Pressed) -> None:

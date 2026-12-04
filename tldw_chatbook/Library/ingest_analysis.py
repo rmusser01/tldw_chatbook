@@ -8,7 +8,11 @@ the app's *existing* configured analysis default into something the
 pipeline can act on:
 
 * the provider comes from ``[analysis_defaults] provider`` -- the same
-  config the Media viewer's analysis panel already reads as its default;
+  config the Reader's Generate reads as its default --
+  and, while ``[analysis_defaults]`` provider/model still equal the shipped
+  template, from ``[chat_defaults]`` instead (TASK-34100.2 AC#8,
+  ``effective_analysis_defaults``): setup writes only the chat default, so
+  analysis follows the model the user actually connected;
 * readiness + credential resolution go through
   ``Chat/provider_readiness.get_provider_readiness`` -- the one definition
   of "this provider can actually be called" shared with Console, covering
@@ -44,10 +48,10 @@ NO_ANALYSIS_PROVIDER_NEXT_STEP = "Set one in Settings ▸ Providers & Models"
 
 # ---------------------------------------------------------------------------
 # (task-3301 xhigh review round, F10) The full [analysis_defaults] call
-# shape. Defaults mirror the Media viewer's analysis panel
-# (`Widgets/Media/media_viewer_panel.py::populate_providers`), which seeds
-# its inputs from the same config section -- so an ingest analysis and a
-# viewer analysis run with identical settings under identical config.
+# shape. Defaults historically mirrored the Media viewer's analysis panel
+# (deleted with the Widgets/Media package, TASK-38605); they still seed
+# from the same config section, so ingest analyses keep the same call
+# shape under identical config.
 # ---------------------------------------------------------------------------
 ANALYSIS_DEFAULT_TEMPERATURE = 0.7
 ANALYSIS_DEFAULT_TOP_P = 0.95
@@ -76,10 +80,19 @@ def chat_dispatch_name(provider: Optional[str]) -> Optional[str]:
         when the provider has no chat handler at all.
     """
     from tldw_chatbook.Chat.Chat_Functions import API_CALL_HANDLERS
+    from tldw_chatbook.Chat.console_provider_support import (
+        _READINESS_TO_EXECUTION_ALIASES,
+    )
 
     candidate = (provider or "").strip().lower()
     if not candidate:
         return None
+    # TASK-41143: Settings saves a provider's readiness key, and the custom
+    # slots' (``custom``, ``custom_2``) are not handler keys; Console's table
+    # maps them, so every caller of this mapper maps them the same way.
+    candidate = _READINESS_TO_EXECUTION_ALIASES.get(
+        provider_config_key(provider), candidate
+    )
     if candidate in API_CALL_HANDLERS:
         return candidate
     # Normalize both sides the way the readiness layer does (spaces and
@@ -90,6 +103,49 @@ def chat_dispatch_name(provider: Optional[str]) -> Optional[str]:
         provider_config_key(handler): handler for handler in API_CALL_HANDLERS
     }
     return normalized_handlers.get(provider_config_key(provider))
+
+
+def effective_analysis_defaults(
+    app_config: Mapping[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """``[analysis_defaults]`` as analysis should use them (TASK-34100.2 AC#8).
+
+    Every profile carries the shipped template's ``[analysis_defaults]``
+    (OpenAI / gpt-4o), while setup writes only ``[chat_defaults]``. So while
+    the provider and model still equal the shipped template, analysis follows
+    the chat provider and model; a value the user set is never replaced.
+    Nothing is written -- this is a read-side rule.
+
+    Args:
+        app_config: The loaded app configuration mapping.
+
+    Returns:
+        The effective defaults (a copy) and whether they follow the chat
+        default.
+    """
+    from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML
+
+    raw = app_config.get("analysis_defaults") if isinstance(app_config, Mapping) else None
+    defaults = dict(raw) if isinstance(raw, Mapping) else {}
+    template = DEFAULT_CONFIG_FROM_TOML.get("analysis_defaults", {})
+    chat = app_config.get("chat_defaults") if isinstance(app_config, Mapping) else None
+    chat = chat if isinstance(chat, Mapping) else {}
+    chat_provider = str(chat.get("provider") or "").strip()
+    untouched = (
+        provider_config_key(str(defaults.get("provider") or ""))
+        == provider_config_key(str(template.get("provider") or ""))
+        and str(defaults.get("model") or "").strip()
+        == str(template.get("model") or "").strip()
+    )
+    if not (untouched and chat_provider):
+        return defaults, False
+    defaults["provider"] = chat_provider
+    chat_model = str(chat.get("model") or "").strip()
+    if chat_model:
+        defaults["model"] = chat_model
+    else:
+        defaults.pop("model", None)
+    return defaults, True
 
 
 @dataclass(frozen=True)
@@ -157,8 +213,7 @@ def resolve_ingest_analysis_provider(
         The resolution -- see :class:`IngestAnalysisResolution`.
     """
     config: Mapping = app_config if isinstance(app_config, Mapping) else {}
-    defaults = config.get("analysis_defaults")
-    defaults = defaults if isinstance(defaults, Mapping) else {}
+    defaults, follows_chat = effective_analysis_defaults(config)
     provider = str(defaults.get("provider") or "").strip()
 
     if not provider:
@@ -211,20 +266,29 @@ def resolve_ingest_analysis_provider(
             ),
             top_p=_as_float(defaults.get("top_p"), ANALYSIS_DEFAULT_TOP_P),
             min_p=_as_float(defaults.get("min_p"), ANALYSIS_DEFAULT_MIN_P),
-            max_tokens=_as_int(
-                defaults.get("max_tokens"), ANALYSIS_DEFAULT_MAX_TOKENS
-            ),
+            max_tokens=_as_int(defaults.get("max_tokens"), ANALYSIS_DEFAULT_MAX_TOKENS),
             system_prompt=_optional_str(defaults.get("system_prompt"))
             or ANALYSIS_DEFAULT_SYSTEM_PROMPT,
         )
 
+    # TASK-34100.2 AC#8 (coverage-17): say why this provider is involved --
+    # the chat model analysis follows, or analysis's own [analysis_defaults]
+    # -- instead of steering the user to get a key for it.
+    from tldw_chatbook.Chat.provider_catalog import provider_display_name
+
+    named = provider_display_name(provider_config_key(provider)) or provider
+    model = _optional_str(defaults.get("model"))
+    pair = f"{named} · {model}" if model else named
+    source = "your chat model" if follows_chat else "its own default"
+    where = "" if follows_chat else ", set under [analysis_defaults]"
     return IngestAnalysisResolution(
         provider=provider,
         api_key=None,
         ready=False,
         short_reason=f"{provider} is not ready ({readiness.reason})",
         hint=(
-            f"Analyze after import is on, but {readiness.user_message} "
+            f"Analyze after import is on, but analysis uses {source} "
+            f"({pair}{where}), and {named} is not ready ({readiness.reason}). "
             "Imports will run without analysis."
         ),
     )

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from tldw_chatbook.Utils.input_validation import escape_markup
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -21,6 +21,7 @@ from tldw_chatbook.Agents.builtin_tool_gate import (
     LOCAL_TOOLS_MASTER_KEY,
     ToolGate,
     all_tool_gates,
+    tool_gate_effect_suffix,
 )
 from tldw_chatbook.MCP.readiness import (
     STATE_CSS_CLASSES,
@@ -41,6 +42,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import state_text
 from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPImportPanel, MCPProfileForm
 from tldw_chatbook.UI.MCP_Modules.mcp_server_mutations import MCPServerMutationsPanel
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
+from tldw_chatbook.Utils.input_validation import escape_markup
 
 _MUTATIONS_GATED_TOOLTIP = "Requires team, org, or system-admin scope."
 # I3: Import always writes to the LOCAL profile store (`_apply_import()` in
@@ -213,14 +215,22 @@ _BUILTIN_CHECKBOX_KEYS: dict[str, str] = {
 _TOOL_GATE_ID_PREFIX = "mcp-gate-"
 
 
-def _tool_gate_label(title: str, enabled: bool) -> str:
+def _tool_gate_label(title: str, enabled: bool, effect_scope: str) -> str:
     """Render one gate Button's state-carrying label.
 
     Qodo #2600 #15: factored out of `_gate_button()` because the press
     handler repaints the SAME label optimistically -- two renderings of
     "on"/"off" would be two chances to drift.
+
+    task-35153: the label also carries the gate's effect scope as a suffix
+    ("Read file (next chat): on ▸"), read from the row's shared
+    `effect_scope` field -- the same field the first-run wizard renders,
+    so a gate can never promise "next chat" here and "restart" there.
     """
-    return f"{escape_markup(title)}: {'on' if enabled else 'off'} ▸"
+    return (
+        f"{escape_markup(title)}{tool_gate_effect_suffix(effect_scope)}: "
+        f"{'on' if enabled else 'off'} ▸"
+    )
 
 
 # task-3240 (spec §5) / task-32284: the adapted apply note -- NOT
@@ -466,6 +476,7 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         # `on_button_pressed` translate a callout click back to the
         # server_key to select.
         self._callout_keys: list[str] = []
+        self._callout_refresh_lock = asyncio.Lock()
         # F-057: the table width the current column set was fitted to
         # (0 = never fitted) -- `on_resize` refits only on real changes.
         self._table_width: int = 0
@@ -724,15 +735,11 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
     ) -> None:
         """Rebuild the overview table, summary, and recovery callouts.
 
-        The callouts container is refreshed the same awaited way
-        `MCPInspector.update_readiness()` rebuilds its action buttons (see
-        the P0 fix in mcp_inspector.py): `remove_children()` is awaited
-        before mounting, and the new callouts are mounted in a single
-        batched `mount_all()` call rather than one `mount()` call per
-        callout in a loop, so a second `update_overview()` call queued
-        right behind this one cannot interleave its own removal/mount with
-        this call's -- and the canvas takes one layout pass instead of one
-        per callout.
+        Callout removal and batch mounting share a per-widget async lock.
+        Resize workers and workbench refreshes can overlap while awaiting
+        removal; the lock keeps their replacements from mounting duplicate
+        buttons. It releases on cancellation, and each replacement reads
+        the latest overview snapshots before building its callouts.
 
         Args:
             snapshots: Readiness snapshots for every server currently
@@ -849,68 +856,71 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                 table.add_row(
                     *(row_cells_by_name[column] for column in columns), key=row_key
                 )
-        callouts = self.query_one("#mcp-overview-callouts", Vertical)
-        await callouts.remove_children()
-        callout_widgets: list[Widget] = []
-        # F-051: the disabled built-in is an OFF/opt-in state, not a
-        # problem -- it never files a recovery callout. Instead it gets a
-        # calm Enable affordance whose click performs the fix directly
-        # (BuiltinFlagChanged("enabled", True), the same message the detail
-        # view's Enabled checkbox posts), rendered in the same one-line
-        # callout row style.
-        for snap in self._snapshots:
-            if not is_off_opt_in(snap):
-                continue
-            technical = str((snap.detail or {}).get("technical_detail") or "").strip()
-            enable_tooltip = (
-                f"{technical} Enable the built-in MCP server so an MCP client "
-                "can launch it."
-            ).strip()
-            callout_widgets.append(
+        async with self._callout_refresh_lock:
+            callouts = self.query_one("#mcp-overview-callouts", Vertical)
+            await callouts.remove_children()
+            callout_widgets: list[Widget] = []
+            # F-051: the disabled built-in is an OFF/opt-in state, not a
+            # problem -- it never files a recovery callout. Instead it gets a
+            # calm Enable affordance whose click performs the fix directly
+            # (BuiltinFlagChanged("enabled", True), the same message the detail
+            # view's Enabled checkbox posts), rendered in the same one-line
+            # callout row style.
+            for snap in self._snapshots:
+                if not is_off_opt_in(snap):
+                    continue
+                technical = str(
+                    (snap.detail or {}).get("technical_detail") or ""
+                ).strip()
+                enable_tooltip = (
+                    f"{technical} Enable the built-in MCP server so an MCP client "
+                    "can launch it."
+                ).strip()
+                callout_widgets.append(
+                    Button(
+                        escape_markup(f"{snap.label} is turned off — Enable"),
+                        id="mcp-builtin-enable",
+                        classes="mcp-callout mcp-optin console-action-subdued",
+                        compact=True,
+                        tooltip=escape_markup(enable_tooltip),
+                    )
+                )
+            # Task 11: callouts are now actionable one-line Buttons (posting
+            # ServerRowSelected straight to the problem row) instead of inert
+            # Statics -- capped at _CALLOUT_CAP with a final "+N more" Static
+            # pointing back at the table so a source with many problem servers
+            # doesn't grow the callout list without bound.
+            problem_snapshots = [
+                snap
+                for snap in self._snapshots
+                if snap.state not in (ReadinessState.READY, ReadinessState.CHECKING)
+                and not is_off_opt_in(snap)
+            ]
+            visible = problem_snapshots[:_CALLOUT_CAP]
+            overflow = len(problem_snapshots) - len(visible)
+            self._callout_keys = [snap.server_key for snap in visible]
+            callout_widgets.extend(
                 Button(
-                    escape_markup(f"{snap.label} is turned off — Enable"),
-                    id="mcp-builtin-enable",
-                    classes="mcp-callout mcp-optin console-action-subdued",
+                    escape_markup(
+                        f"{STATE_GLYPHS[snap.state]} {snap.label}: {snap.message}"
+                    ),
+                    id=f"mcp-callout-{index}",
+                    classes="mcp-callout console-action-subdued",
                     compact=True,
-                    tooltip=escape_markup(enable_tooltip),
+                    tooltip=_callout_tooltip(snap),
                 )
+                for index, snap in enumerate(visible)
             )
-        # Task 11: callouts are now actionable one-line Buttons (posting
-        # ServerRowSelected straight to the problem row) instead of inert
-        # Statics -- capped at _CALLOUT_CAP with a final "+N more" Static
-        # pointing back at the table so a source with many problem servers
-        # doesn't grow the callout list without bound.
-        problem_snapshots = [
-            snap
-            for snap in self._snapshots
-            if snap.state not in (ReadinessState.READY, ReadinessState.CHECKING)
-            and not is_off_opt_in(snap)
-        ]
-        visible = problem_snapshots[:_CALLOUT_CAP]
-        overflow = len(problem_snapshots) - len(visible)
-        self._callout_keys = [snap.server_key for snap in visible]
-        callout_widgets.extend(
-            Button(
-                escape_markup(
-                    f"{STATE_GLYPHS[snap.state]} {snap.label}: {snap.message}"
-                ),
-                id=f"mcp-callout-{index}",
-                classes="mcp-callout console-action-subdued",
-                compact=True,
-                tooltip=_callout_tooltip(snap),
-            )
-            for index, snap in enumerate(visible)
-        )
-        if overflow > 0:
-            callout_widgets.append(
-                Static(
-                    f"+{overflow} more — see the table above.",
-                    classes="ds-recovery-callout",
-                    markup=False,
+            if overflow > 0:
+                callout_widgets.append(
+                    Static(
+                        f"+{overflow} more — see the table above.",
+                        classes="ds-recovery-callout",
+                        markup=False,
+                    )
                 )
-            )
-        if callout_widgets:
-            await callouts.mount_all(callout_widgets)
+            if callout_widgets:
+                await callouts.mount_all(callout_widgets)
         # I1: data (table/summary/callouts, all above) always refreshes: only
         # the container-visibility flip is skipped while the form is open,
         # so a background resync can never re-show the overview underneath
@@ -1011,6 +1021,15 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         snapshot = self._detail_snapshot
         if snapshot is None or snapshot.source != "local":
             return []
+        if isinstance(snapshot.detail.get("plugin_owner"), dict):
+            return [
+                Button(
+                    "Manage in Plugins…",
+                    id="mcp-detail-edit",
+                    classes="console-action-secondary",
+                    compact=True,
+                )
+            ]
         if self._delete_armed:
             return [
                 Button(
@@ -1326,6 +1345,38 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         if widgets:
             await container.mount_all(widgets)
 
+    @staticmethod
+    def mirror_saved_tool_gate(
+        app: Any, section: str, key: str, value: bool, *, saved: bool
+    ) -> None:
+        """After a gate write, keep the app's in-memory config in step.
+
+        TASK-34100.5.3 review round 1 (B-F5): the write reached config.toml
+        but not ``app.app_config``, which setup's Tools step prefills from,
+        so re-running setup in the same session showed a gate switched on
+        here as OFF while its Summary (persisted config) said ON. A write
+        that did not land changes nothing and says so, as before.
+
+        Args:
+            app: The running app (its ``app_config`` dict, when it has one).
+            section: The gate's config section (``tools``/``console``).
+            key: The gate key written.
+            value: The value written.
+            saved: Whether the write landed.
+        """
+        if not saved:
+            app.notify(f"Failed to save {key}.", severity="error", markup=False)
+            return
+        try:
+            config = app.app_config
+        except AttributeError:
+            config = None
+        if isinstance(config, dict):
+            current = config.get(section)
+            if not isinstance(current, dict):
+                current = config[section] = {}
+            current[key] = value
+
     def _gate_button(self, gate: ToolGate, *, disabled: bool = False) -> Button:
         """Build one gate's toggle Button.
 
@@ -1355,7 +1406,7 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         is_master = (gate.section, gate.key) == ("console", LOCAL_TOOLS_MASTER_KEY)
         button_type = MCPLocalMasterButton if is_master else Button
         button = button_type(
-            _tool_gate_label(gate.title, gate.enabled),
+            _tool_gate_label(gate.title, gate.enabled, gate.effect_scope),
             id=f"{_TOOL_GATE_ID_PREFIX}{gate.key}",
             classes="console-action-secondary",
             compact=True,
@@ -1392,7 +1443,7 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
             self._tool_gates_by_id[button_id] = replace(gate, enabled=enabled)
             for button in self.query(f"#{button_id}"):
                 button.enabled, button.config_path = enabled, config_path
-                button.label = _tool_gate_label(gate.title, enabled)
+                button.label = _tool_gate_label(gate.title, enabled, gate.effect_scope)
         for status in self.query("#mcp-gate-local-master-status"):
             status.update(message)
             status.set_class(error, "ds-text-error")
@@ -1441,6 +1492,9 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         }
         builtin_gates = [gate for gate in gates if gate.group == "builtin"]
         local_gates = [gate for gate in gates if gate.group == "local"]
+        # TASK-34100.5.3: plain chat's light surface vs the full agent
+        # surface -- the switch that matters most, so it leads the pane.
+        agent_gates = [gate for gate in gates if gate.group == "agent"]
 
         widgets: list[Widget] = [
             Static(
@@ -1450,6 +1504,27 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                 markup=False,
             ),
         ]
+        if agent_gates:
+            from tldw_chatbook.Agents.plain_chat_tool_surface import (
+                light_surface_note,
+                summarize_tool_surface,
+            )
+
+            # Review round 1 (F4/B-F3): the line is read off the switches
+            # this pane shows, so it names only the light tools that are on.
+            shown = {
+                section: {g.key: g.enabled for g in gates if g.section == section}
+                for section in ("tools", "console")
+            }
+            widgets.append(
+                Static(
+                    light_surface_note(summarize_tool_surface(shown)),
+                    id="mcp-gate-heading-agent",
+                    classes="ds-field-row",
+                    markup=False,
+                )
+            )
+            widgets.extend(self._gate_button(gate) for gate in agent_gates)
         if builtin_gates:
             widgets.append(
                 Static(
@@ -1707,7 +1782,9 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                 else (not gate.enabled, None)
             )
             self._tool_gates_by_id[button_id] = replace(gate, enabled=requested)
-            event.button.label = _tool_gate_label(gate.title, requested)
+            event.button.label = _tool_gate_label(
+                gate.title, requested, gate.effect_scope
+            )
             if is_master:
                 event.button.enabled = requested
             if is_master and self.submit_local_master is not None:

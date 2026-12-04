@@ -1,7 +1,58 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from tldw_chatbook.Audio import diarizer_worker as w
+
+
+@pytest.mark.bootstrap_profile
+def test_meetings_and_ingest_share_profile_scoped_speechbrain_workspace(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook import config
+    from tldw_chatbook.Audio import diarizer_engine_speechbrain as meetings
+    from tldw_chatbook.Local_Ingestion import diarization_service as ingestion
+
+    profile = tmp_path / "profile-a"
+    monkeypatch.setattr(config, "get_user_data_dir", lambda: profile)
+    observed = []
+
+    class Loader:
+        @staticmethod
+        def from_hparams(*, source, savedir, run_opts):
+            destination = Path(savedir)
+            assert destination.is_absolute()
+            destination.mkdir(parents=True, exist_ok=True)
+            (destination / "loaded").write_text(source)
+            observed.append((source, destination))
+            return object()
+
+    monkeypatch.setattr(ingestion, "_lazy_import_speechbrain", lambda: Loader)
+    monkeypatch.setattr(ingestion.DiarizationService, "_get_device", lambda self: "cpu")
+    for name in ("readonly-project-a", "readonly-project-b"):
+        launch = tmp_path / name
+        launch.mkdir()
+        launch.chmod(0o555)
+        try:
+            monkeypatch.chdir(launch)
+            meetings._load_encoder()
+            ingestion.DiarizationService()._load_embedding_model()
+        finally:
+            launch.chmod(0o700)
+        assert list(launch.iterdir()) == []
+    assert len(observed) == 4
+    assert len(set(observed)) == 1
+    source, original = observed[0]
+    assert source == meetings.MODEL
+    assert original.is_relative_to(profile)
+    profile = tmp_path / "profile-b"
+    meetings._load_encoder()
+    assert observed[-1][1].is_relative_to(profile)
+    assert observed[-1][1] != original
+    assert ingestion.speechbrain_model_workspace(
+        "org/model_id"
+    ) != ingestion.speechbrain_model_workspace("org_model/id")
 
 
 def test_parse_args_defaults_to_speechbrain_and_reads_engine():

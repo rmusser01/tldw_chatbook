@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from tldw_chatbook.LLM_Calls import recovery_review as _provider_recovery
 
 import os
@@ -10,13 +12,16 @@ from typing import Any
 
 from loguru import logger
 
-from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.Chat.console_provider_endpoints import (
+    ADAPTER_ONLY_ENDPOINT_KEYS,
     effective_provider_endpoint,
     first_configured_endpoint,
+    mlx_endpoint,
 )
 from tldw_chatbook.Chat.provider_readiness import (
     configured_provider_credential_source,
+    configured_workspace_base_url,
     get_provider_readiness,
     provider_config_key,
     resolve_provider_credential,
@@ -53,7 +58,9 @@ from tldw_chatbook.LLM_Provider_Catalog.model_discovery_provider_identity import
     resolve_provider_list_key,
 )
 from tldw_chatbook.LLM_Provider_Catalog.openai_compatible_model_discovery import (
+    KOBOLDCPP_ENDPOINT_HINT,
     build_models_url,
+    contract_refusal_reason,
     discover_openai_compatible_models,
     fingerprint_endpoint,
     supports_openai_compatible_model_discovery,
@@ -61,6 +68,7 @@ from tldw_chatbook.LLM_Provider_Catalog.openai_compatible_model_discovery import
 from tldw_chatbook.LLM_Calls.moonshot import resolve_moonshot_request
 from tldw_chatbook.LLM_Calls.zai import resolve_zai_request
 from tldw_chatbook.Utils.input_validation import validate_url
+from tldw_chatbook.provider_registry import RECORDS_BY_KEY
 
 from ..config import (
     LOCAL_PROVIDERS,
@@ -73,7 +81,56 @@ from ..config import (
 
 DiscoveryClient = Callable[..., Awaitable[ModelDiscoveryResult]]
 SettingsLoader = Callable[[], Mapping[str, Any]]
-_STRICT_HOSTED_PROVIDER_KEYS = frozenset({"moonshot", "zai"})
+# Providers whose endpoint+credential resolve through their exact hosted-send
+# resolver instead of generic api_settings endpoint echo. databricks is the
+# engine-driven member (ADR-179): its record preset resolves the workspace
+# host (appending the /openai/v1 suffix) and the DATABRICKS-token credential
+# exactly the chat path's engine handler does.
+_STRICT_HOSTED_PROVIDER_KEYS = frozenset({"moonshot", "zai"}) | {
+    key for key, record in RECORDS_BY_KEY.items() if record.engine_driven
+}
+
+
+def _record_key_check_verdict(
+    provider_key: str, api_key: str | None, result: ModelDiscoveryResult
+) -> None:
+    """Hand a key check's verdict to Console readiness (TASK-34100.2 review F4).
+
+    Setup's authenticated check rejected an OpenRouter key while the Console
+    header read 'Ready · not tested' until a send came back 401. Every key
+    check (setup, Settings 't', the startup refresh) runs through
+    ``discover_models``, so its verdict is recorded here: a 401 rejects the
+    key; a listing that proves the key (an authenticated listing, or a public
+    one whose key check passed) clears a rejection. Anything else -- a 403, a
+    5xx, a network failure, a public list that proves nothing -- records
+    nothing.
+    """
+    if not api_key:
+        return
+    error = result.error
+    rejected = (
+        result.status == "error"
+        and error is not None
+        and error.kind == "missing_credentials"
+        and error.category == "unauthorized"
+    )
+    if not rejected and result.status != "success":
+        return
+    from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
+    from tldw_chatbook.Chat.provider_test_evidence import (
+        PUBLIC_MODEL_LISTING_PROVIDER_KEYS,
+    )
+
+    if (
+        not rejected
+        and provider_key in PUBLIC_MODEL_LISTING_PROVIDER_KEYS
+        and result.key_verified is not True
+    ):
+        return
+    try:
+        CONSOLE_SEND_OUTCOMES.record_key_check(provider_key, api_key, rejected=rejected)
+    except Exception:  # noqa: BLE001 - readiness bookkeeping never fails discovery
+        logger.debug("provider_key_check_verdict_record_failed")
 
 
 class LocalLLMProviderCatalogService:
@@ -265,17 +322,71 @@ class LocalLLMProviderCatalogService:
         config = self._combined_hosted_settings(
             saved_settings, staged_settings, provider_key
         )
-        if provider_key == "moonshot":
-            resolution = resolve_moonshot_request(
+        if provider_key in ("moonshot", "zai"):
+            # The gateway pins a send to the first configured endpoint alias
+            # (effective_provider_endpoint); these resolvers read only
+            # api_base_url, so pass the alias to list where a send goes.
+            try:
+                pinned = self._endpoint_from_provider_settings(
+                    self._provider_settings_for_key(config, provider_key)
+                )
+            except ProviderSettingsError:
+                pinned = None  # the resolver reports the ambiguous table
+            resolver = (
+                resolve_moonshot_request
+                if provider_key == "moonshot"
+                else resolve_zai_request
+            )
+            resolution = resolver(
+                explicit_base_url=pinned,
                 app_config=config,
                 environ=self.environ,
             )
         else:
-            resolution = resolve_zai_request(
+            # Engine-driven presets (databricks, ADR-179): resolve through
+            # the same public engine seam the chat path dispatches through,
+            # so discovery's base URL (incl. the /openai/v1 suffix append)
+            # and credential match a real send exactly. The first configured
+            # base-URL alias is passed as the explicit base (Qodo finding 2)
+            # so a URL spelled ``base_url``/``api_base``/``api_url``/
+            # ``endpoint`` discovers against the same endpoint readiness
+            # accepted and the send path pins.
+            # Deferred: this service is resident at UI-ready via app.py,
+            # and the engine must stay off that path (ADR-097 ratchet).
+            from tldw_chatbook.LLM_Calls.hosted_provider_engine import (
+                resolve_hosted_engine_request,
+            )
+
+            resolution = resolve_hosted_engine_request(
+                RECORDS_BY_KEY[provider_key],
+                explicit_base_url=self._explicit_endpoint_for_engine(
+                    provider_key, config
+                ),
                 app_config=config,
                 environ=self.environ,
             )
         return resolution.base_url, resolution.api_key
+
+    def _explicit_endpoint_for_engine(
+        self,
+        provider_key: str,
+        config: Mapping[str, Any],
+    ) -> str | None:
+        """Return the settings table's alias-resolved URL, if any.
+
+        Args:
+            provider_key: Engine preset key being discovered.
+            config: Combined saved/staged configuration mapping.
+
+        Returns:
+            The first configured base-URL alias from the provider's
+            settings table, or ``None`` when none is configured.
+        """
+        try:
+            provider_settings = self._provider_settings_for_key(config, provider_key)
+        except ProviderSettingsError:
+            return None
+        return configured_workspace_base_url(provider_settings)
 
     def _resolve_endpoint(
         self,
@@ -298,6 +409,10 @@ class LocalLLMProviderCatalogService:
         )
         if staged_endpoint:
             return staged_endpoint
+        if provider_key in ADAPTER_ONLY_ENDPOINT_KEYS:
+            # TASK-41145 review r15ep-rev2: MLX-LM sends to its host and port,
+            # never its (ignored) api_url, so it lists there too.
+            return mlx_endpoint(saved_provider_settings)
         return effective_provider_endpoint(
             provider_key,
             staged_endpoint,
@@ -333,9 +448,7 @@ class LocalLLMProviderCatalogService:
             )
         except ProviderSettingsError:
             return None
-        staged_source = configured_provider_credential_source(
-            staged_provider_settings
-        )
+        staged_source = configured_provider_credential_source(staged_provider_settings)
         if staged_source == "stored":
             pinned_saved_settings = dict(saved_provider_settings)
             pinned_saved_settings["credential_source"] = "stored"
@@ -345,9 +458,11 @@ class LocalLLMProviderCatalogService:
         staged_key = self._api_key_from_provider_settings(
             provider_key, staged_provider_settings
         )
-        if "api_key" in staged_provider_settings or (
-            "api_key_env_var" in staged_provider_settings
-        ) or "credential_source" in staged_provider_settings:
+        if (
+            "api_key" in staged_provider_settings
+            or ("api_key_env_var" in staged_provider_settings)
+            or "credential_source" in staged_provider_settings
+        ):
             return staged_key
         saved_key = self._api_key_from_provider_settings(
             provider_key, saved_provider_settings
@@ -488,7 +603,9 @@ class LocalLLMProviderCatalogService:
         """Discover OpenAI-compatible models from a configured provider endpoint."""
         self._enforce("llm.catalog.models.discover.local")
         recovered = _provider_recovery.recovered_settings()
-        catalog = recovered.get("providers", {}) if recovered is not None else self._catalog()
+        catalog = (
+            recovered.get("providers", {}) if recovered is not None else self._catalog()
+        )
         provider_resolution = resolve_provider_list_key(provider, catalog)
         if provider_resolution.status == "missing":
             return ModelDiscoveryResult(
@@ -577,6 +694,11 @@ class LocalLLMProviderCatalogService:
         if not supports_openai_compatible_model_discovery(
             provider_key, endpoint
         ) or not validate_url(models_url):
+            # TASK-36380: koboldcpp names the endpoint contract's reason and
+            # points at the native /api/v1/generate route its sends need;
+            # TASK-38963 review: every provider names the contract's reason.
+            reason = contract_refusal_reason(provider_key, endpoint)
+            hint = KOBOLDCPP_ENDPOINT_HINT if provider_key == "koboldcpp" else ""
             return ModelDiscoveryResult(
                 provider=provider,
                 provider_list_key=provider_resolution.provider_list_key,
@@ -584,8 +706,11 @@ class LocalLLMProviderCatalogService:
                 status="unsupported",
                 error=ModelDiscoveryError(
                     kind="unsupported_endpoint",
-                    message="This endpoint is not a valid OpenAI-compatible models endpoint.",
-                    recovery_hint="Configure an explicit http:// or https:// /v1 models endpoint before discovering models.",
+                    message=reason
+                    or "This endpoint is not a valid OpenAI-compatible models endpoint.",
+                    recovery_hint=hint
+                    if reason
+                    else "Configure an explicit http:// or https:// /v1 models endpoint before discovering models.",
                 ),
             )
 
@@ -603,6 +728,7 @@ class LocalLLMProviderCatalogService:
             endpoint=endpoint,
             api_key=api_key,
         )
+        _record_key_check_verdict(provider_key, api_key, result)
         if use_shared_cache and result.status == "success":
             self.discovery_cache.replace(
                 provider_list_key,
@@ -625,6 +751,10 @@ class LocalLLMProviderCatalogService:
         """Refresh stale cloud-provider catalogs; optionally append new models to config.
 
         Never raises for per-provider failures; each becomes a "failed" outcome.
+        The per-provider fetches are independent HTTPS GETs, so they fan out
+        concurrently via ``asyncio.gather`` and the pass costs the slowest
+        provider rather than the sum of all providers; failure isolation stays
+        per provider and outcomes are reported in ``provider_list_keys`` order.
         Write-through is append-only, computed against the pre-fetch cache entry,
         with a baseline guard for oversized first fetches (ADR-020).
 
@@ -641,32 +771,49 @@ class LocalLLMProviderCatalogService:
                 appended to the saved config.
 
         Returns:
-            RefreshReport: One outcome per requested provider key.
+            RefreshReport: One outcome per requested provider key, in the
+            order the keys were requested.
         """
         self._enforce("llm.catalog.models.discover.local")
-        outcomes: list[ProviderRefreshOutcome] = []
         disk_write_failed = False
         catalog = self._catalog()
         saved_settings = self._settings()
+        # Outcome slots are indexed by requested position so the concurrent
+        # fetch phase cannot reorder the report: setup decisions fill their
+        # slot immediately, fetched providers fill theirs once their result
+        # is processed below.
+        outcomes: list[ProviderRefreshOutcome | None] = [None] * len(
+            provider_list_keys
+        )
+        # Providers that passed setup and owe one fetch, in request order:
+        # (slot index, list key, normalized provider key, endpoint
+        # fingerprint, pre-fetch diff base, configured model IDs).
+        pending: list[tuple[int, str, str, str, set[str], set[str]]] = []
 
         try:
-            for requested_key in provider_list_keys:
+            for index, requested_key in enumerate(provider_list_keys):
                 # Everything per-provider (resolve/api-key/fingerprint/previous-ids
-                # setup plus the fetch itself) lives inside the try: one provider
-                # blowing up must not abort the remaining refreshes.
+                # setup) lives inside the try: one provider blowing up must not
+                # abort the remaining refreshes.
                 list_key: str | None = None
                 try:
                     resolution = resolve_provider_list_key(requested_key, catalog)
-                    if resolution.status != "resolved" or resolution.provider_list_key is None:
-                        outcomes.append(ProviderRefreshOutcome(
-                            provider_list_key=requested_key, status="skipped_not_ready"))
+                    if (
+                        resolution.status != "resolved"
+                        or resolution.provider_list_key is None
+                    ):
+                        outcomes[index] = ProviderRefreshOutcome(
+                            provider_list_key=requested_key,
+                            status="skipped_not_ready",
+                        )
                         continue
                     provider_key = resolution.normalized_provider
                     list_key = resolution.provider_list_key
 
                     if provider_key in catalog_settings.auto_refresh_disabled:
-                        outcomes.append(ProviderRefreshOutcome(
-                            provider_list_key=list_key, status="skipped_disabled"))
+                        outcomes[index] = ProviderRefreshOutcome(
+                            provider_list_key=list_key, status="skipped_disabled"
+                        )
                         continue
 
                     api_key = self._resolve_api_key(
@@ -677,34 +824,91 @@ class LocalLLMProviderCatalogService:
                     )
                     # OpenRouter's catalog is public; everything else needs credentials.
                     if api_key is None and provider_key != "openrouter":
-                        outcomes.append(ProviderRefreshOutcome(
-                            provider_list_key=list_key, status="skipped_not_ready"))
+                        outcomes[index] = ProviderRefreshOutcome(
+                            provider_list_key=list_key, status="skipped_not_ready"
+                        )
                         continue
 
-                    fingerprint = self._current_endpoint_fingerprint(provider_key=provider_key)
+                    fingerprint = self._current_endpoint_fingerprint(
+                        provider_key=provider_key
+                    )
                     if fingerprint is None:
-                        outcomes.append(ProviderRefreshOutcome(
-                            provider_list_key=list_key, status="skipped_not_ready"))
+                        outcomes[index] = ProviderRefreshOutcome(
+                            provider_list_key=list_key, status="skipped_not_ready"
+                        )
                         continue
 
                     if not force and not disk_store.is_stale(
-                        list_key, fingerprint,
+                        list_key,
+                        fingerprint,
                         stale_after_hours=catalog_settings.stale_after_hours,
                     ):
-                        outcomes.append(ProviderRefreshOutcome(
-                            provider_list_key=list_key, status="skipped_fresh"))
+                        outcomes[index] = ProviderRefreshOutcome(
+                            provider_list_key=list_key, status="skipped_fresh"
+                        )
                         continue
 
-                    # Snapshot the pre-fetch cache entry for the diff BEFORE discover_models
-                    # replaces it (also empty after fingerprint change/corruption — the
-                    # baseline guard below keeps that safe).
+                    # Snapshot the pre-fetch cache entry for the diff BEFORE the
+                    # concurrent discover_models calls replace it (also empty
+                    # after fingerprint change/corruption — the baseline guard
+                    # below keeps that safe). All snapshots are taken up front,
+                    # before any fetch runs.
                     previous_ids = {
                         model.model_id
                         for model in self.discovery_cache.list(list_key, fingerprint)
                     }
                     saved_ids = set(catalog.get(list_key, []))
+                    pending.append(
+                        (
+                            index,
+                            list_key,
+                            provider_key,
+                            fingerprint,
+                            previous_ids,
+                            saved_ids,
+                        )
+                    )
+                except Exception as exc:
+                    # No traceback: the log file sink runs with diagnose=True, which
+                    # would dump frame locals (api_key, headers) into the log file.
+                    logger.warning(
+                        f"Model catalog refresh failed for {list_key or requested_key}: "
+                        f"{type(exc).__name__}"
+                    )
+                    outcomes[index] = ProviderRefreshOutcome(
+                        provider_list_key=list_key or requested_key,
+                        status="failed",
+                        error_kind="unexpected",
+                    )
 
-                    result = await self.discover_models(provider=list_key)
+            # Fan the independent fetches out concurrently and keep
+            # ``return_exceptions=True`` so one provider's blown-up request
+            # neither aborts the others nor this pass; the exception objects
+            # become "failed" outcomes below, preserving the sequential
+            # behavior of a discover_models() raise.
+            results = await asyncio.gather(
+                *(
+                    self.discover_models(provider=list_key)
+                    for _i, list_key, _key, _fp, _prev, _saved in pending
+                ),
+                return_exceptions=True,
+            )
+
+            for (
+                index,
+                list_key,
+                provider_key,
+                fingerprint,
+                previous_ids,
+                saved_ids,
+            ), result in zip(pending, results, strict=True):
+                # The whole post-fetch step (diff/write-through/disk record)
+                # stays inside its own try: one provider blowing up must not
+                # abort the remaining refreshes, exactly as when this loop was
+                # fused with the setup loop above.
+                try:
+                    if isinstance(result, BaseException):
+                        raise result
                     if result.status != "success":
                         if result.error and result.error.kind == "missing_credentials":
                             # Bad/rejected key: quiet not-ready skip, no per-launch nagging.
@@ -712,24 +916,31 @@ class LocalLLMProviderCatalogService:
                                 f"Model catalog auto-refresh skipped for {list_key}: "
                                 "credentials were rejected"
                             )
-                            outcomes.append(ProviderRefreshOutcome(
-                                provider_list_key=list_key, status="skipped_not_ready"))
+                            outcomes[index] = ProviderRefreshOutcome(
+                                provider_list_key=list_key,
+                                status="skipped_not_ready",
+                            )
                             continue
-                        error_kind = result.error.kind if result.error else "request_failed"
-                        logger.info(
-                            f"Model catalog auto-refresh failed for {list_key} "
-                            f"(fingerprint {fingerprint}): {error_kind}"
+                        error_kind = (
+                            result.error.kind if result.error else "request_failed"
                         )
-                        outcomes.append(ProviderRefreshOutcome(
+                        # TASK-38963 review r10e-rev3: no endpoint in the log;
+                        # one holding a pasted key went past the file redaction.
+                        logger.info(
+                            f"Model catalog auto-refresh failed for {list_key}: "
+                            f"{error_kind}"
+                        )
+                        outcomes[index] = ProviderRefreshOutcome(
                             provider_list_key=list_key,
                             status="failed",
                             error_kind=error_kind,
-                        ))
+                        )
                         continue
 
                     fresh_ids = [model.model_id for model in result.models]
                     new_ids = tuple(
-                        model_id for model_id in fresh_ids
+                        model_id
+                        for model_id in fresh_ids
                         if model_id not in previous_ids and model_id not in saved_ids
                     )
 
@@ -745,14 +956,19 @@ class LocalLLMProviderCatalogService:
                             self._enforce("llm.catalog.models.persist.local")
                             # Re-read current settings so the append base is the latest file
                             # state, not the startup snapshot.
-                            fresh_providers = self._providers_from_settings(self._settings())
+                            fresh_providers = self._providers_from_settings(
+                                self._settings()
+                            )
                             persist_result = persist_discovered_models_to_settings(
                                 providers_config=fresh_providers,
                                 requested_provider=list_key,
                                 model_ids=new_ids,
                                 save_callback=self.save_discovered_models_callback,
                             )
-                            if persist_result.status == "saved" and persist_result.saved_model_ids:
+                            if (
+                                persist_result.status == "saved"
+                                and persist_result.saved_model_ids
+                            ):
                                 saved_to_config = persist_result.saved_model_ids
                                 if on_config_saved is not None:
                                     on_config_saved()
@@ -773,26 +989,30 @@ class LocalLLMProviderCatalogService:
                             f"Model catalog disk cache skipped for {list_key} "
                             "(reason=validation_error)"
                         )
-                    outcomes.append(ProviderRefreshOutcome(
+                    outcomes[index] = ProviderRefreshOutcome(
                         provider_list_key=list_key,
                         status=status,
                         new_model_ids=new_ids,
                         saved_model_ids=saved_to_config,
                         write_failed=write_failed,
-                    ))
+                    )
                 except Exception as exc:
                     # No traceback: the log file sink runs with diagnose=True, which
                     # would dump frame locals (api_key, headers) into the log file.
                     logger.warning(
-                        f"Model catalog refresh failed for {list_key or requested_key}: "
+                        f"Model catalog refresh failed for {list_key}: "
                         f"{type(exc).__name__}"
                     )
-                    outcomes.append(ProviderRefreshOutcome(
-                        provider_list_key=list_key or requested_key,
-                        status="failed", error_kind="unexpected"))
+                    outcomes[index] = ProviderRefreshOutcome(
+                        provider_list_key=list_key,
+                        status="failed",
+                        error_kind="unexpected",
+                    )
         finally:
             # Keep-set is the configured catalog only: entries for providers no
             # longer in [providers] are pruned even when still requested here.
+            # One prune + save for the whole pass, after all results — not per
+            # provider.
             disk_store.prune(set(catalog))
             try:
                 disk_store.save()
@@ -805,9 +1025,18 @@ class LocalLLMProviderCatalogService:
                     f"(reason={type(exc).__name__})"
                 )
         return RefreshReport(
-            outcomes=tuple(outcomes), disk_write_failed=disk_write_failed
+            outcomes=tuple(
+                outcome
+                if outcome is not None
+                else ProviderRefreshOutcome(
+                    provider_list_key=requested_key,
+                    status="failed",
+                    error_kind="unexpected",
+                )
+                for requested_key, outcome in zip(provider_list_keys, outcomes)
+            ),
+            disk_write_failed=disk_write_failed,
         )
-
     def list_discovered_models(
         self,
         *,
@@ -917,7 +1146,9 @@ class LocalLLMProviderCatalogService:
 
     @staticmethod
     def _providers_from_settings(settings: Mapping[str, Any]) -> dict[str, list[str]]:
-        providers = settings.get("providers", {}) if isinstance(settings, Mapping) else {}
+        providers = (
+            settings.get("providers", {}) if isinstance(settings, Mapping) else {}
+        )
         if not isinstance(providers, Mapping):
             return {}
         return {

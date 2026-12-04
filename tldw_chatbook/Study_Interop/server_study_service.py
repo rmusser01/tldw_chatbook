@@ -3,13 +3,98 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Protocol
 
 from ..runtime_policy.bootstrap import build_runtime_api_client_provider_from_config
 from ..runtime_policy.types import PolicyDeniedError
 
 if TYPE_CHECKING:
-    from ..tldw_api import FlashcardCreateRequest, TLDWAPIClient
+    from ..tldw_api import FlashcardCreateRequest
+
+
+class ServerStudyClient(Protocol):
+    """Client methods ServerStudyService calls (TASK-36953.1)."""
+
+    async def create_flashcard(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_flashcard_deck(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_flashcard_template(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_flashcards_bulk(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def generate_chat_document(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_chat_document_job_status(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def cancel_chat_document_job(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_chat_generated_documents(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_chat_generated_document(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_chat_generated_document(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def save_chat_document_prompt_config(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def get_chat_document_prompt_config(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def bulk_generate_chat_documents(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_chat_document_generation_statistics(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def create_study_pack_job(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_flashcard(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_flashcard_deck(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_flashcard_template(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def end_flashcard_review_session(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def export_flashcards(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def generate_flashcards(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_flashcard(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_flashcard_analytics_summary(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def get_flashcard_asset_content(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_flashcard_assistant(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_flashcard_study_assistant_context(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def get_flashcard_tags(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_flashcard_template(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_next_flashcard_review(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_study_pack(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_study_pack_job_status(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_study_suggestion_snapshot(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_study_suggestion_status(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def import_flashcards(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def import_flashcards_apkg(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def import_flashcards_json(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def import_flashcards_json_file(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def import_flashcards_tsv(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_flashcard_decks(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_flashcard_review_sessions(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def list_flashcard_tag_suggestions(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def list_flashcard_templates(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_flashcards(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_study_pack_jobs(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def preview_structured_qa_import(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def refresh_study_suggestion_snapshot(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def regenerate_study_pack(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def reset_flashcard_scheduling(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def respond_flashcard_assistant(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def respond_flashcard_study_assistant(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def review_flashcard(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def set_flashcard_tags(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def trigger_study_suggestion_action(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def update_flashcard(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_flashcard_deck(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_flashcard_template(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_flashcards_bulk(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def upload_flashcard_asset(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 class ServerStudyService:
@@ -17,7 +102,7 @@ class ServerStudyService:
 
     def __init__(
         self,
-        client: Optional[TLDWAPIClient],
+        client: Optional[ServerStudyClient],
         *,
         client_provider: Any | None = None,
         policy_enforcer: Any | None = None,
@@ -52,7 +137,7 @@ class ServerStudyService:
             policy_enforcer=policy_enforcer,
         )
 
-    def _require_client(self) -> TLDWAPIClient:
+    def _require_client(self) -> ServerStudyClient:
         if self.client is not None:
             return self.client
         if self.client_provider is not None:
@@ -164,9 +249,20 @@ class ServerStudyService:
     async def list_decks(
         self, *, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
+        return await self._deck_page(limit, offset)
+
+    async def list_scoped_decks(
+        self, *, workspace_id: str | None, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        """Request one global or workspace page before the server applies its limit."""
+        return await self._deck_page(
+            limit, offset, workspace_id=workspace_id, include_workspace_items=False
+        )
+
+    async def _deck_page(self, limit: int, offset: int, **scope: Any) -> list[dict[str, Any]]:
         self._enforce(self._deck_action_id("list"))
         response = await self._require_client().list_flashcard_decks(
-            limit=limit, offset=offset
+            limit=limit, offset=offset, **scope
         )
         return [self._model_to_dict(item) for item in list(response or [])]
 
@@ -272,11 +368,6 @@ class ServerStudyService:
         response = await self._require_client().get_flashcard(card_id)
         return self._model_to_dict(response)
 
-
-
-
-
-
     async def list_review_sessions(
         self,
         *,
@@ -355,8 +446,6 @@ class ServerStudyService:
         )
         return self._model_to_dict(response)
 
-
-
     async def create_flashcards_bulk(
         self, cards: list[Mapping[str, Any]]
     ) -> dict[str, Any]:
@@ -365,8 +454,6 @@ class ServerStudyService:
             [self._flashcard_create_request(card) for card in cards]
         )
         return self._model_to_dict(response)
-
-
 
     async def import_flashcards(
         self,
@@ -406,13 +493,6 @@ class ServerStudyService:
             max_items=max_items,
             max_field_length=max_field_length,
         )
-
-
-
-
-
-
-
 
     async def move_flashcard(
         self,
@@ -825,6 +905,90 @@ class ServerStudyService:
         self._enforce(self._deck_action_id("update"))
         response = await self._require_client().end_flashcard_review_session(
             review_session_id
+        )
+        return self._model_to_dict(response)
+
+    async def generate_study_document(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..tldw_api.chat_documents_schemas import GenerateDocumentRequest
+
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().generate_chat_document(
+            GenerateDocumentRequest.model_validate(payload)
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document_job_status(self, job_id: str) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().get_chat_document_job_status(job_id)
+        return self._model_to_dict(response)
+
+    async def cancel_study_document_job(self, job_id: str) -> dict[str, Any]:
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().cancel_chat_document_job(job_id)
+        return self._model_to_dict(response)
+
+    async def list_study_documents(
+        self,
+        *,
+        conversation_id: str | None = None,
+        document_type: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().list_chat_generated_documents(
+            conversation_id=conversation_id, document_type=document_type, limit=limit
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document(self, document_id: int) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().get_chat_generated_document(document_id)
+        return self._model_to_dict(response)
+
+    async def delete_study_document(self, document_id: int) -> dict[str, Any]:
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().delete_chat_generated_document(
+            document_id
+        )
+        return self._model_to_dict(response)
+
+    async def save_study_document_prompt_config(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..tldw_api.chat_documents_schemas import SavePromptConfigRequest
+
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().save_chat_document_prompt_config(
+            SavePromptConfigRequest.model_validate(payload)
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document_prompt_config(
+        self, document_type: str
+    ) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = await self._require_client().get_chat_document_prompt_config(
+            document_type
+        )
+        return self._model_to_dict(response)
+
+    async def bulk_generate_study_documents(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..tldw_api.chat_documents_schemas import BulkGenerateRequest
+
+        self._enforce("study.guides.launch.server")
+        response = await self._require_client().bulk_generate_chat_documents(
+            BulkGenerateRequest.model_validate(payload)
+        )
+        return self._model_to_dict(response)
+
+    async def get_study_document_statistics(self) -> dict[str, Any]:
+        self._enforce("study.guides.observe.server")
+        response = (
+            await self._require_client().get_chat_document_generation_statistics()
         )
         return self._model_to_dict(response)
 

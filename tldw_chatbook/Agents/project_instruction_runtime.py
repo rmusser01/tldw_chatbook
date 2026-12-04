@@ -10,11 +10,16 @@ from copy import deepcopy
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
+from loguru import logger
 
-from .agent_models import ToolCall
+from tldw_chatbook.Provider_Contract.provider_continuation import EPHEMERAL_ORIGIN_KEY
+
+from .agent_models import (
+    PathAwareToolProvider,
+    ToolCall,
+)
 from .project_instruction_resolver import (
     InstructionPromotionSnapshot,
     InstructionPromotionSnapshotError,
@@ -25,6 +30,7 @@ from .project_instruction_resolver import (
     capture_binding_root_identity,
     path_is_excluded,
 )
+from tldw_chatbook.Tools.remote_root_types import RemoteRoot
 
 __all__ = [
     "PROJECT_INSTRUCTION_ROW_KEY",
@@ -36,7 +42,8 @@ __all__ = [
     "build_project_instruction_deferral_rows",
     "path_is_excluded",
 ]
-from .tool_catalog import PathAwareToolProvider, ToolCatalogRegistry
+if TYPE_CHECKING:
+    from .tool_catalog import ToolCatalogRegistry
 
 PROJECT_INSTRUCTION_ROW_KEY = "_chatbook_project_instruction_row_key"
 _PROJECT_INSTRUCTION_ORIGIN = "project_instructions"
@@ -163,7 +170,7 @@ def build_project_instruction_deferral_rows(
         {
             "role": "tool",
             "tool_call_id": call.call_id,
-            "name": call.name,
+            **({"name": call.name} if not call.call_id else {}),
             "content": _DEFERRAL_TEXT,
         }
         for call in calls
@@ -281,9 +288,16 @@ class InstructionActivationLedger:
             raise ValueError("nested_max_bytes must be non-negative")
         self._lock = threading.RLock()
         self._snapshot = snapshot
-        self._resolver = resolver or ProjectInstructionResolver()
+        # Task 19: a REMOTE snapshot carries its executor-backed IO; the
+        # ledger's nested resolution and identity capture route through
+        # it, and a remote root without a reader fails closed exactly
+        # like an unresolvable local chain.
+        self._remote_io = getattr(snapshot, "remote_io", None)
+        self._resolver = resolver or ProjectInstructionResolver(
+            remote_io=self._remote_io
+        )
         self._binding_root_identity = capture_binding_root_identity(
-            snapshot.binding_root
+            snapshot.binding_root, remote_io=self._remote_io
         )
         self._nested_max_bytes = nested_max_bytes
         self._remaining_nested_bytes = nested_max_bytes
@@ -341,6 +355,11 @@ class InstructionActivationLedger:
         relative = Path(target_relative_path)
         if relative.name not in {"AGENTS.md", "AGENTS.override.md"}:
             raise InstructionPromotionSnapshotError("ineligible_target")
+        if isinstance(self._snapshot.binding_root, RemoteRoot):
+            # Task 19 boundary: promotion is local-only in v1 (the
+            # resolver refuses remote targets fail-closed); refuse here
+            # BEFORE any laptop-path work on the remote descriptor.
+            raise InstructionPromotionSnapshotError("ineligible_target")
         try:
             from tldw_chatbook.Utils.path_validation import validate_path
 
@@ -370,6 +389,13 @@ class InstructionActivationLedger:
         self, prepared: InstructionPromotionSnapshot
     ) -> PromotionSnapshotRevalidation:
         """Recompute and compare every authority-bearing snapshot field."""
+        if isinstance(self._snapshot.binding_root, RemoteRoot) or isinstance(
+            prepared.binding_root, RemoteRoot
+        ):
+            # Remote promotion is never created (see snapshot_promotion_target)
+            # and always revalidates ineligible — before any path work on
+            # the remote descriptor.
+            return PromotionSnapshotRevalidation(False, "ineligible_target")
         if (
             prepared.binding_id != self._snapshot.binding_id
             or prepared.locator_fingerprint != self._snapshot.locator_fingerprint
@@ -470,9 +496,7 @@ class InstructionActivationLedger:
                     if target.path is None:
                         continue
                     path = target.path.absolute()
-                    call_targets.add(
-                        path.parent if target.kind == "exact" else path
-                    )
+                    call_targets.add(path.parent if target.kind == "exact" else path)
             except Exception:  # noqa: BLE001 - untrusted provider mapping boundary
                 outside = True
                 continue
@@ -836,3 +860,28 @@ def _is_safe_relative_label(value: str) -> bool:
         and ".." not in posix.parts
         and ".." not in windows.parts
     )
+
+
+def consent_decision(confirm: Callable[[Any], object] | None, snapshot: Any) -> str:
+    """Ask the project-instruction consent callback, failing closed.
+
+    Args:
+        confirm: The run's consent callback, or None when it has none.
+        snapshot: The instruction snapshot the callback decides on.
+
+    Returns:
+        ``"proceed"``, ``"cancel"`` or ``"disable"``. A missing callback, an
+        unknown answer or a raising callback cancels; a raise is logged by
+        exception type only, never its text (TASK-41312).
+    """
+    if confirm is None:
+        return "cancel"
+    try:
+        decision = confirm(snapshot)
+    except Exception as exc:  # noqa: BLE001 - consent failures are content-free
+        logger.warning(
+            "project instruction consent failed; run cancelled (exception_type={})",
+            type(exc).__name__,
+        )
+        return "cancel"
+    return decision if decision in {"proceed", "cancel", "disable"} else "cancel"

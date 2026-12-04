@@ -37,6 +37,7 @@ from tldw_chatbook.Notes.file_notes_git_push import (
     PushCandidateProjection,
     PushDestinationProjection,
 )
+from tldw_chatbook.Notes.note_folder_models import NoteFolderChildPage
 from tldw_chatbook.Prompt_Management.prompt_variables import (
     PromptVariableApplication,
 )
@@ -54,7 +55,10 @@ from tldw_chatbook.UI.Library_Modules.prompt_collections import (
 from tldw_chatbook.UI.Library_Modules.skill_import_choice_modal import (
     SkillImportChoiceModal,
 )
-from tldw_chatbook.UI.Screens.skills_screen import (
+from tldw_chatbook.Notes.recovery_review import NotesRecoveryReview
+from tldw_chatbook.Skills_Interop.recovery_activation import RecoveryReview
+from tldw_chatbook.UI.Library_Modules.skills_trust_modals import (
+    SkillRecoveryReviewModal,
     SkillTrustBootstrapModal,
     SkillTrustPassphraseModal,
 )
@@ -75,12 +79,15 @@ from tldw_chatbook.Widgets.Library.library_file_notes_git_panel import (
 )
 from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
     FileNotesConflictCompareDialog,
+    FileNotesHistoryDialog,
     FileNotesRootDetailsDialog,
 )
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderNameDialog,
     LibraryNoteFolderTargetDialog,
+    LibraryNoteKeywordDialog,
 )
+from tldw_chatbook.Widgets.Library.notes_recovery_dialog import NotesRecoveryDialog
 from tldw_chatbook.Widgets.Library.library_review_set_picker import (
     LibraryReviewSetPickerDialog,
 )
@@ -189,6 +196,17 @@ def _model_install_modal() -> ModelInstallModal:
     return ModelInstallModal(report, model_label="Library contract")
 
 
+async def _no_note_folders(_query: str, _offset: int) -> NoteFolderChildPage:
+    """The folder picker's loader over a profile with no folders yet."""
+    return NoteFolderChildPage(
+        folders=(),
+        total_folders=0,
+        start_offset=0,
+        previous_offset=None,
+        next_offset=None,
+    )
+
+
 def _contract_prompt_collection_modal() -> PromptCollectionManagerModal:
     async def load(*, query: str, offset: int):
         del offset
@@ -262,6 +280,21 @@ def _contract_conflict_compare_dialog() -> FileNotesConflictCompareDialog:
     return FileNotesConflictCompareDialog("note.md", comparison)
 
 
+def _contract_notes_recovery_dialog() -> NotesRecoveryDialog:
+    async def approve(_review: object) -> None:
+        raise AssertionError("pairing approval was not requested")
+
+    review = NotesRecoveryReview(
+        "file_notes",
+        "fixture",
+        Path("/tmp"),
+        (("note.md", "retained"),),
+        (),
+        (),
+    )
+    return NotesRecoveryDialog(review, current=lambda: True, approve=approve)
+
+
 _FOCUS_POSTCONDITION = "restore the exact eligible opener identity"
 
 
@@ -316,6 +349,53 @@ LIBRARY_MODAL_CONTRACTS = (
         _FOCUS_POSTCONDITION,
         None,
     ),
+    # TASK-38985: the restored-skills review b5251e9a6e added (TASK-32628).
+    LibraryModalContract(
+        SkillRecoveryReviewModal,
+        lambda: SkillRecoveryReviewModal(
+            RecoveryReview("fixture", (), ("/tmp", 0, 0), (), (), (), "fixture"),
+            Path("/tmp/library-modal-contract-skills-trust"),
+            lambda: True,
+        ),
+        "#skills-recovery-review",
+        "#skills-recovery-cancel",
+        _assert_none,
+        bool,
+        _assert_exact(True),
+        None,
+        _FOCUS_POSTCONDITION,
+        None,
+    ),
+    # TASK-38985: the File Notes revision history d521686cb8 added
+    # (task-34381), hidden behind the two recovery reviews' aborts.
+    LibraryModalContract(
+        FileNotesHistoryDialog,
+        lambda: FileNotesHistoryDialog(
+            "note.md", (), "note-restored.md", None, 0  # type: ignore[arg-type]
+        ),
+        "#file-notes-history-dialog",
+        "#file-notes-history-close",
+        _assert_none,
+        type(None),
+        None,
+        None,
+        _FOCUS_POSTCONDITION,
+        None,
+    ),
+    # TASK-38985: the File Notes pairing review b5251e9a6e added (TASK-32628),
+    # hidden behind the SkillRecoveryReviewModal abort until that row landed.
+    LibraryModalContract(
+        NotesRecoveryDialog,
+        _contract_notes_recovery_dialog,
+        "#notes-recovery-dialog",
+        "#notes-recovery-close",
+        _assert_none,
+        type(None),
+        None,
+        None,
+        _FOCUS_POSTCONDITION,
+        None,
+    ),
     LibraryModalContract(
         ModelInstallModal,
         _model_install_modal,
@@ -359,7 +439,8 @@ LIBRARY_MODAL_CONTRACTS = (
         "#cancel",
         _assert_none,
         Path,
-        _assert_exact(Path("/tmp")),
+        # The picker returns its location made absolute (not resolved): C:\tmp on Windows.
+        _assert_exact(Path("/tmp").absolute()),
         None,
         _FOCUS_POSTCONDITION,
         None,
@@ -388,10 +469,24 @@ LIBRARY_MODAL_CONTRACTS = (
         _FOCUS_POSTCONDITION,
         None,
     ),
+    # TASK-34000.29 (N-14): the bulk keyword dialog (the folder-name dialog's
+    # chrome, so the same content id and Cancel).
+    LibraryModalContract(
+        LibraryNoteKeywordDialog,
+        lambda: LibraryNoteKeywordDialog(title="Add a keyword to 2 notes"),
+        "#library-note-folder-name-dialog",
+        "#library-note-folder-dialog-cancel",
+        _assert_none,
+        str,
+        _assert_exact("travel"),
+        None,
+        _FOCUS_POSTCONDITION,
+        None,
+    ),
     LibraryModalContract(
         LibraryNoteFolderTargetDialog,
         lambda: LibraryNoteFolderTargetDialog(
-            title="Move note", folders=(), include_root=True
+            title="Move note", loader=_no_note_folders, include_root=True
         ),
         "#library-note-folder-target-dialog",
         "#library-note-folder-target-cancel",
@@ -652,6 +747,12 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
         SkillTrustBootstrapModal,
     ),
     _edge(
+        _LIBRARY_SCREEN_FILE,
+        "LibraryScreen",
+        "_review_restored_skill_trust",
+        SkillRecoveryReviewModal,
+    ),
+    _edge(
         _PROMPTS_CONTROLLER_FILE,
         "LibraryPromptsController",
         "handle_library_prompts_import_browse",
@@ -687,11 +788,13 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
         "_push_library_note_import_picker",
         FileOpen,
     ),
+    # TASK-38985: the lasting-folder picker became a SelectDirectory while the
+    # discovery walk was aborting earlier, so this edge went stale unseen.
     _edge(
         _NOTES_CONTROLLER_FILE,
         "LibraryNotesController",
         "handle_library_notes_lasting_folder_requested",
-        FileOpen,
+        SelectDirectory,
     ),
     _edge(
         _INGEST_CONTROLLER_FILE,
@@ -759,6 +862,28 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
         "_choose_library_notes_placement_target",
         LibraryNoteFolderTargetDialog,
     ),
+    # TASK-34000.29 (N-14): the select strip's Actions… -- bulk Move and the
+    # bulk keyword pair.
+    _edge(
+        _NOTES_CONTROLLER_FILE,
+        "LibraryNotesController",
+        "_choose_library_notes_bulk_move_target",
+        LibraryNoteFolderTargetDialog,
+    ),
+    _edge(
+        _NOTES_CONTROLLER_FILE,
+        "LibraryNotesController",
+        "_ask_library_notes_bulk_keyword",
+        LibraryNoteKeywordDialog,
+    ),
+    # TASK-34000.29 (N-29, part 8b): Delete forever's confirm in Recently
+    # deleted. Undeclared until TASK-38985's walk stopped aborting before it.
+    _edge(
+        _NOTES_CONTROLLER_FILE,
+        "LibraryNotesController",
+        "handle_library_notes_trash_delete",
+        ConfirmationDialog,
+    ),
     _edge(
         _COLLECTIONS_FILE,
         "LibraryPromptCollectionsController",
@@ -788,6 +913,18 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
         "LibraryFileNotesWorkspace",
         "_show_root_details",
         FileNotesRootDetailsDialog,
+    ),
+    _edge(
+        _FILE_NOTES_WORKSPACE_FILE,
+        "LibraryFileNotesWorkspace",
+        "_review_pairing",
+        NotesRecoveryDialog,
+    ),
+    _edge(
+        _FILE_NOTES_WORKSPACE_FILE,
+        "LibraryFileNotesWorkspace",
+        "_show_history",
+        FileNotesHistoryDialog,
     ),
     _edge(
         _FILE_NOTES_WORKSPACE_FILE,
@@ -942,6 +1079,7 @@ ORDINARY_LIBRARY_MODAL_CONTRACTS = (
     (ModelInstallModal, ".model-install-modal"),
     (PromptDeleteConfirmationModal, "#prompt-delete-modal"),
     (LibraryNoteFolderNameDialog, "#library-note-folder-name-dialog"),
+    (LibraryNoteKeywordDialog, "#library-note-folder-name-dialog"),
     (LibraryNoteFolderTargetDialog, "#library-note-folder-target-dialog"),
     (WorkspaceCreateModal, "#workspace-create-modal"),
 )
@@ -1195,7 +1333,8 @@ async def test_authorization_endpoint_details_nested_modal_dismissal_restores_fo
 
 
 def test_library_modal_contract_ordinary_modals_adopt_safe_dismissal() -> None:
-    assert len(ORDINARY_LIBRARY_MODAL_CONTRACTS) == 7
+    # 7 -> 8 (2026-10-26, TASK-34000.29 N-14): LibraryNoteKeywordDialog.
+    assert len(ORDINARY_LIBRARY_MODAL_CONTRACTS) == 8
     for modal_type, content_selector in ORDINARY_LIBRARY_MODAL_CONTRACTS:
         assert issubclass(modal_type, SafeModalDismissMixin)
         assert modal_type.SAFE_MODAL_CONTENT == content_selector
@@ -1592,7 +1731,7 @@ async def test_stable_focus_leaves_unusable_identity_to_revealed_screen_policy(
 def _production_owner_sources() -> dict[str, str]:
     repository_root = Path(__file__).resolve().parents[2]
     return {
-        scope.owner_file: (repository_root / scope.owner_file).read_text()
+        scope.owner_file: (repository_root / scope.owner_file).read_text(encoding="utf-8")
         for scope in _SUPPORTED_OWNER_SCOPES
     }
 
@@ -1616,7 +1755,9 @@ def test_library_modal_contract_table_covers_every_discovered_concrete_type() ->
     contract_types = [row.concrete_type for row in LIBRARY_MODAL_CONTRACTS]
     edge_types = {edge.concrete_type for edge in LIBRARY_MODAL_LAUNCH_EDGES}
 
-    assert len(contract_types) == len(set(contract_types)) == 21
+    # 24 -> 25 (TASK-34000.29 N-14, 2026-10-26; rebased 2026-11-06 onto
+    # TASK-38985's 24): LibraryNoteKeywordDialog.
+    assert len(contract_types) == len(set(contract_types)) == 25
     assert edge_types == set(contract_types)
     assert set(ENHANCED_PICKER_COMPATIBILITY_TYPES).isdisjoint(contract_types)
     assert {SessionGitTrustDialog}.issubset(contract_types)
@@ -1674,7 +1815,11 @@ def test_library_modal_inventory_matches_declared_edges_bidirectionally() -> Non
     declared = set(LIBRARY_MODAL_LAUNCH_EDGES)
 
     _assert_exact_library_modal_inventory(discovered, declared)
-    assert len(discovered) == len(declared) == 35
+    # 38 -> 40 (TASK-34000.29 N-14, 2026-10-26; rebased 2026-11-06 onto
+    # TASK-38985's 38): bulk Move and bulk keyword. 40 -> 41 (2026-11-06):
+    # Delete forever's confirm (TASK-34000.29 part 8b), which the walk now
+    # reaches.
+    assert len(discovered) == len(declared) == 41
 
 
 @pytest.mark.parametrize(
@@ -1888,12 +2033,18 @@ async def _drive_public_positive(modal: ModalScreen[Any], pilot: Any) -> None:
         modal.query_one("#skill-trust-bootstrap-input", Input).value = "secret"
         modal.query_one("#skill-trust-bootstrap-confirm-input", Input).value = "secret"
         await pilot.click("#skill-trust-bootstrap-submit")
+    elif isinstance(modal, SkillRecoveryReviewModal):
+        await pilot.click("#skills-recovery-continue")
     elif isinstance(modal, ModelInstallModal):
         await pilot.click("#model-install-confirm")
     elif isinstance(modal, (FileOpen, FileSave, SelectDirectory)):
         await pilot.click("#select")
     elif isinstance(modal, PromptDeleteConfirmationModal):
         await pilot.click("#prompt-delete-confirm")
+    elif isinstance(modal, LibraryNoteKeywordDialog):
+        # Before its base class's branch: the keyword dialog IS one.
+        modal.query_one("#library-note-folder-name", Input).value = " travel "
+        await pilot.click("#library-note-folder-dialog-confirm")
     elif isinstance(modal, LibraryNoteFolderNameDialog):
         modal.query_one("#library-note-folder-name", Input).value = "Folder"
         await pilot.click("#library-note-folder-dialog-confirm")

@@ -197,6 +197,147 @@ def native_config_capture(tmp_path, monkeypatch):
     return module, authority, state, config
 
 
+def _capture_capacity_witness(module, monkeypatch, prefix, *, refuse=False):
+    """Check that adding a payload never re-stats earlier captured payloads."""
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery import space
+
+    native_os, capacity = module.os, space.require_capacity
+    stat = native_os.stat
+    counts, previous, checkpoints = {}, {}, []
+
+    def observed(path, *args, **kwargs):
+        result = stat(path, *args, **kwargs)
+        if isinstance(path, (str, Path)):
+            path = Path(path)
+            if path.parent.name == "payload" and path.parent.parent.name.startswith(
+                prefix
+            ):
+                counts[path] = counts.get(path, 0) + 1
+        return result
+
+    def checked(requirements):
+        # SQLite snapshot preparation also checks this root's capacity. Observe
+        # only the capture module's per-payload accounting checkpoints.
+        roots = (
+            [path for path in requirements if Path(path).name.startswith(prefix)]
+            if sys._getframe(1).f_globals is vars(module)
+            else []
+        )
+        if roots:
+            assert len(roots) == 1
+            assert all(counts[path] == count for path, count in previous.items())
+            assert requirements[roots[0]] == sum(stat(path).st_size for path in counts)
+            checkpoints.append(requirements[roots[0]])
+            if refuse and len(checkpoints) == 2:
+                monkeypatch.setattr(
+                    space.shutil,
+                    "disk_usage",
+                    lambda _: SimpleNamespace(free=space._MARGIN),
+                )
+        capacity(requirements)
+        if roots:
+            previous.update(counts)
+
+    class ObservedOS:
+        def __getattr__(self, name):
+            return observed if name == "stat" else getattr(native_os, name)
+
+    # Keep the native os.stat callable's capability identity intact for SQLite.
+    monkeypatch.setattr(module, "os", ObservedOS())
+    monkeypatch.setattr(space, "require_capacity", checked)
+    return checkpoints
+
+
+@pytest.mark.parametrize("refuse", [False, True])
+def test_capture_accounts_each_payload_once_and_checks_remaining_capacity(
+    tmp_path, native_config_capture, monkeypatch, refuse
+):
+    from contextlib import nullcontext
+
+    from tldw_chatbook.Backup_Recovery.inventory import classify_entries
+
+    module, authority, state, config = native_config_capture
+    items = list(state[0].items)
+    for number in range(2):
+        sibling = config.parent / f"config-{number}.toml"
+        sibling.write_bytes(config.read_bytes())
+        sibling.chmod(0o600)
+        items.append(
+            StorageItem(
+                "config", f"profile:test-{number}:config", sibling, "included", ()
+            )
+        )
+    state[0] = classify_entries(tuple(items))
+    checkpoints = _capture_capacity_witness(
+        module, monkeypatch, "capture-", refuse=refuse
+    )
+    with (
+        authority.maintenance(("core", "bootstrap.unbound"), 1) as session,
+        pytest.raises(ValueError, match="insufficient_space")
+        if refuse
+        else nullcontext(),
+    ):
+        module._capture_under_maintenance(
+            session,
+            (config,),
+            state[0].scope_digest,
+            tmp_path / "backup.zip",
+            options={"staging_parent": tmp_path},
+            cancel=Event(),
+        )
+    assert len(checkpoints) == (2 if refuse else 3)
+
+
+@pytest.mark.parametrize("after_credentials", [False, True])
+def test_capture_refuses_actual_payload_growth_before_and_after_credentials(
+    tmp_path, native_config_capture, monkeypatch, after_credentials
+):
+    from tldw_chatbook.Backup_Recovery import credentials, owner_registry
+
+    module, authority, state, config = native_config_capture
+    original_bytes = config.read_bytes()
+    if after_credentials:
+        original = credentials.process_credentials
+
+        def grow(stage, inventory, **kwargs):
+            result = original(stage, inventory, **kwargs)
+            inventory.items[0].path.write_bytes(original_bytes + b"# growth\n" * 100)
+            return result
+
+        monkeypatch.setattr(credentials, "process_credentials", grow)
+    else:
+        adapter = owner_registry._adapters["config"]
+        original = adapter.capture
+
+        def grow(item, destination, cancel):
+            original(item, destination, cancel)
+            destination.write_bytes(original_bytes + b"# growth\n" * 100)
+
+        monkeypatch.setattr(adapter, "capture", grow)
+    with (
+        authority.maintenance(("core", "bootstrap.unbound"), 1) as session,
+        pytest.raises(module.CaptureReviewRequired) as error,
+    ):
+        module._capture_under_maintenance(
+            session,
+            (config,),
+            state[0].scope_digest,
+            tmp_path / "backup.zip",
+            options={
+                "staging_parent": tmp_path,
+                "byte_budget": len(original_bytes) + 1,
+            },
+            cancel=Event(),
+        )
+    assert error.value.issues == ("capture_budget_changed",)
+    assert config.read_bytes() == original_bytes
+    assert not list(tmp_path.glob("capture-*"))
+
+
 @pytest.mark.parametrize("failure", ["scope", "budget", "cancel", "dependency"])
 def test_native_capture_refuses_changed_or_unavailable_boundary(
     tmp_path, native_config_capture, failure
@@ -356,6 +497,68 @@ def test_native_encrypted_capture_material_remains_available(
     ).read_bytes()
 
 
+@pytest.mark.parametrize(
+    "readable, omitted, consistency",
+    [(True, False, "coherent"), (False, False, "partial"), (True, True, "partial")],
+)
+def test_manual_credential_readiness_is_separate_from_snapshot_consistency(
+    tmp_path, native_config_capture, monkeypatch, readable, omitted, consistency
+):
+    from types import SimpleNamespace
+
+    from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
+    from tldw_chatbook.Backup_Recovery import credentials
+    from tldw_chatbook.Backup_Recovery.capture import CaptureReviewRequired
+    from tldw_chatbook.Backup_Recovery.inventory import classify_entries
+
+    backend = FakeKeyring()
+    if readable:
+        backend.set_password("tldw_chatbook_videogen", "minimax", "synthetic-manual")
+    monkeypatch.setattr(
+        credentials, "_credential_store", lambda: SimpleNamespace(_keyring=backend)
+    )
+    module, authority, state, config = native_config_capture
+    config.write_text(
+        '[general]\nusers_name="fixture"\n[video_generation]\nminimax="configured"\n'
+    )
+    if omitted:
+        state[0] = classify_entries(
+            (
+                *state[0].items,
+                StorageItem("unknown", "unknown", None, "unsupported", ()),
+            )
+        )
+    options = {
+        "staging_parent": tmp_path,
+        "credential_mode": "include",
+        "encrypted": True,
+        "allow_partial": omitted,
+    }
+    with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
+        with pytest.raises(CaptureReviewRequired) as review:
+            module._capture_under_maintenance(
+                session,
+                (config,),
+                state[0].scope_digest,
+                tmp_path / "new.tldw-backup",
+                options=options,
+                cancel=Event(),
+            )
+        options["acknowledged_credential_issues"] = review.value.issues
+        result = module._capture_under_maintenance(
+            session,
+            (config,),
+            state[0].scope_digest,
+            tmp_path / "new.tldw-backup",
+            options=options,
+            cancel=Event(),
+        )
+    document = json.loads(result.manifest_bytes)
+    assert not result.inventory.complete
+    assert set(review.value.issues) <= set(document["report"]["lines"])
+    assert document["consistency"] == consistency
+
+
 def test_capture_options_reject_unknown_before_source_work():
     from tldw_chatbook.Backup_Recovery.capture import _capture_options
 
@@ -459,3 +662,111 @@ def test_mixed_recovered_owner_does_not_claim_payload_sidecars(tmp_path):
         "recovered.media", "profile:test:recovered.media:asset", payload, "included", ()
     )
     assert _sqlite_sidecars((item,), recovery_adapters()) == ()
+
+
+def _private_root(tmp_path):
+    import os
+
+    # `pinned_directory` opens every component O_NOFOLLOW, and /var is a
+    # symlink on macOS, so the root must already be resolved.
+    root = tmp_path.resolve()
+    os.chmod(root, 0o700)
+    return root
+
+
+def test_chunked_copy_resolves_its_volume_once_not_once_per_chunk(tmp_path):
+    """Restore staging paid a full path walk per 64 KiB chunk.
+
+    Tier-2 review S25 (measured): `require_capacity` calls `_volume`, which
+    enters `pinned_directory` and opens EVERY path component from `/` with
+    O_RDONLY|O_DIRECTORY|O_NOFOLLOW and fstats each, before the
+    `shutil.disk_usage` it exists to guard -- 51-89x that call's cost. Both
+    `staging._copy` and the payload-extraction loop did it once per chunk, so a
+    20 GiB restore paid ~27 s of pure re-walking on the wall-clock path the
+    user watches. A destination held open for writing cannot change volume
+    mid-copy. The per-chunk free-space CHECK is kept; only the resolution is
+    hoisted.
+    """
+    import os
+    import threading
+
+    from tldw_chatbook.Backup_Recovery import native_files, space, staging
+
+    root = _private_root(tmp_path)
+    source = root / "src.bin"
+    source.write_bytes(b"x" * (64 * 1024 * 40 + 7))  # 41 chunks
+    os.chmod(source, 0o600)
+    destination_dir = root / "out"
+    native_files.create_private_directory(destination_dir)
+
+    calls = {"n": 0}
+    original = space.pinned_directory
+
+    def counting(path):
+        calls["n"] += 1
+        return original(path)
+
+    space.pinned_directory = counting
+    try:
+        total, _digest = staging._copy(
+            source, destination_dir / "copy.bin", threading.Event()
+        )
+    finally:
+        space.pinned_directory = original
+
+    assert total == source.stat().st_size
+    # One for the source pin, one for the destination volume. Never 41.
+    assert calls["n"] <= 3, f"{calls['n']} path walks for 41 chunks"
+
+
+def test_held_capacity_still_refuses_a_volume_that_fills_mid_copy(tmp_path):
+    """Hoisting the resolution must not weaken the check itself."""
+    import shutil
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery import space
+
+    check = space.held_capacity(_private_root(tmp_path))
+
+    free = {"value": space._MARGIN + 100}
+    original = shutil.disk_usage
+    shutil.disk_usage = lambda _: SimpleNamespace(free=free["value"])
+    try:
+        check(60)
+        free["value"] = space._MARGIN + 10
+        with pytest.raises(ValueError, match="insufficient_space"):
+            check(60)
+        with pytest.raises(ValueError, match="invalid_capacity_requirement"):
+            check(-1)
+    finally:
+        shutil.disk_usage = original
+
+
+def test_held_capacity_refuses_an_ancestor_that_is_no_longer_the_pinned_one(tmp_path):
+    """Qodo #2811.9: a cached pathname is not a binding to a filesystem.
+
+    ``held_capacity`` resolves the destination's volume once and then closes
+    the pinned descriptor, keeping only the ancestor's NAME for the per-chunk
+    ``shutil.disk_usage``. Rename that ancestor away and stand a different
+    directory in its place and the loop measures the impostor's free space
+    while the caller's still-open destination descriptor writes to the
+    original filesystem -- a restore can then exhaust the real volume with
+    every check reporting room. The identity the pin established must be
+    re-proved, not assumed.
+    """
+    import os
+
+    from tldw_chatbook.Backup_Recovery import native_files, space
+
+    root = _private_root(tmp_path)
+    destination = root / "out"
+    native_files.create_private_directory(destination)
+
+    check = space.held_capacity(destination)
+    check(0)  # Same directory, plenty of room: no complaint.
+
+    os.rename(destination, root / "moved")
+    native_files.create_private_directory(destination)  # Same name, new inode.
+
+    with pytest.raises(ValueError, match="capacity_volume_unavailable"):
+        check(0)

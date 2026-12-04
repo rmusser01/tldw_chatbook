@@ -40,6 +40,7 @@ from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from Tests.console_provider_doubles import persisted_console_store
+from Tests.Chat.console_controller_factory import bind_app
 
 
 def _wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
@@ -69,7 +70,7 @@ def make_controller() -> Callable[[], ConsoleChatController]:
     def _make() -> ConsoleChatController:
         store = persisted_console_store()
         controller = ConsoleChatController(store=store, provider_gateway=object())
-        controller.app = _FakeApp()
+        bind_app(controller, _FakeApp())
         controller.pending_worktree_merge_payloads = []
         controller.set_pending_worktree_merge = (
             controller.pending_worktree_merge_payloads.append
@@ -80,7 +81,7 @@ def make_controller() -> Callable[[], ConsoleChatController]:
     yield _make
 
     for controller in made:
-        # ADR-067's no-deadline default means a round left armed at test
+        # ADR-314's no-deadline default means a round left armed at test
         # end would hang its non-daemon worker thread forever otherwise --
         # `begin_shutdown()` sets the signal the round's poll loop checks.
         controller.begin_shutdown()
@@ -92,7 +93,7 @@ def make_controller() -> Callable[[], ConsoleChatController]:
 def test_no_ui_bridge_denies_immediately(make_controller):
     """Headless must fail closed at once, not block for the full timeout."""
     controller = make_controller()
-    controller.app = None
+    bind_app(controller, None)
     controller.set_pending_worktree_merge = None
     decision = controller.request_worktree_merge_confirm({"handle_id": "h1"})
     assert decision == {"allow": False}
@@ -316,6 +317,7 @@ def _console_plan(*, worktree_merge_enabled: bool | None = None, fleet_max_live=
     return build_console_first_request_plan(**kwargs)
 
 
+@pytest.mark.bootstrap_profile
 def test_console_plan_offers_worktree_mutation_schemas_when_confirm_enabled():
     plan = _console_plan(worktree_merge_enabled=True, fleet_max_live=2)
     names = [schema.name for schema in plan.schemas.runtime_schemas]
@@ -326,6 +328,7 @@ def test_console_plan_offers_worktree_mutation_schemas_when_confirm_enabled():
     assert "discard_agent_worktree" in names
 
 
+@pytest.mark.bootstrap_profile
 def test_console_plan_omits_worktree_merge_schemas_when_flag_is_omitted():
     """Default (flag not passed) must match the pre-fix-round-2 behavior
     for every caller that hasn't been taught about the confirm surface --
@@ -400,6 +403,7 @@ def _capture_run_turn_kwargs(
     return captured
 
 
+@pytest.mark.bootstrap_profile
 def test_bridge_forwards_the_confirm_kwarg_to_run_turn(tmp_path, monkeypatch):
     def confirm(payload: dict[str, Any]) -> dict[str, bool]:
         return {"allow": True}
@@ -410,6 +414,7 @@ def test_bridge_forwards_the_confirm_kwarg_to_run_turn(tmp_path, monkeypatch):
     assert captured.get("request_worktree_merge_confirm") is confirm
 
 
+@pytest.mark.bootstrap_profile
 def test_bridge_forwards_none_when_omitted(tmp_path, monkeypatch):
     """`AgentService.run_turn` defaults this kwarg to None -- a caller that
     never passes it (e.g. no UI wired) must not accidentally forward some
@@ -482,6 +487,7 @@ def _capture_first_request_plan_kwargs(
     return captured
 
 
+@pytest.mark.bootstrap_profile
 def test_bridge_enables_worktree_merge_disclosure_when_confirm_is_wired(
     tmp_path, monkeypatch
 ):
@@ -494,6 +500,7 @@ def test_bridge_enables_worktree_merge_disclosure_when_confirm_is_wired(
     assert captured.get("worktree_merge_enabled") is True
 
 
+@pytest.mark.bootstrap_profile
 def test_bridge_disables_worktree_merge_disclosure_when_confirm_is_absent(
     tmp_path, monkeypatch
 ):

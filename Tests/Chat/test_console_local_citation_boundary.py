@@ -5,6 +5,7 @@ import gc
 import logging
 import pathlib
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -101,6 +102,8 @@ def _first(matches, *, what: str):
 #: connections can be closed and its temp directory removed, rather than left
 #: to the garbage collector and to /tmp (Qodo review of #2128).
 _OPEN_PERSISTENCES: list["_ReadyCitationPersistence"] = []
+#: Every `_persisted_store`, so its stream-persistence worker can be drained.
+_OPEN_STORES: list[ConsoleChatStore] = []
 
 
 @pytest.fixture(autouse=True)
@@ -108,10 +111,24 @@ def _close_citation_persistences():
     """Close every database this module's tests opened."""
 
     _OPEN_PERSISTENCES.clear()
+    _OPEN_STORES.clear()
     yield
+    # TASK-42569: a deferred stream write runs on the store's single-slot
+    # worker thread and leaves that thread's handle open, which the storage
+    # lease guard reports. Drain the worker so no write reopens a handle, then
+    # close every registered handle, the worker's included.
+    while _OPEN_STORES:
+        store = _OPEN_STORES.pop()
+        try:
+            store._stream_persistence_executor.submit(lambda: None).result(timeout=5)
+        except Exception:  # pragma: no cover - cleanup must not mask failures
+            pass
     while _OPEN_PERSISTENCES:
         persistence = _OPEN_PERSISTENCES.pop()
         try:
+            registry = getattr(persistence.db, "_connection_quiescence", None)
+            if registry is not None:
+                registry.close_if_idle()
             persistence.db.close_connection()
         except Exception:  # pragma: no cover - cleanup must not mask failures
             pass
@@ -690,6 +707,7 @@ def _persisted_store(
     if persistence is None:
         persistence = _ReadyCitationPersistence()
     store = ConsoleChatStore(persistence=persistence)
+    _OPEN_STORES.append(store)
     # DURABLE (TASK-22301). These sessions used to be ephemeral because the
     # doubles carried `db = None` and a non-ephemeral MANUAL send is refused by
     # the durable-turn gate and TASK-22030's DB-open gate. But an ephemeral
@@ -2763,6 +2781,40 @@ async def _wait_for_citation_checking(controller: ConsoleChatController) -> None
     raise AssertionError("citation checking was not observable")
 
 
+def _hold_citation_check(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Hold the citation check at its one yield until the returned event is set.
+
+    The check yields once (``await asyncio.sleep(0)``) between "Checking
+    citations…" and its Stop check. A refused Send first awaits the
+    worker-thread hook read (since aed1b13501) and thread-owned persistence,
+    so without a hold the check dispatches the repair first (TASK-42569).
+    """
+
+    release = asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay, *args, **kwargs):
+        if (
+            delay == 0
+            and not release.is_set()
+            and sys._getframe(1).f_code.co_name == "_select_post_generation_body"
+        ):
+            await release.wait()
+            return None
+        return await real_sleep(delay, *args, **kwargs)
+
+    held = SimpleNamespace(
+        **{
+            name: getattr(asyncio, name)
+            for name in dir(asyncio)
+            if not name.startswith("__")
+        }
+    )
+    held.sleep = sleep
+    monkeypatch.setattr(controller_module, "asyncio", held)
+    return release
+
+
 def _sanitize_selected_persistence(
     persistence: _ReadyCitationPersistence,
     selected_body: str,
@@ -3068,7 +3120,9 @@ async def test_citation_repair_stop_during_initial_generation_keeps_ordinary_sto
 
 @pytest.mark.parametrize("agent", (False, True), ids=("direct", "agent"))
 @pytest.mark.asyncio
-async def test_citation_repair_stop_while_checking_cancels_before_dispatch(agent: bool):
+async def test_citation_repair_stop_while_checking_cancels_before_dispatch(
+    agent: bool, monkeypatch: pytest.MonkeyPatch
+):
     persistence = _ReadyCitationPersistence() if not agent else None
     controller, store, gateway, _bridge, initial_body, _repaired_body = (
         _controlled_citation_repair(
@@ -3076,6 +3130,7 @@ async def test_citation_repair_stop_while_checking_cancels_before_dispatch(agent
             persistence=persistence,
         )
     )
+    release_check = _hold_citation_check(monkeypatch)
     task = asyncio.create_task(controller.submit_draft("question"))
     await _wait_for_citation_checking(controller)
 
@@ -3089,6 +3144,7 @@ async def test_citation_repair_stop_while_checking_cancels_before_dispatch(agent
     assert blocked.visible_copy == "A run is already running in this tab."
     assert controller.run_state.is_stop_allowed is True
     assert controller.stop_active_run() is True
+    release_check.set()
     result = await task
 
     assert result.accepted is True
@@ -3692,3 +3748,119 @@ async def test_retry_and_regenerate_never_inherit_initial_rag_finalizer():
     assert builder.answer_attempts == ()
     assert builder.answer_attempt_payloads == ()
     _assert_no_terminal_state(store)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agent", [False, True], ids=["direct", "agent"])
+@pytest.mark.parametrize("marker", ["", " [S999]", " [S01]", " [S1,S2]"])
+async def test_canonical_console_file_answer_uses_optional_library_markers(
+    agent, marker
+):
+    from Tests.RAG.test_local_citation_capture import _CaptureApp, _CaptureRepository
+    from tldw_chatbook.Chat.citation_evidence_models import (
+        EvidenceBundle,
+        EvidenceReference,
+    )
+    from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+    from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
+        capture_console_staged_evidence_for_chat,
+    )
+
+    repository = _CaptureRepository()
+    launch = ConsoleLiveWorkLaunch.from_values(
+        source="Library Search/RAG",
+        title="Unrelated incident",
+        payload={
+            "evidence_bundle": EvidenceBundle(
+                bundle_id="unrelated-library",
+                query="project layout",
+                references=(
+                    EvidenceReference(
+                        evidence_id="S1",
+                        source_id="m1",
+                        source_type="media",
+                        title="Unrelated incident",
+                        snippet="Expired credential caused an outage.",
+                        authority_label="local",
+                        source_owner="local",
+                    ),
+                ),
+            ).to_payload()
+        },
+        status="staged",
+    )
+    captured = await capture_console_staged_evidence_for_chat(
+        _CaptureApp(repository=repository),
+        launch,
+        user_message="project layout",
+    )
+    contract = captured.citation_repair_contract
+    body = "README.md describes the app."
+    initial = f"README.md describes the app{marker}."
+    scripts = ((body,),) if agent else ((initial,), (body,))
+    if not marker:
+        scripts = () if agent else ((body,),)
+    gateway = _ScriptedCitationGateway(scripts)
+    store = _recording_citation_store()
+    bridge = _AgentBridge(store, text=initial) if agent else None
+    observed = []
+
+    async def capture(_draft):
+        return captured
+
+    def observe(_call_index):
+        active = _active_citation_repair_session(controller)
+        observed.append(active.contract is contract)
+
+    if agent:
+        agent_run_reply = bridge.run_reply
+
+        def observe_agent(**kwargs):
+            observe(0)
+            return agent_run_reply(**kwargs)
+
+        bridge.run_reply = observe_agent
+    gateway.on_call = observe
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=gateway,
+        rag_capture_provider=capture,
+        agent_bridge=bridge,
+        agent_runtime_enabled=agent,
+    )
+    result = await controller.submit_draft("Explain this project from README.md")
+
+    assert result.accepted
+    assert result.visible_copy == _assistant(store).content == body
+    assert len(gateway.calls) == (int(bool(marker)) if agent else 1 + int(bool(marker)))
+    assert observed == [True] * (1 + int(bool(marker)))
+    assert _assistant(store).citation_presentation.notice_code is (
+        ConsoleCitationNoticeCode.REPAIRED if marker else None
+    )
+    if agent:
+        assert captured.context in bridge.calls[0]["agent_messages"][-1]["content"]
+    if marker:
+        assert gateway.calls[-1]["messages"] == build_citation_repair_messages(
+            contract, initial
+        )
+    elif not agent:
+        assert captured.context in gateway.calls[0]["messages"][-1]["content"]
+    initial_messages = (
+        bridge.calls[0]["agent_messages"] if agent else gateway.calls[0]["messages"]
+    )
+    provider_text = initial_messages[-1]["content"]
+    instructions, exact_evidence = provider_text.split("Evidence: ", 1)
+    assert "[S#] labels only for the supplied Library references" in instructions
+    assert "cite claims supported by those references with their labels" in instructions
+    assert "binding label, relative path, and line range when available" in instructions
+    assert "do not assign Library labels" in instructions
+    assert exact_evidence.startswith(captured.context + "\n\n---\n\n")
+    assert contract.require_markers is False
+    assert (
+        captured.context
+        == "[S1] MEDIA — Unrelated incident\nExpired credential caused an outage."
+    )
+    assert (
+        repository.builders[0].evidence_snapshot_payloads[0].snapshot_text
+        == captured.context
+    )

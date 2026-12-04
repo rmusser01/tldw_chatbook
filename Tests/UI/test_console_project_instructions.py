@@ -57,6 +57,7 @@ from tldw_chatbook.Chat.console_project_instructions import (
 )
 from tldw_chatbook.Workspaces.models import WorkspaceRuntimeBinding
 from Tests.console_provider_doubles import provider_resolution
+from Tests.Chat.console_controller_factory import bind_app
 
 
 def _ui_module():
@@ -481,7 +482,7 @@ def test_disposable_preview_matches_live_exact_request_when_source_is_omitted(
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a, **_k: 100)
     monkeypatch.setattr(agent_service, "count_tokens_messages", lambda *_a, **_k: 20)
     monkeypatch.setattr(agent_service, "estimate_tokens", lambda *_a, **_k: 0)
-    monkeypatch.setattr(agent_service, "_count_model_messages", lambda *_a, **_k: 95)
+    monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 95)
     preview_consent = Mock(side_effect=AssertionError("preview requested consent"))
     preview_service = AgentService(
         AgentRunsDB(tmp_path / "preview.db", client_id="test"),
@@ -569,12 +570,12 @@ async def test_preview_fails_closed_when_run_log_binding_is_uncertain(
         allow_write=True,
         root_identity=controller_module._capture_project_root_identity(tmp_path),
     )
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         workspace_registry_service=SimpleNamespace(
             get_runtime_binding=lambda _binding_id: selection.binding
         ),
         unified_mcp_service=None,
-    )
+    ))
     monkeypatch.setattr(
         bridge_module,
         "build_run_log_request_plan",
@@ -666,12 +667,12 @@ async def test_controller_preview_uses_live_destination_fresh_tools_and_raw_admi
         allow_write=True,
         root_identity=controller_module._capture_project_root_identity(tmp_path),
     )
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         workspace_registry_service=SimpleNamespace(
             get_runtime_binding=lambda _binding_id: selection.binding
         ),
         unified_mcp_service=None,
-    )
+    ))
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
@@ -811,12 +812,12 @@ async def test_controller_preview_applies_live_skill_turn_before_admission(
         allow_write=True,
         root_identity=controller_module._capture_project_root_identity(tmp_path),
     )
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         workspace_registry_service=SimpleNamespace(
             get_runtime_binding=lambda _binding_id: selection.binding
         ),
         unified_mcp_service=None,
-    )
+    ))
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
@@ -835,7 +836,7 @@ async def test_controller_preview_applies_live_skill_turn_before_admission(
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a, **_k: 100)
     monkeypatch.setattr(
         agent_service,
-        "_count_model_messages",
+        "count_model_messages",
         lambda messages, *_a, **_k: 95 if "$code-review" in str(messages) else 20,
     )
     monkeypatch.setattr(agent_service, "count_tokens_messages", lambda *_a, **_k: 5)
@@ -923,7 +924,7 @@ async def test_preview_revalidates_authority_after_awaited_composition(
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
-    controller.app = SimpleNamespace(workspace_registry_service=registry)
+    bind_app(controller, SimpleNamespace(workspace_registry_service=registry))
     controller._compose_agent_request_providers = compose
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -1013,7 +1014,7 @@ async def test_parked_session_preview_does_not_publish_global_mcp_counts(
         console_mcp_tool_count=41,
         console_mcp_not_connected_count=7,
     )
-    controller.app = app
+    bind_app(controller, app)
     selection = SimpleNamespace(
         binding=SimpleNamespace(binding_id="binding-1"),
         root=tmp_path,
@@ -1225,12 +1226,12 @@ async def test_controller_preview_does_not_advance_live_session_state(
         allow_write=True,
         root_identity=controller_module._capture_project_root_identity(tmp_path),
     )
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         workspace_registry_service=SimpleNamespace(
             get_runtime_binding=lambda _binding_id: selection.binding
         ),
         unified_mcp_service=None,
-    )
+    ))
     controller._run_state_histories[session.id] = []
     monkeypatch.setattr(
         controller_module,
@@ -1332,7 +1333,7 @@ async def test_context_preview_never_reads_project_instructions_when_agent_dispa
         agent_bridge=bridge,
         agent_runtime_enabled=runtime_enabled,
     )
-    controller.app = SimpleNamespace(workspace_registry_service=object())
+    bind_app(controller, SimpleNamespace(workspace_registry_service=object()))
     binding_resolver = Mock(
         side_effect=AssertionError("bypassed dispatch resolved project binding")
     )
@@ -1453,12 +1454,12 @@ async def test_captured_context_uses_own_session_destination_model_system_and_re
         async def resolve_for_send(self, selection):
             self.selections.append(selection)
             return provider_resolution(
-                       ready=True,
-                       provider=selection.provider,
-                       execution_key=f"exec-{selection.provider}",
-                       model=selection.explicit_model,
-                       max_tokens=selection.max_tokens,
-                   )
+                ready=True,
+                provider=selection.provider,
+                execution_key=f"exec-{selection.provider}",
+                model=selection.explicit_model,
+                max_tokens=selection.max_tokens,
+            )
 
     gateway = Gateway()
     bridge = ConsoleAgentBridge(
@@ -1483,12 +1484,12 @@ async def test_captured_context_uses_own_session_destination_model_system_and_re
         allow_write=True,
         root_identity=controller_module._capture_project_root_identity(tmp_path),
     )
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         workspace_registry_service=SimpleNamespace(
             get_runtime_binding=lambda _binding_id: selection.binding
         ),
         unified_mcp_service=None,
-    )
+    ))
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
@@ -1505,7 +1506,7 @@ async def test_captured_context_uses_own_session_destination_model_system_and_re
         lambda **_kwargs: True,
     )
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a, **_k: 100)
-    monkeypatch.setattr(agent_service, "_count_model_messages", lambda *_a, **_k: 20)
+    monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 20)
     monkeypatch.setattr(agent_service, "count_tokens_messages", lambda *_a, **_k: 15)
     monkeypatch.setattr(agent_service, "estimate_tokens", lambda *_a, **_k: 0)
 
@@ -1565,13 +1566,13 @@ async def test_captured_context_uses_provider_fallbacks_for_images_and_admission
         async def resolve_for_send(self, selection):
             self.selections.append(selection)
             return provider_resolution(
-                       ready=True,
-                       provider=selection.provider,
-                       execution_key=selection.provider,
-                       model=selection.explicit_model or selection.configured_model,
-                       max_tokens=selection.max_tokens,
-                       base_url=selection.base_url,
-                   )
+                ready=True,
+                provider=selection.provider,
+                execution_key=selection.provider,
+                model=selection.explicit_model or selection.configured_model,
+                max_tokens=selection.max_tokens,
+                base_url=selection.base_url,
+            )
 
     gateway = Gateway()
     bridge = ConsoleAgentBridge(
@@ -1596,12 +1597,12 @@ async def test_captured_context_uses_provider_fallbacks_for_images_and_admission
         allow_write=True,
         root_identity=controller_module._capture_project_root_identity(tmp_path),
     )
-    controller.app = SimpleNamespace(
+    bind_app(controller, SimpleNamespace(
         workspace_registry_service=SimpleNamespace(
             get_runtime_binding=lambda _binding_id: selection.binding
         ),
         unified_mcp_service=None,
-    )
+    ))
     monkeypatch.setattr(
         bridge_module,
         "build_run_log_request_plan",
@@ -1629,7 +1630,7 @@ async def test_captured_context_uses_provider_fallbacks_for_images_and_admission
     )
     monkeypatch.setattr(controller_module, "max_history_images", lambda *_a: 2)
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a, **_k: 100)
-    monkeypatch.setattr(agent_service, "_count_model_messages", lambda *_a, **_k: 20)
+    monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 20)
     monkeypatch.setattr(agent_service, "count_tokens_messages", lambda *_a, **_k: 15)
     monkeypatch.setattr(agent_service, "estimate_tokens", lambda *_a, **_k: 0)
 

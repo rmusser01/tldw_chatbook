@@ -9,21 +9,42 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import copy
 import sqlite3
 import stat
+import sys
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from tldw_chatbook.Utils.platform_files import os
 
-from . import bootstrap
+from . import bootstrap, control_records, profile_paths, qualification
 from .admission import Admission, AdmissionCancelled, _local
 from .control_records import UNBOUND_NAMESPACE, admission_authority
 from .profile_paths import effective_config_path, lexical_path
 from .qualification import qualified_for
+
+if sys.platform == "win32":
+    from tldw_chatbook.Utils.windows_files import (
+        fresh_stats as _native_looks_now,
+        is_pinned_root,
+        pinned_start,
+        volume_read_only,
+    )
+else:
+    _native_looks_now = nullcontext
+
+    def pinned_start(path):
+        """No folder is pinned off Windows."""
+        return None
+
+    def is_pinned_root(path) -> bool:
+        """No folder is pinned off Windows."""
+        return False
 
 _lock = threading.RLock()
 _holds: dict[tuple[int, str], "_Hold"] = {}
@@ -52,6 +73,136 @@ def _task_identity():
         return None
 
 
+def _nofollow_any_flag() -> int:
+    """``O_NOFOLLOW_ANY`` where the running kernel is known to honour it, else 0.
+
+    macOS 11 (Darwin 20) refuses a symbolic link in any component of an open
+    with this flag. The constant comes from the build SDK, and an older kernel
+    may ignore an open flag it does not know, which would follow links.
+    """
+    if sys.platform != "darwin":
+        return 0
+    flag = getattr(os, "O_NOFOLLOW_ANY", 0)
+    if not flag:
+        return 0
+    try:
+        major = int(os.uname().release.split(".", 1)[0])
+    except (AttributeError, ValueError):
+        return 0
+    return flag if major >= 20 else 0
+
+
+_NOFOLLOW_ANY = _nofollow_any_flag()
+#: TASK-40608 D1 (ADR-126 amendment 2026-11-21, owner decisions O1 and O3). On
+#: Windows every stamp is a native handle open per path component, so a positive
+#: re-observation of confirmed evidence stays valid for this long instead of
+#: being repeated on every call. In-process changes still advance the admission
+#: epoch at once, and a local pause discards the window. POSIX keeps the
+#: per-call observation (0 disables the window).
+_EVIDENCE_OBSERVATION_SECONDS = 1.0 if os.name == "nt" else 0.0
+#: Path -> (time.monotonic() when resolving began, resolved path). Windows only.
+_resolutions: dict[Path, tuple[float, Path]] = {}
+_RESOLUTIONS_MAX = 1024
+#: Path -> (time.monotonic() when the stat began, stat result or None when
+#: absent). One observation window of checked stats shared by every evidence
+#: entry, so a file many entries depend on is read once per window.
+_observed_stats: dict[Path, tuple[float, object]] = {}
+_OBSERVED_STATS_MAX = 4096
+#: Advanced (under _lock) whenever every window is discarded. A look that
+#: began before that is not kept afterwards: a backup or restore may have
+#: changed what it saw.
+_observation_generation = 0
+#: ``verified_at`` of evidence no look has confirmed since it was published
+#: or since the windows were last discarded.
+_NEVER = float("-inf")
+
+
+def _in_pinned_folder(path: Path) -> bool:
+    """Whether ``path`` is in (or is) a folder this process holds pinned (Windows)."""
+    try:
+        return pinned_start(path) is not None
+    except (OSError, ValueError):
+        return False
+
+
+def _resolved(path: Path) -> Path:
+    """Return exactly ``path.resolve()``, in one kernel walk when no link is in it.
+
+    TASK-33620.15.47: ``Path.resolve`` lstat()s one component per call, and each
+    call releases the GIL. Every transaction entry resolves the participant path,
+    the config selector and the acquired source several times, so a UI-loop entry
+    waited for the scheduler dozens of times per resolution at high host load.
+
+    An absolute, normalized path that has no link in any component resolves to
+    itself. One ``O_NOFOLLOW_ANY`` open of its parent (the kernel refuses a link
+    anywhere on the way) and an lstat of its leaf prove that. A link, any error,
+    another path shape or a kernel without the flag runs ``path.resolve()``
+    unchanged, so the result, links and refusals included, never differs.
+
+    Only the parent directory is opened, never the leaf: the leaf is often a
+    SQLite database, and closing any descriptor of it would drop every POSIX
+    lock this process holds on that file.
+
+    On Windows a resolution of a path in a pinned profile folder is reused
+    inside the evidence observation window (TASK-40608 D1): each one opens the
+    file to read its final path, and one Console turn asked for the same few
+    paths thousands of times. A path outside the pinned folders resolves on
+    every call, as before, and so does every path where there is no window
+    (``_observation_window``).
+    """
+    # The generation is read before the window, here and at every other
+    # reused look: a pause that begins after this line advances it, so the
+    # look below is not kept, and one that began before it leaves no window.
+    generation = _observation_generation
+    window = _observation_window()
+    if window and _in_pinned_folder(path):
+        started = time.monotonic()
+        with _lock:
+            known = _resolutions.get(path)
+            if known is not None and started - known[0] < window:
+                return known[1]
+        resolved = path.resolve()
+        with _lock:
+            if generation == _observation_generation:
+                if len(_resolutions) >= _RESOLUTIONS_MAX:
+                    _resolutions.clear()
+                _resolutions[path] = (started, resolved)
+        return resolved
+    if _NOFOLLOW_ANY:
+        text = str(path)
+        if (
+            text.startswith("/")
+            and not text.startswith("//")
+            and text != "/"
+            and os.path.normpath(text) == text
+        ):
+            parent, name = os.path.split(text)
+            try:
+                descriptor = os.open(
+                    parent,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | _NOFOLLOW_ANY,
+                )
+            except (OSError, ValueError):
+                descriptor = -1
+            if descriptor >= 0:
+                try:
+                    leaf = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+                except FileNotFoundError:
+                    leaf = None  # resolve() keeps an absent leaf as written
+                except (OSError, ValueError):
+                    leaf = False
+                finally:
+                    try:
+                        os.close(descriptor)
+                    except OSError:
+                        pass  # a read-only directory descriptor holds nothing
+                if leaf is None or (
+                    leaf is not False and not stat.S_ISLNK(leaf.st_mode)
+                ):
+                    return path
+    return path.resolve()
+
+
 class _Operation:
     """Live installed producer lifetime with an exact bounded descendant scope."""
 
@@ -78,10 +229,10 @@ class _Operation:
             raise bootstrap.RecoveryRequired("operation_provenance_invalid")
         if path is not None:
             selected = lexical_path(path)
-            parent = os.stat(self.path.parent)
+            parent = _parent_stat(self.path.parent)
             if (
                 selected != self.path
-                or selected.resolve() != self.resolved_path
+                or _resolved(selected) != self.resolved_path
                 or (parent.st_dev, parent.st_ino) != self.parent_identity
                 or self.participant.repository().db_path != self.path
             ):
@@ -97,6 +248,25 @@ class _Operation:
                 or hold.error is not None
             ):
                 raise bootstrap.RecoveryRequired("operation_native_scope_unqualified")
+
+
+def _parent_stat(parent: Path):
+    """Stat an operation's parent folder; a pinned folder once per window.
+
+    Every check of a running operation compares the parent's identity again.
+    A pinned profile folder cannot be renamed or replaced while its pin is
+    held, so for it the comparison can only repeat itself, and on Windows each
+    repeat is a security read (TASK-40608 D1). Any other parent is read on
+    every check, so a replaced folder is still refused at once, and so is a
+    pinned one where there is no window (``_observation_window``).
+    """
+    generation = _observation_generation
+    window = _observation_window()
+    if window and is_pinned_root(parent):
+        _, info = _observed_stat(parent, time.monotonic(), window, generation)
+        if info is not None:
+            return info
+    return os.stat(parent)
 
 
 def _check_operation(operation, path=None):
@@ -143,9 +313,9 @@ def _repository_operation(participant):
         # descendant authority on this new acquisition (ruling55).
         _operation_local.operation = None
         operation.path = participant.path
-        operation.resolved_path = participant.path.resolve()
+        operation.resolved_path = _resolved(participant.path)
         try:
-            parent = os.stat(participant.path.parent)
+            parent = _parent_stat(participant.path.parent)
         except FileNotFoundError:
             # Preserve the ordinary SQLite private-parent refusal contract.
             from tldw_chatbook.Utils.private_paths import (
@@ -193,6 +363,7 @@ class _Acquisition:
         self.thread = threading.current_thread()
         self.task = _task_identity()
         self.initializing_root = None
+        self.scope_roots = None
         self.cancel = threading.Event()
         self.operation = getattr(_operation_local, "operation", None)
         with _lock:
@@ -241,7 +412,10 @@ class _Acquisition:
                     raise bootstrap.RecoveryRequired(
                         "recursive_authority_initialization"
                     )
-                _changed.wait(0.01)
+                # Leader retirement and local pause both notify this condition.
+                # Recheck fresh authority on wake, not every 10 ms under the
+                # shared lock while another initializer still owns the turn.
+                _changed.wait()
         try:
             yield
         finally:
@@ -390,6 +564,101 @@ class _LocalPause:
                 raise bootstrap.RecoveryRequired("startup_reacquisition_required")
             _pause = None
             _changed.notify_all()
+        _restore_folder_pins()
+
+
+def local_pause_active() -> bool:
+    """Whether this process holds a local storage pause (lock-free read).
+
+    Read-only; a pause requested by another process is not seen here.
+    """
+    return _pause is not None
+
+
+# TASK-40608 D1: on Windows the profile's data, config and recovery-bootstrap
+# folders are pinned while the app runs, so checked walks below them start at
+# the pin instead of the drive root (Utils/windows_files.py). Pins only speed
+# up checked walks: any failure leaves the full walk in place. A local pause
+# releases them, because backup and restore may replace these folders.
+
+
+def pin_profile_roots() -> None:
+    """Pin the current profile's data, config and recovery folders (Windows)."""
+    if sys.platform != "win32":
+        return
+    try:
+        from tldw_chatbook import config
+
+        from ..Utils.windows_files import set_pinned_roots
+
+        set_pinned_roots((
+            config.get_user_data_dir(),
+            effective_config_path().parent,
+            bootstrap.default_bootstrap_root(),
+        ))
+    except Exception as error:  # noqa: BLE001 - pins only speed up checked walks
+        from loguru import logger
+
+        logger.info("profile folder pins unavailable; error_type={}", type(error).__name__)
+
+
+def unpin_profile_roots() -> None:
+    """Release every profile folder pin (Windows only)."""
+    if sys.platform != "win32":
+        return
+    try:
+        from ..Utils.windows_files import set_pinned_roots
+
+        set_pinned_roots(())
+    except Exception as error:  # noqa: BLE001 - shutdown continues either way
+        from loguru import logger
+
+        logger.info("profile folder pin release failed; error_type={}", type(error).__name__)
+
+
+def _release_folder_pins() -> None:
+    """A paused profile may be backed up or replaced: drop Windows folder pins."""
+    if sys.platform != "win32":
+        return
+    try:
+        from ..Utils.windows_files import release_pinned_roots
+
+        release_pinned_roots()
+    except Exception as error:  # noqa: BLE001 - a held pin only refuses renames
+        from loguru import logger
+
+        logger.info("profile folder pin release failed; error_type={}", type(error).__name__)
+
+
+def _restore_folder_pins() -> None:
+    """Take the configured Windows folder pins again after a pause ends.
+
+    The same paths as before the pause. If a restore moved the data folder,
+    the new folder is not pinned until the app starts again: walks to it are
+    made in full (slower, nothing unchecked), and the old folder, if it still
+    exists, is held open again. Asking the configuration for the folder here
+    would run a storage admission from inside the resume itself.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        from ..Utils.windows_files import restore_pinned_roots
+
+        restore_pinned_roots()
+    except Exception as error:  # noqa: BLE001 - pins only speed up checked walks
+        from loguru import logger
+
+        logger.info("profile folder pins not restored; error_type={}", type(error).__name__)
+
+
+#: Called (off the coordinator lock) when a local pause begins, so owners of
+#: idle helpers and remembered text outside storage can end or drop them
+#: before backup or restore work starts (TASK-40608: the spare workspace tool
+#: worker; the trace credential filter's remembered outputs). A listener must
+#: not take storage, must not raise (a failure is ignored, the pause proceeds)
+#: and must return promptly: the pause owner waits for it. The spare worker's
+#: listener kills its process first, so its bounded wait only reaps it.
+_pause_listeners: list = []
 
 
 def _begin_local_pause() -> _LocalPause:
@@ -405,8 +674,28 @@ def _begin_local_pause() -> _LocalPause:
         for attempt in _pending_acquisitions:
             if attempt.operation is None:
                 attempt.cancel.set()
+        # A backup or restore may now change anything a stamp describes.
+        _forget_observations()
         _changed.notify_all()
-        return pause
+    # Native handle closes stay off the coordinator lock; the pause owner only
+    # starts backup or restore work after this returns.
+    try:
+        _release_folder_pins()
+        for listener in tuple(_pause_listeners):
+            try:
+                listener()
+            except Exception:  # noqa: BLE001 - see _pause_listeners
+                pass
+    except BaseException:
+        # Nothing was handed to a caller yet (an interrupt in a listener, for
+        # example): a pause with no owner would refuse storage for good.
+        with _changed:
+            if _pause is pause:
+                _pause = None
+            _changed.notify_all()
+        _restore_folder_pins()
+        raise
+    return pause
 
 
 class _StartupReacquisition(_Acquisition):
@@ -495,6 +784,13 @@ class _Hold:
         self.ready = threading.Event()
         self.stop = threading.Event()
         self.error: BaseException | None = None
+        # PERF-07/08 (ADR-126 amendment 2026-09-29): process-local admission
+        # evidence, discarded with this hold. Guarded by _lock.
+        self.evidence: dict[str, _Evidence] = {}
+        self.path_evidence: OrderedDict[tuple, _Evidence] = OrderedDict()
+        self.derived_evidence: OrderedDict[tuple, tuple[_Evidence, object]] = OrderedDict()
+        # TASK-40608 D1: control-record reads valid for one selector evidence.
+        self.control_reads: OrderedDict[tuple, tuple[_Evidence, object]] = OrderedDict()
         self.thread = threading.Thread(
             target=self._run,
             args=(authority,),
@@ -523,9 +819,9 @@ def _execution_selection_for(path):
         os.getpid(),
         root,
         selector,
-        selector.resolve(),
+        _resolved(selector),
         source,
-        source.resolve() if source is not None else None,
+        _resolved(source) if source is not None else None,
     )
 
 
@@ -619,9 +915,17 @@ class StorageLease:
 
 def _contains_owned_path(root: Path, selected: Path) -> bool:
     """Authorize exact objects or descendants of a declared directory, never parents."""
-    resolved_root = root.resolve(strict=True)
-    with bootstrap.pinned_directory(resolved_root.parent) as parent:
-        info = os.stat(resolved_root.name, dir_fd=parent, follow_symlinks=False)
+    try:
+        resolved_root = root.resolve(strict=True)
+        with bootstrap.pinned_directory(resolved_root.parent) as parent:
+            info = os.stat(resolved_root.name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        # An absent root holds nothing (TASK-42000: e.g. a registered file a
+        # Replace has since retired). Containment is only positive evidence,
+        # so absence grants nothing beneath the root. A deleted file root
+        # (TASK-42115) still scopes exactly its own path, as a present file
+        # root scopes its object.
+        return _deleted_file_root_scopes(root, selected)
     resolved_selected = selected.resolve()
     if stat.S_ISDIR(info.st_mode):
         return (
@@ -637,6 +941,23 @@ def _contains_owned_path(root: Path, selected: Path) -> bool:
     return (info.st_dev, info.st_ino) == (selected_info.st_dev, selected_info.st_ino)
 
 
+def _deleted_file_root_scopes(root: Path, selected: Path) -> bool:
+    """Whether ``selected`` is exactly ``root``, a deleted file root (TASK-42115).
+
+    It always reads the registry under ``default_bootstrap_root()``: callers do
+    not pass their authority, so under any other authority every absent root
+    stays strict and holds nothing.
+    """
+    from .effective_roots import registered_deleted_file_roots
+
+    try:
+        if selected.resolve() != root.parent.resolve(strict=True) / root.name:
+            return False
+    except (OSError, RuntimeError):
+        return False
+    return root in registered_deleted_file_roots(bootstrap.default_bootstrap_root())
+
+
 def _contains_capture_path(roots: Iterable[Path], selected: Path) -> bool:
     """Try likely roots first, retaining native checks and physical alias fallback."""
     candidates = {selected, *selected.parents}
@@ -644,11 +965,51 @@ def _contains_capture_path(roots: Iterable[Path], selected: Path) -> bool:
     return any(_contains_owned_path(root, selected) for root in ordered)
 
 
+#: Fixed files beside a bound ``config.toml`` that are config companions,
+#: never roots of their own: owner -> {local id: leaf}. TASK-42115: the pet
+#: owner has two (its pet file and the seed-once marker).
 _CONFIG_CAPTURE_LEAVES = {
-    "ui.state": "ui_state.toml",
-    "ui.emoji_recents": "recent_emojis.json",
-    "runtime.source_state": "runtime_policy.json",
+    "ui.state": {"": "ui_state.toml"},
+    "ui.emoji_recents": {"": "recent_emojis.json"},
+    "runtime.source_state": {"": "runtime_policy.json"},
+    "tamagotchi.config": {
+        "": "tamagotchi_pets.json",
+        "seeded": "tamagotchi_pets.seeded",
+    },
 }
+
+
+#: Fixed leaves an owner lists only while they exist, so a missing target row
+#: stands for absence (TASK-42115: the pet's seed-once marker).
+_CONFIG_ROWLESS_LEAVES = frozenset({("tamagotchi.config", "seeded")})
+
+
+def _rowless_config_leaf(owner, logical_id):
+    """Whether ``logical_id`` is a leaf its owner lists only while it exists."""
+    parts = logical_id.split(":", 3)
+    return (
+        _config_leaf(owner, logical_id) is not None
+        and len(parts) == 4
+        and (owner, parts[3]) in _CONFIG_ROWLESS_LEAVES
+    )
+
+
+def _config_leaf(owner, logical_id):
+    """The fixed config leaf of ``owner``'s ``logical_id``, or None.
+
+    Args:
+        owner: A storage owner ID.
+        logical_id: ``profile:<id>:<owner>``, plus ``:<local id>`` for a
+            second leaf of the same owner.
+
+    Returns:
+        The leaf's file name, or None when the ID is not one of its leaves.
+    """
+    leaves = _CONFIG_CAPTURE_LEAVES.get(owner)
+    parts = logical_id.split(":", 3)
+    if leaves is None or len(parts) < 3 or parts[0] != "profile" or parts[2] != owner:
+        return None
+    return leaves.get(parts[3] if len(parts) == 4 else "")
 
 
 def _config_capture_bindings(root, selectors):
@@ -696,7 +1057,11 @@ def _config_capture_sources(root, selectors, bindings):
         selector = Path(row["selector"])
         if not _contains_capture_path(map(Path, row["roots"]), selector):
             raise bootstrap.RecoveryRequired("capture_config_scope_changed")
-        for owner, leaf in _CONFIG_CAPTURE_LEAVES.items():
+        for owner, leaf in (
+            (owner, leaf)
+            for owner, leaves in _CONFIG_CAPTURE_LEAVES.items()
+            for leaf in leaves.values()
+        ):
             path = selector.parent / leaf
             tokens = {"path:" + str(path), "path:" + str(path.resolve())}
             try:
@@ -711,9 +1076,9 @@ def _config_capture_sources(root, selectors, bindings):
                     or info.st_mode & 0o077
                 ):
                     raise bootstrap.RecoveryRequired("capture_config_source_unsafe")
-                tokens.add(f"inode:{info.st_dev}:{info.st_ino}")
+                tokens.add(bootstrap.inode_token(info))
             if any(bootstrap._overlap(path, control) for control in controls) or any(
-                tokens.intersection(entry["historical"])
+                tokens.intersection(bootstrap.identity_view(entry["historical"]))
                 or any(bootstrap._overlap(path, Path(p)) for p in entry["roots"])
                 or any(
                     bootstrap._overlap(path, Path(token[5:]))
@@ -727,12 +1092,38 @@ def _config_capture_sources(root, selectors, bindings):
     return tuple(result)
 
 
+def _session_config_sources(session, inventory):
+    """Fixed config leaves of the selectors a maintenance session holds bound.
+
+    TASK-42115: a Replace or rollback session reads a leaf created after the
+    binding (no root of its own) as a companion of its held selector. The
+    session's exclusive namespaces are the authority; the leaf still refuses a
+    foreign registry claim (``_config_capture_sources``).
+    """
+    root = session._control.parent
+    _, profiles = bootstrap._records(root)
+    selectors = {
+        item.path
+        for item in inventory.items
+        if item.owner == "config" and item.status == "included"
+    }
+    bindings = tuple(
+        (row, None)
+        for row in profiles
+        if Path(row["selector"]) in selectors
+        and set(row["namespaces"]) <= set(session._names)
+    )
+    return _config_capture_sources(
+        root, tuple(Path(row["selector"]) for row, _ in bindings), bindings
+    )
+
+
 def _config_capture_item(item, inventory, sources):
     """Require the installed rediscovered file's exact config dependency."""
     for path, owner, selector, _ in sources:
         if item.path != path or item.owner != owner:
             continue
-        if any(
+        if _config_leaf(owner, item.logical_id) == path.name and any(
             row.owner == "config"
             and row.path == selector
             and item.dependencies == (row.logical_id,)
@@ -764,6 +1155,807 @@ def _config_capture_file(sources, selected, owner_id, info):
                 raise bootstrap.RecoveryRequired("capture_config_source_changed")
         return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# Reusable admission evidence (PERF-07/08; ADR-126 amendment, 2026-09-29).
+#
+# An ordinary acquisition may reuse the *allowed* result of an unmodified
+# derivation while every stamp below is identical when re-observed on the same
+# call. Posture stamps cover every path component the derivation walks; content
+# stamps cover the records, registry, marker, selector and qualification file.
+# Evidence becomes reusable only after two consecutive full derivations bracket
+# identical stamps with content change times at least _EVIDENCE_SETTLE_NS old.
+# Any mismatch runs the unmodified derivation, the only source of refusals.
+# All evidence state is read and written under _lock; nothing relies on the
+# GIL for atomicity (free-threaded builds, PEP 779).
+# ---------------------------------------------------------------------------
+
+#: Kill switch. The oracle test compares both settings after each mutation.
+_EVIDENCE_REUSE = True
+#: A content change must be this old before evidence over it is trusted.
+_EVIDENCE_SETTLE_NS = 1_000_000_000
+#: Per-path containment evidence kept per hold (LRU).
+_EVIDENCE_PATHS_MAX = 256
+#: Control-record reads kept per hold (see _control_snapshot).
+_CONTROL_READS_MAX = 64
+_NOT_BOOTSTRAP_RECORDS = ("admission", "unbound-owner", "projection-dependencies")
+_QUALIFICATION_FILE = Path(__file__).with_name("native_qualification.json")
+
+
+def _posture_of(info) -> tuple | None:
+    if info is None:
+        return None
+    return (
+        info.st_dev,
+        info.st_ino,
+        stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode),
+        info.st_uid,
+    )
+
+
+def _content_of(info) -> tuple | None:
+    if info is None:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _posture(path: Path) -> tuple | None:
+    """Identity and permission posture, or None when the path is absent."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return _posture_of(info)
+
+
+def _content(path: Path) -> tuple | None:
+    """Identity plus change stamps, or None when the path is absent."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return _content_of(info)
+
+
+def _observed_stat(
+    path: Path, now: float, window: float, generation: int
+) -> tuple[float, object]:
+    """One checked stat per path per observation window: ``(began, result)``.
+
+    The stat is taken now by the native layer too (``_native_looks_now``):
+    that layer would otherwise hand back a look at a folder above a pin up to
+    a second old, and this window on top of it would make two seconds.
+    ``generation`` is the one the caller read before it read ``window``.
+    """
+    with _lock:
+        known = _observed_stats.get(path)
+        if known is not None and now - known[0] < window:
+            return known
+    began = time.monotonic()
+    try:
+        with _native_looks_now():
+            info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        info = None
+    with _lock:
+        if generation == _observation_generation:
+            if len(_observed_stats) >= _OBSERVED_STATS_MAX:
+                _observed_stats.clear()
+            _observed_stats[path] = (began, info)
+    return began, info
+
+
+def _chain(path: Path) -> tuple[Path, ...]:
+    """Every component from the filesystem root down to ``path`` itself."""
+    return (*reversed(path.parents), path)
+
+
+class _Evidence:
+    """Stamps over one derivation's inputs; immutable once published on a hold."""
+
+    __slots__ = ("names", "posture", "content", "epoch", "confirmed", "verified_at")
+
+    def __init__(self, names, posture_paths, content_paths):
+        self.names = names
+        self.posture = tuple((p, _posture(p)) for p in posture_paths)
+        self.content = tuple((p, _content(p)) for p in content_paths)
+        self.epoch = bootstrap._admission_epoch
+        self.confirmed = False
+        # time.monotonic() of the last observation that matched these stamps;
+        # read and written under _lock (see _current_stamps).
+        self.verified_at = _NEVER
+
+    def dependencies(self) -> tuple:
+        return (
+            tuple(p for p, _ in self.posture),
+            tuple(p for p, _ in self.content),
+        )
+
+    def stamps(self) -> tuple:
+        return (
+            tuple(s for _, s in self.posture),
+            tuple(s for _, s in self.content),
+        )
+
+    def observe(self) -> tuple:
+        return (
+            tuple(_posture(p) for p, _ in self.posture),
+            tuple(_content(p) for p, _ in self.content),
+        )
+
+    def settled_before(self, when_ns: int) -> bool:
+        return all(
+            s is None or s[4] <= when_ns - _EVIDENCE_SETTLE_NS for _, s in self.content
+        )
+
+
+_observing_now = threading.local()
+
+
+@contextmanager
+def fresh_observation():
+    """On this thread, look now: no window of any kind inside this block.
+
+    For a read that decides something that must not rest on a look up to a
+    second old. Inside a window a record deleted or rewritten by anything but
+    this process's own writers stays invisible for up to a second, and the
+    OpenAI reconnect review, its approval and its per-request gate all
+    accepted an activation record that had just been removed (TASK-40608,
+    found 2026-11-22 by ``Tests/Backup_Recovery/test_activation_openai_reconnect.py``).
+
+    Inside the block ``_observation_window()`` is 0, which every reused look
+    of the storage layer asks (evidence stamps, control-record reads, path
+    resolution, a pinned parent's identity, the volume's writable state, the
+    qualification file, and the config posture, data-directory and
+    default-root looks of ``profile_paths``), and the native layer stats the
+    folders above a pin now and walks from the drive root
+    (``windows_files.fresh_stats``). POSIX has no window to turn off.
+
+    Who reads here: ``LLM_Calls.recovery_review._history`` (review, approval,
+    each request), ``RAG_Search.generation.query_scope``, every caller of
+    ``generation_witnesses._witnesses_now`` and
+    ``config_participants.verified_user_data_directory``. The MCP and
+    rollback gates and the next item of an admitted response stream keep the
+    window (owner decision O3): observing them on every gate cost a Console
+    turn 4-6 s on Windows (README 7.7 -> 11.5 s, approved edit 8.1 -> 14.6 s,
+    measured 2026-11-22).
+    """
+    depth = getattr(_observing_now, "depth", 0)
+    _observing_now.depth = depth + 1
+    try:
+        with _native_looks_now():
+            yield
+    finally:
+        _observing_now.depth = depth
+
+
+def _observation_window() -> float:
+    """The window for a reused look on this thread now (0: look now).
+
+    The one switch every reused look of the storage layer asks. There is no
+    window inside ``fresh_observation()``, while a local pause is active (a
+    backup or restore may be changing what a look would see), or with
+    evidence reuse switched off (``_EVIDENCE_REUSE``, the kill switch).
+    """
+    if getattr(_observing_now, "depth", 0) or _pause is not None or not _EVIDENCE_REUSE:
+        return 0.0
+    return _EVIDENCE_OBSERVATION_SECONDS
+
+
+def _current_stamps(entry: _Evidence) -> tuple:
+    """Observe the inputs of ``entry`` now, or reuse a recent matching observation.
+
+    With ``_EVIDENCE_OBSERVATION_SECONDS`` at 0 this is ``entry.observe()``.
+    Otherwise an observation that matched the published stamps is reused until
+    the window ends, so a change made by another process (a permission or owner
+    change, or new record bytes) is seen within that window. The window starts
+    when the matching observation began, never when it finished. Inside
+    ``fresh_observation`` there is no window.
+    """
+    generation = _observation_generation
+    window = _observation_window()
+    if not window:
+        return entry.observe()
+    started = time.monotonic()
+    with _lock:
+        if started - entry.verified_at < window:
+            return entry.stamps()
+    # Entries share inputs (the registry, the records, the ancestor chain), so
+    # each path is read once per window. The entry is only as fresh as the
+    # oldest read it used.
+    oldest = started
+    posture, content = [], []
+    for path, _ in entry.posture:
+        began, info = _observed_stat(path, started, window, generation)
+        oldest = min(oldest, began)
+        posture.append(_posture_of(info))
+    for path, _ in entry.content:
+        began, info = _observed_stat(path, started, window, generation)
+        oldest = min(oldest, began)
+        content.append(_content_of(info))
+    observed = (tuple(posture), tuple(content))
+    if observed == entry.stamps():
+        with _lock:
+            if generation == _observation_generation and oldest > entry.verified_at:
+                entry.verified_at = oldest
+    return observed
+
+
+#: Drive anchor -> time.monotonic() of its last writable observation (Windows).
+_writable_volumes: dict[str, float] = {}
+
+
+def _forget_observations() -> None:
+    """Discard every window: each reused look is taken again on its next use.
+
+    Call under _lock. Covers the storage layer's own tables and evidence, the
+    config posture, data-directory and default-root looks (``profile_paths``)
+    and the qualification file's. The native layer's are discarded with the
+    folder pins. A look that began before this call is not kept after it
+    (``_observation_generation``).
+    """
+    global _observation_generation
+    _observation_generation += 1
+    _writable_volumes.clear()
+    _observed_stats.clear()
+    _resolutions.clear()
+    profile_paths.forget_windows()
+    qualification.forget_window()
+    for hold in (*_holds.values(), *_retiring_holds):
+        for entry in hold.evidence.values():
+            entry.verified_at = _NEVER
+        for entry in hold.path_evidence.values():
+            entry.verified_at = _NEVER
+        for entry, _ in hold.derived_evidence.values():
+            entry.verified_at = _NEVER
+
+
+def _no_links(evidence: _Evidence) -> bool:
+    """Evidence is never kept over a symlink component (or an absent ancestor)."""
+    last = len(evidence.posture) - 1
+    return all(
+        (s is not None and not stat.S_ISLNK(s[2])) or (s is None and i == last)
+        for i, (_, s) in enumerate(evidence.posture)
+    )
+
+
+def _selector_evidence(root, selector, names, roots) -> _Evidence | None:
+    """Stamp every input the selector-level derivation read, or None if unsafe."""
+    try:
+        entries = os.listdir(root)
+    except OSError:
+        return None
+    if any(n.startswith(("pending-", "activation-update-")) for n in entries):
+        return None
+    admission = root / "admission"
+    # TASK34408 checks this fixed intent in each parent, including absence.
+    # Permission/identity stamps alone do not notice a new sibling marker.
+    ancestor_intents = {
+        child.parent / control_records._DIRECTORY_CREATION_INTENT
+        for child in (root, *root.parents)
+        if child != Path(root.anchor)
+    }
+    content = [
+        root,
+        admission,
+        admission / "registry.json",
+        admission / "registry.lock",
+        root / "unbound-owner",
+        _QUALIFICATION_FILE,
+        *sorted(ancestor_intents),
+        *sorted(root / n for n in entries if n not in _NOT_BOOTSTRAP_RECORDS),
+    ]
+    # The selector is an input even when unbound: a profile whose fingerprint
+    # stopped matching binds again once the selector is restored.
+    walked = [root, admission, selector.parent]
+    if names != (UNBOUND_NAMESPACE,):
+        if roots is None or not all(os.path.lexists(r) for r in roots):
+            return None  # absence-proved roots are never reused
+        walked.extend(roots)
+    posture = sorted({p for target in walked for p in _chain(Path(target))})
+    evidence = _Evidence(names, posture, (*content, selector))
+    posture_ok = all(
+        s is not None and not stat.S_ISLNK(s[2]) for _, s in evidence.posture
+    )
+    # An absent selector is observed as absent; its appearance is a mismatch.
+    content_ok = all(
+        s is None if p in ancestor_intents else s is not None or p == selector
+        for p, s in evidence.content
+    )
+    return evidence if posture_ok and content_ok else None
+
+
+def _path_evidence(names, selected: Path) -> _Evidence | None:
+    """Stamp the admitted path's chain (the containment check's only input)."""
+    evidence = _Evidence(names, _chain(selected), ())
+    return evidence if _no_links(evidence) else None
+
+
+def _control_snapshot(root: Path, key: tuple, read):
+    """Reuse one control-record read while its inputs are verified unchanged.
+
+    TASK-40608 D1, Windows only. The registry and the bootstrap records are
+    read by the admission derivation, by every activation check, by the config
+    scopes and by the maintenance probe, each time through a verified folder
+    walk. Their bytes, their folders and every ancestor are exactly the inputs
+    the live hold's confirmed selector evidence stamps, so while that evidence
+    is current (same epoch, stamps equal inside the observation window) a read
+    returns a private copy of the previous result. Any other state reads the
+    files: no serving hold, unconfirmed or changed evidence, a local pause, a
+    maintenance thread, or the kill switch.
+
+    Args:
+        root: The bootstrap root the read is for.
+        key: The reader and its options.
+        read: The unmodified reader. Its exceptions are never kept.
+    """
+    if not _observation_window() or not _EVIDENCE_REUSE:
+        return read()
+    selector = str(effective_config_path())
+    with _lock:
+        hold = _holds.get((os.getpid(), str(root)))
+        evidence = (
+            hold.evidence.get(selector)
+            if _pause is None
+            and not getattr(_local, "admitted", False)
+            and _hold_serving(hold)
+            else None
+        )
+        if (
+            evidence is None
+            or not evidence.confirmed
+            or evidence.epoch != bootstrap._admission_epoch
+            or evidence.names != hold.names
+        ):
+            evidence = None
+    if evidence is None:
+        return read()
+    try:
+        current = _current_stamps(evidence) == evidence.stamps()
+    except (OSError, ValueError):
+        current = False
+    if not current:
+        return read()
+    with _lock:
+        known = hold.control_reads.get(key)
+        if (
+            known is not None
+            and known[0] is evidence
+            and evidence.epoch == bootstrap._admission_epoch
+        ):
+            hold.control_reads.move_to_end(key)
+            return copy.deepcopy(known[1])
+    value = read()
+    with _lock:
+        if (
+            _holds.get(hold.key) is hold
+            and hold.evidence.get(selector) is evidence
+            and evidence.epoch == bootstrap._admission_epoch
+            and _pause is None
+        ):
+            hold.control_reads[key] = (evidence, copy.deepcopy(value))
+            hold.control_reads.move_to_end(key)
+            while len(hold.control_reads) > _CONTROL_READS_MAX:
+                hold.control_reads.popitem(last=False)
+    return value
+
+
+if os.name == "nt":
+    bootstrap._control_snapshot = _control_snapshot
+
+
+def _hold_serving(hold) -> bool:
+    return (
+        hold is not None
+        and hold.ready.is_set()
+        and hold.error is None
+        and not hold.stop.is_set()
+    )
+
+
+def _mount_read_only(path: Path) -> bool:
+    """Qualification refuses a read-only mount; the reuse path must too."""
+    if os.name == "nt":
+        # One drive-root open; reused inside the observation window like any
+        # other positive stamp (a volume is not remounted under open handles).
+        key = Path(path).anchor
+        generation = _observation_generation
+        window = _observation_window()
+        started = time.monotonic()
+        with _lock:
+            known = _writable_volumes.get(key)
+            if known is not None and started - known < window:
+                return False
+        try:
+            read_only = volume_read_only(path)
+        except (OSError, ValueError):
+            # A look made now that fails ends the kept answer as well.
+            with _lock:
+                _writable_volumes.pop(key, None)
+            return True
+        with _lock:
+            if read_only:
+                _writable_volumes.pop(key, None)
+            elif window and generation == _observation_generation:
+                _writable_volumes[key] = started
+        return read_only
+    statvfs = getattr(os, "statvfs", None)
+    if statvfs is None:
+        return True
+    try:
+        return bool(statvfs(path).f_flag & getattr(os, "ST_RDONLY", 1))
+    except OSError:
+        return True
+
+
+def _selected_paths(path, related_paths) -> tuple[Path, ...]:
+    return tuple(
+        selected
+        for selected in ((lexical_path(path) if path is not None else None), *related_paths)
+        if selected is not None
+    )
+
+
+def _ordinary_hold(authority=None, lease=None):
+    """Select only an actual serving ordinary owner; never create authority."""
+    with _lock:
+        if (
+            not _EVIDENCE_REUSE
+            or _pause is not None
+            or getattr(_local, "admitted", False)
+        ):
+            return None
+        if lease is not None:
+            if lease not in _live_leases:
+                return None
+            hold = _holds.get(lease._key)
+        else:
+            hold = next((h for h in _holds.values() if h.authority is authority), None)
+        return hold if _hold_serving(hold) and hold.key[0] == os.getpid() else None
+
+
+def _derived_before(hold, key):
+    """Observe existing complete inputs before their next original derivation."""
+    epoch = bootstrap._admission_epoch
+    with _lock:
+        item = hold.derived_evidence.get(key) if hold is not None else None
+    if item is None:
+        return epoch, None
+    entry, _ = item
+    try:
+        return epoch, (entry, _current_stamps(entry), time.time_ns())
+    except OSError:
+        return epoch, None
+
+
+def _derived_reuse(hold, key, before):
+    """Borrow a defensive copy only after current full stamps and owner checks."""
+    epoch, observed = before
+    if hold is None or observed is None or _mount_read_only(Path(hold.key[1]).parent):
+        return False, None
+    entry, stamps, _ = observed
+    with _lock:
+        item = hold.derived_evidence.get(key)
+        if (
+            item is None
+            or item[0] is not entry
+            or not entry.confirmed
+            or entry.names != hold.names
+            or stamps != entry.stamps()
+            or epoch != entry.epoch
+            or epoch != bootstrap._admission_epoch
+            or _ordinary_hold(hold.authority) is not hold
+        ):
+            return False, None
+        hold.derived_evidence.move_to_end(key)
+        return True, copy.deepcopy(item[1])
+
+
+def _note_derived(hold, key, entry, value, before):
+    """Keep existing evidence bounded and confirm two bracketed positive reads."""
+    if hold is None:
+        return
+    epoch, observed = before
+    with _lock:
+        if _ordinary_hold(hold.authority) is not hold:
+            return
+        if entry is None:
+            hold.derived_evidence.pop(key, None)
+            return
+        current = hold.derived_evidence.get(key)
+        if (
+            current is not None
+            and current[0].confirmed
+            and current[0].epoch == entry.epoch
+            and current[0].names == entry.names
+            and current[0].dependencies() == entry.dependencies()
+            and current[0].stamps() == entry.stamps()
+        ):
+            # A concurrent cold reader cannot demote already-confirmed inputs.
+            hold.derived_evidence.move_to_end(key)
+            return
+        previous, stamps, when = observed or (None, None, 0)
+        entry.confirmed = (
+            previous is not None
+            and previous.epoch == entry.epoch
+            and previous.names == entry.names
+            and previous.dependencies() == entry.dependencies()
+            and previous.stamps() == stamps == entry.stamps()
+            and epoch == entry.epoch == bootstrap._admission_epoch
+            and entry.settled_before(when)
+        )
+        hold.derived_evidence[key] = entry, copy.deepcopy(value)
+        hold.derived_evidence.move_to_end(key)
+        while len(hold.derived_evidence) > _EVIDENCE_PATHS_MAX:
+            hold.derived_evidence.popitem(last=False)
+
+
+def _metadata_evidence(hold, paths=(), *, registry=None, records=None):
+    """Complete ordinary metadata inputs, including foreign and historical roots.
+
+    Unknown/absent/aliased dependencies deliberately keep the original path fresh.
+    This collector never proves admission: callers supply a positive derivation.
+    """
+    if hold is None:
+        return None
+    root, selector = Path(hold.key[1]), effective_config_path()
+    try:
+        registry = bootstrap._registry(root) if registry is None else registry
+        pending, profiles, associations = (
+            bootstrap._control_records(root) if records is None else records
+        )
+        if (
+            pending
+            or registry is None
+            or any(
+                row.get("pending") or row.get("proposed") for row in registry.values()
+            )
+        ):
+            return None
+        roots = {Path(p) for row in registry.values() for p in row["roots"]}
+        roots.update(
+            Path(p) for row in profiles + associations for p in row.get("roots", ())
+        )
+        historical = {
+            Path(token[5:])
+            for row in registry.values()
+            for token in row.get("historical", ())
+            if token.startswith("path:")
+        }
+        # Resolution is consulted by source-scope admission even with unchanged
+        # registry bytes. Complete no-link chains, or no reusable evidence.
+        walked = roots | historical | {Path(p) for p in paths}
+        content = []
+        for row in profiles + associations:
+            witness = row.get("activation")
+            if witness:
+                from .activation import ActivationStore
+
+                store = ActivationStore(Path(witness["store_root"]))
+                generation = store._generation(witness["generation"])
+                walked.update((store.root, generation))
+                content.append(generation / "required.json")
+        if not all(os.path.lexists(p) for p in roots | historical):
+            return None
+        base = _selector_evidence(root, selector, hold.names, tuple(roots))
+        if base is None:
+            return None
+        posture = sorted(
+            {p for target in walked for p in _chain(target)}
+            | {p for p, _ in base.posture}
+        )
+        evidence = _Evidence(
+            hold.names, posture, tuple(p for p, _ in base.content) + tuple(content)
+        )
+        # A selected source can have an absent leaf, but no missing ancestor or
+        # historical chain may be silently omitted from the complete inputs.
+        optional = {Path(p) for p in paths}
+        if any(
+            s is None and p not in optional or s is not None and stat.S_ISLNK(s[2])
+            for p, s in evidence.posture
+        ):
+            return None
+        # Only the fixed creation-intent absences validated by the selector
+        # may be missing. Re-observation must still find each marker absent.
+        ancestor_intents = {
+            child.parent / control_records._DIRECTORY_CREATION_INTENT
+            for child in (root, *root.parents)
+            if child != Path(root.anchor)
+        }
+        if any(
+            stamp is not None
+            if dependency in ancestor_intents
+            else stamp is None and dependency != selector
+            for dependency, stamp in evidence.content
+        ):
+            return None
+        return evidence
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _reuse_evidence(root, selector, path, related_paths, check, execution_selection):
+    """Return a lease from confirmed evidence, or None to run the derivation.
+
+    Like the derivation, the lease is counted before the final revalidation, so a
+    drain that starts meanwhile sees it. Every stamp and the admission epoch are
+    then observed again; any difference closes the lease and falls back.
+    """
+    key = (os.getpid(), str(root))
+    selected = _selected_paths(path, related_paths)
+    with _lock:
+        hold = _holds.get(key)
+        if not _hold_serving(hold):
+            return None
+        evidence = hold.evidence.get(str(selector))
+        if (
+            evidence is None
+            or not evidence.confirmed
+            or evidence.epoch != bootstrap._admission_epoch
+            or evidence.names != hold.names
+        ):
+            return None
+        bound = evidence.names != (UNBOUND_NAMESPACE,)
+        per_path = []
+        fresh_children = []
+        for item in selected if bound else ():
+            entry = hold.path_evidence.get((str(selector), str(item)))
+            if (
+                entry is None
+                or not entry.confirmed
+                or entry.epoch != bootstrap._admission_epoch
+            ):
+                # A new history temporary (or another fresh child) may borrow
+                # ONLY a twice-derived directory containment proof. Its own
+                # full current chain/leaf is observed again after counting.
+                directory_key = ("directory", str(selector), str(item.parent))
+                directory = hold.path_evidence.get(directory_key)
+                if (
+                    directory is None
+                    or not directory.confirmed
+                    or directory.epoch != bootstrap._admission_epoch
+                ):
+                    return None
+                hold.path_evidence.move_to_end(directory_key)
+                per_path.append(directory)
+                fresh_children.append(item)
+            else:
+                hold.path_evidence.move_to_end((str(selector), str(item)))
+                per_path.append(entry)
+    # Snapshot only under _lock. New child stamps, like final observations,
+    # perform filesystem work outside the coordinator lock.
+    for item in fresh_children:
+        try:
+            entry = _path_evidence(hold.names, item)
+        except (OSError, ValueError):
+            if os.name != "nt":
+                raise
+            # A checked Windows stat refuses what lstat merely reports (a
+            # reparse point, a non-NTFS volume): leave it to the derivation.
+            return None
+        if entry is None:
+            return None
+        per_path.append(entry)
+    if _mount_read_only(root.parent):
+        return None
+    with _lock:
+        check()
+    if getattr(_local, "admitted", False):
+        raise bootstrap.RecoveryRequired("maintenance_requires_owner_capability")
+    with _lock:
+        check()
+        if (
+            _holds.get(key) is not hold
+            or not _hold_serving(hold)
+            or hold.evidence.get(str(selector)) is not evidence
+            or evidence.epoch != bootstrap._admission_epoch
+        ):
+            return None
+        hold.count += 1
+        token = StorageLease(key)
+        token._execution_selection = execution_selection
+    # Native filesystem observation never runs under the coordinator lock.
+    try:
+        unchanged = (
+            _current_stamps(evidence) == evidence.stamps()
+            and all(_current_stamps(entry) == entry.stamps() for entry in per_path)
+            and evidence.epoch == bootstrap._admission_epoch
+        )
+    except BaseException as error:
+        token.close()  # as the derivation does: a counted lease never leaks
+        if os.name == "nt" and isinstance(error, (OSError, ValueError)):
+            return None  # the derivation is the only source of refusals
+        raise
+    if not unchanged:
+        token.close()
+        return None
+    return token
+
+
+def _observe_candidates(root, selector, path, related_paths):
+    """Before a derivation, re-observe the evidence it may confirm."""
+    key = (os.getpid(), str(root))
+    epoch = bootstrap._admission_epoch
+    with _lock:
+        hold = _holds.get(key)
+        if hold is None:
+            return epoch, {}
+        wanted = {str(selector): hold.evidence.get(str(selector))}
+        for item in _selected_paths(path, related_paths):
+            wanted[(str(selector), str(item))] = hold.path_evidence.get(
+                (str(selector), str(item))
+            )
+            directory_key = ("directory", str(selector), str(item.parent))
+            wanted[directory_key] = hold.path_evidence.get(directory_key)
+    now = time.time_ns()
+    try:
+        return epoch, {
+            name: (entry, entry.observe(), now)
+            for name, entry in wanted.items()
+            if entry is not None
+        }
+    except (OSError, ValueError):
+        if os.name != "nt":
+            raise
+        return epoch, {}  # nothing observed: this derivation confirms nothing
+
+
+def _note_evidence(hold, root, selector, path, related_paths, names, roots, before):
+    """Publish post-derivation stamps; confirm them if they bracket the derivation."""
+    epoch_before, observations = before
+    fresh = {str(selector): _selector_evidence(root, selector, names, roots)}
+    if names != (UNBOUND_NAMESPACE,):
+        items = _selected_paths(path, related_paths)
+        for item in items:
+            fresh[(str(selector), str(item))] = _path_evidence(names, item)
+        if roots is not None:
+            for parent in {item.parent for item in items}:
+                # This is a separate original containment derivation for the
+                # directory itself, never inference from a file-only root.
+                if _contains_capture_path((*roots, selector), parent):
+                    fresh[("directory", str(selector), str(parent))] = _path_evidence(
+                        names, parent
+                    )
+    with _lock:
+        if _holds.get(hold.key) is not hold or hold.names != names:
+            return
+        for name, entry in fresh.items():
+            store = hold.evidence if isinstance(name, str) else hold.path_evidence
+            if entry is None:
+                store.pop(name, None)
+                continue
+            current = store.get(name)
+            if (
+                current is not None
+                and current.confirmed
+                and current.epoch == entry.epoch
+                and current.names == entry.names
+                and current.dependencies() == entry.dependencies()
+                and current.stamps() == entry.stamps()
+            ):
+                # Concurrent derivations over unchanged inputs must not replace
+                # confirmed evidence with a fresh, unconfirmed copy of itself.
+                if store is hold.path_evidence:
+                    store.move_to_end(name)
+                continue
+            # Sound when this derivation was bracketed by identical stamps over
+            # the same inputs: observed before it, and observed again after.
+            previous, observed, observed_at = observations.get(name, (None, None, 0))
+            entry.confirmed = (
+                bootstrap._admission_epoch == epoch_before == entry.epoch
+                and previous is not None
+                and previous.names == entry.names
+                and previous.dependencies() == entry.dependencies()
+                and previous.stamps() == observed == entry.stamps()
+                and entry.settled_before(observed_at)
+            )
+            store[name] = entry
+            if store is hold.path_evidence:
+                store.move_to_end(name)
+                while len(store) > _EVIDENCE_PATHS_MAX:
+                    store.popitem(last=False)
 
 
 def _scope(
@@ -824,6 +2016,14 @@ def _scope(
         binding["roots"],
         (registry[name] for name in binding["namespaces"]),
     )
+    if startup_attempt is not None:
+        # The DECLARED roots, not the effective ones: effective_roots drops an
+        # absence-proved alias, and that proof is no stamp -- the alias can
+        # reappear (e.g. as a FIFO) without changing its parent's posture. An
+        # absent declared root makes _selector_evidence refuse to record.
+        startup_attempt.scope_roots = tuple(
+            dict.fromkeys(Path(r) for r in binding["roots"])
+        )
     for selected in (path, *related_paths):
         if selected is not None and not _contains_capture_path(
             (*roots, Path(binding["selector"])), selected
@@ -880,6 +2080,14 @@ def _acquire_storage(
             and attempt.operation.key != (os.getpid(), str(root))
         ):
             raise bootstrap.RecoveryRequired("operation_native_scope_changed")
+    before = None
+    if _EVIDENCE_REUSE and type(attempt) is _Acquisition:
+        reused = _reuse_evidence(
+            root, selector, path, related_paths, check, execution_selection
+        )
+        if reused is not None:
+            return reused
+        before = _observe_candidates(root, selector, path, related_paths)
     with attempt.initializing(root, path):
         check()
         allowed, reason = bootstrap.startup_permission(selector, root)
@@ -957,6 +2165,17 @@ def _acquire_storage(
                 != names
             ):
                 raise bootstrap.RecoveryRequired("storage_scope_changed")
+        if before is not None:
+            try:
+                _note_evidence(
+                    hold, root, selector, path, related_paths, names,
+                    attempt.scope_roots, before,
+                )
+            except (OSError, ValueError):
+                if os.name != "nt":
+                    raise
+                # Stamps are optional evidence. A checked Windows stat that
+                # refuses (reparse point, non-NTFS, a path shape) publishes none.
         return token
     except BaseException:
         token.close()
@@ -972,6 +2191,40 @@ def admit_startup() -> None:
         attempt.close()
 
 
+def _startup_refusal(error: bootstrap.RecoveryRequired) -> str:
+    """Say which registered location is gone when that is why storage refused.
+
+    TASK-34100.16.1 review v5r2: a folder a backup had registered, removed
+    later, refused every start as a bare ``storage_admission_unavailable``.
+    ADR-126 still refuses it (TASK-34100.16.1.4); this only names it.
+    """
+    text = "Recovery required: " + str(error)
+    if str(error) != "storage_admission_unavailable":
+        return text
+    try:
+        from .effective_roots import absent_strict_roots
+
+        registry = bootstrap._registry(bootstrap.default_bootstrap_root())
+        missing = absent_strict_roots(registry.values()) if registry else ()
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return text
+    if not missing:
+        return text
+    return "\n".join(
+        (
+            text,
+            "Chatbook registered these locations for its storage (backups and "
+            "restores register the folders they use), and they no longer exist:"
+            if len(missing) > 1
+            else "Chatbook registered this location for its storage (backups and "
+            "restores register the folders they use), and it no longer exists:",
+            *("  " + str(path) for path in missing),
+            "If it was a folder, create it again (an empty folder is enough), "
+            "then start Chatbook again.",
+        )
+    )
+
+
 def _admit_startup(attempt: _Acquisition) -> None:
     bootstrap.require_startup_permission()
     key = (os.getpid(), str(bootstrap.default_bootstrap_root()))
@@ -982,7 +2235,7 @@ def _admit_startup(attempt: _Acquisition) -> None:
     try:
         lease = acquire_storage()
     except bootstrap.RecoveryRequired as error:
-        raise SystemExit("Recovery required: " + str(error)) from None
+        raise SystemExit(_startup_refusal(error)) from None
     try:
         with _lock:
             attempt.check()
@@ -1871,8 +3124,19 @@ class MaintenanceSession:
             *(self._recovery_roots or ()),
             *(path for path, _ in self._publication_roots),
         }
+        deleted = None
         for root in self._all_roots + (self._control,):
-            protected.add(root.resolve(strict=self._recovery_roots is None))
+            try:
+                protected.add(root.resolve(strict=self._recovery_roots is None))
+            except FileNotFoundError:
+                from .effective_roots import registered_deleted_file_roots
+
+                if deleted is None:
+                    deleted = registered_deleted_file_roots(self._control.parent)
+                if root not in deleted:
+                    raise
+                # TASK-42115: a deleted file root keeps its own name here.
+                protected.add(root.parent.resolve(strict=True) / root.name)
         for root in protected:
             if root == staging or root in staging.parents or staging in root.parents:
                 raise bootstrap.RecoveryRequired("capture_staging_overlaps_source")
@@ -2064,11 +3328,13 @@ _RAW_RECOVERY_LIMITS = {
     "rag.definitions": 16 * 1024**2,
     "rag.projections": 256 * 1024**3,
     "recovered.media": 512 * 1024**2,
+    "plugins": 256 * 1024**3,
     "generation.assets": 256 * 1024**3,
     "diagnostics.logs": 256 * 1024**3,
     "tokenizers.custom": 256 * 1024**3,
     "skills": 256 * 1024**3,
     "persona.assets": 256 * 1024**3,
+    "persona.actor_packs": 256 * 1024**3,
     "persona.visual_identity": 256 * 1024**3,
     "persona.visual_identity_builtin": 256 * 1024**3,
     "tts.voices": 256 * 1024**3,
@@ -2101,6 +3367,7 @@ _RAW_RECOVERY_LIMITS = {
     "mcp.history": 256 * 1024**3,
     "runtime.source_state": 16 * 1024**2,
     "tamagotchi.config": 16 * 1024**2,
+    "citations.records_choice": 16 * 1024**2,
     "workspaces.change_tracking": 256 * 1024**3,
     "agents.history": 256 * 1024**3,
     "subscriptions.assets": 256 * 1024**3,

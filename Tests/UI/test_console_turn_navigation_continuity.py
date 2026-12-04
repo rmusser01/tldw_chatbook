@@ -184,7 +184,9 @@ class _WorkerTerminalBridge:
 
 def _build_navigation_app(tmp_path):
     """Build a production-shaped app with isolated file-backed data."""
-    app = _build_test_app()
+    from tldw_chatbook.config import get_user_data_dir
+
+    app = _build_test_app(user_data_dir=get_user_data_dir())
     _attach_real_dbs(app, tmp_path)
     _configure_native_ready_console(app)
     gateway = _TwoChunkGateway()
@@ -864,7 +866,7 @@ async def test_claimed_queued_continuation_drains_while_console_is_hidden(
         await asyncio.wait_for(gateway.first_chunk.wait(), timeout=3)
 
         queue_snapshot = controller.prompt_queue_registry.snapshot(session_id)
-        queued = controller.queue_prompt(
+        queued = await controller.queue_prompt(
             session_id,
             text="queued continuation survives navigation",
             expected_revision=queue_snapshot.revision,

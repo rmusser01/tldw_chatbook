@@ -81,29 +81,94 @@ ALLOWED_BOOT_WORKERS: frozenset[tuple[str, str]] = frozenset(
         # -- TldwCli (app-level startup) --
         ("_backfill_chachanotes_messages_fts", "chachanotes-fts-backfill"),
         ("_backfill_subscription_items_fts", "subscriptions-fts-backfill"),
-        ("_reconcile_research_quick_notes_startup", "research-quick-notes-startup-reconciliation"),
+        (
+            "_reconcile_research_quick_notes_startup",
+            "research-quick-notes-startup-reconciliation",
+        ),
         ("_sweep_research_paste_staging", "research_paste_staging_startup"),
+        # TASK-38954: Research held-job startup reconcile, one bounded scan
+        # (limit 50) once the ingest restore attaches its store. It was
+        # always meant to start here; it never did, so it had no row.
+        ("_reconcile_research_source_held_jobs", "research_source_held_startup"),
         ("deferred_actor_pack_recovery", "actor_pack_recovery"),
         ("deferred_actor_pack_staging_sweep", "actor_pack_staging_sweep"),
+        # TASK-34100.5.3.2: the one-time light-surface upgrade check (second
+        # staggered member, after recovery; a thread worker, recorded once done).
+        ("_run_full_agent_tools_upgrade", "full-agent-tools-upgrade"),
         ("restore_ingest_jobs", "ingest_restore"),
         ("resume_startup", "research_source_association_startup"),
         ("run", "scheduling"),
+        # Dreams (review of #2921, item 3c): brings Dream-owned watches in
+        # line with the persisted master switch, post-`_ui_ready`. Started
+        # on every boot -- "off" (including a deleted `[dreams]` section)
+        # is a state it must reconcile. A coroutine worker with one thread
+        # hop, and what that hop costs (round 3, T20, stated in full):
+        #   * Dreams off, no dreams.sqlite: one stat.
+        #   * Dreams off, dreams.sqlite present: an ordinary open -- schema
+        #     init in a write transaction, a migration for a file from an
+        #     older build -- then two small reads, then the connections
+        #     are closed. (No read-only look: the `db.base` owner policy
+        #     in DB/private_sqlite.py admits no read-only target.)
+        #   * Dreams on: the app's own DreamsDB handle (opened, or created
+        #     on first use, exactly as the boot catch-up does) and the
+        #     same two reads.
+        # The Dreams service chain is imported only when there is work.
+        # The scheduler's first tick waits for this hop (T14a), bounded.
+        ("reconcile_at_boot", "dreams"),
         # -- ChatScreen / Console (initial-screen mount) --
+        # TASK-34406: initial checked readiness/context copies now read off-loop;
+        # their publication workers complete that same first visible projection.
+        ("_refresh", "console-readiness-config"),
+        ("_sync_native_console_chat_ui", "console-readiness-publication"),
+        ("_refresh", "console-context-presentation"),
+        ("_sync_native_console_chat_ui", "console-context-publication"),
+        # Initial agent history/child counts use finite view-owned reads instead
+        # of synchronous rail/fleet reads on the initial presentation.
+        ("_load_historical_presentation", "console-agent-history"),
+        ("_load_subagent_counts", "console-subagent-counts"),
+        # The initial controller publication and post-reconciliation mount/resume
+        # discovery retain their existing named groups and conditional starts.
+        ("_sync_native_console_chat_ui", "console-sync"),
+        # Console attach lifecycle: the visit owns its initial/resume FULL
+        # reconciliation; it must publish before that visit accepts a send.
+        ("_reconcile_console_after_attach", "console-attach-reconciliation"),
+        # Emergency-stop safety state: attach schedules its persisted hold read;
+        # the worker waits for UI-ready before reading, then projects that hold.
+        ("refresh", "console-emergency-stop"),
+        ("_refresh_console_skill_candidates", "console-skill-discovery"),
+        # That mount discovery's skill-trust preparation: a coroutine worker
+        # (app_skill_wiring.py) whose build hops to the executor. Real boots
+        # have started it since 3e618d7119 (2026-10-15); this census saw it
+        # only once TASK-41642 removed a code-identity check that this probe's
+        # `_new_worker` patch failed, forcing the on-loop route. It lands in
+        # the window only sometimes: allowlisted, not asserted (TASK-42091).
+        ("ensure_local_skill_trust_service", "console-skill-trust-setup"),
+        # The Character view owns its initial/resume context refresh.
+        ("refresh_if_scope_changed", "console-character-context-refresh"),
         ("_refresh_console_persisted_rows_cache", "console-persisted-browser-cache"),
         # TASK-32826: batch-read durable manual reminders off-loop so restored
         # conversation rows display their saved unread state on first use.
         ("_load_manual_unread_rows", "console-manual-unread-load"),
         ("_refresh_console_skill_candidates", "default"),
-        ("_sync_console_legacy_workspace_context_aliases", "console-workspace-context-legacy-aliases"),
+        # ADR-197: one off-loop saved-consent snapshot for the Hooks indicator.
+        ("_refresh_console_hooks", "console-hook-refresh"),
+        (
+            "_sync_console_legacy_workspace_context_aliases",
+            "console-workspace-context-legacy-aliases",
+        ),
         # TASK-26042: this one off-loop snapshot is required to render truthful
         # Show Files availability without filesystem status work on the UI loop.
-        ("_refresh_workspace_files_availability_snapshot", "console-workspace-files-availability"),
+        (
+            "_refresh_workspace_files_availability_snapshot",
+            "console-workspace-files-availability",
+        ),
         ("build_worker", "console-changed-files"),
         ("load", "console-prompt-history"),
-        # Rail-preference persistence: observed on the FIRST boot of a fresh
-        # profile (initial state write); allowlisted, not asserted present.
+        # Rail-preference persistence: a one-time seed copied from an older
+        # record (a fresh profile's defaults are not written, TASK-36385);
+        # allowlisted, not asserted present.
         ("_save_console_rail_preferences", "default"),
-        ("_prune_console_rail_preferences", "default"),
+        # TASK-36518: _prune_console_rail_preferences starts only for legacy keys.
         ("_persist_sidebar_state_off_loop", "sidebar-state-persist"),
     }
 )
@@ -115,19 +180,49 @@ ALLOWED_BOOT_THREADS: frozenset[tuple[str, str, str]] = frozenset(
     {
         # ADR-126: hold native ordinary admission before any application storage
         # opens, so a requested restore cannot replace live application data.
-        ("chatbook-storage-admission", "tldw_chatbook.Backup_Recovery.storage_admission", "_Hold._run"),
+        (
+            "chatbook-storage-admission",
+            "tldw_chatbook.Backup_Recovery.storage_admission",
+            "_Hold._run",
+        ),
+        # TASK-32708: the post-reconciliation credential poll may start its
+        # existing single-flight readiness reader on a cold or expired cache.
+        (
+            "claude-credential-readiness",
+            "tldw_chatbook.LLM_Calls.anthropic_subscription",
+            "_SubscriptionReadinessCache._refresh",
+        ),
         # The parallel service-init pool (app startup).
         ("ThreadPoolExecutor-#_#", "concurrent.futures.thread", "_worker"),
         # asyncio's default executor: Textual thread workers land here.
         ("asyncio_#", "concurrent.futures.thread", "_worker"),
+        # TASK-38462: install_windows_timer_sleep gives Textual's short waits
+        # their own pool so they cannot starve application executor work.
+        *(
+            {("textual-timer_#", "concurrent.futures.thread", "_worker")}
+            if sys.platform == "win32"
+            else set()
+        ),
         # Whole-registry screen pre-importer (daemon; finding 22214's list).
-        ("tldw-screen-preimport", "tldw_chatbook.app", "TldwCli._preimport_heavy_screens"),
+        (
+            "tldw-screen-preimport",
+            "tldw_chatbook.app",
+            "TldwCli._preimport_heavy_screens",
+        ),
         # Stall persistence: starts only when the responsiveness monitor
         # observes a UI stall during boot -- allowlisted, never asserted.
-        ("ui-stall-persist", "tldw_chatbook.Utils.ui_responsiveness", "UIResponsivenessMonitor._drain_stalls"),
+        (
+            "ui-stall-persist",
+            "tldw_chatbook.Utils.ui_responsiveness",
+            "UIResponsivenessMonitor._drain_stalls",
+        ),
         # TASK-32920: stall attribution -- one daemon thread, started by the
         # first heartbeat, that samples the loop's stack only while it stalls.
-        ("ui-stall-watchdog", "tldw_chatbook.Utils.ui_responsiveness", "UIResponsivenessMonitor._watch_loop"),
+        (
+            "ui-stall-watchdog",
+            "tldw_chatbook.Utils.ui_responsiveness",
+            "UIResponsivenessMonitor._watch_loop",
+        ),
     }
 )
 
@@ -226,13 +321,17 @@ asyncio.run(main())
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("arrives", [True, False])
-async def test_census_waits_for_the_serially_delayed_required_worker(monkeypatch, arrives):
+async def test_census_waits_for_the_serially_delayed_required_worker(
+    monkeypatch, arrives
+):
     """Run the actual probe main with a clock and a 1.5-second queued starter."""
     now = 0.0
     required = sorted(EXPECTED_BOOT_WORKERS)
     # Delay a required sentinel; staggered FTS is only allowlisted on current dev.
     delayed = required[0]
-    records = {"workers": [dict(name=n, group=g) for n, g in required if (n, g) != delayed]}
+    records = {
+        "workers": [dict(name=n, group=g) for n, g in required if (n, g) != delayed]
+    }
 
     async def sleep(seconds):
         nonlocal now
@@ -261,15 +360,24 @@ async def test_census_waits_for_the_serially_delayed_required_worker(monkeypatch
     monkeypatch.setitem(sys.modules, "tldw_chatbook.app", app_module)
     monkeypatch.setattr(tldw_chatbook, "app", app_module, raising=False)
     probe = ast.parse(_CENSUS_SCRIPT)
-    main = next(node for node in probe.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "main")
+    main = next(
+        node
+        for node in probe.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "main"
+    )
     namespace = {
-        "asyncio": SimpleNamespace(sleep=sleep, get_running_loop=lambda: SimpleNamespace(time=lambda: now)),
+        "asyncio": SimpleNamespace(
+            sleep=sleep, get_running_loop=lambda: SimpleNamespace(time=lambda: now)
+        ),
         "json": json,
         "records": records,
         "EXPECTED_BOOT_WORKERS": EXPECTED_BOOT_WORKERS,
         "print": lambda *args, **kwargs: None,
     }
-    exec(compile(ast.Module(body=[main], type_ignores=[]), "<census-main>", "exec"), namespace)
+    exec(
+        compile(ast.Module(body=[main], type_ignores=[]), "<census-main>", "exec"),
+        namespace,
+    )
     await namespace["main"]()
     observed = {(w["name"], w["group"]) for w in records["workers"]}
     if arrives:
@@ -277,7 +385,9 @@ async def test_census_waits_for_the_serially_delayed_required_worker(monkeypatch
         assert 1.5 <= now < 2.0, "return once the required delayed starter arrives"
     else:
         assert delayed not in observed
-        assert 1.5 < now <= 10.1, "missing required work must stop at a bounded deadline"
+        assert (
+            1.5 < now <= 10.1
+        ), "missing required work must stop at a bounded deadline"
 
 
 def _normalize_thread_name(name: str) -> str:
@@ -318,7 +428,9 @@ def _boot_and_census(tmp_path: Path) -> dict[str, list[dict[str, str | None]]]:
         "XDG_CONFIG_HOME": str(config_dir),
         "TLDW_CONFIG_PATH": str(config_dir / "config.toml"),
         "TLDW_TEST_MODE": "1",
-        "PYTHONPATH": str(REPO_ROOT),
+        "PYTHONPATH": os.pathsep.join(
+            (str(REPO_ROOT), str(REPO_ROOT / "packages/tldw_profile_core/src"))
+        ),
     }
     env.pop("PYTEST_CURRENT_TEST", None)
 
@@ -342,6 +454,24 @@ def _boot_and_census(tmp_path: Path) -> dict[str, list[dict[str, str | None]]]:
     ]
     assert payloads, f"census sentinel missing from stdout:\n{result.stdout[-2000:]}"
     return json.loads(payloads[-1])
+
+
+def test_boot_census_uses_the_selected_core_checkout(tmp_path, monkeypatch):
+    """The child must not use another checkout's editable Core installation."""
+    monkeypatch.setitem(
+        globals(),
+        "_CENSUS_SCRIPT",
+        "import importlib.util, json; "
+        "print('CENSUS_JSON:' + json.dumps({'core_origin': "
+        "importlib.util.find_spec('tldw_profile_core').origin}))",
+    )
+    observed = _boot_and_census(tmp_path)
+    assert (
+        Path(observed["core_origin"]).resolve()
+        == (
+            REPO_ROOT / "packages/tldw_profile_core/src/tldw_profile_core/__init__.py"
+        ).resolve()
+    )
 
 
 @pytest.mark.integration

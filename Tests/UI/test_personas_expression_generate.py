@@ -41,6 +41,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from PIL import Image
 from textual.app import ComposeResult
+from textual.pilot import Pilot
 from textual.widgets import Button, Static
 
 # Harness apps load the consolidated widget CSS the real app loads
@@ -73,6 +74,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
     CharacterExpressionSetImportRequested,
     CharacterExpressionStylePickRequested,
     CharacterSaveRequested,
+    EditCharacterRequested,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -153,9 +155,13 @@ async def test_generate_buttons_present_in_compose():
     app = _CaptureApp()
     async with app.run_test():
         editor = app.query_one(PersonasCharacterEditorWidget)
-        assert editor.query_one("#personas-char-editor-avatar-generate", Button) is not None
         assert (
-            editor.query_one("#personas-char-editor-expr-generate-all", Button) is not None
+            editor.query_one("#personas-char-editor-avatar-generate", Button)
+            is not None
+        )
+        assert (
+            editor.query_one("#personas-char-editor-expr-generate-all", Button)
+            is not None
         )
         for state in EXPRESSION_STATES:
             assert (
@@ -241,8 +247,7 @@ async def test_expr_set_row_buttons_reachable_and_functional_at_width(width):
             node.press()
             await pilot.pause()
             assert len(captured) == before + 1, (
-                f"{widget_id} did not post {message_type.__name__} at "
-                f"width={width}."
+                f"{widget_id} did not post {message_type.__name__} at width={width}."
             )
 
 
@@ -269,7 +274,9 @@ async def test_expression_generate_button_posts_message_with_correct_state():
         await pilot.pause()
         for state in EXPRESSION_STATES:
             app.expr_generate.clear()
-            app.query_one(f"#personas-char-editor-expr-{state}-generate", Button).press()
+            app.query_one(
+                f"#personas-char-editor-expr-{state}-generate", Button
+            ).press()
             await pilot.pause()
             assert len(app.expr_generate) == 1
             assert app.expr_generate[0].state == state
@@ -284,7 +291,9 @@ async def test_generate_all_button_posts_generate_all_requested():
         app.query_one("#personas-char-editor-expr-generate-all", Button).press()
         await pilot.pause()
         assert len(app.expr_generate_all) == 1
-        assert isinstance(app.expr_generate_all[0], CharacterExpressionGenerateAllRequested)
+        assert isinstance(
+            app.expr_generate_all[0], CharacterExpressionGenerateAllRequested
+        )
 
 
 # ===== Mandatory assertion (b): per-state generate + generate-all are
@@ -308,9 +317,7 @@ async def test_expression_generate_buttons_disabled_for_unsaved_character():
                 is True
             )
         assert (
-            editor.query_one(
-                "#personas-char-editor-expr-generate-all", Button
-            ).disabled
+            editor.query_one("#personas-char-editor-expr-generate-all", Button).disabled
             is True
         )
 
@@ -336,9 +343,7 @@ async def test_expression_generate_buttons_enabled_after_save():
                 is False
             )
         assert (
-            editor.query_one(
-                "#personas-char-editor-expr-generate-all", Button
-            ).disabled
+            editor.query_one("#personas-char-editor-expr-generate-all", Button).disabled
             is False
         )
 
@@ -423,9 +428,7 @@ async def test_generate_worker_happy_path_applies_result(
 
     await screen._generate_expression_image_worker(char_id, "thinking")
 
-    apply_mock.assert_awaited_once_with(
-        char_id, "thinking", b"png-bytes", "image/png"
-    )
+    apply_mock.assert_awaited_once_with(char_id, "thinking", b"png-bytes", "image/png")
     assert (char_id, "thinking") not in screen._expression_generate_inflight
 
 
@@ -474,9 +477,7 @@ async def test_generate_worker_no_open_editor_session_skips_write(
     monkeypatch.setattr(
         personas_screen_module,
         "run_generation",
-        lambda request: SimpleNamespace(
-            content=b"png-bytes", content_type="image/png"
-        ),
+        lambda request: SimpleNamespace(content=b"png-bytes", content_type="image/png"),
     )
     apply_mock = AsyncMock()
     monkeypatch.setattr(screen, "_apply_expression_upload", apply_mock)
@@ -702,7 +703,9 @@ async def test_generate_worker_shows_and_clears_in_slot_generating_hint(
 
     monkeypatch.setattr(personas_screen_module, "run_generation", _run_generation)
     screen._expression_generate_inflight.add((char_id, "thinking"))
-    editor.set_expression_generating("thinking", True)  # what the handler does at dispatch
+    editor.set_expression_generating(
+        "thinking", True
+    )  # what the handler does at dispatch
 
     await screen._generate_expression_image_worker(char_id, "thinking")
 
@@ -931,7 +934,9 @@ async def test_avatar_generate_requested_unsaved_character_dispatches_worker(
     monkeypatch.setattr(screen, "run_worker", _fake_run_worker)
     notifications = _capture_notifications(app)
 
-    screen._handle_character_avatar_generate_requested(CharacterAvatarGenerateRequested())
+    screen._handle_character_avatar_generate_requested(
+        CharacterAvatarGenerateRequested()
+    )
 
     # No "save the character first" refusal - unlike the per-state handler.
     assert calls == [1]
@@ -949,7 +954,9 @@ async def test_avatar_generate_requested_empty_description_notifies_no_worker(
     monkeypatch.setattr(screen, "run_worker", lambda *a, **k: calls.append(1))
     notifications = _capture_notifications(app)
 
-    screen._handle_character_avatar_generate_requested(CharacterAvatarGenerateRequested())
+    screen._handle_character_avatar_generate_requested(
+        CharacterAvatarGenerateRequested()
+    )
 
     assert calls == []
     assert notifications
@@ -972,8 +979,12 @@ async def test_avatar_generate_requested_inflight_second_click_single_generation
     monkeypatch.setattr(screen, "run_worker", _fake_run_worker)
     notifications = _capture_notifications(app)
 
-    screen._handle_character_avatar_generate_requested(CharacterAvatarGenerateRequested())
-    screen._handle_character_avatar_generate_requested(CharacterAvatarGenerateRequested())
+    screen._handle_character_avatar_generate_requested(
+        CharacterAvatarGenerateRequested()
+    )
+    screen._handle_character_avatar_generate_requested(
+        CharacterAvatarGenerateRequested()
+    )
 
     assert calls == [1]
     assert (char_id, "avatar") in screen._expression_generate_inflight
@@ -1026,7 +1037,9 @@ async def test_avatar_generate_requested_refused_while_generate_all_in_flight(
     monkeypatch.setattr(screen, "run_worker", lambda *a, **k: calls.append(1))
     notifications = _capture_notifications(app)
 
-    screen._handle_character_avatar_generate_requested(CharacterAvatarGenerateRequested())
+    screen._handle_character_avatar_generate_requested(
+        CharacterAvatarGenerateRequested()
+    )
 
     assert calls == []
     assert notifications
@@ -1687,7 +1700,7 @@ async def test_style_pick_reset_on_new_create_session(
 
 
 async def test_style_pick_reset_on_edit_requested_reopen(
-    personas_editor_with_saved_character
+    personas_editor_with_saved_character,
 ):
     """Opening a character for edit (EditCharacterRequested - the
     "open-different-character" boundary the review flagged by name) also
@@ -1709,9 +1722,7 @@ async def test_style_pick_reset_on_edit_requested_reopen(
     assert str(readout.renderable) == "Style: Custom"
 
 
-async def test_style_pick_reset_on_cancel_edit(
-    personas_editor_with_saved_character
-):
+async def test_style_pick_reset_on_cancel_edit(personas_editor_with_saved_character):
     """Cancelling the editor (_finish_cancel_edit) also clears a
     previously-picked style - the session it belonged to just ended."""
     app, screen, db, char_id = personas_editor_with_saved_character
@@ -1777,6 +1788,107 @@ async def test_visual_identity_generate_all_decline_makes_zero_provider_calls(
     assert calls == []
 
 
+async def test_visual_identity_reference_is_the_packaged_packs_own_image(
+    personas_editor_with_bound_pack, monkeypatch
+):
+    """The real resolver reads the packaged Samira pack; nothing is stubbed in it."""
+    from tldw_chatbook.Character_Chat import visual_identity
+
+    _app, screen, db, _char_id, _preview_calls = personas_editor_with_bound_pack
+    visual_identity.ensure_builtin_samira(db)
+    samira_id = visual_identity._find_builtin_samira_card(db)["id"]
+    graph = personas_screen_module.VisualIdentityRepository(db).get_active_actor_pack(
+        "character", samira_id
+    )
+    expected = visual_identity.resolve_visual_identity(
+        db, actor_kind="character", actor_id=samira_id, requested_state="idle"
+    )
+    assert expected.image_bytes and expected.pack_version_id == graph["version"]["id"]
+    snapshot = replace(
+        screen._visual_identity_author_snapshot(),
+        character_id=samira_id,
+        pack_id=expected.pack_id,
+        pack_version_id=expected.pack_version_id,
+    )
+    monkeypatch.setattr(screen, "_visual_identity_author_snapshot", lambda: snapshot)
+    monkeypatch.setattr(
+        personas_screen_module,
+        "resolve_visual_identity",
+        visual_identity.resolve_visual_identity,
+    )
+
+    reference = await screen._visual_identity_reference(snapshot)
+
+    assert reference.content == expected.image_bytes
+    assert reference.bytes_len == len(expected.image_bytes)
+    assert reference.mime_type == expected.content_type == "image/webp"
+    assert reference.file_id == expected.asset_id
+
+
+async def test_edit_under_the_apps_eager_tasks_mounts_the_pack_and_generates(
+    personas_editor_with_bound_pack, monkeypatch
+):
+    """Edit, then Generate, as the app runs them.
+
+    ``App.run_async`` installs the eager task factory and ``run_test`` does not:
+    in the app a worker's body starts inside ``run_worker``, so a pack load
+    started while the editor is still hidden never mounts the browser.
+    """
+    app, screen, _db, char_id, _preview_calls = personas_editor_with_bound_pack
+    pilot = Pilot(app)
+    reference_bytes = _valid_png((1, 2, 3))
+    monkeypatch.setattr(
+        personas_screen_module,
+        "get_image_generation_config",
+        lambda: SimpleNamespace(default_backend="fal"),
+    )
+    monkeypatch.setattr(
+        personas_screen_module,
+        "resolve_visual_identity",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            actor_kind="character",
+            actor_id=str(char_id),
+            pack_id=1,
+            pack_version_id=1,
+            asset_id=21,
+            content_type="image/png",
+            image_bytes=reference_bytes,
+        ),
+    )
+    requests = []
+
+    def generate(request):
+        requests.append(request)
+        return SimpleNamespace(content=_valid_png(), content_type="image/png")
+
+    monkeypatch.setattr(personas_screen_module, "run_generation", generate)
+    screen._finish_cancel_edit()
+    await pilot.pause()
+    assert not screen.query_one(PersonasCharacterEditorWidget).display
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        screen.post_message(EditCharacterRequested(str(char_id)))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        browsers = screen.query(personas_screen_module.PersonasVisualIdentityPackWidget)
+        assert len(browsers) == 1, "the editor never left 'Loading visual identity…'"
+        _set_description(screen, "silver hair, amber eyes")
+        browsers.first().query_one("#personas-visual-identity-generate", Button).press()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+    finally:
+        loop.set_task_factory(previous)
+
+    assert [request.reference_image.content for request in requests] == [
+        reference_bytes
+    ]
+    assert len(screen._visual_identity_authoring.candidate.replaced_expression_keys) == 1
+
+
 async def test_visual_identity_generate_all_uses_three_threads_one_reference_and_event(
     personas_editor_with_bound_pack, monkeypatch
 ):
@@ -1828,7 +1940,9 @@ async def test_visual_identity_generate_all_uses_three_threads_one_reference_and
     assert requests[0].reference_image.content == reference_bytes
     assert len({id(request.cancel_event) for request in requests}) == 1
     assert isinstance(requests[0].cancel_event, Event)
-    assert len(screen._visual_identity_authoring.candidate.replaced_expression_keys) == 31
+    assert (
+        len(screen._visual_identity_authoring.candidate.replaced_expression_keys) == 31
+    )
 
 
 async def test_visual_identity_generate_all_cancellation_discards_candidate_and_drains(
@@ -1987,7 +2101,9 @@ async def test_visual_identity_save_publishes_once_then_invalidates_before_refre
             ),
         )
 
-    monkeypatch.setattr(personas_screen_module, "publish_visual_identity_candidate", publish)
+    monkeypatch.setattr(
+        personas_screen_module, "publish_visual_identity_candidate", publish
+    )
     monkeypatch.setattr(screen, "_invalidate_visual_identity_publication", invalidate)
     monkeypatch.setattr(screen, "_configure_character_visual_identity", refresh)
 
@@ -2032,9 +2148,7 @@ async def test_visual_identity_concurrent_save_attempt_publishes_exactly_once(
     monkeypatch.setattr(
         personas_screen_module, "publish_visual_identity_candidate", publish
     )
-    monkeypatch.setattr(
-        screen, "_invalidate_visual_identity_publication", AsyncMock()
-    )
+    monkeypatch.setattr(screen, "_invalidate_visual_identity_publication", AsyncMock())
     monkeypatch.setattr(screen, "_configure_character_visual_identity", AsyncMock())
 
     first = asyncio.create_task(screen._save_visual_identity_pack(browser.pack))
@@ -2379,15 +2493,15 @@ async def test_visual_identity_first_clear_admits_one_candidate_and_cancel_reach
     monkeypatch.setattr(
         personas_screen_module,
         "run_generation",
-        lambda request: provider_calls.append(request)
-        or SimpleNamespace(content=_valid_png(), content_type="image/png"),
+        lambda request: (
+            provider_calls.append(request)
+            or SimpleNamespace(content=_valid_png(), content_type="image/png")
+        ),
     )
 
     clear = asyncio.create_task(screen._stage_visual_identity_clear(asset))
     assert await asyncio.to_thread(entered.wait, 2)
-    assert browser.query_one(
-        "#personas-visual-identity-cancel", Button
-    ).display
+    assert browser.query_one("#personas-visual-identity-cancel", Button).display
     assert (
         str(browser.query_one("#personas-visual-identity-dirty", Static).renderable)
         == "Preparing reactions…"
@@ -2452,9 +2566,7 @@ async def test_visual_identity_duplicate_generation_shares_global_three_call_cei
     monkeypatch.setattr(personas_screen_module, "run_generation", generate)
     generate_all = asyncio.create_task(screen._generate_visual_identity_pack_all())
     assert await asyncio.to_thread(three_started.wait, 2)
-    duplicate = asyncio.create_task(
-        screen._generate_visual_identity_assets((asset,))
-    )
+    duplicate = asyncio.create_task(screen._generate_visual_identity_assets((asset,)))
     await asyncio.sleep(0.1)
 
     screen._request_visual_identity_generation_cancel()
@@ -2549,9 +2661,7 @@ async def test_visual_identity_mode_transition_signals_then_drains_adapter(
         return SimpleNamespace(content=_valid_png(), content_type="image/png")
 
     monkeypatch.setattr(personas_screen_module, "run_generation", generate)
-    generation = asyncio.create_task(
-        screen._generate_visual_identity_assets((asset,))
-    )
+    generation = asyncio.create_task(screen._generate_visual_identity_assets((asset,)))
     assert await asyncio.to_thread(entered.wait, 2)
     try:
         await screen._run_guarded(lambda: screen._apply_mode("personas"))
@@ -2597,7 +2707,9 @@ async def test_visual_identity_save_consumes_orphan_token_without_exposing_path(
         return True
 
     monkeypatch.setattr(personas_screen_module, "get_user_data_dir", lambda: user_root)
-    monkeypatch.setattr(personas_screen_module, "publish_visual_identity_candidate", publish)
+    monkeypatch.setattr(
+        personas_screen_module, "publish_visual_identity_candidate", publish
+    )
     monkeypatch.setattr(
         personas_screen_module,
         "cleanup_visual_identity_publication_candidate",
@@ -2649,7 +2761,9 @@ async def test_visual_identity_orphan_cleanup_never_notifies_reloaded_editor(
     monkeypatch.setattr(
         personas_screen_module, "get_user_data_dir", lambda: tmp_path / "user-root"
     )
-    monkeypatch.setattr(personas_screen_module, "publish_visual_identity_candidate", publish)
+    monkeypatch.setattr(
+        personas_screen_module, "publish_visual_identity_candidate", publish
+    )
     monkeypatch.setattr(
         personas_screen_module,
         "cleanup_visual_identity_publication_candidate",
@@ -2782,7 +2896,7 @@ async def test_character_save_dispatches_normally_without_reaction_authoring(
     monkeypatch.setattr(
         screen,
         "_save_character_worker",
-        lambda *args: save_calls.append(args),
+        lambda *args, **_kwargs: save_calls.append(args),
     )
 
     screen._handle_save_requested(CharacterSaveRequested(editor.get_character_data()))
@@ -3055,9 +3169,7 @@ async def test_publication_invalidation_isolated_and_busy_state_always_restored(
         lambda *_args, **_kwargs: result,
     )
     reload_metadata = AsyncMock()
-    monkeypatch.setattr(
-        screen, "_configure_character_visual_identity", reload_metadata
-    )
+    monkeypatch.setattr(screen, "_configure_character_visual_identity", reload_metadata)
 
     async def invalidate(result):
         host = SimpleNamespace(app=SimpleNamespace(screen_stack=fake_screens))
@@ -3157,7 +3269,7 @@ async def test_character_save_reread_failure_warns_without_success_toast(
         lambda *_args, **_kwargs: True,
     )
 
-    def fail_fetch(_character_id):
+    def fail_fetch(_db, _character_id):
         raise OSError(private_token)
 
     monkeypatch.setattr(
@@ -3307,7 +3419,7 @@ async def test_cancelled_character_save_drains_post_commit_reconciliation(
         order.append("persist")
         return True
 
-    async def reconcile(saved_id, submitted_name, *, authority):
+    async def reconcile(saved_id, submitted_name, *, authority, **_snapshots):
         assert isinstance(authority, personas_screen_module._CharacterSaveAuthority)
         order.append(("reconcile-start", saved_id, submitted_name))
         reconciliation_entered.set()
@@ -3364,7 +3476,9 @@ async def test_cancelled_character_reconciliation_releases_save_guard(
         lambda *_args, **_kwargs: True,
     )
 
-    async def cancel_reconciliation(_saved_id, _submitted_name, *, authority):
+    async def cancel_reconciliation(
+        _saved_id, _submitted_name, *, authority, **_snapshots
+    ):
         assert isinstance(authority, personas_screen_module._CharacterSaveAuthority)
         raise asyncio.CancelledError("character-reconcile-cancelled")
 
@@ -3439,7 +3553,7 @@ async def test_character_save_reconciliation_never_repaints_new_session(
             screen.character_handler, "refresh_character_list", block_refresh
         )
 
-        def record_fetch(character_id):
+        def record_fetch(_db, character_id):
             fetch_calls.append(str(character_id))
             return {"id": char_id, "name": "Old saved session", "version": 2}
 
@@ -3450,7 +3564,7 @@ async def test_character_save_reconciliation_never_repaints_new_session(
         )
     else:
 
-        def block_fetch(_character_id):
+        def block_fetch(_db, _character_id):
             entered.set()
             assert release.wait(2)
             return {"id": char_id, "name": "Old saved session", "version": 2}
@@ -3500,7 +3614,7 @@ async def test_character_save_reconciliation_never_launches_detached_reload(
     late_workers: list[asyncio.Task] = []
     rendered_character_ids: list[int | str | None] = []
     saved_record = personas_screen_module.ccp_character_handler.fetch_character_by_id(
-        char_id
+        screen._character_db(), char_id
     )
     assert saved_record is not None
     saved_record = {**saved_record, "name": "After save"}
@@ -3520,7 +3634,7 @@ async def test_character_save_reconciliation_never_launches_detached_reload(
     monkeypatch.setattr(
         personas_screen_module.ccp_character_handler,
         "fetch_character_by_id",
-        lambda _character_id: dict(saved_record),
+        lambda _db, _character_id: dict(saved_record),
     )
 
     async def record_thumbnail_render(_screen, character_id):
@@ -3536,15 +3650,17 @@ async def test_character_save_reconciliation_never_launches_detached_reload(
 
     assert screen.character_handler.current_character_data["name"] == "After save"
     assert editor._character_data["name"] == "After save"
-    assert str(
-        card.query_one("#personas-character-card-name", Static).renderable
-    ) == "Name: After save"
+    assert (
+        str(card.query_one("#personas-character-card-name", Static).renderable)
+        == "Name: After save"
+    )
     assert rendered_character_ids == [char_id]
     screen._finish_cancel_edit()
     assert screen._edit_mode == "view"
-    assert str(
-        card.query_one("#personas-character-card-name", Static).renderable
-    ) == "Name: After save"
+    assert (
+        str(card.query_one("#personas-character-card-name", Static).renderable)
+        == "Name: After save"
+    )
     await screen._begin_create_character()
     editor._input("name").value = "New session sentinel"
     release.set()
@@ -3566,7 +3682,7 @@ async def test_character_save_fetch_failure_clears_handler_without_detached_relo
     load_character = AsyncMock()
     monkeypatch.setattr(screen.character_handler, "load_character", load_character)
 
-    def fail_fetch(_character_id):
+    def fail_fetch(_db, _character_id):
         raise RuntimeError("read failed")
 
     monkeypatch.setattr(
@@ -3638,16 +3754,17 @@ async def test_generate_all_restores_missing_canonical_asset_and_direction(
     monkeypatch.setattr(
         personas_screen_module,
         "run_generation",
-        lambda request: requests.append(request)
-        or SimpleNamespace(content=_valid_png(), content_type="image/png"),
+        lambda request: (
+            requests.append(request)
+            or SimpleNamespace(content=_valid_png(), content_type="image/png")
+        ),
     )
 
     assert await screen._generate_visual_identity_pack_all()
 
     assert len(requests) == 31
     assert any(
-        "lowered gaze and accountable regret" in request.prompt
-        for request in requests
+        "lowered gaze and accountable regret" in request.prompt for request in requests
     )
     candidate = screen._visual_identity_authoring.candidate
     assert set(candidate.replaced_expression_keys) == set(

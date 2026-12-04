@@ -228,6 +228,7 @@ async def test_reader_rename_rewrites_the_item_and_refreshes_the_shown_content(
     assert "Alice:" in tmp_media_db.get_media_by_id(media_id)["content"]
 
 
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 def test_a_later_viewer_sync_keeps_the_new_name(
     tmp_media_db, meeting_folder_media_item
 ):
@@ -256,7 +257,7 @@ def test_a_later_viewer_sync_keeps_the_new_name(
         screen._media_state.detail
     ).content
 
-    screen._handle_library_media_speaker_renamed(
+    screen._media_controller._handle_library_media_speaker_renamed(
         LibraryMediaViewer.SpeakerRenamed(media_id)
     )
 
@@ -267,6 +268,7 @@ def test_a_later_viewer_sync_keeps_the_new_name(
     assert refreshed.speaker_legend_rows == (("S1", "Alice"),)
 
 
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 def test_a_rename_for_another_item_leaves_the_loaded_detail_alone(
     tmp_media_db, meeting_folder_media_item
 ):
@@ -279,7 +281,7 @@ def test_a_rename_for_another_item_leaves_the_loaded_detail_alone(
     detail = dict(tmp_media_db.get_media_by_id(media_id))
     screen._media_state.detail = detail
 
-    screen._handle_library_media_speaker_renamed(
+    screen._media_controller._handle_library_media_speaker_renamed(
         LibraryMediaViewer.SpeakerRenamed(media_id + 999)
     )
 

@@ -25,6 +25,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from Tests.app_module_patches import set_app_global
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.app import TldwCli
 
@@ -462,7 +463,6 @@ def test_tool_pack_prerequisite_failure_attaches_no_guard() -> None:
 def test_complete_tool_pack_composition_attaches_exactly_once_at_user_data_root(
     request, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import tldw_chatbook.app as app_module
     from tldw_chatbook.Tool_Packs.catalog_snapshot import PermissionInventoryRegistry
     from tldw_chatbook.Tool_Packs.service import ToolPackService
 
@@ -498,7 +498,7 @@ def test_complete_tool_pack_composition_attaches_exactly_once_at_user_data_root(
     fake._record_tool_pack_receipt_reconciliation = lambda service, category: (
         TldwCli._record_tool_pack_receipt_reconciliation(fake, service, category)
     )
-    monkeypatch.setattr(app_module, "get_user_data_dir", lambda: tmp_path)
+    set_app_global(monkeypatch, "get_user_data_dir", lambda: tmp_path)
     monkeypatch.setattr(
         PermissionInventoryRegistry, "v1", lambda *_args, **_kwargs: "sealed"
     )
@@ -612,21 +612,17 @@ def test_worker_swallows_a_store_failure_and_leaves_the_registry_empty(
 
 
 def test_alternate_startup_metrics_failures_are_type_only() -> None:
-    source = (REPO_ROOT / "tldw_chatbook/app.py").read_text(encoding="utf-8")
+    # TASK-33011: the `python -m tldw_chatbook.app` body moved verbatim from
+    # app.py's `if __name__ == "__main__":` block into
+    # `app_entry._run_module_main`; app.py's block now only delegates.
+    source = (REPO_ROOT / "tldw_chatbook/app_entry.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     main_blocks = [
         node
         for node in tree.body
-        if isinstance(node, ast.If)
-        and isinstance(node.test, ast.Compare)
-        and isinstance(node.test.left, ast.Name)
-        and node.test.left.id == "__name__"
-        and len(node.test.ops) == 1
-        and isinstance(node.test.ops[0], ast.Eq)
-        and len(node.test.comparators) == 1
-        and isinstance(node.test.comparators[0], ast.Constant)
-        and node.test.comparators[0].value == "__main__"
+        if isinstance(node, ast.FunctionDef) and node.name == "_run_module_main"
     ]
+    assert len(main_blocks) == 1
     metrics_tries = [
         node
         for main_block in main_blocks

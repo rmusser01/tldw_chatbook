@@ -158,9 +158,9 @@ scale.
      cancellation a silent, permanent no-op.
    - **Form B -- a shared shell helper, and the first one that actually
      shipped broken, caught only by the battery, not the static census.**
-     ``_library_screen_is_current(screen)`` (``screen_helpers.py``) reads
-     ``current_screen = getattr(screen.app, "screen", screen); return
-     current_screen is screen`` -- an identity check against the APP's
+     ``_library_screen_is_current(screen)`` (``screen_helpers.py``) returns
+     ``screen.is_attached and screen.app.screen is screen`` (TASK-42012)
+     -- an identity check against the APP's
      real current screen. FOUR candidates call it as a bare ``self``
      forward: ``handle_library_skills_import``, ``handle_library_skills_
      import_path_changed``, ``handle_library_skills_import_retry``,
@@ -339,6 +339,7 @@ from ``library_skills_state`` -- the dataclass's own module, task 1's
 single authoritative home for the three-way prefix mapping -- rather than
 redefined as a second, independently-drifting literal copy.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -396,6 +397,7 @@ from ...Widgets.Library import (
     skill_user_invocable_label,
 )
 from .canvas_sync import _sync_library_canvas
+from .library_skills_builtin_controller import LibrarySkillsBuiltinController
 from .library_skills_state import LibrarySkillsState, skill_state_shim_attr
 from .screen_constants import (
     LIBRARY_SKILLS_READER_PROFILE,
@@ -403,9 +405,8 @@ from .screen_constants import (
     LIBRARY_SKILL_SAVE_STATUS_COPY,
     LIBRARY_SKILL_TEXT_MAX_CHARS,
 )
-from .screen_helpers import _library_screen_is_current
 from .screen_support_types import LibraryEntryReconcileResult
-from ..Screens.skills_screen import SkillTrustBootstrapModal, SkillTrustPassphraseModal
+from .skills_trust_modals import SkillTrustBootstrapModal, SkillTrustPassphraseModal
 
 if TYPE_CHECKING:
     from ..Screens.library_screen import LibraryScreen
@@ -521,9 +522,7 @@ class LibrarySkillsController:
         self._sanitize_note_content_fn = sanitize_note_content
         self._refresh_local_source_snapshot_fn = refresh_local_source_snapshot
         self._library_entry_route_key_fn = library_entry_route_key
-        self._library_entry_reconcile_is_current_fn = (
-            library_entry_reconcile_is_current
-        )
+        self._library_entry_reconcile_is_current_fn = library_entry_reconcile_is_current
         self._capture_library_entry_focus_fn = capture_library_entry_focus
         self._restore_library_entry_focus_fn = restore_library_entry_focus
         self._arm_library_list_entry_focus_fn = arm_library_list_entry_focus
@@ -575,6 +574,7 @@ class LibrarySkillsController:
         self._request_library_skills_browse_fn = request_library_skills_browse
         self._reset_library_skill_editor_state_fn = reset_library_skill_editor_state
         self._start_library_skills_import_fn = start_library_skills_import
+        self.builtin = LibrarySkillsBuiltinController(self)  # TASK-32954, R14
 
     # -- framework services: live-read properties, never snapshotted -----
 
@@ -1035,6 +1035,8 @@ class LibrarySkillsController:
             "detail_notice": "",
             "detail_retryable": False,
         }
+        if self._library_skills_view == "preview":  # TASK-32954: read-only built-in
+            return self.builtin.preview_work_pane_values(values)
         if self._library_skills_view == "editor":
             editor_state = self._library_skill_editor_state
             if editor_state is None:
@@ -1125,8 +1127,10 @@ class LibrarySkillsController:
         def restore_focus() -> None:
             current = self.focused
             if (
-                current is not None and current is not focused
-                and current.parent is not None and current.id != focus_identity
+                current is not None
+                and current is not focused
+                and current.parent is not None
+                and current.id != focus_identity
             ):
                 return
             if not focus_identity:
@@ -1156,7 +1160,9 @@ class LibrarySkillsController:
         if self._library_skills_view == "editor":
             # Refresh retained Items independently: Work may hold a newer draft.
             try:
-                canvas = self.query_one("#library-skills-canvas", LibrarySkillsListCanvas)
+                canvas = self.query_one(
+                    "#library-skills-canvas", LibrarySkillsListCanvas
+                )
             except (NoMatches, QueryError):
                 return LibraryEntryReconcileResult.FAILED
             if focus_identity:
@@ -1211,7 +1217,7 @@ class LibrarySkillsController:
             self._request_library_skills_browse(refresh_scope)
 
     async def _load_library_skills_trust_posture(
-        self, posture_fn
+        self, posture_fn, *, retry: bool = False
     ) -> LibraryEntryReconcileResult:
         """Await the off-thread ``trust_posture()`` call and apply the result.
 
@@ -1221,6 +1227,7 @@ class LibrarySkillsController:
                 this never re-reads ``local_skill_trust_service`` itself --
                 irrelevant here, but keeps this a pure "run this callable
                 off-thread" step).
+            retry: Refresh the scoped Skills page after a successful explicit retry.
         """
         route_key = self._library_entry_route_key()
         generation = self._library_snapshot_state_generation
@@ -1236,6 +1243,11 @@ class LibrarySkillsController:
             or self._library_skills_view != "list"
         ):
             return LibraryEntryReconcileResult.SUPERSEDED
+        if retry and posture == "ready":
+            # A newer filter/page request may still be loading while Retry waits.
+            self._refresh_library_skills_after_committed_mutation(
+                scope=self._library_skills_browse_controller.scope
+            )
         identity = self._capture_library_entry_focus()
         prior_callback: Callable[[], None] | None = None
         pending = (generation, route_key)
@@ -1763,7 +1775,6 @@ class LibrarySkillsController:
             pane = panes.first()
             pane.call_after_refresh(pane.restore_workflow_focus)
 
-
     @on(Input.Changed, "#library-skill-name")
     def handle_library_skill_name_changed(self, event: Input.Changed) -> None:
         """Mark the open skill dirty on a Name edit, and live-refresh the
@@ -2069,7 +2080,7 @@ class LibrarySkillsController:
         name = self._selected_skill_name
         is_create = not name
         base_state = self._library_skill_editor_state
-        if base_state is None:
+        if base_state is None or base_state.plugin_owned:
             return
         fields = self._read_library_skill_editor_fields()
         if fields is None:
@@ -2498,6 +2509,11 @@ class LibrarySkillsController:
             self._update_library_skill_status_static("Skill deletion is unavailable.")
             return
         state = self._library_skill_editor_state
+        if state is not None and state.plugin_owned:
+            self._update_library_skill_status_static(
+                "Manage this owned component in Plugins."
+            )
+            return
         version = state.version if state is not None else None
         try:
             result = await self._run_library_service_call(
@@ -2630,13 +2646,11 @@ class LibrarySkillsController:
         """
         name = self._selected_skill_name
         generation = self._library_skill_detail_generation
-        trust_service = getattr(self.app_instance, "local_skill_trust_service", None)
-        granted_fn = getattr(trust_service, "script_execution_granted", None)
-        if not name or not callable(granted_fn):
+        if not name:
             self._library_skill_script_grant = False
             return
         self.run_worker(
-            self._load_library_skill_script_grant(name, generation, granted_fn),
+            self._load_library_skill_script_grant(name, generation),
             exclusive=True,
             group="library_skill_script_grant",
             exit_on_error=False,
@@ -2646,7 +2660,6 @@ class LibrarySkillsController:
         self,
         name: str,
         generation: int,
-        granted_fn,
     ) -> None:
         """Await the off-thread grant lookup and patch the trust panel.
 
@@ -2656,11 +2669,20 @@ class LibrarySkillsController:
                 out-of-order result if a different skill is open by the
                 time this resolves.
             generation: The retained Work session captured at kick-off time.
-            granted_fn: The trust service's bound
-                ``script_execution_granted`` method (captured at kick-off
-                so this never re-reads ``local_skill_trust_service``
-                itself).
         """
+        # task-33081: the trust service's first build performs OS keyring
+        # backend discovery (D-Bus SecretService on Linux) -- resolve it off
+        # the UI loop here instead of touching the sync property at kick-off.
+        app = self.app_instance
+        ensure = getattr(app, "ensure_local_skill_trust_service", None)
+        if callable(ensure):
+            trust_service = await ensure()
+        else:
+            trust_service = getattr(app, "local_skill_trust_service", None)
+        granted_fn = getattr(trust_service, "script_execution_granted", None)
+        if not callable(granted_fn):
+            self._library_skill_script_grant = False
+            return
         try:
             granted = await asyncio.to_thread(granted_fn, name)
         except Exception:
@@ -2672,28 +2694,16 @@ class LibrarySkillsController:
             return
         self._library_skill_script_grant = bool(granted)
 
-        # task-8 (skills-script-execution) fix: NOT a direct call. This
-        # coroutine's own ``asyncio.to_thread`` round trip can resolve
-        # before ``_apply_library_skill_detail``'s own ``refresh(recompose=
-        # True)`` (posted moments earlier, on this same screen's message
-        # queue) has actually remounted the editor -- a real trust service
-        # doing real disk I/O usually loses that race, but there is no
-        # guarantee, and a fast trust service (or a slow recompose under
-        # load) can win it. A direct call here would then query widgets
-        # that do not exist YET, silently no-op through this method's own
-        # ``except (NoMatches, QueryError): pass`` guards, and never retry
-        # -- leaving the panel stuck showing "not granted"/disabled forever
-        # even though ``_library_skill_script_grant`` is correctly True in
-        # memory. ``call_after_refresh`` was the original answer, and
-        # task-15457 quietly invalidated it: the editor recompose it was
-        # ordering against became CANVAS-scoped (`_sync_library_canvas`,
-        # driven by the canvas's own message pump), which a SCREEN-level
-        # ``call_after_refresh`` has no ordering against -- the render fired
-        # before the canvas's children existed, swallowed ``NoMatches``, and
-        # never retried (task-15790, measured: grant stored True, render ran,
-        # button absent). Ride the same canvas post-recompose hook the
-        # caller's arming follow-up already rides; it runs `then` only once
-        # the canvas's new children are actually mounted.
+        # task-8: the off-thread grant lookup may finish before editor remount.
+        # Rendering early swallows NoMatches/QueryError and never retries,
+        # leaving "not granted" visible despite a true in-memory grant.
+        # Screen call_after_refresh originally ordered that render, but
+        # task-15457 moved recomposition to the canvas's own message pump.
+        # A screen callback cannot order work after that canvas recompose.
+        # task-15790 measured the resulting race: grant stored True, render
+        # ran before the button existed, and no retry repaired the panel.
+        # Use the caller's canvas post-recompose hook so `then` runs only
+        # after the new children mount, before rendering and arming them.
         def _render_then_arm() -> None:
             self._render_library_skill_trust_panel()
             if not self._library_skill_editor_armed:
@@ -2745,7 +2755,14 @@ class LibrarySkillsController:
         above); the manifest check itself is what decides whether a reset
         actually happens, not the action id.
         """
-        service = getattr(self.app_instance, "local_skill_trust_service", None)
+        # task-33081: first-use build performs keyring backend discovery --
+        # resolve off the UI loop (duck-typed for app doubles in tests).
+        app = self.app_instance
+        ensure = getattr(app, "ensure_local_skill_trust_service", None)
+        if callable(ensure):
+            service = await ensure()
+        else:
+            service = getattr(app, "local_skill_trust_service", None)
         if service is None:
             return
         passphrase = await self._request_library_skill_trust_bootstrap_passphrase()
@@ -2847,6 +2864,8 @@ class LibrarySkillsController:
         """
         if not await self._flush_library_skill_save():
             self._notify_skill_dirty_veto()
+            return
+        if await self.builtin.open_preview_if_builtin_only(skill_name):  # TASK-32954
             return
         self._reset_library_skill_editor_state()
         self._selected_skill_name = skill_name
@@ -3023,6 +3042,9 @@ class LibrarySkillsController:
             self._refresh_local_source_snapshot()
 
     async def _review_library_skill_trust(self) -> None:
+        state = self._library_skill_editor_state
+        if state is not None and state.plugin_owned:
+            return
         if self._library_skills_view != "editor" or not self._selected_skill_name:
             return
         name = self._selected_skill_name
@@ -3040,6 +3062,18 @@ class LibrarySkillsController:
         self._library_skill_active_review = dict(result)
         self._render_library_skill_trust_panel()
 
+    @on(Button.Pressed, "#library-skill-manage-plugin")
+    async def handle_library_skill_manage_plugin(self, event: Button.Pressed) -> None:
+        event.stop()
+        state = self._library_skill_editor_state
+        if state is None or not state.plugin_owned or not state.plugin_installation_id:
+            return
+        from tldw_chatbook.UI.Plugins_Modules.review import open_owned_plugin
+
+        await open_owned_plugin(
+            self.app_instance, state.plugin_installation_id, state.plugin_component_id
+        )
+
     @on(Button.Pressed, "#library-skill-trust-approve")
     def handle_library_skill_trust_approve(self, event: Button.Pressed) -> None:
         """Approve the captured trust review via the passphrase modal.
@@ -3050,6 +3084,9 @@ class LibrarySkillsController:
         """
         event.stop()
         # task-417: any trust action supersedes a lingering "Saved.".
+        state = self._library_skill_editor_state
+        if state is not None and state.plugin_owned:
+            return
         self._update_library_skill_status_static("")
         self.run_worker(
             self._approve_library_skill_trust(),
@@ -3123,9 +3160,7 @@ for _lsc_field in dataclasses.fields(LibrarySkillsState):
         LibrarySkillsController,
         skill_state_shim_attr(_lsc_field.name),
         property(
-            lambda self, _n=_lsc_field.name: getattr(
-                self._skills_state_accessor(), _n
-            ),
+            lambda self, _n=_lsc_field.name: getattr(self._skills_state_accessor(), _n),
             lambda self, value, _n=_lsc_field.name: setattr(
                 self._skills_state_accessor(), _n, value
             ),

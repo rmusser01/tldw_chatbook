@@ -1,9 +1,9 @@
-"""ADR-090: advisory context/summary lines on the approval card."""
+"""ADR-332: advisory context/summary lines on the approval card."""
 
 import pytest
 from textual.app import App, ComposeResult
 
-from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+from tldw_chatbook.Chat.approval_formatting import (
     CONTEXT_LABEL,
     RATIONALE_DISPLAY_CAP,
     SUMMARY_LABEL,

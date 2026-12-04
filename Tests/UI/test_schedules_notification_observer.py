@@ -239,7 +239,6 @@ class NotificationWorkbenchTestApp(ConsolidatedCSSApp):
             db=db,
             server_client=server_client,
             runtime_source=runtime_source,
-            app_getter=lambda: self,
         )
         self.notifications_scope_service = scope_service
 

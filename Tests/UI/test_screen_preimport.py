@@ -38,6 +38,9 @@ from dataclasses import replace
 
 import pytest
 
+# Real app construction retains the admitted collection-time private profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 from tldw_chatbook.UI.Navigation import screen_registry
 from tldw_chatbook.UI.Navigation.screen_registry import (
     ScreenRoute,
@@ -199,6 +202,38 @@ def test_preimport_screens_warms_every_target_module():
 
     for route in targets:
         assert route.module_path in sys.modules
+
+
+@pytest.mark.bootstrap_profile  # builds a real app; see Tests/conftest.py (TASK-32873)
+def test_preimport_freezes_the_heap_after_the_routes_load(monkeypatch):
+    """ADR-198: the imported screen modules are long-lived, so the pass ends
+    with a heap freeze -- after every route has loaded, not before.
+
+    Args:
+        monkeypatch: Records the freeze instead of freezing the test process.
+    """
+    import tldw_chatbook.app as app_module
+
+    app = _build_test_app()
+    targets = [
+        r
+        for r in app._screen_preimport_route_order()
+        if r.screen_name in ("acp", "stats", "logs")
+    ]
+    for route in targets:
+        sys.modules.pop(route.module_path, None)
+    freezes: list[tuple[str, bool]] = []
+    monkeypatch.setattr(
+        app_module,
+        "freeze_long_lived_heap",
+        lambda reason: freezes.append(
+            (reason, all(r.module_path in sys.modules for r in targets))
+        ),
+    )
+
+    app._preimport_screens(targets)
+
+    assert freezes == [("screen_preimport", True)]
 
 
 # --- AC #3: a failing pre-import changes nothing about nav-time behavior -----
@@ -381,7 +416,12 @@ async def test_screen_preimport_scheduled_only_after_ui_ready_flips(monkeypatch)
     is about a value observed synchronously inside the real call itself.
     """
     monkeypatch.setenv("TLDW_SCREEN_PREIMPORT", "0")  # only the ordering matters here
+    from tldw_chatbook.config import save_setting_to_cli_config
+
+    assert save_setting_to_cli_config("splash_screen", "enabled", False)
     app = _build_test_app()
+
+    app._cli_no_splash = True  # compose() runs after the factory patches end.
 
     ui_ready_at_call_time: list[bool] = []
     real_schedule = type(app)._schedule_screen_preimport
@@ -393,6 +433,7 @@ async def test_screen_preimport_scheduled_only_after_ui_ready_flips(monkeypatch)
     monkeypatch.setattr(type(app), "_schedule_screen_preimport", spy_schedule)
 
     async with app.run_test(size=(120, 36)) as pilot:
+        assert app.splash_screen_active is False
         await _wait_until(
             lambda: ui_ready_at_call_time, pause=pilot.pause, timeout_seconds=5.0
         )
@@ -433,7 +474,9 @@ def test_screen_preimport_route_order_excludes_alias_shadowed_routes():
     ordered_ids = {route.screen_name for route in app._screen_preimport_route_order()}
 
     shadowed_ids = set(registered_screen_aliases())
-    assert shadowed_ids, "sanity: the alias table must be non-empty for this test to mean anything"
+    assert shadowed_ids, (
+        "sanity: the alias table must be non-empty for this test to mean anything"
+    )
     assert not (ordered_ids & shadowed_ids), (
         f"pre-import scheduled alias-shadowed (unreachable) route ids: "
         f"{ordered_ids & shadowed_ids}"

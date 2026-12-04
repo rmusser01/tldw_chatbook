@@ -4,9 +4,9 @@ import pytest
 
 from Tests.Backup_Recovery.test_activation_mcp import _SCRIPT as _MCP_ORDINARY_SETUP
 from Tests.Backup_Recovery.test_activation_mcp import _TRANSPORT
-from Tests.Backup_Recovery.test_mcp_recovery_review import _APPROVED_SETUP
 from Tests.Backup_Recovery.test_activation_network_sync import _SCRIPT as _SYNC_SETUP
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Backup_Recovery.test_mcp_recovery_review import _APPROVED_SETUP
 
 _SYNC = (
     _SYNC_SETUP.split("effects = []")[0]
@@ -347,6 +347,7 @@ async def main():
   if runtime is None:
    await app._shutdown_app_owned_lifecycles()
    await app.tts_service.close()
+   await app.tts_service.wait_closed()
   storage._local_pause_requested=original_request
   maintenance._readmit_native_holds=original_readmit
   manual_type._maintenance_drain=original_drain
@@ -422,16 +423,18 @@ print('retired and reopened')
 _MCP_UPPER = (
     _MCP.split("async def run():")[0]
     + r"""
+# Explicit profiles inspect only advertised capabilities.
+server=server.replace("'capabilities':{}", "'capabilities':{'tools':{},'resources':{},'prompts':{}}")
 async def run():
  local_store.save_profile(LocalExternalMCPProfile(profile_id='real',command=sys.executable,args=('-u','-c',server,'ok')))
  await plane.connect_local_profile('real')
  session=client.sessions['real']
  entered,release=asyncio.Event(),asyncio.Event()
  send=session._send_message
- async def held_send(payload):
+ async def held_send(payload, *, _dispatch=None):
   if payload.get('method')=='tools/call':
    entered.set(); await release.wait()
-  await send(payload)
+  await send(payload, _dispatch=_dispatch)
  session._send_message=held_send
  accepted=asyncio.create_task(plane.execute_hub_tool('local:real','sentinel',{}))
  await entered.wait()
@@ -466,6 +469,16 @@ def test_local_upper_route_records_native_result_before_child_pause(tmp_path, st
     script = _MCP_UPPER
     if state == "ordinary":
         script = _ordinary_mcp_script(script)
+    retirement = (
+        "startup = storage._startups.pop((os.getpid(),str(root)),None)"
+        if state == "ordinary"
+        else "startup=storage._startups.pop((os.getpid(),str(root)),None)"
+    )
+    assert script.count(retirement) == 1
+    # Finish lazy tool imports before retiring this fixture's startup lease.
+    script = script.replace(
+        retirement, "import tldw_chatbook.RAG_Search\n" + retirement
+    )
     _run(tmp_path, "upper", state, script=script)
 
 

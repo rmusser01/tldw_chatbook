@@ -2,6 +2,7 @@ import sqlite3
 
 import tldw_chatbook.DB.Library_Ingest_Jobs_DB as jobs_db_module
 import tldw_chatbook.app as app_module
+import tldw_chatbook.app_ingest_queue as ingest_queue_module
 from tldw_chatbook.DB.Library_Ingest_Jobs_DB import LibraryIngestJobsDB
 from tldw_chatbook.Library.library_ingest_jobs import (
     LibraryIngestJobRegistry,
@@ -94,9 +95,10 @@ def test_merge_restored_on_an_empty_registry_is_exactly_restore(tmp_path):
     plain.restore(plan.jobs, plan.next_id)
 
     assert [j.job_id for j in merged.jobs()] == [j.job_id for j in plain.jobs()]
-    assert merged.submit(source_path="/c.pdf").job_id == plain.submit(
-        source_path="/c.pdf"
-    ).job_id
+    assert (
+        merged.submit(source_path="/c.pdf").job_id
+        == plain.submit(source_path="/c.pdf").job_id
+    )
     store2.close()
 
 
@@ -219,7 +221,7 @@ def test_a_failed_restore_closes_the_store_it_opened(tmp_path, monkeypatch):
 
     monkeypatch.setattr(jobs_db_module, "LibraryIngestJobsDB", _ExplodingStore)
     monkeypatch.setattr(
-        app_module,
+        ingest_queue_module,
         "get_library_ingest_jobs_db_path",
         lambda: tmp_path / "jobs.db",
     )

@@ -28,7 +28,6 @@ from tldw_chatbook.Personal_Context.service import (
     RecordMutation,
 )
 
-
 NOW = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
 
 
@@ -223,10 +222,14 @@ def test_export_snapshot_releases_admission_before_cooperating_mutation(
 
     service._repository._connect = track_reader_connection
 
-    def pause_after_manifest(row):
-        plaintext = original_decrypt(row)
+    def pause_after_manifest(row, *, consumer_id, connection=None):
+        plaintext = original_decrypt(
+            row, consumer_id=consumer_id, connection=connection
+        )
         if (
             row["object_type"] == "manifest"
+            and consumer_id == "repository.read_export_snapshot"
+            and connection is reader.connection
             and reader.connection.in_transaction
             and not snapshot_started.is_set()
         ):
@@ -413,7 +416,7 @@ def test_malformed_recovery_and_symlink_destination_fail_closed(
     target.write_bytes(b"unchanged")
     destination = tmp_path / "linked.tldw-profile-recovery"
     destination.symlink_to(target)
-    with pytest.raises(Exception):
+    with pytest.raises(PersonalContextExportError):
         service.export_recovery(
             RecoveryExportRequest(destination=destination, passphrase="passphrase")
         )

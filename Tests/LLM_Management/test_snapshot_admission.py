@@ -1182,3 +1182,170 @@ def test_operation_projection_models_preserve_bounded_typed_state(
     assert error.code == "restore_integrity_failed"
     assert error.submission_possible is False
     assert str(working.path) not in repr(working)
+
+
+def test_a_file_changed_after_it_was_created_still_has_an_identity(tmp_path: Path) -> None:
+    """A model or key file written to after its creation is accepted.
+
+    On Windows a path's ``st_ctime_ns`` is the creation time and a handle's is
+    the last change (CPython 3.12.10), so comparing the two refused every file
+    changed after it was created: every downloaded model. TASK-40608 found it
+    through ``test_fixture_uses_complete_effective_evidence``, whose model
+    file is created and written on either side of a clock tick.
+    """
+    import os
+    import time
+
+    from tldw_chatbook.LLM_Management import snapshot_admission
+
+    model = _write(tmp_path / "model.gguf", b"model")
+    key = _write(tmp_path / "key.txt", b"secret")
+    # Longer than any Windows clock tick (1 ms to 15.6 ms), so the change
+    # below is stamped later than the creation.
+    time.sleep(0.05)
+    for path in (model, key):
+        with path.open("ab") as handle:
+            handle.write(b" bytes" if path is model else b"-key")
+    if os.name == "nt":
+        with model.open("rb") as handle:
+            assert os.fstat(handle.fileno()).st_ctime_ns != model.stat().st_ctime_ns
+
+    identity = snapshot_admission._hash_regular_file(model)
+
+    assert identity.sha256 == hashlib.sha256(b"model bytes").hexdigest()
+    current = model.stat()
+    assert (identity.size_bytes, identity.mtime_ns, identity.ctime_ns) == (
+        current.st_size,
+        current.st_mtime_ns,
+        current.st_ctime_ns,
+    )
+    assert snapshot_admission._read_key_file(str(key)) == "secret-key"
+
+
+# --- a file that changes under the read is refused (review of PR #3575) ---
+# TASK-40608 stopped comparing a path's ``st_ctime_ns`` with a handle's on
+# Windows, where the two mean different things. Nothing tested that the
+# comparisons that remained still refuse a replaced or rewritten file.
+
+
+def _same_size_rewrite_keeping_the_modified_time(path: Path, payload: bytes) -> None:
+    """Rewrite ``path`` in place, as another process hiding its change would."""
+    import os
+
+    before = path.stat()
+    assert len(payload) == before.st_size
+    with path.open("r+b") as handle:
+        handle.write(payload)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+
+
+def test_a_model_file_rewritten_while_it_is_hashed_is_refused(tmp_path, monkeypatch) -> None:
+    """A same-size rewrite that puts the modified time back is still a change.
+
+    On Windows no field of a path stat moves for it (the path's change time
+    there is the creation time). The handle's change time does.
+    """
+    import time
+
+    from tldw_chatbook.LLM_Management import snapshot_admission
+
+    model = _write(tmp_path / "model.gguf", b"model bytes")
+    # Longer than any clock tick (15.6 ms on Windows by default, 10 ms on a
+    # Linux kernel built at 100 Hz), so the rewrite below is stamped later
+    # than the creation.
+    time.sleep(0.05)
+    real_sha256 = hashlib.sha256
+
+    class RewritingDigest:
+        def __init__(self) -> None:
+            self.digest = real_sha256()
+            self.rewritten = False
+
+        def update(self, chunk: bytes) -> None:
+            self.digest.update(chunk)
+            if not self.rewritten:
+                self.rewritten = True
+                _same_size_rewrite_keeping_the_modified_time(model, b"MODEL BYTES")
+
+        def hexdigest(self) -> str:
+            return self.digest.hexdigest()
+
+    with monkeypatch.context() as during:
+        during.setattr(snapshot_admission.hashlib, "sha256", RewritingDigest)
+        with pytest.raises(ValueError, match="file changed"):
+            snapshot_admission._hash_regular_file(model)
+    assert snapshot_admission._hash_regular_file(model).sha256 == (
+        real_sha256(b"MODEL BYTES").hexdigest()
+    )
+
+
+def test_a_model_file_replaced_before_it_is_opened_is_refused(tmp_path) -> None:
+    """The file that was stat'ed by name must be the file that was read."""
+    from tldw_chatbook.LLM_Management import snapshot_admission
+
+    model = _write(tmp_path / "model.gguf", b"model bytes")
+    replacement = _write(tmp_path / "other.gguf", b"other bytes")
+    swapped: list[int] = []
+
+    class Swapped(type(model)):
+        def stat(self, **options):
+            info = super().stat(**options)
+            if not swapped:
+                swapped.append(1)
+                replacement.replace(Path(self))
+            return info
+
+    with pytest.raises(ValueError, match="file changed"):
+        snapshot_admission._hash_regular_file(Swapped(model))
+    assert swapped, "the control: the file was replaced after its first stat"
+
+
+def test_a_key_file_replaced_before_it_is_opened_is_refused(tmp_path, monkeypatch) -> None:
+    from tldw_chatbook.LLM_Management import snapshot_admission
+
+    key = _write(tmp_path / "key.txt", b"secret-key")
+    replacement = _write(tmp_path / "other.txt", b"planted-ky")
+    real_open = snapshot_admission.os.open
+    swapped: list[int] = []
+
+    def swapping_open(path, *arguments, **options):
+        if not swapped and Path(path) == key:
+            swapped.append(1)
+            replacement.replace(key)
+        return real_open(path, *arguments, **options)
+
+    with monkeypatch.context() as during:
+        during.setattr(snapshot_admission.os, "open", swapping_open)
+        with pytest.raises(ValueError, match="key file"):
+            snapshot_admission._read_key_file(str(key))
+    assert swapped, "the control: the file was replaced after its stat by name"
+
+
+def test_a_key_file_rewritten_while_it_is_read_is_refused(tmp_path, monkeypatch) -> None:
+    import time
+
+    from tldw_chatbook.LLM_Management import snapshot_admission
+
+    key = _write(tmp_path / "key.txt", b"secret-key")
+    time.sleep(0.05)  # longer than any clock tick: see the model-file case above
+    real_fdopen = snapshot_admission.os.fdopen
+    rewritten: list[int] = []
+
+    def rewriting_fdopen(descriptor, *arguments, **options):
+        if not rewritten:
+            rewritten.append(1)
+            _same_size_rewrite_keeping_the_modified_time(key, b"planted-ky")
+        return real_fdopen(descriptor, *arguments, **options)
+
+    with monkeypatch.context() as during:
+        during.setattr(snapshot_admission.os, "fdopen", rewriting_fdopen)
+        with pytest.raises(ValueError, match="key file"):
+            snapshot_admission._read_key_file(str(key))
+    assert rewritten
+    assert snapshot_admission._read_key_file(str(key)) == "planted-ky"

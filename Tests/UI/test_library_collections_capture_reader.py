@@ -97,6 +97,31 @@ def _seed_legacy_records(db, *, count: int) -> None:
         )
 
 
+async def _wait_for_collections_entry(screen, pilot) -> None:
+    """Wait until the Collections entry load, pane repaints included, finishes.
+
+    TASK-40328: the entry load repaints the reader panes in place now, so the
+    shell the route mounts stays while they re-render; a test acting on the
+    first shell it sees can find a pane mid-recompose or a control still
+    disabled while capabilities load.
+    """
+    await _wait_for_condition(
+        pilot,
+        lambda: not any(
+            worker.group == "library_collections_capture_entry"
+            and not worker.is_finished
+            for worker in screen.app.workers
+        ),
+        message="Collections entry never settled",
+    )
+
+
+async def _press_quick_capture(screen, pilot) -> None:
+    """Press Quick Capture once the entry load settles (TASK-40328)."""
+    await _wait_for_collections_entry(screen, pilot)
+    screen.query_one("#library-collections-quick-capture", Button).press()
+
+
 def _identity(value: str) -> CaptureIdentity:
     return CaptureIdentity(AUTHORITY, value)
 
@@ -533,7 +558,9 @@ async def test_real_library_route_mounts_contextual_three_pane_reader_and_both_g
         assert live_shell().work.is_mounted and live_shell().work.display
 
 
-async def test_real_library_route_quick_capture_persists_and_selects_capture() -> None:
+async def test_real_library_route_quick_capture_persists_and_selects_capture(
+    unresolved_egress_dns,  # TASK-41708: the capture's fetch resolves its URL
+) -> None:
     app = _build_test_app()
     host = LibraryHarness(app)
     scope = app.collections_capture_scope_service
@@ -546,7 +573,7 @@ async def test_real_library_route_quick_capture_persists_and_selects_capture() -
         screen.query_one("#library-row-browse-collections", Button).press()
         await _wait_for_selector(screen, pilot, "#library-collections-reader-shell")
 
-        screen.query_one("#library-collections-quick-capture", Button).press()
+        await _press_quick_capture(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-collections-capture-url")
         screen.query_one(
             "#library-collections-capture-url", Input
@@ -592,7 +619,7 @@ async def test_quick_capture_draft_survives_background_reader_recompose() -> Non
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-collections", Button).press()
         await _wait_for_selector(screen, pilot, "#library-collections-reader-shell")
-        screen.query_one("#library-collections-quick-capture", Button).press()
+        await _press_quick_capture(screen, pilot)
         original_url = await _wait_for_selector(
             screen, pilot, "#library-collections-capture-url"
         )
@@ -606,8 +633,8 @@ async def test_quick_capture_draft_survives_background_reader_recompose() -> Non
         screen.query_one(
             "#library-collections-capture-note", TextArea
         ).text = "Draft note"
-        await pilot.pause()
-
+        # No pause (TASK-41126 review r15lc-rev1): the repaint must read the
+        # mounted fields, not wait for their Changed events to reach the screen.
         screen._refresh_library_collections_capture_reader()
         await _wait_for_condition(
             pilot,
@@ -652,7 +679,7 @@ async def test_unknown_quick_capture_preserves_draft_and_does_not_auto_retry(
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-collections", Button).press()
         await _wait_for_selector(screen, pilot, "#library-collections-reader-shell")
-        screen.query_one("#library-collections-quick-capture", Button).press()
+        await _press_quick_capture(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-collections-capture-url")
         screen.query_one(
             "#library-collections-capture-url", Input
@@ -913,13 +940,13 @@ async def test_legacy_recovery_inspector_and_export_reach_every_page(
         assert len(payload["collections"]) == 45
         assert len(payload["memberships"]) == 45
         assert screen._collections_state.action_status == (
-            "Legacy recovery export complete."
+            f"Legacy recovery export complete: {destination}"
         )
 
 
-async def test_quick_capture_hostile_fields_are_rejected_and_valid_still_saves() -> (
-    None
-):
+async def test_quick_capture_hostile_fields_are_rejected_and_valid_still_saves(
+    unresolved_egress_dns,  # TASK-41708: the capture's fetch resolves its URL
+) -> None:
     """TASK-31205: title/tags/note flow through the shared input-validation
     seam (the URL already did). Each hostile field rejects the save with a
     status message and preserves the draft; a fully valid form still saves.
@@ -937,7 +964,7 @@ async def test_quick_capture_hostile_fields_are_rejected_and_valid_still_saves()
         screen.query_one("#library-row-browse-collections", Button).press()
         await _wait_for_selector(screen, pilot, "#library-collections-reader-shell")
 
-        screen.query_one("#library-collections-quick-capture", Button).press()
+        await _press_quick_capture(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-collections-capture-url")
 
         def _fill(title: str, tags: str, note: str) -> None:

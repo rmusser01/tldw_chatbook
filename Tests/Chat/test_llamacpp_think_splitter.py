@@ -6,7 +6,7 @@ from tldw_chatbook.Chat.llamacpp_think_filter import (
     ThinkSplitChunk,
     split_start_anchored_thinking,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_TEXT_BYTES,
     ThinkingEnvelopeValidationError,
 )

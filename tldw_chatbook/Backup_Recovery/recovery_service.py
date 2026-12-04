@@ -42,7 +42,7 @@ def _recovered_profile_source(selected, lease):
     import tomllib
 
     from . import bootstrap
-    from .generation_witnesses import _witnesses
+    from .generation_witnesses import _witnesses_now as _witnesses
     from .profile_paths import user_data_dir
     from .storage_admission import _read_recovery_file
 
@@ -88,18 +88,82 @@ _OWNER_LABELS = {
     "external.files": "External files",
     "persona.assets": "Persona artwork",
     "persona.visual_identity_builtin": "Bundled persona artwork",
+    "persona.visual_identity": "Reaction artwork",
+    "persona.actor_packs": "Actor Pack persona artwork",
     "chat.dictionaries": "Chat dictionaries",
     "runtime.source_state": "Runtime settings",
     "eval.definitions": "Evaluation definitions",
     "mcp.targets": "MCP server settings",
     "notifications.client": "Notifications",
     "ui.state": "Interface preferences",
+    "citations.records_choice": "Citation records setting",
     "db.evals": "Evaluation results",
     "db.workspaces": "Workspaces",
     "db.subscriptions": "Subscriptions",
     "db.scheduled_tasks": "Scheduled tasks",
+    "plugins": "Plugins",
     "db.library_collections": "Library collections",
     "db.library_ingest_jobs": "Library imports",
+    # TASK-41111: every other installed owner (an architecture pin keeps this
+    # complete), and the credential material include-mode capture adds.
+    "recovery.credentials": "Credentials",
+    "actor_packs.import_staging": "Actor Pack import scratch files",
+    "agents.history": "Agent run logs",
+    "audio.history": "Audio history",
+    "cache.model_catalog": "Model catalog cache",
+    "chat.dictionary_history": "Chat dictionary history",
+    "chat.grammars": "Generation grammars",
+    "chat.prompt_history": "Prompt history",
+    "chat.prompts": "Prompt templates",
+    "chat.rag_context": "Chat retrieval context",
+    "chatbooks.archives": "Saved chatbooks",
+    "chatbooks.registry": "Chatbook registry",
+    "chunking.templates": "Chunking templates",
+    "collections.archives": "Collection archives",
+    "db.dreams": "Dreams",
+    "db.guardian": "Guardian rules and alerts",
+    "db.rag_indexing": "Retrieval indexing records",
+    "db.workspace_project_index": "Workspace project index",
+    "diagnostics.logs": "Diagnostic logs",
+    "feedback": "Response feedback",
+    "generation.assets": "Generated media",
+    "generation.styles": "Image generation styles",
+    "hooks.permissions": "Hook permissions",
+    "kanban.local": "Kanban boards",
+    "mcp.context": "MCP context",
+    "mcp.history": "MCP execution history",
+    "mcp.local": "MCP definitions",
+    "mcp.permissions": "MCP permissions",
+    "models.artifacts": "Model files",
+    "notes.file_notes": "File notes",
+    "notes.sync_state": "Note sync status",
+    "notes.templates": "Note templates",
+    "personal_context.interview_drafts": "Personal Context interview drafts",
+    "personal_context.repository": "Personal Context profile",
+    "personas": "Personas",
+    "rag.definitions": "Retrieval definitions",
+    "rag.projections": "Retrieval indexes",
+    "recovered.media": "Recovered media",
+    "research.local": "Research projects",
+    "research.paste_staging": "Research paste scratch files",
+    "runtime.chatbook_scratch": "Chatbook scratch files",
+    "runtime.config_lock": "Settings lock file",
+    "runtime.crash_forensics": "Crash log",
+    "runtime.event_state": "Event history",
+    "runtime.instance_lock": "App instance lock",
+    "runtime.scheduler_heartbeat": "Scheduler heartbeat",
+    "runtime.sync_state": "Server sync state",
+    "skills": "Skills",
+    "subscriptions.assets": "Briefing audio",
+    "tamagotchi.config": "Pet settings",
+    "tokenizers.custom": "Custom tokenizers",
+    "tts.profile_store": "Voice profiles",
+    "tts.references": "Voice reference audio",
+    "tts.voices": "Saved voices",
+    "ui.emoji_recents": "Recent emoji",
+    "ui.themes": "Themes",
+    "workspaces.change_tracking": "Workspace change history",
+    "writing.local": "Writing projects",
 }
 
 
@@ -130,6 +194,19 @@ _ISSUE_MESSAGES = {
         "The before-replacement copy needs these preserved files to recover your current data."
     ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
+    "capture_source_outside_scope": (
+        "The backup stopped: a configuration or data file it selected is outside "
+        "the storage Chatbook registered for this backup, so it could not be "
+        "copied. To move your data now, carry config.toml and the data folder by "
+        "hand, as the User Guide's \"Setting up another machine\" describes."
+    ),
+    "registered_storage_missing": (
+        "The location shown above no longer exists, but Chatbook registered it "
+        "for its storage (backups and restores register the folders they use). "
+        "Backups, replacing stored data, later rollbacks and the next start "
+        "stop until it is back. If it was a folder, create it again (an empty "
+        "folder is enough), then review and try again."
+    ),
     "restore_setup_parent_required": "Choose an existing private Files needing setup directory outside profile and recovery storage. Restored files will remain inactive there.",
     "isolated_destination_parent_overlaps_control": "Choose a folder beneath a separate private restore directory, outside recovery control storage.",
     "private_destination_parent_required": "Choose a restore folder beneath a private directory owned by your user, with access limited to you.",
@@ -147,17 +224,190 @@ _ISSUE_MESSAGES = {
     "shared_target_split": "Review the destinations: shared database content must stay together in one local profile.",
     "target_unverified": "Choose an existing local configuration whose stored-data locations can be verified.",
     "target_changed": "The selected destination changed. Review restore again.",
+    "personal_context_purge_proof_present": (
+        "This operation cannot replace or import Personal Context purge proof. "
+        "Leave the affected data group out of the backup, restore, or rollback."
+    ),
+    "personal_context_purge_proof_unavailable": (
+        "Chatbook could not verify Personal Context purge state under storage exclusion. "
+        "Recovery stopped to protect that state."
+    ),
+    "personal_context_restore_lifecycle_busy": (
+        "Personal Context is still in use. Wait for the current operation to finish, then review the restore again."
+    ),
     "archive_unlock_failed": "Check the backup password and inspect again.",
     "insufficient_space": "Choose a location with more free space and review again.",
     "permission_denied": "Choose a local folder you can read and write.",
     "backup_operation_failed": "Review the selected file and local folders, then try again. Open the detailed recovery evidence if the problem continues.",
+    "plugin_writers_active": (
+        "Plugins are in use, so their files are not copied. Chatbook keeps plugins "
+        "running from their first use, in Plugins or in a Console chat that uses "
+        "one, until you quit: quit Chatbook, reopen it and back up before using "
+        "plugins. If this remains after reopening, an earlier session left a plugin "
+        "process recorded as running. To clear it, open Plugins and choose "
+        "Authority… to unlock plugin authority (or recover it if already unlocked); "
+        "if that session stopped unexpectedly, also review the plugin's reboot "
+        "reconciliation. Then quit and reopen Chatbook and back up before using "
+        "plugins. Either way, a partial backup without plugins is available now."
+    ),
+    "plugin_fetch_removal_required": (
+        "Plugins were downloaded from a repository since this backup was made (a "
+        "source refresh, an update check, an install or an update). Restoring "
+        "Tools and skills removes those download folders, and they hold files a "
+        "backup never includes. Review the restore on the Backup screen, which "
+        "lists them and removes them when you confirm; or run tldw-cli "
+        "recovery restore again with --remove-newer-plugin-downloads, which lists "
+        "them and removes them when you type remove; or restore without the Tools "
+        "and skills group."
+    ),
+    # TASK-40134: Personal Context, told before anything is written.
+    "personal_context_first_link_in_progress": (
+        "Personal Context is in the middle of linking to your home server, so it "
+        "is not copied. Finish linking, or retry an interrupted link, in Settings "
+        "> Personal Context, then back up again. A partial backup without Personal "
+        "Context is available now."
+    ),
+    "personal_context_backup_key_excluded": (
+        "Personal Context: database only. Its key is not in this backup, so the "
+        "copy is readable only on this device, and only until Personal Context is "
+        "linked or removed. To include the key, back up with credentials."
+    ),
+    # TASK-40135/40136: what a restore will do with Personal Context.
+    "personal_context_restore_readable": (
+        "Personal Context will be restored readable: its key goes into a new "
+        "keyring account, and no existing keyring entry is changed."
+    ),
+    "personal_context_restore_locked:personal_context_key_not_in_backup": (
+        "Personal Context will be restored but stay locked: this backup does not "
+        "include its key, and this device does not have it. The data is kept."
+    ),
+    "personal_context_restore_locked:personal_context_keyring_unavailable": (
+        "Personal Context will be restored but stay locked: a separately restored "
+        "copy has no access to the system keyring. Its data and key are kept; "
+        "restore with Replace to use it."
+    ),
+    "personal_context_restore_locked:personal_context_key_install_unavailable": (
+        "Personal Context will be restored but stay locked: this device has no "
+        "secure keyring to hold its key. The data is kept, and the key stays in "
+        "the encrypted restore copy."
+    ),
+    "sync_identity_unavailable": (
+        "The restored sync state could not be read, so nothing was cleared and "
+        "server sync stays off. Open Restored profiles again later."
+    ),
+    "sync_identity_counts_changed": (
+        "What the sync-identity review would clear changed after it was shown. "
+        "Open Restored profiles again and review the new counts."
+    ),
+    "personal_context_key_check_unavailable": (
+        "Personal Context was restored, but its key could not be checked (the "
+        "keyring or the database did not answer). The data and the new keyring "
+        "entry are kept; open Settings > Personal Context and choose Try again."
+    ),
+    "personal_context_restore_changed": (
+        "What Personal Context's restore would do changed after the plan was "
+        "shown (its key was added or removed on this device). Nothing was "
+        "restored; review the restore again."
+    ),
+    "personal_context_key_account_in_use": (
+        "The new keyring account for Personal Context's key is already in use, so "
+        "nothing was restored and no keyring entry changed. Review the restore again."
+    ),
+    "personal_context_key_install_failed": (
+        "Personal Context's key could not be stored in the keyring, so nothing was "
+        "restored. Check the keyring, then review the restore again."
+    ),
+    "personal_context_validation_unavailable": (
+        "Personal Context's copy in this backup could not be read, so the restore "
+        "cannot say how it would end. Restore without the Personal Context group, "
+        "or use another backup."
+    ),
+    "personal_context_keyring_read_failed": (
+        "The keyring did not answer while Personal Context's key was read, so "
+        "nothing was restored. Unlock the keyring, then review the restore again."
+    ),
+    "personal_context_key_unverified": (
+        "Personal Context was restored but its key did not open it, so it stays "
+        "locked and the new keyring entry was removed. The data is kept; restore "
+        "again with Replace from the same backup."
+    ),
+    "credential_personal_context_link_keys_excluded": (
+        "Personal Context's link keys are left out: the device wrapping key, staged "
+        "integrity keys and dataset staging keys stay in this device's keyring."
+    ),
 }
+
+
+def _verify_personal_context(service, operation, plan) -> None:
+    """TASK-40135: a published repository opens with the key its account holds."""
+    from tldw_chatbook.Personal_Context.recovery import verify_restored_keys
+
+    issues = verify_restored_keys(plan)
+    if issues:
+        service._update(operation, issues=issues)
+
+
+def retains_only_installed_keys(scopes, records, issues) -> bool:
+    """TASK-41124: every credential a replace restore keeps in its encrypted
+    archive is a Personal Context key the same restore installs, so none needs
+    manual recovery. ``scopes`` is the staged descriptor's ``credential_scopes``,
+    ``records`` the staged credential material, ``issues`` the plan's issues; a
+    locked Personal Context line means that key is not installed."""
+    import json
+
+    kinds = {record["id"]: record["kind"] for record in records}
+    retained = {
+        kinds.get(key)
+        for key, value in scopes.items()
+        if json.loads(value)["action"] == "retain"
+    }
+    return retained == {"personal_context"} and not any(
+        issue.startswith("personal_context_restore_locked:") for issue in issues
+    )
+
+
+def _retention_installs_keys(candidate, plan) -> bool:
+    """Classify a staged candidate's retention review; unknown reads as manual.
+
+    Reads only ``candidate.json`` and the staged credential material, pinned and
+    private. Nothing is hashed to choose review copy (``publication._descriptor``
+    would re-hash every staged file), and ``credentials._material`` would go
+    through storage admission, where a candidate's work folder is not enrolled.
+    """
+    from .bootstrap import _read
+    from .limits import RECOVERY_RECORD_BYTES
+
+    try:
+        with pinned_directory(candidate) as fd:
+            descriptor = _read(fd, "candidate.json", max_bytes=RECOVERY_RECORD_BYTES)
+            material = _read(fd, "credential-recovery.json", max_bytes=16 * 1024**2)
+        if descriptor["archive_digest"] != plan.archive_digest or descriptor[
+            "issues"
+        ] != list(plan.issues):
+            return False
+        return retains_only_installed_keys(
+            descriptor["credential_scopes"], material["records"], plan.issues
+        )
+    except Exception:  # noqa: BLE001 - a failed check never replaces the review
+        return False
 
 
 def issue_message(code: str) -> str:
     """Explain bounded local failures without rendering arbitrary exception text."""
     if code == "password_required":
         return "Enter the backup password and inspect again."
+    from .qualification import MINIMUM_SQLITE_VERSION, SQLITE_VERSION_UNSUPPORTED
+
+    if code == SQLITE_VERSION_UNSUPPORTED:
+        import sqlite3
+
+        needed = ".".join(str(part) for part in MINIMUM_SQLITE_VERSION)
+        return (
+            f"Backup and restore need SQLite {needed} or newer, and this Python "
+            f"uses SQLite {sqlite3.sqlite_version}. Run Chatbook with a Python "
+            "that has a newer SQLite (the \"Local backup and recovery\" guide names "
+            "some), then try again. The rest of Chatbook works as before."
+        )
     return _ISSUE_MESSAGES.get(
         code, "Review the recovery status and selected local paths before trying again."
     )
@@ -166,11 +416,29 @@ def issue_message(code: str) -> str:
 def issue_code(error: Exception, *, kind: str = "") -> str:
     """Only fixed local codes cross into a view; arbitrary exception text stays out."""
     from .admission import AdmissionTimeout
+    from .bootstrap import RecoveryRequired
     from .capture import CaptureReviewRequired
     from .crypto import CryptoError
 
     if isinstance(error, AdmissionTimeout):
         return "admission_timeout"
+    if (
+        kind == "backup"
+        and isinstance(error, RecoveryRequired)
+        and error.args == ("capture_source_outside_scope",)
+    ):
+        # TASK-34100.16.1: its own code, not the generic failure. Its copy
+        # claims no cause (five raise sites, no live reproduction), and its
+        # remedy is Create backup's: later rollback's held scope raises it
+        # too, where carrying files by hand is no remedy.
+        return "capture_source_outside_scope"
+    if isinstance(error, RecoveryRequired) and error.args == (
+        "registered_storage_missing",
+    ):
+        # TASK-34100.16.1 review v5r2: a removed registered folder, named. Its
+        # copy holds for every flow that resolves the registry (Create backup,
+        # Replace restore, later rollback), and _start attaches the path.
+        return "registered_storage_missing"
     if isinstance(error, InterruptedError):
         return "cancelled"
     if isinstance(error, CaptureReviewRequired):
@@ -224,6 +492,9 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
         "recovered_review_changed",
         "recovered_asset_held",
     }
+    from .qualification import SQLITE_VERSION_UNSUPPORTED
+
+    known.add(SQLITE_VERSION_UNSUPPORTED)
     if (
         isinstance(error, ValueError)
         and len(error.args) == 1
@@ -302,12 +573,27 @@ class RecoveryService:
                     self._update(operation, review_issues=error.issues)
                     self._failed(operation, "review_required")
                 except Exception as error:  # noqa: BLE001 - discard secret-bearing tracebacks after mapping a fixed code.
+                    self._name_missing_storage(operation, error)
                     self._failed(operation, issue_code(error, kind=kind))
                 else:
                     self._update(operation, state="succeeded")
 
             self._futures[operation] = self._executor.submit(run)
             return operation
+
+    def _name_missing_storage(self, operation, error):
+        """Show a removed registered location above any operation's message.
+
+        ``RegisteredStorageMissing`` comes from ``_capture_names``, which Create
+        backup, Replace restore and later rollback all run. Its text stays the
+        bounded code; the screen renders ``result["path"]`` above the issue.
+        """
+        from .capture_service import RegisteredStorageMissing
+
+        if isinstance(error, RegisteredStorageMissing):
+            with self._lock:
+                result = dict(self._states[operation]["result"])
+            self._update(operation, result={**result, "path": str(error.path)})
 
     def _failed(self, operation, issue):
         with self._lock:
@@ -376,6 +662,11 @@ class RecoveryService:
         self, operation_id, *, old_password, target, acknowledged_credential_issues=()
     ):
         """Authenticate a retained copy and expose its current replacement plan."""
+        # TASK-42546: the plan reads the live databases first, which an old
+        # SQLite cannot validate; refuse before that with the version.
+        from .qualification import require_supported_sqlite
+
+        require_supported_sqlite()
 
         def preview(operation, cancel):
             from .later_rollback import preview_rollback
@@ -441,6 +732,7 @@ class RecoveryService:
             except Exception:
                 self._link_pending_candidate(operation, None, plan=plan)
                 raise
+            _verify_personal_context(self, operation, plan)  # TASK-41122
             self._update(
                 operation,
                 phase="restoration_validated",
@@ -554,6 +846,12 @@ class RecoveryService:
                         }
                     )
                     for row in doc.dependency_groups
+                    # Credential material is never offered for manual extraction.
+                    if not any(
+                        files_by_id.get(key) is not None
+                        and files_by_id[key].owner_id == "recovery.credentials"
+                        for key in row.members
+                    )
                 ),
                 "required_capabilities": doc.required_capabilities,
                 "exclusions": tuple(
@@ -574,8 +872,12 @@ class RecoveryService:
         restore planner resolves it again against its current target inventory.
         Legacy Everything keeps its existing whole-archive planning path.
         """
+        from .qualification import require_supported_sqlite
         from .restore_groups import resolve_archive_groups
 
+        # TASK-42546: the restore review's first step, so an old SQLite stops
+        # it here rather than after a linked-group round.
+        require_supported_sqlite()
         doc = archive_reader.verify_sealed(self.inspection(inspection_id))
         if data_groups is None and doc.group_scope is None:
             return None
@@ -587,8 +889,12 @@ class RecoveryService:
             check_isolated_parents,
             resolve_destinations,
         )
+        from .qualification import require_supported_sqlite
         from .restore_plan import plan_restore
 
+        # TASK-42546: both modes read the live databases before any
+        # capability check, and an old SQLite cannot validate them.
+        require_supported_sqlite()
         if choices.get("setup_parent") is not None:
             from .destinations import check_setup_parent
             from .service_storage import work_root
@@ -676,6 +982,10 @@ class RecoveryService:
         archive = self.inspection(inspection_id)
         if type(plan) is not RestorePlan or plan.archive_digest != archive.digest:
             raise ValueError("archive_plan_mismatch")
+        # TASK-42546: an isolated restore has no capability check of its own.
+        from .qualification import require_supported_sqlite
+
+        require_supported_sqlite()
         if plan.mode == "replace":
             from .replacement import require_rollback_password
 
@@ -742,13 +1052,27 @@ class RecoveryService:
                         rollback_password=rollback_password,
                         cancel=cancel,
                     )
-                except Exception:
+                except Exception as error:
                     self._link_pending_candidate(operation, candidate)
+                    if getattr(error, "issues", None) == (
+                        "credential_isolated_retention_required",
+                    ) and _retention_installs_keys(candidate, plan):
+                        # TASK-41124: the review says the restore installs it.
+                        # Merged, so a result already recorded is kept (RLock).
+                        with self._lock:
+                            self._update(
+                                operation,
+                                result={
+                                    **self._states[operation]["result"],
+                                    "personal_context_keys_installed": True,
+                                },
+                            )
                     raise
                 result = {
                     "journal_operation_id": journal_operation,
                     "restoration_validated": True,
                 }
+                _verify_personal_context(self, operation, plan)
             self._update(operation, phase="restoration_validated", result=result)
 
         return self._start("restore", restore)
@@ -885,6 +1209,12 @@ class RecoveryService:
                     rollback_password=rollback_password,
                     cancel=cancel,
                 )
+            if outcome == "committed" and state["mode"] != "isolated":
+                from .plan_records import load_plan
+                from .recovery_copies import _journal
+
+                plan = load_plan(_journal(self.control_root, operation_id))
+                _verify_personal_context(self, operation, plan)
             self._update(
                 operation,
                 phase=outcome,
@@ -980,7 +1310,7 @@ class RecoveryService:
         """Present current paired owner state independently of historical copies."""
         from . import bootstrap
         from .activation import ActivationStore
-        from .generation_witnesses import _witnesses
+        from .generation_witnesses import _witnesses_now as _witnesses
         from .storage_admission import acquire_storage
 
         selected = bootstrap.effective_config_path()
@@ -1044,6 +1374,123 @@ class RecoveryService:
                 )
         except (OSError, ValueError, RuntimeError):
             return MappingProxyType(unknown)
+
+    @contextmanager
+    def _reviewed_generation(self, generation, owners, changed):
+        """Hold the selected profile's lease and yield the activation store of
+        the reviewed current generation, refusing with ``changed`` unless that
+        generation is still current, requires ``owners`` and is a live paired
+        witness. Approval is per generation, so it covers every profile that
+        recovery restored."""
+        from . import bootstrap
+        from .activation import ActivationStore
+        from .generation_witnesses import _witnesses_now as _witnesses
+        from .storage_admission import acquire_storage
+
+        selected = bootstrap.effective_config_path()
+        with acquire_storage(selected) as lease:
+            root, _ = lease.execution_context(selected)
+            _, profiles, _ = bootstrap._control_records(root)
+            witness = next(
+                (
+                    row.get("activation")
+                    for row in profiles
+                    if row["selector"] == str(selected)
+                ),
+                None,
+            )
+            if (
+                witness is None
+                or witness["generation"] != generation
+                or not set(owners) <= set(witness["owners"])
+                or witness not in _witnesses(selected, lease)
+            ):
+                raise ValueError(changed)
+            yield ActivationStore(Path(witness["store_root"]))
+
+    def approve_config(self, generation):
+        """Approve only `config` for the reviewed current generation (TASK-40711).
+
+        This turns model-catalog auto-refresh and workspace change tracking
+        back on. It never approves `runtime.sync_state`: server sync waits for
+        the sync-identity review (TASK-40139; owner ruling of 2026-11-12 in
+        TASK-40137).
+        """
+        with self._reviewed_generation(
+            generation, ("config",), "config_review_changed"
+        ) as store:
+            store.approve(generation, "config")
+
+    def approve_models(self, generation):
+        """Approve only `models.artifacts` for the reviewed current generation
+        (TASK-41301; owner decision 2026-11-16, "Separate model-files review").
+
+        The one approver of restored model files: local model downloads,
+        installs and activation, speech start-up and a restored local embedding
+        model (which also keeps its own exact-files receipt) all use it.
+        """
+        with self._reviewed_generation(
+            generation, ("models.artifacts",), "models_review_changed"
+        ) as store:
+            store.approve(generation, "models.artifacts")
+
+    def approve_speech(self, generation):
+        """Approve only the restored voices and voice profiles (TASK-41119).
+
+        Speech start-up also needs `config` and `models.artifacts`, which keep
+        their own reviews; this approves neither.
+        """
+        with self._reviewed_generation(
+            generation, ("tts.profile_store", "tts.voices"), "speech_review_changed"
+        ) as store:
+            store.approve(generation, "tts.profile_store")
+            store.approve(generation, "tts.voices")
+
+    @staticmethod
+    def _sync_state_path():
+        """The current profile's sync state database (`runtime.sync_state`)."""
+        import tomllib
+
+        from tldw_chatbook.runtime_policy.server_parity_state import (
+            SYNC_STATE_DB_FILENAME,
+        )
+
+        from . import bootstrap
+        from .profile_paths import user_data_dir
+        from .storage_admission import _read_recovery_file, acquire_storage
+
+        selected = bootstrap.effective_config_path()
+        with acquire_storage(selected):
+            raw = _read_recovery_file("config", selected, max_bytes=16 * 1024**2)
+        return user_data_dir(tomllib.loads(raw.decode("utf-8"))) / SYNC_STATE_DB_FILENAME
+
+    def sync_identity_review(self):
+        """What the sync-identity review would clear, or None (TASK-40139).
+
+        Raises:
+            ValueError: ``sync_identity_unavailable`` when the sync state cannot
+                be read; other failures keep their own code.
+        """
+        import sqlite3
+
+        from tldw_chatbook.Sync_Interop.recovery import sync_identity_review
+
+        try:
+            return sync_identity_review(self._sync_state_path())
+        except sqlite3.Error:
+            raise ValueError("sync_identity_unavailable") from None
+
+    def approve_sync_identity(self, shown):
+        """Clear the restored sync identity the user saw counted, then approve
+        `config` and `runtime.sync_state` together (owner ruling, TASK-40137)."""
+        import sqlite3
+
+        from tldw_chatbook.Sync_Interop.recovery import approve_sync_identity
+
+        try:
+            approve_sync_identity(self._sync_state_path(), shown=shown)
+        except sqlite3.Error:
+            raise ValueError("sync_identity_unavailable") from None
 
     def profiles(self):
         """Enumerate locally associated restored profiles and recheck launch evidence."""
@@ -1164,8 +1611,11 @@ class RecoveryService:
         from .capture import _capture_options
         from .capture_service import _validate_backup_suffix
         from .profile_paths import lexical_path
+        from .qualification import require_supported_sqlite
         from .space import _MARGIN, _volume
 
+        # TASK-42546: an old SQLite would list valid stores as unavailable.
+        require_supported_sqlite()
         settings, selections, _, _ = _capture_options(options)
         destination = lexical_path(destination)
         _validate_backup_suffix(destination, encrypted=settings["encrypted"])
@@ -1278,7 +1728,8 @@ class RecoveryService:
                     captured, destination, password=password, cancel=cancel
                 )
                 complete = (
-                    archive_reader._manifest(
+                    captured.inventory.complete
+                    and archive_reader._manifest(
                         archive.manifest_bytes, limits, password is not None
                     ).consistency
                     == "coherent"

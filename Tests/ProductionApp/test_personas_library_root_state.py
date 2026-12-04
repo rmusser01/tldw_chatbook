@@ -11,6 +11,7 @@ import pytest
 from loguru import logger
 from textual.widgets import Input
 
+from Tests.app_module_patches import set_app_global
 import tldw_chatbook.app as app_module
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Constants import TAB_CHAT, TAB_LIBRARY, TAB_PERSONAS
@@ -57,7 +58,7 @@ def _disable_splash(monkeypatch: pytest.MonkeyPatch) -> None:
             return False
         return real_get_cli_setting(section, key, default)
 
-    monkeypatch.setattr(app_module, "get_cli_setting", get_cli_setting_without_splash)
+    set_app_global(monkeypatch, "get_cli_setting", get_cli_setting_without_splash)
 
 
 def _production_app(monkeypatch: pytest.MonkeyPatch) -> TldwCli:
@@ -197,7 +198,7 @@ async def test_real_personas_and_library_own_character_and_prompt_imports(
                     character_notifications.append((str(message), severity))
                     return original_notify(message, severity=severity, **kwargs)
 
-                def fail_character_import(_source_bytes: bytes):
+                def fail_character_import(_db, _source_bytes: bytes):
                     raise RuntimeError(private_character_error)
 
                 character_failure.setattr(
@@ -368,11 +369,11 @@ async def test_real_personas_and_library_own_character_and_prompt_imports(
             release_import = threading.Event()
             real_import = ccp_character_handler.import_character_card_with_outcome
 
-            def delayed_real_import(source_bytes: bytes):
+            def delayed_real_import(_db, source_bytes: bytes):
                 import_started.set()
                 if not release_import.wait(timeout=5):
                     raise TimeoutError("TASK-651 import release timed out")
-                return real_import(source_bytes)
+                return real_import(_db, source_bytes)
 
             monkeypatch.setattr(
                 ccp_character_handler,

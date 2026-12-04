@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 from Tests.Backup_Recovery.native_package import (
@@ -216,7 +217,7 @@ async def main():
    # its timer can correctly invalidate review while omissions are acknowledged.
    await app._perform_change_review_retention()
   original_config=selector.read_bytes()
-  await pilot.press('f9')
+  await pilot.press(SHELL_DESTINATION_SHORTCUTS['settings'])
   await ready(lambda:isinstance(app.screen,SettingsScreen))
   await press('#settings-backup-restore')
   await ready(lambda:isinstance(app.screen,BackupRestoreScreen))
@@ -366,11 +367,31 @@ stop_capture_review()
 _WINDOWS_CONSOLE = r"""
 import ctypes
 import json
+import os
 import runpy
 import sys
+import threading
 import traceback
 from pathlib import Path
 
+import psutil
+
+
+def end_with_owner(pid, created):
+    # TASK-43103: Windows does not end a child with its parent, and a killed
+    # pytest runs no finally; this console child ends at once when it does.
+    try:
+        owner = psutil.Process(pid)
+        if owner.create_time() == created:
+            owner.wait()
+    except psutil.Error:
+        pass
+    os._exit(1)
+
+
+threading.Thread(
+    target=end_with_owner, args=(int(sys.argv[3]), float(sys.argv[4])), daemon=True
+).start()
 receipt = Path(sys.argv[2])
 state = {"status": "starting", "handles": {}}
 def record():
@@ -430,8 +451,16 @@ def _run_windows_console(
             output.write(contents)
     # CREATE_NEW_CONSOLE supplies new standard handles; redirecting any of them
     # would prevent the production WindowsDriver from using its real console.
+    owner = psutil.Process()
     process = subprocess.Popen(  # nosec B603
-        [sys.executable, str(wrapper), str(child_script), str(receipt)],
+        [
+            sys.executable,
+            str(wrapper),
+            str(child_script),
+            str(receipt),
+            str(owner.pid),
+            repr(owner.create_time()),
+        ],
         cwd=tmp_path,
         env=environment,
         close_fds=True,
@@ -486,6 +515,20 @@ def test_f9_created_archive_restores_and_opens_through_actual_controls(
     tmp_path, encrypted, credentials, selected_groups, native_package
 ):
     """Keep the real terminal suspend path while driving finite native fixtures."""
+    _run_f9_journey(tmp_path, encrypted, credentials, selected_groups, native_package)
+
+
+def _run_f9_journey(
+    tmp_path,
+    encrypted,
+    credentials,
+    selected_groups,
+    native_package,
+    *,
+    flow=_FLOW,
+    open_child=_OPEN,
+):
+    """Run one installed native terminal journey with explicit child assertions."""
     for name in ("home", "config", "data"):
         (tmp_path / name).mkdir(mode=0o700)
     environment = dict(
@@ -507,7 +550,7 @@ def test_f9_created_archive_restores_and_opens_through_actual_controls(
             (str(native_package), str(Path(__file__).resolve().parents[2]))
         ),
     )
-    script = "OPEN_CHILD=" + repr(_OPEN) + "\n" + _FLOW
+    script = "OPEN_CHILD=" + repr(open_child) + "\n" + flow
     if sys.platform == "win32":
         _run_windows_console(tmp_path, script, environment)
     else:

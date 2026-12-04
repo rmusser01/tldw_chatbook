@@ -15,29 +15,37 @@ from dataclasses import dataclass
 from datetime import datetime
 from loguru import logger
 
-# Optional numpy import for audio level calculation
-try:
-    import numpy as np
-
-    NUMPY_AVAILABLE = True
-except ImportError:
-    np = None
-    NUMPY_AVAILABLE = False
-    logger.warning(
-        "NumPy not available. Audio level monitoring will use fallback method. Install with: pip install numpy"
-    )
-
 # Local imports
 from ..config import get_cli_setting, save_setting_to_cli_config
+
+# The shared boundary validator (`_resolve_buffer_duration_ms`). Already in
+# this module's import graph via `..config`, so it costs nothing new here.
+from ..Utils.input_validation import validate_bounded_integer
 
 # One catalogue of local providers, shared with the Console's resolver. Import
 # free of heavy dependencies by design (`find_spec` only), so this costs
 # nothing here and cannot drift from what the resolver picks.
-from ..Utils.local_stt_providers import (
-    LOCAL_STT_PROVIDERS,
-    installed_local_providers,
-    provider_is_local,
-)
+def __getattr__(name):  # noqa: ANN001
+    """PEP 562: module-attribute lazy access for the provider catalogue.
+
+    Keeps import-time light (PR #3089 pass ratchet) while preserving the
+    module-attribute contract tests rely on (``LOCAL_STT_PROVIDERS``,
+    ``installed_local_providers``, ``provider_is_local``).
+    """
+    if name in {"LOCAL_STT_PROVIDERS", "installed_local_providers", "provider_is_local"}:
+        import importlib
+
+        module = importlib.import_module(
+            "tldw_chatbook.Utils.local_stt_providers"
+        )
+        return getattr(module, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# TASK-22504 follow-up (PR #3089): the provider catalogue is deferred to
+# its two interaction-time methods so this lazy-service module does not
+# pull local_stt_providers into the stts pre-import route (pass ratchet
+# 558); the "stay dependency-light" note above still holds.
 from .duplex_contracts import AudioFrame
 
 
@@ -99,6 +107,17 @@ class LazyLiveDictationService:
 
     # Audio buffer settings
     BUFFER_DURATION_MS = 500  # Default, now configurable
+    #: Behavioural ceiling on the buffer duration, enforced identically on the
+    #: config path (`_resolve_buffer_duration_ms`) and the UI path
+    #: (`set_buffer_duration`). Above it, `chunk_size = duration * 16` becomes
+    #: an absurd per-buffer allocation in the recorder. Named because the two
+    #: paths must not drift: a value one accepted and the other rejected would
+    #: mean the Input's clamp and config disagreed about the same key.
+    MAX_BUFFER_DURATION_MS = 2000
+    #: The UI Input's own floor -- an ergonomics choice, not a device
+    #: constraint, which is why the config path's floor is 1 (see
+    #: `_resolve_buffer_duration_ms`).
+    MIN_UI_BUFFER_DURATION_MS = 100
     MIN_SPEECH_DURATION_MS = 300
 
     #: How long `stop_dictation()` waits for the processing thread to drain
@@ -266,6 +285,7 @@ class LazyLiveDictationService:
         self._transcription_service_factory = transcription_service_factory
         self._recorder_factory = recorder_factory
         self.transcript_engine = transcript_engine
+        self._capture_cancellation: Optional[Callable[[], bool]] = None
 
         # Lazy-loaded services
         self._audio_service = None
@@ -321,9 +341,7 @@ class LazyLiveDictationService:
         self._load_privacy_settings()
 
         # Buffer configuration
-        self.buffer_duration_ms = get_cli_setting(
-            "dictation.buffer_duration_ms", self.BUFFER_DURATION_MS
-        )
+        self.buffer_duration_ms = self._resolve_buffer_duration_ms()
         self.stop_join_timeout_seconds = self._resolve_stop_join_timeout()
         self.silence_threshold_seconds = self._resolve_silence_threshold()
         self.vad_aggressiveness = self._resolve_vad_aggressiveness()
@@ -487,6 +505,60 @@ class LazyLiveDictationService:
             )
             return cls.VAD_PREROLL_MS
         return preroll_ms
+
+    @classmethod
+    def _resolve_buffer_duration_ms(cls) -> int:
+        """Read `dictation.buffer_duration_ms`, falling back to the default.
+
+        This value is not advisory: `_ensure_audio_service` passes
+        `chunk_size=int(buffer_duration_ms * 16)` straight through to the
+        recorder, where it becomes PortAudio's `frames_per_buffer`/`blocksize`.
+        Unvalidated, a TOML string survived to `int("500" * 16)` -- a 48-digit
+        chunk size -- and `0`/negative gave `chunk_size <= 0`. The identical
+        clamp already guarded the UI path (`set_buffer_duration`); only the
+        config path was open.
+
+        The ceiling is `MAX_BUFFER_DURATION_MS`, shared with
+        `set_buffer_duration` (and the owning widget's documented
+        100..MAX_BUFFER_DURATION_MS Input range): above it, `chunk_size` becomes an
+        absurd per-buffer allocation. The FLOOR is deliberately 1, not
+        `set_buffer_duration`'s 100 -- 100 ms is a UI ergonomics choice, not a
+        device constraint, and a smaller buffer is perfectly usable (
+        `Tests/Audio/test_dictation_lazy_transcription.py` drives the real
+        service at 10 ms to pace its cadence). What must never reach the
+        recorder is a non-integer, a `nan`/`inf`, or a value that makes
+        `chunk_size <= 0`.
+
+        Returns:
+            A positive buffer duration in milliseconds, at most
+            `MAX_BUFFER_DURATION_MS`.
+        """
+        raw = get_cli_setting("dictation.buffer_duration_ms", cls.BUFFER_DURATION_MS)
+        try:
+            # The shared boundary validator, not a hand-rolled `int()` plus
+            # range test: it already rejects every shape this resolver has to
+            # survive -- `bool` (`int(True)` is 1), `nan`/`inf` (valid TOML
+            # floats), the strings `"nan"`/`"inf"`, and anything that is not
+            # integer text -- and is the same callable the Pydantic boundary
+            # models in `input_validation` use as a `field_validator`.
+            #
+            # An ABSENT key is not malformed: `get_cli_setting` hands back
+            # `BUFFER_DURATION_MS`, which validates and returns silently. Only
+            # a value that is genuinely PRESENT and unusable -- `0`, `-1`,
+            # `2001`, `"500ms"` -- warns. Never collapse the two with a
+            # falsiness test: a configured `0` must be reported, not ignored.
+            return validate_bounded_integer(
+                raw, minimum=1, maximum=cls.MAX_BUFFER_DURATION_MS
+            )
+        except ValueError:
+            logger.warning(
+                "dictation.buffer_duration_ms must be an integer of 1..{} "
+                "(got {!r}); using {}",
+                cls.MAX_BUFFER_DURATION_MS,
+                raw,
+                cls.BUFFER_DURATION_MS,
+            )
+            return cls.BUFFER_DURATION_MS
 
     def _load_privacy_settings(self):
         """Load privacy settings from configuration."""
@@ -668,6 +740,14 @@ class LazyLiveDictationService:
         self._notify_segment_transcribing(done=True)
         self._finalize_current_segment()
 
+    def set_capture_cancellation(self, cancelled: Callable[[], bool]) -> None:
+        """Install an owner's nonblocking retirement predicate before startup."""
+        self._capture_cancellation = cancelled
+
+    def _capture_was_cancelled(self) -> bool:
+        predicate = getattr(self, "_capture_cancellation", None)
+        return predicate is not None and predicate()
+
     def start_dictation(
         self,
         on_partial_transcript: Optional[Callable[[str], None]] = None,
@@ -727,6 +807,8 @@ class LazyLiveDictationService:
                 armed and incorrectly swallow the NEXT real segment's
                 final. Carries no payload.
         """
+        if self._capture_was_cancelled():
+            return False
         with self.state_lock:
             if self.state != DictationState.IDLE:
                 logger.warning(f"Cannot start dictation in state: {self.state}")
@@ -758,6 +840,8 @@ class LazyLiveDictationService:
                 self._notify_state_change()
                 return False
 
+            if self._capture_was_cancelled():
+                return False
             with self.state_lock:
                 self.state = DictationState.STARTING
             self._notify_state_change()
@@ -777,6 +861,8 @@ class LazyLiveDictationService:
 
             # Initialize streaming transcriber
             self._initialize_streaming_transcriber()
+            if self._capture_was_cancelled():
+                return False
 
             # Start processing thread (simplified)
             self.stop_processing.clear()
@@ -793,6 +879,9 @@ class LazyLiveDictationService:
                 raise
 
             # Start audio recording
+            if self._capture_was_cancelled():
+                self.stop_processing.set()
+                return False
             success = audio_svc.start_recording(callback=self._audio_callback)
 
             if success:
@@ -829,8 +918,16 @@ class LazyLiveDictationService:
             none is installed (nothing will work either way; this at least
             keeps the reported provider inside the local catalogue).
         """
-        installed = installed_local_providers()
-        return installed[0] if installed else LOCAL_STT_PROVIDERS[0]
+        installed = getattr(
+            __import__(__name__, fromlist=["_"]), "installed_local_providers"
+        )()
+        if not installed:
+            installed = (
+                getattr(__import__(__name__, fromlist=["_"]), "LOCAL_STT_PROVIDERS")
+                or ()
+            )
+
+        return installed[0]
 
     def _initialize_streaming_transcriber(self):
         """Initialize streaming transcriber if available."""
@@ -843,6 +940,10 @@ class LazyLiveDictationService:
             # providers while the resolver grew to seven, which made the Console
             # download and announce one model and then transcribe with another.
             # Do not reintroduce a literal list here.
+            provider_is_local = getattr(
+                __import__(__name__, fromlist=["_"]), "provider_is_local"
+            )
+
             if not provider_is_local(self.transcription_provider):
                 fallback = self._preferred_local_provider()
                 logger.info(
@@ -891,27 +992,18 @@ class LazyLiveDictationService:
         try:
             # Calculate audio level (RMS)
             try:
-                if NUMPY_AVAILABLE and np is not None:
-                    # Use numpy for efficient calculation if available
-                    audio_array = np.frombuffer(audio_chunk, dtype=np.int16)
-                    if len(audio_array) > 0:
-                        rms = np.sqrt(np.mean(audio_array.astype(float) ** 2))
-                        # Normalize to 0.0-1.0 range (assuming 16-bit audio)
-                        self._current_audio_level = min(1.0, rms / 32768.0)
-                else:
-                    # Fallback: simple RMS calculation without numpy
-                    import struct
+                import struct
 
-                    # Unpack 16-bit samples
-                    samples = struct.unpack(f"{len(audio_chunk) // 2}h", audio_chunk)
-                    if samples:
-                        # Calculate RMS manually
-                        sum_squares = sum(s * s for s in samples)
-                        rms = (sum_squares / len(samples)) ** 0.5
-                        # Normalize to 0.0-1.0 range (assuming 16-bit audio)
-                        self._current_audio_level = min(1.0, rms / 32768.0)
-                    else:
-                        self._current_audio_level = 0.0
+                # Unpack 16-bit samples
+                samples = struct.unpack(f"{len(audio_chunk) // 2}h", audio_chunk)
+                if samples:
+                    # Calculate RMS manually
+                    sum_squares = sum(s * s for s in samples)
+                    rms = (sum_squares / len(samples)) ** 0.5
+                    # Normalize to 0.0-1.0 range (assuming 16-bit audio)
+                    self._current_audio_level = min(1.0, rms / 32768.0)
+                else:
+                    self._current_audio_level = 0.0
             except Exception as e:
                 logger.debug(f"Could not calculate audio level: {e}")
                 self._current_audio_level = 0.0
@@ -1435,8 +1527,9 @@ class LazyLiveDictationService:
         in-memory value.
         """
         self.buffer_duration_ms = max(
-            100, min(2000, duration_ms)
-        )  # Clamp between 100-2000ms
+            self.MIN_UI_BUFFER_DURATION_MS,
+            min(self.MAX_BUFFER_DURATION_MS, duration_ms),
+        )
         logger.info(f"Buffer duration set to {self.buffer_duration_ms}ms")
 
     def _process_audio_buffer(self, audio_data: bytes):

@@ -12,7 +12,7 @@ from tldw_chatbook.Utils.platform_files import os
 
 from . import archive_reader as reader
 from .admission import Admission
-from .bootstrap import _key, _overlap, _read, _records, _registry
+from .bootstrap import _key, _overlap, _read, _records, _registry, identity_view, inode_token
 from .capture import _item_validator
 from .journal import (
     _CandidateReceipt,
@@ -87,7 +87,7 @@ def _plan_digest(plan):
 
 def _config_scope_candidates(plan, document):
     """Identify plans requiring the finite config-file relation, without IO."""
-    from .storage_admission import _CONFIG_CAPTURE_LEAVES
+    from .storage_admission import _CONFIG_CAPTURE_LEAVES, _config_leaf
 
     if plan.mode != "replace" or plan.target is None:
         return False
@@ -99,7 +99,7 @@ def _config_scope_candidates(plan, document):
         item.owner in _CONFIG_CAPTURE_LEAVES
         and item.path is not None
         and item.path in affected
-        and item.path.name == _CONFIG_CAPTURE_LEAVES[item.owner]
+        and item.path.name == _config_leaf(item.owner, item.logical_id)
         for item in plan.target.items
     ) or any(
         item.owner_id in _CONFIG_CAPTURE_LEAVES and item.logical_id in selected
@@ -122,7 +122,7 @@ def _config_publication_scopes(
     Artifact receipts, native moves and activation still validate every effect.
     """
     from . import bootstrap
-    from .storage_admission import _CONFIG_CAPTURE_LEAVES
+    from .storage_admission import _config_leaf, _rowless_config_leaf
 
     retained = _retained_config_items(plan, document)
     recheck_retained_configs(plan)
@@ -160,13 +160,11 @@ def _config_publication_scopes(
             Path(bound) == path or Path(bound) in path.parents for bound in existing
         )
     }
-    imported = {}
+    imported, imported_keys = {}, {}
     for key, item in files.items():
-        if (
-            item.owner_id not in _CONFIG_CAPTURE_LEAVES
-            or key not in selected
-            or selected[key] not in affected
-        ):
+        leaf = _config_leaf(item.owner_id, key)
+        if leaf is None or key not in selected or selected[key] not in affected:
+            # Another file of a leaf owner keeps its root protocol (TASK-42115).
             continue
         producer = producers.get(key)
         if (
@@ -186,9 +184,10 @@ def _config_publication_scopes(
             raise ValueError("publication_config_relation_unverified")
         selector = selected.get(config.logical_id) or retained[config.logical_id].path
         path = selected[key]
-        if path != selector.parent / _CONFIG_CAPTURE_LEAVES[item.owner_id]:
+        if path != selector.parent / leaf:
             raise ValueError("publication_config_relation_unverified")
         imported[path] = (item.owner_id, selector)
+        imported_keys[path] = key
     retired = {}
     if plan.local_snapshot is not None and any(
         path in affected for _, path in plan.retire
@@ -201,7 +200,8 @@ def _config_publication_scopes(
         }
     scopes = {}
     for item in plan.target.items:
-        if item.owner not in _CONFIG_CAPTURE_LEAVES or item.path not in affected:
+        leaf = _config_leaf(item.owner, item.logical_id)
+        if leaf is None or item.path not in affected:
             continue
         configs = [
             row
@@ -215,7 +215,7 @@ def _config_publication_scopes(
         selector = configs[0].path
         if (
             selector is None
-            or item.path != selector.parent / _CONFIG_CAPTURE_LEAVES[item.owner]
+            or item.path != selector.parent / leaf
             or item.status not in {"unused", "included"}
             or sum(row.path == item.path for row in plan.target.items) != 1
             or selector not in config_paths
@@ -242,6 +242,25 @@ def _config_publication_scopes(
         if prepared is None and item.status == "unused" and os.path.lexists(item.path):
             raise ValueError("publication_config_source_changed")
         scopes[item.path] = selector
+    for path, (owner, selector) in imported.items():
+        # TASK-42115: the pet owner lists its seed-once marker only while it
+        # exists, so a marker this Replace creates has no target row; its
+        # absence stands for the row. Any other leaf needs its row.
+        if (
+            not _rowless_config_leaf(owner, imported_keys[path])
+            or path in scopes
+            or any(row.path == path for row in plan.target.items)
+            or selector not in config_paths
+            or sum(
+                row.owner == "config" and row.status == "included" and row.path == selector
+                for row in plan.target.items
+            )
+            != 1
+            or prepared is None
+            and os.path.lexists(path)
+        ):
+            continue
+        scopes[path] = selector
     if set(imported) - set(scopes):
         raise ValueError("publication_config_relation_unverified")
     if not scopes:
@@ -310,9 +329,9 @@ def _config_publication_scopes(
                     or info.st_mode & 0o077
                 ):
                     raise ValueError("publication_config_source_unsafe")
-                tokens.add(f"inode:{info.st_dev}:{info.st_ino}")
+                tokens.add(inode_token(info))
             if any(
-                tokens.intersection(entry["historical"])
+                tokens.intersection(identity_view(entry["historical"]))
                 or any(_overlap(path, Path(value)) for value in entry["roots"])
                 or any(
                     _overlap(path, Path(value[5:]))
@@ -818,26 +837,38 @@ def _pending(
             ):
                 raise ValueError("publication_config_foreign_scope")
             if (
-                any(_overlap(target, root) for target in targets for root in roots)
-                and name not in context.namespaces
+                name not in context.namespaces
+                and any(_overlap(target, root) for target in targets for root in roots)
                 and not any(_overlap(root, fence) for root in roots for fence in fenced)
             ):
                 raise ValueError("publication_scope_uncovered")
     if durable:
+        from .control_records import _ANCESTRY_RECORD, _require_settled_ancestry
+        from .bootstrap import _validate_ancestry_record
+
         root = Path(context.bootstrap_root)
+        _require_settled_ancestry(root)
         with pinned_directory(root) as parent:
+            try:
+                receipt = _read(parent, _ANCESTRY_RECORD)
+            except FileNotFoundError:
+                established = False
+            else:
+                _validate_ancestry_record(root, parent, receipt)
+                established = True
             if not absent_commit:
                 journal._flush_record(
                     parent, f"pending-{_key(journal.operation_id)}.json", expected
                 )
             flush_directory(parent)
-        # Any of these local directories may have been created by registration.
-        # The filesystem root itself has no containing directory entry to flush.
-        for ancestor in root.parents:
-            if ancestor == Path("/"):
-                break
-            with pinned_directory(ancestor) as parent:
-                flush_directory(parent)
+        # New registration certifies its creation barriers before the fence.
+        # Unresolved older operations have no proof: retain their old barriers.
+        if not established and not absent_commit:
+            for ancestor in root.parents:
+                if ancestor == Path(root.anchor):
+                    break
+                with pinned_directory(ancestor) as parent:
+                    flush_directory(parent)
 
 
 def _preserved_settings_digest(descriptor):
@@ -1489,6 +1520,16 @@ def _prepare(
             if repeated is not None:
                 aliases = {item.logical_id: item for item in plan.target.items}
                 left, right = aliases[key], aliases[repeated["logical_id"]]
+                if (
+                    left.owner != "sqlite.transient"
+                    and right.owner != "sqlite.transient"
+                    and left.path == right.path
+                    and left.shared_group
+                    and left.shared_group == right.shared_group
+                ):
+                    # Two owners' rows on one shared database file retire once
+                    # (the TTS profile store and its reference audio, TASK-41521).
+                    continue
                 if (
                     left.owner != "sqlite.transient"
                     or right.owner != "sqlite.transient"

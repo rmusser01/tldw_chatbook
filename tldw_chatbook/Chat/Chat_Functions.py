@@ -15,16 +15,26 @@ Key Features:
 
 #
 # Imports
-import base64
 import inspect
 import json
 import logging
 import os
 import re
-from ..Utils.secure_temp_files import create_secure_temp_file, secure_delete_file
 import time
 from datetime import datetime
-from typing import List, Dict, Any, Tuple, Optional, Union, Literal, Mapping
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    NoReturn,
+    Optional,
+    Tuple,
+    Union,
+)
 
 #
 # 3rd-party Libraries
@@ -37,19 +47,18 @@ logger = logger.bind(module="Chat_Functions")
 
 #
 # Local Imports
-from .Chat_Deps import (  # noqa: E402
+from ..Provider_Contract import (  # noqa: E402
     ChatBadRequestError,
     ChatConfigurationError,
     ChatAPIError,
     ChatProviderError,
     ChatRateLimitError,
     ChatAuthenticationError,
+    ChatModelUnavailableError,
+    model_unavailable_error,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import (  # noqa: E402
     CharactersRAGDB,
-    InputError,
-    ConflictError,
-    CharactersRAGDBError,
 )
 from tldw_chatbook.LLM_Calls.LLM_API_Calls import (  # noqa: E402
     chat_with_openai,
@@ -78,28 +87,40 @@ from tldw_chatbook.LLM_Calls.LLM_API_Calls_Local import (  # noqa: E402
     chat_with_mlx_lm,
 )
 from tldw_chatbook.LLM_Calls.qwencloud import chat_with_qwencloud  # noqa: E402
-from tldw_chatbook.Utils.Utils import generate_unique_filename  # noqa: E402
+from tldw_chatbook.provider_registry import (  # noqa: E402
+    AUDITED_ENDPOINT_KEYS,
+    ENGINE_RECORDS,
+)
 from tldw_chatbook.Utils.sensitive_llm_logging import (  # noqa: E402
     is_sensitive_llm_request,
+    native_rule_transport_remaining,
     safe_llm_error_detail,
     safe_llm_exception_message,
 )
 from tldw_chatbook.Metrics.metrics_logger import log_counter, log_histogram  # noqa: E402
-from tldw_chatbook.config import load_settings  # noqa: E402
+from tldw_chatbook.config import (  # noqa: E402
+    is_encrypted_config_value,
+    load_settings,
+)
 from .console_project_instructions import EPHEMERAL_ORIGIN_KEY  # noqa: E402
-from .provider_continuation import (  # noqa: E402
+from .console_provider_support import CUSTOM_OPENAI_EXECUTION_KEYS  # noqa: E402
+from ..Provider_Contract.provider_continuation import (  # noqa: E402
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
     read_provider_continuation_json,
 )
-from .assistant_generation_state import (  # noqa: E402
+from ..DB.assistant_generation_state import (  # noqa: E402
     normalize_assistant_generation_state,
 )
-from .thinking_blocks import (  # noqa: E402
+from ..Provider_Contract.thinking_blocks import (  # noqa: E402
     THINKING_EXPORT_WARNING,
     normalize_thinking_history_policy,
     thinking_envelope_to_exchange,
 )
+
+if TYPE_CHECKING:
+    from .console_prepared_request import ConsoleCacheBoundary
+
 #
 ####################################################################################################
 #
@@ -117,6 +138,41 @@ class ResponseFormat(BaseModel):
 
 
 # 1. Dispatch table for handler functions
+class _LazyHostedChatHandler:
+    """Engine-driven dispatch entry that imports the engine on first use.
+
+    ``hosted_provider_engine`` stays off this module's import scope so it is
+    not resident at UI-ready (ADR-097 ``MAX_TLDW_MODULES_AT_UI_READY``
+    ratchet). Calls, ``inspect.signature`` and attribute reads (e.g.
+    ``__name__`` in the dispatch debug log) all resolve the real handler.
+    """
+
+    __slots__ = ("_record", "_handler")
+
+    def __init__(self, record: Any) -> None:
+        self._record = record
+        self._handler: Callable[..., Any] | None = None
+
+    def _resolve(self) -> Callable[..., Any]:
+        if self._handler is None:
+            from tldw_chatbook.LLM_Calls.hosted_provider_engine import (
+                build_hosted_chat_handler,
+            )
+
+            self._handler = build_hosted_chat_handler(self._record)
+        return self._handler
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self._resolve()(*args, **kwargs)
+
+    @property
+    def __signature__(self) -> inspect.Signature:
+        return inspect.signature(self._resolve())
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
+
+
 API_CALL_HANDLERS = {
     "openai": chat_with_openai,
     "anthropic": chat_with_anthropic,
@@ -132,6 +188,8 @@ API_CALL_HANDLERS = {
     "zai": chat_with_zai,
     "qwencloud": chat_with_qwencloud,
     "llama_cpp": chat_with_llama,
+    "strata": chat_with_llama,
+    "polystrata": chat_with_llama,
     "koboldcpp": chat_with_kobold,
     "oobabooga": chat_with_oobabooga,
     "tabbyapi": chat_with_tabbyapi,
@@ -149,11 +207,19 @@ API_CALL_HANDLERS = {
     "local_vllm": chat_with_vllm,
     "local_mlx_lm": chat_with_mlx_lm,
 }
+# Engine-driven presets (every ``engine_driven`` registry record, including
+# ``custom-hosted``) get their handler from the registry: adding a preset is
+# one record, no edit here (TASK-36946.2).
+API_CALL_HANDLERS.update(
+    {record.key: _LazyHostedChatHandler(record) for record in ENGINE_RECORDS}
+)
 
 EPHEMERAL_GROUPING_ENDPOINTS = frozenset({"anthropic", "google"})
 PROVIDERS_WITH_PROVIDER_NAME = frozenset(
     {
         "llama_cpp",
+        "strata",
+        "polystrata",
         "vllm",
         "ollama",
         "mlx_lm",
@@ -183,42 +249,29 @@ def _project_instruction_messages_for_handler(
     ]
 
 
-# Keep this list explicit rather than deriving it from ``API_CALL_HANDLERS``.
-# The parity test then forces every newly registered chat handler through the
+# Kept explicit via the provider registry (ADR-179): the set is registry-
+# derived (every canonical dispatch key plus its legacy aliases), and the
+# parity test still forces every newly registered chat handler through the
 # sensitive auxiliary-request audit before it can silently join the dispatch
 # surface.
-SENSITIVE_AUXILIARY_AUDITED_ENDPOINTS = frozenset(
-    {
-        "openai",
-        "anthropic",
-        "cohere",
-        "groq",
-        "openrouter",
-        "deepseek",
-        "mistral",
-        "mistralai",
-        "google",
-        "huggingface",
-        "moonshot",
-        "zai",
-        "qwencloud",
-        "llama_cpp",
-        "koboldcpp",
-        "oobabooga",
-        "tabbyapi",
-        "vllm",
-        "local-llm",
-        "ollama",
-        "aphrodite",
-        "custom-openai-api",
-        "custom-openai-api-2",
-        "mlx_lm",
-        "local_llamacpp",
-        "local_llamafile",
-        "local_ollama",
-        "local_vllm",
-        "local_mlx_lm",
-    }
+SENSITIVE_AUXILIARY_AUDITED_ENDPOINTS = frozenset(AUDITED_ENDPOINT_KEYS)
+# These installed handlers use DefaultTimeoutSession for every HTTP path.
+# Engine presets share that same audited hosted transport. A new independent
+# adapter must establish its native-helper transport contract before admission.
+# The custom family joins through CUSTOM_OPENAI_EXECUTION_KEYS, never literals.
+NATIVE_RULE_TIMEOUT_ENDPOINTS = (
+    frozenset(
+        {
+            "openai", "anthropic", "cohere", "groq", "openrouter", "deepseek",
+            "mistral", "mistralai", "google", "huggingface", "moonshot", "zai",
+            "qwencloud", "llama_cpp", "strata", "polystrata", "koboldcpp", "oobabooga",
+            "tabbyapi", "vllm", "local-llm", "ollama", "aphrodite", "mlx_lm",
+            "local_llamacpp", "local_llamafile", "local_ollama", "local_vllm",
+            "local_mlx_lm",
+        }
+    )
+    | CUSTOM_OPENAI_EXECUTION_KEYS
+    | frozenset(record.key for record in ENGINE_RECORDS)
 )
 """
 A dispatch table mapping API endpoint names (e.g., 'openai') to their
@@ -226,6 +279,30 @@ corresponding handler functions (e.g., `chat_with_openai`). This is used by
 `chat_api_call` to route requests to the appropriate LLM provider.
 FIXME: The mappings and handlers should be validated for correctness.
 """
+
+# Shared parameter map for engine-driven providers (ADR-179): the zai-parity
+# key set, verified against the ``build_hosted_chat_handler`` closure signature
+# (provider-invented kwargs such as ``do_sample``/``request_id`` are not mapped).
+ENGINE_PROVIDER_PARAM_MAP = {
+    "api_key": "api_key",
+    "messages_payload": "input_data",
+    "temp": "temp",
+    "system_message": "system_message",
+    "streaming": "streaming",
+    "maxp": "maxp",  # maps to top_p
+    "model": "model",
+    "max_tokens": "max_tokens",
+    "tools": "tools",
+    "tool_choice": "tool_choice",
+    "stop": "stop",
+    "response_format": "response_format",
+    "user_identifier": "user",
+    "reasoning_effort": "reasoning_effort",
+    "provider_continuations": "provider_continuations",
+    "request_timeout": "request_timeout",
+    "request_retries": "request_retries",
+    "request_retry_delay": "request_retry_delay",
+}
 
 # 2. Parameter mapping for each provider
 # Maps generic chat_api_call param name to provider-specific param name
@@ -297,6 +374,7 @@ PROVIDER_PARAM_MAP = {
         # Deliberately absent from every other provider's map: the loop below
         # only forwards mapped keys, so non-Anthropic calls drop it silently.
         "prompt_caching": "prompt_caching",
+        "console_cache_boundary": "console_cache_boundary",
     },
     "cohere": {
         "api_key": "api_key",
@@ -327,6 +405,7 @@ PROVIDER_PARAM_MAP = {
         "tools": "tools",
         "tool_choice": "tool_choice",
         "max_tokens": "max_tokens",
+        "response_format": "response_format",
         "logit_bias": "logit_bias",
         "presence_penalty": "presence_penalty",
         "frequency_penalty": "frequency_penalty",
@@ -356,6 +435,8 @@ PROVIDER_PARAM_MAP = {
         "top_logprobs": "top_logprobs",
     },
     "deepseek": {
+        "reasoning_effort": "reasoning_effort",
+        "api_mode": "api_mode",
         "api_key": "api_key",
         "messages_payload": "input_data",
         "temp": "temp",  # generic name is 'temp' — 'temperature' was a dead key (temp silently dropped)
@@ -819,28 +900,60 @@ PROVIDER_PARAM_MAP = {
         "request_retries": "request_retries",
         "request_retry_delay": "request_retry_delay",
     },
-    "zai": {
-        "api_key": "api_key",
-        "messages_payload": "input_data",
-        "temp": "temp",
-        "system_message": "system_message",
-        "streaming": "streaming",
-        "maxp": "maxp",  # maps to top_p
-        "model": "model",
-        "max_tokens": "max_tokens",
-        "tools": "tools",
-        "tool_choice": "tool_choice",
-        "stop": "stop",
-        "response_format": "response_format",
-        "user_identifier": "user",
-        "reasoning_effort": "reasoning_effort",
-        "provider_continuations": "provider_continuations",
-        "request_timeout": "request_timeout",
-        "request_retries": "request_retries",
-        "request_retry_delay": "request_retry_delay",
-    },
-    # Add other providers here
 }
+
+# Engine presets share the engine map. ``custom-hosted`` (own map below) is the
+# only engine record that does not; ``zai`` is a hand-written adapter that
+# happens to take the same kwargs, so it stays an explicit one-off.
+PROVIDER_PARAM_MAP["zai"] = ENGINE_PROVIDER_PARAM_MAP
+PROVIDER_PARAM_MAP.update(
+    {
+        record.key: ENGINE_PROVIDER_PARAM_MAP
+        for record in ENGINE_RECORDS
+        if record.key != "custom-hosted"
+    }
+)
+
+# These independent providers share the local compatible adapter, not the
+# Console's direct llama.cpp execution path or its thinking wire format.
+PROVIDER_PARAM_MAP["strata"] = dict(PROVIDER_PARAM_MAP["llama_cpp"])
+PROVIDER_PARAM_MAP["polystrata"] = dict(PROVIDER_PARAM_MAP["llama_cpp"])
+
+# Custom-endpoint engine surface (ADR-179 Phase 2 Task 6): the legacy
+# "custom-openai-api" map, copied verbatim so the swapped "custom-hosted"
+# execution key accepts the legacy kwargs plus durable continuation groups
+# (set/value parity is pinned by Tests/Chat/test_custom_endpoint_engine_swap.py;
+# the engine closure accepts every mapped provider-side name, including
+# ``user_identifier`` and the gateway's ``api_key_resolved`` decision flag).
+CUSTOM_PROVIDER_PARAM_MAP = {
+    "api_key": "api_key",
+    "api_key_resolved": "api_key_resolved",
+    "messages_payload": "input_data",
+    "temp": "temp",
+    "system_message": "system_message",
+    "streaming": "streaming",
+    "maxp": "maxp",
+    "minp": "minp",
+    "topk": "topk",
+    "model": "model",
+    "max_tokens": "max_tokens",
+    "seed": "seed",
+    "stop": "stop",
+    "response_format": "response_format",
+    "n": "n",
+    "user_identifier": "user_identifier",
+    "tools": "tools",
+    "tool_choice": "tool_choice",
+    "logit_bias": "logit_bias",
+    "presence_penalty": "presence_penalty",
+    "frequency_penalty": "frequency_penalty",
+    "logprobs": "logprobs",
+    "top_logprobs": "top_logprobs",
+    "reasoning_effort": "reasoning_effort",
+    "thinking_budget_tokens": "thinking_budget_tokens",
+    "provider_continuations": "provider_continuations",
+}
+PROVIDER_PARAM_MAP["custom-hosted"] = CUSTOM_PROVIDER_PARAM_MAP
 """
 Maps generic parameter names used in `chat_api_call` to provider-specific
 parameter names for each LLM API. This allows `chat_api_call` to use a
@@ -934,6 +1047,94 @@ def safe_endpoint_for_metrics(api_endpoint: Any) -> str:
     return lowered if lowered in API_CALL_HANDLERS else UNRECOGNISED_ENDPOINT_LABEL
 
 
+def raise_for_http_error(
+    endpoint_lower: str, e: requests.exceptions.HTTPError, api_key: Optional[str]
+) -> NoReturn:
+    """Raise the typed chat error for a handler's HTTP status error.
+
+    TASK-42529: one classifier for a status error raised before a handler
+    returns and one a stream raises on its first read (OpenAI's).
+
+    Args:
+        endpoint_lower: The dispatched endpoint key, e.g. ``"openai"``.
+        e: The status error, raised by ``raise_for_status``.
+        api_key: The request's key, hidden in the provider's reason.
+
+    Raises:
+        ChatAPIError: Always; call it while ``e`` is handled, so the raised
+            error's context keeps the response the Console reads a reason from.
+    """
+    status_code = getattr(e.response, "status_code", 500)
+    # A streamed reply's body is first read here; a connection that drops
+    # before it arrives makes it no body, never a status-less error.
+    unreadable = (ValueError, AttributeError, requests.exceptions.RequestException)
+    if status_code in {400, 404}:
+        try:
+            payload = e.response.json()
+        except unreadable:
+            payload = None
+        unavailable = model_unavailable_error(endpoint_lower, status_code, payload)
+        if unavailable is not None:
+            raise unavailable from None
+    try:
+        raw_error_text = getattr(e.response, "text", None)
+    except requests.exceptions.RequestException:
+        raw_error_text = None
+    if raw_error_text is None:
+        raw_error_text = safe_llm_exception_message(e)
+    error_text = str(safe_llm_error_detail(raw_error_text))
+    logger.error(
+        "{} API call failed; status={}; reason=http_error",
+        endpoint_lower,
+        status_code,
+    )
+    if status_code == 401:
+        raise ChatAuthenticationError(
+            provider=endpoint_lower,
+            message=f"Authentication failed for {endpoint_lower}. Check API key. Detail: {error_text[:200]}",
+        )
+    elif status_code == 429:
+        # TASK-25901 AC#2: carry the provider's own Retry-After when it is
+        # a usable number of seconds; the retry backoff honours it.
+        retry_after_header = None
+        try:
+            raw_retry_after = getattr(e.response, "headers", {}).get("Retry-After")
+            if raw_retry_after is not None:
+                retry_after_header = float(str(raw_retry_after).strip())
+        except (TypeError, ValueError):
+            retry_after_header = None
+        from tldw_chatbook.LLM_Calls.provider_reason import rate_limit_reason
+
+        raise ChatRateLimitError(
+            provider=endpoint_lower,
+            message=f"Rate limit exceeded for {endpoint_lower}. Detail: {error_text[:200]}",
+            retry_after=retry_after_header,
+            # TASK-34100.2 AC#18: the provider's own reason, for Console.
+            provider_reason=rate_limit_reason(error_text, secrets=(api_key,)),
+        )
+    elif 400 <= status_code < 500:
+        # Carry the REAL status: 402/403 mean the money or quota is gone,
+        # which the fallback chain treats differently from a malformed
+        # request (TASK-25902 review C3c). Type unchanged for catchers.
+        raise ChatBadRequestError(
+            provider=endpoint_lower,
+            message=f"Bad request to {endpoint_lower} (Status {status_code}). Detail: {error_text[:200]}",
+            status_code=status_code,
+        )
+    elif 500 <= status_code < 600:
+        raise ChatProviderError(
+            provider=endpoint_lower,
+            message=f"Error from {endpoint_lower} server (Status {status_code}). Detail: {error_text[:200]}",
+            status_code=status_code,
+        )
+    else:
+        raise ChatAPIError(
+            provider=endpoint_lower,
+            message=f"Unexpected HTTP status {status_code} from {endpoint_lower}. Detail: {error_text[:200]}",
+            status_code=status_code,
+        )
+
+
 def chat_api_call(
     api_endpoint: str,
     messages_payload: List[Dict[str, Any]],  # CHANGED from input_data, prompt
@@ -979,6 +1180,7 @@ def chat_api_call(
     request_retries: Optional[int] = None,
     request_retry_delay: Optional[float] = None,
     *,
+    console_cache_boundary: "ConsoleCacheBoundary | None" = None,
     api_key_resolved: bool | None = None,
     chat_template_kwargs: dict[str, Any] | None = None,
 ):
@@ -1032,6 +1234,8 @@ def chat_api_call(
             breakpoint (multi-turn callers such as the Console gateway). Only
             `PROVIDER_PARAM_MAP["anthropic"]` maps it, so it is silently
             dropped for every other provider.
+        console_cache_boundary: Private verified clean-history boundary; only the
+            Anthropic adapter consumes it, never a request JSON field.
 
     Returns:
         The LLM's response. This can be a string for non-streaming responses or
@@ -1051,6 +1255,13 @@ def chat_api_call(
         :rtype: str | dict | Generator[str, Any, None]
     """
     endpoint_lower = api_endpoint.lower()
+    if (
+        native_rule_transport_remaining() is not None
+        and endpoint_lower not in NATIVE_RULE_TIMEOUT_ENDPOINTS
+    ):
+        raise ChatConfigurationError(
+            "Native response-rule helpers are unavailable for this provider."
+        )
     # TASK-17165: never echo the raw value -- these two fire on EVERY call,
     # not just failures, and the label additionally lands in exported
     # metrics (where it is also an unbounded-cardinality hazard).
@@ -1078,6 +1289,16 @@ def chat_api_call(
     messages_payload = _project_instruction_messages_for_handler(
         endpoint_lower, messages_payload
     )
+
+    # TASK-34100.4: still-encrypted `enc:` ciphertext (a locked or undecrypted
+    # config) is never a credential. Dropping it lets the handler report the
+    # key as missing instead of sending ciphertext as a bearer token.
+    if is_encrypted_config_value(api_key):
+        logger.warning(
+            "Chat API Call - ignoring an API key that is still encrypted; "
+            "unlock or re-enter the key."
+        )
+        api_key = None
 
     # Generic parameters available from chat_api_call, derived from the
     # function's own signature so the dispatcher can never drift from it —
@@ -1192,58 +1413,43 @@ def chat_api_call(
 
     # --- Exception Mapping (copied from your original, ensure it's still relevant) ---
     except requests.exceptions.HTTPError as e:
-        status_code = getattr(e.response, "status_code", 500)
-        raw_error_text = getattr(e.response, "text", None)
-        if raw_error_text is None:
-            raw_error_text = safe_llm_exception_message(e)
-        error_text = str(safe_llm_error_detail(raw_error_text))
-        logger.error(
-            "{} API call failed; status={}; reason=http_error",
-            endpoint_lower,
-            status_code,
+        raise_for_http_error(endpoint_lower, e, api_key)
+    except requests.exceptions.RequestException as e:
+        # TASK-34100.2 AC#18: every shipped requests-based chat handler now
+        # mounts chat_transport_retry (no 429 retry; the last 5xx is
+        # returned) or, like OpenAI's non-streaming call, no retry at all,
+        # so none raises RetryError for a status. A handler added
+        # later with its own urllib3 retry would, when the provider kept
+        # answering one status -- that is the provider's answer, not a
+        # network failure: a 429 is a rate limit, a 5xx keeps its status.
+        from tldw_chatbook.LLM_Calls.chat_transport_retry import (
+            exhausted_retry_status,
         )
-        if status_code == 401:
-            raise ChatAuthenticationError(
-                provider=endpoint_lower,
-                message=f"Authentication failed for {endpoint_lower}. Check API key. Detail: {error_text[:200]}",
+
+        exhausted_status = exhausted_retry_status(e)
+        if exhausted_status == 429:
+            logger.error(
+                "{} API call failed; status=429; reason=retries_exhausted",
+                endpoint_lower,
             )
-        elif status_code == 429:
-            # TASK-25901 AC#2: carry the provider's own Retry-After when it is
-            # a usable number of seconds; the retry backoff honours it.
-            retry_after_header = None
-            try:
-                raw_retry_after = getattr(e.response, "headers", {}).get("Retry-After")
-                if raw_retry_after is not None:
-                    retry_after_header = float(str(raw_retry_after).strip())
-            except (TypeError, ValueError):
-                retry_after_header = None
             raise ChatRateLimitError(
                 provider=endpoint_lower,
-                message=f"Rate limit exceeded for {endpoint_lower}. Detail: {error_text[:200]}",
-                retry_after=retry_after_header,
+                message=f"Rate limit exceeded for {endpoint_lower} (Status 429).",
+            ) from e
+        if exhausted_status is not None and 500 <= exhausted_status < 600:
+            logger.error(
+                "{} API call failed; status={}; reason=retries_exhausted",
+                endpoint_lower,
+                exhausted_status,
             )
-        elif 400 <= status_code < 500:
-            # Carry the REAL status: 402/403 mean the money or quota is gone,
-            # which the fallback chain treats differently from a malformed
-            # request (TASK-25902 review C3c). Type unchanged for catchers.
-            raise ChatBadRequestError(
-                provider=endpoint_lower,
-                message=f"Bad request to {endpoint_lower} (Status {status_code}). Detail: {error_text[:200]}",
-                status_code=status_code,
-            )
-        elif 500 <= status_code < 600:
             raise ChatProviderError(
                 provider=endpoint_lower,
-                message=f"Error from {endpoint_lower} server (Status {status_code}). Detail: {error_text[:200]}",
-                status_code=status_code,
-            )
-        else:
-            raise ChatAPIError(
-                provider=endpoint_lower,
-                message=f"Unexpected HTTP status {status_code} from {endpoint_lower}. Detail: {error_text[:200]}",
-                status_code=status_code,
-            )
-    except requests.exceptions.RequestException as e:
+                message=(
+                    f"Error from {endpoint_lower} server (Status "
+                    f"{exhausted_status}) after retries."
+                ),
+                status_code=exhausted_status,
+            ) from e
         logger.error(
             "Network error connecting to {}; error_type={}",
             endpoint_lower,
@@ -1284,18 +1490,38 @@ def chat_api_call(
                     provider=endpoint_lower, message=safe_message
                 ) from None
             if isinstance(e_chat_direct, ChatBadRequestError):
-                raise ChatBadRequestError(
+                from tldw_chatbook.Chat.provider_error_reason import (
+                    rejected_sent_tool,
+                )
+
+                rewritten = ChatBadRequestError(
                     provider=endpoint_lower, message=safe_message
-                ) from None
+                )
+                # TASK-33621.26: the one fact kept from the text this rewrite
+                # drops -- which sent tool the provider blamed, by its sent
+                # name only -- so the Console card can name it. A failure
+                # here must not escape: it would carry the unsevered chain.
+                try:
+                    rewritten.rejected_tool = rejected_sent_tool(
+                        e_chat_direct, tools
+                    )
+                except Exception:  # noqa: BLE001 - classification is optional
+                    rewritten.rejected_tool = None
+                raise rewritten from None
             if isinstance(e_chat_direct, ChatConfigurationError):
                 # task-32342: keep the carried status. Dropping it here
                 # restored the 500 default under the sensitive policy, and a
                 # client-side request-preparation failure carries none.
+                # TASK-32369 (Qodo #2974): keep the failed field too, or a
+                # sensitive run's local refusal loses the field Console names.
                 raise ChatConfigurationError(
                     provider=endpoint_lower,
                     message=safe_message,
                     status_code=status_code,
+                    field=getattr(e_chat_direct, "field", None),
                 ) from None
+            if isinstance(e_chat_direct, ChatModelUnavailableError):
+                raise ChatModelUnavailableError(provider=endpoint_lower, status_code=status_code) from None
             if isinstance(e_chat_direct, ChatProviderError):
                 raise ChatProviderError(
                     provider=endpoint_lower,
@@ -1440,6 +1666,41 @@ def project_chat_handler_kwargs(
     return projected
 
 
+def _debug_dump_llm_payload_summary(
+    llm_messages_payload: List[Dict[str, Any]],
+) -> None:
+    """Emit the DEBUG-only per-message summary of the final LLM payload (task-20b).
+
+    The call site guards this with the root logger's DEBUG level so the
+    per-message summary work (part scans + ``", ".join``) is skipped entirely
+    when DEBUG is disabled; module-level ``logging.debug`` delegates to that
+    same root logger, so the guard suppresses exactly the emissions the
+    unguarded loop would have dropped anyway.
+    """
+
+    logging.debug("Debug - Chat Function - Final LLM payload structure:")
+    for i, msg_p in enumerate(llm_messages_payload):
+        content_log = []
+        if isinstance(msg_p.get("content"), list):
+            for part_c in msg_p["content"]:
+                if part_c.get("type") == "text":
+                    content_log.append(f"text(length={len(part_c.get('text', ''))})")
+                elif part_c.get("type") == "image_url":
+                    image_url_value = part_c.get("image_url", {}).get("url", "")
+                    content_log.append(f"image_url(length={len(image_url_value)})")
+        logging.debug(
+            "  Msg %d: content_type=%s; parts=[%s]",
+            i,
+            type(msg_p.get("content")).__name__,
+            ", ".join(content_log),
+        )
+
+
+def _load_post_gen_dict_entries(dict_path: str) -> Dict[str, str]:
+    """Load cached replacements through the parser's current source admission."""
+    return parse_user_dict_markdown_file(str(dict_path))
+
+
 def chat(
     message: str,
     history: List[Dict[str, Any]],
@@ -1530,12 +1791,14 @@ def chat(
 
     Returns:
         The LLM's response, either as a string (non-streaming) or a generator
-        (streaming). In case of an error during chat processing, a string
-        containing an error message is returned.
+        (streaming).
 
     Raises:
-        Catches internal exceptions and returns an error message string.
-        Exceptions from `chat_api_call` might propagate if not handled by its own try-except blocks.
+        ChatAPIError: The Chat*Error family raised by ``chat_api_call``
+            (authentication, rate limit, bad request, provider, model
+            unavailable, configuration) propagates unchanged on failure.
+        Exception: Any other internal error (e.g. payload ``ValidationError``)
+            propagates as-is. Failures are never stringified into the reply.
     """
     log_counter(
         "chat_attempt_multimodal",
@@ -1850,24 +2113,8 @@ def chat(
                 "Invalid temperature; reason=value_error; using_default=0.7"
             )
 
-        logging.debug("Debug - Chat Function - Final LLM payload structure:")
-        for i, msg_p in enumerate(llm_messages_payload):
-            content_log = []
-            if isinstance(msg_p.get("content"), list):
-                for part_c in msg_p["content"]:
-                    if part_c.get("type") == "text":
-                        content_log.append(
-                            f"text(length={len(part_c.get('text', ''))})"
-                        )
-                    elif part_c.get("type") == "image_url":
-                        image_url_value = part_c.get("image_url", {}).get("url", "")
-                        content_log.append(f"image_url(length={len(image_url_value)})")
-            logging.debug(
-                "  Msg %d: content_type=%s; parts=[%s]",
-                i,
-                type(msg_p.get("content")).__name__,
-                ", ".join(content_log),
-            )
+        if logging.getLogger().isEnabledFor(logging.DEBUG):
+            _debug_dump_llm_payload_summary(llm_messages_payload)
 
         logging.debug(
             "Debug - Chat Function - Temperature configured: %s",
@@ -2009,7 +2256,7 @@ def chat(
                     post_gen_replacement_dict_path
                 ):
                     try:
-                        parsed_dict_entries = parse_user_dict_markdown_file(
+                        parsed_dict_entries = _load_post_gen_dict_entries(
                             post_gen_replacement_dict_path
                         )
                         if parsed_dict_entries:
@@ -2112,8 +2359,15 @@ def chat(
             error_reason,
             type(e).__name__,
         )
-        # Consider if the error format should change from just a string
-        return f"An error occurred in the chat function: {str(e)}"
+        # TASK-38602: failures surface as exceptions instead of being
+        # stringified into the assistant reply. Chat*Error family failures
+        # raised by ``chat_api_call`` re-raise unchanged, and every other
+        # exception propagates as-is, so callers can distinguish failure
+        # from content. The previous ``f"An error occurred ..."`` return
+        # made a failed call indistinguishable from a real reply and flowed
+        # raw exception text -- sometimes echoing user input -- into chat
+        # content.
+        raise
 
 
 def parse_tool_calls_from_response(

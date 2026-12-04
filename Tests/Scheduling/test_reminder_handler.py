@@ -16,7 +16,7 @@ def handler():
 async def test_reminder_handler_dispatches_notification(handler):
     await handler.handle({"id": "1", "title": "T", "body": "B", "link_type": None})
     handler.dispatch_service.dispatch.assert_called_once_with(
-        app=None,
+        notify=None,
         category="reminder",
         title="T",
         message="B",
@@ -29,7 +29,7 @@ async def test_reminder_handler_dispatches_notification(handler):
 async def test_reminder_handler_uses_default_title_when_missing(handler):
     await handler.handle({"id": "2", "body": "B"})
     handler.dispatch_service.dispatch.assert_called_once_with(
-        app=None,
+        notify=None,
         category="reminder",
         title="Reminder",
         message="B",
@@ -42,7 +42,7 @@ async def test_reminder_handler_uses_default_title_when_missing(handler):
 async def test_reminder_handler_uses_empty_message_when_body_missing(handler):
     await handler.handle({"id": "3", "title": "T"})
     handler.dispatch_service.dispatch.assert_called_once_with(
-        app=None,
+        notify=None,
         category="reminder",
         title="T",
         message="",
@@ -55,7 +55,7 @@ async def test_reminder_handler_uses_empty_message_when_body_missing(handler):
 async def test_reminder_handler_uses_empty_message_when_body_is_none(handler):
     await handler.handle({"id": "4", "title": "T", "body": None})
     handler.dispatch_service.dispatch.assert_called_once_with(
-        app=None,
+        notify=None,
         category="reminder",
         title="T",
         message="",
@@ -68,7 +68,7 @@ async def test_reminder_handler_uses_empty_message_when_body_is_none(handler):
 async def test_reminder_handler_allows_missing_id(handler):
     await handler.handle({"title": "T", "body": "B"})
     handler.dispatch_service.dispatch.assert_called_once_with(
-        app=None,
+        notify=None,
         category="reminder",
         title="T",
         message="B",
@@ -81,7 +81,7 @@ async def test_reminder_handler_allows_missing_id(handler):
 async def test_reminder_handler_is_callable(handler):
     await handler({"id": "5", "title": "T", "body": "B"})
     handler.dispatch_service.dispatch.assert_called_once_with(
-        app=None,
+        notify=None,
         category="reminder",
         title="T",
         message="B",
@@ -91,20 +91,12 @@ async def test_reminder_handler_is_callable(handler):
 
 
 @pytest.mark.asyncio
-async def test_reminder_handler_passes_app_from_getter():
-    app = object()
+async def test_reminder_handler_passes_its_notify():
+    notify = object()
     service = Mock()
-    handler = ReminderHandler(dispatch_service=service, app_getter=lambda: app)
+    handler = ReminderHandler(dispatch_service=service, notify=notify)
     await handler.handle({"id": "5", "title": "T", "body": "B"})
-    assert service.dispatch.call_args.kwargs["app"] is app
-
-
-@pytest.mark.asyncio
-async def test_reminder_handler_tolerates_getter_returning_none():
-    service = Mock()
-    handler = ReminderHandler(dispatch_service=service, app_getter=lambda: None)
-    await handler.handle({"id": "6", "title": "T"})
-    assert service.dispatch.call_args.kwargs["app"] is None
+    assert service.dispatch.call_args.kwargs["notify"] is notify
 
 
 class _FakeNotificationStore:
@@ -128,7 +120,10 @@ class _FakeApp:
     def __init__(self):
         self.notify_calls = []
 
-    def notify(self, message, severity="information", timeout=None):
+    def notify(self, message, severity="information", timeout=None,
+               markup=True):
+        # ``markup`` mirrors Textual's ``App.notify`` signature; the
+        # helper passes False for runtime text (TASK-34803).
         self.notify_calls.append(
             {"message": message, "severity": severity, "timeout": timeout}
         )
@@ -142,7 +137,7 @@ async def test_reminder_handler_integration_persists_and_toasts_through_real_dis
     store = _FakeNotificationStore()
     service = NotificationDispatchService(store=store)
     app = _FakeApp()
-    handler = ReminderHandler(dispatch_service=service, app_getter=lambda: app)
+    handler = ReminderHandler(dispatch_service=service, notify=app.notify)
 
     await handler.handle({"id": "int-1", "title": "Pay rent", "body": "Due today"})
 
@@ -154,7 +149,7 @@ async def test_reminder_handler_integration_persists_and_toasts_through_real_dis
     assert "Pay rent" in app.notify_calls[0]["message"]
 
     # No-app case: still persists, but never attempts toast delivery.
-    handler_no_app = ReminderHandler(dispatch_service=service, app_getter=None)
+    handler_no_app = ReminderHandler(dispatch_service=service)
     await handler_no_app.handle({"id": "int-2", "title": "No app", "body": "Body"})
 
     assert len(store.inserted) == 2

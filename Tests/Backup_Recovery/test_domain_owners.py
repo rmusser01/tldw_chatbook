@@ -19,6 +19,7 @@ from threading import Event
 import pytest
 
 from Tests.Backup_Recovery.test_core_owners import application_authority
+from Tests.Backup_Recovery.test_participant_lifetimes import opened
 from tldw_chatbook.Backup_Recovery.models import (
     DiscoveryContext,
     DISCOVERY_CONTEXT_KEY,
@@ -55,7 +56,7 @@ def records(source):
 
 
 @pytest.fixture(params=["research", "writing", "evals"])
-def domain_store(request, tmp_path):
+def domain_store(request, tmp_path, opened):
     name = request.param
     source = tmp_path / (name + ".db")
     if name == "research":
@@ -63,7 +64,7 @@ def domain_store(request, tmp_path):
             LocalResearchService,
         )
 
-        service = LocalResearchService(source)
+        service = opened(LocalResearchService(source))
         session = service.create_session(
             title="Keep historical session", query="Question"
         )
@@ -88,7 +89,7 @@ def domain_store(request, tmp_path):
             LocalWritingService,
         )
 
-        service = LocalWritingService(source)
+        service = opened(LocalWritingService(source))
         project = service.create_project(title="Novel")
         manuscript = service.create_manuscript(project["id"], title="Book")
         chapter = service.create_chapter(
@@ -115,7 +116,7 @@ def domain_store(request, tmp_path):
             save_character_bench,
         )
 
-        service = EvalsDB(source, "recovery-fixture")
+        service = opened(EvalsDB(source, "recovery-fixture"))
         dataset = service.create_dataset(
             "Durable inline dataset",
             "custom",
@@ -140,7 +141,9 @@ def domain_store(request, tmp_path):
         )
         from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
-        character_db = CharactersRAGDB(tmp_path / "characters.db", "eval-fixture")
+        character_db = opened(
+            CharactersRAGDB(tmp_path / "characters.db", "eval-fixture")
+        )
         character_id = character_db.add_character_card(
             {
                 "name": "Retained character",
@@ -218,10 +221,7 @@ def domain_store(request, tmp_path):
             metadata={"continuation": "All tokens retained"},
         )
         service.store_run_metrics(run, {"accuracy": (1.0, "accuracy")})
-    try:
-        yield name, source, service
-    finally:
-        service.close()
+    yield name, source, service
 
 
 def test_real_domain_complete_capture_and_current_schema(
@@ -322,13 +322,13 @@ def test_real_historical_research_v0_capture_without_migration(tmp_path, monkeyp
 
 
 @pytest.fixture
-def study_store(tmp_path):
+def study_store(tmp_path, opened):
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.Study_Interop.local_study_service import LocalStudyService
     from tldw_chatbook.Study_Interop.local_quiz_service import LocalQuizService
 
     source = tmp_path / "study.db"
-    db = CharactersRAGDB(source, "recovery-study")
+    db = opened(CharactersRAGDB(source, "recovery-study"))
     study, quiz = LocalStudyService(db), LocalQuizService(db)
     deck = study.create_deck(name="Retained deck")
     uploaded = tmp_path / "asset.bin"
@@ -351,7 +351,6 @@ def study_store(tmp_path):
     )
     db.close()
     yield source, asset
-    db.close()
 
 
 def test_shared_study_quiz_lossless_bytes_and_semantics(
@@ -654,44 +653,67 @@ def test_lazy_public_exports_preserve_original_object_identity(package):
         getattr(module, "missing_public_export")
 
 
-def test_real_config_save_process_excluded_until_capture_retires(raw_scope, tmp_path):
+def test_real_config_save_process_excluded_until_capture_retires(tmp_path, monkeypatch):
     import os
     import subprocess
     import sys
 
-    source, stage, enter = raw_scope
+    # The save publishes through a temporary beside the file, and every target
+    # is admitted, so the enrolled scope is the folder, not the one file.
+    folder = tmp_path / "definitions"
+    folder.mkdir(mode=0o700)
+    source = folder / "definition.yaml"
+    source.write_bytes(b"task_types: [generation]\nprovider_configs: {}\n")
+    authority = application_authority(tmp_path, folder, monkeypatch)
+    stage = tmp_path / "stage"
+    stage.mkdir(mode=0o700)
+    # The loader asks config for its override path (ADR-352), and importing
+    # config takes startup admission, which would wait the capture out. Import
+    # it first, on the child's own bootstrap root, and give that admission back.
     script = r"""
+import os
 import sys
 from pathlib import Path
-from tldw_chatbook.Backup_Recovery import bootstrap
+from tldw_chatbook import config
+from tldw_chatbook.Backup_Recovery import bootstrap, storage_admission
+storage_admission._startups.pop(
+    (os.getpid(), str(bootstrap.default_bootstrap_root()))
+).close()
 bootstrap.default_bootstrap_root=lambda:Path(sys.argv[1])
 from tldw_chatbook.Evals.config_loader import EvalConfigLoader
 loader=EvalConfigLoader(sys.argv[2])
 loader.update({'saved_by_child':True})
 print('READY',flush=True)
+sys.stdin.readline()
+print('SAVING',flush=True)
 loader.save()
 print('SAVED',flush=True)
 """
     proc = None
     try:
-        with enter():
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-c",
-                    script,
-                    str(tmp_path / "bootstrap"),
-                    str(source),
-                ],
-                env=dict(os.environ),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            assert proc.stdout.readline().strip() == "READY"
-            with pytest.raises(subprocess.TimeoutExpired):
-                proc.communicate(timeout=0.25)
-            assert b"saved_by_child" not in source.read_bytes()
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                script,
+                str(tmp_path / "bootstrap"),
+                str(source),
+            ],
+            env=dict(os.environ),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert proc.stdout.readline().strip() == "READY"
+        with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
+            with session.capture_scope((source,), stage):
+                proc.stdin.write("save\n")
+                proc.stdin.flush()
+                assert proc.stdout.readline().strip() == "SAVING"
+                with pytest.raises(subprocess.TimeoutExpired):
+                    proc.communicate(timeout=0.25)
+                assert b"saved_by_child" not in source.read_bytes()
         stdout, stderr = proc.communicate(timeout=15)
         assert proc.returncode == 0, stderr
         assert "SAVED" in stdout and b"saved_by_child: true" in source.read_bytes()
@@ -703,74 +725,86 @@ print('SAVED',flush=True)
 
 @pytest.mark.parametrize("name", ["research", "writing"])
 @pytest.mark.parametrize("failed", [False, True])
-def test_real_file_owner_operations_retire_native_connections(tmp_path, name, failed):
+def test_real_file_owner_operations_retire_native_connections(
+    tmp_path, opened, name, failed
+):
+    """Operations share one held connection (TASK-21125, TASK-21127); the owner's
+    close retires it, committed or rolled back, with its storage lease."""
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
     from tldw_chatbook.Research_Interop.local_research_service import (
         LocalResearchService,
     )
     from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
 
-    service = {"research": LocalResearchService, "writing": LocalWritingService}[name](
-        tmp_path / (name + ".db")
+    path = tmp_path / (name + ".db")
+    service = opened(
+        {"research": LocalResearchService, "writing": LocalWritingService}[name](path)
     )
-    connection = service._connect()
     try:
-        with connection:
+        with service._transaction() as connection:
             connection.execute("CREATE TABLE recovery_retirement_marker(value)")
             if failed:
                 raise ValueError("fixture_abort")
     except ValueError:
         assert failed
-    with pytest.raises(sqlite3.ProgrammingError):
-        connection.execute("SELECT 1")
+    assert service._connect() is connection
+    marker = connection.execute(
+        "SELECT name FROM sqlite_schema WHERE name='recovery_retirement_marker'"
+    ).fetchone()
+    assert (marker is None) is failed
     service.close()
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        connection.execute("SELECT 1")
+    with storage._lock:
+        assert not [x for x in storage._live_leases if x.resource_path == path]
 
 
 @pytest.mark.parametrize("name", ["research", "writing"])
-def test_domain_committed_wal_and_source_bytes_preserved(tmp_path, monkeypatch, name):
+def test_domain_committed_wal_and_source_bytes_preserved(
+    tmp_path, monkeypatch, opened, name
+):
     from tldw_chatbook.Research_Interop.local_research_service import (
         LocalResearchService,
     )
     from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
 
     source = tmp_path / (name + ".db")
-    service = {"research": LocalResearchService, "writing": LocalWritingService}[name](
-        source
+    service = opened(
+        {"research": LocalResearchService, "writing": LocalWritingService}[name](source)
     )
+    # The store creates its WAL file on first use, not here (TASK-21105).
+    service._connect()
     with closing(sqlite3.connect(source)) as writer:
         writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    observer = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
-    try:
-        observer.execute("BEGIN")
-        observer.execute("SELECT count(*) FROM sqlite_schema").fetchone()
-        if name == "research":
-            service.create_run(query="Committed WAL history")
-        else:
-            service.create_project(title="Committed WAL novel")
-        service.close()
-        expected = records(source)
-        wal = Path(str(source) + "-wal")
-        assert wal.stat().st_size > 32
-        before = (source.read_bytes(), wal.read_bytes(), source.stat().st_mtime_ns)
-        authority = application_authority(tmp_path, source, monkeypatch)
-        stage = tmp_path / "stage"
-        stage.mkdir(mode=0o700)
-        a = adapter(name)
-        with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
-            with session.capture_scope((source,), stage):
-                a.capture(
-                    a.discover(context(source, name + "_db_path"))[0],
-                    stage / "snapshot.db",
-                    Event(),
-                )
-        assert (
-            source.read_bytes(),
-            wal.read_bytes(),
-            source.stat().st_mtime_ns,
-        ) == before
-        assert records(stage / "snapshot.db") == expected
-    finally:
-        observer.close()
-        service.close()
+    observer = opened(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True))
+    observer.execute("BEGIN")
+    observer.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+    if name == "research":
+        service.create_run(query="Committed WAL history")
+    else:
+        service.create_project(title="Committed WAL novel")
+    service.close()
+    expected = records(source)
+    wal = Path(str(source) + "-wal")
+    assert wal.stat().st_size > 32
+    before = (source.read_bytes(), wal.read_bytes(), source.stat().st_mtime_ns)
+    authority = application_authority(tmp_path, source, monkeypatch)
+    stage = tmp_path / "stage"
+    stage.mkdir(mode=0o700)
+    a = adapter(name)
+    with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
+        with session.capture_scope((source,), stage):
+            a.capture(
+                a.discover(context(source, name + "_db_path"))[0],
+                stage / "snapshot.db",
+                Event(),
+            )
+    assert (
+        source.read_bytes(),
+        wal.read_bytes(),
+        source.stat().st_mtime_ns,
+    ) == before
+    assert records(stage / "snapshot.db") == expected
 
 
 def test_raw_copy_cancels_during_actual_streaming_and_retires_descriptors(raw_scope):
@@ -810,7 +844,9 @@ def test_raw_copy_cancels_during_actual_streaming_and_retires_descriptors(raw_sc
     assert not worker.is_alive()
 
 
-def test_eval_current_character_references_require_exact_profile_peer(tmp_path):
+def test_eval_current_character_references_require_exact_profile_peer(
+    tmp_path, opened
+):
     from tldw_chatbook.DB.Evals_DB import EvalsDB
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.Evals.character_probe.models import CharacterProbeConfig
@@ -818,8 +854,8 @@ def test_eval_current_character_references_require_exact_profile_peer(tmp_path):
 
     source = tmp_path / "eval.db"
     peer = tmp_path / "characters.db"
-    db = EvalsDB(source, "fixture")
-    chars = CharactersRAGDB(peer, "fixture")
+    db = opened(EvalsDB(source, "fixture"))
+    chars = opened(CharactersRAGDB(peer, "fixture"))
     char = chars.add_character_card({"name": "Owned local character"})
     model = db.create_model("Model", "local", "inert")
     save_character_bench(
@@ -946,20 +982,24 @@ def test_registered_cohort_composition_discovers_one_shared_physical_payload(
     )
 
 
-def test_eval_default_definition_selector_is_shared_and_import_light():
-    from tldw_chatbook.Evals import _default_config_path
+def test_eval_default_definition_selector_is_shared_and_import_light(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Evals import _override_config_path
     from tldw_chatbook.Evals.recovery import recovery_adapters
     from tldw_chatbook.Evals.config_loader import EvalConfigLoader
 
+    selector = tmp_path / "profile.toml"
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(selector))
     loader = EvalConfigLoader()
     item = recovery_adapters()[1].discover(
         {
             DISCOVERY_CONTEXT_KEY: DiscoveryContext(
-                Path("/isolated/profile.toml"), "fixture"
+                selector, "fixture"
             )
         }
     )[0]
-    assert item.path == loader.config_path == _default_config_path()
+    assert item.path == loader.config_path == _override_config_path(selector)
 
 
 def test_asset_reference_cannot_resolve_a_valid_identifier_prefix(study_store):

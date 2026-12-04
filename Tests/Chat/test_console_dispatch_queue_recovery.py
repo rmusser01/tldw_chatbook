@@ -40,7 +40,7 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     ConsolePromptQueueCoordinator,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 PROMOTION_BLOCK_COPY = "Finish or discard the pending turn before saving."
 
@@ -133,7 +133,7 @@ def _accepted_queue() -> tuple[ConsolePromptQueueRegistry, str, str, str, str]:
 
 
 def _coordinator(registry, submitted):
-    async def submit(prompt, *, session_id, entry_id, authorization):
+    async def submit(prompt: QueuedPrompt, *, session_id, entry_id, authorization):
         assert authorization.session_id == session_id
         assert isinstance(prompt, QueuedPrompt)
         assert prompt.entry_id == entry_id
@@ -365,6 +365,48 @@ def test_ephemeral_recovery_is_store_owned_and_writes_no_checkpoint(
     )
 
 
+def test_a_temporary_retry_response_rotates_its_attempt_before_it_starts(
+    tmp_path: Path,
+) -> None:
+    """ADR-079 amendment 2026-11-30, for a temporary chat's in-memory owner:
+    the press rotates the attempt and keeps Retry response; only the request
+    going out moves it to dispatch_started (TASK-33621.209)."""
+    action_id, kind, _state = _symbols()
+    _db, store, session_id = _ephemeral_store(tmp_path)
+    claimed = store.claim_dispatch_recovery_action(session_id, action_id.RETRY_RESPONSE)
+
+    def transition(attempt="attempt-2", **state):
+        return store.transition_dispatch_recovery_for_retry(
+            session_id,
+            assistant_message_id=claimed.assistant_message_id,
+            new_attempt_id=attempt,
+            **state,
+        )
+
+    accepted = ConsoleDispatchCheckpointState.ACCEPTED
+    # The same attempt is no rotation (review A-m2).
+    assert transition("attempt-1", state=accepted) is None
+    rotated = transition(state=accepted)
+    assert (rotated.kind, rotated.checkpoint.attempt_id) == (
+        kind.EPHEMERAL_ACCEPTED,
+        "attempt-2",
+    )
+    assert rotated.checkpoint.checkpoint_revision == (
+        claimed.checkpoint.checkpoint_revision + 1
+    )
+    assert rotated.checkpoint.frozen_authority.attempt_id == "attempt-2"
+    # The start keeps its own press's attempt (review A-I1).
+    assert transition("attempt-9", expected_attempt_id="attempt-9") is None
+    started = transition(expected_attempt_id="attempt-2")
+    assert started.kind is kind.EPHEMERAL_DISPATCH_STARTED
+    # Nothing goes back to accepted (review A-m2).
+    assert transition("attempt-3", state=accepted) is None
+    assert (
+        store.dispatch_recovery_for_session(session_id).checkpoint == started.checkpoint
+    )
+
+
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_ephemeral_send_crosses_started_before_provider_then_settles_in_memory(
     tmp_path: Path,
@@ -390,18 +432,33 @@ async def test_ephemeral_send_crosses_started_before_provider_then_settles_in_me
 
     monkeypatch.setattr(gateway, "stream_chat", observe_recovery)
     controller = ConsoleChatController(store=store, provider_gateway=gateway)
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
-    result = await controller.submit_draft("hello", session_id=session.id)
+    runtime = ConsoleRuntime(app=None)
+    runtime.set_chat_store(store)
+    runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
 
-    assert result.accepted is True
-    assert states_seen == [(kind.EPHEMERAL_DISPATCH_STARTED, True, "dispatch_started")]
-    assert store.dispatch_recovery_for_session(session.id) is None
-    assert store.messages_for_session(session.id)[-1].status == "complete"
-    for table in ("conversations", "messages", "console_dispatch_checkpoints"):
-        assert (
-            db.get_connection().execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-            == 0
-        )
+    try:
+        result = await controller.submit_draft("hello", session_id=session.id)
+
+        assert result.accepted is True
+        assert states_seen == [
+            (kind.EPHEMERAL_DISPATCH_STARTED, True, "dispatch_started")
+        ]
+        assert store.dispatch_recovery_for_session(session.id) is None
+        assert store.messages_for_session(session.id)[-1].status == "complete"
+        for table in ("conversations", "messages", "console_dispatch_checkpoints"):
+            assert (
+                db.get_connection()
+                .execute(f"SELECT COUNT(*) FROM {table}")
+                .fetchone()[0]
+                == 0
+            )
+    finally:
+        await runtime.dispose()
+        db.close()
 
 
 def test_unresolved_ephemeral_recovery_blocks_promotion_before_any_write(

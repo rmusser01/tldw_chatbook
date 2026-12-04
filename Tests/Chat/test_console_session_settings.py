@@ -13,14 +13,17 @@ import tldw_chatbook.Chat.console_session_settings as session_settings
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
 from tldw_chatbook.Chat.console_context_repository import ConsoleMemoryRecord
+from tldw_chatbook.Chat.console_provider_endpoints import SAVE_ENDPOINT_ACTION_LABEL
 from tldw_chatbook.Chat.console_provider_support import (
     resolve_console_provider_identity,
 )
 from tldw_chatbook.Chat.console_session_settings import (
     CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS,
+    CONSOLE_VALUE_SOURCE_WORDS,
     ConsoleSessionSettings,
     ConsoleSettingsContextEstimate,
     ConsoleSettingsSummaryState,
+    ConsoleValueLayer,
     _estimate_tokens_locally,
     build_console_context_estimate,
     build_console_model_options,
@@ -37,7 +40,7 @@ from tldw_chatbook.Chat.console_session_settings import (
 from tldw_chatbook.Chat.custom_endpoint_registry import (
     custom_endpoint_provider_settings,
 )
-from tldw_chatbook.Chat.provider_endpoint_contract import (
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     canonical_connection_identity,
 )
 from tldw_chatbook.Chat.provider_test_evidence import (
@@ -118,9 +121,59 @@ def test_readiness_does_not_import_gateway_or_config_runtime_modules(
 
 
 def test_settings_execution_provider_keys_match_chat_api_handlers() -> None:
-    from tldw_chatbook.Chat.Chat_Functions import API_CALL_HANDLERS
+    """Console settings keys are identity spellings of the handler map.
 
-    assert CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS == frozenset(API_CALL_HANDLERS)
+    b03c4e61df pinned set equality when every handler key was also a
+    Console-settings key. ADR-179 engine keys ended that 1:1 (Phase 1
+    databricks first; red since 37ecb890e2): ``custom-hosted`` is an
+    execution-only spelling -- identity surfaces keep the
+    ``custom``/``custom-openai-api`` spellings per ADR-179 Phase 2 Task 6
+    decision 1 -- and the cloud engine presets (databricks, together,
+    fireworks, cerebras) were temporarily absent from the Console settings
+    modal's support set (TASK-32918 pinned that gap; TASK-32919 closed it,
+    so the gap set below is now empty and must stay empty: engine presets
+    join the settings set the moment they become dispatchable).
+
+    The invariant therefore compares identity keys, not raw key sets:
+
+    1. every settings key is a real handler key (no orphaned spellings);
+    2. every settings key resolves to a supported identity through the
+       handler map (no spelling drift between the two sets);
+    3. every handler key is covered by the settings set, an explicit
+       engine-execution-only spelling, or the explicit Console-settings
+       gap below -- new handlers must join one side or the other
+       deliberately, so drift can never accumulate silently again.
+    """
+    from tldw_chatbook.Chat.Chat_Functions import API_CALL_HANDLERS
+    from tldw_chatbook.Chat.console_provider_support import (
+        resolve_console_provider_identity,
+    )
+
+    handler_keys = frozenset(API_CALL_HANDLERS)
+    assert CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS <= handler_keys
+    for settings_key in CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS:
+        identity = resolve_console_provider_identity(
+            settings_key, handler_keys=handler_keys
+        )
+        assert identity.is_supported, settings_key
+
+    engine_execution_only_keys = frozenset({"custom-hosted"})
+    # TASK-32919: empty by design. New engine presets must land in
+    # CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS together with their dispatch
+    # entry; adding a key here again means the modal offers a "(WIP)" label
+    # for a provider the gateway can already send.
+    console_settings_gap = frozenset()
+    # Both exclusion lists must name real handlers (no typo'd gap entries).
+    assert (
+        engine_execution_only_keys | console_settings_gap
+    ) <= handler_keys
+    uncovered = (
+        handler_keys
+        - CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS
+        - engine_execution_only_keys
+        - console_settings_gap
+    )
+    assert uncovered == frozenset(), sorted(uncovered)
 
 
 def test_default_settings_prefers_chat_defaults_and_provider_config() -> None:
@@ -256,6 +309,168 @@ def test_explicit_provider_alias_is_canonicalized_for_read_only_resolution() -> 
     assert config["chat_defaults"]["provider"] == "llama_cpp"
 
 
+def test_chat_defaults_model_does_not_follow_an_explicit_other_provider() -> None:
+    """TASK-33001.1: chat_defaults.model belongs to chat_defaults.provider.
+
+    An explicit provider that is not the chat-defaults provider takes its own
+    configured model, never the global default model (shipped OpenAI pair).
+    """
+    config = {
+        "chat_defaults": {"provider": "OpenAI", "model": "gpt-5.6-terra"},
+        "api_settings": {"anthropic": {"model": "claude-sonnet-5"}},
+    }
+
+    effective = session_settings.resolve_effective_chat_configuration(
+        config,
+        provider="anthropic",
+    )
+
+    assert effective.provider == "anthropic"
+    assert effective.model == "claude-sonnet-5"
+    assert effective.model_source == "provider_fallback"
+
+
+def test_explicit_other_provider_without_a_model_borrows_no_model() -> None:
+    config = {"chat_defaults": {"provider": "openai", "model": "gpt-5.6-terra"}}
+
+    effective = session_settings.resolve_effective_chat_configuration(
+        config,
+        provider="moonshot",
+    )
+
+    assert effective.provider == "moonshot"
+    assert effective.model is None
+    assert effective.model_source == "none"
+
+
+@pytest.mark.parametrize(
+    ("defaults_provider", "explicit_provider"),
+    [
+        ("openai", "OpenAI"),
+        ("OpenAI-Compatible", "openai"),
+        ("custom-ep:paid", "custom-ep:paid"),
+        ("custom-ep:paid", "custom_ep:paid"),
+    ],
+    ids=["case", "legacy-alias", "registry-id", "registry-config-key-spelling"],
+)
+def test_chat_defaults_model_follows_its_own_provider_under_canonical_identity(
+    defaults_provider: str, explicit_provider: str
+) -> None:
+    config = {
+        **_registry_config(),
+        "chat_defaults": {"provider": defaults_provider, "model": "chosen-model"},
+        "api_settings": {"openai": {"model": "legacy-model"}},
+    }
+
+    effective = session_settings.resolve_effective_chat_configuration(
+        config,
+        provider=explicit_provider,
+    )
+
+    assert effective.model == "chosen-model"
+    assert effective.model_source == "chat_defaults"
+
+
+def test_new_chats_resolve_the_chat_defaults_pair() -> None:
+    """TASK-33001.1 AC#5: the startup chat and Ctrl+T keep their pair.
+
+    Drives the real ``ConsoleSessionController._default_console_session_settings``
+    (Ctrl+T) fed by the real ``ChatScreen._effective_console_provider_model``,
+    and the real blank-chat builder (startup).
+    """
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_session_settings import (
+        blank_console_session_settings,
+    )
+    from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    config = {
+        "chat_defaults": {"provider": "OpenAI", "model": "gpt-5.6-terra"},
+        "api_settings": {
+            "openai": {"model": "legacy-model"},
+            "anthropic": {"model": "claude-sonnet-5"},
+        },
+    }
+
+    def ctrl_t(control_provider, control_model):
+        screen = SimpleNamespace(
+            _persisted_chat_defaults=lambda: config["chat_defaults"],
+            _console_control_provider=control_provider,
+            _console_control_model=control_model,
+        )
+        session = SimpleNamespace(
+            _effective_console_provider_model=lambda: (
+                ChatScreen._effective_console_provider_model(screen)
+            ),
+            _provider_readiness_app_config=lambda: config,
+            _console_default_settings_memo=None,
+        )
+        settings = ConsoleSessionController._default_console_session_settings(session)
+        return settings.provider, settings.model
+
+    startup = blank_console_session_settings(config)
+    assert (startup.provider, startup.model) == ("openai", "gpt-5.6-terra")
+    assert ctrl_t(None, None) == ("openai", "gpt-5.6-terra")
+    assert ctrl_t("anthropic", "claude-opus-5") == ("anthropic", "claude-opus-5")
+
+
+@pytest.mark.parametrize("producer", ["first-chat", "compact-provider-select"])
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [("anthropic", "claude-sonnet-5"), ("llama_cpp", None), ("OpenAI", "gpt-5.6-terra")],
+    ids=["own-model", "no-model", "defaults-provider"],
+)
+def test_ctrl_t_on_a_control_provider_without_a_model_never_borrows_another(
+    producer, provider, model
+) -> None:
+    """TASK-33001.8 AC#2: a control provider set with no model opens Ctrl+T on
+    that provider's own configured model, or none -- never chat_defaults.model
+    of another provider. The mirrors are set by producers that still exist:
+    the first-chat control selection (it restores a model-less prior) and the
+    compact bar's provider Select handler (it leaves the model unset)."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
+    from tldw_chatbook.UI.Console_Modules.wiring import (
+        _apply_first_chat_control_selection,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    config = {
+        "chat_defaults": {"provider": "OpenAI", "model": "gpt-5.6-terra"},
+        "api_settings": {"anthropic": {"model": "claude-sonnet-5"}},
+    }
+    screen = SimpleNamespace(
+        _persisted_chat_defaults=lambda: config["chat_defaults"],
+        _console_control_provider=None,
+        _console_control_model=None,
+        _request_console_control_bar_sync=lambda: None,
+    )
+    if producer == "first-chat":
+        _apply_first_chat_control_selection(screen, provider, None)
+    else:
+        ChatScreen.on_console_compact_provider_changed(
+            screen, SimpleNamespace(value=provider)
+        )
+    assert (screen._console_control_provider, screen._console_control_model) == (
+        provider,
+        None,
+    )
+    session = SimpleNamespace(
+        _effective_console_provider_model=lambda: (
+            ChatScreen._effective_console_provider_model(screen)
+        ),
+        _provider_readiness_app_config=lambda: config,
+        _console_default_settings_memo=None,
+    )
+
+    settings = ConsoleSessionController._default_console_session_settings(session)
+
+    assert settings.model == model
+
+
 def test_effective_chat_configuration_is_frozen_and_slotted() -> None:
     effective = session_settings.resolve_effective_chat_configuration(
         {"chat_defaults": {"provider": "openai", "model": "gpt-test"}}
@@ -300,8 +515,10 @@ def test_qwencloud_default_settings_use_canonical_fields_with_alias_fallbacks() 
 def test_qwencloud_public_builders_fail_closed_for_malformed_canonical_settings() -> (
     None
 ):
+    # TASK-33001.1: chat_defaults.model applies only to chat_defaults.provider,
+    # so the safe default names its provider.
     config = {
-        "chat_defaults": {"model": "safe-default"},
+        "chat_defaults": {"provider": "qwencloud", "model": "safe-default"},
         "api_settings": {
             "qwencloud": ["not", "a", "table"],
             "QwenCloud": {
@@ -327,8 +544,9 @@ def test_qwencloud_public_builders_fail_closed_for_malformed_canonical_settings(
 
 
 def test_qwencloud_public_builders_fail_closed_for_malformed_alias_only() -> None:
+    # TASK-33001.1: the safe default names its provider (see above).
     config = {
-        "chat_defaults": {"model": "safe-default"},
+        "chat_defaults": {"provider": "qwencloud", "model": "safe-default"},
         "api_settings": {"QwenCloud": "not-a-table"},
     }
 
@@ -588,6 +806,160 @@ def test_provider_options_label_configured_unsupported_providers_as_wip() -> Non
     assert options_by_value["local_ollama"].label == "local_ollama"
 
 
+def test_engine_cloud_providers_are_first_class_console_provider_options() -> None:
+    """ADR-179 presets are selectable without configuring them first.
+
+    The modal's provider picker is fed by ``build_console_provider_options``:
+    a key outside the settings support set only appears once configured, and
+    then with a "(WIP)" label. databricks/together/fireworks/cerebras are
+    dispatchable, so they must be offered unconfigured and WIP-free, sorted
+    into the cloud group ahead of every local provider.
+    """
+    options = build_console_provider_options({"llama_cpp": ["local-model"]})
+    options_by_value = {option.value: option for option in options}
+    option_values = [option.value for option in options]
+
+    for engine_key in ("databricks", "together", "fireworks", "cerebras"):
+        assert engine_key in CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS
+        assert engine_key in options_by_value
+        assert "(WIP)" not in options_by_value[engine_key].label
+    # Cloud-group membership: all four sort ahead of the local llama.cpp.
+    for engine_key in ("databricks", "together", "fireworks", "cerebras"):
+        assert option_values.index(engine_key) < option_values.index("llama_cpp")
+
+
+def test_engine_cloud_providers_render_shared_catalog_display_names() -> None:
+    """Modal/provider-picker labels relabel through the shared catalog.
+
+    ``ConsoleSettingsModal._provider_select_options`` relabels every option
+    value with ``provider_display_name``; unmapped keys would render as raw
+    config keys, so the shared catalog (task-180's Settings/Wizard/Console
+    label source) must carry the four display names.
+    """
+    from tldw_chatbook.Chat.provider_catalog import provider_display_name
+
+    assert provider_display_name("databricks") == "Databricks"
+    assert provider_display_name("together") == "Together"
+    assert provider_display_name("fireworks") == "Fireworks"
+    assert provider_display_name("cerebras") == "Cerebras"
+
+
+@pytest.mark.parametrize(
+    "provider_key,env_var",
+    [
+        ("databricks", "DATABRICKS_TOKEN"),
+        ("together", "TOGETHER_API_KEY"),
+        ("fireworks", "FIREWORKS_API_KEY"),
+        ("cerebras", "CEREBRAS_API_KEY"),
+    ],
+)
+def test_engine_cloud_readiness_is_configuration_blocked_not_unsupported(
+    provider_key: str, env_var: str
+) -> None:
+    """Selecting an engine preset blocks on configuration, never "Unknown".
+
+    With the keys in the settings support set, the readiness gate reports a
+    concrete, actionable credential blocker naming the provider's env var
+    instead of the pre-TASK-32919 ``provider_unsupported`` dead end, and the
+    shipped ``[api_settings]`` tables (api_key_env_var, and api_base_url for
+    the inference clouds) are enough for the credential to be the only
+    missing piece.
+    """
+    config = {
+        "api_settings": {
+            provider_key: {"api_key_env_var": env_var},
+        }
+    }
+
+    readiness = build_console_settings_readiness(
+        ConsoleSessionSettings(provider=provider_key, model="some-model"),
+        app_config=config,
+        environ={},
+    )
+
+    assert readiness.blocker == "credential_missing"
+    assert env_var in readiness.detail
+    assert readiness.recovery_action == "configure_credential"
+
+
+def test_databricks_readiness_names_workspace_url_once_credentialed() -> None:
+    """A resolved Databricks token alone still blocks on the workspace URL.
+
+    provider_readiness requires api_base_url for databricks (per-account
+    workspace host, no shipped default); the settings readiness must surface
+    that copy -- and once the workspace URL joins the config the session is
+    send-capable (model picked), never "provider_unsupported".
+    """
+    base_config = {
+        "api_settings": {
+            "databricks": {
+                "api_key_env_var": "DATABRICKS_TOKEN",
+                "api_key": "dapi-stored-secret-canary",
+            }
+        }
+    }
+
+    without_url = build_console_settings_readiness(
+        ConsoleSessionSettings(provider="databricks", model="databricks-mixtral"),
+        app_config=base_config,
+        environ={},
+    )
+    assert without_url.blocker != "provider_unsupported"
+    assert "workspace" in without_url.detail
+
+    with_url = build_console_settings_readiness(
+        ConsoleSessionSettings(provider="databricks", model="databricks-mixtral"),
+        app_config={
+            "api_settings": {
+                "databricks": {
+                    **base_config["api_settings"]["databricks"],
+                    "api_base_url": "https://adb-1234567890123456.7.azuredatabricks.net",
+                }
+            }
+        },
+        environ={},
+    )
+    assert with_url.blocker is None
+    assert with_url.native_send_supported is True
+
+
+@pytest.mark.parametrize(
+    "provider_key,default_base",
+    [
+        ("together", "https://api.together.xyz/v1"),
+        ("fireworks", "https://api.fireworks.ai/inference/v1"),
+        ("cerebras", "https://api.cerebras.ai/v1"),
+    ],
+)
+def test_inference_cloud_readiness_is_ready_with_key_and_shipped_default(
+    provider_key: str, default_base: str
+) -> None:
+    """Key + the shipped default api_base_url is a send-capable session.
+
+    The inference clouds ship ``api_base_url`` in their default
+    ``[api_settings]`` tables (provider_registry records carry the same
+    default_base_url), so configuring the credential alone reaches Ready.
+    """
+    env_var = f"{provider_key.upper()}_API_KEY"
+    readiness = build_console_settings_readiness(
+        ConsoleSessionSettings(provider=provider_key, model="served-model"),
+        app_config={
+            "api_settings": {
+                provider_key: {
+                    "api_key_env_var": env_var,
+                    "api_base_url": default_base,
+                    "api_key": "stored-secret-canary",
+                }
+            }
+        },
+        environ={},
+    )
+
+    assert readiness.blocker is None
+    assert readiness.native_send_supported is True
+    assert readiness.operability == "ready_to_send"
+
+
 def test_validation_rejects_out_of_range_temperature() -> None:
     settings = ConsoleSessionSettings(provider="llama_cpp", model="m", temperature=2.1)
 
@@ -634,7 +1006,7 @@ def test_validation_rejects_bool_and_non_integral_float_numeric_fields() -> None
     errors = validate_console_session_settings(settings, app_config={})
 
     assert "Top K must be 0 or greater." in errors
-    assert "Response max tokens must be 1 or greater." in errors
+    assert "Max tokens must be 1 or greater." in errors
 
 
 def test_readiness_reports_missing_key_for_supported_openai_instead_of_wip() -> None:
@@ -1253,6 +1625,8 @@ def test_console_readiness_projects_exact_generation_and_credential_evidence():
         (),
         credential="present_unverified",
         generation="succeeded",
+        # Qodo #2958 (rewritten on purpose): a paid test names its model.
+        generation_model="gpt-test",
     )
 
     readiness = build_console_settings_readiness(
@@ -1314,6 +1688,8 @@ def test_failed_generation_remains_evidence_and_does_not_block_an_attempt():
         ("model",),
         generation="failed",
         generation_category="provider_error",
+        # Qodo #2958 (rewritten on purpose): a paid test names its model.
+        generation_model="model",
     )
 
     readiness = build_console_settings_readiness(
@@ -1428,6 +1804,193 @@ def test_endpoint_failure_category_selects_actionable_recovery(
     assert readiness.blocker == expected_blocker
     assert readiness.recovery_action == expected_recovery
     assert readiness.endpoint_category == category
+
+
+_LLAMA_CONFIG = {"api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:9099"}}}
+
+
+def _shared_owner_with(identity, category="connection_refused"):
+    """An app's shared evidence owner holding one settled endpoint result."""
+    from datetime import UTC, datetime
+
+    from tldw_chatbook.Chat.provider_test_evidence import (
+        ProviderConnectionEvidence,
+    )
+
+    owner = ProviderConnectionEvidence()
+    endpoint = "reachable" if category is None else "unreachable"
+    owner.publish(
+        ProviderTestEvidence(
+            identity,
+            endpoint,
+            ("model-a",) if category is None else (),
+            category,
+            observed_at=datetime(2026, 10, 1, 14, 1, tzinfo=UTC),
+        ),
+        order=1,
+    )
+    return owner
+
+
+@pytest.mark.parametrize(
+    "session_base_url", [None, "http://127.0.0.1:9099", "http://127.0.0.1:9099/v1"]
+)
+def test_console_readiness_reads_shared_evidence_for_its_connection(session_base_url):
+    """TASK-33005.2 (AC#1): a refused test of this chat's connection, settled
+    on any surface, blocks the Console with a retry recovery."""
+    identity = _readiness_identity(
+        provider="llama_cpp", endpoint="http://127.0.0.1:9099", draft_generation=0
+    )
+    owner = _shared_owner_with(identity)
+
+    readiness = build_console_settings_readiness(
+        ConsoleSessionSettings(
+            provider="llama_cpp", model="model-a", base_url=session_base_url
+        ),
+        app_config=_LLAMA_CONFIG,
+        environ={},
+        connection_evidence=owner,
+    )
+
+    assert readiness.operability == "not_ready"
+    assert readiness.blocker == "endpoint_unreachable"
+    assert readiness.recovery_action == "retry_connection"
+    assert readiness.endpoint_category == "connection_refused"
+    assert readiness.connection == identity
+    assert readiness.observed_at.hour == 14
+    assert readiness.detail == (
+        "llama.cpp failed its last connection test (connection refused)."
+    )
+
+
+def test_future_chat_readiness_keys_an_unconfigured_llama_on_its_default_origin():
+    """TASK-33005.2 (AC#3): a new chat's llama.cpp with nothing saved sends to
+    the default origin, the connection Chat settings tests."""
+    identity = _readiness_identity(
+        provider="llama_cpp", endpoint="http://127.0.0.1:9099", draft_generation=0
+    )
+    settings = session_settings.build_target_default_console_session_settings(
+        {"api_settings": {"llama_cpp": {}}}, "llama_cpp", "model-a"
+    )
+
+    readiness = build_console_settings_readiness(
+        settings,
+        app_config={"api_settings": {"llama_cpp": {}}},
+        environ={},
+        connection_evidence=_shared_owner_with(identity, "timeout"),
+    )
+
+    assert readiness.blocker == "endpoint_unreachable"
+    assert readiness.endpoint_category == "timeout"
+
+
+@pytest.mark.parametrize(
+    "tested",
+    [
+        {"endpoint": "http://127.0.0.1:9199"},
+        {"credential_source": "stored", "credential_revision": 7},
+    ],
+    ids=["other-endpoint", "other-credential"],
+)
+def test_other_connections_evidence_never_changes_console_readiness(tested):
+    """TASK-33005.2 (AC#4/#5): no evidence for this exact connection reads
+    Ready, not tested -- whatever another endpoint or credential reported."""
+    identity = _readiness_identity(
+        provider="llama_cpp",
+        **{"endpoint": "http://127.0.0.1:9099", **tested},
+        draft_generation=0,
+    )
+
+    readiness = build_console_settings_readiness(
+        ConsoleSessionSettings(provider="llama_cpp", model="model-a"),
+        app_config=_LLAMA_CONFIG,
+        environ={},
+        connection_evidence=_shared_owner_with(identity),
+    )
+
+    assert readiness.operability == "ready_to_send"
+    assert readiness.endpoint == "not_tested"
+    assert readiness.connection is None
+    assert readiness.observed_at is None
+
+
+def test_console_evidence_for_a_keyed_connection_follows_the_saved_key():
+    """TASK-33005.2 (AC#5): the key a send would use is part of the
+    connection; evidence for another key never applies."""
+    from tldw_chatbook.Chat.provider_test_evidence import (
+        connection_credential_revision,
+    )
+
+    config = {
+        "api_settings": {
+            "vllm": {"api_url": "http://127.0.0.1:8000", "api_key": "sk-saved-vllm"}
+        }
+    }
+
+    def readiness_after(key):
+        identity = _readiness_identity(
+            provider="vllm",
+            endpoint="http://127.0.0.1:8000",
+            credential_source="stored",
+            credential_revision=connection_credential_revision(key),
+            draft_generation=0,
+        )
+        return build_console_settings_readiness(
+            ConsoleSessionSettings(provider="vllm", model="model-a"),
+            app_config=config,
+            environ={},
+            connection_evidence=_shared_owner_with(identity, "timeout"),
+        )
+
+    assert readiness_after("sk-saved-vllm").blocker == "endpoint_unreachable"
+    assert readiness_after("sk-other-key").operability == "ready_to_send"
+
+
+def test_shared_evidence_adds_no_provider_config_reads() -> None:
+    """TASK-33005.2 (AC#6, the task-24454 probe): the connection key comes
+    from values the readiness build already resolved, so a build that reads
+    shared evidence normalizes provider keys exactly as often as one that
+    does not."""
+    import sys
+
+    identity = _readiness_identity(
+        provider="llama_cpp", endpoint="http://127.0.0.1:9099", draft_generation=0
+    )
+    owner = _shared_owner_with(identity)
+
+    def config_reads(**kwargs) -> int:
+        calls = 0
+
+        def profile(frame, event, _arg):
+            nonlocal calls
+            if event == "call" and frame.f_code.co_name in {
+                "normalize_provider_config_key",
+                "load_settings",
+                "get_provider_readiness",
+            }:
+                calls += 1
+
+        sys.setprofile(profile)
+        try:
+            build_console_settings_readiness(
+                ConsoleSessionSettings(provider="llama_cpp", model="model-a"),
+                app_config=_LLAMA_CONFIG,
+                environ={},
+                **kwargs,
+            )
+        finally:
+            sys.setprofile(None)
+        return calls
+
+    # Initialize the shared support set before comparing per-build work.
+    build_console_settings_readiness(
+        ConsoleSessionSettings(provider="llama_cpp", model="model-a"),
+        app_config=_LLAMA_CONFIG,
+        environ={},
+    )
+    baseline = config_reads()
+    assert baseline > 0
+    assert config_reads(connection_evidence=owner) == baseline
 
 
 def test_malformed_provider_configuration_precedes_endpoint_persistence():
@@ -1660,7 +2223,7 @@ def test_readiness_blocks_unsaved_generic_endpoint_with_safe_details() -> None:
 
     assert readiness.label == "Endpoint not saved"
     assert readiness.native_send_supported is False
-    assert "Save model defaults" in readiness.detail
+    assert SAVE_ENDPOINT_ACTION_LABEL in readiness.detail
     assert "Selected endpoint: http://127.0.0.1:9999/v1" in readiness.detail
     assert "Saved endpoint: http://127.0.0.1:11434" in readiness.detail
 
@@ -1699,6 +2262,9 @@ def test_settings_summary_includes_runtime_endpoint_credential_and_streaming_row
     assert state.endpoint_row == "Endpoint: http://127.0.0.1:11434"
     assert state.credential_row == "Credential: not required"
     assert state.transport_row == "Streaming: off"
+    # TASK-33004.7: the rail's Streaming row reads a structured value, the
+    # way Temperature and Max tokens do (TASK-32338), not this display row.
+    assert state.streaming == "Off"
 
 
 def test_readiness_explicit_send_capable_injection_allows_supported_generic_provider() -> (
@@ -1748,7 +2314,7 @@ def test_malformed_ipv6_url_returns_validation_and_readiness_errors() -> None:
     errors = validate_console_session_settings(settings, app_config={})
 
     assert readiness.label == "Invalid URL"
-    assert "Base URL must be a valid http(s) URL." in errors
+    assert "Endpoint URL is malformed." in errors
 
 
 def test_whitespace_host_url_returns_validation_and_readiness_errors() -> None:
@@ -1760,7 +2326,7 @@ def test_whitespace_host_url_returns_validation_and_readiness_errors() -> None:
     errors = validate_console_session_settings(settings, app_config={})
 
     assert readiness.label == "Invalid URL"
-    assert "Base URL must be a valid http(s) URL." in errors
+    assert "Endpoint URL contains invalid characters." in errors
 
 
 def test_invalid_port_urls_return_validation_and_readiness_errors() -> None:
@@ -1773,7 +2339,7 @@ def test_invalid_port_urls_return_validation_and_readiness_errors() -> None:
         errors = validate_console_session_settings(settings, app_config={})
 
         assert readiness.label == "Invalid URL"
-        assert "Base URL must be a valid http(s) URL." in errors
+        assert "Endpoint URL is malformed." in errors
 
 
 def test_configured_url_provider_validates_invalid_base_url() -> None:
@@ -1793,7 +2359,10 @@ def test_configured_url_provider_validates_invalid_base_url() -> None:
 
     assert readiness.label == "Unknown"
     assert readiness.blocker == "provider_unsupported"
-    assert "Base URL must be a valid http(s) URL." in errors
+    assert (
+        "Start the address with http:// or https:// (for example http://127.0.0.1:8080)."
+        in errors
+    )
 
 
 def test_vllm_session_validation_preserves_a_verified_different_endpoint() -> None:
@@ -1912,10 +2481,14 @@ def test_unknown_openai_model_uses_shared_unverified_api_fallback() -> None:
         model="unlisted-model",
     )
 
-    assert estimate.token_limit == 4096
+    # TASK-33940.5: no OpenAI-specific 4,096 row any more -- that left a fresh
+    # profile no input room at the shipped 4,096-token reservation. Unlisted
+    # OpenAI models take ADR-052's 32,000-token application fallback.
+    assert estimate.token_limit == 32000
     assert estimate.token_limit_verified is False
-    assert estimate.token_limit_source == "provider fallback"
-    assert "estimated; model unverified" in estimate.label
+    assert estimate.token_limit_source == "application fallback"
+    # TASK-33007 #12: the words Settings ▸ Advanced uses for a fallback.
+    assert "(assumed; window unknown)" in estimate.label
 
 
 def test_context_estimate_staged_text_delta_tracks_its_size() -> None:
@@ -2438,16 +3011,236 @@ def _settings_close_modal(
 
 
 async def _request_settings_close(pilot, source: str) -> None:
-    if source == "visible-cancel":
-        await pilot.click("#console-settings-cancel")
-    elif source == "escape":
+    # Rewritten on purpose by TASK-33007 capture finding 20 (round 2): the
+    # Context view's footer has no Cancel; Esc close is its close.
+    if source == "escape":
         await pilot.press("escape")
     else:
         await pilot.click(offset=(0, 0))
     await pilot.pause()
 
 
-@pytest.mark.parametrize("source", ["visible-cancel", "escape", "backdrop"])
+@pytest.mark.asyncio
+async def test_alt_m_popover_provider_switch_takes_the_target_providers_own_model() -> (
+    None
+):
+    """TASK-33001.1: the mounted Alt+M popover, wired as chat_screen wires it.
+
+    The REAL controller rebase and the REAL ``ChatScreen._console_default_readiness``
+    drive a provider switch under the shipped OpenAI/gpt-5.6-terra defaults.
+    llama.cpp -> Anthropic fills Anthropic's own model; Anthropic -> Moonshot
+    (a key, no configured model, a non-empty catalog) leaves the model empty and
+    the popover reads as needing one instead of borrowing any model.
+
+    Rewritten for TASK-33004.4: Switch model has no provider Select, so the
+    switch is a pair row and the pin is that every pair keeps its own model.
+    """
+    from types import SimpleNamespace
+
+    from textual.widgets import Input
+
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_context_policy import (
+        ConsoleContextPolicyOverrides,
+    )
+    from tldw_chatbook.Chat.console_settings_apply import (
+        ConsoleSettingsDraftState,
+        ConsoleSettingsFieldDraft,
+        ConsoleSettingsFieldProvenance,
+        ConsoleSettingsOrigin,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.Console.console_model_popover import (
+        ConsoleModelPopover,
+    )
+
+    app_config = {
+        "chat_defaults": {"provider": "OpenAI", "model": "gpt-5.6-terra"},
+        "api_settings": {
+            "llama_cpp": {"api_url": "http://127.0.0.1:8080", "model": "local-gguf"},
+            "anthropic": {"api_key": "test-key", "model": "claude-sonnet-5"},
+            "moonshot": {"api_key": "sk-test-moonshot"},
+        },
+    }
+    screen = SimpleNamespace(_provider_readiness_app_config=lambda: app_config)
+    settings = ConsoleSessionSettings(provider="llama_cpp", model="local-gguf")
+    initial_draft = ConsoleSettingsDraftState(
+        settings=settings,
+        context_policy_overrides=ConsoleContextPolicyOverrides(),
+        field_drafts=tuple(
+            ConsoleSettingsFieldDraft(
+                name=name,
+                effective_value=getattr(settings, name),
+                profile_override=getattr(settings, name),
+                provenance=ConsoleSettingsFieldProvenance.INHERITED,
+                dirty=False,
+            )
+            for name in ("temperature", "streaming")
+        ),
+        model_drafts=(),
+        endpoint_draft=None,
+    )
+    popover = ConsoleModelPopover(
+        origin=ConsoleSettingsOrigin("session-a", None, 0),
+        app_config=app_config,
+        initial_draft=initial_draft,
+        providers_models={
+            "llama_cpp": ["local-gguf"],
+            "anthropic": ["claude-haiku-5", "claude-sonnet-5"],
+            "moonshot": ["kimi-k3"],
+        },
+        scope_copy="Applies to this conversation",
+        durability_copy="Temporary until this chat is promoted",
+        draft_rebaser=lambda state, **kwargs: (
+            ConsoleChatController.rebase_console_settings_draft(
+                object(), state, **kwargs
+            )
+        ),
+        live_committer=lambda _submission: pytest.fail("nothing may be applied"),
+        default_readiness_resolver=lambda provider, model: (
+            ChatScreen._console_default_readiness(screen, provider, model)
+        ),
+    )
+    app = _SettingsCloseHarness()
+    async with app.run_test(size=(120, 42)) as pilot:
+        await app.push_screen(popover, callback=app.capture)
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        # TASK-33004.4: Switch model offers pairs only, so a provider always
+        # arrives with one of its own models; the rows prove nothing borrows.
+        for row in popover._rows:
+            if row.provider == "moonshot":
+                assert row.model in {None, "kimi-k3"}, row
+            if row.provider == "anthropic":
+                assert row.model in {"claude-haiku-5", "claude-sonnet-5"}, row
+        find = popover.query_one("#console-popover-find", Input)
+        temperature = popover.query_one("#console-popover-temperature", Input)
+
+        for query, pair in (
+            ("claude-sonnet-5", ("anthropic", "claude-sonnet-5")),
+            ("kimi-k3", ("moonshot", "kimi-k3")),
+        ):
+            find.focus()
+            find.value = query
+            await pilot.pause()
+            temperature.focus()  # editing values rebases to the highlighted pair
+            await pilot.pause()
+            settings = popover._draft.settings
+            assert (settings.provider, settings.model) == pair
+            assert settings.model != "gpt-5.6-terra"
+
+        assert app.results == []
+        assert app.screen is popover
+
+
+@pytest.mark.asyncio
+async def test_settings_modal_min_p_for_anthropic_is_neither_sent_nor_saved() -> None:
+    """TASK-33001.2 AC#10: the modal still renders Min P for Anthropic.
+
+    Editing it after a real provider switch raises nothing and stays on the
+    conversation draft, but the real model-default writer leaves it out and
+    the real send builder (``_chat_api_kwargs_from_prepared``) and
+    ``chat_api_call`` projection never send it.
+    """
+    from textual.widgets import Input
+
+    from Tests.Chat.test_console_provider_support import production_send_kwargs
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.Chat.Chat_Functions import project_chat_handler_kwargs
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
+    from tldw_chatbook.Chat.console_settings_apply import ConsoleSettingsAction
+    from tldw_chatbook.Chat.console_settings_defaults import (
+        _build_locked_default_mutation,
+        build_console_default_intent,
+    )
+
+    def real_rebase(state, **kwargs):
+        return ConsoleChatController.rebase_console_settings_draft(
+            object(), state, **kwargs
+        )
+
+    model = "claude-sonnet-4-5"
+    app_config = {
+        "chat_defaults": {"provider": "llama_cpp", "model": "local-gguf"},
+        "api_settings": {
+            "llama_cpp": {"api_url": "http://127.0.0.1:8080"},
+            "anthropic": {
+                "api_key": "test-key",
+                "model": model,
+                "model_defaults": {model: {"min_p": 0.05}},
+            },
+        },
+    }
+    modal = ConsoleSettingsModal(
+        settings=ConsoleSessionSettings(provider="llama_cpp", model="local-gguf"),
+        app_config=app_config,
+        providers_models={"llama_cpp": ["local-gguf"], "anthropic": [model]},
+        context_estimate=ConsoleSettingsContextEstimate(
+            used_tokens=None, token_limit=None, label="unavailable"
+        ),
+        can_save=True,
+        draft_rebaser=real_rebase,
+    )
+    app = _SettingsCloseHarness()
+    async with app.run_test(size=(120, 42)) as pilot:
+        await app.push_screen(modal, callback=app.capture)
+        await pilot.pause()
+        modal._model_picked(("anthropic", model))  # what pick mode hands back
+        await pilot.pause()
+        assert "min_p" not in {field.name for field in modal._draft.field_drafts}
+
+        modal.query_one("#console-settings-min-p", Input).value = "0.13"
+        await pilot.pause()
+        submission = modal._submission_for_action(
+            ConsoleSettingsAction.SAVE_MODEL_DEFAULT
+        )
+
+    assert submission is not None
+    draft = submission.draft
+    assert (draft.settings.provider, draft.settings.model) == ("anthropic", model)
+    assert draft.settings.min_p == 0.13
+
+    intent = build_console_default_intent(
+        generation=1,
+        action=submission.action,
+        provider_config_key="anthropic",
+        literal_model_id=model,
+        field_drafts=draft.field_drafts,
+        field_mask=submission.default_field_mask,
+        endpoint=None,
+    )
+    assert intent.values["min_p"] == 0.13
+    mutation = _build_locked_default_mutation(
+        intent,
+        "anthropic",
+        model,
+        config_module.AtomicLiteralMutationSnapshot(
+            generation=1, raw_values=app_config, effective_values=app_config
+        ),
+    )
+    profile_path = ("api_settings", "anthropic", "model_defaults", model)
+    assert "min_p" not in mutation.section_values[profile_path]
+    assert "min_p" not in mutation.delete_keys[profile_path]
+
+    resolution = ConsoleProviderResolution(
+        provider="anthropic",
+        base_url="",
+        model=model,
+        ready=True,
+        execution_key="anthropic",
+        api_key="test-key",
+        min_p=draft.settings.min_p,
+        temperature=draft.settings.temperature,
+    )
+    kwargs = production_send_kwargs(resolution)
+    assert kwargs["minp"] == 0.13
+    projected = project_chat_handler_kwargs(kwargs.pop("api_endpoint"), kwargs)
+    assert 0.13 not in projected.values()
+
+
+@pytest.mark.parametrize("source", ["escape", "backdrop"])
 @pytest.mark.asyncio
 async def test_settings_memory_reset_close_sources_show_one_three_choice_guard(
     source: str,
@@ -2455,7 +3248,7 @@ async def test_settings_memory_reset_close_sources_show_one_three_choice_guard(
     """Show one three-choice reset guard for every close source.
 
     Args:
-        source: Visible control, Escape key, or backdrop dismissal source.
+        source: Escape key or backdrop dismissal source.
     """
     app = _SettingsCloseHarness()
     reset_calls = 0
@@ -2754,7 +3547,7 @@ async def test_settings_failed_reset_undo_stays_a_reset_guard_during_compaction(
         release.set()
 
 
-@pytest.mark.parametrize("source", ["visible-cancel", "escape", "backdrop"])
+@pytest.mark.parametrize("source", ["escape", "backdrop"])
 @pytest.mark.asyncio
 async def test_settings_active_compaction_close_sources_show_acknowledgement(
     source: str,
@@ -3344,6 +4137,25 @@ def test_summary_state_carries_structured_sampling_fields():
     state = _build_console_settings_summary_state_for_test()
     assert state.temperature == "0.70"
     assert state.max_tokens == "4096"
+
+
+@pytest.mark.parametrize("blank", ["temperature", "top_p"])
+def test_summary_names_the_provider_for_a_blank_required_sampler(blank):
+    """Qodo #2992: validation lets Temperature or Top P stay blank when the
+    provider drops it (Custom OpenAI 2 has no Top P), so the summary shows a
+    blank as the field rows' Source word, not a float() crash."""
+    settings = ConsoleSessionSettings(
+        provider="custom-openai-api-2", model="model-a", **{blank: None}
+    )
+    word = CONSOLE_VALUE_SOURCE_WORDS[ConsoleValueLayer.PROVIDER_SCALARS]
+    state = build_console_settings_summary_state(
+        settings,
+        ConsoleSettingsContextEstimate(None, None, "Context: unavailable"),
+        build_console_settings_readiness(settings, app_config={}, environ={}),
+    )
+    label = "T" if blank == "temperature" else "P"
+    assert f"{label} {word}" in state.sampling_row
+    assert state.temperature == ("0.70" if blank == "top_p" else word)
 
 
 def _registry_config() -> dict:

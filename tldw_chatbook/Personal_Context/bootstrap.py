@@ -49,7 +49,19 @@ def bootstrap_personal_context_service(
     Receipt passphrase custody is independent of the content-key protector.
     """
 
+    from .native_compatibility import (
+        ProfileCompatibilityError,
+        require_native_consumer,
+        validate_native_consumers,
+    )
+
     destination = db_path or get_personal_context_db_path()
+    try:
+        validate_native_consumers()
+        require_native_consumer("bootstrap.bootstrap_personal_context_service")
+    except ProfileCompatibilityError as exc:
+        return PersonalContextService.locked(exc.reason_code, profile_present=False)
+
     try:
         repository = PersonalContextRepository(
             destination,
@@ -58,6 +70,11 @@ def bootstrap_personal_context_service(
             expected_recovery_profile_id=expected_recovery_profile_id,
             receipt_passphrase_provider=receipt_passphrase_provider,
         )
+        with repository._operation():
+            if not repository.is_destroyed():
+                compatibility = repository.read_compatibility()
+                if compatibility is not None and compatibility.state != "legacy_v1":
+                    raise ProfileCompatibilityError()
     except (
         PersonalContextLifecycleBusy,
         PersonalContextLifecycleError,
@@ -93,3 +110,21 @@ def bootstrap_personal_context_service(
             profile_present=False,
         )
     return PersonalContextService(repository)
+
+
+_NATIVE_ORDINARY_BOOTSTRAP = (
+    bootstrap_personal_context_service,
+    bootstrap_personal_context_service.__code__,
+    bootstrap_personal_context_service.__defaults__,
+    tuple((bootstrap_personal_context_service.__kwdefaults__ or {}).items()),
+)
+
+_NATIVE_ORDINARY_BOOTSTRAP_SOURCES = tuple(
+    (name, globals()[name])
+    for name in (
+        "PersonalContextService",
+        "PersonalContextRepository",
+        "get_personal_context_db_path",
+        "_profile_presence_hint",
+    )
+)

@@ -24,7 +24,8 @@ import tldw_chatbook.Chat.Chat_Functions as chat_functions
 import tldw_chatbook.LLM_Calls.LLM_API_Calls as cloud_adapters
 import tldw_chatbook.LLM_Calls.LLM_API_Calls_Local as local_adapters
 import tldw_chatbook.LLM_Calls.hosted_chat as hosted_chat
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.Chat.Chat_Functions import SENSITIVE_AUXILIARY_AUDITED_ENDPOINTS
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_provider_gateway import (
@@ -32,7 +33,7 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderResolution,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationValidationError,
     parse_provider_continuation_json,
     read_provider_continuation_json,
@@ -237,6 +238,23 @@ class _FakeSession:
         return None
 
 
+def _stub_session_factories(
+    monkeypatch: pytest.MonkeyPatch, module: object, session: _FakeSession
+) -> None:
+    """Point every egress session factory ``module`` may call at ``session``.
+
+    TASK-41708: ``chat_with_openai`` moved to ``create_owned_default_session``
+    while these tests stubbed only the other two, so it built a real session
+    and resolved the test's host.
+    """
+    for name in (
+        "create_default_session",
+        "create_owned_default_session",
+        "create_pooled_default_session",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: session, raising=False)
+
+
 def _runtime_config(provider: str, values: dict[str, object]) -> RuntimeConfigSnapshot:
     return RuntimeConfigSnapshot(
         generation=0,
@@ -414,7 +432,7 @@ def test_sensitive_anthropic_error_body_and_exception_are_not_exposed(
             }
         },
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     with _captured_logs() as logs, sensitive_llm_request():
         with pytest.raises(Exception) as exc_info:
@@ -433,12 +451,14 @@ def test_sensitive_shared_local_transport_redacts_endpoint_body_and_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = _FakeSession(_FakeResponse({}, status_code=500, text="ERROR-BODY-CANARY"))
-    monkeypatch.setattr(local_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, local_adapters, session)
 
     with _captured_logs() as logs, sensitive_llm_request():
         with pytest.raises(Exception) as exc_info:
             local_adapters._chat_with_openai_compatible_local_server(
-                api_base_url=("https://local.test/v1?token=ENDPOINT-QUERY-CANARY"),
+                # TASK-41131: a query is refused before any request now, so
+                # the endpoint canary rides the path and the 500 body is read.
+                api_base_url=("https://local.test/ENDPOINT-PATH-CANARY/v1"),
                 model_name="local-test",
                 input_data=_sensitive_messages(),
                 api_key="key",
@@ -464,7 +484,7 @@ def test_sensitive_openai_http_error_log_and_exception_are_metadata_only(
             }
         },
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     with _captured_logs() as logs, sensitive_llm_request():
         with pytest.raises(requests.exceptions.HTTPError) as exc_info:
@@ -507,7 +527,7 @@ def test_sensitive_cohere_request_and_response_logs_are_metadata_only(
             },
         ),
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     with _captured_logs() as logs, sensitive_llm_request():
         result = cloud_adapters.chat_with_cohere(
@@ -534,7 +554,7 @@ def test_sensitive_google_request_content_and_error_body_are_not_logged(
         "get_runtime_config_snapshot",
         lambda: _runtime_config("google", {"api_key": "key", "api_retries": 0}),
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     with _captured_logs() as logs, sensitive_llm_request():
         with pytest.raises(Exception) as exc_info:
@@ -596,7 +616,7 @@ def test_openai_responses_api_input_field_is_never_logged(
             }
         },
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     def _invoke() -> None:
         with pytest.raises(Exception):
@@ -646,7 +666,7 @@ def test_anthropic_system_field_is_never_logged(
             }
         },
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     def _invoke() -> None:
         with pytest.raises(Exception):
@@ -687,7 +707,7 @@ def test_google_system_instruction_field_is_never_logged(
         "get_runtime_config_snapshot",
         lambda: _runtime_config("google", {"api_key": "key", "api_retries": 0}),
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     def _invoke() -> None:
         with pytest.raises(Exception):
@@ -752,7 +772,7 @@ def test_tool_definitions_log_names_only_never_schema_or_description(
             }
         },
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     with _captured_logs() as logs:
         with pytest.raises(Exception):
@@ -803,7 +823,7 @@ def test_huggingface_tool_logs_are_names_only(
             }
         },
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     context = sensitive_llm_request() if sensitive else nullcontext()
     with _captured_logs() as logs, context:
@@ -868,7 +888,7 @@ def test_sensitive_huggingface_error_body_endpoint_and_exception_are_not_logged(
             }
         },
     )
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     with _captured_logs() as logs, sensitive_llm_request():
         with pytest.raises(Exception) as exc_info:
@@ -889,7 +909,7 @@ def test_sensitive_openai_compatible_error_bodies_are_not_logged(
     provider: str,
 ) -> None:
     session = _FakeSession(_FakeResponse({}, status_code=500, text="ERROR-BODY-CANARY"))
-    monkeypatch.setattr(hosted_chat, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, hosted_chat, session)
     if provider == "moonshot":
         call: Callable[..., object] = cloud_adapters.chat_with_moonshot
     else:
@@ -920,13 +940,15 @@ def test_sensitive_native_kobold_prompt_response_and_errors_are_not_logged(
         lambda: _runtime_config(
             "koboldcpp",
             {
-                "api_url": ("https://kobold.test/generate?token=ENDPOINT-QUERY-CANARY"),
+                # TASK-41131: a query is refused before any request now, so
+                # the endpoint canary rides the path.
+                "api_url": ("https://kobold.test/ENDPOINT-PATH-CANARY/generate"),
                 "model": "kobold-test",
                 "api_retries": 0,
             },
         ),
     )
-    monkeypatch.setattr(local_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, local_adapters, session)
 
     with _captured_logs() as logs, sensitive_llm_request():
         with pytest.raises(ChatProviderError) as exc_info:
@@ -961,10 +983,11 @@ async def test_sensitive_direct_llama_logs_no_request_response_or_endpoint_secre
     request = AuxiliaryCompletionRequest(
         resolution=ConsoleProviderResolution(
             provider="llama_cpp",
+            # TASK-40300: a query is refused before any request now, so the
+            # endpoint canaries ride the path.
             base_url=(
                 "http://127.0.0.1:9099/ENDPOINT-PATH-CANARY/"
                 "userinfo-ENDPOINT-USER-CANARY/credential-ENDPOINT-PASSWORD-CANARY"
-                "?token=ENDPOINT-QUERY-CANARY"
             ),
             model="llama-test",
             ready=True,
@@ -1019,10 +1042,13 @@ async def test_sensitive_direct_llama_rejects_embedded_userinfo_without_logging_
         max_output_tokens=8,
     )
 
-    with _captured_logs() as logs, pytest.raises(ChatProviderError):
+    # TASK-40300 review I1: refused before dispatch, as a status-less
+    # configuration error (nothing reached the provider).
+    with _captured_logs() as logs, pytest.raises(ChatConfigurationError) as caught:
         await gateway.complete_auxiliary(request)
 
-    _assert_canaries_absent(logs)
+    assert caught.value.status_code is None
+    _assert_canaries_absent(logs, caught.value)
     await client.aclose()
 
 
@@ -1049,7 +1075,7 @@ async def test_auxiliary_pins_configured_endpoint_when_selection_url_is_empty(
     }
     session = _FakeSession(_FakeResponse({"choices": [{"message": {"content": "ok"}}]}))
     monkeypatch.setattr(cloud_adapters, "load_settings", lambda: adapter_config)
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
     gateway = ConsoleProviderGateway(config_provider=lambda: gateway_config, environ={})
     resolution = await gateway.resolve_for_send(
         ConsoleProviderSelection(
@@ -1088,7 +1114,7 @@ async def test_auxiliary_pins_default_openai_endpoint_before_config_changes(
     adapter_config = {"openai_api": {"api_retries": 3}}
     session = _FakeSession(_FakeResponse({"choices": [{"message": {"content": "ok"}}]}))
     monkeypatch.setattr(cloud_adapters, "load_settings", lambda: adapter_config)
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
     gateway = ConsoleProviderGateway(config_provider=lambda: gateway_config, environ={})
     resolution = await gateway.resolve_for_send(
         ConsoleProviderSelection(provider="openai", explicit_model="gpt-test")
@@ -1130,7 +1156,7 @@ async def test_auxiliary_pins_default_anthropic_endpoint_before_config_changes(
         )
     )
     monkeypatch.setattr(cloud_adapters, "load_settings", lambda: adapter_config)
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
     gateway = ConsoleProviderGateway(config_provider=lambda: gateway_config, environ={})
     resolution = await gateway.resolve_for_send(
         ConsoleProviderSelection(provider="anthropic", explicit_model="claude-test")
@@ -1180,7 +1206,7 @@ async def test_auxiliary_huggingface_router_url_matches_ordinary_adapter_after_d
     }
     session = _FakeSession(_FakeResponse({"choices": [{"message": {"content": "ok"}}]}))
     monkeypatch.setattr(cloud_adapters, "load_settings", lambda: adapter_config)
-    monkeypatch.setattr(cloud_adapters, "create_default_session", lambda: session)
+    _stub_session_factories(monkeypatch, cloud_adapters, session)
 
     ordinary = cloud_adapters.chat_with_huggingface(
         input_data=[{"role": "user", "content": "ordinary"}],
@@ -1513,6 +1539,7 @@ def test_fresh_process_incident_shape_leaks_only_without_package_import(
         key: value for key, value in os.environ.items() if not key.startswith("LOGURU_")
     }
     child_env["LEAK_SENTINEL"] = SENTINEL_API_KEY
+    child_env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     child_env["PYTHONPATH"] = str(project_root) + (
         os.pathsep + child_env["PYTHONPATH"] if child_env.get("PYTHONPATH") else ""
     )
@@ -1578,6 +1605,7 @@ def test_package_import_preserves_host_configured_loguru_sinks(
     child_env = {
         key: value for key, value in os.environ.items() if not key.startswith("LOGURU_")
     }
+    child_env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     child_env["PYTHONPATH"] = str(project_root) + (
         os.pathsep + child_env["PYTHONPATH"] if child_env.get("PYTHONPATH") else ""
     )

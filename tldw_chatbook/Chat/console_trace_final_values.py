@@ -6,12 +6,27 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import cast
+from typing import TYPE_CHECKING, cast
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_trace_continuation import (
+        LiveNativeContinuationCustody,
+        LiveNativeContinuationWitness,
+    )
+
 from tldw_chatbook.Chat.console_project_instructions import (
     canonical_provider_endpoint_identity,
 )
 from tldw_chatbook.Chat.console_prepared_request import freeze_json
+from tldw_chatbook.Chat.console_provider_endpoints import (
+    CONFIG_READING_LOCAL_EXECUTION_KEYS,
+    adapter_api_base_url,
+    meaningful_adapter_base_url,
+)
+from tldw_chatbook.Chat.console_provider_support import (
+    CUSTOM_OPENAI_EXECUTION_KEYS,
+)
 from tldw_chatbook.Chat.console_trace_provenance import (
+    TURN_CONTEXT_SOURCES,
     DerivedTraceProvenance,
     OmittedTraceProvenance,
     ProviderArtifactTraceProvenance,
@@ -21,7 +36,9 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceOmissionReason,
     TraceProvenance,
     TraceProvenanceSource,
+    TraceTransformKind,
     current_turn_source_revision_id,
+    completed_replay_source_revision_id,
     saved_response_source_revision_id,
 )
 from tldw_chatbook.Chat.console_trace_redaction import (
@@ -29,16 +46,21 @@ from tldw_chatbook.Chat.console_trace_redaction import (
     CredentialSanitizer,
 )
 from tldw_chatbook.Chat.console_trace_models import (
+    MAX_SURFACE_REPLACEMENT_CHAIN_LINKS,
     MAX_SURFACE_REPLACEMENT_SPAN,
     SemanticRevisionRef,
+    _validate_stable_opaque_id,
     new_opaque_id,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
 
 
+from tldw_chatbook.provider_registry import ENGINE_RECORDS
+
+_ENGINE_EXECUTION_KEYS = frozenset(record.key for record in ENGINE_RECORDS)
 _SURFACE_VERIFICATION_ISSUER = object()
 
 
@@ -146,8 +168,68 @@ class VerifiedSurfaceDeltaItem:
 
 
 @dataclass(frozen=True, slots=True)
+class SurfaceReplacementLink:
+    """One link of a chained replacement: a range of at most 256 sequences.
+
+    ADR-337 amendment 2026-11-06 (TASK-38298). A rewritten tail wider than one
+    replacement is stored as one placeholder link per range, then a final link
+    that replaces the placeholders with the first new row.
+    """
+
+    start_node_id: str
+    end_node_id: str
+    start_sequence: int
+    end_sequence: int
+
+    def __post_init__(self) -> None:
+        if (
+            not self.start_node_id
+            or not self.end_node_id
+            or type(self.start_sequence) is not int
+            or type(self.end_sequence) is not int
+            or not 0 <= self.start_sequence <= self.end_sequence
+            or self.end_sequence - self.start_sequence >= MAX_SURFACE_REPLACEMENT_SPAN
+        ):
+            raise ValueError("surface_replacement_link")
+
+
+def validate_replacement_chain(
+    range_: VerifiedSurfaceReplacement | VerifiedSurfaceReplacementRange,
+) -> None:
+    """Check that a chain covers its range in order, two to 256 links.
+
+    Args:
+        range_: A replacement or replacement range carrying ``chain``.
+
+    Raises:
+        ValueError: ``surface_replacement_chain`` if the chain is malformed.
+    """
+    chain = range_.chain
+    if chain == ():
+        return
+    if (
+        type(chain) is not tuple
+        or not 2 <= len(chain) <= MAX_SURFACE_REPLACEMENT_CHAIN_LINKS
+        or any(type(link) is not SurfaceReplacementLink for link in chain)
+        or any(
+            later.start_sequence <= earlier.end_sequence
+            for earlier, later in zip(chain, chain[1:], strict=False)
+        )
+        or (chain[0].start_node_id, chain[0].start_sequence)
+        != (range_.start_node_id, range_.start_sequence)
+        or (chain[-1].end_node_id, chain[-1].end_sequence)
+        != (range_.end_node_id, range_.end_sequence)
+    ):
+        raise ValueError("surface_replacement_chain")
+
+
+@dataclass(frozen=True, slots=True)
 class VerifiedSurfaceReplacement:
-    """One bounded replacement whose structural slot is carried by the delta."""
+    """One bounded replacement whose structural slot is carried by the delta.
+
+    A non-empty ``chain`` stores the range as placeholder links (ADR-337
+    amendment 2026-11-06); the range then spans all of them.
+    """
 
     predecessor_head_id: str
     start_node_id: str
@@ -156,11 +238,19 @@ class VerifiedSurfaceReplacement:
     end_sequence: int
     current_ordinal: int
     item: VerifiedSurfaceDeltaItem = field(repr=False)
+    chain: tuple[SurfaceReplacementLink, ...] = ()
+
+    def __post_init__(self) -> None:
+        validate_replacement_chain(self)
 
 
 @dataclass(frozen=True, slots=True)
 class VerifiedSurfaceReplacementRange:
-    """Content-free range selected by preparation for one replacement."""
+    """Content-free range selected by preparation for one replacement.
+
+    A non-empty ``chain`` holds the links of a range wider than one
+    replacement (ADR-337 amendment 2026-11-06); only a rewritten tail has one.
+    """
 
     predecessor_head_id: str
     start_node_id: str
@@ -170,8 +260,10 @@ class VerifiedSurfaceReplacementRange:
     current_ordinal: int = 0
     component_name: str = "messages_payload"
     component_ordinal: int | None = None
+    chain: tuple[SurfaceReplacementLink, ...] = ()
 
     def __post_init__(self) -> None:
+        validate_replacement_chain(self)
         if (
             self.component_name not in {"messages_payload", "provider_continuations"}
             or type(self.current_ordinal) is not int
@@ -217,7 +309,8 @@ class CompletedToolTurnWitness:
             optional complete assistant revision) triples for untraced turns.
 
     Raises:
-        ValueError: If an ID is not a canonical UUIDv4 string; source, response
+        ValueError: If a call ID is not a canonical UUIDv4/v5 string or another
+            ID is not a canonical UUIDv4 string; source, response
             or closure evidence is missing or conflicting; discard/closed
             followups have invalid pair/triple shapes, reach the lookup bound
             or lack their corresponding original owner;
@@ -230,6 +323,7 @@ class CompletedToolTurnWitness:
     assistant_revision_id: str | None
     user_revision_id: str
     source_revision_id: str | None = None
+    replacement_attempt_id: str | None = field(default=None, kw_only=True)
     # None preserves the tool/source-only transition. Zero explicitly renews a
     # project turn whose next request no longer contains project context.
     project_context_count: int | None = field(default=None, kw_only=True)
@@ -241,13 +335,29 @@ class CompletedToolTurnWitness:
         default=(), kw_only=True
     )
 
+    replay_row_count: int = field(default=0, kw_only=True)
+
     def __post_init__(self) -> None:
-        for identity in (
-            self.origin_call_id,
-            self.terminal_call_id,
-            self.user_revision_id,
+        if (
+            type(self.replay_row_count) is not int
+            or not 0 <= self.replay_row_count < MAX_SURFACE_REPLACEMENT_SPAN
+            or self.replay_row_count
+            and self.assistant_revision_id is None
         ):
-            SemanticRevisionRef(identity)
+            raise ValueError("completed_replay_count")
+        # TASK-33621.159: call ids are ledger ids, random (typed sends) or
+        # derived from the promotion id (UUIDv5, a promoted voice call). The
+        # witness only looks them up; revision ids below stay UUIDv4.
+        _validate_stable_opaque_id(self.origin_call_id, "origin_call_id")
+        _validate_stable_opaque_id(self.terminal_call_id, "terminal_call_id")
+        SemanticRevisionRef(self.user_revision_id)
+        if self.replacement_attempt_id is not None and (
+            type(self.replacement_attempt_id) is not str
+            or not self.replacement_attempt_id
+            or self.source_revision_id is None
+            or self.assistant_revision_id is None
+        ):
+            raise ValueError("completed_turn_replacement_attempt")
         if self.source_revision_id is not None:
             SemanticRevisionRef(self.source_revision_id)
         if self.assistant_revision_id is not None:
@@ -314,14 +424,35 @@ class CompletedToolTurnWitness:
         return (
             1
             + int(self.assistant_revision_id is not None)
+            + self.replay_row_count
+            + int(self.replay_row_count > 0)
             + int(self.source_revision_id is not None)
             + len(self.discarded_followups)
             + sum(1 + int(turn[2] is not None) for turn in self.closed_followups)
             + (self.project_context_count or 0)
         )
 
+    def matches_start_sequence(self, start_sequence: int, origin_sequence: int) -> bool:
+        """Match the replacement start; durable ownership still needs validation."""
+        if self.source_revision_id is not None:
+            return start_sequence == origin_sequence
+        if self.project_context_count is not None:
+            return start_sequence <= origin_sequence + 1
+        return start_sequence == origin_sequence + 1
+
     def matches_descriptors(self, descriptors: tuple[TraceProvenance, ...]) -> bool:
         """Match exact saved owners followed only by declared project context."""
+        if self.replay_row_count:
+            attachment = descriptors[-1] if descriptors else None
+            if (
+                type(attachment) is not DerivedTraceProvenance
+                or attachment.transform
+                is not TraceTransformKind.CONTINUATION_ATTACHMENT
+                or attachment.inputs
+                != (SavedRevisionTraceProvenance(self.assistant_revision_id),)
+            ):
+                return False
+            descriptors = descriptors[:-1]
         source_prefix = (
             ()
             if self.source_revision_id is None
@@ -337,10 +468,20 @@ class CompletedToolTurnWitness:
             for revision_id in (user_id, response_id)
             if revision_id is not None
         )
-        user_index = len(source_prefix) + int(self.assistant_revision_id is not None)
+        user_index = (
+            len(source_prefix)
+            + self.replay_row_count
+            + int(self.assistant_revision_id is not None)
+        )
         return (
-            len(descriptors) == self.descriptor_count
+            len(descriptors) == self.descriptor_count - int(self.replay_row_count > 0)
             and descriptors[: len(source_prefix)] == source_prefix
+            and all(
+                completed_replay_source_revision_id(item) == self.assistant_revision_id
+                for item in descriptors[
+                    len(source_prefix) : len(source_prefix) + self.replay_row_count
+                ]
+            )
             and (
                 self.assistant_revision_id is None
                 or saved_response_source_revision_id(descriptors[user_index - 1])
@@ -354,6 +495,272 @@ class CompletedToolTurnWitness:
                 for item in descriptors[user_index + 1 :]
             )
         )
+
+
+def is_image_row(descriptor: TraceProvenance) -> bool:
+    """Whether a history row may be a saved generated image's text.
+
+    Provider history sends an image result as its text only, a provider
+    artifact of the request; ``saved_image_messages`` proves its message
+    (ADR-337 amendment 2026-11-30, owner decision 10; TASK-33621.215).
+    """
+    return (
+        type(descriptor) is ProviderArtifactTraceProvenance
+        and descriptor.source is TraceProvenanceSource.ACTIVE_REQUEST
+    )
+
+
+def rewritten_history_revision_id(descriptor: TraceProvenance) -> str | None:
+    """Return the saved owner of one history row a rewritten tail may carry.
+
+    Args:
+        descriptor: Incoming provider-order descriptor before the current user.
+
+    Returns:
+        The exact saved revision of a plain saved row, or of a saved response
+        replayed with its typed thinking. None for every other shape.
+    """
+    if type(descriptor) is SavedRevisionTraceProvenance:
+        return descriptor.revision_id
+    return saved_response_source_revision_id(descriptor)
+
+
+@dataclass(frozen=True, slots=True)
+class RewrittenTailWitness:
+    """Saved-branch evidence for replacing a rewritten surface tail.
+
+    ADR-337 amendment 2026-10-27 (TASK-33621.29, TASK-33621.7). Compact now and
+    Edit & resend change the provider-visible history without a captured call
+    that records the change. The next FRESH or AGENT_FIRST send may replace the
+    recorded surface's whole tail with the current branch's saved rows, ending
+    at the current user. Every row is rechecked against durable messages.
+
+    Args:
+        history: Oldest-to-newest saved history descriptors before the current
+            user. Each row's message is the direct parent of the next one.
+        user_revision_id: Exact saved revision of the current user turn.
+        anchor_message_id: Saved message that parents the oldest replacement
+            row: the last retained saved row, the active conversation memory's
+            boundary, or None when the oldest row starts the conversation.
+        memory_anchor: True when ``anchor_message_id`` is the boundary of an
+            active conversation memory, which replaced every older row.
+        reply: Saved replies after the current user, each a direct child of
+            the row before it; only a Continue's call carries them (ADR-337
+            amendment 2026-11-26, TASK-42560).
+        instruction: A Continue's provider-only instruction after ``reply``.
+        project_context_count: Project-context rows that end the range, under
+            the call's frozen policy. Only an action's call, or the send
+            after an action's run, carries them.
+        after_call_id: For the send after an action's run, the run's latest
+            call; its rows after the re-recorded user are the range.
+        unanswered_anchor: True when ``anchor_message_id`` is a failed,
+            empty reply whose parent is the last retained row: that run's
+            own, or one before an action's own turn (2026-11-27).
+        after_rerecord: The send re-records a turn whose last call's
+            delivery is unknown or that was answered without capture
+            (ADR-337 amendment 2026-11-30); ``after_call_id`` is that call.
+        kept_image_ids: The saved generated images whose rows end the kept
+            rows, oldest first; binding proves them again (TASK-33621.215).
+        kept_anchor_id: The last kept saved row's message, which the oldest
+            kept image hangs off; set exactly when ``kept_image_ids`` is.
+        skipped_reply_id: For the send after an action's run that bore
+            nothing, the run's failed, empty reply between its restored user
+            (the one history row) and the current user, which hangs off it;
+            the request skips it (ADR-337 amendment 2026-11-26).
+
+    Raises:
+        ValueError: If an identity is not a canonical UUIDv4 string, a history
+            row has no saved owner, the range reaches the replacement bound, or
+            a memory anchor names no message.
+    """
+
+    history: tuple[TraceProvenance, ...]
+    user_revision_id: str
+    anchor_message_id: str | None = None
+    memory_anchor: bool = False
+    reply: tuple[TraceProvenance, ...] = field(default=(), kw_only=True)
+    instruction: TraceProvenance | None = field(default=None, kw_only=True)
+    project_context_count: int = field(default=0, kw_only=True)
+    after_call_id: str | None = field(default=None, kw_only=True)
+    unanswered_anchor: bool = field(default=False, kw_only=True)
+    skipped_reply_id: str | None = field(default=None, kw_only=True)
+    after_rerecord: bool = field(default=False, kw_only=True)
+    kept_image_ids: tuple[str, ...] = field(default=(), kw_only=True)
+    kept_anchor_id: str | None = field(default=None, kw_only=True)
+
+    def __post_init__(self) -> None:
+        SemanticRevisionRef(self.user_revision_id)
+        if self.anchor_message_id is not None:
+            SemanticRevisionRef(self.anchor_message_id)
+        if self.skipped_reply_id is not None:
+            SemanticRevisionRef(self.skipped_reply_id)
+        if self.after_call_id is not None:
+            _validate_stable_opaque_id(self.after_call_id, "after_call_id")
+        if (
+            type(self.history) is not tuple
+            or type(self.reply) is not tuple
+            or type(self.project_context_count) is not int
+            or self.project_context_count < 0
+            or self.descriptor_count > MAX_SURFACE_REPLACEMENT_SPAN
+            or any(
+                rewritten_history_revision_id(row) is None
+                # A saved generated image's row (TASK-33621.215).
+                and not (index < len(self.history) and is_image_row(row))
+                for index, row in enumerate(self.history + self.reply)
+            )
+            or bool(self.reply) is not (self.instruction is not None)
+            or (
+                self.instruction is not None
+                and (
+                    type(self.instruction) is not ProviderArtifactTraceProvenance
+                    or self.instruction.source
+                    is not TraceProvenanceSource.ACTIVE_REQUEST
+                )
+            )
+            or (self.after_call_id is not None and self.instruction is not None)
+            or type(self.after_rerecord) is not bool
+            or (self.after_rerecord and self.after_call_id is None)
+            or type(self.unanswered_anchor) is not bool
+            or (
+                self.unanswered_anchor
+                and (self.anchor_message_id is None or self.memory_anchor)
+            )
+            or type(self.memory_anchor) is not bool
+            or (self.memory_anchor and self.anchor_message_id is None)
+            or (
+                self.skipped_reply_id is not None
+                and (
+                    self.after_call_id is None
+                    or len(self.history) != 1
+                    or self.reply
+                    # A re-recorded stopped turn after another one: both
+                    # stopped replies are empty, and both are skipped.
+                    or (self.unanswered_anchor and not self.after_rerecord)
+                )
+            )
+        ):
+            raise ValueError("rewritten_tail_shape")
+
+    @property
+    def descriptor_count(self) -> int:
+        """Count the history, the current user, a reply, and project context."""
+        return (
+            len(self.history)
+            + 1
+            + len(self.reply)
+            + int(self.instruction is not None)
+            + self.project_context_count
+        )
+
+    def matches_descriptors(self, descriptors: tuple[TraceProvenance, ...]) -> bool:
+        """Match the history, the current user, then the call's own rows."""
+        user = len(self.history)
+        reply_end = user + 1 + len(self.reply)
+        context = reply_end + int(self.instruction is not None)
+        return (
+            len(descriptors) == self.descriptor_count
+            and tuple(descriptors[:user]) == self.history
+            and current_turn_source_revision_id(descriptors[user])
+            == self.user_revision_id
+            and tuple(descriptors[user + 1 : reply_end]) == self.reply
+            and (self.instruction is None or descriptors[reply_end] == self.instruction)
+            and all(
+                type(item) is ProviderArtifactTraceProvenance
+                and item.source in TURN_CONTEXT_SOURCES
+                for item in descriptors[context:]
+            )
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackRewriteWitness:
+    """A fallback chain's first call rewriting the run's tail (TASK-42525).
+
+    ADR-337 amendment 2026-11-24 (owner-approved). The call may remove the
+    surface's leading rendered-system slot, and may replace the run's tool
+    rows at the tail with its own rows in the same places. Every removed row
+    is rechecked from the ledger when the call is planned and bound.
+
+    Args:
+        failed_call_id: The failed call the new chain follows.
+        removed_slot_sequence: The removed leading slot's sequence, or None.
+        descriptors: The new tool rows replacing the run's, in order.
+
+    Raises:
+        ValueError: If the witness removes nothing.
+    """
+
+    failed_call_id: str
+    removed_slot_sequence: int | None
+    descriptors: tuple[TraceProvenance, ...] = ()
+
+    def __post_init__(self) -> None:
+        if (
+            not self.failed_call_id
+            or type(self.descriptors) is not tuple
+            or (
+                self.removed_slot_sequence is not None
+                and (
+                    type(self.removed_slot_sequence) is not int
+                    or self.removed_slot_sequence < 0
+                )
+            )
+            or (self.removed_slot_sequence is None and not self.descriptors)
+        ):
+            raise ValueError("fallback_rewrite_shape")
+
+    @property
+    def descriptor_count(self) -> int:
+        """Count the new tool rows."""
+        return len(self.descriptors)
+
+    def matches_descriptors(self, descriptors: tuple[TraceProvenance, ...]) -> bool:
+        """Match the exact new tool rows."""
+        return tuple(descriptors) == self.descriptors
+
+
+#: A direct-path action call may carry its rewritten tail (TASK-42560).
+_WITNESS_ROUTES = frozenset(
+    {"agent_first", "fresh", "edit", "regenerate", "continue", "retry"}
+)
+
+
+def replacement_descriptor_count(
+    completed_tool_turn: CompletedToolTurnWitness | None,
+    rewritten_tail: RewrittenTailWitness | None,
+    live_native: LiveNativeContinuationWitness | None = None,
+    fallback_rewrite: FallbackRewriteWitness | None = None,
+) -> int:
+    """Return how many descriptors one admitted surface replacement carries."""
+    if fallback_rewrite is not None:
+        return fallback_rewrite.descriptor_count
+    if live_native is not None:
+        return live_native.descriptor_count
+    if completed_tool_turn is not None:
+        return completed_tool_turn.descriptor_count
+    if rewritten_tail is not None:
+        return rewritten_tail.descriptor_count
+    return 1
+
+
+def _replacement_witness(
+    completed_tool_turn: object, rewritten_tail: object
+) -> CompletedToolTurnWitness | RewrittenTailWitness | None:
+    """Return the one typed witness, each checked against its own field.
+
+    Raises:
+        ValueError: ``surface_delta_shape`` if both fields are set or either
+            holds anything but its own witness type.
+    """
+    if completed_tool_turn is not None and rewritten_tail is not None:
+        raise ValueError("surface_delta_shape")
+    if completed_tool_turn is not None:
+        if type(completed_tool_turn) is not CompletedToolTurnWitness:
+            raise ValueError("surface_delta_shape")
+        return completed_tool_turn
+    if rewritten_tail is not None and type(rewritten_tail) is not RewrittenTailWitness:
+        raise ValueError("surface_delta_shape")
+    return rewritten_tail
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,6 +780,18 @@ class SurfaceDeltaAdmission:
     completed_tool_turn: CompletedToolTurnWitness | None = field(
         default=None, kw_only=True
     )
+    rewritten_tail: RewrittenTailWitness | None = field(default=None, kw_only=True)
+
+    live_native: LiveNativeContinuationWitness | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    live_native_custody: LiveNativeContinuationCustody | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    live_native_ordinal: int | None = field(default=None, kw_only=True)
+    fallback_rewrite: FallbackRewriteWitness | None = field(
+        default=None, kw_only=True
+    )
 
     def __post_init__(self) -> None:
         if not all(
@@ -386,14 +805,57 @@ class SurfaceDeltaAdmission:
             raise ValueError("surface_delta_admission")
         if not self.descriptors and self.predecessor_surface_head_id is None:
             raise ValueError("surface_delta_admission")
-        if self.completed_tool_turn is not None:
-            witness = self.completed_tool_turn
+        if self.fallback_rewrite is not None:
+            _validate_fallback_rewrite_shape(
+                self.fallback_rewrite,
+                route_identity=self.route_identity,
+                others=(
+                    self.completed_tool_turn,
+                    self.rewritten_tail,
+                    self.live_native,
+                ),
+                replacement=self.replacement_range,
+                descriptors=self.descriptors,
+            )
+            return
+        if self.live_native is not None:
+            from tldw_chatbook.Chat.console_trace_continuation import (
+                LiveNativeContinuationWitness,
+            )
+
+            witness = self.live_native
             if (
-                type(witness) is not CompletedToolTurnWitness
-                or self.replacement_range is None
+                type(witness) is not LiveNativeContinuationWitness
+                or self.completed_tool_turn is not None
+                or self.rewritten_tail is not None
+                or self.route_identity != "tool_loop"
+                or witness.custody is not self.live_native_custody
+                or witness.continuation_ordinal != self.live_native_ordinal
+                or not 1 <= witness.message_count <= 256
+            ):
+                raise ValueError("surface_delta_shape")
+        witness = _replacement_witness(self.completed_tool_turn, self.rewritten_tail)
+        if (
+            self.replacement_range is not None
+            and self.replacement_range.chain
+            and self.rewritten_tail is None
+        ):
+            raise ValueError("surface_delta_shape")
+        if witness is not None:
+            if (
+                self.replacement_range is None
                 or self.replacement_range.component_name != "messages_payload"
-                or self.route_identity not in {"agent_first", "fresh"}
+                or self.route_identity not in _WITNESS_ROUTES
+                or type(witness) is CompletedToolTurnWitness
+                and self.route_identity not in {"agent_first", "fresh"}
                 or not witness.matches_descriptors(self.descriptors)
+            ):
+                raise ValueError("surface_delta_shape")
+        elif self.live_native is not None:
+            if (
+                self.replacement_range is None
+                or self.replacement_range.component_name != "provider_continuations"
+                or len(self.descriptors) != self.live_native.descriptor_count
             ):
                 raise ValueError("surface_delta_shape")
         elif self.replacement_range is not None and len(self.descriptors) != 1:
@@ -415,6 +877,18 @@ class VerifiedSurfaceDelta:
     completed_tool_turn: CompletedToolTurnWitness | None = field(
         default=None, kw_only=True
     )
+    rewritten_tail: RewrittenTailWitness | None = field(default=None, kw_only=True)
+
+    live_native: LiveNativeContinuationWitness | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    live_native_custody: LiveNativeContinuationCustody | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    live_native_ordinal: int | None = field(default=None, kw_only=True)
+    fallback_rewrite: FallbackRewriteWitness | None = field(
+        default=None, kw_only=True
+    )
 
     def __post_init__(self) -> None:
         if (
@@ -424,22 +898,96 @@ class VerifiedSurfaceDelta:
             or not self.preparation_identity
         ):
             raise ValueError("surface_delta_identity")
-        if self.completed_tool_turn is not None:
-            witness = self.completed_tool_turn
+        if self.fallback_rewrite is not None:
+            _validate_fallback_rewrite_shape(
+                self.fallback_rewrite,
+                route_identity=self.route_identity,
+                others=(
+                    self.completed_tool_turn,
+                    self.rewritten_tail,
+                    self.live_native,
+                ),
+                replacement=self.replacement,
+                descriptors=(
+                    ()
+                    if self.replacement is None
+                    else (self.replacement.item.provenance,)
+                    + tuple(item.provenance for item in self.items)
+                ),
+            )
+            if self.replacement is not None and any(
+                item.component_name != "messages_payload"
+                or item.ordinal != self.replacement.item.ordinal + offset
+                for offset, item in enumerate(self.items, 1)
+            ):
+                raise ValueError("surface_delta_shape")
+            if self.replacement is None and self.items:
+                raise ValueError("surface_delta_shape")
+            return
+        if self.live_native is not None:
+            from tldw_chatbook.Chat.console_trace_continuation import (
+                LiveNativeContinuationWitness,
+            )
+
+            witness = self.live_native
             if (
-                type(witness) is not CompletedToolTurnWitness
-                or self.replacement is None
+                type(witness) is not LiveNativeContinuationWitness
+                or self.completed_tool_turn is not None
+                or self.rewritten_tail is not None
+                or self.route_identity != "tool_loop"
+                or witness.custody is not self.live_native_custody
+                or witness.continuation_ordinal != self.live_native_ordinal
+                or not 1 <= witness.message_count <= 256
+            ):
+                raise ValueError("surface_delta_shape")
+        witness = _replacement_witness(self.completed_tool_turn, self.rewritten_tail)
+        if (
+            self.replacement is not None
+            and self.replacement.chain
+            and self.rewritten_tail is None
+        ):
+            raise ValueError("surface_delta_shape")
+        if witness is not None:
+            replay_row_count = (
+                witness.replay_row_count
+                if type(witness) is CompletedToolTurnWitness
+                else 0
+            )
+            if (
+                self.replacement is None
                 or len(self.items) != witness.descriptor_count - 1
-                or self.route_identity not in {"agent_first", "fresh"}
+                or self.route_identity not in _WITNESS_ROUTES
+                or type(witness) is CompletedToolTurnWitness
+                and self.route_identity not in {"agent_first", "fresh"}
                 or self.replacement.item.component_name != "messages_payload"
                 or any(
                     item.component_name != "messages_payload"
                     or item.ordinal != self.replacement.item.ordinal + offset
-                    for offset, item in enumerate(self.items, 1)
+                    for offset, item in enumerate(
+                        self.items[:-1] if replay_row_count else self.items, 1
+                    )
+                )
+                or (
+                    replay_row_count
+                    and self.items[-1].component_name != "provider_continuations"
                 )
                 or not witness.matches_descriptors(
                     (self.replacement.item.provenance,)
                     + tuple(item.provenance for item in self.items)
+                )
+            ):
+                raise ValueError("surface_delta_shape")
+        elif self.live_native is not None:
+            if (
+                self.replacement is None
+                or self.replacement.item.component_name != "provider_continuations"
+                or self.replacement.item.ordinal
+                != self.live_native.continuation_ordinal
+                or len(self.items) != self.live_native.message_count
+                or any(
+                    item.component_name != "messages_payload"
+                    or item.ordinal != self.live_native.message_start + index
+                    for index, item in enumerate(self.items)
                 )
             ):
                 raise ValueError("surface_delta_shape")
@@ -564,10 +1112,11 @@ def build_verified_surface_delta(
             ordinal = replacement_range.current_ordinal
             if (
                 delta_count
-                != (
-                    admission.completed_tool_turn.descriptor_count
-                    if admission.completed_tool_turn is not None
-                    else 1
+                != replacement_descriptor_count(
+                    admission.completed_tool_turn,
+                    admission.rewritten_tail,
+                    admission.live_native,
+                    admission.fallback_rewrite,
                 )
                 or ordinal < 0
                 or ordinal >= len(full_messages) + len(full_continuations)
@@ -617,13 +1166,16 @@ def build_verified_surface_delta(
             )
     replacement: VerifiedSurfaceReplacement | None = None
     if admission.replacement_range is not None:
-        if len(items) != (
-            admission.completed_tool_turn.descriptor_count
-            if admission.completed_tool_turn is not None
-            else 1
+        if len(items) != replacement_descriptor_count(
+            admission.completed_tool_turn,
+            admission.rewritten_tail,
+            admission.live_native,
+            admission.fallback_rewrite,
         ):
             raise ValueError("surface_delta_shape")
         replacement_range = admission.replacement_range
+        if admission.live_native is not None:
+            items = (items[-1],) + items[:-1]
         if items[0].component_name != replacement_range.component_name or (
             replacement_range.component_ordinal is not None
             and items[0].ordinal != replacement_range.component_ordinal
@@ -637,6 +1189,7 @@ def build_verified_surface_delta(
             end_sequence=replacement_range.end_sequence,
             current_ordinal=replacement_range.current_ordinal,
             item=items[0],
+            chain=replacement_range.chain,
         )
         items = items[1:]
     child_binding = None
@@ -664,7 +1217,48 @@ def build_verified_surface_delta(
         items=items,
         replacement=replacement,
         completed_tool_turn=admission.completed_tool_turn,
+        live_native=admission.live_native,
+        live_native_custody=admission.live_native_custody,
+        live_native_ordinal=admission.live_native_ordinal,
+        rewritten_tail=admission.rewritten_tail,
+        fallback_rewrite=admission.fallback_rewrite,
     )
+
+
+def _validate_fallback_rewrite_shape(
+    witness: FallbackRewriteWitness,
+    *,
+    route_identity: str,
+    others: tuple[object, ...],
+    replacement: VerifiedSurfaceReplacementRange | VerifiedSurfaceReplacement | None,
+    descriptors: tuple[TraceProvenance, ...],
+) -> None:
+    """Refuse a fallback rewrite outside its one shape (ADR-337, 2026-11-24).
+
+    It belongs to a tool-loop call, carries no other witness, and replaces
+    the run's tool rows with one unchained message range, or removes only the
+    leading slot.
+    """
+    if (
+        type(witness) is not FallbackRewriteWitness
+        or route_identity != "tool_loop"
+        or any(item is not None for item in others)
+        or (replacement is None) != (not witness.descriptors)
+        or (
+            replacement is not None
+            and (
+                replacement.chain
+                or (
+                    replacement.component_name
+                    if type(replacement) is VerifiedSurfaceReplacementRange
+                    else replacement.item.component_name
+                )
+                != "messages_payload"
+            )
+        )
+        or not witness.matches_descriptors(descriptors)
+    ):
+        raise ValueError("surface_delta_shape")
 
 
 def _surface_omission_source(
@@ -705,6 +1299,7 @@ def reconstruct_provider_gateway_kwargs(
     """Independently reconstruct the exact generic gateway boundary values."""
 
     execution_key = getattr(resolution, "execution_key")
+    base_url = adapter_api_base_url(execution_key, getattr(resolution, "base_url"))
     kwargs: dict[str, object | None] = {
         "api_endpoint": execution_key,
         "system_message": getattr(request, "system_message"),
@@ -742,14 +1337,16 @@ def reconstruct_provider_gateway_kwargs(
     if template_options:
         kwargs["chat_template_kwargs"] = template_options
     if supports_local_reasoning(provider, resolution.model or ""):
-        kwargs["api_base_url"] = resolution.base_url or None
+        kwargs["api_base_url"] = base_url
         kwargs["api_key_resolved"] = True
-    elif execution_key == "qwencloud":
+    elif execution_key in {"qwencloud", "deepseek"}:
         kwargs["api_mode"] = getattr(resolution, "api_mode")
-        kwargs["api_base_url"] = getattr(resolution, "base_url") or None
+        kwargs["api_base_url"] = base_url
+    elif execution_key in (_ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS):
+        kwargs["api_base_url"] = base_url
     elif execution_key in {"moonshot", "zai"}:
         kwargs.update(
-            api_base_url=getattr(resolution, "base_url") or None,
+            api_base_url=base_url,
             request_timeout=getattr(resolution, "request_timeout"),
             request_retries=getattr(resolution, "request_retries"),
             request_retry_delay=getattr(resolution, "request_retry_delay"),
@@ -761,18 +1358,29 @@ def reconstruct_provider_gateway_kwargs(
             ]
     elif execution_key in {
         "anthropic",
-        "custom-openai-api",
-        "custom-openai-api-2",
         "local_vllm",
         "mistral",
         "mistralai",
         "vllm",
-    }:
-        kwargs["api_base_url"] = getattr(resolution, "base_url") or None
-        if execution_key in {"custom-openai-api", "custom-openai-api-2"}:
+    } | CUSTOM_OPENAI_EXECUTION_KEYS | CONFIG_READING_LOCAL_EXECUTION_KEYS:
+        kwargs["api_base_url"] = base_url
+        if execution_key in CUSTOM_OPENAI_EXECUTION_KEYS:
             kwargs["api_key_resolved"] = True
     elif execution_key == "openai" and getattr(request, "response_format") is not None:
-        kwargs["api_base_url"] = getattr(resolution, "base_url") or None
+        kwargs["api_base_url"] = base_url
+    else:
+        # TASK-2117: mirror the gateway's conditional endpoint pin for the
+        # first-party cloud keys -- pinned only when the resolved endpoint
+        # differs from the provider's shipped default. The rule lives in
+        # ``console_provider_endpoints.meaningful_adapter_base_url`` so this
+        # independent reconstruction and the gateway cannot drift.
+        pinned_base_url = meaningful_adapter_base_url(execution_key, base_url)
+        if pinned_base_url is not None:
+            kwargs["api_base_url"] = pinned_base_url
+    if execution_key in _ENGINE_EXECUTION_KEYS and request.continuation_groups:
+        kwargs["provider_continuations"] = [
+            group.checkpoint for group in request.continuation_groups
+        ]
     return {name: value for name, value in kwargs.items() if value is not None}
 
 

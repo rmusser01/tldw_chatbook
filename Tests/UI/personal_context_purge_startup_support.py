@@ -10,6 +10,7 @@ from Tests.fixtures.agent_dispatch_resources import _native_is_live
 from Tests.RuntimePolicy.test_runtime_policy_full_app import ControllableRuntimeStore
 from Tests.UI.app_factory import build_test_app_config
 from tldw_chatbook import app as app_module
+from tldw_chatbook import app_feature_glue, app_service_wiring
 from tldw_chatbook import config
 from tldw_chatbook.DB.Evals_DB import EvalsDB
 from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB
@@ -126,7 +127,7 @@ def configure_unmounted_startup(monkeypatch, root):
     monkeypatch.setattr(
         app_module, "get_cli_setting", lambda _section, _key=None, default=None: default
     )
-    monkeypatch.setattr(app_module, "get_chachanotes_db_lazy", lambda: None)
+    monkeypatch.setattr(app_module, "_select_profile_database", lambda *_args, **_options: None)
     monkeypatch.setattr(
         app_module, "save_setting_to_cli_config", lambda *_args, **_options: True
     )
@@ -156,6 +157,8 @@ def configure_unmounted_startup(monkeypatch, root):
         ),
     )
     monkeypatch.setattr(app_module, "get_user_data_dir", lambda: root)
+    monkeypatch.setattr(app_feature_glue, "get_user_data_dir", lambda: root)
+    monkeypatch.setattr(app_service_wiring, "get_user_data_dir", lambda: root)
     for function, name in (
         ("get_library_collections_db_path", "collections.sqlite"),
         ("get_workspaces_db_path", "workspaces.sqlite"),
@@ -164,8 +167,11 @@ def configure_unmounted_startup(monkeypatch, root):
         ("get_research_db_path", "research.sqlite"),
         ("get_writing_db_path", "writing.sqlite"),
     ):
-        monkeypatch.setattr(app_module, function, lambda filename=name: root / filename)
-    monkeypatch.setattr(app_module, "get_notifications_db_path", lambda: ":memory:")
+        monkeypatch.setattr(app_service_wiring, function, lambda filename=name: root / filename)
+    monkeypatch.setattr(
+        app_feature_glue, "get_subscriptions_db_path", lambda: root / "subscriptions.sqlite"
+    )
+    monkeypatch.setattr(app_service_wiring, "get_notifications_db_path", lambda: ":memory:")
     monkeypatch.setattr(config, "get_evals_db_path", lambda: root / "evals.sqlite")
     store = ControllableRuntimeStore()
     monkeypatch.setattr(

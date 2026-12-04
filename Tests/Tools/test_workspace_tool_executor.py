@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import io
 import json
 import logging
@@ -19,7 +20,9 @@ from typing import Any
 import pytest
 
 import tldw_chatbook.Tools.git_tool_impls as git_tool_impls
+import tldw_chatbook.Tools.workspace_tool_executor as workspace_tool_executor_module
 import tldw_chatbook.Tools.workspace_tool_worker as workspace_tool_worker
+from tldw_chatbook.Tools import local_tool_impls, remote_worker_bundle
 from tldw_chatbook.Tools.local_tool_impls import LocalToolError
 from tldw_chatbook.Tools.workspace_tool_executor import (
     DIAGNOSTIC_STDERR_MAX_BYTES,
@@ -41,6 +44,7 @@ from tldw_chatbook.Tools.workspace_tool_protocol import (
     WorkspaceToolResponse,
 )
 from tldw_chatbook.Tools.workspace_tool_worker import run_workspace_worker
+from Tests.workspace_worker_test_support import run_in_process_workspace_worker
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
 
 
@@ -49,11 +53,25 @@ _OPERATION_ID = "fixed-operation-id"
 
 READ_CASES = (
     ("fs_list", {"path": ".", "sensitive_exclusions": []}, "A_ONLY"),
-    ("fs_read", {"path": "sentinel.txt", "offset": 1, "sensitive_exclusions": []}, "A_ONLY"),
-    ("fs_glob", {"pattern": "**/*.txt", "max_results": 100, "sensitive_exclusions": []}, "sentinel.txt"),
+    (
+        "fs_read",
+        {"path": "sentinel.txt", "offset": 1, "sensitive_exclusions": []},
+        "A_ONLY",
+    ),
+    (
+        "fs_glob",
+        {"pattern": "**/*.txt", "max_results": 100, "sensitive_exclusions": []},
+        "sentinel.txt",
+    ),
     (
         "fs_grep",
-        {"pattern": "A_ONLY", "mode": "content", "max_results": 100, "sensitive_exclusions": [], "content_exclusions": []},
+        {
+            "pattern": "A_ONLY",
+            "mode": "content",
+            "max_results": 100,
+            "sensitive_exclusions": [],
+            "content_exclusions": [],
+        },
         "A_ONLY",
     ),
 )
@@ -417,7 +435,11 @@ def test_worker_environment_is_a_small_allowlist(
         "TMP",
     }
     assert environment["NoDefaultCurrentDirectoryInExePath"] == "1"
-    for marker in ("private-key-marker", "private-proxy-marker", "private-python-marker"):
+    for marker in (
+        "private-key-marker",
+        "private-proxy-marker",
+        "private-python-marker",
+    ):
         assert marker not in repr(environment)
 
 
@@ -524,9 +546,14 @@ def test_worker_pins_and_dispatches_one_real_stat_request(tmp_path: Path) -> Non
     )
     stdout = io.BytesIO()
 
-    exit_code = run_workspace_worker(io.BytesIO(request.to_bytes()), stdout, io.BytesIO())
+    exit_code = run_in_process_workspace_worker(
+        io.BytesIO(request.to_bytes()), stdout, io.BytesIO()
+    )
 
-    frames = [WorkspaceToolResponse.from_bytes(line) for line in stdout.getvalue().splitlines()]
+    frames = [
+        WorkspaceToolResponse.from_bytes(line)
+        for line in stdout.getvalue().splitlines()
+    ]
     assert exit_code == 0
     assert [frame.outcome for frame in frames] == ["admitted", "success"]
     assert frames[1].code == "ok"
@@ -556,9 +583,14 @@ def test_worker_dispatch_refuses_cross_platform_rooted_stat_paths(
     )
     stdout = io.BytesIO()
 
-    exit_code = run_workspace_worker(io.BytesIO(request.to_bytes()), stdout, io.BytesIO())
+    exit_code = run_in_process_workspace_worker(
+        io.BytesIO(request.to_bytes()), stdout, io.BytesIO()
+    )
 
-    frames = [WorkspaceToolResponse.from_bytes(line) for line in stdout.getvalue().splitlines()]
+    frames = [
+        WorkspaceToolResponse.from_bytes(line)
+        for line in stdout.getvalue().splitlines()
+    ]
     assert exit_code == 2
     assert [frame.outcome for frame in frames] == ["admitted", "failure"]
     assert frames[1].code == "invalid_request"
@@ -573,8 +605,10 @@ def isolated_runtime_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # Symlinking preserves the signed macOS interpreter; copying it can make the
     # temporary launcher abort before Python starts. Windows ignores this flag.
     venv.EnvBuilder(with_pip=False, symlinks=True).create(environment_root)
-    runtime_python = environment_root / ("Scripts" if os.name == "nt" else "bin") / (
-        "python.exe" if os.name == "nt" else "python"
+    runtime_python = (
+        environment_root
+        / ("Scripts" if os.name == "nt" else "bin")
+        / ("python.exe" if os.name == "nt" else "python")
     )
     try:
         site_query = subprocess.run(
@@ -629,6 +663,21 @@ def _isolated_harness_environment() -> dict[str, str]:
     return environment
 
 
+def _isolated_asyncio_harness_environment() -> dict[str, str]:
+    """The isolated harness environment, for a harness that imports asyncio.
+
+    Windows cannot load its socket provider without ``SYSTEMROOT`` and
+    ``WINDIR``. Built key by key in this module, so the keyring census
+    (``Tests/test_keyring_isolation.py``) can read that the child keeps the
+    null backend pin and HOME; it cannot read a ``|`` of two mappings.
+    """
+    environment = _isolated_harness_environment()
+    for name in ("SYSTEMROOT", "WINDIR"):
+        if name in os.environ:
+            environment[name] = os.environ[name]
+    return environment
+
+
 def test_real_isolated_subprocess_executes_this_worktree_vertical_slice(
     tmp_path: Path, isolated_runtime_python: Path
 ) -> None:
@@ -677,6 +726,240 @@ print(json.dumps({"worker_source": str(worker_source), "result": result}))
     assert "size: 5" in payload["result"]
 
 
+_SPARE_WORKER_HARNESS = """
+import site
+import sys
+# The fixture lists dependency folders as plain paths; process their own .pth
+# files too (pywin32's adds the DLL folder the file-lock library needs).
+for folder in [value for value in sys.path if value.endswith("site-packages")]:
+    site.addsitedir(folder)
+from Tests import network_guard
+network_guard.install()
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from tldw_chatbook.Tools import workspace_tool_executor as executor_module
+from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutor
+
+workspace, other = Path(sys.argv[1]), Path(sys.argv[2])
+report = {"taken": [], "results": []}
+take = executor_module._take_spare
+
+
+def recorded_take(key):
+    process = take(key)
+    report["taken"].append(None if process is None else process.pid)
+    return process
+
+
+executor_module._take_spare = recorded_take
+
+
+def wait_for_spare(previous=None):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        pid = executor_module.spare_worker_pid()
+        if pid is not None and pid != previous:
+            return pid
+        time.sleep(0.02)
+    raise RuntimeError("no spare worker appeared")
+
+
+def alive(pid):
+    held = executor_module._spare
+    return held is not None and held[1].pid == pid and held[1].poll() is None
+
+
+executor = WorkspaceToolExecutor(workspace)
+report["before_first_call"] = executor_module.spare_worker_pid()
+report["results"].append(executor.execute("stat_path", {"path": "note.txt"}, intent="read"))
+first_spare = wait_for_spare()
+report["first_spare_alive"] = alive(first_spare)
+report["results"].append(executor.execute("stat_path", {"path": "note.txt"}, intent="read"))
+second_spare = wait_for_spare(first_spare)
+report["spares"] = [first_spare, second_spare]
+
+# Another project folder has another environment only when PATH points inside
+# it; an identical environment is the same worker command, so force a change.
+os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + str(other.parent)
+report["results"].append(
+    WorkspaceToolExecutor(other).execute("stat_path", {"path": "other.txt"}, intent="read")
+)
+third_spare = wait_for_spare(second_spare)
+report["spares"].append(third_spare)
+
+# A replaced constructor observes every spawn: no spare is taken or started.
+real_popen = subprocess.Popen
+spawned = []
+
+
+def counting_popen(*args, **kwargs):
+    process = real_popen(*args, **kwargs)
+    spawned.append(process.pid)
+    return process
+
+
+subprocess.Popen = counting_popen
+try:
+    report["results"].append(
+        WorkspaceToolExecutor(other).execute("stat_path", {"path": "other.txt"}, intent="read")
+    )
+finally:
+    subprocess.Popen = real_popen
+report["spawned_through_replacement"] = len(spawned)
+report["spare_untouched_by_replacement"] = executor_module.spare_worker_pid() == third_spare
+
+# A storage pause ends the idle worker and stops new ones.
+from tldw_chatbook.Backup_Recovery import storage_admission
+
+held = executor_module._spare[1]
+for listener in tuple(storage_admission._pause_listeners):
+    listener()
+report["pause_listener_registered"] = (
+    executor_module.retire_spare_worker in storage_admission._pause_listeners
+)
+report["ended_by_pause"] = executor_module.spare_worker_pid() is None and held.poll() is not None
+storage_admission._pause = object()
+try:
+    report["results"].append(executor.execute("stat_path", {"path": "note.txt"}, intent="read"))
+    time.sleep(0.5)
+    report["spare_while_paused"] = executor_module.spare_worker_pid()
+finally:
+    storage_admission._pause = None
+
+executor_module._SPARE_WORKERS = False
+report["results"].append(executor.execute("stat_path", {"path": "note.txt"}, intent="read"))
+time.sleep(0.5)
+report["spare_when_disabled"] = executor_module.spare_worker_pid()
+print(json.dumps(report))
+"""
+
+
+def test_one_spare_worker_serves_the_next_call_and_is_ended_on_demand(
+    tmp_path: Path, isolated_runtime_python: Path
+) -> None:
+    """TASK-40608: the next call takes the idle worker; each serves one request.
+
+    Runs in the isolated interpreter (real ``-I`` workers of this checkout).
+    The first call starts its own worker and leaves a spare; the second takes
+    exactly that process and a new spare replaces it; a call with another
+    environment never takes it; a replaced ``subprocess.Popen`` sees its own
+    spawn and nothing else; a storage pause ends the idle worker and stops new
+    ones; with spares switched off none is started.
+
+    Args:
+        tmp_path: Holds the two workspaces.
+        isolated_runtime_python: Interpreter that imports this checkout under ``-I``.
+    """
+    workspace = tmp_path / "real-workspace"
+    workspace.mkdir()
+    (workspace / "note.txt").write_text("hello", encoding="utf-8")
+    other = tmp_path / "other-workspace"
+    other.mkdir()
+    (other / "other.txt").write_text("other!", encoding="utf-8")
+    completed = subprocess.run(
+        [
+            str(isolated_runtime_python),
+            "-I",
+            "-c",
+            _SPARE_WORKER_HARNESS,
+            str(workspace),
+            str(other),
+        ],
+        env=_isolated_asyncio_harness_environment(),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout.splitlines()[-1])
+    first_spare, second_spare, third_spare = report["spares"]
+    assert report["before_first_call"] is None
+    assert report["first_spare_alive"] is True
+    # Call 1 had no spare; call 2 took exactly the spare call 1 left; call 3
+    # (another environment) took nothing and replaced the idle worker.
+    assert report["taken"][:3] == [None, first_spare, None]
+    assert len({first_spare, second_spare, third_spare}) == 3
+    assert report["spawned_through_replacement"] == 1
+    assert report["spare_untouched_by_replacement"] is True
+    assert report["pause_listener_registered"] is True
+    assert report["ended_by_pause"] is True
+    assert report["spare_while_paused"] is None
+    assert report["spare_when_disabled"] is None
+    assert len(report["results"]) == 6
+    for index, result in enumerate(report["results"]):
+        name, size = ("other.txt", 6) if index in (2, 3) else ("note.txt", 5)
+        assert f"path: {name}" in result and f"size: {size}" in result
+
+
+_ORPHANED_SPARE_HARNESS = """
+import site
+import sys
+for folder in [value for value in sys.path if value.endswith("site-packages")]:
+    site.addsitedir(folder)
+from Tests import network_guard
+network_guard.install()
+import os
+import time
+from pathlib import Path
+import psutil
+from tldw_chatbook.Tools import workspace_tool_executor as executor_module
+from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutor
+
+WorkspaceToolExecutor(Path(sys.argv[1])).execute("stat_path", {"path": "note.txt"}, intent="read")
+deadline = time.monotonic() + 20
+while executor_module.spare_worker_pid() is None and time.monotonic() < deadline:
+    time.sleep(0.02)
+pid = executor_module.spare_worker_pid()
+print(pid, repr(psutil.Process(pid).create_time()), flush=True)
+os._exit(0)  # no exit hook runs, as when the app is killed
+"""
+
+
+def test_the_idle_worker_exits_when_the_process_that_started_it_dies(
+    tmp_path: Path, isolated_runtime_python: Path
+) -> None:
+    """TASK-40608: a killed app leaves no idle worker behind.
+
+    The exit hook ends the idle worker on an ordinary quit. A process that
+    dies without running it closes its end of the worker's stdin; the worker
+    reads end-of-file, finds no request, and exits.
+
+    Args:
+        tmp_path: Holds the workspace.
+        isolated_runtime_python: Interpreter that imports this checkout under ``-I``.
+    """
+    psutil = pytest.importorskip("psutil")
+    workspace = tmp_path / "real-workspace"
+    workspace.mkdir()
+    (workspace / "note.txt").write_text("hello", encoding="utf-8")
+    completed = subprocess.run(
+        [str(isolated_runtime_python), "-I", "-c", _ORPHANED_SPARE_HARNESS, str(workspace)],
+        env=_isolated_asyncio_harness_environment(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    pid_text, created_text = completed.stdout.splitlines()[-1].split()
+    pid, created = int(pid_text), float(created_text)
+
+    def still_running() -> bool:
+        try:
+            return psutil.Process(pid).create_time() == created
+        except psutil.Error:
+            return False
+
+    deadline = time.monotonic() + 30
+    while still_running() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not still_running(), "the idle worker outlived the process that started it"
+
+
 @pytest.mark.parametrize(
     ("response", "code"),
     [
@@ -686,7 +969,9 @@ print(json.dumps({"worker_source": str(worker_source), "result": result}))
             "protocol_failure",
             id="unvalidated-error",
         ),
-        pytest.param(b"x" * (MAX_RESPONSE_BYTES + 1), "protocol_failure", id="oversized"),
+        pytest.param(
+            b"x" * (MAX_RESPONSE_BYTES + 1), "protocol_failure", id="oversized"
+        ),
         pytest.param(
             _response() + _response().splitlines()[-1] + b"\n",
             "protocol_failure",
@@ -707,7 +992,9 @@ def test_malformed_oversized_or_duplicate_worker_output_is_refused(
     )
 
     with pytest.raises(WorkspaceToolExecutionError) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     assert caught.value.code == code
     assert "private-path-marker.txt" not in str(caught.value)
@@ -739,7 +1026,9 @@ def test_admitted_frame_requires_exact_content_free_root_pinned_shape(
     )
 
     with pytest.raises(WorkspaceToolExecutionError) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     assert caught.value.code == "protocol_failure"
 
@@ -756,7 +1045,9 @@ def test_nonzero_worker_exit_rejects_a_valid_success_frame(
     )
 
     with pytest.raises(WorkspaceToolExecutionError) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     assert caught.value.code == "worker_crashed"
     assert caught.value.__cause__ is None
@@ -878,7 +1169,9 @@ def test_timeout_terminates_the_tree_and_returns_no_in_process_result(
     )
 
     with pytest.raises(WorkspaceToolExecutionError) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     assert caught.value.code == "worker_timed_out"
     assert "terminate-tree" in events
@@ -1150,7 +1443,9 @@ def test_cancellation_identity_survives_cleanup_exception_and_closes_pipes(
     )
 
     with pytest.raises(BaseException) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     assert caught.value is cancellation
     assert "terminate-tree" in events
@@ -1249,7 +1544,9 @@ def test_cleanup_supervisor_start_failure_precedes_authority_and_falls_back(
     monkeypatch.setattr(threading.Thread, "start", fail_cleanup_supervisor)
 
     with pytest.raises(BaseException) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     if expected_code is None:
         assert caught.value is start_error
@@ -1287,7 +1584,9 @@ def test_pipe_closer_start_failure_is_bounded_and_preserves_cancellation(
     started_at = time.monotonic()
 
     with pytest.raises(BaseException) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     assert time.monotonic() - started_at < 1
     if cancel_during_wait:
@@ -1333,7 +1632,9 @@ def test_post_spawn_lifecycle_exceptions_always_cleanup_and_close_pipes(
     )
 
     with pytest.raises(BaseException) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     if propagates:
         assert caught.value is lifecycle_error
@@ -1381,7 +1682,9 @@ def test_unproven_cleanup_refuses_an_otherwise_successful_result(
     _FakeTree.cleanup_proven = False
 
     with pytest.raises(WorkspaceToolExecutionError) as caught:
-        executor.execute("stat_path", {"path": "private-path-marker.txt"}, intent="read")
+        executor.execute(
+            "stat_path", {"path": "private-path-marker.txt"}, intent="read"
+        )
 
     assert caught.value.code == "cleanup_unproven"
 
@@ -1407,6 +1710,49 @@ def test_unsupported_closed_operation_is_a_stable_worker_refusal(
     assert caught.value.code == "unsupported_operation"
 
 
+def test_fs_mkdir_admits_creates_and_retries_through_the_real_worker(
+    tmp_path: Path,
+) -> None:
+    """TASK-35081: fs_mkdir end to end -- admission, creation with missing
+    parents, and the already-exists success no-op a retried call needs."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    executor = WorkspaceToolExecutor(workspace)
+
+    created = _run_worker_request(
+        executor._build_request(
+            "fs_mkdir", {"path": "reports/2026/oct"}, intent="write"
+        )
+    )
+    assert created.outcome == "success"
+    assert "created directory" in (created.result or "")
+    assert (workspace / "reports" / "2026" / "oct").is_dir()
+
+    retried = _run_worker_request(
+        executor._build_request(
+            "fs_mkdir", {"path": "reports/2026/oct"}, intent="write"
+        )
+    )
+    assert retried.outcome == "success"
+    assert "already exists" in (retried.result or "")
+
+
+def test_fs_mkdir_admission_refuses_a_git_metadata_target(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    executor = WorkspaceToolExecutor(workspace)
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request(
+            "fs_mkdir", {"path": ".git/hooks"}, intent="write"
+        )
+
+    assert caught.value.code == "invalid_request"
+    assert not (workspace / ".git").exists()
+
+
 @pytest.mark.parametrize("pattern", ("../outside/*.txt", "safe\x00name/*.txt"))
 def test_direct_worker_rejects_a_bypassed_unsafe_glob_pattern(pattern: str) -> None:
     chain = capture_directory_chain(Path.cwd())
@@ -1428,12 +1774,19 @@ def test_direct_worker_rejects_a_bypassed_unsafe_glob_pattern(pattern: str) -> N
     assert caught.value.code == "invalid_request"
 
 
-def _run_worker_request(request: WorkspaceToolRequest) -> WorkspaceToolResponse:
+def _run_worker_request(
+    request: WorkspaceToolRequest,
+    *,
+    worker: Callable[..., int] = workspace_tool_worker.run_workspace_worker,
+) -> WorkspaceToolResponse:
     """Run a hand-built pinned request and return its sole terminal frame."""
     stdout = io.BytesIO()
-    exit_code = run_workspace_worker(io.BytesIO(request.to_bytes()), stdout, io.BytesIO())
+    exit_code = run_in_process_workspace_worker(
+        io.BytesIO(request.to_bytes()), stdout, io.BytesIO(), worker=worker
+    )
     frames = [
-        WorkspaceToolResponse.from_bytes(line) for line in stdout.getvalue().splitlines()
+        WorkspaceToolResponse.from_bytes(line)
+        for line in stdout.getvalue().splitlines()
     ]
     assert exit_code == (0 if frames[-1].outcome == "success" else 2), frames
     return frames[-1]
@@ -1507,9 +1860,16 @@ def test_worker_does_not_surface_arbitrary_value_error_text(
     assert response.error == "workspace operation failed"
 
 
+@pytest.mark.parametrize("backend", ["source", "bundle"])
 def test_pinned_worker_applies_exclusions_to_both_lexical_and_resolved_aliases(
     tmp_path: Path,
+    backend: str,
 ) -> None:
+    worker = (
+        workspace_tool_worker.run_workspace_worker
+        if backend == "source"
+        else remote_worker_bundle.run_workspace_worker
+    )
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "public.txt").write_text("PUBLIC", encoding="utf-8")
@@ -1531,7 +1891,7 @@ def test_pinned_worker_applies_exclusions_to_both_lexical_and_resolved_aliases(
         output_max_bytes=MAX_RESPONSE_BYTES,
     )
 
-    denied = _run_worker_request(request)
+    denied = _run_worker_request(request, worker=worker)
     assert denied.outcome == "failure"
     assert "PUBLIC" not in (denied.error or "")
 
@@ -1552,9 +1912,82 @@ def test_pinned_worker_applies_exclusions_to_both_lexical_and_resolved_aliases(
         timeout_seconds=30,
         output_max_bytes=MAX_RESPONSE_BYTES,
     )
-    accepted = _run_worker_request(allowed)
+    accepted = _run_worker_request(allowed, worker=worker)
     assert accepted.outcome == "success"
     assert accepted.result is not None and "PUBLIC" in accepted.result
+
+
+@pytest.mark.parametrize("backend", ["source", "bundle"])
+@pytest.mark.parametrize("target_kind", ["escaping", "sensitive"])
+def test_pinned_read_rechecks_a_leaf_alias_before_opening_its_resolved_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target_kind: str,
+    backend: str,
+) -> None:
+    implementation = local_tool_impls if backend == "source" else remote_worker_bundle
+    worker = (
+        workspace_tool_worker.run_workspace_worker
+        if backend == "source"
+        else remote_worker_bundle.run_workspace_worker
+    )
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "public.txt").write_text("PUBLIC", encoding="utf-8")
+    protected = workspace / "credentials"
+    protected.write_text("PRIVATE_TARGET", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("PRIVATE_TARGET", encoding="utf-8")
+    link = workspace / "link"
+    link.symlink_to(workspace / "public.txt")
+    chain = capture_directory_chain(workspace)
+    real_safe = implementation._relative_target_is_safe
+    retargeted = []
+
+    def retarget_after_check(relative, root, exclusions, **kwargs):
+        safe = real_safe(relative, root, exclusions, **kwargs)
+        if relative == Path("link") and safe and not retargeted:
+            link.unlink()
+            link.symlink_to(outside if target_kind == "escaping" else protected)
+            retargeted.append(True)
+        return safe
+
+    real_open = os.open
+    opened = []
+
+    def record_open(path, flags, *args, **kwargs):
+        # The flat bundle also opens directories while pinning its root.
+        if not flags & getattr(os, "O_DIRECTORY", 0):
+            opened.append(path)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(implementation, "os", SimpleNamespace(**vars(os)))
+    monkeypatch.setattr(implementation.os, "open", record_open)
+    monkeypatch.setattr(
+        implementation, "_relative_target_is_safe", retarget_after_check
+    )
+    request = WorkspaceToolRequest(
+        operation_id="retargeted-leaf-alias",
+        operation="fs_read",
+        intent="read",
+        root_locator=chain.canonical_root,
+        root_identity=chain.identities[0],
+        ancestor_identities=chain.identities,
+        arguments={
+            "path": "link",
+            "sensitive_exclusions": [{"kind": "name", "value": "credentials"}],
+        },
+        timeout_seconds=30,
+        output_max_bytes=MAX_RESPONSE_BYTES,
+    )
+
+    response = _run_worker_request(request, worker=worker)
+
+    assert retargeted == [True]
+    assert response.outcome == "failure"
+    assert not opened
+    assert "PRIVATE_TARGET" not in (response.result or "")
+    assert "PRIVATE_TARGET" not in (response.error or "")
 
 
 @pytest.mark.parametrize(
@@ -1586,11 +2019,13 @@ def test_pinned_worker_honors_direct_children_exclusions(
         ancestor_identities=chain.identities,
         arguments={
             **arguments,
-            "sensitive_exclusions": [
-                {"kind": "direct_children", "value": "protected"}
-            ],
+            "sensitive_exclusions": [{"kind": "direct_children", "value": "protected"}],
             **(
-                {"content_exclusions": [{"kind": "direct_children", "value": "protected"}]}
+                {
+                    "content_exclusions": [
+                        {"kind": "direct_children", "value": "protected"}
+                    ]
+                }
                 if operation == "fs_grep"
                 else {}
             ),
@@ -1633,7 +2068,9 @@ def test_pinned_worker_refuses_stably_retargeted_symlinks_before_operation(
         operation, arguments, intent="read"
     )
     os.unlink(link)
-    os.symlink(outside if target_kind == "escaping" else workspace / "credentials", link)
+    os.symlink(
+        outside if target_kind == "escaping" else workspace / "credentials", link
+    )
 
     response = _run_worker_request(request)
     if operation == "fs_read":
@@ -1678,12 +2115,13 @@ def test_pre_pin_read_operations_refuse_a_replaced_root(
     )
     stdout = io.BytesIO()
 
-    exit_code = run_workspace_worker(
+    exit_code = run_in_process_workspace_worker(
         io.BytesIO(request.to_bytes()), stdout, io.BytesIO()
     )
 
     frames = [
-        WorkspaceToolResponse.from_bytes(line) for line in stdout.getvalue().splitlines()
+        WorkspaceToolResponse.from_bytes(line)
+        for line in stdout.getvalue().splitlines()
     ]
     assert exit_code == 2
     assert [frame.outcome for frame in frames] == ["failure"]
@@ -1925,9 +2363,7 @@ def test_platform_evidence_representative_one_shot_operations(
     assert status.outcome == "success"
     assert "written.txt" in (status.result or "")
 
-    diff = _run_worker_request(
-        executor._build_request("git_diff", {}, intent="read")
-    )
+    diff = _run_worker_request(executor._build_request("git_diff", {}, intent="read"))
     assert diff.outcome == "success"
     assert "+after" in (diff.result or "")
 
@@ -1961,9 +2397,7 @@ def test_platform_evidence_outer_executor_git_ignores_workspace_path(
     )
     monkeypatch.setattr(sys, "executable", str(isolated_runtime_python))
 
-    result = WorkspaceToolExecutor(workspace).execute(
-        "git_status", {}, intent="read"
-    )
+    result = WorkspaceToolExecutor(workspace).execute("git_status", {}, intent="read")
 
     assert "tracked.txt" in result
 
@@ -2102,7 +2536,9 @@ def test_post_pin_mutations_never_redirect_to_replaced_root(
     """Post-pin mutations land only in retained A, or root replacement is refused."""
     locator = tmp_path / "workspace"
     locator.mkdir()
-    (locator / "note.txt").write_bytes(b"before\n" if operation == "fs_patch" else b"before")
+    (locator / "note.txt").write_bytes(
+        b"before\n" if operation == "fs_patch" else b"before"
+    )
     if operation == "fs_patch":
         (locator / "other.txt").write_bytes(b"first\n")
     request = WorkspaceToolExecutor(locator)._build_request(
@@ -2176,12 +2612,13 @@ def test_two_file_patch_uses_one_admitted_frame_and_one_requested_root_identity(
     )
     stdout = io.BytesIO()
 
-    exit_code = run_workspace_worker(
+    exit_code = run_in_process_workspace_worker(
         io.BytesIO(request.to_bytes()), stdout, io.BytesIO()
     )
 
     frames = [
-        WorkspaceToolResponse.from_bytes(line) for line in stdout.getvalue().splitlines()
+        WorkspaceToolResponse.from_bytes(line)
+        for line in stdout.getvalue().splitlines()
     ]
     assert exit_code == 0
     assert [frame.outcome for frame in frames] == ["admitted", "success"]
@@ -2192,7 +2629,9 @@ def test_two_file_patch_uses_one_admitted_frame_and_one_requested_root_identity(
     assert (workspace / "other.txt").read_bytes() == b"second\n"
 
 
-def test_worker_rejects_patch_target_set_mismatch_before_writing(tmp_path: Path) -> None:
+def test_worker_rejects_patch_target_set_mismatch_before_writing(
+    tmp_path: Path,
+) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "note.txt").write_bytes(b"before\n")
@@ -2273,9 +2712,11 @@ def test_parent_validates_every_patch_target_before_worker_spawn(
     runtime_config = workspace / "runtime-config.toml"
     runtime_config.write_bytes(b"SECRET\n")
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(runtime_config))
-    diff = TWO_FILE_PATCH.replace("other.txt", "runtime-config.toml").replace(
-        "first", "SECRET"
-    ).replace("second", "CHANGED")
+    diff = (
+        TWO_FILE_PATCH.replace("other.txt", "runtime-config.toml")
+        .replace("first", "SECRET")
+        .replace("second", "CHANGED")
+    )
 
     def unexpected_spawn(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("invalid patch targets must be refused before spawn")
@@ -2417,9 +2858,7 @@ def test_pinned_worker_preserves_runtime_git_exclusions_after_environment_scrubb
     status_request = executor._build_request(
         "git_status", {"path": "repo"}, intent="read"
     )
-    diff_request = executor._build_request(
-        "git_diff", {"path": "repo"}, intent="read"
-    )
+    diff_request = executor._build_request("git_diff", {"path": "repo"}, intent="read")
     monkeypatch.delenv("TLDW_CONFIG_PATH")
 
     def _unexpected_worker_policy_resolution() -> None:
@@ -2535,11 +2974,12 @@ def test_pinned_operations_do_not_disclose_in_root_sensitive_symlink_aliases(
 
     request = executor._build_request(operation, arguments, intent="read")
     stdout = io.BytesIO()
-    exit_code = run_workspace_worker(
+    exit_code = run_in_process_workspace_worker(
         io.BytesIO(request.to_bytes()), stdout, io.BytesIO()
     )
     frames = [
-        WorkspaceToolResponse.from_bytes(line) for line in stdout.getvalue().splitlines()
+        WorkspaceToolResponse.from_bytes(line)
+        for line in stdout.getvalue().splitlines()
     ]
 
     assert exit_code == 0
@@ -2564,7 +3004,9 @@ def test_parent_exclusions_survive_root_replacement_and_worker_env_stripping(
     chain = capture_directory_chain(locator)
     replacement = tmp_path / "replacement-b"
     replacement.mkdir()
-    (replacement / "runtime-config.toml").write_text("B_CONFIG_SECRET", encoding="utf-8")
+    (replacement / "runtime-config.toml").write_text(
+        "B_CONFIG_SECRET", encoding="utf-8"
+    )
 
     context = multiprocessing.get_context("spawn")
     ready = context.Event()
@@ -2583,7 +3025,9 @@ def test_parent_exclusions_survive_root_replacement_and_worker_env_stripping(
         os.replace(replacement, locator)
     except OSError as error:
         if os.name == "nt":
-            pytest.skip(f"Windows current-directory sharing refused root replacement: {error}")
+            pytest.skip(
+                f"Windows current-directory sharing refused root replacement: {error}"
+            )
         pytest.fail(f"POSIX root replacement unexpectedly failed: {error}")
     finally:
         resume.set()
@@ -2604,7 +3048,9 @@ def test_user_exclusion_refuses_read(tmp_path: Path) -> None:
     root = tmp_path
     (root / "secrets").mkdir()
     (root / "secrets" / "key.pem").write_text("k")
-    executor = WorkspaceToolExecutor(root, user_exclusion_paths=lambda: (root / "secrets",))
+    executor = WorkspaceToolExecutor(
+        root, user_exclusion_paths=lambda: (root / "secrets",)
+    )
     with pytest.raises(WorkspaceToolExecutionError):
         executor.execute("fs_read", {"path": "secrets/key.pem"}, intent="read")
 
@@ -2613,7 +3059,9 @@ def test_user_exclusion_omits_from_listing(tmp_path: Path) -> None:
     root = tmp_path
     (root / "secrets").mkdir()
     (root / "public.txt").write_text("p")
-    executor = WorkspaceToolExecutor(root, user_exclusion_paths=lambda: (root / "secrets",))
+    executor = WorkspaceToolExecutor(
+        root, user_exclusion_paths=lambda: (root / "secrets",)
+    )
     result = executor.execute("fs_list", {"path": "."}, intent="read")
     assert "secrets" not in result
     assert "public.txt" in result
@@ -2622,9 +3070,13 @@ def test_user_exclusion_omits_from_listing(tmp_path: Path) -> None:
 def test_user_exclusion_refuses_write_and_stat(tmp_path: Path) -> None:
     root = tmp_path
     (root / "notes.txt").write_text("n")
-    executor = WorkspaceToolExecutor(root, user_exclusion_paths=lambda: (root / "notes.txt",))
+    executor = WorkspaceToolExecutor(
+        root, user_exclusion_paths=lambda: (root / "notes.txt",)
+    )
     with pytest.raises(WorkspaceToolExecutionError):
-        executor.execute("fs_write", {"path": "notes.txt", "content": "x"}, intent="write")
+        executor.execute(
+            "fs_write", {"path": "notes.txt", "content": "x"}, intent="write"
+        )
     with pytest.raises(WorkspaceToolExecutionError):
         executor.execute("stat_path", {"path": "notes.txt"}, intent="read")
 
@@ -2639,3 +3091,381 @@ def test_user_exclusion_provider_failure_keeps_base_context(tmp_path: Path) -> N
     executor = WorkspaceToolExecutor(root, user_exclusion_paths=broken)
     result = executor.execute("fs_read", {"path": "ok.txt"}, intent="read")
     assert "o" in result
+
+
+# -- Phase 3a (task 15): LocalRoot | RemoteRoot request-builder boundary ----------------
+
+
+def _remote_root() -> "RemoteRoot":
+    from tldw_chatbook.Tools.remote_root_types import RemoteRoot
+
+    return RemoteRoot(
+        alias="proj",
+        canonical_locator="devbox:/srv/www",
+        root="/srv/www",
+        binding_id="binding-15",
+    )
+
+
+def _remote_chain() -> "list[list[object]]":
+    return [["/srv/www", 99, 7, 16877], ["/srv", 98, 6, 16877]]
+
+
+def _remote_exclusions() -> "tuple[Any, ...]":
+    from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
+
+    return (
+        SensitiveExclusion("subtree", "secrets"),
+        SensitiveExclusion("name", ".env"),
+    )
+
+
+def _remote_executor(**kwargs: Any) -> WorkspaceToolExecutor:
+    kwargs.setdefault("remote_identity_source", _remote_chain)
+    kwargs.setdefault("remote_sensitive_exclusions", _remote_exclusions)
+    return WorkspaceToolExecutor(_remote_root(), **kwargs)
+
+
+def test_remote_root_constructor_never_touches_the_laptop_disk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def blow_up(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("remote construction must not touch the laptop disk")
+
+    monkeypatch.setattr(
+        workspace_tool_executor_module, "capture_directory_chain", blow_up
+    )
+    monkeypatch.setattr(workspace_tool_executor_module, "validate_path", blow_up)
+
+    executor = _remote_executor()
+
+    assert executor is not None
+
+
+def test_remote_root_constructor_requires_an_identity_source() -> None:
+    from tldw_chatbook.Tools.remote_root_types import RemoteRoot
+
+    with pytest.raises(ValueError):
+        WorkspaceToolExecutor(
+            RemoteRoot(alias="a", canonical_locator="h:/r", root="/r", binding_id="b")
+        )
+
+
+def test_remote_request_carries_cached_identity_without_laptop_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tldw_chatbook.Tools.remote_binding_status import RemoteBindingStatusCache
+
+    cache = RemoteBindingStatusCache()
+    cache.record_success("binding-15", _remote_chain())
+    executor = WorkspaceToolExecutor(
+        _remote_root(),
+        remote_identity_source=lambda: cache.identity_for("binding-15"),
+        remote_sensitive_exclusions=_remote_exclusions,
+    )
+    monkeypatch.setattr(
+        workspace_tool_executor_module, "capture_directory_chain", blow_up_on_disk
+    )
+
+    request = executor._build_request("fs_read", {"path": "notes.txt"}, intent="read")
+
+    assert str(request.root_locator) == "/srv/www"
+    assert (request.root_identity.device, request.root_identity.inode) == (99, 7)
+    assert [
+        (identity.device, identity.inode) for identity in request.ancestor_identities
+    ] == [(99, 7), (98, 6)]
+    assert request.arguments["path"] == "notes.txt"
+    assert request.arguments["sensitive_exclusions"] == [
+        {"kind": "subtree", "value": "secrets"},
+        {"kind": "name", "value": ".env"},
+    ]
+
+
+def blow_up_on_disk(*_args: Any, **_kwargs: Any) -> Any:
+    raise AssertionError("remote request building must not touch the laptop disk")
+
+
+def test_remote_fs_mkdir_request_normalizes_and_carries_exclusions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-35081 review follow-up: fs_mkdir's remote admission is lexical."""
+    monkeypatch.setattr(
+        workspace_tool_executor_module, "capture_directory_chain", blow_up_on_disk
+    )
+    executor = _remote_executor()
+
+    request = executor._build_request(
+        "fs_mkdir", {"path": "./deploy//v2"}, intent="write"
+    )
+
+    # The denormalized input ("./", doubled separator) is collapsed to the
+    # canonical root-relative form the worker pins against.
+    assert request.arguments["path"] == "deploy/v2"
+    assert request.arguments["sensitive_exclusions"] == [
+        {"kind": "subtree", "value": "secrets"},
+        {"kind": "name", "value": ".env"},
+    ]
+
+
+def test_remote_fs_mkdir_request_rejects_git_metadata_lexically() -> None:
+    """The one lexically-checkable hidden-path write rule the remote
+    builder enforces: a ``.git`` path component refuses admission."""
+    executor = _remote_executor()
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request("fs_mkdir", {"path": ".git/hooks"}, intent="write")
+
+    assert caught.value.code == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["../escape", "a/../../b", "/etc/passwd", "a/..\\..\\b", "..", "a/../.."],
+)
+def test_remote_request_rejects_parent_escape_lexically(path: str) -> None:
+    executor = _remote_executor()
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request("fs_read", {"path": path}, intent="read")
+
+    assert caught.value.code == "invalid_request"
+
+
+@pytest.mark.parametrize("path", ["C:/x", "C:\\x", "\\\\host\\share\\x"])
+def test_remote_request_rejects_cross_platform_rooted_paths(path: str) -> None:
+    executor = _remote_executor()
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request("fs_read", {"path": path}, intent="read")
+
+    assert caught.value.code == "invalid_request"
+
+
+def test_remote_write_request_rejects_git_metadata_hidden_target() -> None:
+    executor = _remote_executor()
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request(
+            "fs_write", {"path": ".git/config", "content": "x"}, intent="write"
+        )
+
+    assert caught.value.code == "invalid_request"
+
+
+def test_remote_read_request_allows_hidden_components() -> None:
+    executor = _remote_executor()
+
+    request = executor._build_request(
+        "fs_read", {"path": ".github/workflows/ci.yml"}, intent="read"
+    )
+
+    assert request.arguments["path"] == ".github/workflows/ci.yml"
+
+
+def test_remote_request_without_cached_identity_fails_closed() -> None:
+    executor = _remote_executor(remote_identity_source=lambda: None)
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request("fs_read", {"path": "notes.txt"}, intent="read")
+
+    assert caught.value.code == "root_pin_failed"
+
+
+def test_remote_glob_pattern_is_normalized_lexically() -> None:
+    executor = _remote_executor()
+
+    ok = executor._build_request("fs_glob", {"pattern": "**/*.py"}, intent="read")
+    assert ok.arguments["pattern"] == "**/*.py"
+
+    with pytest.raises(WorkspaceToolExecutionError):
+        executor._build_request("fs_glob", {"pattern": "../**"}, intent="read")
+
+
+def test_remote_patch_targets_are_normalized_lexically() -> None:
+    executor = _remote_executor()
+
+    with pytest.raises(WorkspaceToolExecutionError):
+        executor._build_request(
+            "fs_patch",
+            {"diff": "--- a/x.txt\n+++ b/../../escape.txt\n@@ -1 +1 @@\n-a\n+b\n"},
+            intent="write",
+        )
+
+
+def test_remote_mode_execute_refuses_to_spawn_a_laptop_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def blow_up(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("remote mode must never spawn a local worker")
+
+    monkeypatch.setattr(workspace_tool_executor_module.subprocess, "Popen", blow_up)
+    executor = _remote_executor()
+
+    with pytest.raises((TypeError, NotImplementedError)) as caught:
+        executor.execute("fs_read", {"path": "notes.txt"}, intent="read")
+
+    assert "remote root reached laptop-disk path" in str(caught.value)
+
+
+def test_local_root_request_is_byte_identical_to_plain_path_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tldw_chatbook.Tools.remote_root_types import LocalRoot
+    from tldw_chatbook.Utils.sensitive_paths import SensitivePathContext
+
+    # Pin the sensitive context to its empty snapshot: resolve_sensitive_context
+    # reads live config, which trips this machine's KNOWN pre-existing
+    # Backup_Recovery environment failure in isolated runs (task-15 brief:
+    # compare against base). Byte-identity is unaffected -- both builders
+    # see the same context.
+    monkeypatch.setattr(
+        workspace_tool_executor_module,
+        "resolve_sensitive_context",
+        lambda: SensitivePathContext((), (), (), None, ()),
+    )
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "sentinel.txt").write_text("A_ONLY", encoding="utf-8")
+
+    plain = WorkspaceToolExecutor(workspace)._build_request(
+        "fs_read", {"path": "sentinel.txt"}, intent="read"
+    )
+    wrapped = WorkspaceToolExecutor(LocalRoot(workspace))._build_request(
+        "fs_read", {"path": "sentinel.txt"}, intent="read"
+    )
+
+    assert plain.operation_id != wrapped.operation_id  # fresh uuid per request
+    assert plain.root_locator == wrapped.root_locator
+    assert plain.root_identity == wrapped.root_identity
+    assert plain.ancestor_identities == wrapped.ancestor_identities
+    assert plain.arguments == wrapped.arguments
+    assert plain.timeout_seconds == wrapped.timeout_seconds
+    assert plain.output_max_bytes == wrapped.output_max_bytes
+    assert plain.intent == wrapped.intent
+    assert plain.operation == wrapped.operation
+    # Regression pin on the wire form itself: identical bytes once the
+    # per-request operation_id is normalized away.
+    assert plain.to_bytes().replace(
+        plain.operation_id.encode(), b"OP"
+    ) == wrapped.to_bytes().replace(wrapped.operation_id.encode(), b"OP")
+
+
+# -- Phase 3c (task 17): fail-closed exclusions, _call_context, stat guard ----
+
+
+def test_remote_serialized_exclusions_fail_closed_on_provider_error() -> None:
+    """A throwing exclusions provider must REFUSE, never degrade to [].
+
+    The Phase 3a builder swallowed provider exceptions into an empty
+    list -- silent fail-open: one broken provider call un-excluded every
+    sensitive subtree for that request. Phase 3c pins the closed choice
+    (refuse the operation): deny-all-write was considered and declined
+    because reads would still disclose excluded content, and ADR-174
+    makes exclusions fully invisible.
+    """
+    from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
+
+    def broken() -> tuple[SensitiveExclusion, ...]:
+        raise RuntimeError("exclusion provider exploded")
+
+    executor = _remote_executor(remote_sensitive_exclusions=broken)
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request("fs_read", {"path": "notes.txt"}, intent="read")
+
+    assert caught.value.code == "invalid_request"
+
+
+def test_remote_exclusions_serialize_raw_relative_without_laptop_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """macOS symlink hazard: the /var -> /private/var resolve drop.
+
+    A remote root spelled ``/var/www/site`` must ride the request
+    verbatim, and exclusions must serialize as RAW relative strings --
+    never ``Path.resolve()``d against the laptop (where ``/var/...``
+    would become ``/private/var/...`` and stop matching the remote's
+    own path space).
+    """
+    from tldw_chatbook.Tools.remote_root_types import RemoteRoot
+
+    def blow_up(self: Path, *_args: Any, **_kwargs: Any) -> Path:
+        raise AssertionError(
+            "remote request building must never resolve against the laptop"
+        )
+
+    monkeypatch.setattr(Path, "resolve", blow_up)
+    root = RemoteRoot(
+        alias="site",
+        canonical_locator="ssh://devbox/var/www/site",
+        root="/var/www/site",
+        binding_id="binding-var",
+    )
+    executor = WorkspaceToolExecutor(
+        root,
+        remote_identity_source=lambda: [
+            ["/var/www/site", 99, 7, 16877],
+            ["/var/www", 98, 6, 16877],
+        ],
+        remote_sensitive_exclusions=_remote_exclusions,
+    )
+
+    request = executor._build_request("fs_read", {"path": "notes.txt"}, intent="read")
+
+    assert str(request.root_locator) == "/var/www/site"
+    assert request.arguments["sensitive_exclusions"] == [
+        {"kind": "subtree", "value": "secrets"},
+        {"kind": "name", "value": ".env"},
+    ]
+
+
+def test_remote_constructor_rejects_laptop_exclusion_paths() -> None:
+    """``user_exclusion_paths`` classifies entries with laptop stats.
+
+    A remote root must never classify exclusions against the laptop's
+    disk (``_call_context``'s ``path.is_file()``); remote exclusions
+    arrive pre-classified as ``SensitiveExclusion`` entries through
+    ``remote_sensitive_exclusions``.
+    """
+    with pytest.raises(ValueError, match="remote_sensitive_exclusions"):
+        WorkspaceToolExecutor(
+            _remote_root(),
+            remote_identity_source=_remote_chain,
+            user_exclusion_paths=lambda: (Path("secrets"),),
+        )
+
+
+def test_remote_call_context_fails_loud_instead_of_stating_laptop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executor = _remote_executor()
+
+    def blow_up(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("remote _call_context must never stat the laptop")
+
+    monkeypatch.setattr(Path, "is_file", blow_up)
+    with pytest.raises(RuntimeError, match="remote root"):
+        executor._call_context()
+
+
+def test_remote_stat_path_refuses_lexically_excluded_target() -> None:
+    """``stat_path`` cannot carry exclusions on the wire (schema has no
+    field for it), so the remote builder refuses lexically -- the same
+    admission the LOCAL builder gets from ``resolve_workspace_path``'s
+    denylist context."""
+    executor = _remote_executor()
+
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor._build_request("stat_path", {"path": "secrets/kv.txt"}, intent="read")
+
+    assert caught.value.code == "invalid_request"
+
+
+def test_remote_stat_path_admits_unexcluded_target() -> None:
+    executor = _remote_executor()
+
+    request = executor._build_request("stat_path", {"path": "ok.txt"}, intent="read")
+
+    assert request.arguments["path"] == "ok.txt"

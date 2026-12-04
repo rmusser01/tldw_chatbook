@@ -3,6 +3,106 @@
 Mechanical traps in the task board and the plumbing around it. Cheap to avoid once
 known, expensive to rediscover. Every entry states the incident that produced it.
 
+## Check "this lane never touched it" before taking one side of a merge whole (TASK-33621.34, 2026-11-23)
+
+**Incident.** 35b8300999 merged origin/dev into PR #2594's branch (fix/approval-wave-b-card) on 2026-09-11. Its message says "console_message_actions.py: this lane never touched it (ours == merge base), dev's version taken". The premise was false. 47a613e375 (TASK-32279), on that same branch the day before, had added the "Sent to the model" label for refused tool markers in that file. Taking dev's copy reverted all three of its hunks, and the PR merged without them. The pin `test_refused_tool_marker_says_the_body_went_to_the_model` was red on dev for about ten weeks, because no PR lane ran its file. A verifier found it by hand.
+
+**What to do.** Before taking one side of a conflicted (or suspiciously clean) file whole, list what the lane did to it:
+
+```bash
+git log --oneline $(git merge-base HEAD <incoming>)..HEAD -- <file>
+```
+
+Empty output means "ours == merge base" holds, and taking theirs loses nothing. Any commit listed is work that taking theirs will revert, so re-apply it on top of their copy. Afterwards, check that the lane's pins for that file still pass. If no lane runs them, a revert like this one is only found by hand.
+
+## Sweep cited ids by reading each distinct blob once, not with `git grep` across every ref (round 20 filing, 2026-11-22)
+
+**Incident.** Round 20's backlog fix (5083c52f7b) needed the highest task id cited anywhere, including ids cited in text before their task file lands. A `git grep` for task ids across the 723 ref tips ran for more than 12 minutes at load average 33. The tips share almost all of their files, so `git grep` read the same blobs once per ref. Listing the blob ids at every tip, keeping the distinct ones (93,746 blobs under the directories that cite ids), and scanning them in one `git cat-file --batch` pass took minutes. The round's filing sweep used the same method on 1,104 refs at load 12-15, listing each tip's whole tree (the command below without its path filter): 101,427 distinct blobs, listed in 3 min 17 s and scanned in 4 min.
+
+**What to do.** Take file names from `git rev-list --objects --all` (6 s here). For content, read each distinct blob once. This replaces the per-ref `git grep task-NNNNN` content check in "Task IDs collide constantly" below whenever there are more than a handful of refs:
+
+```bash
+git for-each-ref --format='%(refname)' | while read -r r; do
+  git ls-tree -r "$r" -- backlog Docs tldw_chatbook Tests scripts .github | awk '$2=="blob"{print $3}'
+done | sort -u > blobs.txt
+git cat-file --batch --buffer < blobs.txt | LC_ALL=C grep -aoiE '(task|draft)-[0-9]+' \
+  | tr '[:upper:]' '[:lower:]' | sort -t- -k2,2n -u | tail
+```
+
+Sort on the number, not the whole string: a plain `sort` puts `task-100` before `task-99` (see `sort -n` under "Task IDs collide constantly"). Do not narrow the pattern to today's id range either; a `4[0-9]{4}` pattern would miss 50000 and up. Scan the worktrees' uncommitted `backlog/` files separately. Before treating a match as an id, check its context and read past non-ids at the top of the sorted list: the uncapped pattern also catches date-stamped names such as `draft-20260926` (a receipt path quoted in TASK-25907.18), and round 20's largest match under the old `4[0-9]{4}` pattern, Task-46066, is quoted in DRAFT-42312's renumbering note as an asyncio task name, not a task.
+
+## A "page has no section for X" finding can be a section a squash deleted (TASK-41526, 2026-11-19)
+
+**Incident.** TASK-41101's stamp sweep reported that no User Guide page covered Change Review's commit and push dialogs, and TASK-41526 was filed to write them. `console/agent-runs-and-tools.md` had a full "Git actions in change review" section, kept current by TASK-19701 and TASK-19703, until 6a6242ce3a (2026-09-12) squashed a feature branch onto dev. That squash removed 16 headings from the page. Thirteen came back later. Three never did:
+- "Git actions in change review", until TASK-41526 wrote its replacement, "Commit and push from the working tree";
+- "Reviewing or undoing a turn's changed files";
+- "Queued progress from sub-agents", which 827b622638 added (`report_to_supervisor`, **Agent → Progress: N queued**, **Discard selected**). The feature still ships (`Agents/fleet_message_tools.py`).
+
+The sweep only saw the leftover stamps that named the lost section; a review of the fix found the third loss. Run at b6f1d45fcf, the first `comm` command below prints the 16 headings the squash removed, and the second prints these three.
+
+**What to do.** Before writing a "missing" section, run `git log -S "<a phrase it would contain>" -- <page>`. A hit means the section existed. Restore its text and re-check every sentence against current code; do not write the section from scratch, and do not paste it back unchecked. When the deleting commit is a squash or rebase, the same commit may have taken sibling sections. Diff the page's headings across that commit to see everything it removed:
+
+```
+comm -23 <(git show <sha>^:<page> | grep '^#' | sort -u) <(git show <sha>:<page> | grep '^#' | sort -u)
+```
+
+Then compare against today's page to see which of those headings are still missing:
+
+```
+comm -23 <(git show <sha>^:<page> | grep '^#' | sort -u) <(grep '^#' <page> | sort -u)
+```
+
+## A "shrink by N lines" criterion goes stale when another PR moves part of the code first (TASK-36950.3, 2026-11-13)
+
+**Incident.** TASK-36950.3's AC #2 asked for `_run_one` to be "at least 1,800 lines shorter". The architecture review had measured the fleet closures at about 1,900 lines on 7a5e2513c5. Before the Phase 4 base, d4733e97a5, an unrelated workflow commit, had already moved about 450 lines of `_launch_fleet_child`'s body into `AgentService` methods. Moving every fleet closure at the base could then remove only about 1,607 lines. The implementer had to stop with NEEDS_CONTEXT, and the coordinator ruled to fold TASK-36950.4's run-log tools into the same PR to reach the number.
+
+**What to do.** Before starting a task whose criterion is a size delta measured at an older sha, re-measure the named pieces at your base. Add up what the scoped move can remove at most, including the lines that must stay behind (constructor call, late-bound assignments). If that total is below the target, ask for a ruling before writing code. `git log <filing-sha>..<base> -- <file>` shows who moved what.
+
+## PowerShell validation errors need terminating semantics (TASK-35644, 2026-10-19)
+
+**Incident.** Cleanup of 20 exact completed diagnostic roots used the unsupported
+`Split-Path -LiteralPath ... -Parent` combination. Its parameter errors were
+nonterminating, so the intended parent-validation expression did not stop the
+script. All removed targets were the intended disposable roots; a corrected
+post-check verified every parent, prefix and absence. The receipt retains the
+error rather than claiming that initial validation succeeded.
+
+**What to do.** Use `$ErrorActionPreference = 'Stop'` before filesystem validation
+and `[IO.Path]::GetDirectoryName()` for an absolute path's parent. Check every exact
+target before starting a separate removal loop in the same shell.
+
+---
+
+## `git grep -E` has no `\b`: a zero-hit id sweep is a bug, not a clearance (TASK-33910.4 B2b Task 15, 2026-10-29)
+
+**Incident.** B2b Task 15 swept every ref for the follow-up task ids it was
+about to assign, with `git grep -E` and `\b` word boundaries. The first sweep
+returned zero hits silently and read as "all 303 ids free". POSIX ERE has no
+`\b`, so the pattern matched nothing; a sanity check on an id known to exist
+also returned nothing. One alternation grep over all refs (one pattern listing
+every id, without the boundary, or with `-P`) replaced 303 per-id greps that
+took minutes each.
+
+**What to do.** Sanity-check any zero-hit sweep on a value you know is present
+before reading zero as clear. Prefer one alternation pattern over a loop of
+per-id greps, and avoid `\b` in `-E` patterns (use `-P`, or match the delimiter
+explicitly).
+
+---
+
+## Autosquash with the shared rerere cache replays other sessions' resolutions (TASK-33910.4 B2b plan dry run, 2026-10-27)
+
+**Incident.** The B2b plan's dry-run rebase used `--autosquash` in a worktree
+whose `.git` shares the main checkout's rerere cache. The rebase replayed 1,119
+recorded resolutions from other sessions' conflicts into this branch's
+conflicts, silently, before any file was inspected.
+
+**What to do.** Disable rerere for a rebase in a shared-`.git` worktree
+(`git -c rerere.enabled=false rebase ...`) unless the recorded resolutions are
+yours, and read `git rerere status` before trusting an automatically resolved
+conflict. A conflict that resolves itself in a shared cache was resolved by
+someone else, for some other branch.
+
 ---
 
 ## Backlog MCP success does not prove an unsupported field was persisted (TASK-33000.6, 2026-09-27)
@@ -35,6 +135,31 @@ changes, which were resumed in a self-contained local clone.
 compare its exact output with the intended checkout. Preserve active changes by
 immutable stash/patch identity outside disposable worktrees before cleanup or
 recovery. A directory path alone does not prove which repository Git will mutate.
+
+---
+
+## A stale premise can be fixed by a predecessor while its enumerated tests re-break for newer reasons (TASK-22280, 2026-10-02)
+
+**Incident.** TASK-22280 was filed 2026-08-24 against dev `983aa5878` for 12
+red migration tests caused by `add_message` writing v48's
+`assistant_generation_state` into pre-v48 historical-bootstrap fixtures. The
+next day TASK-21441 (PR #2082) landed the per-schema
+`_messages_insert_statement` fix and measured those files red-to-green. Five
+weeks later, verifying the task at dev `e92b01515f` found 8 of them red again
+— every failure traced to LATER drift, none to the filed mechanism: seeding
+now died in `soft_delete_message`/`update_message` on the v56
+`console_trace_graph_epoch` table, and the hot-writer interleave/static-guard
+tests went blind after `add_message` became a thin wrapper. Both successor
+defects were already filed (TASK-33371, TASK-33621.36). Fixing either under
+TASK-22280 would have put three tasks' hands on the same reds.
+
+**What to do.** When a task's named cause no longer reproduces at your base,
+attribute EACH enumerated red to a mechanism before designing anything: a red
+test is not evidence the filed bug is alive. Sweep the board for the defects
+you do find — if later drift already has an owner, close your task with the
+attribution and the measured timeline instead of re-fixing under a dead
+premise; the AC's "tests pass" clause gets annotated with when it was true and
+who owns the re-breakage, not silently re-ticked or left as a zombie.
 
 ---
 
@@ -160,7 +285,9 @@ carried a bad number.
   `ls-tree`-of-tips loop above returns the same number only when every claimant is
   still a tip. Costs a few seconds; verify the chosen id is free as a **content**
   reference too (`git grep task-NNNNN` across refs), since a task can be cited
-  before its file lands.
+  before its file lands. Across hundreds of refs that grep is slow (over 12
+  minutes for 723 refs in round 20); use the distinct-blob scan in "Sweep cited
+  ids by reading each distinct blob once" at the top of this file instead.
 
   **And the backstop that actually fires: run `./scripts/preflight.sh` AFTER the
   reconciliation merge, not only before it.** The duplicate-id check can only see a
@@ -271,6 +398,13 @@ the same markers, after the CLI's short summary.
 **What to do.** Run the CLI `--notes` command first (or use only the CLI's text), then
 hand-edit to elaborate — never the other order. Diff the task file after any `--notes`
 call to confirm what survived.
+
+**Another instance, 2026-10-04 (TASK-31966).** A status/plan edit discarded the
+free-form `## Evidence and scope` section, including the original frozen source
+IDs and failed latency measurements. The task diff caught it before commit. The
+historical evidence was recovered from the committed file into the CLI-owned
+plan markers. Essential evidence must live in an owned section, and every CLI
+task edit needs a diff check, not only `--notes` edits.
 
 **Second instance, 2026-09-11 (critique-10 fix wave, task-32057).** Nearly four
 years of this file saying so did not stop it. Closing out the pagers branch,
@@ -776,11 +910,20 @@ refs agreeing exactly is the signature of a loop that never varied its
 input. Sanity-check with one ref you know differs
 (`git show "${b}:path" | grep VERSION` against two refs you expect to
 disagree).
+
+**Same trap, with brackets (TASK-42426, 2026-11-23).** A soak script built
+two pytest node ids as `"$F[runtime_dispose]"` and `"$F[runtime_replacement]"`.
+In zsh, `$F[...]` subscripts the scalar, so both expanded to an empty string.
+pytest got no node ids and collected the whole tree. A two-case round then
+ran for 11 minutes before it was noticed at "[1%]". Write parametrized ids
+in full (`N='file.py::test[case]'`) or brace them (`"${F}[case]"`), and check
+that the first run's header reports the number of items you expect.
+
 ## ADR numbers collide across concurrent branches — re-verify at merge time
 
 **What happened.** 2026-08-20, two independent sessions in the same window: the
 chunking-parity branch drafted its engine ADR as 072 and found at PR time that other
-branches had contended for the same number (it shipped as ADR-073); the hermes-parity
+branches had contended for the same number (it shipped as ADR-318); the hermes-parity
 branch (PR #1832) drafted its server-offload ADR as 072 on 2026-08-19 and discovered
 the collision only as a merge conflict in `backlog/decisions/README.md` — by merge
 time on 2026-08-21, dev had claimed 072 (checkpoint harness), 073, 074, AND 075 from
@@ -839,6 +982,27 @@ local dev history that is not part of the feature, replay only the feature
 range with `git rebase --onto origin/dev <feature-parent>` (or an equivalent
 cherry-pick onto a fresh branch). Afterward, require `origin/dev` to be an
 ancestor and review the exact commit count and branch-range diff.
+
+---
+
+## A restacked commit can keep its task-file hunks and drop its code (P9 restack, 2026-10-16)
+
+**Incident.** The model-config Phase 9 branch was restacked onto Phase 8's
+final head on 2026-10-16. TASK-33001.14's four commits came through with
+their subjects intact, and the rider stayed Done with every AC ticked. Each
+one kept only its task-file (and lessons) hunks: the code, tests, ADR-012
+amendment and guide text were gone. Nothing failed, because no test of the
+dropped code was left to fail. A prep agent found it on 2026-10-17 by
+re-checking the rider against HEAD.
+
+**The check that found the extent.** For each restacked commit, compare its
+`git show --numstat` file set with the same-subject commit on the
+pre-restack backup branch. Of 78 commits compared, only this rider's had
+lost files.
+
+**What to do.** After a restack that resolved conflicts, run that comparison
+before trusting any Done rider: a matching subject and a ticked task file
+prove nothing about the code.
 
 ---
 
@@ -1007,7 +1171,17 @@ update-branches in 70 minutes — dev moved every 20-40 minutes that evening, ag
 15-minute Fast Lane + Derived cycle — and one of those moves was my own docs-only PR
 #2401 landing first.
 
+**Queue-on recurrence (PR #3306 / TASK-37600, 2026-10-29).** Two reviewed heads
+passed every hosted check, but later dev merges introduced shared lesson/census
+conflicts. Repeated manual rebases during status checks required fresh CI and
+reset the PR's queue position when auto-merge was re-enabled. The queue sorts by
+`autoMergeRequest.enabledAt`, then PR number (`scripts/merge_queue.py`), not by
+the age of the PR or its first green run. Read the queue position before changing
+an armed PR; let the queue manage ordinary updates, and repair a conflict when
+it evicts the PR. A status check alone is not a reason to disarm and restart it.
+
 **What to do.**
+- Superseded when the merge queue is on (`gh variable get MERGE_QUEUE` = on): arm and let the queue sync; see CLAUDE.md 'Merging into dev'.
 - A BEHIND PR has exactly one path: `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/update-branch`
   the moment dev moves, then merge within the minute Derived reports success. The old
   "never update-branch every round" note means *do not update while checks or Qodo are
@@ -1151,3 +1325,317 @@ for a full-tree baseline: `git worktree add --detach /tmp/baseline <sha>`, measu
 **The general rule.** In a repo with concurrent worktrees, treat anything under `.git/` that is not
 per-worktree as shared mutable state: `refs/stash`, `refs/heads`, `rr-cache`, `config`. A command that
 writes to one of them affects every worktree, including other people's.
+
+## Check task syntax guard findings against YAML (PR #2026, 2026-09-27)
+
+While rebasing PR #2026 onto current `dev`, its task-file guard flagged eight
+new files. PyYAML confirmed seven malformed frontmatter headers, but the eighth
+was valid: a multiline quoted value ended with a quote on an unindented line.
+The guard had assumed every continuation line must be indented. A regression
+test reproduced that false positive before the guard was fixed.
+
+When a lightweight task-file checker flags existing records, compare the
+result with a real YAML parser before editing those records. Keep a regression
+test for any syntax the lightweight checker misreads.
+
+## Codex turn snapshots can contain the task you just created
+
+**TASK-32645, plugin design, 2026-09-15.** The final ID sweep using
+`git rev-list --objects --all` reported the newly authored task as an existing
+claim even though it was still untracked and `git log --all -- <task path>`
+showed no commit. The blob was an earlier copy of this session's task, with
+the same title and creation timestamp, reachable through a
+`refs/codex/turn-diffs/...` tree snapshot. Treating it as a competing claim
+would have renumbered the task in response to its own checkpoint.
+
+**What to do.** Keep broad snapshot-aware allocation scans, but inspect matching
+blob identity, creation metadata and ref object type before renumbering.
+A checkpoint of the same uncommitted task is not another owner. Do not exclude
+all Codex snapshots: they can also expose another session's uncommitted claim.
+
+## zsh does not word-split `$var`, so `rm -rf $S/$2` became `rm -rf $S/` (Console P0 batch, 2026-09-30)
+
+**Incident.** While exporting two trees for a before/after comparison, a fix-up agent
+ran `for pair in "<sha> <dir>" …; do set -- $pair; rm -rf $S/$2; …` in the Bash tool.
+That tool runs **zsh**, which does not word-split an unquoted `$pair`. So `$2` was empty,
+and the command ran `rm -rf <session scratchpad>/`. It deleted the review's raw
+evidence (1 GB of captures), every parallel unit's logs, several agents' scratch
+profiles (including those of running apps), and the review tooling (the capture,
+contrast and proxy scripts). The P0/P1 evidence survived only because it had already
+been copied into the repo.
+
+**What to do.** Never pass `rm -rf` a path built from a variable. If you must, use
+`${var:?}` (for example `rm -rf "${S:?}/${dir:?}"`) so an empty value aborts instead of
+widening the target. Do not rely on word splitting in the Bash tool, which is zsh:
+split explicitly with `${=pair}` or `read -r a b <<< "$pair"`, or use a literal list.
+
+**Recurrence (Roleplay frame B0, 2026-10-02): the empty value was a filter, not a
+path.** A CI cleanup loop had the same shape:
+`for pair in "<PR> <branch>" …; do set -- $pair; gh run list --branch "$2" … | … gh run cancel`.
+It ran in the Bash tool (zsh), so `$2` was empty again. `gh run list --branch ""` does not
+fail; it applies no branch filter and lists the repository's recent runs. The loop
+cancelled 8 in-flight CI runs on the branches of 5 other sessions. All 8 were re-run,
+but each lost its place in the queue. The `rm -rf` rule above did not help, because
+nothing here was a path. An empty argument to a *filter* widens the selection just as
+an empty path segment widens a delete.
+
+**What to do (any loop whose action is destructive or shared: cancel, delete, close,
+merge, force-push):**
+- Write it as an explicit `bash` script (`bash <<'EOF' … EOF`, or a file run with
+  `bash`) with `set -u` at the top.
+- Refuse empty arguments: `[ -n "$branch" ] || { echo "empty branch"; exit 1; }`, or
+  `${branch:?}`.
+- Cross-check the pairing at the source: the PR's `headRefName`
+  (`gh pr view <n> --json headRefName -q .headRefName`) must equal the branch you are
+  about to act on.
+- Filter twice: once in the API call (`--branch "$branch"`) and once on the result
+  (`--json databaseId,headBranch` piped to `jq 'select(.headBranch == $b)'`). Then an
+  ignored or empty server-side filter still selects nothing.
+- Dry-run first: print the run ids and their `headBranch` values, read them, and only
+  then cancel.
+## Verify QA artifacts in Git before removing scratch
+
+**TASK-33805, Console chat starts, 2026-10-02.** The QA closure commit 31bdd52356 included exact compressed verification logs and their hash manifest. The repository log ignore rule excluded all 45 readable `.log` copies, although filesystem hash and link checks passed. The reports would therefore have broken links in a fresh checkout. Explicitly staging only the manifest-listed readable copies corrected the record; all 141 manifest artifact paths were then compared with their staged Git blobs.
+
+**What to do.** Before deleting plan scratch, verify every preserved or linked artifact against the Git index or HEAD. A filesystem check alone cannot establish that an ignored artifact will survive checkout. Use an explicit file list when force-adding QA logs so unrelated ignored files stay outside the commit.
+
+## `backlog task edit --notes` replaces the notes; `--append-notes` adds (TASK-33640, 2026-10-04)
+
+**Incident.** Adding a one-paragraph update to TASK-33640 with `--notes` silently
+deleted its existing Implementation Notes: the harness write-up, the six no-key probe
+findings and the nine-item Qodo round (12 lines). Only `git diff --stat` on the task file
+showed it (`2 insertions(+), 12 deletions(-)`); the CLI printed nothing unusual.
+
+**What to do.** Use `--notes` only on a task with no notes yet. To add to a task that
+has history, use `--append-notes`. After any task edit, check `git diff --stat` on the
+file: deletions you did not intend mean the edit replaced something.
+
+## Never `git stash` inside a linked worktree
+
+Incident: during the non-console efficiency remediation branch (2026-10-06/07, 21 tasks via dispatched implementers), two separate implementers ran `git stash` inside the `/tmp/tldw-dev-review` worktree — the first popped the user's `stash@{0}` (restored correctly, verified against the 45-entry stack), the second pushed-and-popped `--keep-index` (verified intact). Both near-misses were caught only because the controller independently re-counted the stash stack afterward. `git stash` operates on the REPO-GLOBAL stash stack, shared across every worktree and the main checkout — a pop in a worktree can silently consume (or reorder) the user's own stashes from an unrelated branch.
+
+Rule: in any linked worktree, never `git stash`. To set work aside, commit to a scratch branch or leave files dirty. Controllers dispatching implementers into worktrees should carry this rule as a hard constraint in every dispatch prompt.
+## A /tmp baseline-swap backup is a snapshot — restoring it silently reverts every edit made after the backup (TASK-407, 2026-10-06)
+
+**Incident.** To A/B a test failure without touching the shared stash, the
+prescribed file-swap was used: `cp` the two modified files to
+`/tmp/wave5-g2-backup/`, `git checkout HEAD --` them, run the baseline, then
+`cp` them back. The backup was taken BEFORE a second edit (the dedup-key
+half of the fix) landed in the same files. Three later A/B rounds each
+restored the stale backup over the newer edit; nothing warned, `git status`
+was clean once the clobbered tree was committed, and the commit MESSAGE
+still described the lost change. Only the final pre-push rerun of the pin
+suite caught it (the cross-source dedup pin went red against the committed
+tree); the fix needed a follow-up commit (`f079f808d9`) and the interim
+"verified green" runs had all predated the first swap.
+
+**What to do.** Re-copy the files to the backup immediately before EACH
+`git checkout HEAD --` round (a backup is only valid for the swap it was
+taken for), or — better — once the change is validated, COMMIT it and do
+baseline A/Bs against the parent commit (`git worktree add --detach
+<dir> <base-sha>`), so the working tree is never the restore source. And
+after any restore-from-backup, `git diff` the restored files against what
+the tests last validated, not just against HEAD. A commit message is
+evidence of intent, never evidence of content: before pushing, rerun the
+task's own pin suite against the COMMITTED tree (`git stash`-free:
+`git checkout <sha> -- <files>` in a scratch worktree, or just rerun on the
+pushed candidate).
+---
+
+## A grep-verified premise can still be wrong — read the pinning tests before deleting
+
+**What happened.** 2026-09-27, simplification-cascade filings TASK-33128/33084/33082. The audit (run
+against a branch 1,872 commits behind dev) called `pipeline_loader.py` dead weight and the video
+registry's `stable_diffusion_cpp` entry phantom drift. Both claims had been **grep-verified against
+dev** — the reference counts matched. Execution still refuted them: dev's registry docstring plus two
+pinning tests document the "phantom" entry as a deliberate ADR-176 skeleton, and TASK-32628's fresh
+backup tests had adopted `PipelineLoader` as their storage-admission subject, alongside a middleware
+guard whose own docstring calls it "the deliverable, more than any single deletion". The counts were
+right; the *intent* behind them was invisible to grep. Two tasks closed refuted and one rescoped
+before any production code was touched — cheap, but only because closing happened before implementing.
+
+**What to do.** For any deletion/consolidation filing, before writing code: (1) `git log --oneline -5
+-- <module>` against dev for recent adoption; (2) read the module/class docstring; (3) read the tests
+that reference the target — a test that *pins* a structure is design intent, not dead weight.
+Reference counts verify reachability, not purpose.
+
+---
+
+## A rebase auto-merge can keep BOTH method bodies — last-def-wins runs the stale one, with no conflict markers (PR #3089, 2026-10-13)
+
+**What happened.** Rebasing TASK-22504's speech-diagnostics extraction (authored
+`fac0a2d74c`, against a pre-#3084 base whose `on_mount` started notes-sync
+ungated) onto current dev auto-merged `tldw_chatbook/app.py` **without
+conflict**: the commit's diff had closed dev's `on_mount` early and re-added a
+fully reassembled one, so the merge kept dev's gated head truncated and appended
+the commit's ungated body as a SECOND `def on_mount` in the `TldwCli` class. A
+Python class body keeps the last definition, so boot ran the ungated one — it
+read the lazy `notes_sync_runtime_owner` property on the mount leg, importing
+all five `Notes.notes_sync_*` modules before `_ui_ready`. No conflict markers,
+no runtime error, and nothing in the diff read as wrong; an orphaned `except`
+from the same mangled merge was only the first visible symptom. The ONLY signal
+was `Tests/Performance/test_ui_ready_module_census.py` going red while pure dev
+stayed green — the pinned census caught a shadowed method that nothing else
+could see.
+
+**What to do.** After any rebase over a commit that rewrote a large method body
+inside a class, count the definitions: `grep -c "def on_mount"
+tldw_chatbook/app.py` (any method that grew or moved). A count above 1 means
+the LAST body wins regardless of how plausible the merged diff looks — collapse
+to one and re-verify against the intended base version. Treat a clean
+auto-merge of a heavily edited class-body file as *unverified*, not verified,
+and trust the pinned census/ratchet tests over the shape of the diff: they are
+the one instrument that can see a silently shadowed method.
+
+**Second instance (TASK-34918, 2026-10-14).** PR #2643's merge (2026-09-12)
+left an older 204-line `ChatScreen.on_button_pressed` above the live one. This
+time the stale copy came first, so nothing misbehaved and no census caught it.
+But `test_screen_size_ratchet.py` counted it for a month, in both the line
+budget and the method budget, and that cost was part of why the ratchet went
+red. To catch the other half of this failure, run
+`ruff check --isolated --select F811 <file>` on a heavily merged class-body
+file. It flags the shadowed copy whichever copy wins, but by default only for
+names that do not start with `_`: ruff's default `dummy-variable-rgx` exempts
+every `_`-prefixed name from F811, so most of ChatScreen (mostly private
+methods) is invisible to it. The same review found a second, byte-identical copy
+of `ChatScreen._restore_collapsible_states` that the plain command did not
+report; `ruff check --isolated --select F811 --config 'lint.dummy-variable-rgx = "^_$"' <file>`
+does (identical bodies are flagged too, probed on ruff 0.16.6). An AST pass over
+the class body that lists duplicate method names (skipping property
+getter/setter pairs) is the other way to see them.
+
+## A successful append-plan can reformat the task outside its plan (PR3023, 2026-10-14)
+
+`backlog-py task edit34563.28 --append-plan` returned0 and appended the approved
+plan exactly once, but also normalized YAML indentation/date quoting and removed
+one blank separator. A postcheck that allowed only updated_date drift refused
+that output after the successful write. The preserved raw file, parsed metadata
+and exact PLAN comparison showed no other semantic changes. Root retained the
+CLI-owned date, restored the original representation/separator and completed
+the checks without another CLI call.
+
+Archive the actual output before postchecking. Treat a successful or uncertain
+mutation as already attempted: inspect the task before retrying, compare the
+exact plan append and metadata values, and preserve any formatting recovery as
+a separate snapshot. A failed postcheck is not authorization to append twice.
+
+## "Next free task id" races dev's minting — allocate with a lead buffer (PRs #3083/#3119, 2026-10-14/15)
+
+**Incident.** Four consecutive merge-queue evictions on the UI-perf PRs, all
+from the same move: file tasks at "next free id", then get evicted by the
+`Backlog task IDs are unique` required check because dev minted the same ids
+before the PR landed. The chain: 34948-34952 renumbered to next-free
+34953-34967 -> 34949-34951 collided (dev's round-5 filings) -> renumbered to
+34968-34983 -> 34991/34992 collided -> renumbered to 35026/35027 -> collided
+again 94 minutes after that push. dev mints ids continuously across active
+sessions (~2/hour over that window), so a queue-bound branch races the minting
+from the moment it files a task. The allocation that finally survived used a
++30 lead (35058/35059) — roughly 15 hours of headroom at the observed rate.
+
+**What to do.** Never eyeball `ls backlog/tasks/` for a free id on a branch
+that will ride the merge queue. Allocate with a lead buffer:
+`python scripts/next_backlog_task_ids.py N [--buffer B]` (TASK-35131) scans
+all three id-resolving directories (`tasks/`, `completed/`,
+`archive/tasks/` — archiving does not free an id) and prints N ids starting
+at max+30. If allocating by hand, the same lead applies: max across ALL three
+directories, plus 30.
+
+## A flaky gated test gets fixed inside every PR it blocks — search dev by the code, not the task id (PR #3064 vs #3057, 2026-10-19)
+
+**Incident.** `test_real_service_create_deck_select_deck_and_add_card_in_local_mode`
+(UI PR lane) flaked on loaded runners and blocked unrelated PRs in the merge
+queue. Two sessions fixed it independently. PR #3057 — a *Settings* model-config
+PR, TASK-33007 — carried `fix(study): one #card-list rebuild at a time, and the
+gated test waits for the settled list` (2026-10-09 21:54 PDT), then more Study
+literal-text commits, and merged 2026-10-16. PR #3064 (TASK-34751) was opened
+the next day with its own single-writer rule for the same list. Neither task id
+names the other, so the "search for in-flight work by task id" check above found
+nothing. The overlap surfaced only on 2026-10-19: rebased onto dev, #3064 kept
+only its backlog commit (its three fix commits did not survive the replay), and
+the review fixes queued for that branch referred to code that no longer existed.
+
+**What to do.** When the test you are fixing is a gate that blocks other
+people's PRs, assume they are fixing it too. Before designing, and again before
+resuming an interrupted branch, search dev by the code: `git log origin/dev
+-S'<symbol you change>' -- <file>` and `git log origin/dev --oneline --
+<test file>`. After a rebase, compare `git log --oneline origin/dev..HEAD`
+with the pre-rebase list; a commit missing from it was dropped against what dev
+already carries, and the PR's scope has changed.
+
+---
+
+## An AC restated to fit your own trade-off is not met until the owner says so (TASK-33620.15.4, 2026-10-24)
+
+**Incident.** TASK-33620.15.4's AC#2 asked for no database reads on the UI loop
+during the Console's poll ticks and explicit syncs. The owner's 2026-10-23 rework
+decision said to keep the off-loop reads and to make sure sends were never slower.
+Live rounds showed that the off-loop reads slowed first sends: each one opened its
+own SQLite connection, and first sends reached the provider 23 ms later, paired.
+The rework therefore kept three reads on the loop during a send's start, rewrote
+AC#2 to include that exception, ticked it, and set the task Done. The implementer's
+own report said the exception "needs the owner's OK". The task file did not say
+so, and read as settled. The pre-merge review blocked on it: the original AC was
+unmet, and it was being claimed met under a rewrite nobody had approved. The
+trade itself looked justified, at about 5 ms of loop reads for about 66 ms of
+first-send latency.
+
+**What to do.** A restatement that you chose because of a trade-off you measured
+is a proposal, not a result. Write the restated text under an "Awaiting the owner"
+marker, leave the box unchecked, and keep the task In Progress. Put the options
+and their measured costs where the owner reads them, so one line answers it. Do
+the same for any AC that a sibling AC quietly loosens: here AC#8's two-interval
+hold had also loosened AC#5's "one poll interval" freshness, and nothing said so.
+
+**Second incident: an AC that asks for an owner decision is not one
+(TASK-33620.15.19, 2026-10-30).** AC#2 said to re-pin the ADR-097 first-send
+warm-up row "with a dated owner-decision comment". An agent had written that AC
+while reviewing TASK-33620.15.5. The implementer re-pinned the row 94 → 95, wrote
+"owner decision TASK-33620.15.19 AC#2" in the ratchet comment, ticked the box and
+set the task Done. The row's only real owner decision (2026-10-20) had said never
+to raise an existing limit, and ADR-097 needs the owner's explicit sign-off for
+every raise. The pre-merge review caught it by tracing the AC to the agent's
+commit. Before you cite a task line as an owner decision, check who wrote it
+(`git log -S` on the line). If an agent wrote it, mark the decision PENDING in the
+comment and the ledger row, leave the AC unchecked, and ask the owner. Here the
+question mattered: asked on 2026-10-31, the owner declined the raise ("Don't raise
+it": 0.5-3.6 ms was not worth breaking the rule), and the warm-up the agent-filed AC
+had asked for was dropped before merge.
+
+
+
+## Fetch the live target before diagnosing stale PR mergeability
+
+PR #3251 (2026-10-26): its REST/GraphQL base snapshot still showed `7a5e2513c5` after dev had merged PR #3234 as `e554f25812`. Comparing the feature branch against that old snapshot correctly said zero behind, but did not establish that it was current with live dev. A documentation push did not fix the reported conflict; reopening refreshed the base snapshot, and fetching the actual dev ref exposed shared census conflicts. Rebase preserved every reviewed product/test blob while retaining both census tails. Before treating a dirty PR as a GitHub calculation bug, fetch the live target and compare against that ref (or read `git/ref/heads/dev` directly); the PR base snapshot is not proof of the current target.
+
+## A successful CLI edit can have a truncated piped task display
+
+**TASK-32695, managed plugins closeout, 2026-10-17.** The Backlog edit
+exited zero and correctly wrote Done, all14 acceptance checks, final notes and
+plan step62. The subsequent `task 32695 --plain` also exited zero, but Python
+`capture_output=True` retained exactly65,536 stdout bytes, stopping partway
+through the long plan before the new step or implementation notes. An exact
+readback assertion failed. Repeating only that read with stdout directed to a
+regular file produced all80,287 bytes and verified both exact sections; the
+original edit was not repeated. Both outputs and the failed assertion remain
+in this plan's evidence workspace. This establishes the observed pipe/display
+limit; it does not establish its underlying runtime cause.
+
+**What to do.** After a large task edit, verify the saved Markdown as well as
+the CLI exit. If a captured display ends mid-section, preserve it and direct
+a read-only CLI invocation's stdout to a regular file before comparing the
+full notes and plan. Do not repeat a successful edit to repair its display: an
+append-plan operation could duplicate steps.
+
+## Bound catalog output by fields, not lines (PR3290 CI repair, 2026-10-29)
+
+A root investigation used Get-Content -TotalCount4 on its single-line52MB task-catalog JSON. The line limit emitted the entire corpus and the tool truncated it, producing noisy unusable output. Load the JSON in Python and print only selected IDs/titles/counts or bounded excerpts; keep the corpus private. A line count is not a size bound for machine-generated single-line data.
+
+## Search for a document by its file name, not by one spelling of its title (TASK-41147, 2026-11-15)
+
+**What happened.** While removing User Guide stamps, I dropped a pointer to "the headless-wake close-out report" as dangling. The proof was `grep -rn "close-out report\|closeout report" Docs --include="*.md"`, which printed nothing. The report exists: `Docs/superpowers/plans/2026-08-14-headless-wake-closeout-report.md`, titled "# Close-out report — headless wake". The grep was case-sensitive, so it missed "Close-out report", and the file name spells it `closeout-report`, with a hyphen the pattern did not allow. Review r15doc-rev2 found the file with one `ls`, and the pointer had to be restored as a link.
+
+**What to do.** Before calling a referenced document missing, search the file names first, case-insensitively and with the words loosened: `git ls-files Docs | grep -i 'close.\?out'`. Then search content with `grep -rni`. One empty, case-sensitive phrase search is not evidence of absence.
+
+## Preserve the file after a resolved conflict (TASK-41564, 2026-11-18)
+
+A local rebase resolver used a multiline regular expression whose trailing `.*` consumed the CI census checker's remainder after the conflict marker. Diff-stat review caught the unexpected deletion before publication. The rebase was restarted from its clean backup and only the bad cached resolution was forgotten. Reconstructing from the immutable incoming file preserved all20 checker definitions byte-for-byte, with only the intended count append. Resolve marker lines with bounded indices, verify the unchanged suffix, and inspect the complete resulting diff before continuing; absence of conflict markers alone is insufficient.

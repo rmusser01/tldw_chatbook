@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from tldw_profile_core.canonical import canonical_json_bytes
 
+from tldw_chatbook.DB import declare_store
 from tldw_chatbook.Backup_Recovery.participants import (
-    _core_access,
-    _core_getter,
-    _register_core_connection,
+    core_access,
+    core_getter,
+    register_core_connection,
 )
 from tldw_chatbook.DB.base_db import BaseDB
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
@@ -127,6 +128,7 @@ class RemotePullCursorRecord:
     source_scope_key: str
 
 
+@declare_store("runtime.sync_state", policy="db.base")
 class SyncStateRepository(BaseDB):
     """SQLite-backed sync/mirror repository and local-first outbox."""
 
@@ -166,7 +168,7 @@ class SyncStateRepository(BaseDB):
             self._initialize_schema()
             self._schema_ready = True
 
-    @_core_getter
+    @core_getter
     def _get_connection(self) -> sqlite3.Connection:
         self._ensure_schema()
         return self._open_connection()
@@ -211,11 +213,11 @@ class SyncStateRepository(BaseDB):
                 self._memory_conn.execute("PRAGMA synchronous = NORMAL")
             self._check_supported_schema(self._memory_conn)
             return self._memory_conn
-        _core_access(self)
+        core_access(self)
         conn = super()._get_connection()
-        _register_core_connection(self, conn)
+        register_core_connection(self, conn)
         try:
-            _core_access(self)
+            core_access(self)
             self._check_supported_schema(conn)
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("PRAGMA journal_mode = WAL")
@@ -223,7 +225,7 @@ class SyncStateRepository(BaseDB):
             # lose the last commit, acceptable for this local dry-run sync/mirror
             # store) and avoids an fsync per commit (task-15465).
             conn.execute("PRAGMA synchronous = NORMAL")
-            _core_access(self)
+            core_access(self)
             return conn
         except BaseException:
             conn.close()
@@ -242,12 +244,12 @@ class SyncStateRepository(BaseDB):
     @contextmanager
     def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         """Commit/rollback and retire file handles on their creating thread."""
-        from tldw_chatbook.Backup_Recovery.participants import _repository_participant
+        from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
         operation = (
             nullcontext()
             if self.is_memory_db
-            else _repository_participant(self).operation()
+            else repository_participant(self).operation()
         )
         with operation:
             conn = self._get_connection()
@@ -667,10 +669,10 @@ class SyncStateRepository(BaseDB):
 
     @contextmanager
     def _purge_control_transaction(self) -> Iterator[sqlite3.Connection]:
-        from tldw_chatbook.Backup_Recovery.participants import _repository_participant
+        from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
         self._require_purge_custody()
-        with _repository_participant(self).operation():
+        with repository_participant(self).operation():
             conn = self._get_connection()
             try:
                 self._set_full_durability(conn)
@@ -712,11 +714,11 @@ class SyncStateRepository(BaseDB):
             with self.transaction() as conn:
                 yield conn
             return
-        from tldw_chatbook.Backup_Recovery.participants import _repository_participant
+        from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
         self._require_purge_custody()
-        with _repository_participant(self).operation():
-            _core_access(self)
+        with repository_participant(self).operation():
+            core_access(self)
             conn = connect_private_sqlite(
                 "db.base",
                 self.db_path_str,
@@ -724,7 +726,7 @@ class SyncStateRepository(BaseDB):
                 expected_identity=expected_identity,
             )
             try:
-                _register_core_connection(self, conn)
+                register_core_connection(self, conn)
                 conn.row_factory = sqlite3.Row
                 # The existing core participant requires db.base provenance;
                 # its must-exist URI cannot create a file. Forbid writes before
@@ -738,7 +740,7 @@ class SyncStateRepository(BaseDB):
                     row[0] for row in conn.execute("SELECT version FROM schema_version")
                 ] not in ([10], [SYNC_STATE_SCHEMA_VERSION]):
                     raise PurgeJournalError()
-                _core_access(self)
+                core_access(self)
                 yield conn
             finally:
                 conn.close()
@@ -2316,6 +2318,80 @@ class SyncStateRepository(BaseDB):
             )
             conn.commit()
 
+    # TASK-40139 (owner ruling on TASK-40137): after a restore, the reviewed
+    # sync-identity step clears the restored server identity for every server
+    # profile, so the next sync registers a new device instead of acting as
+    # the old one. Counted first, cleared in one transaction.
+    _RESTORED_IDENTITY_COUNTS = (
+        ("device_ids", "SELECT COUNT(*) FROM sync_profile_state WHERE device_id IS NOT NULL"),
+        ("datasets", "SELECT COUNT(*) FROM sync_profile_state "
+         "WHERE dataset_id IS NOT NULL OR dataset_cursors != '{}'"),
+        ("pull_cursors", "SELECT COUNT(*) FROM remote_pull_cursors"),
+        ("remote_heads", "SELECT COUNT(*) FROM sync_v2_remote_heads"),
+        ("personal_context_links", "SELECT COUNT(*) FROM personal_context_link_state"),
+        ("pending_outbox", "SELECT COUNT(*) FROM sync_v2_local_outbox "
+         "WHERE status IN ('pending', 'dispatched')"),
+        # Saved Prepare results, including the Notes organization client
+        # profile id the old device registered (review r14pccB).
+        ("prepare_results", "SELECT COUNT(*) FROM sync_profile_state "
+         "WHERE dry_run_metadata != '{}'"),
+    )
+
+    @classmethod
+    def _identity_counts_on(cls, conn: sqlite3.Connection) -> dict[str, int]:
+        return {
+            name: int(conn.execute(sql).fetchone()[0])
+            for name, sql in cls._RESTORED_IDENTITY_COUNTS
+        }
+
+    def restored_identity_counts(self) -> dict[str, int]:
+        """What ``clear_restored_identity`` removes, for the user to see first."""
+        with self.transaction() as conn:
+            return self._identity_counts_on(conn)
+
+    def clear_restored_identity(
+        self, *, expected: Mapping[str, int] | None = None
+    ) -> None:
+        """Clear device ids, dataset bindings and cursors, saved Prepare results,
+        pull cursors, remote heads, Personal Context link state and the unsent
+        outbox; Notes and Chat share these rows when no workspace is active.
+
+        With ``expected``, the counts the user saw are compared inside the same
+        write transaction, so nothing changes between the check and the clear.
+        """
+        with self.transaction() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if expected is not None and self._identity_counts_on(conn) != dict(expected):
+                raise ValueError("sync_identity_counts_changed")
+            conn.execute(
+                "UPDATE sync_profile_state SET device_id = NULL, dataset_id = NULL, "
+                "dataset_cursors = '{}', dry_run_metadata = '{}', updated_at = ?",
+                (_utc_now(),),
+            )
+            for table in (
+                "remote_pull_cursors",
+                "sync_v2_remote_heads",
+                "personal_context_link_state",
+            ):
+                conn.execute(f"DELETE FROM {table}")  # nosec B608 - fixed names
+            # Receipts of unsent envelopes go too, so those changes queue again.
+            conn.execute(
+                "DELETE FROM sync_v2_source_projection_receipts WHERE EXISTS ("
+                "SELECT 1 FROM sync_v2_local_outbox o "
+                "WHERE o.source_scope_key = sync_v2_source_projection_receipts.source_scope_key "
+                "AND o.dataset_id = sync_v2_source_projection_receipts.dataset_id "
+                "AND o.client_envelope_id = sync_v2_source_projection_receipts.client_envelope_id "
+                "AND o.status IN ('pending', 'dispatched'))"
+            )
+            conn.execute(
+                "DELETE FROM sync_v2_local_outbox WHERE status IN ('pending', 'dispatched')"
+            )
+
+    def clear_personal_context_link_state(self) -> int:
+        """Forget every restored Personal Context link (TASK-40139 AC#2)."""
+        with self.transaction() as conn:
+            return conn.execute("DELETE FROM personal_context_link_state").rowcount
+
     def enqueue_sync_v2_outbox_envelope(
         self,
         *,
@@ -2557,6 +2633,89 @@ class SyncStateRepository(BaseDB):
                     (int(row["outbox_id"]),),
                 ).rowcount
         return removed
+
+    #: PR #3423 re-review 3 (m-3): the JSON path of the payload the push's
+    #: purge guard reads (``LocalFirstSyncService._guarded_payload``) --
+    #: ``$.payload`` when it is a non-empty object, else ``$.payload_clear``
+    #: -- so the heal below drops exactly the link upserts the guard holds.
+    _GUARDED_PAYLOAD_PATH_SQL = (
+        "(CASE WHEN json_type(envelope, '$.payload') = 'object' "
+        "AND json_extract(envelope, '$.payload') <> '{}' "
+        "THEN '$.payload' ELSE '$.payload_clear' END)"
+    )
+
+    def discard_sync_v2_note_history(self, note_id: str) -> int:
+        """Drop a note deleted for good from the outbox, keeping its tombstones.
+
+        TASK-34000.29 (review R0, m-2). The rule this repository already
+        states for object history -- only a tombstone may supersede it
+        (``enqueue_sync_v2_outbox_envelope_with_source_receipt``): every
+        envelope for the note's object in the Notes domains, in any source
+        scope and any status, is deleted except its delete/tombstone
+        envelopes. A queued upsert -- the note's title and text, encrypted
+        or clear -- is never pushed after a purge, while a pending
+        server-side delete still propagates. Source projection receipts go
+        with their rows (``ON DELETE CASCADE``).
+
+        PR #3423 Qodo 2: the same for the note's organization LINKS -- a
+        ``notes.folder_link`` or note-subject ``notes.keyword_link`` upsert
+        the organization drain already copied here is deleted, so no link to
+        a note the server will not get is pushed; a link tombstone stays,
+        as the note's own delete does. The link is read from the payload the
+        push guard reads (``_GUARDED_PAYLOAD_PATH_SQL``, re-review 3 m-3).
+
+        Args:
+            note_id: The note just deleted for good.
+
+        Returns:
+            The number of outbox rows deleted.
+        """
+        with self.transaction() as conn:
+            notes = conn.execute(
+                "DELETE FROM sync_v2_local_outbox WHERE domain IN ('notes', 'notes.note') "
+                "AND json_extract(envelope, '$.object_id') = ? "
+                "AND json_extract(envelope, '$.operation') NOT IN ('delete', 'tombstone')",
+                (str(note_id),),
+            ).rowcount
+            path = self._GUARDED_PAYLOAD_PATH_SQL
+            links = conn.execute(
+                "DELETE FROM sync_v2_local_outbox "
+                "WHERE domain IN ('notes.folder_link', 'notes.keyword_link') "
+                "AND json_extract(envelope, '$.operation') = 'upsert' "
+                "AND (CASE WHEN domain = 'notes.folder_link' "
+                f"THEN json_extract(envelope, {path} || '.note_id') "
+                f"WHEN json_extract(envelope, {path} || '.subject_type') = 'note' "
+                f"THEN json_extract(envelope, {path} || '.subject_id') END) = ?",
+                (str(note_id),),
+            ).rowcount
+            return notes + links
+
+    def sync_v2_note_ids_on_server(self, note_ids: list[str]) -> set[str]:
+        """Which of ``note_ids`` a sync server has accepted a copy of.
+
+        TASK-34000.29 (review R0, m-9): Delete forever removes a note from
+        this device only, and its confirm says the server copy stays for
+        these notes. A remote head is recorded when the server accepts an
+        envelope for the object (``mark_sync_v2_outbox_push_results``), in
+        any source scope. One statement for a Trash page.
+
+        Args:
+            note_ids: Note ids from one Trash page.
+
+        Returns:
+            The ids with a Notes-domain remote head.
+        """
+        ids = sorted({str(note_id) for note_id in note_ids})
+        if not ids:
+            return set()
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT object_id FROM sync_v2_remote_heads "
+                "WHERE domain IN ('notes', 'notes.note') "
+                "AND object_id IN (SELECT value FROM json_each(?))",
+                (json.dumps(ids),),
+            ).fetchall()
+        return {str(row[0]) for row in rows}
 
     def get_sync_v2_outbox_entry(
         self,
@@ -3337,6 +3496,129 @@ class SyncStateRepository(BaseDB):
         if state is None:
             raise RuntimeError("failed to persist Sync v2 profile state")
         return state
+
+    def reserve_sync_v2_enrollment_device(
+        self,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+        profile_mode: str,
+        proposed_device_id: str,
+    ) -> str | None:
+        """Keep one device ID across enrollment attempts without creating a dataset."""
+        if profile_mode not in _SYNC_V2_PROFILE_MODES:
+            raise ValueError("Invalid Sync v2 profile mode")
+        with self.transaction() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO sync_profile_state (
+                    source_authority, server_profile_id, authenticated_principal_id,
+                    workspace_scope, profile_mode, device_id, updated_at
+                )
+                VALUES ('server', ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (
+                    source_authority, server_profile_id, authenticated_principal_id,
+                    workspace_scope
+                )
+                DO UPDATE SET device_id = COALESCE(sync_profile_state.device_id, excluded.device_id)
+                WHERE sync_profile_state.dataset_id IS NULL
+                RETURNING device_id
+                """,
+                (
+                    _scope_value(server_profile_id),
+                    _scope_value(authenticated_principal_id),
+                    _scope_value(workspace_scope),
+                    profile_mode,
+                    proposed_device_id,
+                    _utc_now(),
+                ),
+            ).fetchone()
+            conn.commit()
+        return row["device_id"] if row is not None else None
+
+    def finish_sync_v2_enrollment(
+        self,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+        profile_mode: str,
+        device_id: str,
+        dataset_id: str,
+        capabilities: Mapping[str, Any],
+        dry_run_metadata: Mapping[str, Any],
+    ) -> bool:
+        """Record enrollment only while the reserved device has no dataset."""
+        with self.transaction() as conn:
+            updated = conn.execute(
+                """
+                UPDATE sync_profile_state
+                SET profile_mode = ?, dataset_id = ?, capabilities = ?,
+                    dry_run_metadata = json_patch(dry_run_metadata, ?), updated_at = ?
+                WHERE source_authority = 'server'
+                  AND server_profile_id = ?
+                  AND authenticated_principal_id = ?
+                  AND workspace_scope = ?
+                  AND device_id = ?
+                  AND dataset_id IS NULL
+                """,
+                (
+                    profile_mode,
+                    dataset_id,
+                    _json_dumps(dict(capabilities)),
+                    _json_dumps(dict(dry_run_metadata)),
+                    _utc_now(),
+                    _scope_value(server_profile_id),
+                    _scope_value(authenticated_principal_id),
+                    _scope_value(workspace_scope),
+                    device_id,
+                ),
+            ).rowcount
+            conn.commit()
+        return updated == 1
+
+    def refresh_sync_v2_profile_capabilities(
+        self,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+        device_id: str,
+        dataset_id: str,
+        capabilities: Mapping[str, Any],
+        verified_encryption_policy: str | None = None,
+    ) -> bool:
+        """Refresh capabilities and fill missing verified trust on the same dataset."""
+        with self.transaction() as conn:
+            updated = conn.execute(
+                """
+                UPDATE sync_profile_state
+                SET capabilities = ?,
+                    dry_run_metadata = CASE
+                        WHEN ? IS NULL THEN dry_run_metadata
+                        ELSE json_insert(dry_run_metadata, '$.encryption_policy', ?)
+                    END
+                WHERE source_authority = 'server'
+                  AND server_profile_id = ?
+                  AND authenticated_principal_id = ?
+                  AND workspace_scope = ?
+                  AND device_id = ?
+                  AND dataset_id = ?
+                """,
+                (
+                    _json_dumps(dict(capabilities)),
+                    verified_encryption_policy,
+                    verified_encryption_policy,
+                    _scope_value(server_profile_id),
+                    _scope_value(authenticated_principal_id),
+                    _scope_value(workspace_scope),
+                    device_id,
+                    dataset_id,
+                ),
+            ).rowcount
+            conn.commit()
+        return updated == 1
 
     def get_sync_v2_profile_state(
         self,

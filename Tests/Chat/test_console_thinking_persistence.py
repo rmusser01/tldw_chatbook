@@ -22,7 +22,7 @@ from tldw_chatbook.Chat.console_chat_store import (
     require_thinking_persistence_support,
 )
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_TEXT_BYTES,
     DisplayableThinkingBlock,
     ProprietaryThinkingBlock,
@@ -32,11 +32,12 @@ from tldw_chatbook.Chat.thinking_blocks import (
     parse_thinking_blocks_json,
 )
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRound,
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
+from tldw_chatbook.Sync_Interop.chat_sync_source import CharactersRAGDBChatSyncSource
 
 
 def _thinking(text: str, *, status: str = "complete") -> ThinkingEnvelope:
@@ -1340,7 +1341,7 @@ def test_thinking_edit_reconcile_records_sync_version_hash(tmp_path: Path) -> No
     store, _session_id = _restored_store(db, conversation_id)
 
     class _ReconcileProducer:
-        source = db
+        source = CharactersRAGDBChatSyncSource(db)
 
         def reconcile_chat_message_intent(self, **_kwargs: object) -> dict[str, object]:
             return {

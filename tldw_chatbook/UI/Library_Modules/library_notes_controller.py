@@ -502,10 +502,9 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import os
+import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal, TYPE_CHECKING
@@ -515,7 +514,7 @@ from textual import on
 from textual.containers import Horizontal
 from textual.css.query import NoMatches, QueryError
 from textual.widget import Widget
-from textual.widgets import Button, Input, Static, TextArea
+from textual.widgets import Button, Input, OptionList, Static, TextArea
 
 from ...DB.ChaChaNotes_DB import CharactersRAGDB, ConflictError
 from ...Chat.chat_handoff_models import ChatHandoffPayload
@@ -532,6 +531,7 @@ from ...Library.library_note_import_state import (
     NoteImportPhase,
 )
 from ...Library.library_notes_lasting_sync_state import (
+    LASTING_SYNC_BACK_TO_ROOTS_LABEL,
     LibraryNotesLastingSyncSnapshot,
 )
 from ...Library.library_notes_session import (
@@ -546,6 +546,7 @@ from ...Library.library_notes_session import (
 )
 from ...Library.library_notes_state import (
     LIBRARY_NOTES_TRASH_PAGE_SIZE,
+    library_notes_trash_last_page,
     LibraryNoteDeleteReceipt,
     LibraryNoteEditorState,
     LibraryNotesFocusIdentity,
@@ -562,7 +563,7 @@ from ...Library.library_shell_state import (
     LIBRARY_ROW_CREATE_NOTE,
     build_library_shell_state,
 )
-from ...Notes.note_folder_models import NoteFolder
+from ...Notes.note_folder_models import NoteFolderChildPage
 from ...Notes.note_folder_repository import LocalNoteFolderRepository
 from ...Third_Party.textual_fspicker import FileSave, SelectDirectory
 from ...Utils.adaptive_reader_state import (
@@ -577,6 +578,7 @@ from ...Widgets.Library import (
     LibraryNotesCanvas,
     LibraryRail,
 )
+from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback
 from ...Widgets.Library.library_file_notes_events import (
     FileNotesEditableOpened,
     FileNotesIdentityCleared,
@@ -589,16 +591,47 @@ from ...Widgets.Library.library_notes_add_from_files_canvas import (
 )
 from ...Widgets.Library.library_notes_canvas import (
     LIBRARY_NOTE_BACKLINK_DISPLAY_CAP,
+    PURGE_BUSY_NOTICE,
+    PURGE_CONFIRM_LABEL,
+    PURGE_CONFIRM_TITLE,
+    RESTORE_BUSY_NOTICE,
     LibraryNotePresentationState,
+    NoteEditorTextArea,
     note_title_tiebreak_suffix,
     notes_sort_is_blocked,
+    purge_confirm_copy,
+    purge_notice,
     resolve_database_note_status_channels,
+)
+from ...Widgets.Library.library_note_link_picker import (
+    MAX_VISIBLE_ROWS as LIBRARY_NOTE_LINK_PICKER_ROWS,
+    LibraryNoteLinkPicker,
+    LinkCandidate,
+)
+from ...Utils.fts5_match_forms import (
+    NOTES_FILTER_MIN_PREFIX_CHARS as LIBRARY_NOTE_LINK_PICKER_MIN_QUERY,
+)
+from ...Notes.note_link_policy import link_kind, link_notice_text
+from ...Notes.notes_scope_service import (
+    PURGE_REFUSED_SYNC_UNKNOWN,
+    NotePurgeRefusedError,
+)
+from ...runtime_policy.types import PolicyDeniedError
+from ...Notes.note_import_plan_models import (
+    note_link_entries,
+    stored_note_link,
+    wikilink_completion_context,
 )
 from ...Widgets.Library.library_notes_sync_roots_canvas import (
     LibraryNotesSyncRootsCanvas,
 )
-from .canvas_sync import _sync_library_canvas
+from .canvas_sync import (
+    _apply_library_row_toggle,
+    _previous_folder_row_above,
+    _sync_library_canvas,
+)
 from .library_notes_state import LibraryNotesState, notes_state_shim_attr
+from . import library_notes_sync_attention as notes_sync_attention
 from .library_notes_work_session import (
     NotesWorkSessionEvent,
     NotesWorkSessionPhase,
@@ -631,6 +664,76 @@ if TYPE_CHECKING:
 #: implementation, which every screen wiring this controller must match.
 LibraryNotesTreeMutationReconciler = Callable[..., Awaitable[None]]
 
+#: TASK-34000.71 AC#4: how long Add from files… waits for a notes-sync start
+#: the Library scheduled lazily to settle before painting the chooser. On a
+#: no-root profile that start is one ``Path.exists`` on a thread, so the
+#: chooser paints Keep a folder synced available on its first frame; a
+#: configured profile's full start that outlives the wait paints the honest
+#: not-ready option, and the start's done-callback repaints it when it lands.
+_NOTES_SYNC_START_SETTLE_SECONDS = 0.5
+
+
+def _notes_noun(count: int) -> str:
+    """``note`` or ``notes`` for a bulk receipt's count (TASK-34000.29 N-14)."""
+    return "note" if count == 1 else "notes"
+
+
+#: PR #3423 re-review N-3: why a bulk keyword change left a note as it was,
+#: said after the receipt's count (the runtime policy's refusal says its own
+#: sentence, ``PolicyDeniedError.user_message``).
+BULK_KEYWORD_OPEN_NOTE_BUSY = "The open note has unsaved changes."
+BULK_KEYWORD_SYNC_NOT_READY = (
+    "Sync v2 is not ready to carry note keywords yet — see Manual Sync in "
+    "Settings."
+)
+
+
+def _bulk_keyword_refusal_reason(error: BaseException) -> str:
+    """The sentence a bulk keyword receipt names for ``error``, or ``""``.
+
+    A policy refusal carries its own sentence. A Sync v2 profile whose Notes
+    organization group is not ready raises a plain ``ValueError`` from
+    ``NotesOrganizationSyncService._require_ready``, recognised by its text.
+    Anything else stays a bare count.
+    """
+    if isinstance(error, PolicyDeniedError):
+        return str(error.user_message or "").strip()
+    if isinstance(error, ValueError) and "organization group is not ready" in str(
+        error
+    ):
+        return BULK_KEYWORD_SYNC_NOT_READY
+    return ""
+
+
+#: TASK-34000.29 8b (ruling T8b-e): how many screen layout passes a Trash
+#: landing's keep-in-view waits for its control to hold focus with a layout
+#: (a pruning sync's replay putting focus back, the new list's first layout).
+#: Counted in layout passes since PR #3423 rebase 21: refreshes ran out in ms.
+_TRASH_LANDING_SETTLE_DEFERRALS = 5
+
+#: PR #3423 rebase 21 fix round 1 (review M-2): the separate, generous bound
+#: on the layout passes a keep-in-view waits while the Trash's canvas has a
+#: Notes sync queued or a recompose running. Those waits end when that
+#: recompose runs, but only by convention: ``LibraryNotesCanvas.sync_state``'s
+#: ``lasting_add`` branch can leave a queued follow-up with no recompose, and
+#: then the flag never clears and the offset would stay withheld until input.
+_TRASH_LANDING_RESYNC_WAITS = 4 * _TRASH_LANDING_SETTLE_DEFERRALS
+
+
+def _is_framework_focus_landing(host: Any, focused: Any) -> bool:
+    """Whether focus sits where Textual parked it, not where anyone put it.
+
+    Nothing focused, or the reset landing a Notes canvas recorded while it
+    pruned its focused child (``LibraryScreen._library_notes_reset_landing_
+    canvas``). A host without a screen (a test fake) has no such landing.
+    """
+    if focused is None:
+        return True
+    reset_landing = getattr(
+        getattr(host, "_screen", None), "_library_notes_reset_landing_canvas", None
+    )
+    return bool(callable(reset_landing) and reset_landing(focused) is not None)
+
 
 class LibraryNotesController:
     """Owns the Library Notes cluster (185 methods).
@@ -644,7 +747,8 @@ class LibraryNotesController:
     notes series 3/N) prunes the ones nothing external reaches.
     """
 
-    #: task-32640: where the open note lives, as ``(path, written)``.
+    #: task-32640: where the open note lives, as ``(path, written,
+    #: attention)`` -- TASK-34000.2 added whether its sync folder is held.
     #: ``_begin_library_note_load`` re-seeds it per note, but the editor's
     #: presentation state is also built on paths that never ran that load
     #: (creating a note, then discarding it), where an instance attribute
@@ -653,7 +757,53 @@ class LibraryNotesController:
     #: attribute '_library_note_location'`` ->
     #: "This screen failed to load." in
     #: ``test_a_whitespace_only_title_then_escape_shows_the_discard_receipt``.
-    _library_note_location: tuple[str, str] = ("", "")
+    _library_note_location: tuple[str, str, bool] = ("", "", False)
+
+    #: TASK-34000.29 (review R0 M-1, ruling T7-f): a visit's full tree reload
+    #: that ``_refresh_library_visit_surfaces`` held back because a Notes
+    #: mutation owned the interlock. The interlock's release runs it once
+    #: (``_release_library_notes_mutation``); any full reload clears it.
+    _tree_reload_owed: bool = False
+
+    #: TASK-34000.29 (N-29, ruling T8-d): a Trash page read a Previous/Next
+    #: press asked for while a Restore held the interlock -- the pressed
+    #: control's role, run once by the release. Queued, never dropped: the
+    #: press already moved ``trash_page``.
+    _trash_reload_owed: str = ""
+
+    #: TASK-34000.29 (ruling T8-d): the Trash role focus belongs on after the
+    #: last Previous/Next/Restore press (or a reopen over another page). Its
+    #: lifetime (ruling T8-f, review R0 m-3): from that press until the next
+    #: real input (``LibraryScreen._withdraw_library_notes_pending_focus_
+    #: handoffs`` clears it from every real-input site), the next open, or
+    #: leaving the view -- it is NOT consumed when it lands. Every follow-up
+    #: sync in that window that captures a roleless landing falls back to it,
+    #: while the explicit landing (``_land_library_notes_trash_focus``) fires
+    #: at most once per press: only from the ``then=`` of the one read the
+    #: press starts, which a newer read cancels before it runs. Not the
+    #: focus-intent generation: every reload prunes the focused control and
+    #: Textual's reset of focus onto a pane grip bumps that generation too,
+    #: which vetoed every landing (traced). It is also what a capture that
+    #: read that grip falls back to in the Trash region, so a replay a later
+    #: sync replaced still lands on the right row (with the generation as the
+    #: veto, 18 of 24 runs under 8-way load ended on the first row).
+    #: Ruling T8-j (review R3-1): while a read's landing settles -- from its
+    #: page's publish until that landing's keep-in-view has run -- no capture
+    #: records the Trash list's scroll offset (``_trash_landing_settling``).
+    _trash_focus_role: str = ""
+    #: The owed role whose read has published and whose keep-in-view has not
+    #: run yet; honoured only while it is still the owed role, and dropped by
+    #: the keep-in-view, by every press that arms a role (the open among
+    #: them) and by leaving the view. TASK-34000.29 8b (ruling T8b-e): every
+    #: landing raises it too (a Restore's or a purge's same-page landing,
+    #: parked R4-2), and it is also dropped by the real-input withdrawal and
+    #: by a landing that runs for another role -- the one settling was
+    #: replaced and will never run (parked R4-1), and by a read that
+    #: publishes with no landing of its own (review R0, the R4 residual).
+    _trash_landing_settling: str = ""
+    #: Review R0, m-8: a Delete forever confirm is up. A second ``x`` or
+    #: click while it is never stacks another; its answer clears this.
+    _trash_purge_confirm_open: bool = False
 
     def __init__(
         self,
@@ -1187,6 +1337,13 @@ class LibraryNotesController:
         return self._focus_library_control_fn
 
     @property
+    def _focus_library_choice_strip_active(self) -> Any:
+        # TASK-34000.28 (N-30): the Skills/Prompts sort twins hand focus to
+        # the open strip's active option through this screen helper; the
+        # Notes sort chooser now does the same (a live read, like ``focused``).
+        return self._screen._focus_library_choice_strip_active
+
+    @property
     def _hide_library_adaptive_reader_rail_collapse(self) -> Any:
         return self._hide_library_adaptive_reader_rail_collapse_fn
 
@@ -1440,6 +1597,16 @@ class LibraryNotesController:
         # note will not survive being abandoned.
         if self._library_note_is_pending_blank():
             return "Empty note — type to keep it"
+        # TASK-34000.10 fix round 1 (M-5): while a field is marked, the next
+        # save is refused again by the same rule (only editing that field
+        # clears the mark), so the veto's reason stays the status through
+        # keys typed elsewhere -- the authority line keeps its height and
+        # the hint row under the field does not shift. Fix round 2: checked
+        # BEFORE "Saving…" too -- a refused autosave painted that one-row
+        # status for a frame and the body moved for it (y 27 -> 26 at
+        # 160x45). A conflict still outranks the mark (it clears it).
+        if self._notes_state.validation_field and not snapshot.in_conflict:
+            return self._notes_state.validation_message
         if self._library_note_autosave_state == "saving" or snapshot.saving:
             return "Saving…"
         if snapshot.in_conflict:
@@ -1471,6 +1638,12 @@ class LibraryNotesController:
             ("Words", word_copy),
         )
         operation = self._library_notes_operation_for_active_region()
+        # A standing mark counts as vetoed for the same reason (M-5).
+        vetoed = self._library_note_autosave_state == "validation" or bool(
+            self._notes_state.validation_field
+        )
+        from .library_note_autosave import autosave_is_scheduled  # noqa: PLC0415 -- lazy: keeps the autosave policy module off the preimport census
+
         status_channels = resolve_database_note_status_channels(
             conflict=snapshot.in_conflict,
             read_only=self._library_notes_select_mode,
@@ -1492,6 +1665,10 @@ class LibraryNotesController:
             status_channels = dataclasses.replace(
                 status_channels,
                 content_recovery=status_line,
+                # TASK-34000.10 fix round 1 (M-4): while a veto stands the
+                # authority line names the fix; a second "Next: Retry Save."
+                # on the meta row contradicted it. One instruction.
+                safe_next_action=None if vetoed else status_channels.safe_next_action,
             )
         return LibraryNotePresentationState(
             snapshot=snapshot,
@@ -1505,7 +1682,15 @@ class LibraryNotesController:
             region="context" if self._library_note_context else "editor",
             presentation="preview" if self._library_note_preview else "edit",
             compact=self._library_notes_compact,
-            validation=self._library_note_autosave_state == "validation",
+            validation=vetoed,
+            # TASK-34000.10 (N-07): the vetoed field and the coordinator's own
+            # reason, for the mark and the hint under the field. Not gated on
+            # ``vetoed`` (fix round 1, M-5): a key typed into another field
+            # sets ``autosave_state`` idle, and the hint row must stay put;
+            # the state clears the mark when the vetoed field itself changes.
+            validation_field=self._notes_state.validation_field,
+            validation_message=self._notes_state.validation_message,
+            autosave_scheduled=autosave_is_scheduled(self._notes_state, snapshot),
             conflict=snapshot.in_conflict,
             conflict_running=self._library_note_session.conflict_resolution_running,
             confirming_delete=self._library_note_confirming_delete,
@@ -1515,6 +1700,7 @@ class LibraryNotesController:
             ),
             transfer_status=operation.status_line if operation is not None else "",
             transfer_running=bool(operation and operation.running),
+            transfer_origin=operation.origin_control if operation is not None else "",
             bulk_read_only=self._library_notes_select_mode,
             bulk_included=self._library_notes_row_selection.is_selected(
                 snapshot.note_id
@@ -1522,9 +1708,14 @@ class LibraryNotesController:
             status_channels=status_channels,
             backlinks=self._library_notes_backlinks,
             backlinks_status=self._library_notes_backlinks_status,
+            link_origin=self._notes_state.link_origin,  # TASK-34000.28 N-21
+            # TASK-34000.11: computed only while Preview is shown (the same
+            # gate the preview source uses); the editor never scans for it.
+            note_links=self._library_note_preview_links(),
             # task-32640: resolved live by ``_load_library_note_location``.
             location_path=self._library_note_location[0],
             location_written=self._library_note_location[1],
+            location_attention=self._library_note_location[2],
             # task-32548: resolved by ``_library_notes_canvas_kwargs`` from
             # the same projection the list rows are drawn from.
             title_suffix=self._notes_state.open_note_title_suffix,
@@ -1562,6 +1753,57 @@ class LibraryNotesController:
             getattr(self, "_library_notes_mutation_in_flight", False)
             or self._library_note_import_execution_active()
         )
+    def _library_notes_writer_held(self) -> bool:
+        """Whether a Notes mutation holds the single-writer interlock, alone.
+
+        TASK-34000.29 (final review I-2). The Trash's READS -- the opener,
+        Previous, Next and Retry -- wait behind this and nothing else: a
+        running import fences every WRITE (``_library_notes_mutation_fenced``)
+        but releases nothing for a read, so a page press queued behind it
+        stayed silent until the import ended (and the stale owed role then
+        fired on an unrelated release). A read behind a running Restore is
+        still queued for that Restore's release, which runs it once.
+        """
+        return bool(getattr(self, "_library_notes_mutation_in_flight", False))
+    def _release_library_notes_mutation(self) -> None:
+        """Release the Notes single-writer interlock (ruling T7-f).
+
+        THE one release (final review I-3): every site goes through this
+        body -- the controller's claim sites, the screen's class-forwarded
+        copy (``LibraryScreen._release_library_notes_mutation``), the bulk
+        workers' ``finally`` and the import's settle path. A visit reload
+        the interlock held back runs here, once, now that no mutation can
+        land under it; so does a Trash page read a press queued under a
+        Restore; and the Trash's busy reason clears. Class-forwarded at every
+        release site (``LibraryNotesController._release_library_notes_mutation
+        (self)``): the delete/undo orchestration tests run those methods on
+        a fake that carries a notes state and no controller, so the flag is
+        cleared through the state object every receiver shares.
+        """
+        self._notes_state.mutation_in_flight = False
+        LibraryNotesController._run_owed_library_notes_tree_reload(self)
+        LibraryNotesController._run_owed_library_notes_trash_reload(self)
+        LibraryNotesController._clear_library_notes_trash_busy(self)
+    def _run_owed_library_notes_tree_reload(self) -> None:
+        """Run the full tree reload a held-back visit refresh still owes."""
+        if not getattr(self, "_tree_reload_owed", False):
+            return
+        if self._library_notes_mutation_fenced():
+            return
+        self._tree_reload_owed = False
+        if (
+            self.is_mounted
+            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            and self._notes_state.source == LIBRARY_NOTES_SOURCE_DATABASE
+        ):
+            self._request_library_notes_tree_initial_load()
+    def _run_owed_library_notes_trash_reload(self) -> None:
+        """Run the Trash page read a press made under the interlock (T8-d)."""
+        role = getattr(self, "_trash_reload_owed", "")
+        if not role or LibraryNotesController._library_notes_writer_held(self):
+            return
+        self._trash_reload_owed = ""
+        self._refresh_library_notes_trash(focus_role=role)
     def _library_notes_operation_is_current_and_active(
         self, operation: LibraryNotesOperationState
     ) -> bool:
@@ -1611,6 +1853,8 @@ class LibraryNotesController:
             token=self._library_notes_operation_counter,
             phase="running",
             region=region,
+            # Read before the apply below disables it (TASK-34000.29 N-12).
+            origin_control=getattr(self.focused, "id", "") or "",
         )
         self._library_notes_operation = operation
         self._apply_library_notes_operation_state()
@@ -1663,7 +1907,84 @@ class LibraryNotesController:
             return False
         self._library_notes_operation = terminal
         self._apply_library_notes_operation_state()
+        self._return_focus_to_library_notes_operation_origin(current)
         return True
+    def _cancel_library_notes_operation(
+        self, operation: LibraryNotesOperationState
+    ) -> bool:
+        """End the current token as the user's own cancel, not a failure.
+
+        TASK-34000.29 (N-12): a dismissed export dialog was finished as a
+        failure, so "Export failed — choose another destination and try
+        again." painted beside the "cancelled" toast. Clearing the token
+        leaves no operation status: the status line falls back to the
+        note's own saved state, and focus returns to the control that
+        started the operation, as after a finish.
+
+        Args:
+            operation: The token the caller claimed.
+
+        Returns:
+            Whether the token was current and its region still on screen.
+        """
+        current = self._library_notes_operation
+        if (
+            current is None
+            or current.token != operation.token
+            or current.kind != operation.kind
+        ):
+            return False
+        self._library_notes_operation = None
+        if current.region != self._library_notes_active_region():
+            return False
+        self._apply_library_notes_operation_state()
+        self._return_focus_to_library_notes_operation_origin(current)
+        return True
+    def _return_focus_to_library_notes_operation_origin(
+        self, operation: LibraryNotesOperationState, *, deferred: bool = False
+    ) -> None:
+        """Focus -- never press -- the control that started ``operation``.
+
+        TASK-34000.29 (N-12). Called right after the apply that re-enabled
+        it, and synchronously: a canvas sync captured in between would
+        replay the stop Textual moved focus to when the control was disabled
+        (Delete, in Info) over a deferred restore. A control the apply has
+        not re-enabled yet (a deferred apply) gets one retry after the
+        refresh, still in the operation's region and marked programmatic.
+        A backstop since the origin stays enabled while its transfer runs
+        (TASK-34000.29 fix round 1, A).
+
+        PR #3423 review m-3: it moves focus only while focus is on nothing,
+        on Textual's reset landing (``_is_framework_focus_landing``), or
+        still on the origin. The export's write runs in a worker, so its
+        finish lands after the user may have moved on -- into Info's
+        keywords field, say -- and in Info nothing captures or replays that
+        move (the apply patches in place): the return took focus from them.
+        """
+        if not operation.origin_control:
+            return
+        if deferred and operation.region != self._library_notes_active_region():
+            return
+        try:
+            target = self.query_one(f"#{operation.origin_control}", Widget)
+        except (NoMatches, QueryError):
+            return
+        focused = self.focused
+        if focused is target:
+            return
+        if not _is_framework_focus_landing(self, focused):
+            # The user's own move since the operation began wins.
+            return
+        if not target.focusable:
+            if not deferred:
+                self.call_after_refresh(
+                    self._return_focus_to_library_notes_operation_origin,
+                    operation,
+                    deferred=True,
+                )
+            return
+        self._library_notes_programmatic_focus_target = target
+        self.set_focus(target, scroll_visible=False)
     def _apply_library_note_presentation_state(self) -> None:
         """Synchronize the mounted canvas without changing its composition."""
         if not self.is_mounted or self._library_note_session.snapshot is None:
@@ -1770,26 +2091,30 @@ class LibraryNotesController:
         ):
             target = None
         if target is None:
-            selector = (
-                "#file-notes-search"
-                if authority == "files"
-                else (
-                    "#library-note-body" if self._library_notes_view == "editor" else ""
+            if authority == "files":
+                # TASK-41601: the Files search box when its pane is open,
+                # else Choose folder… (Change… once linked). With no folder
+                # linked the pane is hidden but may not be yet.
+                workspace = self._library_file_notes_workspace
+                linked = workspace is not None and workspace.root is not None
+                selectors = ("#file-notes-search",) if linked else ()
+                selectors += ("#file-notes-choose-root",)
+            else:
+                selectors = (
+                    ("#library-note-body",) if self._library_notes_view == "editor" else ()
                 )
-            )
-            if selector:
+            for selector in selectors:
                 try:
                     candidate = self.query_one(selector, Widget)
                 except (NoMatches, QueryError):
-                    candidate = None
-                if (
-                    candidate is not None
-                    and candidate.visible
-                    and candidate in self.focus_chain
-                ):
+                    continue
+                if candidate.visible and candidate in self.focus_chain:
                     target = candidate
+                    break
         if target is None:
             return False
+        if self.focused is not target:
+            self._library_notes_programmatic_focus_target = target
         self.set_focus(target, scroll_visible=False)
         return True
     def _library_notes_focus_stage(
@@ -1822,13 +2147,36 @@ class LibraryNotesController:
             "lasting_add": "#notes-sync-body",
             "lasting_roots": "#notes-sync-roots-body",
             "import": "#library-note-import-canvas",
+            # TASK-34000.29 fix round 1 (review R0 m-6): the Trash list
+            # scrolls now, so a reload of the SAME page keeps its offset like
+            # every other region (a page change does not; see below).
+            "trash": "#library-notes-trash-list",
         }.get(region)
         if selector is None:
             return None
         # TASK-23025: positive ref cache -- a mounted owner is one attribute
         # read; absence still costs one walk, so callers should not probe
         # regions their route cannot mount (see the observer installer).
-        return self._library_layout_ref(selector)
+        owner = self._library_layout_ref(selector)
+        if region == "trash" and owner is not None:
+            # Review R1 N-1 (ruling T8-h): the list's offset belongs to the
+            # page it shows. A sync that paints ANOTHER page (Previous, Next,
+            # a clamp) finds no owner, so it captures no offset and its
+            # replay scrolls the landed control into view instead -- in either
+            # direction. Replaying the old page's offset hid the focused Next
+            # below the fold after Previous back to a full page (100x30).
+            trash = self._library_notes_trash
+            if trash is None or getattr(owner, "trash_page", None) != trash.page:
+                return None
+            # Ruling T8-j (review R3-1): nor while a read's landing settles.
+            # A sync captured after the landing but before the next refresh
+            # read the new list at offset 0 (layout pending) and re-applied it
+            # AFTER the keep-in-view, hiding the focused Next again. With no
+            # offset, its replay scrolls the focused control in -- either order.
+            settling = getattr(self, "_trash_landing_settling", "")
+            if settling and settling == getattr(self, "_trash_focus_role", ""):
+                return None
+        return owner
     def _capture_library_notes_recompose_state(
         self,
     ) -> _LibraryNotesRecomposeCapture | None:
@@ -1878,6 +2226,7 @@ class LibraryNotesController:
         ):
             self._library_note_shortcut_status = ""
             self._schedule_library_note_autosave()
+
     def _library_notes_role_target(
         self, identity: LibraryNotesFocusIdentity
     ) -> Widget | None:
@@ -1885,7 +2234,10 @@ class LibraryNotesController:
         role = identity.semantic_role
         selector = {
             "filter": "#library-notes-filter",
+            "new-note": "#library-notes-new",
             "select-toggle": "#library-notes-select-toggle",
+            "select-all": "#library-notes-select-all",  # TASK-39130
+            "select-clear": "#library-notes-select-clear",
             "title": "#library-note-title",
             "body": "#library-note-body",
             "preview-body": "#library-note-preview-region",
@@ -1894,9 +2246,7 @@ class LibraryNotesController:
             "load-retry": "#library-note-load-retry",
             "conflict-callout": "#library-note-conflict-copy",
             "delete-cancel": "#library-note-delete-cancel",
-            # task-32539: see the matching pair in
-            # ``_library_notes_semantic_role``.
-            "delete-undo": "#library-notes-delete-undo",
+            "delete-undo": "#library-notes-delete-undo",  # TASK-32539
             "delete-dismiss": "#library-notes-delete-receipt-dismiss",
             "lasting-display-name": "#notes-sync-display-name",
             "lasting-folder-choose": "#notes-sync-folder-choose",
@@ -1911,9 +2261,45 @@ class LibraryNotesController:
             "import-retry": "#note-import-retry",
             "import-back": "#library-notes-import-back",
             "create-template:blank": "#library-notes-create-blank",
+            "sort": "#library-notes-sort",  # TASK-34000.28 N-30
+            "notice-refresh": "#library-notes-notice-refresh",  # TASK-34000.28
+            "link-back": "#library-note-link-back",  # TASK-34000.28 N-21
+            "use-in-console": "#library-note-use-in-console",  # TASK-34000.29
+            # TASK-34000.29 (N-14): see the matching rows in
+            # ``_library_notes_semantic_role``; Select all and Clear are the
+            # TASK-39130 rows above.
+            "select-actions": "#library-notes-select-actions",
         }.get(role)
+        if role.startswith("trash-"):
+            # TASK-34000.29 (N-29, ruling T8-d): a Trash role names where focus
+            # BELONGS once the page it was captured on has changed, not one
+            # fixed widget -- see ``_library_notes_trash_focus_target``.
+            return self._library_notes_trash_focus_target(role)
         if role.startswith("context-action:"):
             selector = f"#{role.removeprefix('context-action:')}"
+        elif role.startswith("select-action-choice:"):
+            try:
+                return self.query_one(
+                    "#library-notes-select-action-"
+                    f"{role.removeprefix('select-action-choice:')}",
+                    Widget,
+                )
+            except (NoMatches, QueryError):
+                # The chooser closes on a pick or Escape; its opener is where
+                # a choice's focus belongs once it is gone (the Sort pair).
+                selector = "#library-notes-select-actions"
+        elif role.startswith("sort-choice:"):
+            try:
+                return self.query_one(
+                    f"#library-notes-sort-{role.removeprefix('sort-choice:')}",
+                    Widget,
+                )
+            except (NoMatches, QueryError):
+                # TASK-34000.28 (N-30): the strip closes on choose/Escape, so
+                # a slice page that landed while a choice still had focus
+                # replays a vanished choice. Focus its opener. The live walk
+                # moved focus to the filter after selecting Oldest (capture 07).
+                selector = "#library-notes-sort"
         elif role.startswith("sync-direction:"):
             selector = f"#notes-sync-direction-{role.removeprefix('sync-direction:').replace('_', '-')}"
         elif role.startswith("region-back:"):
@@ -1927,13 +2313,17 @@ class LibraryNotesController:
             control_id = role.removeprefix("landing-control:")
             if control_id:
                 selector = f"#{control_id}"
-        elif role.startswith("file-notes:"):
-            widget_id = role.removeprefix("file-notes:")
-            workspace = self._library_file_notes_workspace
-            if workspace is None or not widget_id:
+        elif role.startswith(("file-notes:", "notes-items:")):
+            scope, widget_id = role.split(":", 1)
+            root = (
+                self._library_file_notes_workspace
+                if scope == "file-notes"
+                else self._library_layout_ref("#library-notes-canvas")
+            )
+            if root is None or not widget_id:
                 return None
             try:
-                return workspace.query_one(f"#{widget_id}", Widget)
+                return root.query_one(f"#{widget_id}", Widget)
             except (NoMatches, QueryError):
                 return None
         elif role.startswith(("media-row:", "media-preview-open:")):
@@ -1987,6 +2377,61 @@ class LibraryNotesController:
                 if str(getattr(row, "template_key", "") or "") == template_key:
                     return row
         return None
+    def _library_notes_trash_focus_target(self, role: str) -> Widget | None:
+        """Resolve a Trash view role against the page now mounted (T8-d).
+
+        - ``trash-previous``/``trash-next``: the pressed control, else the
+          other pager control when the pressed one is now disabled (Next on
+          the last page) -- a disabled button cannot take focus, and Textual
+          would otherwise reset it to a pane grip;
+        - ``trash-restore:<i>``: the Restore at index ``i``, clamped to the
+          last row, so a Restore leaves focus on the row that took its place;
+        - ``trash-back``: Back.
+
+        Whatever has no target falls to the first row, then to Back (the one
+        control an empty Trash still has).
+
+        Args:
+            role: A ``trash-`` semantic role.
+
+        Returns:
+            The control focus belongs on, or ``None`` outside the Trash view.
+        """
+        pager_order = {
+            "trash-previous": (
+                "#library-notes-trash-previous",
+                "#library-notes-trash-next",
+            ),
+            "trash-next": (
+                "#library-notes-trash-next",
+                "#library-notes-trash-previous",
+            ),
+        }.get(role, ())
+        for selector in pager_order:
+            for button in self.query(selector).results(Button):
+                if not button.disabled:
+                    return button
+        if role == "trash-back":
+            for back in self.query("#library-notes-trash-back").results(Button):
+                return back
+        if role == "trash-retry":
+            for retry in self.query("#library-notes-trash-retry").results(Button):
+                return retry
+        rows = list(self.query(".library-notes-trash-restore").results(Button))
+        if rows:
+            index = 0
+            if role.startswith("trash-restore:"):
+                try:
+                    index = int(role.removeprefix("trash-restore:"))
+                except ValueError:
+                    index = 0
+            return rows[min(max(index, 0), len(rows) - 1)]
+        # No rows: a failed read's Retry before Back (review R1 N-2).
+        for retry in self.query("#library-notes-trash-retry").results(Button):
+            return retry
+        for back in self.query("#library-notes-trash-back").results(Button):
+            return back
+        return None
     def _library_notes_fallback_focus_target(
         self, identity: LibraryNotesFocusIdentity
     ) -> Widget | None:
@@ -2035,6 +2480,10 @@ class LibraryNotesController:
         if region == "create":
             return self._library_notes_role_target(
                 dataclasses.replace(identity, semantic_role="create-template:blank")
+            )
+        if region == "trash":
+            return self._library_notes_trash_focus_target(
+                getattr(self, "_trash_focus_role", "") or "trash-restore:0"
             )
         if region == "lasting_add":
             return self._library_notes_role_target(
@@ -2107,7 +2556,9 @@ class LibraryNotesController:
                 body.move_cursor(end, select=start != end)
         self._library_notes_restoring_focus = True
         try:
-            if self.focused is not target:
+            if self.focused is not target and not (
+                self._library_notes_defer_focus_to_app_focus(target)
+            ):
                 exact_scroll = identity.scroll_offset is not None
                 self._library_notes_programmatic_focus_target = target
                 self.set_focus(target, scroll_visible=not exact_scroll)
@@ -2124,26 +2575,79 @@ class LibraryNotesController:
             self._library_notes_pending_focus_identity = None
             self._library_notes_pending_focus_generation = None
         return restored_exact_target
+    def _library_notes_defer_focus_to_app_focus(self, target: Widget) -> bool:
+        """Hand a focus restore made while the TERMINAL is blurred to AppFocus.
+
+        TASK-34000.10 final review (2026-10-22, I-1). Textual clears focus on
+        ``AppBlur`` (``App._watch_app_focus(False)``: ``set_focus(None)``,
+        remembering the widget in ``app._last_focused_on_app_blur``) and on
+        ``AppFocus`` puts it back ONLY while ``screen.focused is None``. A
+        blank note's first save can land inside that window: it recomposes
+        the canvas, which replaces the Inputs, and this restore -- built
+        from an identity captured with nothing focused -- used to land on
+        the body fallback. That left ``focused`` set, so AppFocus did
+        nothing, and a user who typed keywords, switched away for a few
+        seconds and kept typing found the keys in the body.
+
+        While ``app.app_focus`` is False the restore therefore focuses
+        nothing (Textual's invariant for a blurred terminal) and instead
+        points ``_last_focused_on_app_blur`` at the LIVE instance of the
+        widget the user was in -- resolved by id, since the recompose
+        replaced it -- so AppFocus lands there. When that widget cannot be
+        found (nothing was focused, or its id is gone), ``target`` takes
+        the slot, which is where this restore would have put focus anyway.
+
+        Args:
+            target: The widget this restore resolved for the identity.
+
+        Returns:
+            True when the terminal is blurred and the restore was deferred
+            (the caller must not focus); False when the app has focus.
+        """
+        app = getattr(self, "app", None)
+        if app is None or getattr(app, "app_focus", True):
+            return False
+        previous = getattr(app, "_last_focused_on_app_blur", None)
+        # Never hijack another screen's or a modal's own restore slot: when
+        # the remembered widget is still mounted on a DIFFERENT screen, defer
+        # (do not focus) but leave the slot to its owner. A detached widget
+        # (the Input this recompose just replaced) is ours to repoint.
+        if previous is not None and getattr(previous, "is_attached", False):
+            try:
+                foreign = previous.screen is not target.screen
+            except Exception:  # noqa: BLE001 - NoScreen while unmounting
+                foreign = False
+            if foreign:
+                return True
+        live: Widget | None = None
+        previous_id = getattr(previous, "id", None)
+        if previous_id:
+            try:
+                live = self.query_one(f"#{previous_id}", Widget)
+            except (NoMatches, QueryError):
+                live = None
+        app._last_focused_on_app_blur = live if live is not None else target
+        return True
+
     def _restore_library_notes_after_targeted_sync(
-        self, identity: LibraryNotesFocusIdentity
+        self,
+        identity: LibraryNotesFocusIdentity,
+        guard: _LibraryNotesRestoreGuard | None = None,
     ) -> None:
         """Restore portable Notes focus + scroll after a canvas-scoped sync.
 
-        task-15457 review round 1. The whole-screen seam does this through
-        ``_rehydrate_library_notes_after_recompose``; a canvas-scoped sync
-        never reaches ``LibraryScreen.refresh``, so it needs its own entry
-        into the same restore. No ``_LibraryNotesRestoreGuard`` is passed:
-        the guard exists to invalidate a DEFERRED restore that a newer
-        navigation intent has superseded, and this one runs synchronously
-        from the canvas's own ``recompose``, against the state that was
-        captured moments earlier in the same handler.
+        The canvas owns the recompose (task-15457). A late resize repaint
+        carries a guard so newer focus or scroll intent wins.
 
         Args:
             identity: The portable identity captured before the sync.
-
-        Returns:
-            None.
+            guard: The captured resize intent when restoring a resize.
         """
+        if guard is not None and (
+            not self._library_notes_restore_guard_is_current(guard)
+            or self._file_notes_active()
+        ):
+            return
         # task-32052 AC#1: never replay an identity captured on a DIFFERENT
         # surface. ``_sync_library_canvas``'s own skip only watches the WORK
         # pane's mode, so a list -> create switch slipped through and the
@@ -2153,42 +2657,65 @@ class LibraryNotesController:
             return
         # Focus FIRST and synchronously: the callback runs from the canvas's
         # own ``recompose``, so focus is restored before any frame in which
-        # it could be seen sitting outside the canvas.
-        self._restore_library_notes_focus_identity(identity)
-        # Scroll SECOND and deferred. The restore above already attempts it,
-        # but at this point the freshly mounted children have not been laid
-        # out yet -- the container's max scroll is still 0, so ``scroll_to``
-        # clamps the offset away (measured: a 12-row offset restored as 0).
-        # The whole-screen seam never hits this because it restores from
-        # ``call_after_refresh``, i.e. after a display refresh; re-applying
-        # from the same primitive here gives the offset a laid-out container
-        # to land in. Idempotent, so the earlier attempt costs nothing.
-        self.call_after_refresh(self._restore_library_notes_scroll_offset, identity)
+        # it could be seen sitting outside the canvas. Not while the list
+        # entry channel is armed: it owns focus then, as it does for Media
+        # (``_restore_library_media_focus``). A resident Notes canvas
+        # repainted by a Media -> Notes switch otherwise replayed an identity
+        # captured with nothing focused, the filter, over the entry's first
+        # row (TASK-41129 review r15lf-rev1).
+        # TASK-41600: a reachable control the user last clicked or Tabbed to
+        # (a pane grip, the source buttons), even during this repaint, keeps
+        # focus; it has no role, so replaying it moved focus to the filter.
+        # Textual's reset onto a grip is still restored, and so is a text
+        # field: the rail search box is TASK-34000.89's.
+        focused = self.focused
+        untouched = (
+            focused is not None
+            and focused is getattr(self._screen, "_library_input_focus", None)
+            and focused in self.focus_chain
+            and not isinstance(focused, (Input, TextArea))
+        )
+        if not (
+            getattr(self._screen, "_library_pending_list_entry_focus", False)
+            or untouched
+            # TASK-41601: Folder files hides this canvas; its identity would
+            # land on a hidden Database control.
+            or self._file_notes_active()
+        ):
+            self._restore_library_notes_focus_identity(identity, guard)
+            # Review r15lf-rev3: name this landing; an entry armed by the
+            # sync's own ``then`` must not be revoked by its focus event.
+            self._screen._library_entry_restore_landing = self.focused
+        # A freshly mounted list has no scroll range until layout. The
+        # resize path also watches the owner if that layout arrives later.
+        if guard is None:
+            self.call_after_refresh(self._restore_library_notes_scroll_offset, identity)
+        else:
+            self.call_after_refresh(
+                self._restore_library_notes_scroll_after_layout, identity, guard
+            )
+
     def _restore_library_notes_scroll_offset(
         self,
         identity: LibraryNotesFocusIdentity,
         guard: _LibraryNotesRestoreGuard | None = None,
-    ) -> None:
-        """Apply only the named owner's portable offset, without changing focus."""
+    ) -> Widget | None:
+        """Apply the owner's offset without moving focus; the owner if it clamped."""
         if not self._library_notes_restore_guard_is_current(guard):
-            return
-        owner_region = (
-            "rail" if identity.stage == "rail" else self._library_notes_focus_region()
-        )
+            return None
+        owner_region = "rail" if identity.stage == "rail" else identity.region
         owner = self._library_notes_scroll_owner(owner_region)
         if identity.semantic_role.startswith(("media-row:", "media-preview-open:")):
             try:
                 owner = self.query_one("#library-media-row-scroll", Widget)
             except (NoMatches, QueryError):
                 owner = None
-        if owner is not None and identity.scroll_offset is not None:
-            owner.scroll_to(
-                x=identity.scroll_offset[0],
-                y=identity.scroll_offset[1],
-                animate=False,
-                force=True,
-                immediate=True,
-            )
+        if owner is None or identity.scroll_offset is None:
+            return None
+        x, y = identity.scroll_offset
+        owner.scroll_to(x=x, y=y, animate=False, force=True, immediate=True)
+        held = (round(owner.scroll_x), round(owner.scroll_y)) == (x, y)
+        return None if held else owner
     def _release_library_notes_focus_after_snapshot(self) -> None:
         """Complete a Back focus handoff after its source refresh settles."""
         if (
@@ -2487,6 +3014,7 @@ class LibraryNotesController:
         if source == self._library_notes_source:
             return False
         self._library_notes_source = source
+        self._library_notes_focus_intent_generation += 1
         self._dispatch_library_notes_work_session(
             NotesWorkSessionEvent.AUTHORITY_CHANGED,
             sync_layout=False,
@@ -2537,6 +3065,10 @@ class LibraryNotesController:
         width = shell.region.width
         if width <= 0:
             return
+        # TASK-41601: the workspace learns its width from its own Resize,
+        # which can arrive after this first sync. Its stale narrow flag opened
+        # the Files pane at 80 columns for a frame, and focus landed in it.
+        workspace._apply_responsive_layout(workspace.size.width)
         previous = self._library_file_notes_reader_layout
         if (
             previous.reader_width == 0
@@ -2688,10 +3220,27 @@ class LibraryNotesController:
             return
         self._library_notes_restoring_focus = True
         try:
-            self._restore_library_notes_scroll_offset(expected, guard)
+            clamped = self._restore_library_notes_scroll_offset(expected, guard)
         finally:
             self._library_notes_restoring_focus = False
+        if clamped is not None:
+            # TASK-40299: on a busy loop the owner can still be unlaid out here
+            # (0 wide, no range) and the offset clamps to 0; rerun on its layout.
+            clamped._library_notes_layout_retry = (expected, guard)
+            if not getattr(clamped, "_library_notes_layout_observed", False):
+                clamped._library_notes_layout_observed = True
+                self.watch(
+                    clamped,
+                    "virtual_size",
+                    partial(self._retry_library_notes_scroll_on_layout, clamped),
+                    init=False,
+                )
         self._record_library_notes_presented_focus(expected, guard)
+    def _retry_library_notes_scroll_on_layout(self, owner: Widget) -> None:
+        """Rerun a clamped after-layout restore once its owner lays out."""
+        retry, owner._library_notes_layout_retry = owner._library_notes_layout_retry, None
+        if retry is not None:
+            self._restore_library_notes_scroll_after_layout(*retry)
     def _record_library_notes_presented_focus(
         self,
         expected: LibraryNotesFocusIdentity,
@@ -2710,14 +3259,7 @@ class LibraryNotesController:
             self._library_notes_last_presented_focus = current
             self._library_notes_interaction_focus = current
     def _install_library_notes_scroll_observers(self) -> None:
-        """Watch current named scroll owners only while their mounted tree lives.
-
-        TASK-23025: probe only regions the current route can mount. Every
-        non-rail region here is a Notes-workflow surface (Database Notes or
-        File Notes canvases); outside those routes each probe was a
-        guaranteed-failing whole-tree ``query_one`` walk, seven of them per
-        focus change on the landing/list routes.
-        """
+        """Watch only scroll owners the current route can mount (TASK-23025)."""
         regions: tuple[str, ...] = ("rail",)
         if self._library_notes_compact_workflow_active():
             regions = (
@@ -2751,6 +3293,7 @@ class LibraryNotesController:
                 partial(self._queue_library_notes_scroll_interaction, owner),
                 init=False,
             )
+
     def _queue_library_notes_scroll_interaction(
         self, owner: Widget, old_value: float, new_value: float
     ) -> None:
@@ -2762,15 +3305,22 @@ class LibraryNotesController:
         )
         stage = self._library_notes_focus_stage(self.focused)
         region = "rail" if stage == "rail" else self._library_notes_focus_region()
-        relevant = self._library_notes_workflow_active() or stage == "rail"
-        user_intent = bool(
+        active = self._library_notes_workflow_active()
+        user_intent = (
             not programmatic
-            and relevant
-            and self._library_notes_scroll_owner(region) is owner
+            and (active or stage == "rail")
+            and (
+                self._library_notes_scroll_owner(region) is owner
+                or (
+                    active
+                    and any(
+                        self._library_notes_scroll_owner(pane) is owner
+                        for pane in ("rail", "navigator")
+                    )
+                )
+            )
         )
         if user_intent:
-            # Invalidate any older deferred resize/recompose restore before
-            # its callback can overwrite this explicit scroll interaction.
             self._library_notes_scroll_intent_generation += 1
         self.call_later(
             self._record_library_notes_scroll_interaction,
@@ -2778,6 +3328,7 @@ class LibraryNotesController:
             epoch,
             user_intent,
         )
+
     def _record_library_notes_scroll_interaction(
         self, owner: Widget, epoch: int, user_intent: bool
     ) -> None:
@@ -2875,8 +3426,8 @@ class LibraryNotesController:
         identity = self._remember_library_notes_responsive_focus(identity)
         self._transition_library_notes_presentation(compact, identity)
     def _mark_library_notes_user_interaction(self) -> None:
-        """End resize suppression only when a real input event can own changes."""
-        self._library_notes_resize_settling = False
+        """Real input ends resize suppression and a leaked restore guard (TASK-32171)."""
+        self._library_notes_resize_settling = self._library_notes_restoring_focus = False
     def _apply_library_notes_footer_context(self) -> None:
         """Persist region help and hide only compact Notes ancillary indicators."""
         shortcuts = self._library_notes_footer_shortcuts()
@@ -3040,9 +3591,22 @@ class LibraryNotesController:
             self._apply_library_note_presentation_state()
             self._focus_library_note_control("#library-note-context")
             return
+        if self._library_notes_select_mode and self._notes_state.select_actions_visible:
+            # TASK-34000.29 (N-14): an open Actions… chooser closes first and
+            # hands focus back to its opener; select mode stays.
+            self._notes_state.select_actions_visible = False
+            _sync_library_canvas(
+                self,
+                "notes",
+                then=lambda: self._focus_library_note_control(
+                    "#library-notes-select-actions"
+                ),
+            )
+            return
         if self._library_notes_select_mode:
             self._library_notes_select_mode = False
             self._library_notes_row_selection.clear()
+            self._notes_state.select_actions_visible = False
             _sync_library_canvas(
                 self,
                 "notes",
@@ -3093,17 +3657,33 @@ class LibraryNotesController:
             await self._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
             return
         if self._library_notes_view in {"lasting_add", "lasting_roots"}:
+            # TASK-34000.40 fix round 1 (review R0 I-1): Escape goes where the
+            # visible back control goes -- "‹ Sync folders" for a review opened
+            # from Manage sync folders. A running step keeps the key inert, as
+            # ``_exit_library_notes_lasting_sync`` does.
+            if (
+                LibraryNotesController._library_notes_lasting_back_returns_to_roots(self)
+                and self._library_notes_sync_controller.snapshot.phase
+                not in {"checking", "activating"}
+            ):
+                LibraryNotesController._return_to_library_notes_sync_roots(self)
+                return
             await self._exit_library_notes_lasting_sync()
             return
         if self._library_notes_view == "import":
+            # TASK-34000.40 N-34 (AC#5): Escape is "‹ Notes" -- a navigation
+            # key may not stop a half-imported folder. A running import keeps
+            # running; the toolbar's "View import" re-enters it, progress and
+            # "Cancel import" included. Ruling T10-c: a running CHECK still
+            # cancels, because one that finished while the user was away would
+            # be lost (Add from files ▸ Import once starts a new selection) and
+            # a check writes nothing.
             phase = self._library_note_import_controller.snapshot.phase
-            if phase in {NoteImportPhase.CHECKING, NoteImportPhase.IMPORTING}:
+            if phase is NoteImportPhase.CHECKING:
                 self._library_note_import_controller.cancel()
                 return
             self._library_notes_view = "list"
-            _sync_library_canvas(
-                self, "notes", then=self._focus_library_notes_filter_input
-            )
+            _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
             return
         if self._library_notes_sort_choices_visible:
             self._library_notes_sort_choices_visible = False
@@ -3247,31 +3827,41 @@ class LibraryNotesController:
         if projection is None:
             return None
         return projection.row(self._library_notes_tree_selected_placement_id)
-    def _library_notes_folder_target_options(
-        self, *, exclude_folder_id: str | None = None
-    ) -> tuple[tuple[str, str], ...]:
-        """Return bounded loaded folder choices, excluding a moved subtree."""
-        folders = {
-            folder.folder_id: folder
-            for state in self._library_notes_tree_branches.values()
-            if state.key.slice_kind == "folders"
-            for folder in state.items
-            if isinstance(folder, NoteFolder)
-        }
-        excluded_path = (
-            folders[exclude_folder_id].normalized_path
-            if exclude_folder_id in folders
-            else ""
+    async def _page_library_notes_folder_targets(
+        self,
+        query: str,
+        offset: int,
+        *,
+        exclude_subtree_of: str | None = None,
+    ) -> NoteFolderChildPage:
+        """One folder-picker page over EVERY active folder (TASK-34000.28, N-23).
+
+        Replaces ``_library_notes_folder_target_options``, which offered only
+        the folders this visit's tree had loaded -- so a nested folder under a
+        collapsed parent could not be chosen. The picker
+        (``LibraryNoteFolderTargetDialog``) calls this as its loader.
+
+        Args:
+            query: The picker's filter text, matched anywhere in a path.
+            offset: Zero-based offset into the path order.
+            exclude_subtree_of: The folder being moved, offered neither itself
+                nor beneath itself; ``None`` for a note placement.
+
+        Returns:
+            The scope service's exact page of matching folders.
+        """
+        from ...Widgets.Library.library_note_folder_dialog import (
+            FOLDER_TARGET_PAGE_SIZE,
         )
-        choices = [
-            (folder.path.strip("/").replace("/", " / "), folder.folder_id)
-            for folder in folders.values()
-            if folder.folder_id != exclude_folder_id
-            and not (
-                excluded_path and folder.normalized_path.startswith(f"{excluded_path}/")
-            )
-        ]
-        return tuple(sorted(choices, key=lambda item: (item[0].casefold(), item[1])))
+
+        return await self.app_instance.notes_scope_service.page_note_folders(
+            scope="local_note",
+            query=query,
+            limit=FOLDER_TARGET_PAGE_SIZE,
+            offset=offset,
+            exclude_subtree_of=exclude_subtree_of,
+            user_id=self._library_notes_user_id(),
+        )
     def _remove_library_note_source_record(self, note_id: str) -> None:
         """Patch one successful delete into the cached Notes rows and count."""
         target_id = str(note_id)
@@ -3319,7 +3909,12 @@ class LibraryNotesController:
             "import_receipt_available": (
                 self._library_note_import_controller.snapshot.can_revisit_receipt
             ),
-            "lasting_sync_snapshot": self._library_notes_lasting_sync_snapshot,
+            # Class-forwarded: the kwargs tests run this method on a fake.
+            "lasting_sync_snapshot": (
+                LibraryNotesController._library_notes_lasting_snapshot_for_canvas(
+                    self
+                )
+            ),
             "tree_projection": tree_projection,
             "tree_selected_placement_id": getattr(
                 self, "_library_notes_tree_selected_placement_id", ""
@@ -3429,15 +4024,54 @@ class LibraryNotesController:
                 else LibraryEntryReconcileResult.FAILED
             )
         return None
+
+    def defer_initial_note_load(self, note_id: str) -> None:
+        """Start a deep-linked note's deadline after the destination paints.
+
+        Args:
+            note_id: Exact initial target, valid only while its route remains current.
+        """
+
+        route_key = self._library_entry_route_key()
+
+        def load_initial_note() -> None:
+            if (
+                self.is_mounted
+                and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+                and self._library_entry_route_key() == route_key
+                and self._selected_note_id == note_id
+                and self._library_notes_view == "editor"
+                and self._library_notes_source == LIBRARY_NOTES_SOURCE_DATABASE
+                and self._library_note_session.snapshot is None
+            ):
+                self.run_worker(
+                    self._refresh_library_note_detail(note_id, entry_origin=True),
+                    exclusive=True,
+                    group="library_note_detail",
+                )
+
+        self.call_after_refresh(load_initial_note)
+
     def _begin_library_note_load(
-        self, note_id: str, *, entry_origin: bool = False
+        self,
+        note_id: str,
+        *,
+        entry_origin: bool = False,
+        link_origin: tuple[str, str] | None = None,
     ) -> None:
-        """Reset presentation, invalidate old work, and start one editor load."""
+        """Reset presentation, invalidate old work, and start one editor load.
+
+        ``link_origin`` (TASK-34000.28 N-21) is the ``(note_id, title)`` a
+        followed link came from; every other open passes none and clears it.
+        """
         navigation_generation = self._supersede_library_notes_navigation()
+        self._reset_library_note_facts()
+        self._notes_state.link_origin = link_origin
         self._library_note_session.close_session()
         self._clear_finished_library_notes_operation()
         self._selected_note_id = note_id
         self._library_notes_view = "editor"
+        self._notes_state.clear_vetoed_field()  # TASK-34000.10 fix round 1 (M-6): a mark never crosses notes
         self._library_note_load_state = "loading"
         self._library_note_load_message = ""
         self._library_note_autosave_state = "idle"
@@ -3449,9 +4083,6 @@ class LibraryNotesController:
         self._library_note_delete_origin_preview = False
         self._library_note_delete_origin_scroll = None
         self._library_note_editor_armed = False
-        self._library_notes_backlinks = ()
-        self._library_notes_backlinks_status = "loading"
-        self._library_note_location = ("", "")
         self._apply_library_notes_stage_visibility()
         self.run_worker(
             self._refresh_library_note_detail(
@@ -3461,6 +4092,41 @@ class LibraryNotesController:
             exclusive=True,
             group="library_note_detail",
         )
+        self._start_library_note_fact_loads(note_id)
+        self.run_worker(
+            self._locate_library_notes_tree_target(
+                note_id=note_id,
+                focus=False,
+                navigation_generation=navigation_generation,
+            ),
+            exclusive=True,
+            group="library_notes_locator",
+        )
+    def _reset_library_note_facts(self) -> None:
+        """Forget every per-note fact the previous note left behind.
+
+        TASK-34000.29 (N-26): the one reset for both ways a note opens --
+        ``_begin_library_note_load`` and ``LibraryScreen._create_library_
+        note`` -- so a created note never shows the last note's "Linked
+        from" rows or location, nor its link-back origin (TASK-34000.28).
+        """
+        self._notes_state.link_origin = None
+        self._library_notes_backlinks = ()
+        self._library_notes_backlinks_status = "loading"
+        self._library_note_location = ("", "", False)
+        # Fix round 1 (M-12): the Escape latch is one note's; it does not
+        # survive a note switch. Final fix round (M-1): neither does a
+        # candidate load still in flight -- the dismiss bumps the generation
+        # so an answer landing after the switch never opens the picker on
+        # the next note and arms Enter routing there.
+        self._library_notes_link_picker_latch = None
+        self._dismiss_library_note_link_picker(self._library_note_body_or_none())
+    def _start_library_note_fact_loads(self, note_id: str) -> None:
+        """Start the backlink and location lookups for the open ``note_id``.
+
+        Both settle through the real queries (TASK-34000.29 N-26): a
+        brand-new note can already be linked to by a typed ``[[Title]]``.
+        """
         self.run_worker(
             self._load_library_note_backlinks(note_id),
             exclusive=True,
@@ -3470,15 +4136,6 @@ class LibraryNotesController:
             self._load_library_note_location(note_id),
             exclusive=True,
             group="library_note_location",
-        )
-        self.run_worker(
-            self._locate_library_notes_tree_target(
-                note_id=note_id,
-                focus=False,
-                navigation_generation=navigation_generation,
-            ),
-            exclusive=True,
-            group="library_notes_locator",
         )
     async def _load_library_note_backlinks(self, note_id: str) -> None:
         """Fill Info's "Linked from" list for one opening note (task-32145).
@@ -3522,81 +4179,17 @@ class LibraryNotesController:
         )
         self._library_notes_backlinks_status = status
         self._apply_library_note_presentation_state()
-    async def _load_library_note_location(self, note_id: str) -> None:
-        """Answer "where does this note live?" for the header (task-32640).
+    async def _load_library_note_location(
+        self, note_id: str, *, after_save: bool = False
+    ) -> None:
+        """Answer "where does this note live, and is it in step?" (task-32640).
 
-        Its own worker, like the backlink lookup beside it: the detail load
-        owns how fast the editor appears, and one binding read plus one
-        ``stat`` has no business delaying that.
-
-        Both facts are read LIVE every time this runs -- the binding from
-        the sync runtime, the write time from the file itself -- rather than
-        being carried on the note record, which is what a note looked like
-        when it was opened.
-
-        It is re-run when a save settles
-        (``_apply_library_note_saved_presentation``), but that re-read RACES
-        the write: a save only ``schedule_hint``s the root (task-32604), and
-        the file is written by a later background pass. So right after your
-        own save the row usually still names the PREVIOUS write time, and
-        nothing re-runs it until the note is reopened or saved again. That
-        is accurate -- the file really has not been written yet -- and it is
-        the honest half of what this row exists to show; it is not "fresh
-        after every save", and the task notes and guide say so in those
-        words. Re-running on the sync pass itself is task-32633's ground.
-
-        A runtime that is absent, inert or not yet started answers ""; the
-        header then says the note is in the Library database only, which is
-        what "no root is keeping this note in a file" means.
-
-        Args:
-            note_id: The note whose file, if any, to name.
+        Its own worker, like the backlink lookup beside it. The body lives in
+        ``library_notes_sync_attention`` (TASK-34000.2), which also says when
+        the note's sync folder is held for attention and, after a save, waits
+        for the pass that save hinted before it re-reads.
         """
-        if not note_id:
-            return
-        runtime = getattr(self.app_instance, "notes_sync_runtime_owner", None)
-        locate = getattr(runtime, "note_file_location", None)
-        path = ""
-        if callable(locate):
-            try:
-                path = str(await locate(note_id) or "")
-            except Exception as error:  # noqa: BLE001 - one header row
-                # Metadata only: this line is about a file path, and a path
-                # is exactly what must not reach a log.
-                logger.debug(
-                    "library_note_location_failed", error_type=type(error).__name__
-                )
-                path = ""
-        written = await asyncio.to_thread(self._note_file_written_label, path)
-        if note_id != self._selected_note_id or self._library_notes_view != "editor":
-            return
-        self._library_note_location = (path, written)
-        self._apply_library_note_presentation_state()
-
-    @staticmethod
-    def _note_file_written_label(path: str) -> str:
-        """Local "when the file was last written", or "" if it cannot be read.
-
-        The file's own mtime, not a record of our writes: a vault edited in
-        Obsidian and a note saved here are the same question to the reader,
-        and only the filesystem answers both.
-        """
-        if not path:
-            return ""
-        try:
-            modified = os.stat(path).st_mtime
-        except OSError:
-            return ""
-        # Local time in the codebase's established absolute-timestamp
-        # spelling -- the same one ``_absolute_local_label`` gives Info's
-        # Created/Modified rows, so the header and Info cannot disagree
-        # about which clock they are on. Built tz-aware, then localised,
-        # rather than through a naive ``fromtimestamp``.
-        return (
-            datetime.fromtimestamp(modified, tz=UTC)
-            .astimezone()
-            .strftime("%Y-%m-%d %H:%M")
-        )
+        await notes_sync_attention.load_library_note_location(self, note_id, after_save=after_save)
 
     @on(Button.Pressed, ".library-note-backlink")
     async def handle_library_note_backlink(self, event: Button.Pressed) -> None:
@@ -3614,15 +4207,44 @@ class LibraryNotesController:
         note_id = str(getattr(event.button, "note_id", "") or "")
         if not note_id or self._library_notes_mutation_fenced():
             return
+        await self._open_library_note_from_link(note_id, link_origin=True)
+    async def _open_library_note_from_link(
+        self, note_id: str, *, link_origin: bool
+    ) -> None:
+        """Flush, then open ``note_id`` -- the backlink, note-link and link-back way.
+
+        TASK-34000.28 (N-21): a followed link records the note it left as the
+        new editor's ``‹ <title>`` origin; the ``‹`` control itself opens with
+        none, so the way back is one hop. A vetoed flush keeps the user where
+        they are.
+        """
         note_flush = await self._flush_library_note_save()
         if note_flush.kind is not NoteFlushOutcomeKind.PERMITTED:
             return
+        snapshot = self._library_note_session.snapshot
+        origin = (
+            (snapshot.note_id, snapshot.title or "Untitled")
+            if link_origin and snapshot is not None and snapshot.note_id
+            else None
+        )
         self._library_notes_notice = ""
         self._library_note_pending_blank_gc_id = None
         self._library_note_session_blank_id = None
         self._library_note_title_user_edited = False
-        self._begin_library_note_load(note_id)
+        self._begin_library_note_load(note_id, link_origin=origin)
         _sync_library_canvas(self, "notes")
+    @on(Button.Pressed, "#library-note-link-back")
+    async def handle_library_note_link_back(self, event: Button.Pressed) -> None:
+        """Return to the note a followed link came from (TASK-34000.28 N-21).
+
+        Args:
+            event: Press of the editor heading's ``‹ <title>`` control.
+        """
+        event.stop()
+        origin = self._notes_state.link_origin
+        if origin is None or self._library_notes_mutation_fenced():
+            return
+        await self._open_library_note_from_link(origin[0], link_origin=False)
     @on(LibraryNoteWorkPane.EditorReady)
     def handle_library_note_work_pane_editor_ready(
         self, event: LibraryNoteWorkPane.EditorReady
@@ -3638,7 +4260,54 @@ class LibraryNotesController:
             return
         self._arm_library_note_editor()
         if self._library_note_session.untouched_create_token is not None:
+            self._focus_library_note_caret_for_create()
+
+    def _focus_library_note_caret_for_create(self) -> None:
+        """Land the caret where the latest create asked (TASK-34000.25).
+
+        Every create landed on the title: it is the seed, so it is the
+        first thing to type. The Media Reader's Note action already has
+        the document's title and opens the body with the source line, so
+        it asks for the END of the body instead (``create_caret ==
+        "body-end"``). Called from both the create projection and the
+        editor-ready hook, which race to focus a control; reading one
+        state field keeps them in agreement whichever runs last.
+        """
+        if self._library_notes_create_caret != "body-end":
             self._focus_library_note_control("#library-note-title")
+            return
+        try:
+            body = self.query_one("#library-note-body", TextArea)
+        except (NoMatches, QueryError):
+            return
+        body.move_cursor(body.document.end)
+        body.focus()
+
+    def _start_library_note_from_media_source(
+        self, *, title: str, content: str
+    ) -> None:
+        """Commit and open one note that names a Media item (TASK-34000.25).
+
+        The Media Reader's Note action: the same create seam as Blank note
+        and the templates (``_create_library_note`` -- one create token,
+        one mutation interlock), with the document's title, the source
+        line as the body and the caret after it. NOT a session blank
+        (``blank=False``): like a template, the note already carries text
+        the user asked for, so an untouched one is kept, not GC'd.
+        """
+        create_token = self._begin_library_note_create()
+        if create_token is None:
+            return
+        self.run_worker(
+            self._create_library_note(
+                title=title,
+                content=content,
+                create_token=create_token,
+                caret_at_end=True,
+            ),
+            exclusive=True,
+            group="library_note_mutation",
+        )
     def _reset_library_note_editor_state(self) -> None:
         """Clear all in-canvas Library note editor/save state.
 
@@ -3651,10 +4320,12 @@ class LibraryNotesController:
         if self._library_notes_view != "import":
             self._library_notes_view = "list"
         self._selected_note_id = ""
+        self._notes_state.link_origin = None  # TASK-34000.28: a plain exit
         self._library_note_load_state = "idle"
         self._library_note_load_message = ""
         self._library_note_autosave_state = "idle"
         self._library_note_shortcut_status = ""
+        self._notes_state.clear_vetoed_field()  # TASK-34000.10 fix round 1 (M-6)
         self._library_note_confirming_delete = False
         self._library_note_preview = False
         self._library_note_context = False
@@ -3725,6 +4396,7 @@ class LibraryNotesController:
         if self._library_note_session.mutate(title=event.value):
             self._library_note_pending_blank_gc_id = None
             self._library_note_shortcut_status = ""
+            self._notes_state.clear_vetoed_field("title")  # TASK-34000.10 fix round 1 (M-5)
             self._schedule_library_note_autosave()
             self._apply_library_note_presentation_state()
     @on(TextArea.Changed, "#library-note-body")
@@ -3742,8 +4414,634 @@ class LibraryNotesController:
         if self._library_note_session.mutate(body=event.text_area.text):
             self._library_note_pending_blank_gc_id = None
             self._library_note_shortcut_status = ""
+            self._notes_state.clear_vetoed_field("body")  # TASK-34000.10 fix round 1 (M-5)
             self._schedule_library_note_autosave()
             self._apply_library_note_presentation_state()
+        # TASK-34000.11 (AC#1): after the draft mutation, never before it --
+        # the picker reads the text the session now holds. A typed edit is
+        # the ONE thing that opens the picker (final fix round, C-1 (b)).
+        self._sync_library_note_link_picker(event.text_area, typed=True)
+    @on(TextArea.SelectionChanged, "#library-note-body")
+    def handle_library_note_body_selection_changed(
+        self, event: TextArea.SelectionChanged
+    ) -> None:
+        """Keep an OPEN ``[[`` picker in step with the caret (TASK-34000.11).
+
+        An arrow key or a click moves the caret without a ``Changed``. Final
+        fix round (C-1 (b)): a caret move never opens a closed picker --
+        Home/Right into a stored ``[[Title]](note://id)`` used to open it and
+        Enter then rewrote the link to another note. While the picker is
+        open (or its first load is in flight) the move re-anchors it, narrows
+        it to the text now between ``[[`` and the caret, and closes it once
+        the caret leaves the context. With nothing open and nothing in
+        flight this is one attribute read per caret move -- no DOM query, no
+        line parse (I-1).
+
+        Args:
+            event: The body's selection event, which carries the TextArea.
+        """
+        if (
+            self._library_note_presentation_syncing
+            or not self._library_note_editor_armed
+            or self._library_notes_link_picker_request is None
+        ):
+            return
+        self._sync_library_note_link_picker(event.text_area, typed=False)
+
+    # ------------------------------------------------------------------
+    # TASK-34000.11: the ``[[`` link picker, typed-title links, Preview links
+    # ------------------------------------------------------------------
+
+    def _library_note_link_picker_or_none(self) -> LibraryNoteLinkPicker | None:
+        """The mounted picker, or ``None`` outside the note editor.
+
+        ``query_one`` by id (final fix round, I-1): an id lookup is a dict
+        read (0.2 us; 33 us on a miss), where ``self.query(...).first()``
+        walked the whole screen DOM (607 us) -- four of those per body
+        keystroke made 2.5 ms, picker or no picker.
+        """
+        try:
+            return self.query_one("#library-note-link-picker", LibraryNoteLinkPicker)
+        except NoMatches:
+            return None
+
+    def _library_note_body_or_none(self) -> NoteEditorTextArea | None:
+        try:
+            return self.query_one("#library-note-body", NoteEditorTextArea)
+        except NoMatches:
+            return None
+
+    def _library_note_link_picker_claims_tab(self) -> bool:
+        """Whether the open insert-mode picker owns Tab right now.
+
+        The body's Tab is a PRIORITY binding (``_NOTE_FIELD_TAB_BINDINGS``),
+        resolved by the App before the key reaches ``NoteEditorTextArea.
+        on_key``; the screen's ``check_action`` deactivates ``focus_next``
+        on this answer so Tab can accept the highlighted row instead.
+        Asked on EVERY Tab anywhere in the Library: with no completion
+        requested it answers from one attribute (I-1).
+        """
+        if self._library_notes_link_picker_request is None:
+            return False
+        picker = self._library_note_link_picker_or_none()
+        body = self._library_note_body_or_none()
+        return (
+            picker is not None
+            and picker.is_open
+            # Fix round 2 (R2-2): over a hint row ("No note titled …", "Keep
+            # typing…") the body does not intercept Tab either, so the claim
+            # must lapse too or Tab did nothing at all.
+            and picker.has_rows
+            and picker.mode == "insert"
+            and body is not None
+            and self.focused is body
+            # Fix round 5: a Tab right behind a terminal resize (before the
+            # screen's batched Resize closed the picker) moves focus as if
+            # no picker were open -- the same rule the body's ``on_key``
+            # applies to Enter.
+            and not body.link_picker_terminal_changed()
+        )
+
+    def _close_library_note_link_picker(self, body: NoteEditorTextArea | None) -> None:
+        """Hide the picker and forget the completion it was answering.
+
+        ``link_picker_request`` is the one flag the hot paths read (I-1): a
+        caret move, a Tab or a resize with it ``None`` costs an attribute
+        read and nothing else.
+        """
+        self._library_notes_link_picker_request = None
+        picker = self._library_note_link_picker_or_none()
+        if picker is not None:
+            picker.hide()
+        if body is not None:
+            body.link_picker_open = False
+            body.link_picker_has_rows = False
+            body.link_picker_terminal = None
+
+    def _sync_library_note_link_picker(
+        self, body: NoteEditorTextArea | Any, *, typed: bool
+    ) -> None:
+        """Open, narrow, re-anchor or close the picker for the caret's context.
+
+        ``None`` context -> close (superseding any load in flight, R2-3) and
+        clear the Escape latch. A context whose ``start`` equals the latched
+        one -> stay closed (the Console rule: Escape keeps the picker away
+        until the context changes). A context whose ``start`` differs from
+        the one requested -> the old completion ENDED: close it, and only a
+        typed edit opens the new one. Otherwise, when ``typed`` or when a
+        picker is already open on this context: ask the loader for rows --
+        once per distinct ``(start, query)``, so the ``SelectionChanged`` +
+        ``Changed`` pair one keystroke posts starts ONE candidate load (I-1,
+        M-6) -- and re-anchor the box under the caret.
+
+        Args:
+            body: The note body.
+            typed: ``True`` from ``TextArea.Changed`` (an edit), ``False``
+                from ``SelectionChanged`` (a caret move). Final fix round,
+                C-1 (b): only a typed edit opens a closed picker; a caret
+                move never does, so Home/Right/Down/Enter over a stored link
+                leave it exactly as it was.
+        """
+        picker = self._library_note_link_picker_or_none()
+        if picker is None or not isinstance(body, NoteEditorTextArea):
+            return
+        if picker.is_open and picker.mode == "follow":
+            return
+        requested = self._library_notes_link_picker_request
+        context = wikilink_completion_context(body.text, body.cursor_location)
+        if context is None:
+            self._library_notes_link_picker_latch = None
+            if requested is not None or picker.is_open:
+                # Fix round 2 (R2-3): supersede an in-flight load too, or its
+                # answer opened the picker on a line with no ``[[`` (Enter
+                # landing between the ``[[Lisb`` sync and its answer). With
+                # nothing requested there is nothing to close (I-1).
+                self._dismiss_library_note_link_picker(body)
+            return
+        query, start = context
+        if self._library_notes_link_picker_latch == start:
+            if requested is not None or picker.is_open:
+                self._dismiss_library_note_link_picker(body)
+            return
+        if requested is not None and requested[0] != start:
+            # Another ``[[`` is another completion: the one on show ended.
+            self._dismiss_library_note_link_picker(body)
+            requested = None
+        if requested is None and not typed:
+            return
+        if requested == (start, query):
+            # The same completion this keystroke already asked for (or the
+            # rows on show answer): re-anchor only.
+            if picker.is_open:
+                self._anchor_library_note_link_picker(picker, body)
+            return
+        # Fix round 1 (M-12): a DIFFERENT context clears the latch (another
+        # line, a fresh ``[[``); it used to clear only when no context was
+        # left, so Escape on line 0 kept the picker shut on line 1.
+        self._library_notes_link_picker_latch = None
+        self._library_notes_link_picker_generation += 1
+        generation = self._library_notes_link_picker_generation
+        self._library_notes_link_picker_request = (start, query)
+        # A held accept belongs to the context it was pressed in (I-2).
+        picker.accept_pending_for = None
+        if picker.is_open:
+            self._anchor_library_note_link_picker(picker, body)
+        self.run_worker(
+            self._load_library_note_link_candidates(query, generation),
+            exclusive=True,
+            group="library_note_link_picker",
+        )
+
+    @staticmethod
+    def _library_note_caret_cell(body: NoteEditorTextArea) -> tuple[int, int] | None:
+        """The caret's screen cell, or ``None`` when it is not visible inside
+        the body's content region (scrolled off, or off the screen) -- the
+        R3-2 rule: a picker is never anchored to a caret the user cannot see.
+        """
+        try:
+            offset = body.cursor_screen_offset
+            content = body.content_region
+        except Exception:  # noqa: BLE001 - a detached body has no screen cell
+            return None
+        x, y = int(offset.x), int(offset.y)
+        if not (content.y <= y < content.bottom and content.x <= x <= content.right):
+            return None
+        return (x, y)
+
+    def _dismiss_library_note_link_picker(self, body: NoteEditorTextArea | None) -> None:
+        """Close the picker and supersede any load in flight (R3-2, R4-3,
+        fix round 5): the one close path for a caret the user cannot see
+        and for a resize."""
+        self._library_notes_link_picker_generation += 1
+        self._close_library_note_link_picker(body)
+
+    def _anchor_library_note_link_picker(
+        self, picker: LibraryNoteLinkPicker, body: NoteEditorTextArea
+    ) -> None:
+        """Put the picker's top-left under the caret, inside the editor pane,
+        or close it when the caret is not visible (R3-2)."""
+        try:
+            pane = self.query_one("#library-note-editor-region")
+        except NoMatches:
+            pane = body
+        cell = self._library_note_caret_cell(body)
+        if cell is None:
+            self._dismiss_library_note_link_picker(body)
+            return
+        picker.reposition(
+            pane,
+            cell=cell,
+            cell_provider=lambda: self._library_note_caret_cell(body),
+            # Fix round 4 (R4-3): the picker's own re-anchor pass closes
+            # through here too, never by hiding itself.
+            on_caret_lost=lambda: self._dismiss_library_note_link_picker(body),
+        )
+
+    def close_library_note_link_picker_on_resize(self) -> None:
+        """Close the open INSERT picker on the screen's ``Resize`` (fix round 5).
+
+        A terminal resize moves the caret on screen and restages the Notes
+        layout over several refreshes; keeping a completion box alive
+        through that took four rounds of timing machinery (settle chains,
+        a veil, a wall-clock floor) that froze the UI and let keys fall
+        through. The durable rule: a resize closes the picker, through the
+        one close path (generation bump, the body's routing flags reset),
+        before any frame paints the box detached from the caret. Nothing is
+        inserted; a key after the close is the editor's own. The user
+        reopens it by typing within the ``[[`` context, as after Escape (no
+        latch is set; a caret move alone never opens it, C-1 (b)). The
+        follow-mode picker is anchored to the Preview region, not a caret,
+        and keeps re-anchoring (R3-4).
+
+        Called on EVERY Library resize frame. With no completion requested
+        it is two attribute reads and no DOM query (I-1); with one it is an
+        id lookup, and a closed picker is not touched.
+        """
+        if (
+            not self._library_note_editor_armed
+            or self._library_notes_link_picker_request is None
+        ):
+            return
+        picker = self._library_note_link_picker_or_none()
+        if picker is None or not picker.is_open or picker.mode != "insert":
+            return
+        self._dismiss_library_note_link_picker(self._library_note_body_or_none())
+
+    def _reanchor_library_note_link_picker(self, body: NoteEditorTextArea) -> None:
+        """Re-anchor the open insert-mode picker after a body scroll.
+
+        Fix round 3 (R3-3): the user's scroll is honoured -- the picker
+        follows the caret while the caret row is still on the body and
+        closes once it is not. One anchor pass per refresh.
+        """
+        picker = self._library_note_link_picker_or_none()
+        if picker is None or not picker.is_open or picker.mode != "insert":
+            return
+        self._anchor_library_note_link_picker(picker, body)
+
+    async def _load_library_note_link_candidates(self, query: str, generation: int) -> None:
+        """Ask the service for the rows and show them -- unless superseded.
+
+        Args:
+            query: The text typed after ``[[`` (may be empty).
+            generation: The picker generation this load belongs to; a load
+                for an older generation is dropped on arrival.
+        """
+        service = getattr(self.app_instance, "notes_scope_service", None)
+        method = getattr(service, "list_note_link_candidates", None)
+        snapshot = self._library_note_session.snapshot
+        open_note_id = snapshot.note_id if snapshot is not None else ""
+        rows: Any = []
+        # Fix round 1 (M-6): a one-character query is matched whole by Task
+        # 3's rule, so it finds nothing by design -- ask for more instead of
+        # claiming "No note titled". No SQL runs for it.
+        short_query = 0 < len(query.strip()) < LIBRARY_NOTE_LINK_PICKER_MIN_QUERY
+        if callable(method) and not short_query:
+            try:
+                rows = await method(
+                    scope="local_note",
+                    query=query,
+                    exclude_note_id=open_note_id or "",
+                    user_id=self._library_notes_user_id(),
+                    limit=LIBRARY_NOTE_LINK_PICKER_ROWS,
+                )
+            except Exception:  # noqa: BLE001 - one picker, never the note
+                # The typed query is user content: not logged (TASK-15103).
+                logger.opt(exception=True).debug("library_note_link_candidates_failed")
+                rows = []
+        if generation != self._library_notes_link_picker_generation:
+            return
+        picker = self._library_note_link_picker_or_none()
+        body = self._library_note_body_or_none()
+        if picker is None or body is None:
+            return
+        candidates = [
+            LinkCandidate(str(row.get("id") or ""), str(row.get("title") or ""))
+            for row in rows or ()
+            if str(row.get("id") or "")
+        ]
+        empty_text = "Keep typing…" if short_query else f"No note titled “{query}”"
+        picker.show_candidates(
+            candidates, mode="insert", empty_text=empty_text, generation=generation
+        )
+        self._anchor_library_note_link_picker(picker, body)
+        body.link_picker_open = picker.is_open
+        body.link_picker_has_rows = picker.has_rows
+        # Fix round 5: the terminal size the rows are laid out for.
+        body.link_picker_terminal = tuple(self.app.size) if picker.is_open else None
+        if picker.accept_pending_for == generation:
+            # I-2: Enter arrived while this load was in flight; it was held
+            # rather than accepting the previous query's rows. Fix round 2
+            # (R2-4): with NO rows the hold is simply dropped -- the picker
+            # stays open on the "No note titled …" hint so the user can see
+            # why nothing was inserted (and no newline for that Enter).
+            picker.accept_pending_for = None
+            if picker.has_rows:
+                self._accept_library_note_link_picker(body)
+
+    def handle_library_note_link_picker_key(
+        self, message: NoteEditorTextArea.LinkPickerKey
+    ) -> None:
+        """Route one of the picker's keys (ADR-299: routed, not bound).
+
+        Args:
+            message: The key the body intercepted while the picker was open.
+        """
+        message.stop()
+        body = message.text_area
+        picker = self._library_note_link_picker_or_none()
+        if picker is None or not picker.is_open:
+            body.link_picker_open = False
+            return
+        key = message.key
+        if key == "scroll":
+            # Fix round 3 (R3-3): follow the caret, or close once it is off.
+            self._reanchor_library_note_link_picker(body)
+        elif key == "resize":
+            # Fix round 5: the body's own resize (a pane toggle; a terminal
+            # resize already closed the picker on the screen's Resize) or a
+            # key that outran the screen's batched Resize -- either way the
+            # rows are laid out for geometry that is gone. Close; nothing
+            # is inserted.
+            self._dismiss_library_note_link_picker(body)
+        elif key == "blur":
+            # Fix round 1 (M-4): the focus left the body.
+            self._library_notes_link_picker_generation += 1
+            self._close_library_note_link_picker(body)
+        elif key in {"up", "down"}:
+            if picker.generation != self._library_notes_link_picker_generation:
+                # Fix round 2 (R2-1): a move over STALE rows. The user is
+                # not seeing the set the next answer brings, so any accept
+                # held across it is cancelled rather than landing on row 0.
+                picker.moved_on_stale = True
+                picker.accept_pending_for = None
+            picker.move_highlight(-1 if key == "up" else 1)
+        elif key in {"enter", "tab"}:
+            self._accept_library_note_link_picker(body)
+        elif key == "escape":
+            # AC#1: the typed text stays exactly as it was, and the picker
+            # does not come back until the context changes.
+            context = wikilink_completion_context(body.text, body.cursor_location)
+            self._library_notes_link_picker_latch = context[1] if context else None
+            self._library_notes_link_picker_generation += 1
+            self._close_library_note_link_picker(body)
+
+    def _accept_library_note_link_picker(self, body: NoteEditorTextArea) -> None:
+        """Insert the highlighted note as a stored link, through the widget.
+
+        ``TextArea.replace`` fires ``TextArea.Changed``, so the existing
+        mutate -> autosave path is the only writer (ADR-293): the edge is
+        recorded by ``replace_note_links`` on save.
+        """
+        picker = self._library_note_link_picker_or_none()
+        if picker is None:
+            return
+        current = self._library_notes_link_picker_generation
+        if picker.generation != current:
+            # I-2: the rows on show answered an OLDER query -- never insert
+            # a stale row (the probe inserted "Burst 0" for "Lisb"+Enter and
+            # autosave recorded a wrong backlink). Hold the accept; the
+            # loader honours it when the current answer lands -- unless a
+            # highlight move happened over the stale rows (R2-1): then the
+            # user chose a row in a set that is about to change, so nothing
+            # is held and the fresh rows simply show.
+            picker.accept_pending_for = None if picker.moved_on_stale else current
+            return
+        candidate = picker.accept_selected()
+        context = wikilink_completion_context(body.text, body.cursor_location)
+        if candidate is None or context is None:
+            self._close_library_note_link_picker(body)
+            return
+        _query, start = context
+        insert = stored_note_link(candidate.title, candidate.note_id)
+        # The replacement ends at the caret. A caret inside a CLOSED link
+        # (``[[Lisb]]``, ``[[Lis|alias]]``) is no completion at all since the
+        # final fix round (C-1 (a)), so fix round 1's "consume the ``]]``
+        # right after the caret" path (M-11) had no typed path left to it
+        # and is gone with the alias-drop case (M-5).
+        result = body.replace(
+            insert, start, body.cursor_location, maintain_selection_offset=False
+        )
+        body.move_cursor(result.end_location)
+        self._library_notes_link_picker_latch = None
+        self._library_notes_link_picker_generation += 1
+        self._close_library_note_link_picker(body)
+
+    def handle_library_note_link_picker_selected(self, event: Any) -> None:
+        """A mouse click on a picker row accepts it (fix round 1, M-11).
+
+        Args:
+            event: ``OptionList.OptionSelected`` from the picker's list.
+        """
+        event.stop()
+        picker = self._library_note_link_picker_or_none()
+        if picker is None or not picker.is_open or not picker.has_rows:
+            return
+        index = int(getattr(event, "option_index", 0) or 0)
+        if picker.mode == "follow":
+            # Fix round 3 (R3-1): no load is ever in flight for the follow
+            # picker -- its rows are the note's own links -- so the
+            # stale-row guard below is INSERT mode's alone (it used to run
+            # first and swallow every follow-row click once the controller
+            # generation was non-zero).
+            picker.query_one(OptionList).highlighted = index
+            self.handle_library_note_follow_picker_key("enter")
+            return
+        if picker.generation != self._library_notes_link_picker_generation:
+            # Fix round 2 (R2-1): the clicked row belongs to a set a load in
+            # flight is about to replace -- nothing is inserted.
+            return
+        picker.query_one(OptionList).highlighted = index
+        body = self._library_note_body_or_none()
+        if body is not None:
+            self._accept_library_note_link_picker(body)
+
+    def _library_note_preview_links(self) -> tuple[tuple[str, str], ...]:
+        """``(label, note_id)`` for the open note's stored links, Preview only."""
+        snapshot = self._library_note_session.snapshot
+        if snapshot is None or not self._library_note_preview:
+            return ()
+        return note_link_entries(snapshot.body)
+
+    async def handle_library_note_preview_link(self, event: Any) -> None:
+        """Preview's link policy (AC#3): nothing is handed to the OS blindly.
+
+        A ``note://<id>`` link opens that note in the editor; a clean
+        ``http(s)`` url (the scheme read case-insensitively) opens the system
+        browser through the app's own thread worker with a notice (the
+        Settings About policy, ``_handle_about_link``); a scheme-less href
+        with no host (``#heading``, a relative path) points nowhere Chatbook
+        can open and says so; any other scheme, and an http(s) url carrying
+        whitespace or control characters, is refused with a notice. The
+        rules are ``Notes/note_link_policy`` (pure, pinned in the PR lane).
+        ``app.open_url`` is never called.
+
+        Args:
+            event: ``Markdown.LinkClicked`` from ``#library-note-preview-body``.
+        """
+        event.stop()
+        href = str(getattr(event, "href", "") or "").strip()
+        shown = link_notice_text(href)
+        kind = link_kind(href)
+        if kind == "note":
+            await self._open_library_note_link_target(href[len("note://") :].strip())
+            return
+        if kind == "no_target":
+            self.app.notify(
+                "This link doesn't point anywhere Chatbook can open"
+                + (f": {shown}" if shown else "."),
+                severity="warning",
+                timeout=6,
+                markup=False,
+            )
+            return
+        if kind == "http":
+            import webbrowser  # noqa: PLC0415 -- lazy, as the Settings policy does
+
+            # OS spawn off the UI thread (TASK-34937's rule).
+            self.run_worker(
+                partial(webbrowser.open, href),
+                thread=True,
+                exit_on_error=False,
+                name="open-link",
+            )
+            self.app.notify(f"Opened in browser: {shown}", timeout=4, markup=False)
+            return
+        self.app.notify(
+            f"Link not opened (unsupported scheme): {shown}",
+            severity="warning",
+            timeout=6,
+            markup=False,
+        )
+
+    async def _open_library_note_link_target(self, note_id: str) -> None:
+        """Open the note a Preview link names, the backlink-row way.
+
+        The target is resolved through the Library database, never a
+        filesystem path. A missing or deleted target is refused with a
+        notice; a link to the open note itself says so.
+
+        Args:
+            note_id: The ``note://`` target.
+        """
+        self._close_library_note_link_picker(self._library_note_body_or_none())
+        snapshot = self._library_note_session.snapshot
+        if not note_id:
+            self.app.notify(
+                "That note isn't in the Library — it may have been deleted.",
+                severity="warning",
+                timeout=6,
+                markup=False,
+            )
+            return
+        if snapshot is not None and snapshot.note_id == note_id:
+            self.app.notify(
+                "This link points at the note you are reading.", timeout=4, markup=False
+            )
+            return
+        service = getattr(self.app_instance, "notes_service", None)
+        reader = getattr(service, "get_note_by_id", None)
+        row: Any = None
+        if callable(reader):
+            from ...Backup_Recovery.participants import run_finite_local_worker
+
+            try:
+                # TASK-34100.16.1 review: a bare executor read kept its storage
+                # lease, so Create backup after following a link timed out.
+                row = await asyncio.to_thread(
+                    run_finite_local_worker,
+                    reader,
+                    self._library_notes_user_id(),
+                    note_id,
+                )
+            except Exception:  # noqa: BLE001 - refuse, never crash the screen
+                # The target is author-written href text (final fix round,
+                # M-4): the log carries a short fingerprint of it, never the
+                # text itself (TASK-15103).
+                logger.opt(exception=True).debug(
+                    "library_note_link_target_read_failed",
+                    target=hashlib.sha256(note_id.encode("utf-8")).hexdigest()[:12],
+                )
+                row = None
+        if not row or (isinstance(row, dict) and row.get("deleted")):
+            self.app.notify(
+                "That note isn't in the Library — it may have been deleted.",
+                severity="warning",
+                timeout=6,
+                markup=False,
+            )
+            return
+        if self._library_notes_mutation_fenced():
+            return
+        await self._open_library_note_from_link(note_id, link_origin=True)
+
+    async def action_library_note_preview_follow_link(self) -> None:
+        """Enter on the focused Preview: follow the one link, or list them."""
+        links = self._library_note_preview_links()
+        if not links:
+            return
+        if len(links) == 1:
+            await self._open_library_note_link_target(links[0][1])
+            return
+        picker = self._library_note_link_picker_or_none()
+        if picker is None:
+            return
+        try:
+            region = self.query_one("#library-note-preview-region")
+        except NoMatches:
+            return
+        picker.show_candidates(
+            [LinkCandidate(note_id, label) for label, note_id in links],
+            mode="follow",
+            # An honest stamp (R3-1): these rows are the note's own links,
+            # never a query's answer, so they are current by definition.
+            generation=self._library_notes_link_picker_generation,
+        )
+        picker.reposition(region)
+
+    def library_note_follow_picker_claims(self, key: str) -> bool:
+        """Whether the open follow-mode picker owns ``key`` (screen ``on_key``).
+
+        Asked on EVERY key the Library sees (I-1): outside Preview, where no
+        follow picker can be open, it answers from one attribute; inside,
+        the picker is one id lookup away.
+        """
+        if not self._library_note_preview or key not in NoteEditorTextArea.LINK_PICKER_KEYS:
+            return False
+        picker = self._library_note_link_picker_or_none()
+        if picker is None or not picker.is_open or picker.mode != "follow":
+            return False
+        focused = self.focused
+        if getattr(focused, "id", None) != "library-note-preview-region":
+            return False
+        return key in NoteEditorTextArea.LINK_PICKER_KEYS
+
+    def handle_library_note_follow_picker_key(self, key: str) -> None:
+        """Route Up/Down/Enter/Escape to the follow-mode picker.
+
+        Synchronous (fix round 1, I-1): every key used to go through one
+        exclusive worker, so an Enter arriving in the same read as a Down
+        cancelled the Down and opened the FIRST link. Only the open itself
+        is async now, started after the row is taken and the picker hidden.
+        """
+        picker = self._library_note_link_picker_or_none()
+        if picker is None or not picker.is_open:
+            return
+        if key == "up":
+            picker.move_highlight(-1)
+        elif key == "down":
+            picker.move_highlight(1)
+        elif key in {"enter", "tab"}:
+            candidate = picker.accept_selected()
+            picker.hide()
+            if candidate is not None:
+                self.run_worker(
+                    self._open_library_note_link_target(candidate.note_id),
+                    exclusive=True,
+                    group="library_note_link_follow",
+                )
+        elif key == "escape":
+            picker.hide()
     @on(Input.Changed, "#library-note-keywords")
     def handle_library_note_keywords_changed(self, event: Input.Changed) -> None:
         """Mark the open note dirty and (re)arm the autosave debounce.
@@ -3759,6 +5057,7 @@ class LibraryNotesController:
         if self._library_note_session.mutate(keywords_text=event.value):
             self._library_note_pending_blank_gc_id = None
             self._library_note_shortcut_status = ""
+            self._notes_state.clear_vetoed_field("keywords")  # TASK-34000.10 fix round 1 (M-5)
             self._schedule_library_note_autosave()
             self._apply_library_note_presentation_state()
     @on(Input.Changed, "#library-note-context-keywords")
@@ -3779,6 +5078,7 @@ class LibraryNotesController:
             # yet" (``_library_note_is_pending_blank`` stayed true).
             self._library_note_pending_blank_gc_id = None
             self._library_note_shortcut_status = ""
+            self._notes_state.clear_vetoed_field("keywords")  # TASK-34000.10 fix round 1 (M-5)
             self._schedule_library_note_autosave()
             self._apply_library_note_presentation_state()
     def _fire_library_note_autosave(self, generation: int) -> None:
@@ -3800,6 +5100,11 @@ class LibraryNotesController:
     def handle_library_note_save(self, event: Button.Pressed) -> None:
         """Explicitly save the open note, bypassing the autosave debounce."""
         event.stop()
+        self._begin_library_note_explicit_save()
+
+    def _begin_library_note_explicit_save(self) -> None:
+        """The Save button's commit, event-free; Ctrl+S runs exactly this
+        (TASK-34000.40 N-33, ADR-299 rule (a))."""
         # LIB-14: an explicit Save is the user's own deliberate "keep it"
         # act, even if the note is still blank -- never GC a note the user
         # just told the app to save (unlike autosave, which is not a
@@ -3929,10 +5234,13 @@ class LibraryNotesController:
             # the one that reaches disk.
             if self.is_mounted:
                 self.run_worker(
-                    self._load_library_note_location(snapshot.note_id),
+                    self._load_library_note_location(
+                        snapshot.note_id, after_save=True
+                    ),
                     exclusive=True,
                     group="library_note_location",
                 )
+        self._notes_state.clear_vetoed_field()  # TASK-34000.10: a landed save ends any mark
         is_current_clean_revision = (
             not snapshot.dirty
             and outcome.revision is not None
@@ -3942,8 +5250,14 @@ class LibraryNotesController:
             "saved" if is_current_clean_revision else "idle"
         )
         self._update_library_note_meta_static(content=snapshot.body)
-    def _apply_library_note_save_outcome(self, outcome: NoteSaveOutcome) -> None:
-        """Translate one typed coordinator save outcome into screen presentation."""
+    def _apply_library_note_save_outcome(
+        self, outcome: NoteSaveOutcome, *, explicit: bool = False
+    ) -> None:
+        """Translate one typed coordinator save outcome into screen presentation.
+
+        ``explicit``: a Save press or Ctrl+S asked, not the autosave. Only
+        that request is answered "Saved — no changes." (review R1 N-3).
+        """
         snapshot = self._library_note_session.snapshot
         if outcome.kind is NoteSaveOutcomeKind.STALE or snapshot is None:
             return
@@ -3953,10 +5267,20 @@ class LibraryNotesController:
             NoteSaveOutcomeKind.SAVED,
             NoteSaveOutcomeKind.ACKNOWLEDGED,
         }:
+            acknowledged = explicit and outcome.kind is NoteSaveOutcomeKind.ACKNOWLEDGED
+            if acknowledged and outcome.message:
+                # TASK-34000.40 ruling T9-g: a Save (press or Ctrl+S) with
+                # nothing unsaved says so on the status line, no toast. An
+                # autosave can reach ACKNOWLEDGED only by racing a save that
+                # landed first; it says nothing (review R1 N-3).
+                self._library_note_shortcut_status = outcome.message
             self._apply_library_note_saved_presentation(outcome)
+            if acknowledged and self.is_mounted:
+                self._apply_library_note_presentation_state()
             return
         if outcome.kind is NoteSaveOutcomeKind.CONFLICTED:
             self._library_note_autosave_state = "conflict"
+            self._notes_state.clear_vetoed_field()  # TASK-34000.10: a conflict replaces the veto
             self._library_note_preview = False
             self._library_note_context = False
             self._invalidate_library_note_autosave()
@@ -3970,6 +5294,9 @@ class LibraryNotesController:
             else "error"
         )
         validation_field = outcome.veto.field if outcome.veto is not None else ""
+        self._notes_state.mark_vetoed_field(  # TASK-34000.10: the mark
+            validation_field, outcome.veto.message if outcome.veto is not None else ""
+        )
         if outcome.kind is NoteSaveOutcomeKind.VALIDATION_VETO:
             self._route_library_note_validation_field(validation_field)
         elif self._library_note_preview:
@@ -4039,7 +5366,7 @@ class LibraryNotesController:
         service = getattr(self.app_instance, "notes_scope_service", None)
         delete_note = getattr(service, "delete_note", None)
         if not callable(delete_note):
-            self._library_notes_mutation_in_flight = False
+            LibraryNotesController._release_library_notes_mutation(self)
             return
         try:
             deleted = await self._run_library_service_call(
@@ -4072,7 +5399,7 @@ class LibraryNotesController:
             )
             return
         finally:
-            self._library_notes_mutation_in_flight = False
+            LibraryNotesController._release_library_notes_mutation(self)
     async def _resolve_library_note_conflict(self, *, overwrite: bool) -> None:
         """Resolve a conflict through the coordinator's token-gated action.
 
@@ -4135,6 +5462,9 @@ class LibraryNotesController:
                 and outcome.save_outcome.veto is not None
             ):
                 validation_field = outcome.save_outcome.veto.field
+                self._notes_state.mark_vetoed_field(  # TASK-34000.10
+                    validation_field, outcome.save_outcome.veto.message
+                )
         self._library_note_preview = False
         self._library_note_context = False
         if outcome.kind is ConflictOutcomeKind.VALIDATION_VETO:
@@ -4145,6 +5475,8 @@ class LibraryNotesController:
                 self.call_after_refresh(self._focus_library_note_conflict_callout)
             elif validation_field:
                 self._focus_library_note_validation_field(validation_field)
+            else:  # TASK-40295: the hidden callout took focus with it.
+                self._focus_library_note_validation_field("body")
     @on(Button.Pressed, "#library-note-conflict-overwrite")
     def handle_library_note_conflict_overwrite(self, event: Button.Pressed) -> None:
         """Resolve a shown save conflict by re-saving the kept local edits.
@@ -4307,17 +5639,17 @@ class LibraryNotesController:
             ).rstrip()
             or "note"
         )
-        default_filename = (
-            f"{safe_title}.md" if export_format == "markdown" else f"{safe_title}.txt"
-        )
+        default_filename = f"{safe_title}.{'md' if export_format == 'markdown' else 'txt'}"
         dialog_title = (
             "Export Note as Markdown"
             if export_format == "markdown"
             else "Export Note as Text"
         )
+        from .library_file_export import library_export_picker_location  # lazy, TASK-34000.3
+
         await self.app.push_screen(
             FileSave(
-                location=str(Path.home()),
+                location=library_export_picker_location(self.app),
                 title=dialog_title,
                 default_file=default_filename,
             ),
@@ -4665,22 +5997,21 @@ class LibraryNotesController:
         await self._flush_library_note_save()
         if self._library_note_dirty:
             return
+        items_focus = self._capture_library_notes_focus_identity(source_items=True)
+        self._notes_state.source_return_items_focus = (
+            items_focus if self._library_notes_view == "editor" else None
+        )
         if self._library_notes_view == "list":
             self._library_notes_browse_return_receipt = (
-                self._capture_library_notes_browse_return_receipt()
+                self._capture_library_notes_browse_return_receipt(focus=items_focus)
             )
-        # task-32142 AC#4: a delete-undo receipt is scoped to the Database
-        # Notes list session -- it survived a whole Add-from-files/Folder-
-        # files journey in the critique, stale by the time the user got
-        # back to it (its Undo target may no longer even be the visible
-        # list). Leaving the list for another workflow dismisses it, same
-        # as pressing Dismiss would.
+        # Leaving the list dismisses its Delete Undo receipt (task-32142).
         self._library_note_delete_receipt = None
         self._evacuate_library_notes_authority_focus("database")
-        self._supersede_library_notes_navigation()
-        # Database Notes and Folder Files are independent retained authorities.
-        # The database coordinator has already flushed above; keep its loaded
-        # selection/editor projection so returning from Folder Files resumes it.
+        self._supersede_library_notes_navigation(render=False)
+        _sync_library_canvas(
+            self, "notes", allow_screen_fallback=False, sync_notes_work=False
+        )
         if self._library_file_notes_workspace is None:
             self._library_file_notes_workspace = (
                 self._library_file_notes_workspace_factory()
@@ -4729,12 +6060,17 @@ class LibraryNotesController:
             database_shell.display = False
             database_shell.library.display = False
             workspace.display = True
-            self._restore_library_notes_authority_focus("files")
             self._sync_library_notes_source_controls()
             self.call_after_refresh(
                 self._sync_library_file_notes_reader_layout_from_shell
             )
             self.call_after_refresh(self._hide_library_adaptive_reader_rail_collapse)
+            # TASK-41601: only once that layout sync has opened or closed the
+            # Files pane can its search box be told from Change…, as on the
+            # compose path.
+            self.call_after_refresh(
+                self._restore_library_notes_authority_focus, "files"
+            )
         # The production app can recompose Library after the initial mount-time
         # responsive callback. Measure again once the Files canvas owns its
         # final shell geometry so a compact terminal cannot retain stale wide
@@ -4901,6 +6237,9 @@ class LibraryNotesController:
             onboarding_all_empty=self._library_onboarding_all_empty,
         )
         header.update(self._library_header_line(shell.header_line))
+        if leaving_create:
+            _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
+            return True
         identity = LibraryNotesFocusIdentity(
             stage="notes",
             region="create" if entering_create else "navigator",
@@ -4926,7 +6265,30 @@ class LibraryNotesController:
         self._library_notes_sort_choices_visible = (
             not self._library_notes_sort_choices_visible
         )
-        _sync_library_canvas(self, "notes")
+
+        # TASK-34000.28 (N-30): the strip opened but focus stayed in the
+        # filter, under a footer reading "enter choose sort" -- Enter would
+        # have submitted the filter. Same hand-off as the Skills twin
+        # (``handle_library_skills_sort``): land on the active ``✓`` choice
+        # when the strip opens, and back on the opener when it closes.
+        def focus_open_strip() -> None:
+            self._focus_library_choice_strip_active(
+                ".library-notes-sort-choice",
+                self._library_notes_sort,
+            )
+
+        def focus_opener() -> None:
+            self._focus_library_note_control("#library-notes-sort")
+
+        _sync_library_canvas(
+            self,
+            "notes",
+            then=(
+                focus_open_strip
+                if self._library_notes_sort_choices_visible
+                else focus_opener
+            ),
+        )
     @on(Button.Pressed, ".library-notes-sort-choice")
     def handle_library_notes_sort_choice(self, event: Button.Pressed) -> None:
         """Apply the exact sort value carried by one direct choice."""
@@ -4949,7 +6311,14 @@ class LibraryNotesController:
             # in place could not move a note across a page boundary, and the
             # next page load would contradict it.
             self._request_library_notes_tree_initial_load()
-        _sync_library_canvas(self, "notes")
+
+        # TASK-34000.28 (N-30): choosing closes the strip, so focus goes back
+        # to the Sort control the chooser was opened from (the Escape path in
+        # ``action_library_notes_escape`` already does this).
+        def focus_opener() -> None:
+            self._focus_library_note_control("#library-notes-sort")
+
+        _sync_library_canvas(self, "notes", then=focus_opener)
     @on(Button.Pressed, "#library-notes-new")
     async def handle_library_notes_new(self, event: Button.Pressed) -> None:
         """Open the in-Library Create surface from Navigator."""
@@ -4957,6 +6326,16 @@ class LibraryNotesController:
         if self._library_notes_mutation_fenced():
             return
         await self._select_library_rail_row(LIBRARY_ROW_CREATE_NOTE)
+    def _land_on_library_notes_page(self) -> None:
+        """Land where the blank Notes page puts focus, never in the filter.
+
+        TASK-41128 (owner, 2026-11-15: "Library notes page/blank center"):
+        the exits from Create, Add from files, Import once and Manage sync
+        folders land on the first note row through the list entry channel.
+        Once the list has loaded with no note row ("No notes yet." or a
+        filter with no match) the page's New button takes it, not the filter.
+        """
+        self._arm_library_list_entry_focus(empty_target="#library-notes-new")
     def _focus_library_notes_filter_input(self) -> None:
         """Restore focus to the notes filter box after a filter recompose."""
         try:
@@ -4970,13 +6349,16 @@ class LibraryNotesController:
         except (NoMatches, QueryError):
             pass
     def _focus_library_note_import_control(self) -> None:
-        """Focus the enabled primary action after an import recompose."""
+        """Land a re-entry to the running import on its progress region.
+
+        TASK-34000.40 fix round 1 (review R0 M-7): this focused the enabled
+        primary action -- Cancel import while importing -- so a blind Enter
+        after View import cancelled a half-imported folder. The stepper's own
+        focusable scroll owner (role ``import-body``) has no Enter action;
+        Cancel import stays painted and one Tab away.
+        """
         try:
-            canvas = self.query_one(LibraryNoteImportCanvas)
-            for control in canvas.query(".note-import-primary"):
-                if isinstance(control, Button) and not control.disabled:
-                    control.focus()
-                    return
+            self.query_one("#note-import-body").focus()
         except (NoMatches, QueryError):
             pass
     async def _reconcile_library_notes_list_canvas(self) -> None:
@@ -5035,10 +6417,24 @@ class LibraryNotesController:
             if self._import_review_owns_the_pane() != owned_before:
                 self._sync_library_notes_reader_layout_from_shell()
             _sync_library_canvas(self, "notes")
+            # The import tier's Esc chip reads this phase: re-derive it here, as
+            # the lasting-sync publish does, not only when focus happens to move.
+            self._apply_library_notes_footer_context()
     def _refresh_after_library_note_import(self) -> None:
-        """Refresh local list/count and folder tree after execution settles."""
+        """Refresh local list/count and folder tree after execution settles.
+
+        Final review I-2: an import ending is a release like any other --
+        the one release body runs after the reload (which settles any owed
+        tree reload itself), so a Trash page read queued under a Restore
+        runs once and the Trash's busy reason ("Restore waits…" or "Delete
+        forever waits…") clears without the user pressing anything.
+        """
         self._refresh_local_source_snapshot()
         self._request_library_notes_tree_initial_load()
+        # A writer that was already in flight when the import began owns its
+        # own release (its ``finally``); the import must not clear its flag.
+        if not LibraryNotesController._library_notes_writer_held(self):
+            LibraryNotesController._release_library_notes_mutation(self)
     def _publish_library_notes_lasting_sync_snapshot(
         self, snapshot: LibraryNotesLastingSyncSnapshot
     ) -> None:
@@ -5047,6 +6443,9 @@ class LibraryNotesController:
         self._library_notes_lasting_sync_snapshot = snapshot
         if self.is_mounted:
             self._apply_library_notes_footer_context()
+            # TASK-34000.2: a Check, Recovery or conflict choice can hold or
+            # release a folder; the tree, list and editor follow it.
+            notes_sync_attention.schedule_library_notes_sync_attention(self)
         if (
             self.is_mounted
             and self._library_notes_source == LIBRARY_NOTES_SOURCE_DATABASE
@@ -5061,6 +6460,43 @@ class LibraryNotesController:
                 "Notes import needs attention. Review the import panel and try again.",
                 severity="warning",
             )
+    async def _settle_library_notes_sync_start(self) -> None:
+        """Give a lazily scheduled notes-sync start a bounded chance to settle.
+
+        TASK-34000.71: the app's ``ensure_notes_sync_runtime_started`` is
+        idempotent (it returns boot's own task, or the one the screen's
+        constructor scheduled); a task still pending is awaited for at most
+        ``_NOTES_SYNC_START_SETTLE_SECONDS`` through a shield, so a timeout
+        never cancels the start itself. A failed start is the done-callback's
+        to log; here it only means the chooser reads the honest status.
+
+        Fix round 1. M-1: only the task the LAZY path scheduled is waited
+        on (``_notes_sync_runtime_lazy_start_task``) -- boot's own start is
+        repainted by its done-callback, so holding the screen pump for the
+        bound would buy nothing. M-4: the start being cancelled is read as
+        its status (return); this handler being cancelled is re-raised.
+        """
+        app_instance = self.app_instance
+        ensure_started = getattr(
+            app_instance, "ensure_notes_sync_runtime_started", None
+        )
+        task = ensure_started() if callable(ensure_started) else None
+        if task is None or task.done():
+            return
+        if task is not getattr(
+            app_instance, "_notes_sync_runtime_lazy_start_task", None
+        ):
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(task), timeout=_NOTES_SYNC_START_SETTLE_SECONDS
+            )
+        except asyncio.CancelledError:
+            if task.cancelled():
+                return
+            raise
+        except Exception:  # noqa: BLE001 - the timeout, or the start's own failure
+            return
     @on(Button.Pressed, "#library-notes-add-from-files")
     async def handle_library_notes_add_from_files(self, event: Button.Pressed) -> None:
         """Open the one authority chooser before any source picker."""
@@ -5082,6 +6518,26 @@ class LibraryNotesController:
         # ``_show_library_file_notes`` -- Add from files is the other
         # workflow the critique caught a stale delete receipt surviving.
         self._library_note_delete_receipt = None
+        # TASK-34000.17: one entry means "start Add from files". The return is
+        # ignored on purpose -- while a check or activation is running the
+        # canvas paints that step's own progress (AC#2); once it settles and
+        # the user leaves, the next open resets to the chooser. Fix round 1
+        # (I-1): a setup review still held on arrival (a route that skipped
+        # ‹ Notes) is released FIRST -- the reset would otherwise drop the
+        # review's root id and orphan the runtime's provisional lease. The
+        # exits (‹ Notes, Esc, the rail, the receipt's Manage sync folders)
+        # release too; a repeat here is a runtime no-op for a root already
+        # released, so this is the belt behind those braces.
+        if self._library_notes_sync_controller.snapshot.phase not in {
+            "checking",
+            "activating",
+        }:
+            await self._library_notes_sync_controller.abandon_setup()
+        # TASK-34000.71 AC#4: the chooser re-reads availability from the
+        # runtime (``begin_add_from_files``), so let a lazily scheduled start
+        # settle first -- bounded, because this is the cheap no-root probe.
+        await self._settle_library_notes_sync_start()
+        self._library_notes_sync_controller.begin_add_from_files()
         self._library_notes_lasting_origin = "setup"
         self._library_notes_view = "lasting_add"
         self._apply_library_notes_footer_context()
@@ -5380,17 +6836,54 @@ class LibraryNotesController:
         """Return from a directly mounted inert surface without mutation."""
 
         event.stop()
-        if (
-            isinstance(event, LibraryNotesAddFromFilesCanvas.BackRequested)
-            and self._library_notes_lasting_origin == "roots"
-        ):
-            self._library_notes_sync_controller.return_to_roots()
-            self._library_notes_lasting_origin = None
-            self._library_notes_view = "lasting_roots"
-            self._apply_library_notes_footer_context()
-            _sync_library_canvas(self, "notes")
+        if isinstance(
+            event, LibraryNotesAddFromFilesCanvas.BackRequested
+        ) and LibraryNotesController._library_notes_lasting_back_returns_to_roots(self):
+            LibraryNotesController._return_to_library_notes_sync_roots(self)
             return
         await self._exit_library_notes_lasting_sync()
+    def _library_notes_lasting_back_returns_to_roots(self) -> bool:
+        """The one decision: does this lasting-sync canvas go back to Sync folders?
+
+        TASK-34000.40 fix round 1 (review R0 I-1). True for the add-from-files
+        canvas of a review opened from Manage sync folders. The back control's
+        words (``_library_notes_lasting_snapshot_for_canvas``), the back
+        control, Escape and the footer's Escape chip all read this.
+        """
+        return (
+            self._library_notes_view == "lasting_add"
+            and self._library_notes_lasting_origin == "roots"
+        )
+    def _return_to_library_notes_sync_roots(self) -> None:
+        """Leave a review opened from Manage sync folders for the folder list.
+
+        Focus lands on the list's own back control, so the next key has
+        somewhere to go whichever way the user left (button or Escape).
+        """
+        self._library_notes_sync_controller.return_to_roots()
+        self._library_notes_lasting_origin = None
+        self._library_notes_view = "lasting_roots"
+        self._apply_library_notes_footer_context()
+        _sync_library_canvas(
+            self,
+            "notes",
+            then=lambda: self._focus_library_note_control("#notes-sync-roots-back"),
+        )
+    def _library_notes_lasting_snapshot_for_canvas(
+        self,
+    ) -> LibraryNotesLastingSyncSnapshot | None:
+        """The lasting-sync snapshot, its back control named for the route in.
+
+        TASK-34000.40 N-34 (AC#6): a review opened from Manage sync folders
+        goes back there (``handle_library_notes_lasting_back``), yet its back
+        control read "‹ Notes" on every route.
+        """
+        snapshot = self._library_notes_lasting_sync_snapshot
+        if snapshot is None or not (
+            LibraryNotesController._library_notes_lasting_back_returns_to_roots(self)
+        ):
+            return snapshot
+        return dataclasses.replace(snapshot, back_label=LASTING_SYNC_BACK_TO_ROOTS_LABEL)
     async def _exit_library_notes_lasting_sync(self) -> bool:
         """Settle provisional authority before leaving a lasting-sync canvas."""
 
@@ -5402,14 +6895,14 @@ class LibraryNotesController:
         self._supersede_library_notes_navigation()
         self._library_notes_lasting_origin = None
         self._library_notes_view = "list"
-        _sync_library_canvas(self, "notes", then=self._focus_library_notes_filter_input)
+        _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
         return True
     @on(Button.Pressed, "#library-notes-import-back")
     def handle_library_notes_import_back(self, event: Button.Pressed) -> None:
         """Return to Notes while any running import continues off-canvas."""
         event.stop()
         self._library_notes_view = "list"
-        _sync_library_canvas(self, "notes", then=self._focus_library_notes_filter_input)
+        _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
     @on(LibraryNoteImportCanvas.AddSourceRequested)
     def handle_library_note_import_add_source(
         self, event: LibraryNoteImportCanvas.AddSourceRequested
@@ -5576,10 +7069,11 @@ class LibraryNotesController:
         ponytail: it lands on the Notes list, not scrolled to the
         destination folder -- revealing one folder needs a tree-reveal seam
         the list does not have yet. Filed as the ceiling on task-32622.
+        Focus lands where Import once's Escape does (TASK-41504, TASK-41128).
         """
         event.stop()
         self._library_notes_view = "list"
-        _sync_library_canvas(self, "notes", then=self._focus_library_notes_filter_input)
+        _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
     @on(LibraryNoteImportCanvas.RetryRequested)
     def handle_library_note_import_retry(
         self, event: LibraryNoteImportCanvas.RetryRequested
@@ -5621,7 +7115,7 @@ class LibraryNotesController:
         await self._open_library_export_canvas(ExportScope(kind="notes"))
     @on(Button.Pressed, ".library-notes-folder-row")
     def handle_library_notes_folder_row(self, event: Button.Pressed) -> None:
-        """Expand or collapse one real folder through stable folder identity."""
+        """Select one real folder and expand or collapse it (Enter or a click)."""
         event.stop()
         folder_id = str(getattr(event.button, "folder_id", "") or "")
         if not folder_id:
@@ -5629,22 +7123,97 @@ class LibraryNotesController:
         self._library_notes_tree_selected_placement_id = str(
             getattr(event.button, "placement_id", "") or ""
         )
+        self._toggle_library_notes_folder(folder_id)
+
+    def _toggle_library_notes_folder(self, folder_id: str) -> None:
+        """Expand or collapse one folder -- expansion state only.
+
+        TASK-34000.28 fix round 1 (I-3): split out of the press handler so
+        Right/Left can toggle without SELECTING. Selection retargets the
+        folder toolbar's Rename / Move / Remove; a navigation key must not.
+
+        Args:
+            folder_id: The folder's stable identity (never the Unfiled group).
+        """
         if folder_id in self._library_notes_tree_expanded_ids:
             self._library_notes_tree_expanded_ids.remove(folder_id)
             _sync_library_canvas(self, "notes")
             return
         self._library_notes_tree_expanded_ids.add(folder_id)
+        _sync_library_canvas(
+            self,
+            "notes",
+            then=partial(self._ensure_library_notes_folder_slices, folder_id),
+        )
 
-        def _load_expanded_folder() -> None:
-            if folder_id not in self._library_notes_tree_expanded_ids:
-                return
-            for kind in ("folders", "placements"):
-                key = NotesBranchKey(folder_id, kind)
-                state = self._library_notes_tree_branches.get(key)
-                if state is None or state.freshness == "uninitialized":
-                    self._request_library_notes_tree_slice(key)
+    def _ensure_library_notes_folder_slices(self, folder_id: str) -> None:
+        """Request the folders AND placements slices of one expanded folder, once each.
 
-        _sync_library_canvas(self, "notes", then=_load_expanded_folder)
+        TASK-34000.28 N-28: the locator expanded a destination by loading only
+        its ``folders`` slice; its notes stayed ``uninitialized`` until the user
+        collapsed and re-expanded it. The toggle path already loaded both -- this
+        is that loop, shared by the toggle and the tree locator. It only
+        REQUESTS reads (worker slices); a slice that is already loaded,
+        loading, or stale is left to its own refresh.
+
+        Args:
+            folder_id: The expanded folder's stable identity. A folder that is
+                no longer expanded (collapsed before the deferred call ran)
+                requests nothing.
+        """
+        if folder_id not in self._library_notes_tree_expanded_ids:
+            return
+        for kind in ("folders", "placements"):
+            key = NotesBranchKey(folder_id, kind)
+            state = self._library_notes_tree_branches.get(key)
+            if state is None or state.freshness == "uninitialized":
+                self._request_library_notes_tree_slice(key)
+
+    def _library_notes_folder_row_arrow(self, row: Button, key: str) -> bool:
+        """Right expands a focused folder row; Left collapses it or climbs to its parent.
+
+        TASK-34000.28 (N-22). The screen's ``on_key`` asks this for a focused
+        ``library-notes-folder-row`` outside select mode.
+
+        Toggling goes through ``_toggle_library_notes_folder``, the same
+        expand/collapse step Enter and a click use, but NOT the row's press:
+        fix round 1 (I-3) -- the press also SELECTS the folder, which
+        retargeted the folder toolbar's Rename / Move / Remove from the
+        keyboard walk alone. Only ``tree_expanded_ids`` changes here (a view
+        fact, memory-only); never the selection, a note or a folder. Left on
+        an already-collapsed row moves focus to the parent folder row (the
+        nearest earlier sibling with a smaller ``tree_depth``) and toggles
+        nothing; a collapsed root has nowhere to climb and the key is simply
+        claimed.
+
+        Args:
+            row: The focused folder row.
+            key: ``"right"`` or ``"left"``.
+
+        Returns:
+            ``True`` when the key was the tree's to claim (a real folder row,
+            even when nothing changed). ``False`` for a row with no folder
+            identity -- the automatic Unfiled group -- so the caller leaves
+            the key untouched.
+        """
+        folder_id = str(getattr(row, "folder_id", "") or "")
+        if not folder_id:
+            return False
+        expanded = folder_id in self._library_notes_tree_expanded_ids
+        if key == "right":
+            if not expanded:
+                self._toggle_library_notes_folder(folder_id)
+            return True
+        if expanded:
+            self._toggle_library_notes_folder(folder_id)
+            return True
+        parent = _previous_folder_row_above(row)
+        if parent is not None:
+            # Same reveal as the Up/Down walker: scroll only as far as the
+            # row needs, never centre the list on it (TASK-34000.7).
+            parent.focus(scroll_visible=False)
+            parent.scroll_visible(animate=False, immediate=True)
+        return True
     @on(Button.Pressed, "#library-notes-select-toggle")
     async def handle_library_notes_select_toggle(self, event: Button.Pressed) -> None:
         """Enter/exit notes select mode; clears the selection set (both on enter and exit).
@@ -5671,6 +7240,7 @@ class LibraryNotesController:
             return
         self._library_notes_select_mode = not self._library_notes_select_mode
         self._library_notes_row_selection.clear()
+        self._notes_state.select_actions_visible = False  # TASK-34000.29 (N-14)
         _sync_library_canvas(self, "notes")
     @on(Button.Pressed, "#library-notes-select-clear")
     def handle_library_notes_select_clear(self, event: Button.Pressed) -> None:
@@ -5682,7 +7252,597 @@ class LibraryNotesController:
         if self._library_notes_mutation_fenced():
             return
         self._library_notes_row_selection.clear()
+        # TASK-34000.29 (N-14): nothing is checked, so no bulk action is open.
+        self._notes_state.select_actions_visible = False
         _sync_library_canvas(self, "notes")
+    def action_library_notes_toggle_row_selection(self) -> None:
+        """Keyboard Space: toggle the focused Notes row (TASK-34000.29 N-14).
+
+        The Notes twin of ``action_library_media_toggle_row_selection``, and
+        the same as pressing the row in select mode: memory only, nothing is
+        written. The binding is priority, and ``check_action`` claims only a
+        focused Notes row in select mode (ruling T7-c), so every other
+        control -- the pane grips included -- keeps its own Space.
+
+        Ruling T7-b: a priority binding never reaches ``on_key``, so the
+        user's own key withdraws a pending programmatic focus landing (Back's
+        row re-focus, the filter's Down hand-off) here, as every other
+        real-input site does.
+        """
+        self._screen._withdraw_library_notes_pending_focus_handoffs()
+        state = self._notes_state
+        if not state.select_mode or self._library_notes_mutation_fenced():
+            return
+        focused = self.focused
+        if focused is None or not focused.has_class("library-notes-row"):
+            return
+        note_id = str(getattr(focused, "note_id", "") or "")
+        if not note_id:
+            return
+        state.tree_selected_placement_id = str(getattr(focused, "placement_id", "") or "")
+        state.row_selection.toggle(note_id)
+        _apply_library_row_toggle(self._screen, "notes", focused, note_id)
+    @on(Button.Pressed, "#library-notes-select-actions")
+    def handle_library_notes_select_actions(self, event: Button.Pressed) -> None:
+        """Open or close the select strip's Actions… chooser (TASK-34000.29 N-14).
+
+        Owner question 4: Move to folder… / Add keyword… / Remove keyword…
+        in one strip under the select row, the Sort chooser's shape. Opening
+        lands focus on the first choice; closing returns it to Actions….
+        Nothing is written here.
+        """
+        event.stop()
+        state = self._notes_state
+        if (
+            self._library_notes_mutation_fenced()
+            or not state.select_mode
+            or not state.row_selection.count
+        ):
+            return
+        state.select_actions_visible = not state.select_actions_visible
+
+        def focus_open_strip() -> None:
+            self._focus_library_choice_strip_active(
+                ".library-notes-select-action-choice", ""
+            )
+
+        def focus_opener() -> None:
+            self._focus_library_note_control("#library-notes-select-actions")
+
+        _sync_library_canvas(
+            self,
+            "notes",
+            then=focus_open_strip if state.select_actions_visible else focus_opener,
+        )
+    @on(Button.Pressed, ".library-notes-select-action-choice")
+    def handle_library_notes_select_action_choice(self, event: Button.Pressed) -> None:
+        """Open the picker or dialog one Actions… choice needs (TASK-34000.29 N-14).
+
+        A choice only ASKS: the bulk seams run from the picker's or dialog's
+        own Enter/Choose/Apply with a value, never from Escape, Cancel or the
+        backdrop (those return ``None``). The chooser closes first and focus
+        goes back to Actions…, so that is the opener the dialog returns focus
+        to when it is dismissed.
+        """
+        event.stop()
+        state = self._notes_state
+        choice = str(getattr(event.button, "choice_value", "") or "")
+        note_ids = tuple(sorted(state.row_selection.ids))
+        state.select_actions_visible = False
+        runnable = bool(
+            note_ids
+            and state.select_mode
+            and not self._library_notes_mutation_fenced()
+            and choice in {"move", "add_keyword", "remove_keyword"}
+        )
+
+        def focus_opener_then_ask() -> None:
+            # Synchronously (``Widget.focus`` is deferred): the dialog records
+            # the focused widget as the opener it returns focus to, and the
+            # choice that was focused is gone with the strip. Measured live:
+            # a deferred focus left the dialog returning focus to the filter.
+            for opener in self.query("#library-notes-select-actions").results(
+                Button
+            ):
+                self._library_notes_programmatic_focus_target = opener
+                self.set_focus(opener, scroll_visible=False)
+            if not runnable:
+                return
+            if choice == "move":
+                self._choose_library_notes_bulk_move_target(note_ids)
+            else:
+                self._ask_library_notes_bulk_keyword(
+                    note_ids, remove=choice == "remove_keyword"
+                )
+
+        _sync_library_canvas(self, "notes", then=focus_opener_then_ask)
+    def _choose_library_notes_bulk_move_target(self, note_ids: tuple[str, ...]) -> None:
+        """Push the all-folders picker for a bulk move (TASK-34000.29 N-14)."""
+        # Imported here (ADR-097): dev's ab43a0303b made the folder dialog a
+        # lazy import, so this keeps it out of the boot import graph.
+        from ...Widgets.Library.library_note_folder_dialog import (
+            LibraryNoteFolderTargetDialog,
+        )
+
+        # The receipt names the folder the user picked, as the picker
+        # painted it -- remembered from the pages the picker was served.
+        paths: dict[str, str] = {}
+
+        async def loader(query: str, offset: int) -> NoteFolderChildPage:
+            page = await self._page_library_notes_folder_targets(query, offset)
+            paths.update(
+                (folder.folder_id, folder.path.strip("/").replace("/", " / "))
+                for folder in page.folders
+            )
+            return page
+
+        count = len(note_ids)
+        self.app.push_screen(
+            LibraryNoteFolderTargetDialog(
+                title=f"Move {count} {_notes_noun(count)} to…", loader=loader
+            ),
+            lambda target_id: (
+                self._bulk_move_library_notes(
+                    note_ids, target_id, destination_label=paths.get(target_id, "")
+                )
+                if target_id
+                else None
+            ),
+        )
+    def _ask_library_notes_bulk_keyword(
+        self, note_ids: tuple[str, ...], *, remove: bool
+    ) -> None:
+        """Push the one-keyword dialog for a bulk keyword change (N-14)."""
+        # Imported here (ADR-097), beside the folder dialogs it shares a
+        # module with.
+        from ...Widgets.Library.library_note_folder_dialog import (
+            LibraryNoteKeywordDialog,
+        )
+
+        count = len(note_ids)
+        noun = _notes_noun(count)
+        self.app.push_screen(
+            LibraryNoteKeywordDialog(
+                title=(
+                    f"Remove a keyword from {count} {noun}"
+                    if remove
+                    else f"Add a keyword to {count} {noun}"
+                ),
+            ),
+            lambda keyword: (
+                self._bulk_keyword_library_notes(note_ids, keyword, remove=remove)
+                if keyword
+                else None
+            ),
+        )
+    def _claim_library_notes_bulk(self) -> bool:
+        """Take the Notes single-writer interlock for one bulk action.
+
+        The same claim ``_schedule_library_notes_tree_mutation`` makes:
+        synchronous, so a second bulk action, Create or a folder action
+        cannot start until the worker releases it, and the tree's paging is
+        fenced so a page in flight cannot land over the change.
+        """
+        if self._library_notes_mutation_fenced():
+            return False
+        self._library_notes_mutation_in_flight = True
+        self._screen._fence_library_notes_tree_mutation()
+        return True
+    def _bulk_move_library_notes(
+        self,
+        note_ids: tuple[str, ...],
+        destination_id: str,
+        *,
+        destination_label: str = "",
+    ) -> bool:
+        """Move every note in ``note_ids`` into one folder (TASK-34000.29 N-14).
+
+        Each note takes the single-note ``move_placement`` shape: placed in
+        the destination first, then detached from every MANUAL folder it was
+        in, so a failure part-way leaves it in both folders rather than in
+        none. Sync-managed placements are never touched.
+
+        Args:
+            note_ids: The checked notes.
+            destination_id: The folder the picker returned.
+            destination_label: That folder's path as the picker painted it.
+
+        Returns:
+            Whether the worker was started.
+        """
+        if not note_ids or not destination_id or not self._claim_library_notes_bulk():
+            return False
+        self.run_worker(
+            self._run_library_notes_bulk_move(
+                note_ids, destination_id, destination_label or "the folder"
+            ),
+            exclusive=True,
+            group="library_notes_bulk",
+        )
+        _sync_library_canvas(self, "notes")
+        return True
+    async def _run_library_notes_bulk_move(
+        self, note_ids: tuple[str, ...], destination_id: str, destination_label: str
+    ) -> None:
+        app = self.app_instance
+        try:
+            service = app.notes_scope_service
+        except AttributeError:
+            service = None
+        common = {"scope": "local_note", "user_id": self._library_notes_user_id()}
+        moved: list[str] = []
+        try:
+            for note_id in note_ids:
+                try:
+                    if await self._move_one_library_note(
+                        service, common, note_id, destination_id
+                    ):
+                        moved.append(note_id)
+                except Exception as exc:  # noqa: BLE001 - counted, never raised
+                    logger.warning(
+                        "Bulk note move left one note where it was; error_type={}",
+                        type(exc).__name__,
+                    )
+        finally:
+            # Final review I-3: the one release, so what it owes runs here
+            # too. The bulk's own in-place refresh (``_finish_library_notes_
+            # bulk`` below) IS the reload a held-back visit owed (ruling
+            # T7-f), rows kept, so the release must not start a fresh visit
+            # over the selection first.
+            self._tree_reload_owed = False
+            LibraryNotesController._release_library_notes_mutation(self)
+        total = len(note_ids)
+        receipt = (
+            f"Moved {len(moved)} of {total} {_notes_noun(total)} to {destination_label}"
+        )
+        failed = tuple(note_id for note_id in note_ids if note_id not in moved)
+        snapshot = self._library_note_session.snapshot
+        if snapshot is not None and snapshot.note_id in moved:
+            # Info's "Location" names the folders; the open note just moved.
+            self._start_library_note_fact_loads(snapshot.note_id)
+        await self._finish_library_notes_bulk(
+            receipt, failed, failed_verb="did not move"
+        )
+    @staticmethod
+    async def _move_one_library_note(
+        service: Any, common: dict[str, str], note_id: str, destination_id: str
+    ) -> bool:
+        """Place one note in ``destination_id``, then lift its other manual placements."""
+        placements = await service.list_note_placements_for_sync(
+            **common, note_id=note_id
+        )
+        sources = [
+            placement
+            for placement in placements
+            if placement.ownership == "manual"
+            and not placement.owner_id
+            and placement.folder_id != destination_id
+        ]
+        if not await service.attach_note_to_folder(
+            **common, folder_id=destination_id, note_id=note_id
+        ):
+            return False
+        for placement in sources:
+            if not await service.detach_note_from_folder(
+                **common,
+                folder_id=placement.folder_id,
+                note_id=note_id,
+                expected_version=placement.version,
+            ):
+                return False
+        return True
+    def _bulk_keyword_library_notes(
+        self, note_ids: tuple[str, ...], keyword: str, *, remove: bool
+    ) -> bool:
+        """Add or remove one keyword on every note in ``note_ids`` (N-14).
+
+        The keyword is parsed the way the editor's keywords field parses
+        one, so a comma cannot smuggle in a second keyword. The open note's
+        editor holds its keywords in its draft, and every save writes that
+        list whole -- so a busy open note is left alone (named in the
+        receipt), and a changed one is reloaded from the database.
+
+        Returns:
+            Whether the worker was started.
+        """
+        parsed = self._library_note_keywords_from_input(keyword) or []
+        if len(parsed) != 1:
+            app = self.app_instance
+            try:
+                notify = app.notify
+            except AttributeError:
+                notify = None
+            if callable(notify):
+                # A toast: select mode hides the status line a notice uses,
+                # and the dialog has closed (review R0 M-8: a lone comma
+                # used to close it with no word at all).
+                notify(
+                    "Enter one keyword at a time — a comma separates keywords."
+                    if parsed
+                    else "No keywords entered — nothing changed.",
+                    severity="warning",
+                    markup=False,
+                )
+            return False
+        if not note_ids or not self._claim_library_notes_bulk():
+            return False
+        self.run_worker(
+            self._run_library_notes_bulk_keyword(note_ids, parsed[0], remove),
+            exclusive=True,
+            group="library_notes_bulk",
+        )
+        _sync_library_canvas(self, "notes")
+        return True
+    async def _run_library_notes_bulk_keyword(
+        self, note_ids: tuple[str, ...], keyword: str, remove: bool
+    ) -> None:
+        """Change one keyword on every checked note (N-14), then the receipt.
+
+        PR #3423 review I-2: each note goes through
+        ``NotesScopeService.change_local_note_keyword`` -- the editor's own
+        keyword path -- not plain database link writes, so the scope
+        service's policy gate applies and a ready Sync v2 profile records
+        the organization intents another device syncs from. A note the gate
+        (or a sync group that is not ready) refuses is counted as not
+        changed: the receipt names it, and why, and it stays checked.
+
+        PR #3423 re-review N-1/N-2: each note commits on its own, so the
+        ChaChaNotes write lock is held for one note at a time and a note
+        whose change raises rolls back whole. TASK-34000.116: the Sync v2
+        profile is resolved, and its group's readiness checked, once before
+        the first note's transaction, so no note reads the profile store
+        while it holds that lock; a group that is not ready refuses every
+        note before any is written.
+        """
+        app = self.app_instance
+        try:
+            scope_service = app.notes_scope_service
+        except AttributeError:
+            scope_service = None
+        service = getattr(scope_service, "local_notes_service", None)
+        change_keyword = getattr(scope_service, "change_local_note_keyword", None)
+        resolve_profile = getattr(
+            scope_service, "resolve_local_note_keyword_profile", None
+        )
+        user_id = self._library_notes_user_id()
+        snapshot = self._library_note_session.snapshot
+        open_id = snapshot.note_id if snapshot is not None else ""
+        open_busy = snapshot is not None and (
+            snapshot.dirty or snapshot.saving or snapshot.in_conflict
+        )
+
+        def write() -> tuple[str, list[str], list[str], list[str], list[str]]:
+            if service is None or not callable(change_keyword):
+                raise RuntimeError("bulk keyword changes are unavailable")
+            changed: list[str] = []
+            unchanged: list[str] = []
+            failed: list[str] = []
+            reasons: list[str] = []
+
+            def note_failed(note_id: str, reason: str) -> None:
+                failed.append(note_id)
+                if reason and reason not in reasons:
+                    reasons.append(reason)
+
+            row = service.get_keyword_by_text(user_id, keyword)
+            keyword_id = row.get("id") if isinstance(row, dict) else None
+            # The receipt names the keyword as stored (matching ignores case).
+            label = str(row.get("keyword") or keyword) if keyword_id else keyword
+            resolved = None
+            try:
+                # Once, outside every note's transaction (TASK-34000.116).
+                if callable(resolve_profile):
+                    resolved = resolve_profile(user_id=user_id)
+            except Exception as exc:  # noqa: BLE001 - counted, never raised
+                logger.warning(
+                    "Bulk keyword change refused before any note; error_type={}",
+                    type(exc).__name__,
+                )
+                for note_id in note_ids:
+                    note_failed(note_id, _bulk_keyword_refusal_reason(exc))
+                return label, changed, unchanged, failed, reasons
+            profile_kwargs = {} if resolved is None else {"resolved_profile": resolved}
+            for note_id in note_ids:
+                if note_id == open_id and open_busy:
+                    note_failed(note_id, BULK_KEYWORD_OPEN_NOTE_BUSY)
+                    continue
+                try:
+                    # One ``BEGIN IMMEDIATE`` Notes transaction (the save
+                    # path's own, ``note_transaction``) PER NOTE. Immediate: a
+                    # deferred read-then-write upgrade loses to any concurrent
+                    # writer with SQLITE_BUSY_SNAPSHOT -- measured here as an
+                    # OperationalError on the first run that raced the tree
+                    # reload (TASK-34000.28 N-24's trap). Per note (PR #3423
+                    # re-review N-1/N-2): one transaction around the whole
+                    # run write-locked every ChaChaNotes table for its length
+                    # (a concurrent ``add_note`` failed at once), and a note
+                    # whose change raised after a write was committed
+                    # half-done. ``resolved_profile``: no Sync v2 profile
+                    # read in here (each used to pay about 0.12 s of them).
+                    with service.note_transaction(user_id) as cursor:
+                        linked = change_keyword(
+                            user_id=user_id,
+                            note_id=note_id,
+                            keyword=label,
+                            remove=remove,
+                            cursor=cursor,
+                            **profile_kwargs,
+                        )
+                except Exception as exc:  # noqa: BLE001 - counted, never raised
+                    logger.warning(
+                        "Bulk keyword change skipped one note; error_type={}",
+                        type(exc).__name__,
+                    )
+                    note_failed(note_id, _bulk_keyword_refusal_reason(exc))
+                    continue
+                (changed if linked else unchanged).append(note_id)
+            return label, changed, unchanged, failed, reasons
+
+        try:
+            (
+                label,
+                changed,
+                unchanged,
+                failed,
+                reasons,
+            ) = await self._run_library_service_call(write, isolate_in_worker=True)
+        except Exception as exc:  # noqa: BLE001 - one normalized boundary
+            logger.warning(
+                "Bulk keyword change failed before any note; error_type={}",
+                type(exc).__name__,
+            )
+            label, changed, unchanged, failed = keyword, [], [], list(note_ids)
+            reasons = []
+        finally:
+            # Final review I-3: the one release; the in-place refresh below is
+            # the owed reload (see ``_run_library_notes_bulk_move``).
+            self._tree_reload_owed = False
+            LibraryNotesController._release_library_notes_mutation(self)
+        done = len(changed)
+        receipt = (
+            f"Removed '{label}' from {done} {_notes_noun(done)}"
+            if remove
+            else f"Added '{label}' to {done} {_notes_noun(done)}"
+        )
+        if unchanged:
+            receipt += (
+                f" · {len(unchanged)} did not have it"
+                if remove
+                else f" · {len(unchanged)} already had it"
+            )
+        if open_id and open_id in changed:
+            # The editor's draft still lists the old keywords and its next
+            # save would write them back; the note is not dirty (``open_busy``
+            # above), so its session reopens from the database.
+            self.run_worker(
+                self._refresh_library_note_detail(open_id),
+                exclusive=True,
+                group="library_note_detail",
+            )
+        await self._finish_library_notes_bulk(
+            receipt,
+            tuple(failed),
+            failed_verb="could not be changed",
+            failed_reasons=tuple(reasons),
+        )
+    async def _finish_library_notes_bulk(
+        self,
+        receipt: str,
+        failed: tuple[str, ...],
+        *,
+        failed_verb: str,
+        failed_reasons: tuple[str, ...] = (),
+    ) -> None:
+        """Name the outcome, refresh the tree, and leave select mode on success.
+
+        A partial failure keeps select mode with exactly the notes that did
+        not change still checked, so the same action retries only those, and
+        says so: in select mode the status line is hidden, so the count is
+        also a warning toast. ``failed_reasons`` (PR #3423 re-review N-3)
+        are the sentences saying why, in the order first met, after it.
+        """
+        state = self._notes_state
+        state.select_actions_visible = False
+        why = f". {' '.join(failed_reasons)}" if failed and failed_reasons else ""
+        if failed and not state.select_mode:
+            # The user left select mode (Escape) while the worker ran: name
+            # what did not change, but check nothing behind a closed mode.
+            receipt += f" · {len(failed)} {failed_verb}{why}"
+            state.row_selection.clear()
+            app = self.app_instance
+            try:
+                notify = app.notify
+            except AttributeError:
+                notify = None
+            if callable(notify):
+                notify(receipt, severity="warning", markup=False)
+        elif failed:
+            receipt += (
+                f" · {len(failed)} {failed_verb} — still checked, so you can try again"
+                f"{why}"
+            )
+            state.row_selection.clear()
+            state.row_selection.select_all(failed)
+            app = self.app_instance
+            try:
+                notify = app.notify
+            except AttributeError:
+                notify = None
+            if callable(notify):
+                notify(receipt, severity="warning", markup=False)
+        else:
+            state.select_mode = False
+            state.row_selection.clear()
+        state.notice = receipt
+        if not self.is_mounted:
+            return
+        # Focus is still where the dialog returned it (Actions…) unless the
+        # user moved it while the worker ran -- then it stays put. Otherwise
+        # it goes, SYNCHRONOUSLY and before any resync, to the control whose
+        # portable role survives them: Actions… while select mode stays,
+        # else Done, whose ``select-toggle`` role is the "Select" the
+        # recompose puts in its place. A deferred focus after the sync lost
+        # to the tree reload's own captures: measured, focus ended in the
+        # filter after every bulk Move (fix the role, not the timing).
+        focused = self.focused
+        if focused is None or getattr(focused, "id", "") == "library-notes-select-actions":
+            target_id = (
+                "library-notes-select-actions"
+                if state.select_mode
+                else "library-notes-select-toggle"
+            )
+            for target in self.query(f"#{target_id}").results(Button):
+                if self.focused is not target:
+                    self._library_notes_programmatic_focus_target = target
+                    self.set_focus(target, scroll_visible=False)
+        _sync_library_canvas(self, "notes")
+        await self._refresh_library_notes_tree_in_place()
+    async def _refresh_library_notes_tree_in_place(self) -> None:
+        """Reload every loaded tree slice where it is, its rows kept on screen.
+
+        The single-note mutations' own way (``_reconcile_library_notes_tree_
+        mutation`` reloads exact slices over retained rows), applied to every
+        loaded slice, since a bulk action touches many. A fresh visit
+        (``_request_library_notes_tree_initial_load``) would clear the tree
+        first: no rows until the pages land, and the toolbar's Select
+        disabled meanwhile, which the focus replays then cannot land on.
+        """
+        screen = self._screen
+        state = self._notes_state
+        # Every loaded slice is the set a fresh visit requests (the roots and
+        # the open folders), so this refresh is the reload a held-back visit
+        # refresh owed (ruling T7-f) -- without clearing the rows first.
+        self._tree_reload_owed = False
+        screen._fence_library_notes_tree_mutation()
+        lifecycle = state.tree_lifecycle_generation
+        filter_state = state.tree_filter_state
+        if state.filter.strip() and filter_state is not None:
+            await screen._run_library_notes_filter(
+                filter_state.query,
+                offset=filter_state.start_offset,
+                direction="target",
+                navigation_generation=state.navigation_generation,
+            )
+            return
+        for key in sorted(
+            state.tree_branches,
+            key=lambda value: (
+                value.parent_id is not None,
+                value.parent_id or "",
+                value.slice_kind,
+            ),
+        ):
+            branch = state.tree_branches.get(key)
+            if branch is None:
+                continue
+            if state.tree_lifecycle_generation != lifecycle or not self.is_mounted:
+                return
+            await screen._load_library_notes_tree_slice(
+                key,
+                direction="target",
+                offset=branch.start_offset,
+                mutation_operation="bulk",
+            )
     @on(Button.Pressed, "#library-note-back")
     async def handle_library_note_back(self, event: Button.Pressed) -> None:
         """Return the Library notes canvas from the editor to its list view.
@@ -5801,7 +7961,35 @@ class LibraryNotesController:
         # exactly as the user left it; ``_restore_library_note_delete_
         # origin`` below is then a no-op restore, same as it always was.
         self._apply_library_note_presentation_state()
-        self._focus_library_note_control("#library-note-delete-cancel")
+        # TASK-34000.13 (N-10): the prompt has just been switched on and has
+        # no geometry until the next layout pass, so a plain ``focus()`` here
+        # scrolled Info toward a box that measured nothing (live at 120x36
+        # the user saw only the footer change). Reveal it after the refresh;
+        # a timer is not an option (``set_timer(0)`` never fires).
+        self.call_after_refresh(self._reveal_library_note_delete_prompt)
+
+    def _reveal_library_note_delete_prompt(self) -> None:
+        """Scroll Info to the whole delete prompt, then focus Cancel in place.
+
+        Runs via ``call_after_refresh`` once the prompt has been laid out.
+        The block is revealed as one unit so the copy AND both buttons sit
+        inside Info's viewport (Delete stays above it when it fits); Cancel
+        is then focused WITHOUT its own scroll so the viewport stays where
+        the reveal put it instead of centring on the button. The origin
+        offset captured before the prompt opened is untouched -- Cancel
+        restores it (task-32268).
+        """
+        if not self._library_note_confirming_delete:
+            return
+        try:
+            prompt = self.query_one("#library-note-delete-confirmation", Widget)
+        except (NoMatches, QueryError):
+            return
+        if not prompt.display:
+            return
+        prompt.scroll_visible(animate=False, immediate=True, force=True)
+        self._focus_library_note_control_in_place("#library-note-delete-cancel")
+
     def _focus_library_note_control(self, selector: str) -> None:
         """Focus one stable note control when its presentation is visible."""
         self._focus_library_control(selector)
@@ -5876,7 +8064,7 @@ class LibraryNotesController:
         try:
             await self._delete_library_note_claimed(admission)
         finally:
-            self._library_notes_mutation_in_flight = False
+            LibraryNotesController._release_library_notes_mutation(self)
             if (
                 self.is_mounted
                 and self._library_notes_view == "list"
@@ -5913,6 +8101,22 @@ class LibraryNotesController:
         notify = getattr(self.app_instance, "notify", None)
         if callable(notify):
             notify(message, severity="warning")
+    def handle_library_notes_notice_refresh(self, event: Button.Pressed) -> None:
+        """Reload the tree a folder-conflict notice said was out of date.
+
+        TASK-34000.28 (N-24): the notice's own next step. There is no
+        receipt; the tree reloading is the answer.
+
+        Args:
+            event: Press event emitted by the notice's Refresh button.
+        """
+        event.stop()
+        if self._library_notes_mutation_fenced():
+            return
+        self._library_notes_notice = ""
+        self._library_notes_notice_refresh_offered = False
+        self._request_library_notes_tree_initial_load()
+        _sync_library_canvas(self, "notes", then=self._arm_library_list_entry_focus)
     @on(Button.Pressed, "#library-notes-delete-receipt-dismiss")
     def handle_library_note_delete_receipt_dismiss(self, event: Button.Pressed) -> None:
         """Dismiss the recovery receipt without changing persisted data.
@@ -5938,10 +8142,32 @@ class LibraryNotesController:
             event: Press event emitted by the "Recently deleted (N)" row.
         """
         event.stop()
-        if self._library_notes_mutation_fenced():
+        # Final review I-2: the open is a read -- a running import must not
+        # swallow it (the view it opens answers every write with its reason).
+        if LibraryNotesController._library_notes_writer_held(self):
             return
         self._library_notes_view = "trash"
-        self._refresh_library_notes_trash()
+        # TASK-34000.29 (N-29): the view opens on the newest deletions.
+        self._library_notes_trash_page = 1
+        # Review R2-1: the open owes focus to the first row (or, if its read
+        # fails, to Retry) until the user's own input moves it.
+        self._trash_focus_role = "trash-restore:0"
+        self._trash_landing_settling = ""
+        trash = self._library_notes_trash
+        if trash is not None and trash.page != 1:
+            # Review R0 m-7: never paint the page the last visit left behind.
+            # Page 1's loading state first, then the read -- the Media
+            # Trash's own entry (a fresh state, then ``request``). The total
+            # stays, so the opener's count does not move; focus is owed to
+            # the first row once the page lands.
+            # Review R2-3: and no failure left from the last visit -- its
+            # line would sit over "Loading…" and Retry re-read its page.
+            self._library_notes_trash = dataclasses.replace(
+                trash, rows=(), page=1, loading=True, retry_page=0
+            )
+            self._refresh_library_notes_trash(focus_role="trash-restore:0")
+        else:
+            self._refresh_library_notes_trash()
         self._apply_library_notes_footer_context()
         if self.is_mounted:
             _sync_library_canvas(
@@ -5965,6 +8191,15 @@ class LibraryNotesController:
     def _leave_library_notes_trash(self) -> None:
         """The single exit from the Trash view -- Back and Escape share it."""
         self._library_notes_view = "list"
+        self._trash_focus_role = ""
+        self._trash_landing_settling = ""
+        # Final review m-3: a page read queued under a Restore and then
+        # abandoned by leaving is dropped -- its role must never fire on a
+        # later, unrelated release.
+        self._trash_reload_owed = ""
+        # Review R0 m-7: the next visit starts on page 1, and the list view's
+        # own reloads (a delete, a visit) read page 1 meanwhile.
+        self._library_notes_trash_page = 1
         self._apply_library_notes_footer_context()
         if self.is_mounted:
             _sync_library_canvas(
@@ -5992,6 +8227,12 @@ class LibraryNotesController:
         """
         event.stop()
         if self._library_notes_mutation_fenced():
+            # Re-review NB-1: under an import the Trash is open (I-2), so say
+            # why, on its row, as ``x`` does. A Restore behind another Notes
+            # change stays as it was (TASK-34000.98).
+            if not LibraryNotesController._library_notes_writer_held(self):
+                button = getattr(event, "button", None)
+                LibraryNotesController._say_library_notes_trash_busy(self, button)
             return
         button = event.button
         note_id = getattr(button, "note_id", "")
@@ -6002,14 +8243,563 @@ class LibraryNotesController:
             title=getattr(button, "note_title", "") or "Untitled",
             expected_version=int(getattr(button, "note_version", 0) or 0),
         )
+        # TASK-34000.29 (ruling T8-d): where focus goes once the row is gone
+        # -- the row now at this index, clamped -- unless the user's own
+        # input moves it first (``_trash_focus_role``).
+        prefix = "library-notes-trash-restore-"
+        button_id = str(getattr(button, "id", "") or "")
+        trash_focus = ""
+        if button_id.startswith(prefix):
+            trash_focus = f"trash-restore:{button_id.removeprefix(prefix)}"
+            self._trash_focus_role = trash_focus
+            self._trash_landing_settling = ""
         self._library_notes_mutation_in_flight = True
         self.run_worker(
-            self._undo_library_note_delete(receipt),
+            self._undo_library_note_delete(receipt, trash_focus=trash_focus),
             exclusive=True,
             group="library_note_mutation",
         )
 
-    def _refresh_library_notes_trash(self) -> None:
+    @on(Button.Pressed, ".library-notes-trash-delete")
+    def handle_library_notes_trash_delete(self, event: Button.Pressed) -> None:
+        """Ask before deleting one Trash row's note for good (TASK-34000.29 8b).
+
+        The owner ruled "yes with confimration" (2026-10-29). ADR-055
+        Pattern B: the house ``ConfirmationDialog`` names the note and says
+        it cannot be undone (``markup=False``), opens on Cancel, and Escape
+        is its Cancel. Nothing is written until Delete forever is pressed in
+        it (ruling T8b-a).
+
+        Args:
+            event: Press of one row's Delete forever (or ``x`` on the row).
+        """
+        event.stop()
+        if self._library_notes_mutation_fenced():
+            # Review R0, m-5: say why on the Trash's own line, not silence.
+            button = getattr(event, "button", None)
+            LibraryNotesController._say_library_notes_trash_busy(self, button)
+            return
+        if LibraryNotesController._library_notes_purge_confirm_open(self):
+            return
+        button = event.button
+        note_id = str(getattr(button, "note_id", "") or "")
+        if not note_id:
+            return
+        title = str(getattr(button, "note_title", "") or "Untitled")
+        version = int(getattr(button, "note_version", 0) or 0)
+        prefix = "library-notes-trash-delete-"
+        button_id = str(getattr(button, "id", "") or "")
+        index = button_id.removeprefix(prefix) if button_id.startswith(prefix) else "0"
+        # Imported here (ADR-097), as the Notes dialogs are.
+        from ...Widgets.confirmation_dialog import ConfirmationDialog
+
+        def answer(confirmed: bool | None) -> None:
+            self._trash_purge_confirm_open = False
+            if confirmed:
+                self._confirm_library_notes_trash_delete(note_id, title, version, index)
+            else:
+                self._cancel_library_notes_trash_delete(index)
+
+        self._trash_purge_confirm_open = True
+        self.app.push_screen(
+            ConfirmationDialog(
+                title=PURGE_CONFIRM_TITLE,
+                message=purge_confirm_copy(
+                    title,
+                    kept_file=bool(getattr(button, "note_kept_file", False)),
+                    server_copy=bool(getattr(button, "note_server_copy", False)),
+                ),
+                confirm_label=PURGE_CONFIRM_LABEL,
+                cancel_label="Cancel",
+                # Review R0, m-4: the commit held >=3 cells from Cancel.
+                classes="destructive-confirm",
+            ),
+            answer,
+        )
+
+    def _library_notes_purge_confirm_open(self) -> bool:
+        """Whether a Delete forever confirm is still up (review R0, m-8).
+
+        A fast double ``x`` reaches the handler twice before the first
+        confirm takes the screen; the second must not stack another. A
+        confirm that left without answering (a quit flow popped it) no
+        longer counts once it is off the screen stack.
+        """
+        if not getattr(self, "_trash_purge_confirm_open", False):
+            return False
+        stack = getattr(getattr(self, "app", None), "screen_stack", None)
+        if stack is None:
+            return True
+        from ...Widgets.confirmation_dialog import ConfirmationDialog
+
+        if any(isinstance(screen, ConfirmationDialog) for screen in stack):
+            return True
+        self._trash_purge_confirm_open = False
+        return False
+
+    def _say_library_notes_trash_busy(self, button: object = None) -> None:
+        """Paint why a fenced Trash write did nothing, and owe its row.
+
+        Review R0, m-5 (Delete forever); re-review NB-1 (Restore under an
+        import). Another Notes change holds the single-writer interlock. The
+        reason stays under the Trash's purpose line until the interlock is
+        released (``_clear_library_notes_trash_busy``) or the page is read
+        again. Polish-1b finishing pass (live, 2 of 10 runs): painting that
+        line and clearing it at the release are syncs; one capturing while
+        focus is parked on a pane grip fell back to the first row. So the
+        row pressed (``button``, its Restore or Delete forever) is owed, as
+        Cancel does. Residual R-3: the line names the action pressed last
+        (a Restore says Restore waits; anything else, Delete forever).
+
+        Args:
+            button: The pressed row button, or ``None``.
+        """
+        button_id = str(getattr(button, "id", "") or "")
+        restore = "library-notes-trash-restore-"
+        notice = (
+            RESTORE_BUSY_NOTICE if button_id.startswith(restore) else PURGE_BUSY_NOTICE
+        )
+        for prefix in (restore, "library-notes-trash-delete-"):
+            if button_id.startswith(prefix):
+                self._trash_focus_role = f"trash-restore:{button_id.removeprefix(prefix)}"
+                self._trash_landing_settling = ""
+        trash = getattr(self, "_library_notes_trash", None)
+        if trash is None or trash.notice == notice:
+            return
+        self._library_notes_trash = dataclasses.replace(trash, notice=notice)
+        if getattr(self, "is_mounted", False) and self._library_notes_view == "trash":
+            _sync_library_canvas(self, "notes")
+
+    def _clear_library_notes_trash_busy(self) -> None:
+        """The interlock is free, so the busy reason no longer holds (m-5)."""
+        trash = getattr(self, "_library_notes_trash", None)
+        if trash is None or not getattr(trash, "notice", ""):
+            return
+        self._library_notes_trash = dataclasses.replace(trash, notice="")
+        if (
+            getattr(self, "is_mounted", False)
+            and getattr(self, "_library_notes_view", "") == "trash"
+        ):
+            _sync_library_canvas(self, "notes")
+
+    def _cancel_library_notes_trash_delete(self, index: str) -> None:
+        """Cancel or Escape: nothing written, focus owed back to the row.
+
+        The dialog's push withdrew every owed landing (suspend is a real-input
+        site), and its close resumes the screen into a visit reload whose
+        re-read recomposes the list; a capture taken while that recompose
+        has focus parked on a pane grip falls back to the owed role, which
+        was empty -- the first row. Owing the row the user pressed ``x`` on
+        keeps them there.
+        """
+        if self._library_notes_view != "trash":
+            return
+        self._trash_focus_role = f"trash-restore:{index}"
+        self._trash_landing_settling = ""
+
+    def _confirm_library_notes_trash_delete(
+        self, note_id: str, title: str, version: int, index: str
+    ) -> None:
+        """Start the purge the confirm approved, under the Notes interlock.
+
+        Focus is owed to the row that will take this one's place
+        (``trash-restore:<index>``, clamped; ruling T8b-e), through the same
+        record a Restore uses -- a real input since still wins.
+        """
+        if self._library_notes_view != "trash":
+            return
+        if self._library_notes_mutation_fenced():
+            app = self.app_instance
+            try:
+                notify = app.notify
+            except AttributeError:
+                notify = None
+            if callable(notify):
+                notify(
+                    "Nothing was deleted — another change to your notes is "
+                    "still running.",
+                    severity="warning",
+                    markup=False,
+                )
+            return
+        role = f"trash-restore:{index}"
+        self._trash_focus_role = role
+        self._trash_landing_settling = ""
+        self._library_notes_mutation_in_flight = True
+        self.run_worker(
+            self._purge_library_note_from_trash(
+                note_id, title, version, trash_focus=role
+            ),
+            exclusive=True,
+            group="library_note_mutation",
+        )
+
+    async def _purge_library_note_from_trash(
+        self, note_id: str, title: str, version: int, *, trash_focus: str
+    ) -> None:
+        """Delete one note forever through ``NotesScopeService.purge_note``.
+
+        Lasting sync is asked inside the purge, at this moment (ruling
+        T8b-c). On success: a notice (no receipt -- nothing can undo it),
+        the list's own delete receipt for the same note dropped (its Undo
+        would restore nothing), and the page re-read (clamped) with focus
+        landing on the row that took this one's place. A refusal keeps the
+        row and says why.
+
+        PR #3423 review I-1: the runtime is resolved with
+        ``_prepare_runtime``, never the non-constructing ``_runtime`` peek.
+        The peek answers ``None`` -- "no lasting sync in this app" -- while
+        the slot is empty, which it also is after a FAILED build, and the
+        purge then deleted a note a sync folder still held. A build that
+        could not say refuses here, before the purge is asked at all.
+        """
+        purged = False
+        message = ""
+        reload_page = False
+        app = self.app_instance
+        try:
+            try:
+                service = app.notes_scope_service
+            except AttributeError:
+                service = None
+            purge_note = getattr(service, "purge_note", None)
+            if not callable(purge_note):
+                message = "Delete forever is unavailable."
+            else:
+                try:
+                    sync_runtime = await notes_sync_attention._prepare_runtime(self)
+                    if sync_runtime is notes_sync_attention._COULD_NOT_SAY:
+                        raise NotePurgeRefusedError(
+                            reason_code="sync_unknown",
+                            user_message=PURGE_REFUSED_SYNC_UNKNOWN,
+                        )
+                    purged = bool(
+                        await self._run_library_service_call(
+                            purge_note,
+                            scope="local_note",
+                            note_id=note_id,
+                            version=version,
+                            user_id=self._library_notes_user_id(),
+                            sync_runtime=sync_runtime,
+                        )
+                    )
+                    if not purged:
+                        message = "This note is no longer in Recently deleted."
+                        reload_page = True
+                except NotePurgeRefusedError as refused:
+                    message = refused.user_message
+                    reload_page = refused.reason_code == "not_deleted"
+                except ConflictError:
+                    message = (
+                        "This deleted note changed elsewhere — refresh and try again."
+                    )
+                    reload_page = True
+                except Exception as exc:  # noqa: BLE001 - degrade to a notice
+                    # Metadata only: the frame holds the note's title.
+                    logger.warning(
+                        "Failed to delete a Library note forever; error_type={}",
+                        type(exc).__name__,
+                    )
+                    message = "Could not delete this note forever."
+        finally:
+            LibraryNotesController._release_library_notes_mutation(self)
+        # After the release, not before: the confirm's closing resumed the
+        # screen while the purge held the interlock, so the visit reload it
+        # owes runs in the release -- and its roleless Trash re-read, started
+        # after this one, cancelled it (exclusive group) and the landing with
+        # it (traced: focus arrived only through the fallback replay). Started
+        # last, this read supersedes that one instead.
+        if purged:
+            receipt = self._library_note_delete_receipt
+            if receipt is not None and receipt.note_id == note_id:
+                self._library_note_delete_receipt = None
+            self._refresh_library_notes_trash(focus_role=trash_focus)
+        elif reload_page:
+            self._refresh_library_notes_trash()
+        try:
+            notify = app.notify
+        except AttributeError:
+            notify = None
+        if not callable(notify):
+            return
+        if purged:
+            notify(purge_notice(title), markup=False)
+        else:
+            notify(message, severity="warning", markup=False)
+
+    @on(Button.Pressed, "#library-notes-trash-previous")
+    def handle_library_notes_trash_previous(self, event: Button.Pressed) -> None:
+        """Read the Trash page before this one (TASK-34000.29, N-29).
+
+        Args:
+            event: Press event emitted by the Trash pager's Previous.
+        """
+        event.stop()
+        self._page_library_notes_trash(-1, role="trash-previous")
+
+    @on(Button.Pressed, "#library-notes-trash-next")
+    def handle_library_notes_trash_next(self, event: Button.Pressed) -> None:
+        """Read the Trash page after this one (TASK-34000.29, N-29).
+
+        Args:
+            event: Press event emitted by the Trash pager's Next.
+        """
+        event.stop()
+        self._page_library_notes_trash(1, role="trash-next")
+
+    @on(Button.Pressed, "#library-notes-trash-retry")
+    def handle_library_notes_trash_retry(self, event: Button.Pressed) -> None:
+        """Re-run the Trash read that failed (review R1 N-2, ruling T8-i).
+
+        The same page the failed read asked for (a failed Next retries the
+        next page). A read, so no interlock; under a running Restore it is
+        queued like a page press (never under an import: final review I-2).
+        Once it lands focus goes to the first row, or Back when the Trash is
+        empty.
+
+        Args:
+            event: Press event emitted by the Trash failure line's Retry.
+        """
+        event.stop()
+        trash = self._library_notes_trash
+        if trash is not None:
+            self._library_notes_trash_page = trash.retry_page or trash.page
+        role = "trash-restore:0"
+        self._trash_focus_role = role
+        self._trash_landing_settling = ""
+        if LibraryNotesController._library_notes_writer_held(self):
+            self._trash_reload_owed = role
+            return
+        self._refresh_library_notes_trash(focus_role=role)
+
+    def _page_library_notes_trash(self, step: int, *, role: str) -> None:
+        """Move the Trash view one page and read it; focus follows the press.
+
+        Paging is a read, so it never takes the Notes interlock. It does not
+        START under one either: a press while a Restore holds it moves
+        ``trash_page`` and is queued (``_trash_reload_owed``) for the
+        release, which reads that page once -- the press is never dropped.
+        Only the writer interlock queues it (final review I-2): a running
+        import fences writes, not reads, and releases nothing a read could
+        wait for. The target is counted from the page last ASKED for, so a
+        second Next before the first page lands still moves on.
+
+        Args:
+            step: ``-1`` for Previous, ``1`` for Next.
+            role: The pressed control's portable focus role.
+        """
+        trash = self._library_notes_trash
+        if trash is None:
+            return
+        current = max(int(self._library_notes_trash_page or 1), 1)
+        last = library_notes_trash_last_page(trash.total, trash.page_size)
+        target = min(max(current + step, 1), last)
+        if target == current:
+            return
+        self._library_notes_trash_page = target
+        self._trash_focus_role = role
+        self._trash_landing_settling = ""
+        if LibraryNotesController._library_notes_writer_held(self):
+            self._trash_reload_owed = role
+            return
+        self._refresh_library_notes_trash(focus_role=role)
+
+    def _land_library_notes_trash_focus(self, role: str) -> None:
+        """Put focus on a Trash role's control after its reload (T8-d).
+
+        Through ``_restore_library_notes_focus_identity``, so the landing is
+        marked programmatic (never read as the user's move). Skipped once the
+        user's own input has moved focus since the press (it cleared
+        ``_trash_focus_role``) or the Trash view has closed.
+
+        TASK-34000.29 8b (ruling T8b-e, parked R4-1/R4-2). Every landing
+        withholds the list's offset until its keep-in-view has run -- a
+        Restore's (and a same-page) landing comes from its own canvas sync,
+        not a page read's publish, so nothing raised the marker and a sync
+        right after the landing replayed the new list's pre-layout offset
+        over the landed row (R4-2). And a landing that runs for another role
+        than the one settling means that one's ``then`` was replaced and will
+        never run, so its marker is dropped (R4-1): left up, the next sync
+        jumped the list back over the user's own wheel scroll.
+        """
+        if self._library_notes_view != "trash" or self._trash_focus_role != role:
+            settling = getattr(self, "_trash_landing_settling", "")
+            if settling and settling != role:
+                self._trash_landing_settling = ""
+            return
+        if role.startswith("trash-restore:") or role in {"trash-previous", "trash-next"}:
+            # Only a control IN the list (a row, the pager that is its last
+            # row): Retry and Back sit above it, and withholding the list's
+            # offset for them dropped the scroll the user had (measured: the
+            # failed-Next Retry pin at 100x30 lost the pager below the fold).
+            self._trash_landing_settling = role
+        self._restore_library_notes_focus_identity(
+            LibraryNotesFocusIdentity(
+                stage="notes", region="trash", note_id=None, semantic_role=role
+            )
+        )
+        # Review R2-2: a sync that lands while this read's recompose mounts
+        # finds the new list as the scroll owner and replays its offset (0)
+        # from ``call_after_refresh`` -- over a control this landing has
+        # already focused, so nothing scrolled it back. The one place it is
+        # settled: after those re-applies, the landed control is scrolled in.
+        # Class-forwarded: the landing tests run it on a fake.
+        self.call_after_refresh(
+            partial(LibraryNotesController._keep_landed_trash_control_in_view, self),
+            role,
+        )
+
+    def _keep_landed_trash_control_in_view(
+        self, role: str, deferrals: int = 0, resync_waits: int = 0
+    ) -> None:
+        """Scroll a landed Trash control into view, if it still has focus.
+
+        Only while the landing still stands: the owed role unchanged (a real
+        input since clears it) and its control the focused widget -- a user's
+        own move is never scrolled after. Either way the landing has settled,
+        so the Trash list's offset is captured again (ruling T8-j).
+
+        TASK-34000.29 8b (ruling T8b-e): one exception to "either way". A
+        sync whose recompose prunes the landed control right after it landed
+        leaves focus on Textual's reset landing (a pane grip) or on nothing,
+        and that sync's own replay puts it back on the owed control a refresh
+        later. Settling then dropped the marker under the replay, so a
+        capture read the rebuilt list at offset 0 and re-applied it over the
+        landed row below the fold (traced at 100x30: a Restore of the last
+        row, one sync injected right after its landing). So while focus sits
+        on that framework landing, the check is deferred -- a bounded number
+        of times -- with the offset still withheld.
+
+        PR #3423 rebase 21 (2026-11-24, traced under 8-way load): in all 57
+        traced landings the check settled before its control had any layout
+        -- the screen runs ``call_after_refresh`` callbacks before a
+        recomposed list is laid out, and five refresh deferrals burned out in
+        about 6 ms -- so the scroll did nothing; and a sync queued after the
+        landing then replaced the row before any later scroll reached it (the
+        last row purged below the fold, 2 of 48 instrumented runs). So the
+        check waits for the screen's next LAYOUT pass instead (``_recheck_
+        landed_trash_control_after_layout``): while the Trash's canvas has a
+        Notes sync queued or a recompose running -- it will prune the control
+        and its replay land the new one, so that wait has its own, larger
+        bound (``_TRASH_LANDING_RESYNC_WAITS``) -- and, bounded, while the
+        control has no layout yet or focus is parked. Fix round 1 (review
+        M-1): no control to resolve (a recompose between its prune and its
+        mount) waits on that canvas the same way instead of settling.
+
+        Args:
+            role: The landing's Trash role.
+            deferrals: Layout passes spent waiting on the control itself.
+            resync_waits: Layout passes spent waiting on the canvas.
+        """
+        in_view = self._library_notes_view == "trash" and self._trash_focus_role == role
+        target = self._library_notes_trash_focus_target(role) if in_view else None
+        focused = self.focused
+        if in_view and (
+            target is None
+            or focused is target
+            or _is_framework_focus_landing(self, focused)
+        ):
+            canvas = LibraryNotesController._library_notes_trash_canvas(self, target)
+            rebuilding = (
+                canvas is not None
+                and resync_waits < _TRASH_LANDING_RESYNC_WAITS
+                and (
+                    canvas.has_pending_recompose_callback
+                    # ``RecomposeCaptureGuard``'s flag: a separate mixin.
+                    or getattr(canvas, "recompose_in_flight", False)
+                )
+            )
+            unsettled = (
+                target is not None
+                and deferrals < _TRASH_LANDING_SETTLE_DEFERRALS
+                and (focused is not target or not target.size)
+            )
+            if (rebuilding or unsettled) and (
+                LibraryNotesController._recheck_landed_trash_control_after_layout(
+                    self,
+                    canvas,
+                    role,
+                    deferrals if rebuilding else deferrals + 1,
+                    resync_waits + 1 if rebuilding else resync_waits,
+                )
+            ):
+                return
+        if getattr(self, "_trash_landing_settling", "") == role:
+            self._trash_landing_settling = ""
+        if target is None or focused is not target:
+            return
+        target.scroll_visible(animate=False, force=True, immediate=True)
+
+    def _library_notes_trash_canvas(self, control: Any = None) -> Any:
+        """The canvas that composes the Trash, where every Notes sync queues.
+
+        With a control, its nearest ``PostRecomposeCallback`` ancestor (the
+        Notes work pane today). Without one -- a recompose between pruning
+        the Trash's controls and mounting new ones -- the canvas in Trash
+        mode: the work pane, or ``#library-notes-canvas`` in the legacy
+        compose that has no work pane. ``_sync_library_canvas`` queues its
+        replay on exactly that canvas (``follow_up_canvas``).
+
+        Args:
+            control: A mounted Trash control, or ``None``.
+
+        Returns:
+            The canvas, or ``None`` when no canvas shows the Trash.
+        """
+        if control is not None:
+            return next(
+                (
+                    node
+                    for node in control.ancestors
+                    if isinstance(node, PostRecomposeCallback)
+                ),
+                None,
+            )
+        for canvas in (
+            self._library_compose_scoped_ref("#library-note-work-pane"),
+            self._library_layout_ref("#library-notes-canvas"),
+        ):
+            if canvas is not None and canvas.mode == "trash":
+                return canvas
+        return None
+
+    def _recheck_landed_trash_control_after_layout(
+        self, canvas: Any, role: str, deferrals: int, resync_waits: int = 0
+    ) -> bool:
+        """Run a landing's keep-in-view again after the screen's next layout.
+
+        Keyed on the canvas: it outlives the list it recomposes (the landed
+        control's own list may be pruned first), and nothing else subscribes
+        it to this signal. The callback only unsubscribes and queues the
+        check; ``Signal.publish`` swallows a callback's error.
+
+        Args:
+            canvas: The canvas holding the landed control, or ``None``.
+            role: The landing's Trash role.
+            deferrals: The bounded waits on the control, this one included.
+            resync_waits: The waits on the canvas, this one included.
+
+        Returns:
+            False when there is no running canvas to wait on: the caller
+            settles at once.
+        """
+        if canvas is None or not canvas.is_running:
+            return False
+        signal = canvas.screen.screen_layout_refresh_signal
+
+        def after_layout(_screen: object) -> None:
+            signal.unsubscribe(canvas)
+            self.call_later(
+                partial(LibraryNotesController._keep_landed_trash_control_in_view, self),
+                role,
+                deferrals,
+                resync_waits,
+            )
+
+        signal.subscribe(canvas, after_layout, immediate=True)
+        return True
+
+    def _refresh_library_notes_trash(self, *, focus_role: str = "") -> None:
         """Reload the soft-deleted snapshot the row and the view both read.
 
         Always starts a read. An in-flight one is SUPERSEDED, not a reason to
@@ -6017,51 +8807,198 @@ class LibraryNotesController:
         worker, so a read that began before a delete or restore committed can
         neither finish into the snapshot nor swallow the refresh that mutation
         asked for.
-        """
-        self.run_worker(
-            self._load_library_notes_trash(),
-            exclusive=True,
-            group="library_notes_trash",
-        )
 
-    async def _load_library_notes_trash(self) -> None:
-        """Read one bounded page of soft-deleted notes, degrading quietly.
+        Args:
+            focus_role: A Trash role to land focus on once the page is
+                painted (a Previous/Next press), or ``""`` for none.
+        """
+        loader = (
+            self._load_library_notes_trash(focus_role=focus_role)
+            if focus_role
+            else self._load_library_notes_trash()
+        )
+        self.run_worker(loader, exclusive=True, group="library_notes_trash")
+
+    async def _read_library_notes_trash_page(
+        self, list_deleted_notes: Any, page: int
+    ) -> Mapping[str, Any] | None:
+        """One ``list_deleted_notes`` read of ``page``; ``None`` on failure."""
+        try:
+            result = await self._run_library_service_call(
+                list_deleted_notes,
+                scope="local_note",
+                user_id=self._library_notes_user_id(),
+                limit=LIBRARY_NOTES_TRASH_PAGE_SIZE,
+                offset=(page - 1) * LIBRARY_NOTES_TRASH_PAGE_SIZE,
+                isolate_in_worker=True,
+            )
+        except Exception:
+            logger.opt(exception=True).warning("Failed to read the Library notes trash")
+            return None
+        return result if isinstance(result, Mapping) else None
+
+    async def _read_library_notes_trash_purge_scope(
+        self, items: Any
+    ) -> Mapping[str, tuple[bool, bool]]:
+        """What Delete forever would leave elsewhere, for this page (m-9).
+
+        Read with the page, off the event loop, so the confirm can say it
+        without a read of its own: ``{}`` (no clause) when it cannot be read.
+        The runtime comes from the purge's own resolver (PR #3423 review
+        I-1), so a runtime not built yet is built for the read; one that
+        could not build adds no kept-file clause -- and its purge refuses.
+        """
+        app = self.app_instance
+        try:
+            service = app.notes_scope_service
+        except AttributeError:
+            service = None
+        try:
+            sync_state = app.sync_state_repository
+        except AttributeError:
+            sync_state = None
+        read = getattr(service, "deleted_notes_purge_scope", None)
+        if not callable(read):
+            return {}
+        note_ids = [
+            str(item.get("id"))
+            for item in items
+            if isinstance(item, Mapping) and item.get("id")
+        ]
+        try:
+            sync_runtime = await notes_sync_attention._prepare_runtime(self)
+            if sync_runtime is notes_sync_attention._COULD_NOT_SAY:
+                sync_runtime = None
+            return dict(
+                await read(
+                    note_ids,
+                    sync_runtime=sync_runtime,
+                    sync_state=sync_state,
+                )
+            )
+        except Exception:  # noqa: BLE001 - no clause; the guide says it
+            return {}
+
+    async def _load_library_notes_trash(
+        self,
+        *,
+        page: int | None = None,
+        focus_role: str = "",
+    ) -> None:
+        """Read one page of soft-deleted notes, degrading quietly.
 
         A failed or absent seam leaves the previous snapshot in place rather
         than publishing an empty one: hiding the "Recently deleted" row
         because a read failed would claim there is nothing to recover.
+
+        TASK-34000.29 (N-29, ruling T8-d): ``page`` (default: the page the
+        view is on) is read at ``offset=(page-1)*size`` and clamped READ-SIDE:
+        when the total no longer reaches it -- a Restore emptied the last
+        page, or notes were restored elsewhere -- the last page is read
+        instead, once. The view is never left on an empty page.
+
+        Args:
+            page: The 1-based page to read; ``None`` re-reads ``trash_page``.
+            focus_role: A Trash role to land focus on after the paint.
         """
-        page: Any = None
         service = getattr(self.app_instance, "notes_scope_service", None)
         list_deleted_notes = getattr(service, "list_deleted_notes", None)
-        if callable(list_deleted_notes):
-            try:
-                page = await self._run_library_service_call(
-                    list_deleted_notes,
-                    scope="local_note",
-                    user_id=self._library_notes_user_id(),
-                    limit=LIBRARY_NOTES_TRASH_PAGE_SIZE,
-                    isolate_in_worker=True,
-                )
-            except Exception:
-                logger.opt(exception=True).warning(
-                    "Failed to read the Library notes trash"
-                )
-                page = None
-        if not isinstance(page, Mapping):
+        if not callable(list_deleted_notes):
             return
-        total = page.get("total")
+        requested = max(
+            int(page if page is not None else self._library_notes_trash_page or 1), 1
+        )
+        def keep_the_painted_page(tried: int) -> None:
+            # Review R0 m-1: a failed read keeps the painted snapshot, so the
+            # page the view asks for goes back to the one it shows -- left on
+            # the target, the next Next counted from it and did nothing.
+            # Review R1 N-2 (ruling T8-i): and the snapshot SAYS the read
+            # failed -- the Trash paints one failure line and a Retry for the
+            # page that failed, the Media Trash's own shape -- instead of
+            # leaving "Loading…" up forever. ``None`` (never read) stays
+            # ``None``: the opener row is not shown off a failed read.
+            shown = self._library_notes_trash
+            self._library_notes_trash_page = shown.page if shown is not None else 1
+            if shown is None:
+                return
+            self._library_notes_trash = dataclasses.replace(
+                shown, loading=False, retry_page=tried
+            )
+            if self.is_mounted and self._library_notes_view == "trash":
+                # Review R2-1: focus goes to Retry, the Media Trash's rule --
+                # through the owed record, so it only moves a landing still
+                # owed by the press, open or Restore (a real input since
+                # cleared it, and then focus stays where the user put it).
+                land = None
+                if self._trash_focus_role:
+                    self._trash_focus_role = "trash-retry"
+                    land = partial(self._land_library_notes_trash_focus, "trash-retry")
+                _sync_library_canvas(self, "notes", then=land)
+
+        # Class-forwarded: the loader's clamp tests run it on a fake.
+        read_page = LibraryNotesController._read_library_notes_trash_page
+        result = await read_page(self, list_deleted_notes, requested)
+        if result is None:
+            keep_the_painted_page(requested)
+            return
+        total = result.get("total")
+        if isinstance(total, int):
+            last = library_notes_trash_last_page(total)
+            if requested > last:
+                requested = last
+                result = await read_page(self, list_deleted_notes, requested)
+                if result is None:
+                    keep_the_painted_page(requested)
+                    return
+                total = result.get("total")
+        self._library_notes_trash_page = requested
+        items = result.get("items") or ()
+        # Class-forwarded: the loader's tests run it on a fake.
+        purge_scope = await LibraryNotesController._read_library_notes_trash_purge_scope(
+            self, items
+        )
         self._library_notes_trash = build_library_notes_trash_state(
-            page.get("items") or (),
+            items,
             total=total if isinstance(total, int) else None,
+            page=requested,
+            purge_scope=purge_scope,
         )
         if self.is_mounted:
-            _sync_library_canvas(self, "notes")
+            if focus_role:
+                # Ruling T8-j: this landing settles from here until its
+                # keep-in-view has run; no capture records the list's offset.
+                self._trash_landing_settling = focus_role
+            else:
+                # Review R0 (the R4 residual): a read with no landing of its
+                # own replaces the ``then`` of any landing whose keep-in-view
+                # has not run -- that one never runs now, and its marker,
+                # left up, withheld the list's offset until the next input.
+                self._trash_landing_settling = ""
+            _sync_library_canvas(
+                self,
+                "notes",
+                then=(
+                    partial(self._land_library_notes_trash_focus, focus_role)
+                    if focus_role
+                    else None
+                ),
+            )
 
     async def _undo_library_note_delete(
-        self, receipt: LibraryNoteDeleteReceipt
+        self,
+        receipt: LibraryNoteDeleteReceipt,
+        *,
+        trash_focus: str = "",
     ) -> None:
-        """Undo one delete through ``NotesScopeService.restore_note``."""
+        """Undo one delete through ``NotesScopeService.restore_note``.
+
+        Args:
+            receipt: The deleted note's recovery identity.
+            trash_focus: The pressed Restore's role when the Trash view's
+                Restore asked: focus stays on the trash list (ruling T8-d), on
+                the row now at the restored index, instead of seeking the
+                note's tree row in the list pane beside it.
+        """
         restored_record: Mapping[str, Any] | None = None
         failure_message = ""
         try:
@@ -6104,9 +9041,17 @@ class LibraryNotesController:
                     failure_message = "Could not restore this note."
 
             if restored_record is not None:
+                # TASK-32633 slice (N-03): the restore resolves the deletion
+                # review a Delete raised; the hint re-plans the held root.
+                await notes_sync_attention.signal_library_note_lasting_sync(self, receipt.note_id)
                 self._append_library_note_source_record(restored_record)
                 if self._library_note_delete_receipt == receipt:
                     self._library_note_delete_receipt = None
+                # TASK-34000.28 (N-24): a folder-conflict notice used to
+                # outlive a successful Undo until restart.
+                if getattr(self, "_library_notes_notice_refresh_offered", False):
+                    self._library_notes_notice = ""
+                    self._library_notes_notice_refresh_offered = False
                 # task-32144: the row has left the tombstones, so the
                 # "Recently deleted (N)" count and the Trash view's own rows
                 # both have to move -- here, in the ONE seam both Undo and
@@ -6117,7 +9062,7 @@ class LibraryNotesController:
                     failure_message or "Could not restore this note."
                 )
         finally:
-            self._library_notes_mutation_in_flight = False
+            LibraryNotesController._release_library_notes_mutation(self)
             if self.is_mounted:
                 if restored_record is not None:
                     # task-32124: the folder tree is projected from paged
@@ -6151,6 +9096,10 @@ class LibraryNotesController:
                     finish = partial(
                         self._restore_library_notes_focus_identity, identity
                     )
+                    if trash_focus and self._library_notes_view == "trash":
+                        finish = partial(
+                            self._land_library_notes_trash_focus, trash_focus
+                        )
                 else:
                     finish = partial(
                         self._focus_library_note_control,
@@ -6245,7 +9194,7 @@ class LibraryNotesController:
         if create_token != self._library_note_create_token:
             return False
         self._library_note_create_running = False
-        self._library_notes_mutation_in_flight = False
+        LibraryNotesController._release_library_notes_mutation(self)
         self._library_note_create_status = status
         return True
     @on(Button.Pressed, "#library-note-discard-new")

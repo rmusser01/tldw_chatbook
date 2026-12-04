@@ -302,9 +302,11 @@ def _check_retained_content(root, markers, record_factory, proposal_factory):
             )
         )
 
+    canonical_reference, _protector_id = repo._key_custody
+    assert keys.load(canonical_reference) == repo._require_keys()
     canonical_copies = {}
     for row in _row_copies(repo.db_path, "SELECT * FROM encrypted_objects"):
-        clear = repo._decrypt_row(row)
+        clear = repo._decrypt_row_authenticated(row)
         for label in ("record", "proposal", "undo", "quarantine", "outbox"):
             if label == "undo" and row["object_type"] != "undo":
                 continue
@@ -412,7 +414,7 @@ def _check_retained_content(root, markers, record_factory, proposal_factory):
     assert not _row_copies(repo.db_path, "SELECT * FROM encrypted_outbox")
     assert not _row_copies(repo.db_path, "SELECT * FROM quarantine")
     with pytest.raises(ProfileLockedError, match="Profile key material is unavailable"):
-        _passphrase_stores(root)[0].load(repo._profile_ref)
+        _passphrase_stores(root)[0].load(canonical_reference)
     with pytest.raises(ProfileLockedError, match="Profile key material is unavailable"):
         drafts._authenticate_row(draft_copy)
     assert _row_copies(drafts._path, "SELECT * FROM interview_drafts") == keep_draft
@@ -423,7 +425,7 @@ def _check_retained_content(root, markers, record_factory, proposal_factory):
         with pytest.raises(
             ProfileLockedError, match="Profile key material is unavailable"
         ):
-            repo._decrypt_row(row)
+            repo._decrypt_row_authenticated(row)
     for (_, fields), retained in zip(bindings, staged_copies, strict=True):
         with pytest.raises(ValueError, match="staged_integrity_key_binding_mismatch"):
             link_keys.load(**fields)

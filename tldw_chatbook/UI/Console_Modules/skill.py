@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
+import threading
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import replace
+from functools import partial
+from types import ModuleType
 from typing import Any
 
 from loguru import logger
@@ -33,6 +39,7 @@ class ConsoleSkillController:
         task_resume_state: Callable[[], TaskResumeState],
         set_task_resume_state: Callable[[TaskResumeState], None],
         current_chat_controller: Callable[[], Any | None],
+        take_ran_command_draft: Callable[[], None] = lambda: None,
     ) -> None:
         """Bind the live app and narrow screen/controller callbacks.
 
@@ -43,6 +50,8 @@ class ConsoleSkillController:
             task_resume_state: Return the current immutable resume state.
             set_task_resume_state: Replace the current resume state.
             current_chat_controller: Return the active chat controller, if any.
+            take_ran_command_draft: Take a sent command's own text out of the
+                composer once it ran (TASK-33628.20).
         """
         self.app_instance = app_instance
         self._append_native_console_system_message = (
@@ -52,7 +61,10 @@ class ConsoleSkillController:
         self._task_resume_state = task_resume_state
         self._set_task_resume_state = set_task_resume_state
         self._current_chat_controller = current_chat_controller
+        self._take_ran_command_draft = take_ran_command_draft
         self._console_skill_candidates: tuple[SkillCommandCandidate, ...] = ()
+        #: The newest discovery started; an older one never publishes over it.
+        self._console_skill_refresh_serial = 0
 
     async def _fetch_console_skill_context(self) -> Mapping[str, Any]:
         """Fetch a fresh skill context, failing closed to an empty mapping."""
@@ -61,7 +73,76 @@ class ConsoleSkillController:
         if not callable(get_context):
             return {}
         try:
-            context = await get_context(mode="local")
+            current = _capture_console_skill_discovery(self)
+            wiring = sys.modules.get("tldw_chatbook.app_service_wiring")
+            stock = current is not None and type(wiring) is ModuleType
+            prepared = None
+            if stock:
+                if not current():
+                    raise RuntimeError("console_skill_trust_owner_changed")
+                from tldw_chatbook import config
+
+                while True:
+                    with ExitStack() as acquired:
+                        for lock in (config._settings_rebuild_lock(), config._config_file_lock()):
+                            if not lock.acquire(blocking=False):
+                                break
+                            acquired.callback(lock.release)
+                        else:
+                            if not current():
+                                raise RuntimeError("console_skill_trust_source_changed")
+                            # A rebuild must not invalidate the captured
+                            # cache and send stock discovery into live IO.
+                            prepared = wiring._capture_console_skill_trust_preparation(
+                                self.app_instance, service, current
+                            )
+                            break
+                    await asyncio.sleep(0.2)
+                if prepared is not None:
+                    if not current():
+                        raise RuntimeError("console_skill_trust_source_changed")
+                    await wiring._prepare_console_skill_trust_service(prepared)
+                    if not current():
+                        raise RuntimeError("console_skill_trust_owner_changed")
+                    if not prepared[1]():
+                        raise RuntimeError("console_skill_trust_source_changed")
+            reader = None
+            if stock:
+                # Capture again after cold preparation: it may publish trust or
+                # reload config. The decorated context call owns fresh admission.
+                from tldw_chatbook import config
+
+                while True:
+                    with ExitStack() as acquired:
+                        for lock in (
+                            config._settings_rebuild_lock(), config._config_file_lock()
+                        ):
+                            if not lock.acquire(blocking=False):
+                                break
+                            acquired.callback(lock.release)
+                        else:
+                            if not current():
+                                raise RuntimeError("console_skill_trust_source_changed")
+                            reader = _capture_console_skill_context_read(
+                                self.app_instance, service, wiring
+                            )
+                            break
+                    await asyncio.sleep(0.2)
+            if reader is None:
+                context = await get_context(mode="local")
+            else:
+                context_source, source_current = reader
+                context = await _read_console_skill_context(
+                    get_context,
+                    context_source,
+                    source_current,
+                    lambda: current() and context_source.current(),
+                )
+            if current is not None:
+                if not current():
+                    raise RuntimeError("console_skill_trust_owner_changed")
+                if prepared is not None and not prepared[1]():
+                    raise RuntimeError("console_skill_trust_source_changed")
         except Exception:
             logger.opt(exception=True).warning("Console skill context fetch failed.")
             return {}
@@ -101,10 +182,25 @@ class ConsoleSkillController:
 
     async def _refresh_console_skill_candidates(self) -> None:
         """Refresh the popup's cached trusted-candidate snapshot."""
+        from tldw_chatbook.config import config_read_would_wait
+
+        self._console_skill_refresh_serial += 1
+        serial = self._console_skill_refresh_serial
+        owner = _capture_console_skill_discovery(self)
+        # TASK-35836: the first trust-service build reads config on the UI loop.
+        while config_read_would_wait():
+            await asyncio.sleep(0.2)
         context = await self._fetch_console_skill_context()
-        self._console_skill_candidates = (
-            self._console_skill_trusted_candidates_from_context(context)
-        )
+        if owner is not None and not owner():
+            return
+        candidates = self._console_skill_trusted_candidates_from_context(context)
+        if owner is not None and not owner():
+            return
+        # TASK-38948: reads finish off the loop in any order; a superseded
+        # discovery (an empty failed read included) must not replace newer.
+        if serial != self._console_skill_refresh_serial:
+            return
+        self._console_skill_candidates = candidates
         self._sync_console_command_popup()
 
     @staticmethod
@@ -116,13 +212,26 @@ class ConsoleSkillController:
         return text, ""
 
     async def _console_command_skills(self, parse: CommandParse) -> None:
-        """List trusted skills or show the static ``$name`` run hint."""
+        """List trusted skills or show the static ``$name`` run hint.
+
+        Listing is the command having run, so "/skills" leaves the composer
+        (TASK-33628.20); ``/skills <name>`` asks for ``$name`` instead and
+        keeps its text to be corrected.
+        """
         args = parse.args.strip()
         if not args:
+            # It cannot be refused (an empty list is still a list), so it
+            # takes "/skills" before the lookup awaits (PR #3458 review).
+            self._take_ran_command_draft()
             context = await self._fetch_console_skill_context()
             candidates = self._console_skill_trusted_candidates_from_context(context)
-            await self._append_native_console_system_message(
-                format_skills_list(candidates)
+            # Lazy: keeps command_handoff off the boot path (ADR-097). After
+            # the fetch, answer in the chat /skills came from (TASK-33622.16).
+            from .command_handoff import append_command_output
+
+            await append_command_output(
+                self._append_native_console_system_message,
+                format_skills_list(candidates),
             )
             return
         name, _rest = self._split_console_skill_name_args(args)
@@ -244,3 +353,237 @@ class ConsoleSkillController:
             controller.resolve_pending_chat_create(
                 allow, remember, request_id=request_id
             )
+
+
+def _sync_console_skill_popup(screen: Any) -> None:
+    """Keep the original popup lookup late-bound at its existing call site."""
+    screen._sync_console_command_popup()
+
+
+def _take_ran_skills_command_draft(screen: Any) -> None:
+    """Take "/skills" out of the screen's composer once it listed."""
+    from .command_draft import take_ran_command_draft
+
+    take_ran_command_draft(screen)
+
+
+async def _read_console_skill_context(
+    get_context, source, source_current, owner_current
+):
+    """Finish the original checked call before cancellation or publication."""
+    from ...Chat.console_preparation_reads import run_preparation_read
+
+    def require_source():
+        if not source_current():
+            raise RuntimeError("console_skill_context_changed")
+
+    if not owner_current():
+        raise RuntimeError("console_skill_context_changed")
+    context = await run_preparation_read(
+        lambda: asyncio.run(get_context(mode="local")),
+        creator=source,
+        session_id=None,
+        reads=source.runtime_reads,
+        require_current=require_source,
+    )
+    if not owner_current():
+        raise RuntimeError("console_skill_context_changed")
+    return context
+
+
+def _capture_console_skill_context_read(app, service, wiring):
+    """Select only resident stock readers; custom callbacks keep loop affinity.
+
+    ADR-356 rule 4: the app's registrations and the services' current slots
+    decide, not code identity. The disabled-builtins loader must be the
+    callback the app registered for its skills stack (TASK-41319 D3), and the
+    policy's state provider the one the app registered for its enforcer.
+    """
+    source = wiring._capture_console_skill_trust_source(app, service)
+    if source is None or _CONTEXT_CLASSES is None:
+        return None
+    local_type, trust_type, policy_type, engine_type, context_type = _CONTEXT_CLASSES
+    local = source.local
+    fields = vars(local)
+    policy = fields.get("policy_enforcer")
+    app_trust = vars(app).get("_local_skill_trust_service")
+    trust = fields.get("_trust_service")
+    if trust is None:
+        trust = app_trust
+    if trust is None:
+        return None  # Cold construction stays with its existing App worker owner.
+    loader = fields.get("_builtin_disabled_loader")
+    callbacks = vars(app).get("_local_skills_callbacks")
+    runtime_policy = vars(app).get("runtime_policy")
+    local_module = sys.modules[local_type.__module__]
+    registry = vars(sys.modules[policy_type.__module__]).get("CAPABILITY_REGISTRY")
+    policy_fields = vars(policy) if policy is not None else {}
+    engine = policy_fields.get("_engine")
+    provider = policy_fields.get("_state_provider")
+    registered_provider = vars(app).get("_service_policy_state_provider")
+
+    def stock(value, expected, names):
+        return type(value) is expected and not any(
+            name in vars(value) for name in names
+        )
+
+    def source_current():
+        if not (
+            source.source_current()
+            and fields.get("policy_enforcer") is policy
+            and (
+                fields.get("_trust_service") is None
+                or fields.get("_trust_service") is trust
+            )
+            and vars(app).get("_local_skill_trust_service") is app_trust
+            and fields.get("_builtin_disabled_loader") is loader
+            and vars(app).get("_local_skills_callbacks") is callbacks
+            and vars(app).get("runtime_policy") is runtime_policy
+            and not any(
+                name in fields
+                for name in (
+                    *vars(local_module)["_CONSOLE_SKILL_CATALOG_METHODS"],
+                    "_enforce",
+                    "_dump",
+                )
+            )
+        ):
+            return False
+        if not stock(trust, trust_type, ("status_for_skill", "_status_for_skill")):
+            return False
+        if loader is not None and not (
+            type(callbacks) is tuple and len(callbacks) == 3 and loader is callbacks[2]
+        ):
+            return False
+        if policy is None:
+            return True
+        return (
+            stock(policy, policy_type, ("require_allowed", "current_state"))
+            and policy_fields.get("_engine") is engine
+            and policy_fields.get("_state_provider") is provider
+            and stock(engine, engine_type, ("evaluate", "_deny"))
+            and vars(engine).get("_registry") is registry
+            and type(runtime_policy) is context_type
+            and provider is not None
+            and provider is registered_provider
+            and vars(app).get("_service_policy_state_provider") is registered_provider
+        )
+
+    if not source_current():
+        return None
+    return source, source_current
+
+
+_DISCOVERY_VIEW = None
+_CONTEXT_CLASSES = None
+
+
+def bind_console_skill_discovery(view_type: type) -> None:
+    """Bind the actual view and the context classes after their definitions.
+
+    The first binding wins. ADR-356 rule 4: nothing here records code; the
+    controller, view, app and runtime registrations decide at capture.
+
+    Args:
+        view_type: Original ChatScreen at its definition boundary.
+    """
+    global _DISCOVERY_VIEW, _CONTEXT_CLASSES
+    if _DISCOVERY_VIEW is not None:
+        return
+    from ...Skills_Interop.local_skills_service import LocalSkillsService
+    from ...Skills_Interop.skill_trust_service import SkillTrustService
+    from ...runtime_policy.bootstrap import RuntimePolicyContext
+    from ...runtime_policy.enforcement import ServicePolicyEnforcer
+    from ...runtime_policy.engine import PolicyEngine
+
+    _DISCOVERY_VIEW = view_type
+    _CONTEXT_CLASSES = (
+        LocalSkillsService,
+        SkillTrustService,
+        ServicePolicyEnforcer,
+        PolicyEngine,
+        RuntimePolicyContext,
+    )
+
+
+def _capture_console_skill_discovery(controller: Any) -> Callable[[], bool] | None:
+    """Capture the controller's current view attachment, or None.
+
+    ADR-356 rule 4: registrations decide, not code identity. The controller's
+    popup callback is a partial bound to a view of the bound type whose
+    ``_skill`` slot holds this controller, and the app's live runtime is
+    attached to that view at the same generation. Per-instance overrides of
+    the discovery methods decline.
+    """
+    metadata = sys.modules.get("tldw_chatbook.Widgets.compact_model_bar")
+    if _DISCOVERY_VIEW is None or type(metadata) is not ModuleType:
+        return None
+    plain_fields = metadata._plain_fields
+    controller_names = ("app_instance", "_sync_console_command_popup")
+    controller_methods = (
+        "_fetch_console_skill_context",
+        "_refresh_console_skill_candidates",
+        "_console_skill_trusted_candidates_from_context",
+    )
+    fields = plain_fields(controller, ConsoleSkillController, controller_names)
+    if fields is None or any(name in fields for name in controller_methods):
+        return None
+    callback = fields.get("_sync_console_command_popup")
+    if type(callback) is not partial or len(callback.args) != 1 or callback.keywords:
+        return None
+    view = callback.args[0]
+    view_names = ("app_instance", "_skill", "_console_runtime_attachment_generation", "_closing", "_closed")
+    view_fields = plain_fields(view, _DISCOVERY_VIEW, view_names)
+    if view_fields is None or "_sync_console_command_popup" in view_fields:
+        return None
+    app = fields.get("app_instance")
+    app_module = sys.modules.get("tldw_chatbook.app")
+    if type(app_module) is not ModuleType:
+        return None
+    app_record = vars(app_module).get("_CONSOLE_SKILL_APP_SOURCE")
+    if type(app_record) is not tuple or len(app_record) != 5:
+        return None
+    app_type, _namespace, _factory, _code, runtime_type = app_record
+    app_names = ("console_runtime", "_shutting_down", "_exit", "_console_runtime_shutdown_task")
+    app_fields = plain_fields(app, app_type, app_names)
+    if app_fields is None:
+        return None
+    runtime = app_fields.get("console_runtime")
+    runtime_names = ("view", "_attached_generation", "_disposed", "_app")
+    runtime_fields = plain_fields(runtime, runtime_type, runtime_names)
+    if runtime_fields is None:
+        return None
+    generation = runtime_fields.get("_attached_generation")
+    loop, thread = asyncio.get_running_loop(), threading.current_thread()
+
+    def current():
+        return (
+            asyncio.get_running_loop() is loop and threading.current_thread() is thread
+            and plain_fields(controller, ConsoleSkillController, controller_names) is fields
+            and not any(name in fields for name in controller_methods)
+            and fields.get("app_instance") is app
+            and fields.get("_sync_console_command_popup") is callback
+            and len(callback.args) == 1 and callback.args[0] is view and not callback.keywords
+            and plain_fields(view, _DISCOVERY_VIEW, view_names) is view_fields
+            and "_sync_console_command_popup" not in view_fields
+            and view_fields.get("app_instance") is app and view_fields.get("_skill") is controller
+            and type(generation) is int
+            and type(view_generation := view_fields.get("_console_runtime_attachment_generation")) is int
+            and view_generation == generation
+            and view_fields.get("_closing") is False and view_fields.get("_closed") is False
+            and sys.modules.get("tldw_chatbook.app") is app_module
+            and vars(app_module).get("_CONSOLE_SKILL_APP_SOURCE") is app_record
+            and vars(app_module).get("TldwCli") is app_type
+            and vars(app_module).get("ConsoleRuntime") is runtime_type
+            and plain_fields(app, app_type, app_names) is app_fields
+            and app_fields.get("console_runtime") is runtime
+            and app_fields.get("_shutting_down") is False and app_fields.get("_exit") is False
+            and app_fields.get("_console_runtime_shutdown_task") is None
+            and plain_fields(runtime, runtime_type, runtime_names) is runtime_fields
+            and runtime_fields.get("_app") is app and runtime_fields.get("_disposed") is False
+            and runtime_fields.get("view") is view
+            and type(runtime_generation := runtime_fields.get("_attached_generation")) is int
+            and runtime_generation == generation
+        )
+
+    return current

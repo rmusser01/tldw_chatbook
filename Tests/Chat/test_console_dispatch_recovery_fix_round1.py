@@ -43,6 +43,7 @@ from tldw_chatbook.Chat.console_library_policy import (
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import _PromptChain
+from Tests.Chat.console_controller_factory import bind_app
 
 
 class _OriginalSettlementGateway:
@@ -378,6 +379,7 @@ async def test_queued_settlement_failure_hydrates_exact_fence_before_return(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_automatic_accepted_restart_retry_requeries_durable_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -393,7 +395,7 @@ async def test_automatic_accepted_restart_retry_requeries_durable_evidence(
     )
     session.library_policy_holder.explicitly_staged = True
     service = _RagService({"results": [_row()]})
-    controller.app = SimpleNamespace(library_rag_search_service=service)
+    bind_app(controller, SimpleNamespace(library_rag_search_service=service))
     persistence = store.persistence
     assert persistence is not None
 
@@ -440,7 +442,7 @@ async def test_automatic_accepted_restart_retry_requeries_durable_evidence(
         base_url="http://127.0.0.1:9099",
         agent_runtime_enabled=False,
     )
-    retry.app = SimpleNamespace(library_rag_search_service=service)
+    bind_app(retry, SimpleNamespace(library_rag_search_service=service))
     recovery = restarted.dispatch_recovery_for_session(restarted_session_id)
     assert recovery is not None
     assert recovery.actions[0].enabled is True
@@ -552,3 +554,78 @@ async def test_ephemeral_owner_survives_close_restore_and_dies_only_at_app_teard
     await runtime.dispose()
 
     assert store.dispatch_recovery_for_session(session_id) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "revision",
+        "frozen-revision",
+        "automatic",
+        "allowed",
+        "policy-change",
+        "unavailable",
+        "temporary",
+        "destination",
+        "direct-tools",
+        "sources",
+        "scope",
+        "error",
+    ],
+)
+def test_missing_policy_recovery_preserves_frozen_authority(change: str) -> None:
+    frozen = _new_session_authority()
+    frozen = replace(frozen, policy=replace(frozen.policy, source="missing"))
+    if change == "automatic":
+        frozen = replace(
+            frozen,
+            policy=replace(frozen.policy, auto_retrieve=ConsoleAutoRetrieve.AUTOMATIC),
+        )
+    elif change == "allowed":
+        frozen = replace(
+            frozen,
+            policy=replace(
+                frozen.policy, assistant_access=ConsoleAssistantLibraryAccess.ALLOWED
+            ),
+        )
+    elif change in {"unavailable", "temporary"}:
+        frozen = replace(frozen, policy=replace(frozen.policy, source=change))
+    elif change == "frozen-revision":
+        frozen = replace(frozen, policy=replace(frozen.policy, policy_revision=1))
+    current = replace(
+        frozen,
+        policy=replace(frozen.policy, source="durable", policy_revision=1),
+        attempt_id="retry-attempt",
+    )
+    if change == "revision":
+        current = replace(current, policy=replace(current.policy, policy_revision=2))
+    elif change == "policy-change":
+        current = replace(
+            current,
+            policy=replace(
+                current.policy, assistant_access=ConsoleAssistantLibraryAccess.ALLOWED
+            ),
+        )
+    elif change == "destination":
+        current = replace(
+            current,
+            provider_intent=replace(
+                current.provider_intent, endpoint="https://changed.example"
+            ),
+        )
+    elif change == "direct-tools":
+        current = replace(current, direct_library_tools=True)
+    elif change == "sources":
+        current = replace(current, source_types=("notes",))
+    elif change == "scope":
+        current = replace(
+            current, scope_snapshot=ConsoleLibraryItemScopeSnapshot((), (), False)
+        )
+    elif change == "error":
+        current = replace(
+            current, policy=replace(current.policy, error_code="policy_read_error")
+        )
+    assert ConsoleChatController._dispatch_authority_matches(current, frozen) is (
+        change == "none"
+    )

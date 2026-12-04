@@ -11,8 +11,10 @@ from dataclasses import replace
 
 import pytest
 from textual.css.query import NoMatches
+from textual.events import MouseScrollDown, MouseScrollUp
 from textual.widgets import Button, Static, Tooltip
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
@@ -26,6 +28,7 @@ from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSettingsContextEstimate,
     ConsoleSettingsReadiness,
     ConsoleSettingsSummaryState,
+    readiness_words,
 )
 from tldw_chatbook.Chat.console_settings_apply import (
     FULL_MODEL_DEFAULT_FIELDS,
@@ -54,6 +57,7 @@ from tldw_chatbook.UI.Console_Modules.right_rail import ConsoleInspectorRail
 from tldw_chatbook.Widgets.Console.console_bounded_section import ConsoleBoundedSection
 from tldw_chatbook.Widgets.Console.console_model_popover import ConsoleModelPopover
 from tldw_chatbook.Widgets.Console.console_settings_modal import ConsoleSettingsModal
+from tldw_chatbook.Widgets.Console.portrait_radio import PortraitRadio
 
 _PANES = (
     "#console-left-rail",
@@ -141,7 +145,12 @@ def _resize_full_settings(
     focus_context: bool = False,
     transfer: ConsoleSettingsTransfer | None = None,
 ) -> ConsoleSettingsModal:
-    settings = ConsoleSessionSettings(provider="llama_cpp", model="model-a")
+    # A Temperature the saved chain lacks, so the footer offers every action:
+    # Save as model default shows only while a save would change the
+    # defaults (Phase 6 final review I5).
+    settings = ConsoleSessionSettings(
+        provider="llama_cpp", model="model-a", temperature=0.9
+    )
     return ConsoleSettingsModal(
         settings=settings,
         transfer=transfer,
@@ -271,73 +280,48 @@ def _context_allocation_idle(rail: ConsoleLeftRail) -> bool:
 async def test_popover_actions_remain_reachable_and_ordered_at_narrow_width(
     width: int,
 ) -> None:
+    """Rewritten for TASK-33004.4: the 2x2 grids and Defaults… subview are
+    gone. Below 211 columns (outside spec §6's sizes) the one-row key strips
+    may clip on the right, so the pin is keyboard reach: every action is a
+    focusable Tab stop in order, and Apply stays painted and clickable."""
     app = ConsolidatedCSSApp()
     modal = _resize_popover()
 
     async with app.run_test(size=(width, 24)) as pilot:
         await app.push_screen(modal)
         await pilot.pause()
+        await app.workers.wait_for_complete()
         await pilot.pause()
 
         panel = modal.query_one("#console-model-popover")
-        main = list(modal.query("#console-popover-main-actions Button"))
-        assert [str(button.label) for button in main] == [
-            "Cancel",
-            "Full settings…",
-            "Defaults…",
-            "Apply to this chat",
-        ]
         assert panel.region.x >= 0
         assert panel.region.right <= width
         assert panel.region.bottom <= 24
-        assert all(panel.region.contains_region(button.region) for button in main)
-        assert all(button.can_focus and not button.disabled for button in main)
-        _assert_non_overlapping_regions(main)
-        main[0].focus()
-        await pilot.pause()
-        main_focus_order: list[str] = []
-        for _ in main:
-            focused = app.focused
-            main_focus_order.append(getattr(focused, "id", "") or "")
-            assert focused is not None
-            assert panel.region.contains_region(focused.region)
-            await pilot.press("tab")
-            await pilot.pause()
-        assert main_focus_order == [
-            "console-popover-cancel",
-            "console-popover-full-settings",
-            "console-popover-defaults",
-            "console-popover-apply",
-        ]
+        apply = modal.query_one("#console-popover-apply", Button)
+        assert panel.region.contains_region(apply.region)
+        _assert_real_mouse_target(modal, apply)
 
-        await pilot.click("#console-popover-defaults")
-        await pilot.pause()
-        await pilot.pause()
-        defaults = list(modal.query("#console-popover-default-actions Button"))
-        assert [str(button.label) for button in defaults] == [
-            "Save as model default",
-            "Make default for new chats",
-            "Back",
-        ]
-        assert all(panel.region.contains_region(button.region) for button in defaults)
-        assert all(button.can_focus and not button.disabled for button in defaults)
-        _assert_non_overlapping_regions(defaults)
-        defaults_focus_order: list[str] = []
-        for _ in defaults:
+        # TASK-33004.5: Max tokens and the Streaming Select are values; the
+        # key row ends with Ctrl+O chat settings, Save comes last, and one
+        # more Tab wraps back to Find.
+        focus_order: list[str] = []
+        for _ in range(9):
             focused = app.focused
-            defaults_focus_order.append(getattr(focused, "id", "") or "")
-            assert focused is not None
-            assert panel.region.contains_region(focused.region)
+            assert focused is not None and focused.can_focus and not focused.disabled
+            focus_order.append(getattr(focused, "id", "") or "")
             await pilot.press("tab")
             await pilot.pause()
-        assert defaults_focus_order == [
-            "console-popover-save-model-default",
+        assert focus_order == [
+            "console-popover-find",
+            "console-popover-temperature",
+            "console-popover-max-tokens",
+            "console-popover-streaming",
+            "console-popover-apply",
             "console-popover-make-new-chat-default",
-            "console-popover-defaults-back",
+            "console-popover-full-settings",
+            "console-popover-save-model-default",
+            "console-popover-find",
         ]
-        defaults[0].focus()
-        await pilot.pause()
-        assert app.focused is defaults[0]
 
 
 @pytest.mark.parametrize("width", (60, 72))
@@ -357,18 +341,26 @@ async def test_full_settings_actions_remain_mouse_reachable_at_narrow_width(
         await pilot.pause()
 
         panel = modal.query_one("#console-settings-modal")
-        actions = list(modal.query("#console-settings-actions Button"))
+        # Rewritten on purpose by TASK-33006.5: Cancel shows only with the
+        # recovery actions (TASK-33007 capture finding 20), and Use saved
+        # defaults leads (dimmed here: this harness passes no draft rebaser,
+        # which it needs).
+        actions = [
+            button
+            for button in modal.query("#console-settings-actions Button")
+            if button.display
+        ]
         assert [str(button.label) for button in actions] == [
-            "Cancel",
-            "Save as provider defaults",
-            "Default for new chats",
-            "Use for this conversation",
+            "Use saved defaults",
+            "Save as model default",
+            "Default for new chats (Ctrl+N)",
+            "Apply to this chat (Ctrl+Enter)",
         ]
         assert panel.region.x >= 0
         assert panel.region.right <= width
         assert panel.region.bottom <= 24
-        assert all(button.display for button in actions)
-        assert all(button.can_focus and not button.disabled for button in actions)
+        assert actions[0].disabled
+        assert all(button.can_focus and not button.disabled for button in actions[1:])
         assert all(
             panel.content_region.contains_region(button.region) for button in actions
         ), (
@@ -380,7 +372,7 @@ async def test_full_settings_actions_remain_mouse_reachable_at_narrow_width(
         actions[1].focus()
         await pilot.pause()
         focus_order: list[str] = []
-        for _ in actions:
+        for _ in actions[1:]:
             focused = app.focused
             focus_order.append(getattr(focused, "id", "") or "")
             assert focused is not None
@@ -391,7 +383,6 @@ async def test_full_settings_actions_remain_mouse_reachable_at_narrow_width(
             "console-settings-save-default",
             "console-settings-make-default",
             "console-settings-save",
-            "console-settings-cancel",
         ]
         apply_button = actions[-1]
         top_hit = modal.get_widget_at(
@@ -497,6 +488,97 @@ async def test_full_settings_recovery_actions_are_mouse_reachable_at_narrow_widt
     assert requests == [ConsoleDefaultRecoveryRequest(expected_action, 7)]
 
 
+@pytest.mark.parametrize("recovery", (False, True), ids=("model-view", "recovery"))
+@pytest.mark.asyncio
+async def test_fold_hint_follows_the_body_scroll_position(recovery: bool) -> None:
+    """TASK-33003.4 (C5(c)): the hint promises more only while more is below.
+
+    Wheel events alone drive it: shown while content remains below, hidden
+    at the bottom, shown again one wheel step back up. A 24-row terminal
+    forces the overflow whatever has focus.
+    """
+
+    app = _ProductionResizeModalHarness()
+    modal = _resize_full_settings()
+    if recovery:
+        modal._default_durability_state = _long_failed_default_state(
+            ConsoleDefaultSavePhase.CACHE_PUBLICATION
+        )
+    async with app.run_test(size=(72, 24)) as pilot:
+        await app.push_screen(modal)
+        await pilot.pause()
+        await pilot.pause()
+
+        body = modal.query_one("#console-settings-body")
+        fold = modal.query_one("#console-settings-fold-hint", Static)
+        assert body.max_scroll_y > 0
+        assert ("recovery summary" in str(fold.renderable)) is recovery
+        for _ in range(100):
+            if body.scroll_y >= body.max_scroll_y:
+                break
+            assert fold.display, (body.scroll_y, body.max_scroll_y)
+            body.post_message(MouseScrollDown(body, 0, 0, 0, 1, 0, False, False, False))
+            await pilot.pause()
+        await pilot.pause()
+        assert body.max_scroll_y > 0
+        assert body.scroll_y == body.max_scroll_y
+        assert not fold.display
+
+        body.post_message(MouseScrollUp(body, 0, 0, 0, -1, 0, False, False, False))
+        await pilot.pause()
+        await pilot.pause()
+        assert body.scroll_y < body.max_scroll_y
+        assert fold.display
+        assert ("recovery summary" in str(fold.renderable)) is recovery
+
+
+@pytest.mark.asyncio
+async def test_fold_hint_follows_content_that_grows_without_a_scroll() -> None:
+    """TASK-33003.4: content that grows without a scroll still moves the hint.
+
+    Nothing but the body's own size tells the hint. Rewritten on purpose by
+    TASK-33006.1: the grower was the provider picker's open results, focused
+    on open; now focus opens on Temperature with the whole Model view
+    fitting at 211x44, and Enter on the Sampling title grows the body by six
+    rows in place (the title stays focused and nothing scrolls), then
+    collapses it again.
+    """
+
+    app = _ProductionResizeModalHarness()
+    modal = _resize_full_settings()
+    async with app.run_test(size=(211, 44)) as pilot:
+        await app.push_screen(modal)
+        body = modal.query_one("#console-settings-body")
+        fold = modal.query_one("#console-settings-fold-hint", Static)
+
+        async def settle() -> None:
+            for _ in range(4):
+                await pilot.pause()
+            await pilot.pause(0.5)
+
+        await settle()
+        assert app.focused is not None
+        assert app.focused.id == "console-settings-temperature"
+        assert body.max_scroll_y == 0 and not fold.display
+
+        modal.query_one("#console-settings-sampling CollapsibleTitle").focus()
+        await pilot.press("enter")
+        await settle()
+        precondition = (body.scroll_y, body.max_scroll_y)
+        assert body.scroll_y < body.max_scroll_y, precondition
+        assert fold.display
+
+        await pilot.press("enter")
+        await settle()
+        assert body.max_scroll_y == 0, body.max_scroll_y
+        assert not fold.display
+
+        await pilot.press("enter")
+        await settle()
+        assert body.scroll_y < body.max_scroll_y
+        assert fold.display
+
+
 @pytest.mark.parametrize("width", (60, 72))
 @pytest.mark.parametrize(
     ("phase", "first_button_id", "second_button_id"),
@@ -586,7 +668,7 @@ async def test_full_settings_recovery_keyboard_scrolls_and_stays_in_phase_action
 @pytest.mark.parametrize(
     ("focus_model", "focus_context", "restored_focus_id"),
     (
-        (True, False, "model-search-picker-input"),
+        (True, False, "console-settings-model-change"),
         (False, True, "console-context-budget-mode"),
     ),
 )
@@ -765,7 +847,6 @@ async def test_full_settings_successful_recovery_clears_prior_error_banner(
 @pytest.mark.parametrize(
     "button_id",
     (
-        "console-settings-cancel",
         "console-settings-save-default",
         "console-settings-save",
     ),
@@ -795,7 +876,14 @@ async def test_blocked_full_settings_keeps_enabled_actions_mouse_reachable(
 
         panel = modal.query_one("#console-settings-modal")
         blocked = modal.query_one("#console-settings-new-chat-default-block")
-        actions = list(modal.query("#console-settings-actions Button"))
+        # Cancel shows only with the recovery actions (TASK-33007
+        # capture finding 20), so the Model view's shown actions are measured
+        # (its Cancel case is gone).
+        actions = [
+            button
+            for button in modal.query("#console-settings-actions Button")
+            if button.display
+        ]
         assert blocked.display
         assert "not configured" in str(blocked.renderable)
         assert modal.query_one("#console-settings-make-default", Button).disabled
@@ -846,7 +934,8 @@ async def test_blocked_quick_transfer_keeps_initial_model_focus_visible(
         fold = modal.query_one("#console-settings-fold-hint", Static)
         focused = app.focused
         assert focused is not None
-        assert focused.id == "model-search-picker-input"
+        # TASK-33006.4: Change (the MODEL row) is the model's control now.
+        assert focused.id == "console-settings-model-change"
         assert body.content_region.contains_region(focused.region)
         assert blocked.display
         assert "not configured" in str(blocked.renderable)
@@ -869,7 +958,9 @@ async def test_quick_defaults_reveals_intent_before_narrow_commit(
     blocked: bool,
     commit_button_id: str,
 ) -> None:
-    """Defaults intent and any block reason are visible above pinned actions."""
+    """Rewritten for TASK-33004.4 (no Defaults… subview): the saved fields
+    are printed beside [Save as model default], a blocked new-chat default
+    names its reason instead of committing, and an allowed one commits."""
 
     app = _ProductionResizeModalHarness()
     modal = _resize_popover()
@@ -884,41 +975,27 @@ async def test_quick_defaults_reveals_intent_before_narrow_commit(
     async with app.run_test(size=(120, 24)) as pilot:
         await app.push_screen(modal)
         await pilot.pause()
+        await app.workers.wait_for_complete()
         await pilot.resize_terminal(width, 24)
         await pilot.pause()
-        assert await pilot.click("#console-popover-defaults") is True
-        await pilot.pause()
-        await pilot.pause()
 
-        body = modal.query_one("#console-model-popover-body")
-        panel = modal.query_one("#console-popover-defaults-panel")
-        assert body.content_region.contains_region(panel.region)
-        assert "Defaults target: llama_cpp/model-a" in str(
-            modal.query_one("#console-popover-defaults-target", Static).renderable
+        assert "saves Temperature, Max tokens, Streaming" in str(
+            modal.query_one("#console-popover-save-model-default-copy", Static).render()
         )
-        assert "Compaction stays with this chat" in str(
-            modal.query_one(
-                "#console-popover-defaults-compaction-scope", Static
-            ).renderable
-        )
-        block = modal.query_one("#console-popover-new-chat-default-block", Static)
-        assert block.display is blocked
         if blocked:
-            assert "not configured" in str(block.renderable)
-
-        actions = [
-            button
-            for button in modal.query("#console-popover-default-actions Button")
-            if button.display
-        ]
-        for button in actions:
-            _assert_real_mouse_target(modal, button)
-        assert await pilot.click(f"#{commit_button_id}") is True
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            assert modal in app.screen_stack
+            error = modal.query_one("#console-popover-error", Static)
+            assert error.display and "not configured" in str(error.render())
+        modal.query_one(f"#{commit_button_id}", Button).focus()
+        await pilot.press("enter")
         await pilot.pause()
         assert modal not in app.screen_stack
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_resize_auto_open_does_not_evict_focused_context() -> None:
     """Crossing 117-to-118 keeps focused Context instead of auto-swapping rails."""
     host = _ready_console_host()
@@ -940,6 +1017,7 @@ async def test_resize_auto_open_does_not_evict_focused_context() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_consecutive_resize_preserves_focused_context_when_auto_open_is_suppressed() -> (
     None
 ):
@@ -969,6 +1047,7 @@ async def test_consecutive_resize_preserves_focused_context_when_auto_open_is_su
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_resize_priority_hands_inspector_focus_to_reveal_button() -> None:
     """Crossing 128-to-129 hides focused Inspector and focuses its handle."""
     host = _ready_console_host()
@@ -991,6 +1070,7 @@ async def test_resize_priority_hands_inspector_focus_to_reveal_button() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_resize_event_width_drives_priority_and_focus(monkeypatch) -> None:
     """The Resize width wins over a stale screen-width lookup."""
     host = _ready_console_host()
@@ -1015,6 +1095,7 @@ async def test_resize_event_width_drives_priority_and_focus(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_console_live_resize_converges_to_cold_start_layout() -> None:
     """A live resize converges to the cold-start layout at that size.
 
@@ -1084,25 +1165,35 @@ async def test_console_resize_dismisses_stale_tooltip() -> None:
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_model_summary_sync_invalidates_mounted_context_allocation(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, request
 ) -> None:
-    """The production Model mutation seam refreshes bounded demand afterward."""
+    """The production Model mutation seam refreshes bounded demand afterward.
+
+    TASK-33005.10 AC#4 (rewritten on purpose): it patched a ChatScreen
+    builder the summary sync no longer calls (the context-spend controller
+    owns it, so the patch raised), and since TASK-33005.3 its Ready -> blocked
+    mutation changes no line count, so its demand and allocation asserts held
+    with or without a reconcile. The mutation now shows the hidden readiness
+    line, so the section's demand and height must grow; the credential poll,
+    whose first ticks resync the summary on their own, is stopped first.
+    """
 
     host = _ready_console_host()
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         rail = console.query_one("#console-left-rail", ConsoleLeftRail)
         model = rail.query_one("#console-bounded-section-model", ConsoleBoundedSection)
+        recovery = rail.query_one("#console-model-section-recovery")
         await _wait_for_context_condition(
             pilot,
             lambda: _context_allocation_idle(rail),
         )
-        readiness = {
-            "value": ConsoleSettingsReadiness("Ready", "", True),
-        }
+        console._stop_console_credential_poll_timer()
+        readiness = {"value": ConsoleSettingsReadiness("Ready", "", True), "word": ""}
         monkeypatch.setattr(
-            console,
+            console._context_spend,
             "_build_console_settings_summary_state",
             lambda: ConsoleSettingsSummaryState(
                 provider_row="Provider: test",
@@ -1110,7 +1201,7 @@ async def test_model_summary_sync_invalidates_mounted_context_allocation(
                 context_row="Context: 0",
                 sampling_row="T 0.7 · max_tokens 100",
                 identity_row="Identity: character",
-                readiness_label=readiness["value"].label,
+                readiness_label=readiness["word"],
                 readiness=readiness["value"],
             ),
         )
@@ -1121,13 +1212,12 @@ async def test_model_summary_sync_invalidates_mounted_context_allocation(
             pilot,
             lambda: (
                 rail._active_section_id == "model"
-                and not rail.query_one("#console-model-section-recovery").display
+                and not recovery.display
                 and _context_allocation_idle(rail)
             ),
         )
         before_demand = model.desired_content_lines
-        before_allocation = model.allocation
-        recovery = rail.query_one("#console-model-section-recovery")
+        before_height = model.outer_size.height
         reconcile_runs = 0
         original_reconcile = rail._run_allocation_reconcile
 
@@ -1142,15 +1232,28 @@ async def test_model_summary_sync_invalidates_mounted_context_allocation(
             "Provider configuration needs attention.",
             False,
         )
+        readiness["word"] = readiness_words(readiness["value"])
         console._sync_console_settings_summary()
+        # The seam's own request, before any await: the wait above ended
+        # idle, so no poll or timer has run since. The later asserts alone
+        # could pass on a reconcile the environment poll requested.
+        assert rail._allocation_reconcile_scheduled
         await _wait_for_context_condition(
             pilot,
-            lambda: recovery.display and _context_allocation_idle(rail),
+            lambda: (
+                recovery.has_class("conversation-attention-error")
+                and _context_allocation_idle(rail)
+            ),
         )
 
         assert recovery.display is True
-        assert model.desired_content_lines >= before_demand
-        assert model.allocation == before_allocation
+        assert recovery.content == "Not ready · check settings"
+        # The section re-measured the line it now shows. Without the seam's
+        # reconcile it kept its old demand and height, clipping the word.
+        assert model.desired_content_lines > before_demand
+        assert model.outer_size.height == before_height + (
+            model.desired_content_lines - before_demand
+        )
         assert reconcile_runs >= 1
         stable_runs = reconcile_runs
         await pilot.pause()
@@ -1159,6 +1262,7 @@ async def test_model_summary_sync_invalidates_mounted_context_allocation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_height_resize_requests_one_coalesced_context_reconcile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1168,16 +1272,35 @@ async def test_height_resize_requests_one_coalesced_context_reconcile(
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         rail = console.query_one("#console-left-rail", ConsoleLeftRail)
-        await _wait_for_context_condition(
-            pilot,
-            lambda: _context_allocation_idle(rail),
-        )
+
+        def startup_publications_settled() -> bool:
+            # Allocation can be idle while startup readers still have a later
+            # FULL/context publication queued. Measure resize after those real
+            # publishers settle, without stopping workers or raising the bound.
+            projection = getattr(console, "_console_readiness_config_projection", None)
+            return (
+                console._console_attach_reconciled
+                and projection is not None
+                and projection.value is not None
+                and not projection.pending
+                and not projection._reads
+                and not console._console_sync_in_progress
+                and not console._console_sync_requested
+                and not getattr(
+                    console, "_console_control_bar_replay_whole_sync", False
+                )
+                and not getattr(console, "_console_control_bar_sync_scheduled", False)
+                and not any(
+                    worker.node is console and not worker.is_finished
+                    for worker in console.workers
+                )
+                and _context_allocation_idle(rail)
+            )
+
+        await _wait_for_context_condition(pilot, startup_publications_settled)
         for descriptor in CONTEXT_SECTION_DESCRIPTORS:
             rail.apply_section_open(descriptor.section_id, True)
-        await _wait_for_context_condition(
-            pilot,
-            lambda: _context_allocation_idle(rail),
-        )
+        await _wait_for_context_condition(pilot, startup_publications_settled)
         sections = list(rail.query(ConsoleBoundedSection))
         before_allocations = tuple(section.allocation for section in sections)
         before_viewport_height = rail.query_one(
@@ -1205,6 +1328,16 @@ async def test_height_resize_requests_one_coalesced_context_reconcile(
             helper_spy,
         )
         monkeypatch.setattr(rail, "_run_allocation_reconcile", reconcile_spy)
+        compact_flips: list[bool] = []
+        compact_passes: list[int] = []
+        original_set_compact = PortraitRadio.set_compact
+
+        def set_compact_spy(radio: PortraitRadio, compact: bool) -> None:
+            compact_flips.append(compact)
+            compact_passes.append(reconcile_runs)
+            original_set_compact(radio, compact)
+
+        monkeypatch.setattr(PortraitRadio, "set_compact", set_compact_spy)
         await pilot.resize_terminal(160, 30)
         await _wait_for_context_condition(
             pilot,
@@ -1218,7 +1351,13 @@ async def test_height_resize_requests_one_coalesced_context_reconcile(
         cue = rail.query_one("#console-left-rail-outer-hint", Static)
         assert console.query_one("#console-shell").has_class("-console-compact")
         assert helper_calls >= 1
-        assert reconcile_runs == 1
+        # The first pass changes the Character radio's geometry (b333cebdfe,
+        # TASK-39158). Its follow-up may precede the bounded section's demand
+        # update, which then needs one further pass. Pin the first-pass flip
+        # and bounded convergence; the stability assertion below forbids a loop.
+        assert compact_flips == [True]
+        assert compact_passes == [1]
+        assert 2 <= reconcile_runs <= 3
         assert outer.content_region.height < before_viewport_height
         assert (
             before_allocations
@@ -1241,7 +1380,11 @@ async def test_height_resize_requests_one_coalesced_context_reconcile(
         assert str(outer.styles.overflow_y) == "auto"
         assert outer.max_scroll_y > 0
         assert cue.display is True
-        last_header = rail.query_one("#console-rail-section-header-character")
+        # 96f24f0efa moved Character from the last section to the third, so the
+        # header scroll_end must reveal is the last descriptor's (TASK-39158).
+        last_header = rail.query_one(
+            f"#console-rail-section-header-{CONTEXT_SECTION_DESCRIPTORS[-1].section_id}"
+        )
         outer.scroll_end(animate=False, immediate=True)
         await pilot.pause()
         assert last_header.region.overlaps(outer.content_region)

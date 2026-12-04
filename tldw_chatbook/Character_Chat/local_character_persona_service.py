@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
-import os
 import hashlib
 import threading
 import uuid
@@ -18,7 +19,7 @@ from loguru import logger
 
 from ..Utils.path_validation import validate_path_simple
 from ..Chat.chat_conversation_service import ChatConversationService
-from ..Chat.assistant_generation_state import render_exported_assistant_content
+from ..DB.assistant_generation_state import render_exported_assistant_content
 from .world_book_manager import WorldBookManager
 
 
@@ -52,6 +53,18 @@ def _model_payload(value: Any, *, exclude_none: bool = True) -> dict[str, Any]:
     return dict(value or {})
 
 
+def _decode_image_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Replace ``image_base64`` with the DB's ``image`` bytes (spec §3.1a)."""
+    encoded = payload.pop("image_base64", None)
+    if encoded is None:
+        return payload
+    try:
+        payload["image"] = base64.b64decode(str(encoded), validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Character image is not valid base64.") from None
+    return payload
+
+
 def _clean_text(value: Any) -> str | None:
     if value is None:
         return None
@@ -72,9 +85,9 @@ def normalize_policy_rules(value: Any) -> list[dict[str, Any]]:
                 PersonaPolicyRule.model_validate(entry).model_dump(mode="json")
             )
         except Exception as exc:
-            logger.warning(
-                "Dropping malformed persona policy rule; error_type={}",
-                type(exc).__name__,
+            # TASK-39060: constant message; the forwarder appends the class.
+            logger.bind(exception_type=type(exc).__name__).warning(
+                "Dropping malformed persona policy rule"
             )
     return rules
 
@@ -274,23 +287,23 @@ class LocalCharacterPersonaService:
         with _chat_sources.operation(self) as token:
             selected = _chat_sources.selection(self, "persona_sidecar")[0]
             temporary = selected.with_suffix(selected.suffix + ".tmp")
-            raw._mkdirs(token)
+            raw.mkdirs(token)
             try:
-                with raw._file(token, temporary, "w") as stream:
+                with raw.file(token, temporary, "w") as stream:
                     stream.buffer.write(payload)
-                state = raw._check(token, selected, writing=True)
+                state = raw.check(token, selected, writing=True)
                 if _chat_sources.binding(self) is not None and (
-                    _chat_sources._sidecar_identity(selected, writing=True)
+                    _chat_sources.sidecar_identity(selected, writing=True)
                     != state.observed_files.get(selected)
                 ):
                     raise _chat_sources.bootstrap.RecoveryRequired("chat_sidecar_identity_changed")
-                raw._replace(token, temporary, selected)
+                raw.replace(token, temporary, selected)
                 if _chat_sources.binding(self) is not None:
-                    state.observed_files[selected] = _chat_sources._sidecar_identity(selected)
+                    state.observed_files[selected] = _chat_sources.sidecar_identity(selected)
             finally:
                 state = raw._states[token]
                 if temporary in state.created_files and not state.uncertain:
-                    raw._remove_temporary(token, temporary)
+                    raw.remove_temporary(token, temporary)
 
     @_chat_sources.guarded
     def _persist_personas(self) -> None:
@@ -300,6 +313,16 @@ class LocalCharacterPersonaService:
             self._persona_store_bytes(self._persona_store_payload()),
             token=uuid.uuid4().hex,
         )
+
+    def _actor_pack_mutation_scope(self):
+        """Hold this store's paired file and ChaChaNotes admission (TASK-41114).
+
+        The Actor Pack coordinator keeps it from its plan through its commit,
+        so a capture's pause waits for the whole two-store change. Guarded
+        calls inside reuse it; an exception leaving it marks the store's
+        publication incomplete.
+        """
+        return _chat_sources.operation(self)
 
     @_chat_sources.guarded
     def _actor_pack_plan_persona_profile(
@@ -478,7 +501,7 @@ class LocalCharacterPersonaService:
 
             with _chat_sources.operation(self) as token:
                 selected = _chat_sources.selection(self, "persona_sidecar")[0]
-                with raw._file(token, selected, "r") as stream:
+                with raw.file(token, selected, "r") as stream:
                     return stream.buffer.read()
         except FileNotFoundError:
             return b""
@@ -756,6 +779,15 @@ class LocalCharacterPersonaService:
         return self._require_db().search_character_cards(query, limit=limit)
 
     @_chat_sources.guarded
+    def search_character_summaries(
+        self, query: str, *, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        """Return one ranked page of tool summaries, including avatar presence."""
+        return self._require_db().search_character_cards(
+            query, limit=limit, offset=offset, summary_only=True
+        )
+
+    @_chat_sources.guarded
     def get_character(self, character_id: int) -> Any:
         record = self._require_db().get_character_card_by_id(int(character_id))
         if record is None:
@@ -763,12 +795,19 @@ class LocalCharacterPersonaService:
         return record
 
     @_chat_sources.guarded
+    def get_character_by_name(self, name: str) -> Any:
+        """Return the non-deleted card named exactly ``name``, or None."""
+        return self._require_db().get_character_card_by_name(name)
+
+    @_chat_sources.guarded
     def create_character(self, request_data: Any) -> dict[str, Any]:
         # Deferred import: avoid module-scope tldw_api schema import (task-285 phase 2).
         from ..tldw_api.character_persona_schemas import CharacterCreateRequest
 
-        payload = _model_payload(
-            CharacterCreateRequest.model_validate(_model_payload(request_data))
+        payload = _decode_image_payload(
+            _model_payload(
+                CharacterCreateRequest.model_validate(_model_payload(request_data))
+            )
         )
         character_id = self._require_db().add_character_card(payload)
         record = self.get_character(int(character_id))
@@ -783,6 +822,7 @@ class LocalCharacterPersonaService:
         request_data: Any,
         *,
         expected_version: int,
+        clear_image: bool = False,
     ) -> dict[str, Any]:
         # Deferred import: avoid module-scope tldw_api schema import (task-285 phase 2).
         from ..tldw_api.character_persona_schemas import CharacterUpdateRequest
@@ -793,6 +833,9 @@ class LocalCharacterPersonaService:
             )
         )
         payload = {key: value for key, value in payload.items() if value is not None}
+        payload = _decode_image_payload(payload)
+        if clear_image:
+            payload["image"] = None
         updated = self._require_db().update_character_card(
             int(character_id), payload, int(expected_version)
         )

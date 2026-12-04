@@ -24,6 +24,7 @@ before the task closes.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -32,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock, Thread
 from typing import Any, Literal
+
+from loguru import logger
 
 #: Claude Code's credential file. Chatbook only ever reads it.
 DEFAULT_CREDENTIALS_PATH = Path.home() / ".claude" / ".credentials.json"
@@ -61,6 +64,17 @@ CLAUDE_CODE_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude
 AUTH_SOURCE_API_KEY = "api_key"
 AUTH_SOURCE_SUBSCRIPTION = "claude_subscription"
 
+#: TASK-42482 (owner decision 2026-11-23): ``[api_settings.anthropic]
+#: allow_keychain_with_moved_home = true`` lets a moved HOME read the Keychain
+#: item, for a user who chose the subscription. Off by default and read from
+#: config only. A child process inherits HOME, ``XDG_*`` and
+#: ``TLDW_CONFIG_PATH`` and so reads the same config file: tests and their
+#: children stay off the Keychain because their HOME is moved and no sandbox
+#: or test config carries this key (pinned in ``Tests/test_network_guard.py``).
+KEYCHAIN_WITH_MOVED_HOME_SETTING = "allow_keychain_with_moved_home"
+#: The last non-boolean opt-in value warned about, so each is warned once.
+_OPT_IN_WARNED_FOR: object = None
+
 #: Copy for AC#2 — chatbook never refreshes; the owning tool does.
 STALE_CREDENTIAL_MESSAGE = (
     "The Claude subscription credential is expired. Chatbook only reads it — "
@@ -70,7 +84,9 @@ STALE_CREDENTIAL_MESSAGE = (
 MISSING_CREDENTIAL_MESSAGE = (
     'auth_source is "claude_subscription" but no Claude Code credential was '
     "found (checked ~/.claude/.credentials.json and, on macOS, the login "
-    'Keychain item "Claude Code-credentials"). Log in with Claude Code first '
+    'Keychain item "Claude Code-credentials", which is read only while HOME '
+    "is your account's home folder, unless [api_settings.anthropic] "
+    "allow_keychain_with_moved_home = true). Log in with Claude Code first "
     "(and unlock your Keychain if prompted), or set [api_settings.anthropic] "
     'auth_source back to "api_key".'
 )
@@ -121,23 +137,16 @@ class _SubscriptionReadinessCache:
         self._completed_at: float | None = None
         self._present = False
         self._expires_at_ms = 0
+        self._observed_once = False
         self.revision = 0
 
     def status(self) -> SubscriptionStatus:
         with self._lock:
-            if (
-                self._path == DEFAULT_CREDENTIALS_PATH
-                and self._completed_at is not None
-                and time.monotonic() - self._completed_at < _KEYCHAIN_TTL_S
-            ):
-                if not self._present:
-                    return "missing"
-                return (
-                    "expired"
-                    if self._expires_at_ms > 0
-                    and time.time() * 1000 >= self._expires_at_ms
-                    else "ready"
-                )
+            observed = (
+                self._path == DEFAULT_CREDENTIALS_PATH and self._completed_at is not None
+            )
+            if observed and time.monotonic() - self._completed_at < _KEYCHAIN_TTL_S:
+                return self._observed_status()
             if not self._refreshing:
                 self._refreshing = True
                 self._worker = Thread(
@@ -147,7 +156,22 @@ class _SubscriptionReadinessCache:
                     daemon=True,
                 )
                 self._worker.start()
-            return "pending"
+            # TASK-38948: a lapsed TTL keeps the last observation while it is
+            # re-read. Answering "pending" flipped the Console's 4 Hz
+            # credential pre-gate missing -> pending -> missing every 5 s,
+            # two full readiness rebuilds on the UI loop for an unchanged
+            # credential; "pending" now means only "never read yet".
+            return self._observed_status() if observed else "pending"
+
+    def _observed_status(self) -> SubscriptionStatus:
+        """The completed observation's state; the caller holds ``_lock``."""
+        if not self._present:
+            return "missing"
+        return (
+            "expired"
+            if self._expires_at_ms > 0 and time.time() * 1000 >= self._expires_at_ms
+            else "ready"
+        )
 
     def _refresh(self, path: Path) -> None:
         present = False
@@ -162,12 +186,24 @@ class _SubscriptionReadinessCache:
             # A failed background read gets the same bounded TTL as a miss.
             present = False
         with self._lock:
+            # task-33081: value-gate the revision. A TTL refresh that
+            # observed the exact same state must not wake the 4Hz UI
+            # pollers into full summary rebuilds every few seconds while
+            # chatting; only a real state change (or the first completed
+            # observation) publishes a new revision.
+            changed = (
+                not self._observed_once
+                or self._present != present
+                or self._expires_at_ms != expires_at_ms
+            )
             self._path = path
             self._present = present
             self._expires_at_ms = expires_at_ms
             self._completed_at = time.monotonic()
             self._refreshing = False
-            self.revision += 1
+            self._observed_once = True
+            if changed:
+                self.revision += 1
 
 
 _SUBSCRIPTION_READINESS_CACHE = _SubscriptionReadinessCache()
@@ -182,7 +218,9 @@ def subscription_credential_status(*, background: bool = False) -> SubscriptionS
             send-time checks and never mistakes unfinished UI work for absence.
 
     Returns:
-        A bounded state; ``pending`` occurs only for a background lookup.
+        A bounded state; ``pending`` occurs only for a background lookup
+            that has not completed a first read (a stale snapshot keeps its
+            last state while it is re-read).
     """
     if background:
         return _SUBSCRIPTION_READINESS_CACHE.status()
@@ -277,18 +315,77 @@ def _parse_oauth_json(
     )
 
 
+def _home_is_account_home() -> bool:
+    """Whether HOME is the login account's own home, not a moved profile.
+
+    Moving HOME does not stop ``security`` from querying the real OS Keychain
+    service. TASK-42477 measured the test sandbox and a scratch profile
+    spawning it with a moved HOME; what it returns there (the token, nothing,
+    a block or a prompt) was not established. So the Keychain is read only
+    here. The credential file already follows HOME.
+
+    Returns:
+        ``True`` only when HOME and the password database's home are the same
+        directory; ``False`` when either cannot be resolved.
+    """
+    try:
+        import pwd
+
+        return os.path.samefile(Path.home(), pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError, RuntimeError):
+        return False
+
+
+def _moved_home_keychain_allowed() -> bool:
+    """Whether the user let a moved HOME read the Keychain (TASK-42482).
+
+    Only ``[api_settings.anthropic] allow_keychain_with_moved_home = true``
+    together with the saved ``auth_source = "claude_subscription"`` does. It
+    is read through ``load_settings``; a config that cannot be read counts as
+    off. A value that is not a boolean (``"true"``, ``1``) is off too, and is
+    warned about once each time the value changes, naming only its type.
+
+    Returns:
+        ``True`` only for that explicit opt-in.
+    """
+    global _OPT_IN_WARNED_FOR
+    try:
+        from tldw_chatbook.config import load_settings
+
+        anthropic = (load_settings().get("api_settings") or {}).get("anthropic")
+    except Exception:  # noqa: BLE001 - an unreadable config never opts in
+        return False
+    if not isinstance(anthropic, Mapping):
+        return False
+    value = anthropic.get(KEYCHAIN_WITH_MOVED_HOME_SETTING)
+    if value is not None and not isinstance(value, bool) and value != _OPT_IN_WARNED_FOR:
+        _OPT_IN_WARNED_FOR = value
+        logger.warning(
+            "[api_settings.anthropic] {} has type {}, not the boolean true, so "
+            "the Keychain is still not read under a moved HOME.",
+            KEYCHAIN_WITH_MOVED_HOME_SETTING,
+            type(value).__name__,
+        )
+    return value is True and anthropic_auth_source(anthropic) == AUTH_SOURCE_SUBSCRIPTION
+
+
 def _keychain_credential_raw() -> str | None:
     """Return Claude Code's Keychain credential JSON on macOS, else ``None``.
 
     Read-only: shells out to ``security find-generic-password -w``. Any failure
     (non-macOS, item absent, ``security`` unavailable) yields ``None`` so the
-    caller falls through to today's no-credential behavior (AC#6).
+    caller falls through to today's no-credential behavior (AC#6). So does a
+    moved HOME (``_home_is_account_home``): a sandboxed profile never queries
+    the real Keychain, unless its user opted in
+    (``_moved_home_keychain_allowed``).
 
     Returns:
         The raw JSON string stored under ``KEYCHAIN_SERVICE``, or ``None``.
     """
     global _KEYCHAIN_CACHE
-    if sys.platform != "darwin":
+    if sys.platform != "darwin" or not (
+        _home_is_account_home() or _moved_home_keychain_allowed()
+    ):
         return None
     with _KEYCHAIN_LOCK:
         cached = _KEYCHAIN_CACHE

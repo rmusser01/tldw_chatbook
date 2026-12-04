@@ -6,24 +6,127 @@ There is no cleanup, catalog fallback, config parsing, or native qualification h
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import re
 import stat
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
+from typing import ParamSpec, TypeVar
 
 from tldw_chatbook.Utils.platform_files import fcntl, os
 
 from ..Utils.private_paths import _native_close, _open_verified_parent
 from .profile_paths import default_config_path, effective_config_path, lexical_path
 
+
+def inode_token(info: os.stat_result) -> str:
+    """Return the physical-identity token for a file: its inode, not its device.
+
+    TASK-34200: macOS can renumber a volume's ``st_dev`` across a reboot. A
+    token that pinned the device made the app treat its own unchanged files as
+    replaced and refuse every start ("Recovery required:
+    recovery_scope_uncertain"). A replaced or copied file still gets a new
+    inode, so the replacement fence holds; the path tokens still pin where.
+
+    Args:
+        info: ``os.stat`` result of the file.
+
+    Returns:
+        ``"inode:<st_ino>"``.
+    """
+    return inode_token_for(info.st_ino)
+
+
+def inode_token_for(st_ino: int) -> str:
+    """Return the physical-identity token for an inode number (TASK-34200).
+
+    Args:
+        st_ino: The file's inode number.
+
+    Returns:
+        ``"inode:<st_ino>"``.
+    """
+    return f"inode:{st_ino}"
+
+
+#: A token recorded before TASK-34200: ``inode:<st_dev>:<st_ino>``, both numeric.
+_LEGACY_INODE_TOKEN = re.compile(r"inode:(\d+):(\d+)")
+
+
+def identity_view(tokens: Iterable[str]) -> set[str]:
+    """Return tokens as identity compares them, whatever format recorded them.
+
+    Registries written before TASK-34200 hold ``"inode:<dev>:<ino>"``; this
+    reads them as ``"inode:<ino>"`` so an existing registry keeps matching
+    after a device renumbering. Every other token is unchanged.
+
+    Args:
+        tokens: Recorded or freshly observed identity tokens.
+
+    Returns:
+        The device-free set used for every membership/overlap comparison.
+    """
+    view = set()
+    for token in tokens:
+        legacy = _LEGACY_INODE_TOKEN.fullmatch(token)
+        # Only a well-formed legacy token is normalized; a malformed one stays
+        # as recorded, so it can never match a current identity (Qodo #2994).
+        view.add(inode_token_for(int(legacy.group(2))) if legacy else token)
+    return view
+
 MAX_RECORD = 1048576
 MAX_RECORDS = 4096
 
 
 class RecoveryRequired(RuntimeError):
-    """A bounded reason code, never a local locator or original exception."""
+    """A bounded reason code, never a local locator or original exception.
+
+    A subclass may carry a local path as an attribute (``RegisteredStorageMissing
+    .path``); that path is never rendered through ``str()``, which stays the code.
+    """
+
+
+#: PERF-07/08 (ADR-126 amendment, 2026-09-29). Advanced by in-process writers
+#: of admission state so reused admission evidence is dropped at once. This is
+#: hardening: per-call stamps are what detect every writer, other processes too.
+_admission_epoch = 0
+_admission_epoch_lock = threading.Lock()
+
+
+def advance_admission_epoch() -> None:
+    """Invalidate every piece of reused admission evidence in this process."""
+    global _admission_epoch
+    with _admission_epoch_lock:
+        _admission_epoch += 1
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def advances_admission_epoch(function: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Advance the admission epoch before and after a writer of admission state.
+
+    Args:
+        function: A writer of admission records, the registry, or the profile.
+
+    Returns:
+        The writer, wrapped; its arguments, result and exceptions pass through.
+    """
+
+    @functools.wraps(function)
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        advance_admission_epoch()
+        try:
+            return function(*args, **kwargs)
+        finally:
+            advance_admission_epoch()
+
+    return wrapper
 
 
 def default_bootstrap_root() -> Path:
@@ -158,6 +261,73 @@ def _activation_witness(record: object) -> None:
         raise ValueError("invalid_activation_witness")
 
 
+def _same_activation_generation(
+    left: Mapping[str, object], right: Mapping[str, object]
+) -> bool:
+    """Compare validated generation identity across per-profile namespace scopes."""
+    return all(
+        left[key] == right[key]
+        for key in ("operation_id", "generation", "owners", "store_root")
+    )
+
+
+def _validate_ancestry_record(root: Path, parent: int, record: dict) -> None:
+    """Require a creation receipt bound to this actual local directory."""
+    info = os.fstat(parent)
+    device = record.get("root_device")
+    valid_device = (
+        type(device) is int and device == info.st_dev  # noqa: E721 - JSON bool is not an integer
+        if os.name == "nt"
+        else device is None
+    )
+    if (
+        set(record) != {"version", "root_inode", "root_device", "root_path"}
+        or type(record["version"]) is not int  # noqa: E721 - JSON bool is not an integer
+        or record["version"] != 1
+        or type(record["root_inode"]) is not int  # noqa: E721 - JSON bool is not an integer
+        or record["root_inode"] != info.st_ino
+        or not valid_device
+        or record["root_path"] != os.path.normcase(str(root.resolve(strict=True)))
+    ):
+        raise ValueError("invalid_bootstrap_ancestry")
+
+
+#: TASK-40608 D1, Windows only: ``storage_admission`` installs its
+#: ``_control_snapshot`` here when it loads. This module stays an import leaf,
+#: so it is handed the function instead of importing its owner.
+_control_snapshot = None
+
+
+def _snapshot_on_windows(kind: str):
+    """Serve a control-record reader from the live hold's verified snapshot.
+
+    POSIX keeps the plain reader (its checks are cheap). On Windows the
+    installed snapshot function decides, per call, whether the previous result
+    is still exactly what the files hold; until one is installed the reader
+    runs unchanged.
+    """
+
+    def decorate(function):
+        if os.name != "nt":
+            return function
+
+        @functools.wraps(function)
+        def reader(root, **options):
+            snapshot = _control_snapshot
+            if snapshot is None:
+                return function(root, **options)
+            return snapshot(
+                root,
+                (kind, tuple(sorted(options.items()))),
+                lambda: function(root, **options),
+            )
+
+        return reader
+
+    return decorate
+
+
+@_snapshot_on_windows("records")
 def _control_records(
     root: Path, *, activation: bool = True
 ) -> tuple[list[dict], list[dict], list[dict]]:
@@ -206,6 +376,8 @@ def _control_records(
                     raise ValueError("invalid_activation_association")
                 _activation_witness(record["activation"])
                 activations.append(record)
+            elif name == "ancestry-settled.json":
+                _validate_ancestry_record(root, parent, record)
             elif name.startswith("pending-"):
                 if (
                     set(record)
@@ -278,6 +450,7 @@ def _registry_read_lock(parent: int):
         os.close(fd)
 
 
+@_snapshot_on_windows("registry")
 def _registry(root: Path) -> dict | None:
     authority = root / "admission"
     try:
@@ -357,8 +530,22 @@ def _binding(
     # Declared mapping equality stays exact. Omit only absent aliases covered
     # by this profile's already enrolled and physically verified directory.
     entries = tuple(registry[name] for name in match["namespaces"])
+    deleted = None
     for raw in effective_roots(roots, entries):
-        path = Path(raw).resolve(strict=True)
+        try:
+            path = Path(raw).resolve(strict=True)
+        except FileNotFoundError:
+            # TASK-42115: a deleted file root holds nothing.
+            if deleted is None:
+                from .effective_roots import deleted_file_roots
+
+                deleted = deleted_file_roots(
+                    (value for entry in registry.values() for value in entry["roots"]),
+                    registry.values(),
+                )
+            if Path(raw) in deleted:
+                continue
+            raise
         with pinned_directory(path.parent) as parent:
             info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
@@ -391,12 +578,12 @@ def startup_permission(config_selector: Path, bootstrap_root: Path) -> tuple[boo
                 return False, "recovery_pending"
             if registry is None or any(n not in registry for n in record["namespaces"]):
                 return False, "recovery_scope_uncertain"
-            own_tokens = {
+            own_tokens = identity_view(
                 t for n in binding["namespaces"] for t in registry[n]["historical"]
-            }
-            affected_tokens = {
+            )
+            affected_tokens = identity_view(
                 t for n in record["namespaces"] for t in registry[n]["historical"]
-            }
+            )
             if own_tokens & affected_tokens:
                 return False, "recovery_pending"
             affected = record["selectors"] + [

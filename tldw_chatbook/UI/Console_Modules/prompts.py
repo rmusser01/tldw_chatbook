@@ -99,66 +99,56 @@ direct `self._prompts.X(...)` call-site edit instead of a delegation.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
+import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Optional, TYPE_CHECKING
-import asyncio
-import uuid
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from loguru import logger
 
+from ...Chat.console_command_grammar import (
+    PROMPT_COMMAND_NAME,
+    SYSTEM_COMMAND_NAME,
+    CommandParse,
+)
+from ...Chat.console_provider_endpoints import (
+    normalize_generic_endpoint_for_compare,
+    safe_endpoint_display,
+)
+from ...Chat.prompt_history import PromptHistory
 from ...Constants import (
     LIBRARY_NAV_CONTEXT_MODE,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_TYPE,
     TAB_LIBRARY,
 )
-from ..Navigation.pending_handoff_store import HandoffChannel
-from ..Navigation.main_navigation import NavigateToScreen
-from ..Navigation.screen_state_store import ConsolePromptTargetProjection
-from ...Chat.console_command_grammar import CommandParse
-from ...Utils.fts5_match_forms import quote_fts5_prefix
-from ...Chat.console_provider_endpoints import (
-    normalize_generic_endpoint_for_compare,
-    safe_endpoint_display,
-)
-from ...Chat.prompt_history import PromptHistory, default_prompt_history_path
 from ...Library.library_prompts_state import classify_prompt_save_error
 from ...Prompt_Management.prompt_artifact_codec import decode_prompt_artifact
+from ...Prompt_Management.prompt_artifact_models import BlockArtifactDefinition
 from ...Prompt_Management.prompt_improvement_models import (
     PromptImprovementRequestSnapshot,
     fingerprint_block_definition,
     fingerprint_text,
 )
 from ...Prompt_Management.prompt_improvement_service import PromptImprovementService
+from ...Prompt_Management.prompt_scope_service import PromptDraftShelfFullError
 from ...Prompt_Management.prompt_variables import (
     PromptVariableApplication,
     compile_prompt_variables,
     fingerprint_system_text,
 )
+from ...Utils.fts5_match_forms import quote_fts5_prefix
 from ...Widgets.Console.console_composer_bar import (
     ComposerDraftSnapshot,
     ComposerTransactionValidationError,
 )
-from ...Widgets.Console.console_prompt_improve_view import (
-    ConsolePromptImprovementContext,
-)
-from ...Widgets.Console.console_prompt_picker_modal import (
-    MODE_APPLY_SYSTEM as CONSOLE_PROMPT_PICKER_MODE_APPLY_SYSTEM,
-    ConsolePromptPickerModal,
-)
-from ...Widgets.Console.console_prompts_modal import (
-    ConsolePromptsApplyOutcome,
-    ConsolePromptsModal,
-    ConsolePromptsResult,
-    ConsoleRecipeApplyGuard,
-    ConsoleSavedPromptApplyGuard,
-)
-from ...Widgets.Console.console_system_prompt_modal import ConsoleSystemPromptModal
-from ...Widgets.Console.prompt_variables_dialog import (
-    PromptVariablesDialog,
-    PromptVariablesDialogRequest,
-)
+from ..Navigation.main_navigation import NavigateToScreen
+from ..Navigation.pending_handoff_store import HandoffChannel
+from ..Navigation.screen_state_store import ConsolePromptTargetProjection
 
 #: One browse page of the Console prompt picker. Behaviour-defining: the
 #: modal's paging controls, its "no more results" state, and the Library's
@@ -173,6 +163,10 @@ CONSOLE_PROMPT_PAGE_SIZE = 10
 CONSOLE_PROMPT_SEARCH_LIMIT = 25
 
 if TYPE_CHECKING:
+    from ...Widgets.Console.console_prompts_modal import (
+        ConsolePromptsApplyOutcome,
+        ConsolePromptsResult,
+    )
     from ..Screens.chat_screen import ChatScreen
 
 logger = logger.bind(module="ChatScreen")
@@ -277,6 +271,12 @@ class _ConsolePromptSource:
 
     async def capabilities(self, source: str) -> Any:
         """Report what `source` can store, so the editor can gate its kinds."""
+        if source == "draft_shelf":
+            return SimpleNamespace(
+                structured_kinds=frozenset(),
+                artifact_types=frozenset(),
+                conditional_update=True,
+            )
         method = self._require(
             "get_capabilities", f"{source.title()} Prompt source is unavailable."
         )
@@ -284,6 +284,15 @@ class _ConsolePromptSource:
 
     async def list_page(self, source: str, page: int) -> Any:
         """Return one browse page of `source` at `CONSOLE_PROMPT_PAGE_SIZE`."""
+        if source == "draft_shelf":
+            method = self._require(
+                "list_prompt_drafts", "Local Prompt Draft Shelf is unavailable."
+            )
+            return await method(
+                mode="local",
+                page=page,
+                per_page=CONSOLE_PROMPT_PAGE_SIZE,
+            )
         method = self._require(
             "list_prompts", f"{source.title()} Prompt source is unavailable."
         )
@@ -291,6 +300,16 @@ class _ConsolePromptSource:
 
     async def search(self, source: str, query: str) -> Any:
         """Search `source`, bounded to `CONSOLE_PROMPT_SEARCH_LIMIT`."""
+        if source == "draft_shelf":
+            method = self._require(
+                "list_prompt_drafts", "Local Prompt Draft Shelf is unavailable."
+            )
+            return await method(
+                mode="local",
+                query=query,
+                page=1,
+                per_page=CONSOLE_PROMPT_SEARCH_LIMIT,
+            )
         method = self._require(
             "search_prompts", f"{source.title()} Prompt search is unavailable."
         )
@@ -298,6 +317,14 @@ class _ConsolePromptSource:
 
     async def detail(self, source: str, identifier: str) -> Any:
         """Fetch one record -- also the freshness probe the apply guards use."""
+        if source == "draft_shelf":
+            method = self._require(
+                "get_prompt_draft", "Local Prompt Draft Shelf is unavailable."
+            )
+            draft_id = str(identifier).rsplit(":", 1)[-1]
+            if not draft_id.isdecimal():
+                raise ValueError("Prompt draft identity is invalid.")
+            return await method(mode="local", draft_id=int(draft_id))
         method = self._require(
             "get_prompt", f"{source.title()} Prompt source is unavailable."
         )
@@ -308,6 +335,128 @@ class _ConsolePromptSource:
         method = self._require("save_prompt", "The selected Prompt source cannot save.")
         source = str(payload.pop("source", "local"))
         return await method(mode=source, **payload)
+
+    async def update_draft(
+        self, *, draft_id: int, content: str, expected_version: int
+    ) -> Any:
+        """Conditionally update one local Draft Shelf entry.
+
+        Args:
+            draft_id: Positive local draft identifier.
+            content: Exact replacement text.
+            expected_version: Version observed when the editor opened.
+
+        Returns:
+            The scope service's normalized updated draft.
+
+        Raises:
+            ValueError: If the Draft Shelf source is unavailable or input is
+                invalid.
+            PromptDraftConflictError: If the draft changed or was deleted.
+        """
+
+        method = self._require(
+            "update_prompt_draft", "Local Prompt Draft Shelf is unavailable."
+        )
+        return await method(
+            mode="local",
+            draft_id=draft_id,
+            content=content,
+            expected_version=expected_version,
+        )
+
+    async def delete_draft(self, *, draft_id: int, expected_version: int) -> Any:
+        """Conditionally hard-delete one local Draft Shelf entry.
+
+        Args:
+            draft_id: Positive local draft identifier.
+            expected_version: Version observed when the editor opened.
+
+        Returns:
+            The scope service's deletion confirmation.
+
+        Raises:
+            ValueError: If the Draft Shelf source is unavailable or input is
+                invalid.
+            PromptDraftConflictError: If the draft changed or was deleted.
+        """
+
+        method = self._require(
+            "delete_prompt_draft", "Local Prompt Draft Shelf is unavailable."
+        )
+        return await method(
+            mode="local",
+            draft_id=draft_id,
+            expected_version=expected_version,
+        )
+
+    async def list_draft_collections(self) -> Any:
+        """Return every local Library collection target for promotion.
+
+        Returns:
+            A collection response containing all bounded pages in deterministic
+            backend order, or the unmodified non-mapping backend response.
+
+        Raises:
+            ValueError: If local Prompt collections are unavailable.
+        """
+
+        method = self._require(
+            "list_prompt_collections", "Local Prompt collections are unavailable."
+        )
+        limit = 100
+        offset = 0
+        collections: list[Any] = []
+        total: int | None = None
+        while True:
+            response = await method(mode="local", limit=limit, offset=offset)
+            if not isinstance(response, Mapping):
+                return response
+            page = response.get("collections", ())
+            if not isinstance(page, (list, tuple)):
+                return response
+            collections.extend(page)
+            raw_total = response.get("total")
+            total = raw_total if type(raw_total) is int and raw_total >= 0 else total
+            if not page or (total is not None and len(collections) >= total):
+                break
+            next_offset = offset + len(page)
+            if next_offset <= offset or (total is None and len(page) < limit):
+                break
+            offset = next_offset
+        return {
+            "collections": collections,
+            "limit": limit,
+            "offset": 0,
+            "total": total if total is not None else len(collections),
+        }
+
+    async def assign_draft_collection(
+        self, *, prompt_id: int, collection_ids: tuple[int, ...]
+    ) -> Any:
+        """Assign a promoted local Prompt to its optional collection.
+
+        Args:
+            prompt_id: Positive identifier of the newly promoted Prompt.
+            collection_ids: Local collection identifiers to replace onto it.
+
+        Returns:
+            The scope service's normalized membership response.
+
+        Raises:
+            ValueError: If local collection assignment is unavailable or input
+                is invalid.
+        """
+
+        method = self._require(
+            "replace_prompt_collection_memberships",
+            "Local Prompt collection assignment is unavailable.",
+        )
+        return await method(
+            mode="local",
+            prompt_id=prompt_id,
+            collection_ids=collection_ids,
+        )
 
     async def record_usage(self, source: str, identifier: str) -> None:
         """Record one Library usage, skipping a source that cannot track it.
@@ -482,16 +631,12 @@ class _ConsolePromptImprovementFlow:
                     or "Prompt improvement could not resolve the current provider "
                     "target. Review Console provider settings and reopen Improve."
                 ),
-                unavailable_recovery=(
-                    "draft" if projection_blocker else "provider"
-                ),
+                unavailable_recovery=("draft" if projection_blocker else "provider"),
             )
         resolved_target = (
             str(getattr(resolution, "provider", "") or ""),
             str(getattr(resolution, "model", "") or ""),
-            normalize_generic_endpoint_for_compare(
-                getattr(resolution, "base_url", "")
-            ),
+            normalize_generic_endpoint_for_compare(getattr(resolution, "base_url", "")),
         )
         if any(
             expected and expected != actual
@@ -638,7 +783,9 @@ class _ConsolePromptImprovementFlow:
         if latest_version != getattr(captured, "recipe_version", None):
             raise ValueError("The selected Recipe version changed.")
         decoded = decode_prompt_artifact(latest)
-        if decoded.artifact_type != "recipe" or decoded.definition is None:
+        if decoded.artifact_type != "recipe" or not isinstance(
+            decoded.definition, BlockArtifactDefinition
+        ):
             raise ValueError("The selected Recipe is no longer compatible.")
         if fingerprint_block_definition(decoded.definition) != getattr(
             captured, "recipe_fingerprint", None
@@ -652,6 +799,10 @@ class _ConsolePromptImprovementFlow:
             ValueError: Naming what drifted -- availability, identity,
                 version, compatibility or content.
         """
+        from ...Widgets.Console.console_prompts_modal import (
+            ConsoleSavedPromptApplyGuard,
+        )
+
         if not isinstance(captured, ConsoleSavedPromptApplyGuard):
             return
         latest = await self._source.detail(captured.source, captured.prompt_source_id)
@@ -666,7 +817,9 @@ class _ConsolePromptImprovementFlow:
         if latest_version != captured.prompt_version:
             raise ValueError("The selected Prompt version changed.")
         decoded = decode_prompt_artifact(latest)
-        if decoded.artifact_type != "prompt" or decoded.definition is None:
+        if decoded.artifact_type != "prompt" or not isinstance(
+            decoded.definition, BlockArtifactDefinition
+        ):
             raise ValueError("The selected Prompt is no longer compatible.")
         if (
             fingerprint_block_definition(decoded.definition)
@@ -680,6 +833,10 @@ class _ConsolePromptImprovementFlow:
         The apply already landed by the time this runs, so a recorder failure
         is a warning about bookkeeping -- never a rollback.
         """
+        from ...Widgets.Console.console_prompts_modal import (
+            ConsoleSavedPromptApplyGuard,
+        )
+
         if (
             not isinstance(captured, ConsoleSavedPromptApplyGuard)
             or not captured.record_usage
@@ -702,6 +859,12 @@ class _ConsolePromptImprovementFlow:
         self, result: ConsolePromptsResult, captured: Any
     ) -> ConsolePromptsApplyOutcome:
         """Apply a reviewed result to the live session, or refuse as stale."""
+        from ...Widgets.Console.console_prompts_modal import (
+            ConsolePromptsApplyOutcome,
+            ConsoleRecipeApplyGuard,
+            ConsoleSavedPromptApplyGuard,
+        )
+
         stale = self._stale_reason()
         if stale:
             return ConsolePromptsApplyOutcome("stale", stale)
@@ -771,6 +934,8 @@ class _ConsolePromptImprovementFlow:
         self, result: ConsolePromptsResult
     ) -> ConsolePromptsApplyOutcome:
         """Re-attempt a System-prompt persist that failed, and only that."""
+        from ...Widgets.Console.console_prompts_modal import ConsolePromptsApplyOutcome
+
         if self._store.active_session_id != self._session_id or not result.apply_system:
             return ConsolePromptsApplyOutcome(
                 "stale", "The active Console session changed."
@@ -787,6 +952,296 @@ class _ConsolePromptImprovementFlow:
         return ConsolePromptsApplyOutcome(
             "applied" if persisted else "persistence_failed"
         )
+
+
+class _ConsolePromptMixinsFlow:
+    """One Workbench's exact-origin adapter over existing runtime/source owners."""
+
+    def __init__(
+        self, *, service, session_id: str, is_current, next_send_preview=None
+    ) -> None:
+        self.service, self.session_id, self.is_current = service, session_id, is_current
+        self.next_send_preview = next_send_preview
+        self.scope = service.prompt_scope_service
+        self.session = service.store._sessions[session_id]
+        self.incarnation = self.session.incarnation_id
+        self.binding = self.session.conversation_binding_revision
+        self.identity = None
+        try:
+            self.identity = self.scope.mixin_source_identity(mode="local")
+        except Exception:  # noqa: BLE001 - unsupported source stays visible.
+            self.identity = None
+        self.query, self.page = "", 1
+
+    def _current(self, intent=None) -> None:
+        from ...Chat.console_prompt_mixins import MixinSourceChangedError
+
+        if (
+            not self.is_current()
+            or self.service.store._sessions.get(self.session_id) is not self.session
+            or self.session.incarnation_id != self.incarnation
+            or self.session.conversation_binding_revision != self.binding
+            or self.service.prompt_scope_service is not self.scope
+        ):
+            raise MixinSourceChangedError("mixin_workbench_stale")
+        if self.identity is not None:
+            now = self.scope.mixin_source_identity(mode="local")
+            if now[0] != self.identity[0] or any(
+                a is not b for a, b in zip(now[1:], self.identity[1:])
+            ):
+                raise MixinSourceChangedError("mixin_source_changed")
+        if intent is not None and (
+            intent.session_id != self.session_id
+            or intent.incarnation_id != self.incarnation
+            or intent.revision != self.service.preferences(self.session_id).revision
+        ):
+            raise MixinSourceChangedError("mixin_workbench_revision_changed")
+
+    async def project(self, *, query=None, page=None):
+        from ...Chat.console_chat_store import ConsoleSettingsComponent
+        from ...Chat.console_prompt_mixins import (
+            MixinSnapshot,
+            MixinSourceRef,
+            reconcile_mixin_placements,
+        )
+        from ...Widgets.Console.console_prompt_mixins_view import (
+            MixinWorkbenchProjection,
+        )
+
+        self._current()
+        prefs = self.service.preferences(self.session_id)
+        if query is not None:
+            self.query = query
+        if page is not None:
+            self.page = page
+        candidates, unavailable, updated = [], set(), set()
+        observed = []
+        status = []
+        total_pages = 1
+        if self.identity is not None:
+            try:
+                result = await self.scope.browse_prompts(
+                    mode="local",
+                    artifact_type="mixin",
+                    query=self.query,
+                    page=self.page,
+                    page_size=10,
+                    sort_by="name",
+                    sort_order="asc",
+                )
+                self._current()
+                self.page = result.get("page", self.page)
+                total_pages = result.get("total_pages", 1)
+                candidates = [
+                    (
+                        row["name"],
+                        MixinSourceRef(self.identity[0], "local", row["uuid"]),
+                    )
+                    for row in result["items"]
+                ]
+            except Exception:  # noqa: BLE001 - source failures have bounded recovery copy.
+                status.append("Library unavailable. Reopen Prompts to retry.")
+        for row in prefs.entries:
+            try:
+                records = await self.scope.read_mixin_records(
+                    mode=row.source.backend, record_uuids=(row.source.record_uuid,)
+                )
+                self._current()
+                if (
+                    self.identity is None
+                    or row.source.authority_key != self.identity[0]
+                ):
+                    raise ValueError("mixin_source_changed")
+                record = records[0]
+                if (
+                    row.last_used_version is not None
+                    and record["version"] != row.last_used_version
+                ):
+                    updated.add(row.source)
+                definition = decode_prompt_artifact(record).definition
+                observed.append(
+                    MixinSnapshot(
+                        row.source, record["version"], record["name"], definition
+                    )
+                )
+                if (
+                    definition.placement != row.placement
+                    and row.last_used_version != record["version"]
+                ):
+                    updated.add(row.source)
+            except Exception:  # noqa: BLE001 - disabled unavailable choices remain removable.
+                unavailable.add(row.source)
+        self._current()
+        if self.service.preferences(self.session_id) != prefs:
+            raise ValueError("mixin_workbench_revision_changed")
+        reconciled = reconcile_mixin_placements(prefs, tuple(observed))
+        prior_versions = {row.source: row.last_used_version for row in prefs.entries}
+        reconciled = replace(
+            reconciled,
+            entries=tuple(
+                replace(row, last_used_version=prior_versions[row.source])
+                for row in reconciled.entries
+            ),
+        )
+        if reconciled != prefs:
+            prefs = self.service.replace_preferences(
+                self.session_id, expected_revision=prefs.revision, value=reconciled
+            )
+        unsaved = (
+            ConsoleSettingsComponent.PROMPT_MIXINS
+            in self.session.settings_persistence_failures
+        )
+        if unsaved:
+            status.append(
+                "Choices are live but unsaved. Retry saving before closing this chat."
+            )
+        if unavailable:
+            status.append(
+                "Enabled mix-ins unavailable; disable, remove or recover them to send."
+                if any(
+                    row.enabled and row.source in unavailable for row in prefs.entries
+                )
+                else "Unavailable disabled choices are kept and do not block sending."
+            )
+        if updated:
+            status.append(
+                "Updated Library definitions apply to the next send; placement changes move to the new group end."
+            )
+        return MixinWorkbenchProjection(
+            self.session_id,
+            self.incarnation,
+            prefs,
+            tuple(candidates),
+            " ".join(status),
+            unsaved,
+            frozenset(unavailable),
+            frozenset(updated),
+            self.page,
+            total_pages,
+            self.query,
+        )
+
+    async def apply(self, intent):
+        from ...Chat.console_chat_store import ConsoleSettingsComponent
+
+        self._current(intent)
+        prefs = self.service.preferences(self.session_id)
+        if intent.action == "add":
+            await self.service.enable_reference(
+                self.session_id,
+                source=intent.source,
+                target_incarnation_id=self.incarnation,
+                expected_revision=intent.revision,
+                expected_source_fences=(self.scope, *self.identity[1:]),
+                is_current=self.is_current,
+            )
+        elif intent.action == "retry":
+            failure = self.session.settings_persistence_failures.get(
+                ConsoleSettingsComponent.PROMPT_MIXINS
+            )
+            if failure is not None:
+                await self.service.store.retry_console_settings_persistence(
+                    session_id=self.session_id,
+                    component=ConsoleSettingsComponent.PROMPT_MIXINS,
+                    revision=failure.revision,
+                    _expected_failure=failure,
+                )
+        else:
+            entries = list(prefs.entries)
+            index = next(
+                i for i, row in enumerate(entries) if row.source == intent.source
+            )
+            if intent.action == "toggle":
+                entries[index] = replace(
+                    entries[index], enabled=not entries[index].enabled
+                )
+            elif intent.action == "remove":
+                entries.pop(index)
+            elif intent.action in {"up", "down"}:
+                group = [
+                    i
+                    for i, row in enumerate(entries)
+                    if row.placement == entries[index].placement
+                ]
+                target = group.index(index) + (-1 if intent.action == "up" else 1)
+                if not 0 <= target < len(group):
+                    return
+                other = group[target]
+                entries[index], entries[other] = entries[other], entries[index]
+            else:
+                raise ValueError("mixin_invalid_action")
+            self.service.replace_preferences(
+                self.session_id,
+                expected_revision=intent.revision,
+                value=replace(prefs, entries=tuple(entries)),
+            )
+
+    async def inspect(self, intent):
+        self._current(intent)
+        if self.identity is None or intent.source.authority_key != self.identity[0]:
+            raise ValueError("mixin_source_changed")
+        records = await self.scope.read_mixin_records(
+            mode=intent.source.backend, record_uuids=(intent.source.record_uuid,)
+        )
+        self._current(intent)
+        return records[0], decode_prompt_artifact(records[0]).definition
+
+    async def save(self, intent, record, name, definition):
+        self._current(intent)
+        if not name.strip():
+            raise ValueError("mixin_name_required")
+        saved = await self.scope.save_prompt(
+            mode=intent.source.backend,
+            prompt_identifier=intent.source.record_uuid,
+            expected_version=record["version"],
+            name=name,
+            artifact_type="mixin",
+            prompt_format="structured",
+            prompt_schema_version=3,
+            prompt_definition={
+                "kind": "text_mixin",
+                "schema_version": 3,
+                "body": definition.body,
+                "placement": definition.placement,
+            },
+        )
+        self._current(intent)
+        from ...Chat.console_prompt_mixins import (
+            MixinSnapshot,
+            reconcile_mixin_placements,
+        )
+
+        prefs = self.service.preferences(self.session_id)
+        observed = MixinSnapshot(
+            intent.source, saved["version"], saved["name"], definition
+        )
+        reconciled = reconcile_mixin_placements(prefs, (observed,))
+        prior_versions = {row.source: row.last_used_version for row in prefs.entries}
+        # Editing a Library record is not a send and cannot publish "last used".
+        reconciled = replace(
+            reconciled,
+            entries=tuple(
+                replace(row, last_used_version=prior_versions[row.source])
+                for row in reconciled.entries
+            ),
+        )
+        if reconciled != prefs:
+            self.service.replace_preferences(
+                self.session_id, expected_revision=intent.revision, value=reconciled
+            )
+        return saved
+
+    async def preview(self, intent):
+        self._current(intent)
+        if self.next_send_preview is not None:
+            payload = await self.next_send_preview()
+            self._current(intent)
+            return None, payload
+        snapshot = await self.service.capture(
+            self.session_id, expected_revision=intent.revision
+        )
+        self._current(intent)
+        return snapshot, None
 
 
 class ConsolePromptsController:
@@ -842,6 +1297,7 @@ class ConsolePromptsController:
         app_instance: Any,
         composer_accessor: Callable[[], Any],
         chat_store_accessor: Callable[[], Any],
+        prompt_mixin_service_accessor: Callable[[], Any],
         ensure_active_console_session_settings: Callable[[], Any],
         apply_console_session_system_prompt: Callable[[str], None],
         sync_console_session_draft: Callable[[], None],
@@ -977,6 +1433,7 @@ class ConsolePromptsController:
                 rollback so programmatic mutations cannot leave stale rows.
         """
         self._screen = screen
+        self._prompt_mixin_service_accessor = prompt_mixin_service_accessor
         self.app_instance = app_instance
         self._composer_accessor = composer_accessor
         self._chat_store_accessor = chat_store_accessor
@@ -1141,7 +1598,7 @@ class ConsolePromptsController:
             history = (
                 factory()
                 if callable(factory)
-                else PromptHistory(default_prompt_history_path())
+                else PromptHistory()  # default path resolved off the loop (TASK-39166)
             )
             self._console_prompt_history = history
         return history
@@ -1159,8 +1616,94 @@ class ConsolePromptsController:
         """
         self._focus_console_composer_if_needed(force=True)
 
+    async def _save_current_prompt_draft(self, *, clear_after_save: bool) -> str:
+        """Persist one exact composer snapshot and optionally clear that revision.
+
+        The captured segments, rather than a later live read, supply the stored
+        text. A successful save only clears when the same session and composer
+        fingerprint are still current, so edits made while SQLite is busy are
+        never discarded.
+        """
+        composer = self._console_composer_or_none()
+        if composer is None:
+            self.app_instance.notify(
+                "The Console composer is unavailable.", severity="warning"
+            )
+            return "unavailable"
+        snapshot = composer.capture_draft_snapshot()
+        content = "".join(segment.text for segment in snapshot.segments)
+        if not content.strip():
+            self.app_instance.notify(
+                "Write something before saving a draft.", severity="warning"
+            )
+            return "empty"
+        store = self._ensure_console_chat_store()
+        session_id = store.active_session_id
+        service = getattr(self.app_instance, "prompt_scope_service", None)
+        create = getattr(service, "create_prompt_draft", None)
+        if not callable(create):
+            self.app_instance.notify("Draft Shelf is unavailable.", severity="error")
+            return "unavailable"
+        try:
+            pending = create(content=content)
+            if inspect.isawaitable(pending):
+                await pending
+        except PromptDraftShelfFullError as exc:
+            self.app_instance.notify(str(exc), severity="warning")
+            return "shelf-full"
+        except Exception as exc:  # noqa: BLE001 - preserve the unsent draft
+            logger.warning(
+                "Could not save Console draft category={}",
+                type(exc).__name__,
+            )
+            self.app_instance.notify(
+                "Couldn't save the draft. The composer was kept unchanged.",
+                severity="error",
+            )
+            return "failed"
+
+        if not clear_after_save:
+            self.app_instance.notify("Draft saved. The composer was kept.")
+            return "saved-kept"
+        current = composer.capture_draft_snapshot()
+        if (
+            store.active_session_id != session_id
+            or current.fingerprint != snapshot.fingerprint
+        ):
+            self.app_instance.notify(
+                "Draft saved. Newer composer changes were kept.",
+                severity="warning",
+            )
+            return "saved-kept-newer"
+        composer.clear_draft()
+        if session_id is not None:
+            store.set_session_draft(session_id, "")
+        self._sync_console_command_popup()
+        self.app_instance.notify("Draft saved and composer cleared.")
+        return "saved-cleared"
+
+    def _insert_prompt_draft_at_caret(
+        self,
+        *,
+        content: str,
+        composer: Any,
+        store: Any,
+        session_id: str,
+    ) -> bool:
+        """Insert a shelf draft at the live caret for the captured session."""
+
+        if store.active_session_id != session_id:
+            return False
+        composer.insert_text_as_paste(content)
+        store.set_session_draft(session_id, composer.draft_text())
+        self._sync_console_command_popup()
+        return True
+
     def _open_console_prompts_modal(
-        self, *, initial_mode: Literal["browse", "improve"] = "browse"
+        self,
+        *,
+        initial_mode: Literal["browse", "improve"] = "browse",
+        initial_source: Literal["local", "server", "draft_shelf"] = "local",
     ) -> None:
         """Open Prompt Browse or direct improvement without changing the draft.
 
@@ -1172,6 +1715,11 @@ class ConsolePromptsController:
         this method's scope; see each class's docstring for why they split
         where they do.
         """
+        from ...Widgets.Console.console_prompt_improve_view import (
+            ConsolePromptImprovementContext,
+        )
+        from ...Widgets.Console.console_prompts_modal import ConsolePromptsModal
+
         source = _ConsolePromptSource(
             getattr(self.app_instance, "prompt_scope_service", None)
         )
@@ -1218,7 +1766,9 @@ class ConsolePromptsController:
             else ""
         )
         provider_blocker = self._console_provider_blocker_copy()
-        unavailable_reason = projection_blocker or run_active_blocker or provider_blocker
+        unavailable_reason = (
+            projection_blocker or run_active_blocker or provider_blocker
+        )
         improvement_context = ConsolePromptImprovementContext(
             session_id=session_id,
             composer_snapshot=composer_snapshot,
@@ -1232,9 +1782,7 @@ class ConsolePromptsController:
                 or "Resolve on Improve"
             ),
             model_unavailable_reason=unavailable_reason,
-            unavailable_recovery=(
-                "draft" if projection_blocker else "provider"
-            ),
+            unavailable_recovery=("draft" if projection_blocker else "provider"),
         )
 
         flow = _ConsolePromptImprovementFlow(
@@ -1254,6 +1802,46 @@ class ConsolePromptsController:
             sync_system_prompt_surfaces=self._sync_console_system_prompt_surfaces,
         )
 
+        def insert_draft(content: str) -> bool:
+            return self._insert_prompt_draft_at_caret(
+                content=content,
+                composer=composer,
+                store=store,
+                session_id=session_id,
+            )
+
+        async def mixin_preview_payload():
+            from ...Chat.console_chat_models import MessageAttachment
+
+            service = self._mixin_service()
+            return await service.preparation_owner.build_context_snapshot(
+                draft=composer.draft_text(),
+                session_id=session_id,
+                attachments=tuple(
+                    MessageAttachment(
+                        data=item.data,
+                        mime_type=item.mime_type or "image/png",
+                        display_name=item.display_name,
+                        position=index,
+                    )
+                    for index, item in enumerate(store.pending_attachments(session_id))
+                ),
+                staged_sources=tuple(store.workspace_context.allowed_sources),
+            )
+
+        def mixin_source_current() -> bool:
+            if not (
+                store.active_session_id == session_id
+                and self._ensure_console_chat_store() is store
+            ):
+                return False
+            app = self.app_instance
+            try:
+                current_service = app.prompt_scope_service
+            except AttributeError:
+                current_service = None
+            return current_service is source._service
+
         self.push_screen(
             ConsolePromptsModal(
                 capabilities=source.capabilities,
@@ -1272,7 +1860,19 @@ class ConsolePromptsController:
                 apply_improvement_result=flow.apply_improvement_result,
                 retry_improvement_persistence=flow.retry_improvement_persistence,
                 open_library_prompt=self._open_saved_console_recipe_in_library,
+                update_draft=source.update_draft,
+                delete_draft=source.delete_draft,
+                insert_draft=insert_draft,
+                list_draft_collections=source.list_draft_collections,
+                assign_draft_collection=source.assign_draft_collection,
                 initial_mode=initial_mode,
+                initial_source=initial_source,
+                mixin_flow=_ConsolePromptMixinsFlow(
+                    service=self._mixin_service(),
+                    session_id=session_id,
+                    next_send_preview=mixin_preview_payload,
+                    is_current=mixin_source_current,
+                ),
             ),
             callback=self._restore_console_composer_focus,
         )
@@ -1312,8 +1912,8 @@ class ConsolePromptsController:
 
     @staticmethod
     def _is_recipe_prompt_record(record: Mapping[str, Any]) -> bool:
-        """Return whether a normalized or raw record is a non-executable Recipe."""
-        return str(record.get("artifact_type") or "prompt").casefold() == "recipe"
+        """Return whether a normalized or raw record is not an executable Prompt."""
+        return str(record.get("artifact_type") or "prompt").casefold() != "prompt"
 
     @staticmethod
     def _console_prompt_prefix_fts_query(text: str) -> str:
@@ -1354,6 +1954,7 @@ class ConsolePromptsController:
                 mode="local",
                 query=query,
                 limit=self._CONSOLE_PROMPT_SEARCH_LIMIT,
+                artifact_type="prompt",
                 **fts_kwargs,
             )
             return [
@@ -1574,6 +2175,9 @@ class ConsolePromptsController:
         target: _ConsolePromptReplaceTarget,
     ) -> None:
         """Route one resolved Prompt through the shared dialog or fast path."""
+        if self._is_recipe_prompt_record(record):
+            self._warn_prompt_application(self._RECIPE_EXECUTION_BLOCKED_COPY)
+            return
         raw_system = record.get("system_prompt")
         system_text = (
             raw_system if isinstance(raw_system, str) and raw_system.strip() else None
@@ -1604,6 +2208,11 @@ class ConsolePromptsController:
                 captured_snapshot=target.composer_snapshot,
             )
             return
+
+        from ...Widgets.Console.prompt_variables_dialog import (
+            PromptVariablesDialog,
+            PromptVariablesDialogRequest,
+        )
 
         request = PromptVariablesDialogRequest(
             system_text=system_text,
@@ -1649,6 +2258,12 @@ class ConsolePromptsController:
             return
         query = parse.args.strip()
         resolved = await self._resolve_console_prompt_by_name(query) if query else None
+        # Lazy: keeps command_handoff off the boot path (ADR-097).
+        from .command_handoff import refuse_if_chat_changed
+
+        # The search let the user switch chats (TASK-33622.16).
+        if refuse_if_chat_changed(PROMPT_COMMAND_NAME):
+            return
         if resolved is not None:
             if self._is_recipe_prompt_record(resolved):
                 await self._append_native_console_system_message(
@@ -1666,6 +2281,9 @@ class ConsolePromptsController:
         target: _ConsolePromptReplaceTarget | None = None,
     ) -> None:
         """Open the prompt picker for `/prompt`, inserting whatever is chosen."""
+        from ...Widgets.Console.console_prompt_picker_modal import (
+            ConsolePromptPickerModal,
+        )
 
         captured_target = target or self._capture_prompt_replace_target()
         if captured_target is None:
@@ -1692,6 +2310,10 @@ class ConsolePromptsController:
             callback=_apply_picker_choice,
         )
 
+    def _mixin_service(self):
+        """Use the live runtime's selection owner without a second save engine."""
+        return self._prompt_mixin_service_accessor()
+
     async def _consume_pending_console_prompt_insert(self) -> None:
         """Settle and apply one typed Library append request, if pending."""
         handoffs = self.app_instance.pending_handoffs
@@ -1703,6 +2325,44 @@ class ConsolePromptsController:
             self._warn_prompt_application(self._PROMPT_APPLICATION_EXPIRED_COPY)
             return
         application = claim.value
+        from ..Navigation.pending_handoff_store import ConsoleMixinEnableRequest
+
+        if type(application) is ConsoleMixinEnableRequest:
+            store = self._ensure_console_chat_store()
+
+            def is_current():
+                return (
+                    handoffs.is_current_claim(claim)
+                    and store.active_session_id == application.target_session_id
+                    and self._screen.is_mounted
+                    and self._screen.is_active
+                    and not application.is_expired(now_monotonic=time.monotonic())
+                )
+
+            try:
+                await self._mixin_service().enable_reference(
+                    application.target_session_id,
+                    source=application.source,
+                    target_incarnation_id=application.target_incarnation_id,
+                    expected_revision=application.preference_revision,
+                    expected_source_fences=application.source_fences,
+                    is_current=is_current,
+                )
+            except asyncio.CancelledError:
+                handoffs.release_prompt_claim(claim)
+                raise
+            except ValueError:
+                handoffs.acknowledge(claim)
+                self._warn_prompt_application(
+                    "Mix-in unavailable or chat changed. Reopen Library and retry Enable in current chat."
+                )
+                return
+            except Exception:  # noqa: BLE001 - retain the exact claim after transient failure.
+                handoffs.release_prompt_claim(claim)
+                return
+            handoffs.acknowledge(claim)
+            self.app_instance.notify("Mix-in enabled for future sends.")
+            return
         if (
             not isinstance(application, PromptVariableApplication)
             or application.destination != "append_active"
@@ -1765,8 +2425,20 @@ class ConsolePromptsController:
         )
         if session_id is None or settings is None:
             return None
+        session = next(
+            (item for item in store.sessions() if item.id == session_id), None
+        )
+        preference_revision = None
+        try:
+            preference_revision = self._mixin_service().preferences(session_id).revision
+        except (ValueError, AttributeError):
+            pass
         return ConsolePromptTargetProjection(
             target_session_id=session_id,
+            target_incarnation_id=session.incarnation_id
+            if session is not None
+            else None,
+            preference_revision=preference_revision,
             system_fingerprint=fingerprint_system_text(
                 str(settings.system_prompt or "")
             ),
@@ -1796,6 +2468,13 @@ class ConsolePromptsController:
             await self._open_console_system_prompt_editor()
             return
         resolved = await self._resolve_console_prompt_by_name(args)
+        # Lazy: keeps command_handoff off the boot path (ADR-097).
+        from .command_handoff import refuse_if_chat_changed
+
+        # The search let the user switch chats, and "the active session"
+        # below would then be the other chat (TASK-33622.16).
+        if refuse_if_chat_changed(SYSTEM_COMMAND_NAME):
+            return
         if resolved is not None:
             if self._is_recipe_prompt_record(resolved):
                 await self._append_native_console_system_message(
@@ -1816,7 +2495,13 @@ class ConsolePromptsController:
                 )
                 return
             self._apply_console_session_system_prompt(system_prompt)
-            self._clear_console_composer_draft()
+            # Only the draft the send captured: text typed during the search
+            # stays (TASK-33622.16).
+            from .command_draft import take_command_draft
+
+            take_command_draft(
+                self._console_composer_or_none(), self._clear_console_composer_draft
+            )
             return
         await self._open_console_prompt_picker_for_apply_system(args)
 
@@ -1830,6 +2515,12 @@ class ConsolePromptsController:
         Task 11) -- this caller only needs to apply whatever record the
         picker actually dismisses with.
         """
+        from ...Widgets.Console.console_prompt_picker_modal import (
+            MODE_APPLY_SYSTEM as CONSOLE_PROMPT_PICKER_MODE_APPLY_SYSTEM,
+        )
+        from ...Widgets.Console.console_prompt_picker_modal import (
+            ConsolePromptPickerModal,
+        )
 
         def _apply_picker_choice(record: Optional[Mapping[str, Any]]) -> None:
             self._focus_console_composer_if_needed(force=True)
@@ -1850,7 +2541,13 @@ class ConsolePromptsController:
             if not system_prompt.strip():
                 return
             self._apply_console_session_system_prompt(system_prompt)
+            take_draft()
 
+        # An applied pick takes "/system <query>" out (TASK-33628.20); Escape
+        # keeps it.
+        from .command_draft import ran_command_draft_taker
+
+        take_draft = ran_command_draft_taker(self)
         self.push_screen(
             ConsolePromptPickerModal(
                 mode=CONSOLE_PROMPT_PICKER_MODE_APPLY_SYSTEM,
@@ -1869,7 +2566,21 @@ class ConsolePromptsController:
             if result is None:
                 return
             self._apply_console_session_system_prompt(result)
+            take_draft()
 
+        # TASK-34720: status-line and rail-line opens run as workers, so a
+        # burst queues several; only the one that finds the Console on top
+        # pushes.
+        if not self._screen._owns_console_screen_stack():
+            return
+        from ...Widgets.Console.console_system_prompt_modal import (
+            ConsoleSystemPromptModal,
+        )
+        from .command_draft import ran_command_draft_taker
+
+        # Applied from a bare /system, the editor takes it out (TASK-33628.20);
+        # Cancel keeps it. From the status or rail line nothing is taken.
+        take_draft = ran_command_draft_taker(self)
         self.push_screen(
             ConsoleSystemPromptModal(
                 system_prompt=settings.system_prompt,

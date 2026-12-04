@@ -496,6 +496,48 @@ def _handle_termination_signal(signum: int, _frame: Any) -> None:
         raise SystemExit(exit_code) from None
 
 
+_FORK = threading.local()
+
+
+def _ours() -> set[signal.Signals]:
+    wanted = (signal.SIGTERM, signal.SIGINT)
+    return {s for s in wanted if signal.getsignal(s) is _handle_termination_signal}
+
+
+def _block_ours_across_fork() -> None:
+    # TASK-42653: held from just before a fork to the child's reset below. Only
+    # signals not already blocked are recorded, so no one else's block is lifted.
+    # ponytail: one slot per thread; a fork inside another at-fork hook would
+    # overwrite it (Tests/real_profile_guard.py keeps a stack for that).
+    ours = _ours()
+    _FORK.held = ours - signal.pthread_sigmask(signal.SIG_BLOCK, ours)
+
+
+def _unblock_after_fork() -> None:
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, getattr(_FORK, "held", ()))
+
+
+def _default_termination_in_fork_child() -> None:
+    """TASK-42653: a fork child (Chunking's regex child) dies of SIGTERM at once.
+
+    The inherited handler queued an exit on the child's copy of the app's loop
+    and returned, so ``terminate()`` left the child running past ``join(1)``.
+    """
+    try:
+        for sig in _ours():
+            signal.signal(sig, signal.SIG_DFL)
+    finally:
+        _unblock_after_fork()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_block_ours_across_fork,
+        after_in_parent=_unblock_after_fork,
+        after_in_child=_default_termination_in_fork_child,
+    )
+
+
 def install_termination_handlers() -> None:
     """Install the process-level SIGTERM/SIGINT handlers exactly once.
 

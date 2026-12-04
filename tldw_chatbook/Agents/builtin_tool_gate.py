@@ -267,6 +267,10 @@ class BuiltinToolGate:
         # Outside the lock on purpose: a session approval calls into the
         # control-plane service, and no gate lock is ever held across a
         # call into foreign code.
+        from .approval_observation import publish_grant_application
+
+        if decision == "approve_session" and (self._service is None or getattr(self._service, "approve_for_session", None) is None):
+            publish_grant_application("not_applied", error_code="writer_unavailable")
         if decision == "approve_session" and self._service is not None:
             approve = getattr(self._service, "approve_for_session", None)
             if approve is not None:
@@ -277,6 +281,7 @@ class BuiltinToolGate:
                         profile_id=self._profile_id,
                     )
                 except Exception as exc:  # noqa: BLE001 — best effort
+                    publish_grant_application("failed", error_code="writer_failed")
                     logger.warning(f"builtin session approval failed: {exc}")
 
     def _load_payload(self) -> dict:
@@ -769,18 +774,17 @@ class ToolGate:
         group: ``"builtin"`` (the ``_GATEABLE_BUILTINS`` rows) or ``
             "local"`` (the local-workspace-tool group: its master switch
             plus ``web_deep_search``, which shares the group it masters).
-        restart_required: True only when the gate ALSO decides something
-            built once per process start, so THAT half cannot pick the
-            change up until a relaunch (task-32284). Every provider behind
-            this pane is rebuilt per Console agent run
-            (``Chat/console_agent_bridge.py``'s
+        effect_scope: task-35153 -- WHEN flipping the gate takes effect,
+            the one truth every gate surface renders (hub pane, Settings
+            Tools & MCP category, first-run Tools step). ``next-chat``
+            because every provider behind this pane is rebuilt per Console
+            agent run (``Chat/console_agent_bridge.py``'s
             ``_compose_run_registry_and_allowed`` constructs
             ``BuiltinToolProvider``; ``console_chat_controller.py``'s
-            ``_compose_local_provider`` constructs ``LocalToolProvider``),
-            so the agent half of every gate applies on the next run -- the
-            flag is about external MCP publication (only reached at all
-            when ``[mcp] expose_local_tools`` is on), whose tool list
-            ``MCPServer`` builds when it starts.
+            ``_compose_local_provider`` constructs ``LocalToolProvider``);
+            ``restart`` only for a gate that ALSO decides something built
+            once per process start (external MCP publication, whose tool
+            list ``MCPServer`` builds when it starts).
     """
 
     section: str
@@ -790,7 +794,18 @@ class ToolGate:
     description: str
     enabled: bool
     group: str
-    restart_required: bool = False
+    effect_scope: str = "next-chat"
+
+    @property
+    def restart_required(self) -> bool:
+        """Whether this gate also decides something built once per process start.
+
+        task-35153: DERIVED from ``effect_scope`` (the single truth), kept
+        because the hub pane's external-publication note reads it. Never
+        re-add an independent ``restart_required`` field -- two flags over
+        one fact is exactly the drift this task retired.
+        """
+        return self.effect_scope == EFFECT_SCOPE_RESTART
 
 
 #: The local group's master-switch config key, named so it isn't re-typed
@@ -798,6 +813,89 @@ class ToolGate:
 #: the Servers-mode UI's master-vs-dependent branching).
 LOCAL_TOOLS_MASTER_KEY = "local_tools_enabled"
 LOCAL_TOOLS_DEFAULT_ENABLED = True
+
+#: task-35153: the two effect scopes a gate can have. ``next-chat`` -- the
+#: Console rebuilds its tool catalog every agent run, so the flip is live
+#: for the next chat. ``restart`` -- the gate ALSO decides something built
+#: once per process start (the external MCP server's published tool list),
+#: so that half needs a relaunch.
+EFFECT_SCOPE_NEXT_CHAT = "next-chat"
+EFFECT_SCOPE_RESTART = "restart"
+
+#: task-35153: ONE short human string per scope (TASK-35018/35019
+#: plain-language copy rules: one truth, no jargon). Rendered through
+#: ``tool_gate_effect_suffix`` only -- never re-spelled at a call site.
+EFFECT_SCOPE_LABELS: dict[str, str] = {
+    EFFECT_SCOPE_NEXT_CHAT: "next chat",
+    EFFECT_SCOPE_RESTART: "restart to apply",
+}
+
+
+def tool_gate_effect_suffix(effect_scope: str) -> str:
+    """The ONE rendering of one scope as a label suffix.
+
+    Args:
+        effect_scope: A scope from ``EFFECT_SCOPE_LABELS``.
+
+    Returns:
+        ``" (next chat)"`` / ``" (restart to apply)"``, or ``""`` for an
+        unknown scope (renders nothing rather than a wrong promise).
+    """
+    label = EFFECT_SCOPE_LABELS.get(effect_scope)
+    return f" ({label})" if label else ""
+
+
+def gate_effect_scopes() -> dict[tuple[str, str], str]:
+    """Every gate's ``(section, key)`` -> effect scope, without reading config.
+
+    task-35153: THE single scope assignment. ``all_tool_gates()`` rows take
+    their ``effect_scope`` from this map, so the field can never disagree
+    with itself; a new gate added to the enumerator without a scope here
+    fails loudly (``KeyError``) instead of shipping an unlabeled row.
+    Config-free on purpose: the first-run wizard renders scope suffixes
+    from it without a disk read (its gate STATE deliberately comes from the
+    in-memory ``app_config`` prefill, not the loader).
+
+    Returns:
+        One ``(section, key) -> scope`` entry per gate, covering exactly
+        ``_gate_key_pairs()``.
+    """
+    from .code_review_models import CODE_REVIEW_GATE_KEY
+    from .local_tool_provider import (
+        ASK_USER_GATE_KEY,
+        CHARACTER_TOOLS_GATE_KEY,
+        WEB_DEEP_SEARCH_GATE_KEY,
+    )
+    from .tool_catalog import _GATEABLE_BUILTINS
+
+    # Every builtin row and the local group's master/ask_user/character
+    # gates are read at provider construction, once per Console agent run.
+    # The one exception: web_deep_search -- its `[tools]` key is also read
+    # by `MCP/local_server_tools.py::build_server_local_provider()`, which
+    # the external MCP server runs once at startup (MCP/server.py), so
+    # flipping it needs a restart for the external half.
+    scopes: dict[tuple[str, str], str] = {
+        ("tools", entry.gate_key): EFFECT_SCOPE_NEXT_CHAT
+        for entry in _GATEABLE_BUILTINS
+    }
+    scopes.update(
+        {
+            ("console", LOCAL_TOOLS_MASTER_KEY): EFFECT_SCOPE_NEXT_CHAT,
+            # Read when each Console turn composes the review provider.
+            ("tools", CODE_REVIEW_GATE_KEY): EFFECT_SCOPE_NEXT_CHAT,
+            ("tools", WEB_DEEP_SEARCH_GATE_KEY): EFFECT_SCOPE_RESTART,
+            ("tools", ASK_USER_GATE_KEY): EFFECT_SCOPE_NEXT_CHAT,
+            ("tools", CHARACTER_TOOLS_GATE_KEY): EFFECT_SCOPE_NEXT_CHAT,
+        }
+    )
+    # TASK-34100.5.3: Full agent tools is read on every Console send
+    # (ConsoleRuntime's light-surface reader) and decides nothing the
+    # external MCP server publishes.
+    from .plain_chat_tool_surface import FULL_AGENT_TOOLS_GATE_KEY
+
+    scopes[("tools", FULL_AGENT_TOOLS_GATE_KEY)] = EFFECT_SCOPE_NEXT_CHAT
+    return scopes
+
 
 #: task-32284: the master switch's display name -- the raw config key is
 #: unreadable as a label. Lives here, beside the enumerator that hands it
@@ -807,7 +905,8 @@ LOCAL_TOOLS_MASTER_TITLE = "Local workspace, web, and Watchlists tools (master s
 #: task-32284: where the Tool gates pane actually is. Shared by the
 #: Permissions legend's breadcrumb so the count never points at a place
 #: the user has to guess ("the built-in server detail" named no pane).
-TOOL_GATES_PANE_PATH = "MCP ▸ Servers ▸ built-in row ▸ Tool gates"
+#: TASK-36387: MCP is a Settings category (task-35150), not a screen.
+TOOL_GATES_PANE_PATH = "Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates"
 
 #: Hand-written description for the local group's master switch -- it has
 #: no corresponding Tool instance to read a description off of (it gates a
@@ -822,10 +921,11 @@ TOOL_GATES_PANE_PATH = "MCP ▸ Servers ▸ built-in row ▸ Tool gates"
 #: behavior change.
 _LOCAL_TOOLS_MASTER_DESCRIPTION = (
     "Master switch for workspace, web, and Watchlists tools in the "
-    "Console/agent path. On by default; every call still follows the MCP "
-    "permission state, and web_deep_search also needs its individual gate. "
-    "Does NOT govern exposure to external MCP clients -- that's the separate "
-    "[mcp] expose_local_tools switch."
+    "Console/agent path. On by default, but plain chat gets these tools only "
+    "with Full agent tools on (ask_user and an opted-in web_deep_search need "
+    "this switch either way); every call still follows the MCP permission "
+    "state. Does NOT govern exposure to external MCP clients -- that's the "
+    "separate [mcp] expose_local_tools switch."
 )
 
 #: Hand-written description for web_deep_search -- also has no Tool
@@ -837,6 +937,15 @@ _WEB_DEEP_SEARCH_DESCRIPTION = (
     "MCP clients applies on their next client launch."
 )
 
+#: Hand-written like web_deep_search's -- native review is a tool provider,
+#: not a Tool ABC subclass, so it has no _GATEABLE_BUILTINS row. Default ON
+#: (CODE_REVIEW_DEFAULT_ENABLED): the guide alone starts no paid work.
+_CODE_REVIEW_DESCRIPTION = (
+    "Lets the Console assistant run a multi-model review of the bound "
+    "workspace's changes with your saved reviewer team. On by default; "
+    "reviewer runs still follow routing, consent and permission checks."
+)
+
 #: PRD Feature A (A12): hand-written like web_deep_search's -- ask_user is a
 #: LocalToolSpec, not a Tool ABC subclass. Default ON (see ASK_USER_GATE_KEY).
 _ASK_USER_DESCRIPTION = (
@@ -845,6 +954,36 @@ _ASK_USER_DESCRIPTION = (
     "attention, never your data. Turn it off to remove the tool from every "
     "agent."
 )
+
+#: TASK-32954: hand-written like ask_user's -- character_search/get/save are
+#: LocalToolSpecs, not a Tool ABC subclass. Default ON (see
+#: CHARACTER_TOOLS_GATE_KEY): every save still asks via the mutates floor.
+_CHARACTER_TOOLS_DESCRIPTION = (
+    "Lets the Console assistant search, read, create, and update your local "
+    "character cards (and set their avatars) when Full agent tools is on. On "
+    "by default; every save asks for your approval first."
+)
+
+
+#: The web_deep_search gate's row title, shared by ``all_tool_gates()`` and
+#: ``local_opt_in_gates()``.
+WEB_DEEP_SEARCH_GATE_TITLE = "Deep web research (web_deep_search)"
+
+
+def local_opt_in_gates() -> dict[str, tuple[str, str]]:
+    """Local tools with their OWN default-off ``[tools]`` gate, without config.
+
+    TASK-34100.5.3 review round 1: setup's Summary names these from the gate
+    table, and must stay pure -- ``all_tool_gates()`` loads the live config,
+    so the Summary (which reads the persisted mapping it is given) reads this
+    instead.
+
+    Returns:
+        ``{tool name: (gate key, gate row title)}``.
+    """
+    from .local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
+
+    return {"web_deep_search": (WEB_DEEP_SEARCH_GATE_KEY, WEB_DEEP_SEARCH_GATE_TITLE)}
 
 
 def _gate_config_snapshot() -> tuple[dict, dict]:
@@ -871,7 +1010,7 @@ def _gate_config_snapshot() -> tuple[dict, dict]:
     )
 
 
-def all_tool_gates() -> list[ToolGate]:
+def all_tool_gates(config: Mapping[str, Any] | None = None) -> list[ToolGate]:
     """Every ``[tools]``/``[console]`` registration gate, on or off.
 
     THE single source of truth for task-3240's MCP-hub gate affordance
@@ -880,10 +1019,9 @@ def all_tool_gates() -> list[ToolGate]:
     then the local group (group ``"local"``) -- its master switch
     (``[console] local_tools_enabled``) listed FIRST, since it masters the
     gate listed right after it, then ``web_deep_search``'s own gate.
-    ``Tools_Settings_Window``'s separate hand-wiring is untouched and NOT
-    extended from here -- that surface stays deprecated (see its module
-    docstring); this enumerator is a new, independent consumer of the same
-    underlying config keys.
+    The legacy settings window used to hand-wire its own copy of these
+    switches; it was removed (TASK-33244), so this enumerator is the only
+    gate surface over these config keys.
 
     A builtin row's ``title``/``description`` come from its
     ``_GATEABLE_BUILTINS`` row (task-32284), not from a constructed Tool
@@ -892,19 +1030,41 @@ def all_tool_gates() -> list[ToolGate]:
     retires the "Unavailable on this system." degrade path this used to
     need when an optional tool would not construct.
 
+    TASK-34100.5.3 appends the ``"agent"`` group's one gate last:
+    ``[tools] full_agent_tools_enabled``, the switch that gives plain Console
+    chat the full agent surface (``plain_chat_tool_surface``).
+
+    Args:
+        config: TASK-34100.13 -- a config mapping to read the ``[tools]`` and
+            ``[console]`` sections from instead of the loaded config, so the
+            first-run Summary describes the file it just re-read and the
+            Tools step the snapshot it is editing. ``None`` loads the config.
+
     Returns:
         Every gate in the order described above (the `_GATEABLE_BUILTINS`
-        rows, then the local group's two).
+        rows, then the local group's, then Full agent tools).
     """
     from ..config import coerce_bool_setting
+    from .code_review_models import CODE_REVIEW_DEFAULT_ENABLED, CODE_REVIEW_GATE_KEY
     from .local_tool_provider import (
         ASK_USER_DEFAULT_ENABLED,
         ASK_USER_GATE_KEY,
+        CHARACTER_TOOLS_DEFAULT_ENABLED,
+        CHARACTER_TOOLS_GATE_KEY,
         WEB_DEEP_SEARCH_GATE_KEY,
     )
     from .tool_catalog import _GATEABLE_BUILTINS
 
-    tools_cfg, console_cfg = _gate_config_snapshot()
+    if config is None:
+        tools_cfg, console_cfg = _gate_config_snapshot()
+    else:
+        tools_cfg = config.get("tools")
+        console_cfg = config.get("console")
+        tools_cfg = tools_cfg if isinstance(tools_cfg, Mapping) else {}
+        console_cfg = console_cfg if isinstance(console_cfg, Mapping) else {}
+    # task-35153: the ONE scope assignment (see `gate_effect_scopes`) --
+    # rows read their scope from it, never from a per-row literal here.
+    scopes = gate_effect_scopes()
     gates: list[ToolGate] = []
     for entry in _GATEABLE_BUILTINS:
         gates.append(
@@ -918,8 +1078,24 @@ def all_tool_gates() -> list[ToolGate]:
                     tools_cfg.get(entry.gate_key, False), False
                 ),
                 group="builtin",
+                effect_scope=scopes[("tools", entry.gate_key)],
             )
         )
+    gates.append(
+        ToolGate(
+            section="tools",
+            key=CODE_REVIEW_GATE_KEY,
+            tool_name="code_review_guide",
+            title="Multi-model code review (code_review_*)",
+            description=_CODE_REVIEW_DESCRIPTION,
+            enabled=coerce_bool_setting(
+                tools_cfg.get(CODE_REVIEW_GATE_KEY, CODE_REVIEW_DEFAULT_ENABLED),
+                CODE_REVIEW_DEFAULT_ENABLED,
+            ),
+            group="builtin",
+            effect_scope=scopes[("tools", CODE_REVIEW_GATE_KEY)],
+        )
+    )
 
     gates.append(
         ToolGate(
@@ -929,12 +1105,11 @@ def all_tool_gates() -> list[ToolGate]:
             title=LOCAL_TOOLS_MASTER_TITLE,
             description=_LOCAL_TOOLS_MASTER_DESCRIPTION,
             enabled=coerce_bool_setting(
-                console_cfg.get(
-                    LOCAL_TOOLS_MASTER_KEY, LOCAL_TOOLS_DEFAULT_ENABLED
-                ),
+                console_cfg.get(LOCAL_TOOLS_MASTER_KEY, LOCAL_TOOLS_DEFAULT_ENABLED),
                 LOCAL_TOOLS_DEFAULT_ENABLED,
             ),
             group="local",
+            effect_scope=scopes[("console", LOCAL_TOOLS_MASTER_KEY)],
         )
     )
     gates.append(
@@ -942,19 +1117,21 @@ def all_tool_gates() -> list[ToolGate]:
             section="tools",
             key=WEB_DEEP_SEARCH_GATE_KEY,
             tool_name="web_deep_search",
-            title="Deep web research (web_deep_search)",
+            title=WEB_DEEP_SEARCH_GATE_TITLE,
             description=_WEB_DEEP_SEARCH_DESCRIPTION,
             enabled=coerce_bool_setting(
                 tools_cfg.get(WEB_DEEP_SEARCH_GATE_KEY, False), False
             ),
             group="local",
-            # The one gate here that also decides what the built-in MCP
-            # SERVER publishes: `build_server_local_provider()` filters
-            # `_default_specs()` for CONSOLE_AND_EXTERNAL_MCP exposure once,
-            # when that server starts (MCP/server.py), so external clients
-            # see the change only on their next launch. The Console/agent
-            # half applies on the next run like every other gate.
-            restart_required=True,
+            # The one restart-scoped gate here: it also decides what the
+            # built-in MCP SERVER publishes -- `build_server_local_provider()`
+            # filters `_default_specs()` for CONSOLE_AND_EXTERNAL_MCP exposure
+            # once, when that server starts (MCP/server.py), so external
+            # clients see the change only on their next launch. The
+            # Console/agent half applies on the next run like every other
+            # gate (task-35153's suffix says "restart to apply" for the
+            # external half; the pane's restart note below explains it).
+            effect_scope=scopes[("tools", WEB_DEEP_SEARCH_GATE_KEY)],
         )
     )
     gates.append(
@@ -969,17 +1146,104 @@ def all_tool_gates() -> list[ToolGate]:
                 ASK_USER_DEFAULT_ENABLED,
             ),
             group="local",
+            effect_scope=scopes[("tools", ASK_USER_GATE_KEY)],
+        )
+    )
+    gates.append(
+        ToolGate(
+            section="tools",
+            key=CHARACTER_TOOLS_GATE_KEY,
+            tool_name="character_save",
+            title="Character cards (character_*)",
+            description=_CHARACTER_TOOLS_DESCRIPTION,
+            enabled=coerce_bool_setting(
+                tools_cfg.get(
+                    CHARACTER_TOOLS_GATE_KEY, CHARACTER_TOOLS_DEFAULT_ENABLED
+                ),
+                CHARACTER_TOOLS_DEFAULT_ENABLED,
+            ),
+            group="local",
+            effect_scope=scopes[("tools", CHARACTER_TOOLS_GATE_KEY)],
+        )
+    )
+    from .plain_chat_tool_surface import (
+        FULL_AGENT_TOOLS_DESCRIPTION,
+        FULL_AGENT_TOOLS_GATE_KEY,
+        FULL_AGENT_TOOLS_TITLE,
+        full_agent_tools_enabled,
+    )
+
+    gates.append(
+        ToolGate(
+            section="tools",
+            key=FULL_AGENT_TOOLS_GATE_KEY,
+            tool_name="full_agent_tools",
+            title=FULL_AGENT_TOOLS_TITLE,
+            description=FULL_AGENT_TOOLS_DESCRIPTION,
+            enabled=full_agent_tools_enabled(tools_cfg),
+            group="agent",
+            effect_scope=scopes[("tools", FULL_AGENT_TOOLS_GATE_KEY)],
         )
     )
     return gates
+
+
+def _mcp_builtin_native_twins() -> dict[str, str]:
+    """Built-in MCP tools that duplicate a gated native tool -> that gate's key.
+
+    TASK-34100.13 (new-full-track-steps-02): the app's own MCP server
+    (``builtin:tldw_chatbook``) offers ``create_note`` and the ADR-183
+    character writes. With "Create note" left off in setup, the agent still
+    had ``mcp__tldw_chatbook__create_note`` -- a parallel tool with the same
+    effect, outside every gate. Reads (``list_characters``) have no twin.
+    """
+    from .local_tool_provider import CHARACTER_TOOLS_GATE_KEY
+
+    return {
+        "create_note": "create_note_enabled",
+        "create_character": CHARACTER_TOOLS_GATE_KEY,
+        "update_character": CHARACTER_TOOLS_GATE_KEY,
+    }
+
+
+def gated_off_mcp_builtin_twins(
+    gates: list[ToolGate] | None = None,
+) -> frozenset[str]:
+    """Raw names of built-in MCP tools whose native twin's gate is off.
+
+    Args:
+        gates: A pre-fetched ``all_tool_gates()`` batch, or ``None`` to read
+            the loaded config.
+
+    Returns:
+        The built-in server's raw tool names the agent catalog must drop.
+    """
+    if gates is None:
+        gates = all_tool_gates()
+    enabled = {gate.key: gate.enabled for gate in gates if gate.section == "tools"}
+    # The [console] master drops the whole local group, the native character
+    # tools included, so their twins go with it (TASK-34100.13 review F3).
+    if any(
+        gate.key == LOCAL_TOOLS_MASTER_KEY and not gate.enabled for gate in gates
+    ):
+        from .local_tool_provider import CHARACTER_TOOLS_GATE_KEY
+
+        enabled[CHARACTER_TOOLS_GATE_KEY] = False
+    return frozenset(
+        name
+        for name, gate_key in _mcp_builtin_native_twins().items()
+        if not enabled.get(gate_key, False)
+    )
 
 
 def _gate_key_pairs() -> list[tuple[str, str]]:
     """Every gate's (section, key), in enumeration order, WITHOUT
     constructing any Tool — the cheap skeleton `all_tool_gates()` and the
     count path share so the key set can never drift between them."""
+    from .code_review_models import CODE_REVIEW_GATE_KEY
     from .local_tool_provider import (
         ASK_USER_GATE_KEY,
+        CHARACTER_TOOLS_GATE_KEY,
         WEB_DEEP_SEARCH_GATE_KEY,
     )
     from .tool_catalog import _GATEABLE_BUILTINS
@@ -987,9 +1251,14 @@ def _gate_key_pairs() -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = [
         ("tools", entry.gate_key) for entry in _GATEABLE_BUILTINS
     ]
+    pairs.append(("tools", CODE_REVIEW_GATE_KEY))
     pairs.append(("console", LOCAL_TOOLS_MASTER_KEY))
     pairs.append(("tools", WEB_DEEP_SEARCH_GATE_KEY))
     pairs.append(("tools", ASK_USER_GATE_KEY))
+    pairs.append(("tools", CHARACTER_TOOLS_GATE_KEY))
+    from .plain_chat_tool_surface import FULL_AGENT_TOOLS_GATE_KEY
+
+    pairs.append(("tools", FULL_AGENT_TOOLS_GATE_KEY))
     return pairs
 
 
@@ -1001,7 +1270,13 @@ def _off_tool_gate_status() -> tuple[int, bool]:
         gate is disabled.
     """
     from ..config import coerce_bool_setting
-    from .local_tool_provider import ASK_USER_DEFAULT_ENABLED, ASK_USER_GATE_KEY
+    from .code_review_models import CODE_REVIEW_DEFAULT_ENABLED, CODE_REVIEW_GATE_KEY
+    from .local_tool_provider import (
+        ASK_USER_DEFAULT_ENABLED,
+        ASK_USER_GATE_KEY,
+        CHARACTER_TOOLS_DEFAULT_ENABLED,
+        CHARACTER_TOOLS_GATE_KEY,
+    )
 
     tools_cfg, console_cfg = _gate_config_snapshot()
     off = 0
@@ -1012,6 +1287,11 @@ def _off_tool_gate_status() -> tuple[int, bool]:
         elif section == "tools" and key == ASK_USER_GATE_KEY:
             # PRD A12: the one [tools] gate that defaults ON.
             default = ASK_USER_DEFAULT_ENABLED
+        elif section == "tools" and key == CHARACTER_TOOLS_GATE_KEY:
+            # TASK-32954: also defaults ON.
+            default = CHARACTER_TOOLS_DEFAULT_ENABLED
+        elif section == "tools" and key == CODE_REVIEW_GATE_KEY:
+            default = CODE_REVIEW_DEFAULT_ENABLED
         else:
             default = False
         section_cfg = console_cfg if section == "console" else tools_cfg

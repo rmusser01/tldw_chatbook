@@ -143,10 +143,17 @@ async def test_setup_block_shows_reason_and_clears_when_unblocked(request, monke
 
         # Supply the screen's source of truth so its periodic refresh keeps
         # projecting the same blocker instead of overwriting a child-only state.
+        from tldw_chatbook.Chat.console_display_state import ConsoleBlockedReason
+
+        # TASK-33621.11: coded as the real readiness codes it; the strip reads
+        # the code, never the sentence's words.
         blocker = Mock(
-            return_value="Choose a model in Console Settings before sending."
+            return_value=ConsoleBlockedReason(
+                "Choose a model in Console Settings before sending.",
+                code="model_missing",
+            )
         )
-        monkeypatch.setattr(console, "_console_setup_blocked_reason", blocker)
+        monkeypatch.setattr(console, "_console_composer_send_blocker", blocker)
         composer.load_draft("draft ready")
         console._sync_console_composer_action_state(can_save_chatbook=False)
         await pilot.pause(0.1)
@@ -261,7 +268,9 @@ async def test_idle_stop_button_has_no_unreachable_tooltip(request):
             can_save_chatbook=False,
             send_blocked=True,
         )
-        await pilot.pause(0.1)
+
+        # This synchronous widget projection does not start a runtime run.
+        # A later app refresh correctly restores the real idle state.
 
         assert stop_button.styles.display == "block"
         assert stop_button.tooltip == "Stop this tab's run."
@@ -312,7 +321,7 @@ async def test_enter_hotkey_queues_draft_behind_accepted_run(request):
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
-        _select_llamacpp_console(console)
+        await _select_llamacpp_console(console)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         send_button = composer.query_one("#console-send-message", Button)
         reason = composer.query_one("#console-send-disabled-reason", Static)
@@ -334,14 +343,15 @@ async def test_enter_hotkey_queues_draft_behind_accepted_run(request):
 
         try:
             # An empty draft stays disabled, but the action truthfully names
-            # the now-available queue path.
+            # the now-available queue path -- and so does the reason beside
+            # it (TASK-33625.1: no "Send disabled" next to a Queue button).
             await _wait_for_condition(
                 pilot,
                 lambda: send_button.disabled and send_button.label.plain == "Queue",
             )
             assert send_button.label.plain == "Queue"
             assert reason.styles.display == "block"
-            assert reason.renderable.plain == "Send disabled: type a message"
+            assert reason.renderable.plain == "Type to queue"
 
             # A real draft enables Queue; Enter admits the exact text behind
             # the accepted turn through the same dispatcher as the button.

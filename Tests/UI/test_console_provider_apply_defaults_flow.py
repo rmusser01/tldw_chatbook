@@ -8,6 +8,8 @@ configuration captured immediately before a send would reach the gateway.
 
 from __future__ import annotations
 
+from Tests.UI.console_controller_stubs import context_spend_for_test
+
 import asyncio
 import copy
 import json
@@ -17,18 +19,32 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, Collapsible, Input, Select, Static
 
 import tldw_chatbook.Chat.console_settings_defaults as defaults_module
 from Tests.console_provider_doubles import provider_resolution
+from Tests.private_profile import private_profile_test
+from Tests.UI.app_factory import (
+    _build_test_app,
+    attach_chachanotes_db,
+    persist_seeded_config,
+    run_on_host,
+)
 from Tests.UI.background_signals import (
     await_background_task,
     wait_for_background_signal,
     wait_for_signal,
 )
-from Tests.UI.app_factory import _build_test_app, attach_chachanotes_db
+from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
 from Tests.UI.test_destination_shells import _wait_for_selector
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_store import (
+    ConsoleChatStore,
+    ConsoleSettingsComponent,
+    ConsoleSettingsPolicyFailureLabel,
+)
 from tldw_chatbook.Chat.console_context_policy import (
     CompactionFailureBehavior,
     ConsoleContextPolicyOverrides,
@@ -38,21 +54,9 @@ from tldw_chatbook.Chat.console_context_policy import (
 from tldw_chatbook.Chat.console_conversation_hydration import (
     hydrate_console_generation_settings,
 )
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-from tldw_chatbook.Chat.console_chat_store import (
-    ConsoleChatStore,
-    ConsoleSettingsComponent,
-    ConsoleSettingsPolicyFailureLabel,
-)
 from tldw_chatbook.Chat.console_library_policy import ConsoleLibraryPolicySnapshot
 from tldw_chatbook.Chat.console_project_instructions import encode_project_context_json
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-from tldw_chatbook.Chat.console_settings_defaults import (
-    ConsoleDefaultDurabilityState,
-    ConsoleDefaultMutationIntent,
-    ConsoleDefaultSavePhase,
-    ConsoleEndpointPatch,
-)
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     blank_console_session_settings,
@@ -69,8 +73,16 @@ from tldw_chatbook.Chat.console_settings_apply import (
     ConsoleSettingsSurface,
 )
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
-from tldw_chatbook.UI.Screens.settings_config_models import SettingsCategoryId
+from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+from tldw_chatbook.UI.Settings_Modules.category_panels import PROVIDERS_MODELS_PANEL
 from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+from tldw_chatbook.Chat.console_settings_defaults import (
+    ConsoleDefaultDurabilityState,
+    ConsoleDefaultMutationIntent,
+    ConsoleDefaultSavePhase,
+    ConsoleEndpointPatch,
+)
+from tldw_chatbook.config import load_settings
 from tldw_chatbook.UI.Console_Modules.left_rail import (
     CONSOLE_DISCARD_DEFAULT_RETRY_ID,
     CONSOLE_DISMISS_DEFAULT_REFRESH_ID,
@@ -78,12 +90,13 @@ from tldw_chatbook.UI.Console_Modules.left_rail import (
     CONSOLE_RETRY_DEFAULT_SAVE_ID,
     ConsoleLeftRail,
 )
-from tldw_chatbook.UI.Screens.settings_config_adapter import SettingsConfigAdapter
+from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
 from tldw_chatbook.Widgets.Console.console_model_popover import ConsoleModelPopover
 from tldw_chatbook.Widgets.Console.console_settings_summary import (
     ConsoleSettingsSummary,
 )
-from tldw_chatbook.config import load_settings
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 @pytest.fixture(autouse=True)
@@ -105,6 +118,7 @@ class _ConsoleFlowHarness(ConsolidatedCSSApp):
         self.app_instance = app_instance
 
     async def on_mount(self) -> None:
+        run_on_host(self.app_instance, self)
         await self.push_screen(ChatScreen(self.app_instance))
 
 
@@ -195,6 +209,11 @@ def _console_app():
             },
         }
     )
+    # TASK-33001.5: an untouched chat follows the SAVED defaults, so the seed
+    # must be on disk too, not only in the in-memory snapshot.
+    persist_seeded_config(
+        app, "chat_defaults", "api_settings.llama_cpp", "api_settings.vllm"
+    )
     attach_chachanotes_db(app)
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "model-a"
@@ -205,8 +224,12 @@ def _console_app():
     return app
 
 
-def _persisted_console_app():
-    """Build from the sandbox config file the default writer will mutate."""
+def _persisted_console_app(**vllm_settings: object):
+    """Build from the sandbox config file the default writer will mutate.
+
+    Args:
+        **vllm_settings: Extra keys written into ``[api_settings.vllm]``.
+    """
 
     adapter = SettingsConfigAdapter()
     assert adapter.save_sections(
@@ -223,6 +246,7 @@ def _persisted_console_app():
                 "api_url": "http://127.0.0.1:9098",
                 "model": "vendor/model:b",
                 "streaming": True,
+                **vllm_settings,
             },
         }
     )
@@ -246,7 +270,38 @@ async def _open_provider_popover(
     await pilot.pause()
     modal = harness.screen
     assert isinstance(modal, ConsoleModelPopover)
+    # Readiness, RECENT and catalogs fill in after open (TASK-33004.4).
+    await harness.workers.wait_for_complete()
+    await pilot.pause()
     return modal
+
+
+async def _highlight(modal: ConsoleModelPopover, pilot, query: str):
+    """Type in Find and return the row Enter would act on."""
+    modal.query_one("#console-popover-find", Input).value = query
+    await pilot.pause()
+    return modal.highlighted_row()
+
+
+async def _edit_highlighted(
+    modal: ConsoleModelPopover, pilot, temperature: str
+) -> None:
+    """Editing a value edits the highlighted pair's values (TASK-33004.4)."""
+    field = modal.query_one("#console-popover-temperature", Input)
+    field.focus()
+    await pilot.pause()
+    field.value = temperature
+    await pilot.pause()
+
+
+async def _choose_streaming(modal: ConsoleModelPopover, pilot, value: bool) -> None:
+    """Pick Streaming On or Off with the keyboard (TASK-33004.5: an On/Off
+    Select replaced the toggle Button)."""
+    streaming = modal.query_one("#console-popover-streaming", Select)
+    streaming.focus()
+    await pilot.press("enter", "up" if value else "down", "enter")
+    await pilot.pause()
+    assert streaming.value is value
 
 
 async def _select_vllm_model(
@@ -256,17 +311,11 @@ async def _select_vllm_model(
     model: str = "model-b",
     temperature: str = "0.31",
 ) -> None:
-    modal.query_one("#console-popover-provider", Select).value = "vllm"
-    await pilot.pause()
-    picker = modal.query_one("#console-popover-model-search")
-    picker.set_model_value(model)
-    picker.post_message(picker.ModelSelected(model))
-    await pilot.pause()
-    modal.query_one("#console-popover-temperature", Input).value = temperature
-    modal.query_one("#console-popover-compaction-mode", Select).value = (
-        ContextCompactionMode.AUTOMATIC.value
-    )
-    await pilot.pause()
+    """Rewritten for TASK-33004.4: Find + the vllm row replace the provider
+    Select, the model picker and the (removed) compaction Select."""
+    row = await _highlight(modal, pilot, model)
+    assert row is not None and (row.provider, row.model) == ("vllm", model)
+    await _edit_highlighted(modal, pilot, temperature)
 
 
 async def _drain_settings_tasks(app) -> None:
@@ -275,6 +324,43 @@ async def _drain_settings_tasks(app) -> None:
     owner = app.console_settings_durability_owner
     while owner.tasks:
         await asyncio.gather(*tuple(owner.tasks))
+        # Gathering already-done tasks may finish inline; let their retirement
+        # callbacks remove them from the owner before checking quiescence again.
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.timeout(5, func_only=True)
+async def test_settings_task_drain_yields_for_completed_task_retirement() -> None:
+    """A done task still awaiting its retirement callback cannot starve the loop."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_settings_durability import (
+        ConsoleSettingsDurabilityOwner,
+    )
+
+    owner = ConsoleSettingsDurabilityOwner()
+    lease = owner.try_acquire()
+    assert lease is not None
+
+    async def immediate_work() -> None:
+        return None
+
+    task = owner.launch(lease, immediate_work(), name="already-done-settings")
+    await asyncio.sleep(0)
+    assert task.done() and task in owner.tasks
+    try:
+        await _drain_settings_tasks(
+            SimpleNamespace(console_settings_durability_owner=owner)
+        )
+        assert owner.tasks == set()
+        assert owner.accepting
+        next_lease = owner.try_acquire()
+        assert next_lease is not None
+        next_lease.release()
+    finally:
+        await owner.close_and_drain()
 
 
 def _apply_submission(
@@ -370,10 +456,8 @@ async def test_apply_closes_and_changes_only_later_send_context(
             "model-b",
             pytest.approx(0.31),
         )
-        assert store.session_context_policy_overrides(session.id) == replace(
-            policy_before,
-            compaction_mode=ContextCompactionMode.AUTOMATIC,
-        )
+        # Quick Apply submits the compaction override unchanged (ADR-095).
+        assert store.session_context_policy_overrides(session.id) == policy_before
         captured_after = console._session._build_console_turn_execution_context(
             session.id
         )
@@ -433,7 +517,8 @@ async def test_apply_lifecycle_stages_persists_resumes_and_promotes() -> None:
             "model-b",
             pytest.approx(0.31),
         )
-        assert policy.overrides.compaction_mode is ContextCompactionMode.AUTOMATIC
+        # Quick Apply carries the chat's (absent) compaction override as is.
+        assert policy.overrides.compaction_mode is None
 
         conversation = app.chachanotes_db.get_conversation_by_id(conversation_id)
         assert conversation is not None
@@ -453,10 +538,7 @@ async def test_apply_lifecycle_stages_persists_resumes_and_promotes() -> None:
             "vllm",
             "model-b",
         )
-        assert (
-            resumed.context_policy_overrides.compaction_mode
-            is ContextCompactionMode.AUTOMATIC
-        )
+        assert resumed.context_policy_overrides.compaction_mode is None
 
         temporary = store.create_session(
             settings=ConsoleSessionSettings(
@@ -571,8 +653,7 @@ async def test_existing_chat_action_routes_ignore_later_new_chat_default() -> No
         )
 
         assert all(
-            result.accepted
-            for result in (retry, continued, regenerated, edited)
+            result.accepted for result in (retry, continued, regenerated, edited)
         ), [
             (result.accepted, result.visible_copy)
             for result in (retry, continued, regenerated, edited)
@@ -627,14 +708,14 @@ async def test_normal_sync_projects_delayed_first_persist_failure_for_switched_s
         assert context_row.display is False
 
         await console._session._activate_native_console_session(failed_session.id)
-        context_retry = console.query_one(
-            "#console-retry-context-settings", Button
-        )
+        await _wait_for_production_console_ready(harness, pilot)
+        context_retry = console.query_one("#console-retry-context-settings", Button)
         assert context_row.display is True
         assert context_retry.console_settings_session_id == failed_session.id
         assert context_retry.console_settings_revision == failure.revision
 
         await console._session._activate_native_console_session(clean_session.id)
+        await _wait_for_production_console_ready(harness, pilot)
         assert context_row.display is False
         assert context_retry.disabled is True
 
@@ -727,9 +808,7 @@ async def test_promotion_completion_projects_current_session_recovery_after_swit
             ConsoleSettingsComponent.CONTEXT_POLICY
         ]
         context_row = console.query_one("#console-context-recovery-row")
-        context_retry = console.query_one(
-            "#console-retry-context-settings", Button
-        )
+        context_retry = console.query_one("#console-retry-context-settings", Button)
         assert temporary.ephemeral is False
         assert promotion_failure.persisted_conversation_id != (
             clean_failure.persisted_conversation_id
@@ -791,13 +870,11 @@ async def test_stale_compaction_retry_cannot_replace_newer_full_policy(
             ConsoleSettingsComponent.CONTEXT_POLICY
         ]
         assert (
-            failure.policy_failure_label
-            is ConsoleSettingsPolicyFailureLabel.COMPACTION
+            failure.policy_failure_label is ConsoleSettingsPolicyFailureLabel.COMPACTION
         )
-        assert failure.context_policy_overrides == replace(
-            original_policy,
-            compaction_mode=ContextCompactionMode.AUTOMATIC,
-        )
+        # TASK-33004.4: the quick surface no longer edits compaction, so the
+        # failed quick write carries the unchanged policy (ADR-095).
+        assert failure.context_policy_overrides == original_policy
 
         monkeypatch.setattr(
             persistence,
@@ -817,17 +894,21 @@ async def test_stale_compaction_retry_cannot_replace_newer_full_policy(
             newer_full_policy,
         )
         assert persisted is True
-        assert await store.retry_console_settings_persistence(
-            session_id=session_id,
-            component=ConsoleSettingsComponent.CONTEXT_POLICY,
-            revision=failure.revision,
-        ) is False
+        assert (
+            await store.retry_console_settings_persistence(
+                session_id=session_id,
+                component=ConsoleSettingsComponent.CONTEXT_POLICY,
+                revision=failure.revision,
+            )
+            is False
+        )
         assert store.session_context_policy_overrides(session_id) == newer_full_policy
 
 
 @pytest.mark.asyncio
-async def test_default_actions_persist_exact_scope_and_publish_blank_chat_defaults(
-) -> None:
+async def test_default_actions_persist_exact_scope_and_publish_blank_chat_defaults() -> (
+    None
+):
     """Profile/global scope drift or missing runtime publication fails here."""
 
     literal_model = "vendor/model:b"
@@ -860,15 +941,8 @@ async def test_default_actions_persist_exact_scope_and_publish_blank_chat_defaul
             model=literal_model,
             temperature="0.42",
         )
-        streaming = modal.query_one("#console-popover-streaming", Button)
-        assert str(streaming.label) == "Streaming: on"
-        streaming.scroll_visible(animate=False, force=True)
-        await pilot.pause()
-        assert await pilot.click(streaming) is True
-        await pilot.pause()
-        assert str(streaming.label) == "Streaming: off"
-        await pilot.click("#console-popover-defaults")
-        await pilot.pause()
+        assert modal.query_one("#console-popover-streaming", Select).value is True
+        await _choose_streaming(modal, pilot, False)
         await pilot.click("#console-popover-save-model-default")
         await pilot.pause()
         assert harness.screen is console
@@ -891,17 +965,17 @@ async def test_default_actions_persist_exact_scope_and_publish_blank_chat_defaul
         assert restarted_target.streaming is False
 
         modal = await _open_provider_popover(console, harness, pilot)
-        modal.query_one("#console-popover-temperature", Input).value = "0.23"
-        streaming = modal.query_one("#console-popover-streaming", Button)
-        assert str(streaming.label) == "Streaming: off"
-        streaming.scroll_visible(animate=False, force=True)
-        await pilot.pause()
-        assert await pilot.click(streaming) is True
-        await pilot.pause()
-        assert str(streaming.label) == "Streaming: on"
-        await pilot.click("#console-popover-defaults")
-        await pilot.pause()
-        await pilot.click("#console-popover-make-new-chat-default")
+        # PREVIOUS (llama.cpp) is highlighted on open; pick the current pair.
+        row = await _highlight(modal, pilot, literal_model)
+        assert (row.provider, row.model, row.note) == (
+            "vllm",
+            literal_model,
+            "● CURRENT",
+        )
+        await _edit_highlighted(modal, pilot, "0.23")
+        assert modal.query_one("#console-popover-streaming", Select).value is False
+        await _choose_streaming(modal, pilot, True)
+        await pilot.press("ctrl+n")
         await pilot.pause()
         assert harness.screen is console
         await _drain_settings_tasks(app)
@@ -946,11 +1020,11 @@ async def test_default_actions_persist_exact_scope_and_publish_blank_chat_defaul
         conversations_toggle = console.query_one(
             "#console-rail-section-toggle-conversations", Button
         )
-        conversations_toggle.scroll_visible(animate=False, force=True)
-        await pilot.pause()
         if console._current_console_rail_state().conversations_open:
             console._toggle_console_rail_section("conversations", next_open=False)
             await pilot.pause()
+        conversations_toggle.scroll_visible(animate=False, force=True)
+        await pilot.pause()
         assert await pilot.click(conversations_toggle) is True
         await pilot.pause()
         await console._sync_console_legacy_workspace_context_aliases()
@@ -1005,6 +1079,179 @@ async def test_default_actions_persist_exact_scope_and_publish_blank_chat_defaul
     assert f"Eligible new-chat default saved: vllm/{literal_model}" in notifications
 
 
+@pytest.mark.parametrize(
+    ("provider_max_tokens", "saved_max_tokens"),
+    ((8192, 8192), ("", None)),
+    ids=("capped", "blank"),
+)
+@pytest.mark.asyncio
+@private_profile_test
+async def test_quick_default_actions_write_the_quick_mask_to_the_exact_profile(
+    request,
+    provider_max_tokens: object,
+    saved_max_tokens: int | None,
+) -> None:
+    """TASK-33004.1 (D3): quick defaults carry Max tokens; blank leaves none.
+
+    Drives the real popover buttons, the ChatScreen coordinator and the real
+    default writer against the sandbox config file. Apply to this chat writes
+    nothing; each default action writes Temperature, Max tokens and Streaming
+    into the exact profile and keeps sibling profiles and unexposed fields.
+    """
+    from tldw_chatbook.config import get_cli_config_path
+
+    literal_model = "vendor/model:b"
+    app = _persisted_console_app(
+        max_tokens=provider_max_tokens,
+        model_defaults={
+            literal_model: {"top_p": 0.5, "unexposed": "kept"},
+            "sibling/model": {"temperature": 0.4},
+        },
+    )
+    notifications: list[str] = []
+    app.notify = lambda message, **_kwargs: notifications.append(str(message))
+    harness = _ConsoleFlowHarness(app)
+    config_path = get_cli_config_path()
+
+    def saved_config() -> dict:
+        return tomllib.loads(config_path.read_text(encoding="utf-8"))
+
+    def expected_profile(*, temperature: float, streaming: bool) -> dict:
+        profile = {
+            "top_p": 0.5,
+            "unexposed": "kept",
+            "temperature": pytest.approx(temperature),
+            "streaming": streaming,
+        }
+        if saved_max_tokens is not None:
+            profile["max_tokens"] = saved_max_tokens
+        return profile
+
+    async with harness.run_test(size=(160, 48)) as pilot:
+        console = harness.screen_stack[-1]
+        assert isinstance(console, ChatScreen)
+        await _wait_for_selector(console, pilot, "#console-settings-summary")
+        store = console._ensure_console_chat_store()
+
+        modal = await _open_provider_popover(console, harness, pilot)
+        await _select_vllm_model(modal, pilot, model=literal_model, temperature="0.42")
+        before_apply = config_path.read_bytes()
+        await pilot.click("#console-popover-apply")
+        await pilot.pause()
+        assert harness.screen is console
+        await _drain_settings_tasks(app)
+        assert config_path.read_bytes() == before_apply
+        applied = store.session_settings(store.active_session_id)
+        assert applied is not None
+        assert (applied.provider, applied.model, applied.max_tokens) == (
+            "vllm",
+            literal_model,
+            saved_max_tokens,
+        )
+
+        modal = await _open_provider_popover(console, harness, pilot)
+        await _highlight(modal, pilot, literal_model)
+        await _choose_streaming(modal, pilot, False)
+        save_copy = modal.query_one("#console-popover-save-model-default-copy", Static)
+        assert str(save_copy.render()) == "saves Temperature, Max tokens, Streaming"
+        await pilot.click("#console-popover-save-model-default")
+        await pilot.pause()
+        assert harness.screen is console
+        await _drain_settings_tasks(app)
+
+        saved = saved_config()
+        profiles = saved["api_settings"]["vllm"]["model_defaults"]
+        assert profiles[literal_model] == expected_profile(
+            temperature=0.42, streaming=False
+        )
+        assert profiles["sibling/model"] == {"temperature": 0.4}
+        assert saved["chat_defaults"]["provider"] == "llama_cpp"
+
+        modal = await _open_provider_popover(console, harness, pilot)
+        await _highlight(modal, pilot, literal_model)
+        await _edit_highlighted(modal, pilot, "0.23")
+        await pilot.click("#console-popover-make-new-chat-default")
+        await pilot.pause()
+        assert harness.screen is console
+        await _drain_settings_tasks(app)
+
+        saved = saved_config()
+        profiles = saved["api_settings"]["vllm"]["model_defaults"]
+        assert profiles[literal_model] == expected_profile(
+            temperature=0.23, streaming=False
+        )
+        assert profiles["sibling/model"] == {"temperature": 0.4}
+        assert saved["chat_defaults"]["provider"] == "vllm"
+        assert saved["chat_defaults"]["model"] == literal_model
+
+    assert app.console_default_durability_state.failure_phase is None
+    assert f"Model profile default saved: vllm/{literal_model}" in notifications
+    assert f"Eligible new-chat default saved: vllm/{literal_model}" in notifications
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_quick_save_of_a_stale_blank_max_tokens_keeps_chat_and_profile_in_step(
+    request,
+) -> None:
+    """TASK-33004.1 review: a chat with no cap, whose model profile gained one
+    later, saves "no cap" as the model default. The profile override is
+    deleted, and the live chat must take the same post-save value, not the
+    pre-save profile cap it just deleted (ADR-095: blank profile values let
+    lower-precedence defaults apply)."""
+    from tldw_chatbook.config import get_cli_config_path
+
+    literal_model = "vendor/model:b"
+    app = _persisted_console_app(
+        max_tokens="", model_defaults={literal_model: {"top_p": 0.5}}
+    )
+    harness = _ConsoleFlowHarness(app)
+    config_path = get_cli_config_path()
+
+    async with harness.run_test(size=(160, 48)) as pilot:
+        console = harness.screen_stack[-1]
+        assert isinstance(console, ChatScreen)
+        await _wait_for_selector(console, pilot, "#console-settings-summary")
+        store = console._ensure_console_chat_store()
+
+        modal = await _open_provider_popover(console, harness, pilot)
+        await _select_vllm_model(modal, pilot, model=literal_model, temperature="0.42")
+        await pilot.click("#console-popover-apply")
+        await pilot.pause()
+        await _drain_settings_tasks(app)
+        assert store.session_settings(store.active_session_id).max_tokens is None
+
+        # Settings later gives this model a cap; the chat's blank is now stale.
+        assert SettingsConfigAdapter().save_sections(
+            {
+                "api_settings.vllm": {
+                    "model_defaults": {
+                        literal_model: {"top_p": 0.5, "max_tokens": 4096}
+                    }
+                }
+            }
+        )
+
+        modal = await _open_provider_popover(console, harness, pilot)
+        await _highlight(modal, pilot, literal_model)
+        await pilot.click("#console-popover-save-model-default")
+        await pilot.pause()
+        assert harness.screen is console
+        await _drain_settings_tasks(app)
+
+        saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        profile = saved["api_settings"]["vllm"]["model_defaults"][literal_model]
+        assert "max_tokens" not in profile
+        post_save = build_target_default_console_session_settings(
+            load_settings(force_reload=True), "vllm", literal_model
+        )
+        live = store.session_settings(store.active_session_id)
+        assert live.max_tokens == post_save.max_tokens
+        assert live.max_tokens is None
+
+    assert app.console_default_durability_state.failure_phase is None
+
+
 @pytest.mark.asyncio
 async def test_default_failures_render_exact_sanitized_recovery_actions() -> None:
     """App-owned failure phase selects the only valid recovery controls."""
@@ -1017,7 +1264,7 @@ async def test_default_failures_render_exact_sanitized_recovery_actions() -> Non
         provider_config_key="vllm",
         literal_model_id="vendor/private:model",
         field_mask=QUICK_MODEL_DEFAULT_FIELDS,
-        values={"temperature": 0.22, "streaming": True},
+        values={"temperature": 0.22, "max_tokens": 2048, "streaming": True},
         endpoint_patch=ConsoleEndpointPatch(
             value="http://192.168.1.9:8000/v1?api_key=never-render",
             bound_provider_config_key="vllm",
@@ -1040,12 +1287,11 @@ async def test_default_failures_render_exact_sanitized_recovery_actions() -> Non
         console._sync_console_settings_recovery_surfaces()
         await pilot.pause()
 
-        copy = str(
-            rail.query_one("#console-default-recovery-copy", Static).renderable
-        )
+        copy = str(rail.query_one("#console-default-recovery-copy", Static).renderable)
         assert copy == (
             "Not written to disk · Make default for new chats · "
-            "vllm/vendor/private:model · fields: streaming, temperature · "
+            "vllm/vendor/private:model · "
+            "fields: max_tokens, streaming, temperature · "
             "192.168.1.9:8000 · LAN"
         )
         assert "api_key" not in copy and "never-render" not in copy
@@ -1066,9 +1312,7 @@ async def test_default_failures_render_exact_sanitized_recovery_actions() -> Non
         console._sync_console_settings_recovery_surfaces()
         await pilot.pause()
 
-        copy = str(
-            rail.query_one("#console-default-recovery-copy", Static).renderable
-        )
+        copy = str(rail.query_one("#console-default-recovery-copy", Static).renderable)
         assert copy.startswith("Saved on disk; running app refresh failed · ")
         assert refresh.display and dismiss.display
         assert not retry.display and not discard.display
@@ -1105,23 +1349,23 @@ async def test_custom_and_unconfigured_selection_stays_literal_and_blocks_defaul
         )
 
         modal = await _open_provider_popover(console, harness, pilot)
-        provider = modal.query_one("#console-popover-provider", Select)
-        picker = modal.query_one("#console-popover-model-search")
-        assert provider.value == "anthropic"
-        assert picker.value == literal_model
+        # The unconfigured current pair stays literal and marked (TASK-33004.4);
+        # nothing substitutes a fallback model.
+        current = next(row for row in modal._rows if row.note == "● CURRENT")
+        assert (current.provider, current.model) == ("anthropic", literal_model)
+        assert all(
+            row.model in {None, literal_model}
+            for row in modal._rows
+            if row.provider == "anthropic"
+        )
+        row = await _highlight(modal, pilot, literal_model)
+        assert row.key == current.key
 
-        await pilot.click("#console-popover-defaults")
+        await pilot.press("ctrl+n")
         await pilot.pause()
-        make_default = modal.query_one(
-            "#console-popover-make-new-chat-default", Button
-        )
-        block_copy = str(
-            modal.query_one(
-                "#console-popover-new-chat-default-block", Static
-            ).renderable
-        )
-        assert make_default.disabled is True
-        assert "unavailable" in block_copy.lower()
+        assert harness.screen is modal
+        error = str(modal.query_one("#console-popover-error", Static).render())
+        assert error.lower().startswith("unavailable")
         assert store.session_settings(session_id).model == literal_model
 
 
@@ -1173,15 +1417,18 @@ def _install_ready_vllm_target(app, *, generation: int = 7):
     return owner, target
 
 
+@private_profile_test
 @pytest.mark.asyncio
 async def test_vllm_console_handoff_replaces_only_active_session_without_config_write(
+    request,
     monkeypatch,
 ) -> None:
-    """Calling any durable writer or rebasing from saved vLLM loses this contract."""
+    """Verified adoption changes only the active session, preserving durable config."""
 
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.UI.Console_Modules import model_switcher
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
     from tldw_chatbook.UI.Navigation.vllm_handoff import VllmConsoleIntent
-    import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
 
     app = _console_app()
     _, target = _install_ready_vllm_target(app)
@@ -1193,11 +1440,11 @@ async def test_vllm_console_handoff_replaces_only_active_session_without_config_
     def forbidden_write(*_args, **_kwargs):
         raise AssertionError("session adoption must not write configuration")
 
-    monkeypatch.setattr(
-        chat_screen_module,
-        "save_settings_to_cli_config",
-        forbidden_write,
-    )
+    # TASK-33008.3 moved the detected-server writer (the one Console path that
+    # wrote this through chat_screen's own name) to model_switcher; chat_screen
+    # no longer imports it. Guard the writer there and at its source.
+    for module in (config_module, model_switcher):
+        monkeypatch.setattr(module, "save_settings_to_cli_config", forbidden_write)
     harness = _ConsoleFlowHarness(app)
 
     async with harness.run_test(size=(120, 42)) as pilot:
@@ -1220,15 +1467,16 @@ async def test_vllm_console_handoff_replaces_only_active_session_without_config_
         assert effective is not None
         assert effective.base_url == target.api_url
         assert session_store.ensure_session().has_user_work is True
-        assert console.current_console_provider_for_command() == "vllm"
+        assert console._session._active_console_session_settings().provider == "vllm"
         turn = console._session._build_console_turn_execution_context(session_id)
         assert turn.provider_selection.base_url == target.api_url
         controller = console._ensure_console_chat_controller()
         controller._turn_context_provider = None
         controller.provider_gateway = _RecordingProviderGateway()
-        detached_resolution, detached_turn = (
-            await controller._capture_and_resolve_turn_execution_context(session_id)
-        )
+        (
+            detached_resolution,
+            detached_turn,
+        ) = await controller._capture_and_resolve_turn_execution_context(session_id)
         assert detached_resolution.ready is True
         assert detached_turn is not None
         assert detached_turn.provider_selection.base_url == target.api_url
@@ -1236,23 +1484,29 @@ async def test_vllm_console_handoff_replaces_only_active_session_without_config_
         assert detached_turn.session_settings.base_url == target.api_url
         assert controller.provider_gateway.selections[-1].base_url == target.api_url
         assert (
-            app.app_config["api_settings"]["vllm"]["api_url"]
-            == "http://127.0.0.1:9098"
+            app.app_config["api_settings"]["vllm"]["api_url"] == "http://127.0.0.1:9098"
         )
-        summary = console._build_console_settings_summary_state()
+        summary = context_spend_for_test(console)._build_console_settings_summary_state()
         assert summary.provider_row == "Provider: vLLM"
         assert summary.model_row == "Model: chatbook-vllm"
         assert "127.0.0.1:8000" in summary.endpoint_row
-        assert summary.readiness_label == ""
-        assert summary.readiness.blocker == "endpoint_not_saved"
-        assert summary.readiness.recovery_action == "save_endpoint"
+        # TASK-33008.3 (rewritten on purpose; was "Not ready · endpoint
+        # unsaved", blocker endpoint_not_saved). The session-only endpoint is
+        # the one the send path uses -- the detached resolution above is ready
+        # -- so readiness reads it as configured and no longer blocks the send
+        # it allows (ADR-117: Use in Console refreshes in-process readiness;
+        # the llama.cpp handoff already read Ready, task-16473).
+        assert summary.readiness_label == "Ready · not tested"
+        assert summary.readiness.blocker is None
+        assert summary.readiness.native_send_supported
         assert not app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
 
 
+@private_profile_test
 @pytest.mark.asyncio
-async def test_vllm_console_session_endpoint_never_enters_conversation_metadata() -> (
-    None
-):
+async def test_vllm_console_session_endpoint_never_enters_conversation_metadata(
+    request,
+) -> None:
     """The verified endpoint stays live-only through persist, message, and reload."""
 
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
@@ -1279,7 +1533,7 @@ async def test_vllm_console_session_endpoint_never_enters_conversation_metadata(
             HandoffChannel.VLLM_CONSOLE,
             VllmConsoleIntent.from_target(target),
         )
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         immediate_record = app.chachanotes_db.get_conversation_by_id(conversation_id)
         assert immediate_record is not None
         immediate_metadata = str(immediate_record.get("metadata") or "")
@@ -1338,10 +1592,11 @@ async def test_vllm_console_session_endpoint_never_enters_conversation_metadata(
         assert "http://127.0.0.1:8111/v1/chat/completions" in ordinary_metadata
 
 
+@private_profile_test
 @pytest.mark.asyncio
-async def test_vllm_console_unsaved_session_first_persistence_excludes_endpoint() -> (
-    None
-):
+async def test_vllm_console_unsaved_session_first_persistence_excludes_endpoint(
+    request,
+) -> None:
     """A later first persist and message never serialize the live endpoint."""
 
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
@@ -1364,7 +1619,7 @@ async def test_vllm_console_unsaved_session_first_persistence_excludes_endpoint(
             HandoffChannel.VLLM_CONSOLE,
             VllmConsoleIntent.from_target(target),
         )
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         assert store.effective_session_settings(session_id).base_url == target.api_url
 
         conversation_id = store.persist_session_if_needed(session_id)
@@ -1385,9 +1640,7 @@ async def test_vllm_console_unsaved_session_first_persistence_excludes_endpoint(
         assert later_record is not None
         assert target.api_url not in str(later_record.get("metadata") or "")
 
-        app.app_config["api_settings"]["vllm"]["api_url"] = (
-            "http://127.0.0.1:9111/v1"
-        )
+        app.app_config["api_settings"]["vllm"]["api_url"] = "http://127.0.0.1:9111/v1"
         resumed_store, resumed = _restore_console_record(
             app, store, conversation_id, later_record
         )
@@ -1396,10 +1649,11 @@ async def test_vllm_console_unsaved_session_first_persistence_excludes_endpoint(
         assert resumed_store.session_ephemeral_endpoint_policy(resumed.id) is None
 
 
+@private_profile_test
 @pytest.mark.asyncio
-async def test_vllm_console_temporary_promotion_excludes_endpoint_and_reloads_defaults() -> (
-    None
-):
+async def test_vllm_console_temporary_promotion_excludes_endpoint_and_reloads_defaults(
+    request,
+) -> None:
     """Atomic temporary promotion cannot serialize either live endpoint."""
 
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
@@ -1420,7 +1674,7 @@ async def test_vllm_console_temporary_promotion_excludes_endpoint_and_reloads_de
             HandoffChannel.VLLM_CONSOLE,
             VllmConsoleIntent.from_target(target),
         )
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         message = store.append_message(
             session.id,
             role=ConsoleMessageRole.USER,
@@ -1437,9 +1691,7 @@ async def test_vllm_console_temporary_promotion_excludes_endpoint_and_reloads_de
         assert "http://127.0.0.1:9098" not in metadata
         assert "base_url" not in metadata
 
-        app.app_config["api_settings"]["vllm"]["api_url"] = (
-            "http://127.0.0.1:9222/v1"
-        )
+        app.app_config["api_settings"]["vllm"]["api_url"] = "http://127.0.0.1:9222/v1"
         resumed_store, resumed = _restore_console_record(
             app, store, conversation_id, record
         )
@@ -1448,10 +1700,11 @@ async def test_vllm_console_temporary_promotion_excludes_endpoint_and_reloads_de
         assert resumed_store.session_ephemeral_endpoint_policy(resumed.id) is None
 
 
+@private_profile_test
 @pytest.mark.asyncio
-async def test_vllm_console_durable_fork_excludes_endpoint_and_keeps_live_policy() -> (
-    None
-):
+async def test_vllm_console_durable_fork_excludes_endpoint_and_keeps_live_policy(
+    request,
+) -> None:
     """A durable fork transfers live policy without pinning either URL."""
 
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
@@ -1471,7 +1724,7 @@ async def test_vllm_console_durable_fork_excludes_endpoint_and_keeps_live_policy
             HandoffChannel.VLLM_CONSOLE,
             VllmConsoleIntent.from_target(target),
         )
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         boundary = store.append_message(
             session.id,
             role=ConsoleMessageRole.USER,
@@ -1509,9 +1762,7 @@ async def test_vllm_console_durable_fork_excludes_endpoint_and_keeps_live_policy
         assert "http://127.0.0.1:9098" not in metadata
         assert "base_url" not in metadata
 
-        app.app_config["api_settings"]["vllm"]["api_url"] = (
-            "http://127.0.0.1:9333/v1"
-        )
+        app.app_config["api_settings"]["vllm"]["api_url"] = "http://127.0.0.1:9333/v1"
         resumed_store, resumed = _restore_console_record(
             app, store, result.conversation_id, record
         )
@@ -1520,8 +1771,10 @@ async def test_vllm_console_durable_fork_excludes_endpoint_and_keeps_live_policy
         assert resumed_store.session_ephemeral_endpoint_policy(resumed.id) is None
 
 
+@private_profile_test
 @pytest.mark.asyncio
 async def test_vllm_console_handoff_rolls_back_after_post_mutation_sync_failure(
+    request,
     monkeypatch,
 ) -> None:
     """A sync exception after store mutation must restore every active projection."""
@@ -1577,7 +1830,7 @@ async def test_vllm_console_handoff_rolls_back_after_post_mutation_sync_failure(
             VllmConsoleIntent.from_target(target),
         )
 
-        assert console.consume_pending_vllm_console_intent() is False
+        assert console._session.consume_pending_vllm_console_intent() is False
         assert session_store.active_session_id == session_id
         assert session_store.session_settings(session_id) == before
         assert session.has_user_work is False
@@ -1586,7 +1839,7 @@ async def test_vllm_console_handoff_rolls_back_after_post_mutation_sync_failure(
             controller.model,
             controller.base_url,
         ) == controller_before
-        assert summary_widget.state == console._build_console_settings_summary_state()
+        assert summary_widget.state == context_spend_for_test(console)._build_console_settings_summary_state()
         durable_after = app.chachanotes_db.get_conversation_by_id(conversation_id)
         assert durable_after is not None
         assert durable_after.get("metadata") == metadata_before
@@ -1594,12 +1847,14 @@ async def test_vllm_console_handoff_rolls_back_after_post_mutation_sync_failure(
         assert app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
 
         monkeypatch.setattr(console, "_sync_console_settings_summary", original_sync)
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         assert not app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
 
 
+@private_profile_test
 @pytest.mark.asyncio
 async def test_vllm_console_handoff_blocks_endpoint_when_durable_rollback_fails(
+    request,
     monkeypatch,
 ) -> None:
     """A failed compensation is disclosed and cannot leave a sendable endpoint."""
@@ -1653,7 +1908,7 @@ async def test_vllm_console_handoff_blocks_endpoint_when_durable_rollback_fails(
             VllmConsoleIntent.from_target(target),
         )
 
-        assert console.consume_pending_vllm_console_intent() is False
+        assert console._session.consume_pending_vllm_console_intent() is False
         raw = session_store.session_settings(session_id)
         effective = session_store.effective_session_settings(session_id)
         assert raw is not None and effective is not None
@@ -1675,12 +1930,17 @@ async def test_vllm_console_handoff_blocks_endpoint_when_durable_rollback_fails(
         assert app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
 
 
+@private_profile_test
 @pytest.mark.asyncio
 async def test_vllm_console_real_metadata_conflict_blocks_detached_send(
+    request,
     monkeypatch,
 ) -> None:
     """A concurrent SQLite winner survives while the adopted session fails closed."""
 
+    from tldw_chatbook.Chat.console_session_endpoint_policy import (
+        ConsoleEndpointPolicyState,
+    )
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
     from tldw_chatbook.UI.Navigation.vllm_handoff import VllmConsoleIntent
 
@@ -1689,9 +1949,23 @@ async def test_vllm_console_real_metadata_conflict_blocks_detached_send(
     harness = _ConsoleFlowHarness(app)
 
     async with harness.run_test(size=(120, 42)) as pilot:
-        console = harness.screen_stack[-1]
+        console = await _wait_for_production_console_ready(harness, pilot)
         assert isinstance(console, ChatScreen)
         await _wait_for_selector(console, pilot, "#console-settings-summary")
+        # Drain real startup retries before staging a deliberately failed handoff.
+        pending = []
+        for timer in tuple(console._timers):
+            scheduled = getattr(getattr(timer, "_callback", None), "args", ())
+            scheduled_callback = scheduled[0] if scheduled else None
+            if (
+                getattr(scheduled_callback, "__self__", None) is console._session
+                and getattr(scheduled_callback, "__func__", None)
+                is type(console._session).consume_pending_vllm_console_intent
+                and timer._task is not None
+            ):
+                pending.append(timer._task)
+        for task in pending:
+            await asyncio.wait_for(asyncio.shield(task), 10)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         conversation_id = store.persist_session_if_needed(session.id)
@@ -1728,7 +2002,7 @@ async def test_vllm_console_real_metadata_conflict_blocks_detached_send(
             VllmConsoleIntent.from_target(target),
         )
 
-        assert console.consume_pending_vllm_console_intent() is False
+        assert console._session.consume_pending_vllm_console_intent() is False
         durable = app.chachanotes_db.get_conversation_by_id(conversation_id)
         assert durable is not None
         assert durable.get("metadata") == winner_metadata
@@ -1750,15 +2024,21 @@ async def test_vllm_console_real_metadata_conflict_blocks_detached_send(
         )
         controller.provider_gateway = gateway
         try:
+            assert (
+                store.session_ephemeral_endpoint_policy(session.id).state
+                is ConsoleEndpointPolicyState.BLOCKED
+            )
             detached = controller.resolve_turn_configuration_snapshot(session.id)
             assert (
                 detached.provider_selection.configured_endpoint_fallback_allowed
                 is False
             )
-            resolution = await gateway.resolve_for_send(
-                detached.provider_selection
-            )
+            resolution = await gateway.resolve_for_send(detached.provider_selection)
             assert resolution.ready is False
+            assert (
+                store.session_ephemeral_endpoint_policy(session.id).state
+                is ConsoleEndpointPolicyState.BLOCKED
+            )
             result = await controller.submit_draft(
                 "Must never reach the configured vLLM endpoint.",
                 session_id=session.id,
@@ -1773,12 +2053,14 @@ async def test_vllm_console_real_metadata_conflict_blocks_detached_send(
             await gateway.aclose()
 
 
+@private_profile_test
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failing_sync",
     ("_sync_console_chat_core_state", "_sync_console_settings_summary"),
 )
 async def test_vllm_console_handoff_restores_projections_when_rollback_sync_fails(
+    request,
     monkeypatch,
     failing_sync,
 ) -> None:
@@ -1812,9 +2094,41 @@ async def test_vllm_console_handoff_restores_projections_when_rollback_sync_fail
         summary_before = summary_widget.state
         original_sync = getattr(console, failing_sync)
         calls = 0
+        pending_phase = None
+        entered = []
+        failed_phases = []
+        original_adopt = session_store.adopt_session_ephemeral_endpoint
+        original_rollback = session_store.rollback_session_ephemeral_endpoint_adoption
+
+        def adopt_endpoint(*args, **kwargs):
+            nonlocal pending_phase
+            receipt = original_adopt(*args, **kwargs)
+            entered.append(session_store.effective_session_settings(session_id))
+            pending_phase = "forward"
+            return receipt
+
+        def rollback_endpoint(*args, **kwargs):
+            nonlocal pending_phase
+            outcome = original_rollback(*args, **kwargs)
+            assert outcome.value == "restored"
+            pending_phase = "rollback"
+            return outcome
+
+        monkeypatch.setattr(
+            session_store, "adopt_session_ephemeral_endpoint", adopt_endpoint
+        )
+        monkeypatch.setattr(
+            session_store,
+            "rollback_session_ephemeral_endpoint_adoption",
+            rollback_endpoint,
+        )
 
         def apply_forward_then_fail_rollback():
-            nonlocal calls
+            nonlocal calls, pending_phase
+            if pending_phase is None:
+                return original_sync()
+            failed_phases.append(pending_phase)
+            pending_phase = None
             calls += 1
             if calls == 1:
                 original_sync()
@@ -1826,9 +2140,16 @@ async def test_vllm_console_handoff_restores_projections_when_rollback_sync_fail
             VllmConsoleIntent.from_target(target),
         )
 
-        assert console.consume_pending_vllm_console_intent() is False
+        assert console._session.consume_pending_vllm_console_intent() is False
         monkeypatch.setattr(console, failing_sync, original_sync)
         assert calls == 2
+        assert failed_phases == ["forward", "rollback"]
+        assert len(entered) == 1
+        assert (entered[0].provider, entered[0].model, entered[0].base_url) == (
+            "vllm",
+            target.model_id,
+            target.api_url,
+        )
         assert session_store.session_settings(session_id) == before
         assert (
             controller.provider,
@@ -1837,14 +2158,15 @@ async def test_vllm_console_handoff_restores_projections_when_rollback_sync_fail
         ) == controller_before
         assert summary_widget.state == summary_before
         assert app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         assert not app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
 
 
+@private_profile_test
 @pytest.mark.asyncio
-async def test_vllm_console_handoff_releases_stale_and_failed_claims_for_replay() -> (
-    None
-):
+async def test_vllm_console_handoff_releases_stale_and_failed_claims_for_replay(
+    request,
+) -> None:
     """Dropping the claim on a stale owner or failed replace loses user intent."""
 
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
@@ -1865,7 +2187,7 @@ async def test_vllm_console_handoff_releases_stale_and_failed_claims_for_replay(
         intent = VllmConsoleIntent.from_target(target)
         app.pending_handoffs.stage(HandoffChannel.VLLM_CONSOLE, intent)
         owner.invalidate("target_changed")
-        assert console.consume_pending_vllm_console_intent() is False
+        assert console._session.consume_pending_vllm_console_intent() is False
         assert app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
         assert console._session._active_console_session_settings() == before
 
@@ -1875,15 +2197,13 @@ async def test_vllm_console_handoff_releases_stale_and_failed_claims_for_replay(
             VllmConsoleIntent.from_target(fresh_target),
         )
         original_adopt = session_store.adopt_session_ephemeral_endpoint
-        session_store.adopt_session_ephemeral_endpoint = (
-            lambda *_args, **_kwargs: (_ for _ in ()).throw(
-                RuntimeError("replace failed")
-            )
-        )
-        assert console.consume_pending_vllm_console_intent() is False
+        session_store.adopt_session_ephemeral_endpoint = lambda *_args, **_kwargs: (
+            _ for _ in ()
+        ).throw(RuntimeError("replace failed"))
+        assert console._session.consume_pending_vllm_console_intent() is False
         assert app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
         session_store.adopt_session_ephemeral_endpoint = original_adopt
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         assert not app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
 
         rollback_settings = replace(
@@ -1906,7 +2226,7 @@ async def test_vllm_console_handoff_releases_stale_and_failed_claims_for_replay(
             return receipt
 
         session_store.adopt_session_ephemeral_endpoint = replace_then_switch
-        assert console.consume_pending_vllm_console_intent() is False
+        assert console._session.consume_pending_vllm_console_intent() is False
         assert session_store.session_settings(origin_id) == rollback_settings
         assert session_store.active_session_id != origin_id
         assert app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
@@ -1917,13 +2237,15 @@ async def test_vllm_console_handoff_releases_stale_and_failed_claims_for_replay(
         HandoffChannel.VLLM_CONSOLE,
         VllmConsoleIntent.from_target(fresh_target),
     )
-    assert console.consume_pending_vllm_console_intent() is False
+    assert console._session.consume_pending_vllm_console_intent() is False
     assert app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
 
 
+@private_profile_test
 @pytest.mark.asyncio
 @pytest.mark.parametrize("release_failure", ("false", "exception"))
 async def test_vllm_console_failed_release_survives_for_later_readoption(
+    request,
     monkeypatch,
     release_failure,
 ) -> None:
@@ -1963,11 +2285,9 @@ async def test_vllm_console_failed_release_survives_for_later_readoption(
             VllmConsoleIntent.from_target(target),
         )
 
-        assert console.consume_pending_vllm_console_intent() is False
+        assert console._session.consume_pending_vllm_console_intent() is False
         assert not app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
-        recovery = app.pending_handoffs.release_recovery(
-            HandoffChannel.VLLM_CONSOLE
-        )
+        recovery = app.pending_handoffs.release_recovery(HandoffChannel.VLLM_CONSOLE)
         assert recovery is not None
         assert recovery.revision == revision
         assert recovery.last_failure == release_failure
@@ -1978,10 +2298,9 @@ async def test_vllm_console_failed_release_survives_for_later_readoption(
             real_adopt,
         )
         monkeypatch.setattr(app.pending_handoffs, "release", real_release)
-        assert console.consume_pending_vllm_console_intent() is True
+        assert console._session.consume_pending_vllm_console_intent() is True
         assert (
-            app.pending_handoffs.release_recovery(HandoffChannel.VLLM_CONSOLE)
-            is None
+            app.pending_handoffs.release_recovery(HandoffChannel.VLLM_CONSOLE) is None
         )
         assert not app.pending_handoffs.has_pending(HandoffChannel.VLLM_CONSOLE)
         session_id = session_store.active_session_id
@@ -2035,10 +2354,7 @@ async def test_vllm_default_handoff_stages_settings_and_revert_is_byte_identical
         assert draft is not None
         assert draft.values["provider"] == "vllm"
         assert draft.values["model"] == "chatbook-vllm"
-        assert (
-            draft.values["endpoint"]
-            == "http://127.0.0.1:8000/v1/chat/completions"
-        )
+        assert draft.values["endpoint"] == "http://127.0.0.1:8000/v1/chat/completions"
         assert screen.query_one("#settings-model-value", Input).value == (
             "chatbook-vllm"
         )
@@ -2053,7 +2369,7 @@ async def test_vllm_default_handoff_stages_settings_and_revert_is_byte_identical
         assert config_path.read_bytes() == before
         assert not app.pending_handoffs.has_pending(HandoffChannel.VLLM_DEFAULT)
 
-        screen._revert_category(SettingsCategoryId.PROVIDERS_MODELS)
+        PROVIDERS_MODELS_PANEL.discard(screen)  # r's discard, after its confirm
         await pilot.pause()
         assert screen._provider_draft() is None
         assert config_path.read_bytes() == before
@@ -2151,6 +2467,7 @@ async def test_vllm_default_shortcuts_are_fenced_until_late_ack_rollback(
         await pilot.pause()
 
         assert config_path.read_bytes() == config_before
+
         assert harness.screen is screen
         assert screen._provider_test_result != "Staged provider test ran."
         assert screen._vllm_default_claim is not None
@@ -2195,8 +2512,11 @@ async def test_vllm_default_late_ack_failure_restores_complete_provider_presenta
 ):
     """Late compensation restores authoritative draft and every staged widget."""
 
+    from tldw_chatbook.Chat.provider_test_evidence import (
+        ProviderProbeResult,
+        provider_connection_evidence,
+    )
     from tldw_chatbook.config import get_cli_config_path
-    from tldw_chatbook.Chat.provider_test_evidence import ProviderProbeResult
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
     from tldw_chatbook.UI.Navigation.vllm_handoff import VllmDefaultIntent
 
@@ -2234,15 +2554,16 @@ async def test_vllm_default_late_ack_failure_restores_complete_provider_presenta
             evidence_token,
             ProviderProbeResult(endpoint="reachable", model_ids=("dirty-model",)),
         )
+        # TASK-33007.2: a real probe settles through this refresh, which also
+        # re-says the Key check row's verdict from the settled evidence.
+        screen._update_provider_test_result()
         screen._model_discovery_status = "Earlier discovery result."
         screen._model_discovery_selected_model_ids = {"earlier-discovered-model"}
         screen._refresh_model_discovery_widgets()
 
         draft_before = copy.deepcopy(screen._provider_draft())
         assert draft_before is not None and draft_before.is_dirty
-        test_evidence_before = evidence_store.latest_evidence()
         draft_generation_before = screen._provider_draft_generation
-        credential_revision_before = screen._provider_credential_revision
         discovery_before = (
             screen._model_discovery_status,
             screen._model_discovery_models,
@@ -2252,7 +2573,6 @@ async def test_vllm_default_late_ack_failure_restores_complete_provider_presenta
             tuple(screen._provider_endpoint_suppress_queue),
             tuple(screen._provider_credential_env_var_suppress_queue),
             tuple(screen._provider_api_key_suppress_queue),
-            tuple(screen._provider_context_window_suppress_queue),
         )
 
         def presentation() -> dict[str, object]:
@@ -2267,20 +2587,46 @@ async def test_vllm_default_late_ack_failure_restores_complete_provider_presenta
             )
             api_key = screen.query_one("#settings-provider-api-key", Input)
             temperature = screen.query_one("#settings-model-profile-temperature", Input)
+            # TASK-33007.2, rewritten on purpose: the readiness block's
+            # Endpoint row (settings-provider-endpoint) is gone; each Connect
+            # row's Source word and help line take its facts, and
+            # settings-provider-readiness is the Key check verdict.
+            # TASK-33007.4, extended on purpose (R15): the Applies-to row
+            # names the pair the open chat will use; the endpoint-key row
+            # moved into the Inspector's config-key disclosure, same id.
+            # TASK-33007.5, extended on purpose (R15): Model defaults rows say
+            # their Source word and what a blank inherits; the
+            # generation-support id is now the opened Sampling list.
             dynamic_static_ids = (
+                "settings-model-applies-to",
+                "settings-model-profile-temperature-source",
+                "settings-model-profile-temperature-help",
                 "settings-provider-readiness",
                 "settings-provider-inspector-readiness",
                 "settings-provider-source",
                 "settings-model-source",
                 "settings-provider-endpoint-key",
-                "settings-provider-endpoint",
+                "settings-provider-search-status",
+                "settings-provider-key-status",
+                "settings-provider-api-key-help",
+                "settings-provider-env-var-source",
+                "settings-provider-endpoint-source",
+                "settings-provider-endpoint-help",
                 "settings-provider-generation-support",
                 "settings-provider-api-mode-guidance",
                 "settings-provider-credential-guidance",
                 "settings-hosted-provider-guidance",
             )
+            control = screen.query_one("#settings-provider-search", Input)
+            # TASK-33007.3, extended on purpose (R15): the Default model is a
+            # picker over the hidden #settings-model-value adapter; what it
+            # shows and holds is restored with the adapter.
+            picker = screen.query_one("#settings-model-picker")
+            picker_field = picker.query_one("#model-search-picker-input", Input)
             return {
                 "provider": (provider.value, provider.disabled),
+                "provider_control": (control.value, control.disabled),
+                "model_picker": (picker_field.value, picker.value, picker.disabled),
                 "manual": (manual.value, manual.placeholder, manual.disabled),
                 "model": (model.value, model.placeholder, model.disabled),
                 "endpoint": (
@@ -2326,6 +2672,13 @@ async def test_vllm_default_late_ack_failure_restores_complete_provider_presenta
                     )
                     for widget_id in dynamic_static_ids
                 ),
+                "disclosure_titles": tuple(
+                    str(screen.query_one(selector, Collapsible).title)
+                    for selector in (
+                        "#settings-generation-defaults",
+                        "#settings-model-sampling",
+                    )
+                ),
                 "save": screen.query_one("#settings-save-category", Button).disabled,
                 "revert": screen.query_one(
                     "#settings-revert-category", Button
@@ -2344,11 +2697,15 @@ async def test_vllm_default_late_ack_failure_restores_complete_provider_presenta
 
         assert screen._provider_draft() == draft_before
         assert presentation() == presentation_before
-        assert screen._provider_test_evidence_store.latest_evidence() == (
-            test_evidence_before
-        )
+        # TASK-33005.1 (ruling 3), rewritten on purpose: the restore used to
+        # swap in a private copy of the evidence store. Evidence is now shared
+        # with Chat settings and the Console, so the live store stays and the
+        # settled result stays in the app's owner -- a restore cannot roll back
+        # what another surface settled meanwhile.
+        assert screen._provider_test_evidence_store is evidence_store
+        shared = provider_connection_evidence(screen.app).evidence_for(identity)
+        assert shared is not None and shared.endpoint == "reachable"
         assert screen._provider_draft_generation == draft_generation_before
-        assert screen._provider_credential_revision == credential_revision_before
         assert (
             screen._model_discovery_status,
             screen._model_discovery_models,
@@ -2358,7 +2715,6 @@ async def test_vllm_default_late_ack_failure_restores_complete_provider_presenta
             tuple(screen._provider_endpoint_suppress_queue),
             tuple(screen._provider_credential_env_var_suppress_queue),
             tuple(screen._provider_api_key_suppress_queue),
-            tuple(screen._provider_context_window_suppress_queue),
         ) == suppression_before
         assert screen.query_one("#settings-providers-models-card").disabled is False
         assert target.api_url not in str(screen._provider_draft().values)
@@ -2599,3 +2955,122 @@ async def test_vllm_default_unscheduled_ack_cleanup_survives_screen_replacement(
         assert replacement_draft is not None
         assert replacement_draft.values.get("endpoint") == target.api_url
         assert config_path.read_bytes() == config_before
+
+
+@pytest.mark.parametrize("mode", ["scope-cancel", "callback-cancel"])
+def test_default_worker_settlement_survives_owned_scope_shutdown(mode):
+    """A cancelled inner Task must not spin forever during Runner teardown."""
+    import subprocess
+    import sys
+    from textwrap import dedent
+
+    script = dedent("""
+        import asyncio
+        import contextvars
+        import os
+        import sys
+        import threading
+
+        from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+        finished = threading.Event()
+        started = threading.Event()
+        release = threading.Event()
+        value = contextvars.ContextVar("default-worker-test", default="missing")
+        loop_thread = threading.get_ident()
+
+        def watchdog():
+            if not finished.wait(3):
+                print("SETTLEMENT_DID_NOT_FINISH", flush=True)
+                os._exit(3)
+
+        threading.Thread(target=watchdog, daemon=True).start()
+
+        def mutate():
+            started.set()
+            release.wait()
+            assert threading.get_ident() != loop_thread
+            return value.get()
+
+        def cancel_inside():
+            raise asyncio.CancelledError("callback cancelled")
+
+        async def run():
+            if sys.argv[1] == "callback-cancel":
+                try:
+                    await ChatScreen._run_console_default_worker_settled(None, cancel_inside)
+                except asyncio.CancelledError:
+                    return
+                raise AssertionError("Callback cancellation was swallowed")
+            value.set("captured context")
+            before = set(asyncio.all_tasks())
+            owner = asyncio.create_task(
+                ChatScreen._run_console_default_worker_settled(None, mutate)
+            )
+            while not started.is_set():
+                await asyncio.sleep(0)
+            owned = set(asyncio.all_tasks()) - before
+            assert owner in owned
+            for task in owned:
+                task.cancel()
+            release.set()
+            result, cancelled = await owner
+            assert result == "captured context"
+            assert cancelled is True
+
+        asyncio.run(run())
+        finished.set()
+        print("SETTLEMENT_FINISHED", flush=True)
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", script, mode],
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip() == "SETTLEMENT_FINISHED"
+
+
+@pytest.mark.asyncio
+async def test_default_worker_repeated_cancel_settles_and_preserves_callback_error():
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    watchdog = threading.Timer(3, release.set)
+    watchdog.start()
+
+    def mutate(*, value):
+        started.set()
+        release.wait()
+        finished.set()
+        return value
+
+    owner = asyncio.create_task(
+        ChatScreen._run_console_default_worker_settled(None, mutate, value=42)
+    )
+    try:
+        while not started.is_set():
+            await asyncio.sleep(0)
+        for _ in range(3):
+            owner.cancel()
+            await asyncio.sleep(0)
+            assert not owner.done()
+            assert not finished.is_set()
+    finally:
+        release.set()
+        result, cancelled = await owner
+        watchdog.cancel()
+        watchdog.join()
+    assert (result, cancelled) == (42, True)
+    failure = ValueError("synthetic callback failure")
+
+    def fail():
+        raise failure
+
+    with pytest.raises(ValueError) as caught:
+        await ChatScreen._run_console_default_worker_settled(None, fail)
+    assert caught.value is failure

@@ -22,7 +22,7 @@ any of them silently:
    named-constructor-dependency canon retired. They stay until a phase-A
    extraction gives them a controller home; pinned here so the reason is
    recorded rather than remembered.
-3. ``_MEDIA_PERMANENT_SCREEN_ROWS`` (44) -- NOT canvas-origin. Permanent.
+3. ``_MEDIA_PERMANENT_SCREEN_ROWS`` (48) -- NOT canvas-origin. Permanent.
 
 The origin of every row below was established by reading where the control is
 COMPOSED (or, for the three message classes, where the message is POSTED), not
@@ -140,7 +140,7 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
     }
 )
 
-#: NOT canvas-origin: 26 posted by the Reader (``LibraryMediaViewer``, 25
+#: NOT canvas-origin: 30 posted by the Reader (``LibraryMediaViewer``, 29
 #: controls + its ``SpeakerRenamed`` message), 13 by ``LibraryMediaTrash
 #: Canvas``, 3 by ``LibraryMediaContent`` inside the Reader, 1
 #: (``MediaShellResized``) by the adaptive shell, which is the canvas's
@@ -150,7 +150,8 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
 #: media_rail_return`` composes and mounts on the canvas HOST (a sibling of
 #: the media canvas, not a child), its handler posting the screen-level
 #: ``PaneToggleRequested`` -- screen-origin, so permanent. Arrived in the
-#: ``origin/dev`` reconciliation merge (44, was 43). Permanent delegator rows.
+#: ``origin/dev`` reconciliation merge (44, was 43). TASK-41769 added the four
+#: Reader rows commented below (48). Permanent delegator rows.
 _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
     {
         "_handle_library_media_speaker_renamed",
@@ -159,6 +160,8 @@ _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
         "handle_library_media_analysis_edit",
         "handle_library_media_analysis_generate",
         "handle_library_media_analysis_save",
+        # Reader: the TextArea in LibraryMediaViewer._compose_analysis_edit_form.
+        "handle_library_media_analysis_text_changed",
         "handle_library_media_back",
         "handle_library_media_content_mode_raw",
         "handle_library_media_content_mode_rendered",
@@ -170,11 +173,15 @@ _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
         "handle_library_media_delete_confirm",
         "handle_library_media_edit",
         "handle_library_media_edit_cancel",
+        # Reader: the four Inputs in LibraryMediaViewer._compose_edit_form.
+        "handle_library_media_edit_field_changed",
         "handle_library_media_edit_save",
         "handle_library_media_highlight_add",
         "handle_library_media_highlight_delete",
         "handle_library_media_image_preview_retry",
         "handle_library_media_image_preview_toggle",
+        # Reader: "Undo link" in LibraryMediaViewer._compose_primary_toolbar.
+        "handle_library_media_link_undo",
         "handle_library_media_open",
         "handle_library_media_open_original",
         "handle_library_media_rail_return",
@@ -183,6 +190,8 @@ _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
         "handle_library_media_reader_mode",
         "handle_library_media_reader_more",
         "handle_library_media_reader_retry",
+        # Reader: "Note" in LibraryMediaViewer._compose_primary_toolbar.
+        "handle_library_media_take_note",
         "handle_library_media_trash_back",
         "handle_library_media_trash_delete",
         "handle_library_media_trash_delete_cancel",
@@ -249,7 +258,7 @@ def test_the_census_covers_every_media_row_on_the_screen_exactly_once() -> None:
     )
     assert len(migrated) == 16
     assert len(_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS) == 20
-    assert len(_MEDIA_PERMANENT_SCREEN_ROWS) == 44
+    assert len(_MEDIA_PERMANENT_SCREEN_ROWS) == 48
     assert not migrated & _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS
     assert not migrated & _MEDIA_PERMANENT_SCREEN_ROWS
     assert not _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS & _MEDIA_PERMANENT_SCREEN_ROWS

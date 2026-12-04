@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Checkbox, Select
+from textual.widgets import Checkbox, Collapsible, Select, Static
 
 import tldw_chatbook.UI.Screens.settings_screen as settings_screen_module
 from Tests.private_profile import private_profile_test
@@ -24,6 +24,7 @@ from tldw_chatbook.Chat.local_reasoning import (
     ReasoningReplayPolicy,
     reasoning_override_key,
 )
+from tldw_chatbook.Chat.provider_catalog import provider_display_name
 from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML, validate_config_keys
 
 
@@ -146,6 +147,16 @@ async def test_reasoning_history_remembers_normalized_target_and_clears_override
         screen = _active_destination_screen(host)
         override = screen.query_one("#settings-console-reasoning-override", Select)
         native = screen.query_one("#settings-console-reasoning-native-tools", Checkbox)
+        # TASK-33002.6: the control is named for what it holds, not a model override.
+        collapsible = override.query_ancestor(Collapsible)
+        assert collapsible.title == "Reasoning replay override"
+        assert native.query_ancestor(Collapsible) is collapsible
+        # Final review (Task 6 minor): the target line names the provider by
+        # its display name, never the raw "local_vllm" key.
+        target_line = str(
+            collapsible.query(".settings-detail-row").first(Static).content
+        )
+        assert target_line.startswith(f"{provider_display_name('local_vllm')} / alias")
 
         assert override.value == "inherit"
         assert next((str(label), value) for label, value in override._options) == (
@@ -177,7 +188,8 @@ async def test_reasoning_history_remembers_normalized_target_and_clears_override
         target_copy = next(
             str(widget.renderable)
             for widget in screen.query(".settings-detail-row")
-            if "local_vllm / alias" in str(getattr(widget, "renderable", ""))
+            if f"{provider_display_name('local_vllm')} / alias"
+            in str(getattr(widget, "renderable", ""))
         )
         assert "secret" not in target_copy and "private" not in target_copy
 
@@ -192,6 +204,45 @@ async def test_reasoning_history_remembers_normalized_target_and_clears_override
         assert app.app_config["console"]["reasoning_native_tool_overrides"] == {
             key: True
         }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_target", [False, True], ids=["no-model", "local-model"])
+@private_profile_test
+async def test_override_controls_show_only_beside_the_model_they_remember(
+    request, has_target: bool
+) -> None:
+    """#3057 capture finding 14 (06a): with no local model in Console the
+    override said "Select a local model in Console..." above two dimmed
+    controls whose help read "Remembered for this normalized endpoint and
+    model", naming none. Without a model only that sentence shows; with one,
+    the controls and their help sit under the line that names it."""
+    app = _app_with_local_console_target() if has_target else _build_test_app()
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _open_settings_category(pilot, "#settings-category-console-behavior")
+        screen = _active_destination_screen(host)
+        override = screen.query_one("#settings-console-reasoning-override", Select)
+        native = screen.query_one("#settings-console-reasoning-native-tools", Checkbox)
+        collapsible = override.query_ancestor(Collapsible)
+        collapsible.collapsed = False
+        await pilot.pause()
+        rows = [
+            str(row.content)
+            for row in collapsible.query(".settings-detail-row").results(Static)
+            if row.display
+        ]
+        shown = [override.parent.display, native.display]
+        if has_target:
+            assert shown == [True, True]
+            label = f"{provider_display_name('local_vllm')} / alias"
+            assert rows[0].startswith(label), rows
+            assert any(row.startswith("Remembered for this") for row in rows), rows
+        else:
+            assert shown == [False, False]
+            assert rows == [
+                "Select a local model in Console to set a remembered override."
+            ]
 
 
 @pytest.mark.asyncio

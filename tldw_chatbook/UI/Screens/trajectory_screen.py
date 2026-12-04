@@ -46,7 +46,7 @@ Pagination mirrors dsh: the newest ``PAGE_SIZE`` records mount first; a
 moves off the UI thread (``run_worker``) once the conversation exceeds
 ``WORKER_THRESHOLD`` records.
 
-Keybindings follow ADR-031: single-letter htop-style actions, no
+Keybindings follow ADR-299: single-letter htop-style actions, no
 terminal-convention chords, and contextual ``escape`` (clear a timeline
 range/anchor, blur search, then dismiss). Footer hints advertise only the
 actions that work in the focused context.
@@ -57,7 +57,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, replace
@@ -70,8 +69,9 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
-from textual.events import DescendantFocus
+from textual.events import DescendantFocus, MouseScrollDown, MouseScrollUp
 from textual.screen import ModalScreen
+from textual.scrollbar import ScrollDown, ScrollTo, ScrollUp
 from textual.widgets import DataTable, Input, Static
 
 from tldw_chatbook.Chat.trajectory import (
@@ -105,7 +105,12 @@ __all__ = [
 PAGE_SIZE = 500
 
 #: Above this many records the initial ledger render moves to a worker.
-WORKER_THRESHOLD = 5000
+#: TASK-34930: the ledger itself is pagination-bounded (newest PAGE_SIZE
+#: rows), so this threshold governs the O(total-records) setup legs --
+#: filter-bar record registration, the timeline key map, and the turn
+#: counter -- which otherwise run synchronously on the mount path for
+#: large-but-not-huge sessions too.
+WORKER_THRESHOLD = 1000
 
 #: DataTable row key of the "load earlier" control row.
 LOAD_EARLIER_ROW_KEY = "__load_earlier__"
@@ -165,6 +170,64 @@ class _TraceInspector(VerticalScroll):
         super().watch_scroll_y(old_value, new_value)
         if old_value != new_value:
             self._on_scroll_changed()
+
+
+class _TraceTable(DataTable):
+    """The ledger table; reports reader scrolls to the screen.
+
+    The screen queues its own scrolls (the tail, or a paused reader's rows)
+    and cannot tell a reader's scroll from its own by position alone, so the
+    wheel, key and scrollbar paths tell it directly, with the direction:
+    True is toward older rows.
+    """
+
+    def __init__(self, *, on_reader_scroll: Callable[[bool], None], **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._on_reader_scroll = on_reader_scroll
+
+    # Each handler runs before DataTable's own, which then scrolls.
+    def on_mouse_scroll_up(self, event: MouseScrollUp) -> None:
+        if not (event.ctrl or event.shift):
+            self._on_reader_scroll(True)
+
+    def on_mouse_scroll_down(self, event: MouseScrollDown) -> None:
+        if not (event.ctrl or event.shift):
+            self._on_reader_scroll(False)
+
+    def on_scroll_up(self, event: ScrollUp) -> None:  # scrollbar, above the thumb
+        self._on_reader_scroll(True)
+
+    def on_scroll_down(self, event: ScrollDown) -> None:  # scrollbar, below it
+        self._on_reader_scroll(False)
+
+    def on_scroll_to(self, message: ScrollTo) -> None:  # scrollbar drag
+        # Against the target: an animated scroll has not moved scroll_y yet.
+        if message.y is not None and message.y != self.scroll_target_y:
+            self._on_reader_scroll(message.y < self.scroll_target_y)
+
+    def action_cursor_up(self) -> None:
+        self._on_reader_scroll(True)
+        super().action_cursor_up()
+
+    def action_cursor_down(self) -> None:
+        self._on_reader_scroll(False)
+        super().action_cursor_down()
+
+    def action_page_up(self) -> None:
+        self._on_reader_scroll(True)
+        super().action_page_up()
+
+    def action_page_down(self) -> None:
+        self._on_reader_scroll(False)
+        super().action_page_down()
+
+    def action_scroll_top(self) -> None:
+        self._on_reader_scroll(True)
+        super().action_scroll_top()
+
+    def action_scroll_bottom(self) -> None:
+        self._on_reader_scroll(False)
+        super().action_scroll_bottom()
 
 
 def _fmt_clock(unix: float | None) -> str:
@@ -227,7 +290,7 @@ class TrajectoryScreen(ModalScreen[None]):
         Binding("c", "capture_policy", "Capture"),
     ]
 
-    #: Footer hints, 1:1 with the non-escape BINDINGS (ADR-031; tested).
+    #: Footer hints, 1:1 with the non-escape BINDINGS (ADR-299; tested).
     #: ``f follow`` is only RENDERED on live screens (``_refresh_hints``).
     TRAJECTORY_SHORTCUTS = (
         ("enter", "inspect"),
@@ -369,9 +432,20 @@ class TrajectoryScreen(ModalScreen[None]):
         #: Tail-follow: True while the reader is at the bottom; scrolling
         #: up suspends it, ``f`` re-enables.
         self._follow = True
-        #: Explicit resume grace: geometry-polling must not cancel an
-        #: in-flight ``f`` before its deferred ``scroll_end`` lands.
-        self._follow_grace_until = 0.0
+        #: Ledger scrolls and re-renders not yet landed. Until they land the
+        #: table's scroll position is mid-change (a re-render resets it to the
+        #: top), so it says nothing about where the reader is.
+        self._scrolls_pending = 0
+        #: Bumped by a reader scroll toward older rows while a ledger scroll
+        #: is queued: a queued scroll from an older epoch lands on the
+        #: reader's rows instead of the tail.
+        self._scroll_epoch = 0
+        #: A paused reader's live snapshot, held instead of rendered once the
+        #: window reaches WORKER_THRESHOLD records; ``f`` shows it.
+        self._held_snapshot: TrajectorySnapshot | None = None
+        #: Where the reader was when the scroll last stood still: see
+        #: ``_top_row``. A paused rebuild scrolls back to it.
+        self._reading_row: tuple[str | None, int, int] = (None, 0, 0)
         self._turns: tuple[TrajectoryTurn, ...] = snapshot.turns
         self._turn_numbers = _number_logical_turns(self._turns)
         self._collapsed: set[str] = set()
@@ -432,7 +506,11 @@ class TrajectoryScreen(ModalScreen[None]):
             yield Input(placeholder="Search trace events…", id="trajectory-search")
             yield self._filter_bar
             yield self._timeline  # always mounted: zoom state survives
-            table = DataTable(id="trajectory-table", cursor_type="row")
+            table = _TraceTable(
+                on_reader_scroll=self._reader_scrolled,
+                id="trajectory-table",
+                cursor_type="row",
+            )
             table.cell_padding = 0
             yield table
             inspector = _TraceInspector(on_scroll_changed=self._refresh_inspector_cue)
@@ -464,6 +542,12 @@ class TrajectoryScreen(ModalScreen[None]):
         else:
             self._render_ledger()
         table.focus()
+        # The fold cue follows the inspector's geometry, so reconcile it in the
+        # layout that gives the inspector its overflow, not in a pass queued
+        # behind it (TASK-42460).
+        self.screen_layout_refresh_signal.subscribe(
+            self, lambda _screen: self._refresh_inspector_cue(), immediate=True
+        )
         if self._revision_provider is not None and self._snapshot_builder is not None:
             try:
                 self._last_revision = self._revision_provider()
@@ -480,11 +564,6 @@ class TrajectoryScreen(ModalScreen[None]):
         self._configure_columns()
         self._filter_bar.set_compact(self.size.width < 100)
         self._apply_height_budget()
-        try:
-            self.query_one("#trajectory-inspector", VerticalScroll)
-            self._schedule_inspector_cue()
-        except Exception:  # noqa: BLE001 - resize may precede composition
-            pass
 
     def _apply_height_budget(self) -> None:
         """Keep state, timeline, ledger, and both hint rows reachable at 18 rows."""
@@ -688,6 +767,8 @@ class TrajectoryScreen(ModalScreen[None]):
         if self._snapshot_builder is not None:
             parts.extend(("LIVE", "FOLLOWING" if self._follow else "PAUSED"))
             if not self._follow:
+                if self._held_snapshot is not None:
+                    parts.append("new events waiting")
                 parts.append("f resume")
         if self._import_in_flight:
             parts.extend(("IMPORTING", "Validating shared Trace…"))
@@ -732,6 +813,10 @@ class TrajectoryScreen(ModalScreen[None]):
         if self._revision_provider is None:
             return
         self._sync_follow_from_scroll()
+        if self._follow and self._held_snapshot is not None:
+            # The reader scrolled back to the tail: show what is held, as f
+            # does. Deferred, so the render is not part of the poll tick.
+            self.call_later(self._resume_if_still_at_tail)
         try:
             revision = self._revision_provider()
         except Exception:  # noqa: BLE001 - provider is external state
@@ -748,6 +833,12 @@ class TrajectoryScreen(ModalScreen[None]):
             group="trajectory-live",
             exclusive=True,
         )
+
+    def _resume_if_still_at_tail(self) -> None:
+        """The deferred half of the poll's resume: the reader may have left."""
+        self._sync_follow_from_scroll()
+        if self._follow and self._held_snapshot is not None:
+            self.action_resume_follow()
 
     def _live_rebuild_worker(self, revision: int | None) -> None:
         """Worker-thread half of the live rebuild (video-player pattern)."""
@@ -795,15 +886,38 @@ class TrajectoryScreen(ModalScreen[None]):
             return
         if revision is not None and revision != self._last_revision:
             return
-        selected_key = self._cursor_key()
-        self._snapshot = snapshot
-        self._turns = snapshot.turns
-        self._rebuild_record_keys()
+        # The tick that started this rebuild saw the reader at the tail, but
+        # they may have scrolled up since: re-read it before the re-render
+        # resets the scroll, or the tail scroll below snaps them back.
+        self._sync_follow_from_scroll()
         if self._retry_target == "live":
             self._loading = False
             self._failure = None
             self._retry_target = None
             self._retry_in_flight = False
+        if self._held_snapshot is not None or (
+            not self._follow and self._visible_count >= WORKER_THRESHOLD
+        ):
+            # Past this many records a synchronous re-render stalls the UI
+            # (TASK-42459 measured 118-232 ms a rebuild at 2000-4000), so a
+            # paused reader keeps their rows and new events wait for ``f``.
+            # Once something is held, the newest snapshot is what is held,
+            # and a reader back at the tail gets it as ``f`` would.
+            self._held_snapshot = snapshot
+            if self._follow:
+                self.action_resume_follow()
+            else:
+                self._refresh_state()
+            return
+        self._install_live_snapshot(snapshot)
+
+    def _install_live_snapshot(self, snapshot: TrajectorySnapshot) -> None:
+        """Render ``snapshot`` keeping the reader's rows, or follow the tail."""
+        reading_key = self._note_reading_row()[0]
+        selected_key = self._cursor_key()
+        self._snapshot = snapshot
+        self._turns = snapshot.turns
+        self._rebuild_record_keys()
         self._turn_numbers = _number_logical_turns(self._turns)
         # Feed the strip the same data the ledger renders. set_snapshot
         # resets the widget's brush/selection WITHOUT posting, so keep an
@@ -832,38 +946,114 @@ class TrajectoryScreen(ModalScreen[None]):
         self._visible_count = max(
             self._visible_count, min(self._total_records, PAGE_SIZE)
         )
-        if selected_key is not None and not self._follow:
-            flat = [record for turn in self._turns for record in turn.records]
-            for index, record in enumerate(flat):
-                if self._record_key(record) == selected_key:
-                    self._visible_count = max(self._visible_count, len(flat) - index)
-                    self._pending_restore_key = selected_key
-                    break
-            else:
-                header_visible_count = self._visible_count_for_turn_header(selected_key)
-                if header_visible_count is not None:
-                    self._visible_count = max(self._visible_count, header_visible_count)
-                    self._pending_restore_key = selected_key
+        if not self._follow:
+            # A paused reader keeps the cursor row and the rows they are
+            # reading, even past the newest page.
+            for key in (selected_key, reading_key):
+                window = None if key is None else self._window_for_key(key)
+                if window is not None:
+                    self._visible_count = max(self._visible_count, window)
+                    if key == selected_key:
+                        self._pending_restore_key = key
+        table = self.query_one("#trajectory-table", DataTable)
+        top = table.scroll_target_y
         self._render_ledger()
+        # Hold the view the reader had until the queued scroll lands, so a
+        # wheel or key in between moves from there, not from the top the
+        # re-render reset it to (TASK-42458).
+        table.scroll_to(y=top, animate=False)
         try:
             self.query_one("#trajectory-title", Static).update(self._title_text())
         except Exception:  # noqa: BLE001 - pre-mount refresh
             pass
         self._refresh_hints()
         self._refresh_state()
-        if self._follow:
-            try:
-                table = self.query_one("#trajectory-table", DataTable)
-                # The re-render resets scroll geometry; scrolling must land
-                # after the table re-lays out, not at the stale range.
-                table.call_after_refresh(table.scroll_end, animate=False)
-            except Exception:  # noqa: BLE001 - pre-mount refresh
-                pass
+        # Following: the tail. Paused: the reader's rows, since the re-render
+        # reset the scroll and restores only the cursor.
+        self._queue_ledger_scroll(tail=self._follow)
+
+    def _window_for_key(self, key: str) -> int | None:
+        """The newest-record window that keeps row ``key``, or None."""
+        flat = [record for turn in self._turns for record in turn.records]
+        for index, record in enumerate(flat):
+            if self._record_key(record) == key:
+                return len(flat) - index
+        return self._visible_count_for_turn_header(key)
+
+    def _top_row(self) -> tuple[str | None, int, int]:
+        """Where the reader is: an anchor row key, the top row, and the gap.
+
+        The anchor is the row at the top, or the row under "Earlier events",
+        which a rebuild keeps while the rows under it change; the gap is how
+        far the anchor sits below the top.
+        """
+        try:
+            table = self.query_one("#trajectory-table", DataTable)
+        except Exception:  # noqa: BLE001 - pre-mount refresh
+            return None, 0, 0
+        # Where the scroll is going: an animated one has not moved yet.
+        top = int(table.scroll_target_y)
+        keys = self._visible_keys
+        gap = 1 if top < len(keys) and keys[top] == LOAD_EARLIER_ROW_KEY else 0
+        anchor = top + gap
+        return (keys[anchor] if anchor < len(keys) else None), top, gap
+
+    def _note_reading_row(self) -> tuple[str | None, int, int]:
+        """Record where the reader is, unless the scroll is mid-change."""
+        if not self._scrolls_pending:
+            self._reading_row = self._top_row()
+        return self._reading_row
+
+    def _scroll_to_reading_row(self, **scroll: object) -> None:
+        """Put the reader's anchor row back where it was; a lost one keeps the
+        old offset, which the table clamps to its bounds."""
+        key, top, gap = self._reading_row
+        if key in self._visible_keys:
+            top = self._visible_keys.index(key) - gap
+        try:
+            self.query_one("#trajectory-table", DataTable).scroll_to(y=top, **scroll)
+        except Exception:  # noqa: BLE001 - the screen is closing
+            self._ledger_scroll_landed()
+
+    def _queue_ledger_scroll(self, *, tail: bool) -> None:
+        """Scroll to the tail, or to the reader's rows, once laid out.
+
+        The re-render resets scroll geometry; scrolling must land after the
+        table re-lays out, not at the stale range.
+        """
+        try:
+            table = self.query_one("#trajectory-table", DataTable)
+        except Exception:  # noqa: BLE001 - pre-mount refresh
+            return
+        epoch = self._scroll_epoch
+
+        def land() -> None:
+            # A reader scroll since this was queued outranks the tail.
+            if tail and epoch == self._scroll_epoch:
+                table.scroll_end(
+                    animate=False,
+                    immediate=True,
+                    on_complete=self._ledger_scroll_landed,
+                )
+            else:
+                self._scroll_to_reading_row(
+                    animate=False, on_complete=self._ledger_scroll_landed
+                )
+
+        # The tail waits a second refresh for the new max_scroll_y, as
+        # Widget.scroll_end does on its own.
+        first = (lambda: table.call_after_refresh(land)) if tail else land
+        if table.call_after_refresh(first):
+            self._scrolls_pending += 1
+
+    def _ledger_scroll_landed(self) -> None:
+        self._scrolls_pending = max(0, self._scrolls_pending - 1)
 
     def _sync_follow_from_scroll(self) -> None:
         """Suspend follow while the reader is off the bottom edge.
 
-        Pull-based (checked on every poll tick) rather than event-based:
+        Pull-based (checked on every poll tick and before each live
+        re-render) rather than event-based:
         DataTable scroll geometry is authoritative and needs no message
         plumbing, and a table that cannot scroll at all keeps following.
         """
@@ -871,25 +1061,72 @@ class TrajectoryScreen(ModalScreen[None]):
             table = self.query_one("#trajectory-table", DataTable)
         except Exception:  # noqa: BLE001 - pre-mount refresh
             return
-        if table.max_scroll_y <= 0:
+        if table.max_scroll_y <= 0 or self._scrolls_pending:
             return
-        if time.monotonic() < self._follow_grace_until:
-            return
-        following = table.scroll_y >= table.max_scroll_y - 1
+        following = table.scroll_target_y >= table.max_scroll_y - 1
         if following != self._follow:
             self._follow = following
             self._refresh_state()
 
+    def _reader_moved_cursor(self) -> None:
+        """A navigation key or a timeline click moved the cursor.
+
+        The view follows the cursor, so this counts as a reader scroll, and
+        always as one toward older rows: a follower's cursor sits above the
+        view as rows append, so even a move to a newer row scrolls the view
+        up. With a ledger scroll queued, follow pauses and the next tick
+        resumes it if the view is still at the bottom; otherwise the follow
+        check reads the view at once.
+        """
+        self._reader_scrolled(True)
+
+    def _reader_scrolled(self, toward_older: bool) -> None:
+        """A wheel, key or scrollbar scroll, before the table applies it.
+
+        While one of the screen's own scrolls is queued, the table's position
+        says nothing about the reader, so this is the only way to see them:
+        the queued scroll lands on the rows the reader scrolled to, and a
+        scroll toward older rows pauses follow at once (TASK-42458). While
+        following, a scroll toward the tail goes where the queued tail scroll
+        goes, so it changes nothing.
+        """
+        table = self.query_one("#trajectory-table", DataTable)
+        if table.max_scroll_y <= 0:
+            return  # nothing to scroll away from: it keeps following
+        if not self._scrolls_pending:
+            table.call_next(self._sync_follow_from_scroll)  # the label, at once
+        elif toward_older or not self._follow:
+            self._scroll_epoch += 1
+            if self._follow:
+                self._follow = False
+                self._refresh_state()
+            table.call_next(self._note_reader_row)  # once the table has scrolled
+
+    def _note_reader_row(self) -> None:
+        self._reading_row = self._top_row()
+
     def action_resume_follow(self) -> None:
         """Re-enable tail-follow and jump to the newest records (``f``)."""
         self._follow = True
-        self._follow_grace_until = time.monotonic() + 1.0
-        try:
-            table = self.query_one("#trajectory-table", DataTable)
-            table.call_after_refresh(table.scroll_end, animate=False)
-        except Exception:  # noqa: BLE001 - pre-mount refresh
-            pass
-        self._refresh_state()
+        held, self._held_snapshot = self._held_snapshot, None
+        page = min(self._total_records, PAGE_SIZE)
+        if held is None and (
+            self._snapshot_builder is None or self._visible_count <= page
+        ):
+            self._queue_ledger_scroll(tail=True)
+            self._refresh_state()
+            return
+        # Back to the newest page: a window a paused reader grew would
+        # otherwise be re-rendered on every live rebuild (TASK-42459).
+        cursor = self._cursor_key()
+        self._visible_count = page
+        if held is not None:
+            self._install_live_snapshot(held)
+        else:
+            self._render_ledger()
+            self._queue_ledger_scroll(tail=True)
+        if cursor not in self._visible_keys and self._visible_keys:
+            self._move_cursor_to_key(self._visible_keys[-1])
 
     def _title_text(self) -> str:
         parts = ["Trace"]
@@ -1241,6 +1478,15 @@ class TrajectoryScreen(ModalScreen[None]):
                 self._refresh_hints()
             return
         table = self.query_one("#trajectory-table", DataTable)
+        # A live Trace opens following, so it opens on its newest row, unless
+        # the reader already picked a row while the ledger was loading.
+        opens_following = (
+            not self._ledger_rendered
+            and self._snapshot_builder is not None
+            and self._follow
+            and self._pending_restore_key is None
+        )
+        self._note_reading_row()  # before the clear below resets the scroll
         previous_key = self._pending_restore_key
         self._pending_restore_key = None
         if previous_key is None and self._visible_keys:
@@ -1248,6 +1494,12 @@ class TrajectoryScreen(ModalScreen[None]):
             if 0 <= row < len(self._visible_keys):
                 previous_key = self._visible_keys[row]
         table.clear(columns=False)
+        # Count that reset until the table has re-laid out (two hops), so
+        # nothing reads it as the reader's position in between.
+        if table.call_after_refresh(
+            table.call_after_refresh, self._ledger_scroll_landed
+        ):
+            self._scrolls_pending += 1
         self._row_records = {}
         self._row_turn_ids = {}
         self._visible_keys = []
@@ -1267,7 +1519,7 @@ class TrajectoryScreen(ModalScreen[None]):
                 if record_key in self._row_records:
                     self._row_records[record_key] = rec
         if self._visible_keys:
-            index = 0
+            index = len(self._visible_keys) - 1 if opens_following else 0
             if previous_key is not None:
                 try:
                     index = self._visible_keys.index(previous_key)
@@ -1279,6 +1531,8 @@ class TrajectoryScreen(ModalScreen[None]):
                 logger.debug(
                     "Trajectory cursor restore skipped: {}", type(exc).__name__
                 )
+        if opens_following:
+            self._queue_ledger_scroll(tail=True)
         self._refresh_hints()
         self._sync_timeline_selection()
         self._filter_bar.update_counts(
@@ -1286,12 +1540,15 @@ class TrajectoryScreen(ModalScreen[None]):
             len(self._matching_records()),
             self._total_records,
         )
-        if generation is not None:
-            self._loading = False
-            if self._retry_target == "render":
-                self._failure = None
-                self._retry_target = None
-                self._retry_in_flight = False
+        # Any render that lands has built the ledger, so a synchronous one (a
+        # key or a search while the first build runs in a worker) ends the
+        # load too; that worker's older build is then dropped as stale. (A
+        # retry in flight still reads RETRYING: that label comes first.)
+        self._loading = False
+        if generation is not None and self._retry_target == "render":
+            self._failure = None
+            self._retry_target = None
+            self._retry_in_flight = False
         self._refresh_state()
         if self.query_one("#trajectory-inspector", VerticalScroll).display:
             self._refresh_inspector()
@@ -1302,7 +1559,7 @@ class TrajectoryScreen(ModalScreen[None]):
         """Render the hints line: 1:1 with BINDINGS minus what has no target.
 
         The ``e earlier`` hint drops while no older records remain (the
-        ADR-031 task-1340 refinement: advertised == working in the active
+        ADR-299 task-1340 refinement: advertised == working in the active
         context; pressing ``e`` then answers with guidance instead).
         """
         try:
@@ -1552,7 +1809,6 @@ class TrajectoryScreen(ModalScreen[None]):
             inspector.scroll_home(animate=False)
         if focus:
             inspector.focus()
-        self._schedule_inspector_cue()
         self._refresh_hints()
 
     def _refresh_inspector(self) -> None:
@@ -1583,24 +1839,15 @@ class TrajectoryScreen(ModalScreen[None]):
             cue = self.query_one("#trajectory-inspector-overflow", Static)
         except Exception:  # noqa: BLE001 - layout may be tearing down
             return
-        if not inspector.display:
-            cue.display = False
-            cue.update("")
-            return
-        cue.display = True
+        cue.display = inspector.display
         has_more = (
-            inspector.max_scroll_y > 0 and inspector.scroll_y < inspector.max_scroll_y
+            inspector.display
+            and inspector.max_scroll_y > 0
+            and inspector.scroll_y < inspector.max_scroll_y
         )
-        cue.update("▼ more — scroll…" if has_more else "")
-
-    def _schedule_inspector_cue(self) -> None:
-        """Reconcile fold geometry after the class-driven layout has settled."""
-
-        self.call_after_refresh(self._refresh_inspector_cue)
-        # Opening detail also hides the timeline, which may settle in the next
-        # compositor cycle at a responsive boundary. This bounded second pass
-        # prevents a one-frame missing cue without polling or repaint loops.
-        self.set_timer(0.01, self._refresh_inspector_cue)
+        text = "▼ more — scroll…" if has_more else ""
+        if cue.content != text:  # an update lays out, which runs this again
+            cue.update(text)
 
     # -- events -----------------------------------------------------------------
 
@@ -1730,6 +1977,7 @@ class TrajectoryScreen(ModalScreen[None]):
         # on both synchronous and future worker-backed paths.
         if key in self._visible_keys:
             self._move_cursor_to_key(key)
+            self._reader_moved_cursor()
 
     def _move_cursor_to_key(self, key: str) -> None:
         """Best-effort cursor move to the row with ``key``."""
@@ -1743,7 +1991,7 @@ class TrajectoryScreen(ModalScreen[None]):
         except Exception as exc:  # noqa: BLE001 - cursor clamp is best-effort
             logger.debug("Trajectory bar-select cursor move skipped: {}", type(exc))
 
-    # -- actions (ADR-031: single-letter htop-style) ----------------------------
+    # -- actions (ADR-299: single-letter htop-style) ----------------------------
 
     def action_dismiss(self) -> None:
         """Blur search or clear a range before dismissing the modal."""
@@ -1792,7 +2040,6 @@ class TrajectoryScreen(ModalScreen[None]):
             inspector.display = True
             cue.display = True
             inspector.focus()
-            self._schedule_inspector_cue()
         self._refresh_hints()
 
     def action_toggle_detail_full(self) -> None:
@@ -1807,7 +2054,6 @@ class TrajectoryScreen(ModalScreen[None]):
         self._detail_full = not self._detail_full
         self.set_class(self._detail_full, "trace-detail-full")
         inspector.focus()
-        self._schedule_inspector_cue()
         self._refresh_hints()
 
     def action_load_earlier(self) -> None:
@@ -1859,6 +2105,7 @@ class TrajectoryScreen(ModalScreen[None]):
             self._pending_restore_key = key
             self._render_ledger()
         self._move_cursor_to_key(key)
+        self._reader_moved_cursor()
 
     def action_next_match(self) -> None:
         self._navigate_records(lambda _record: True, 1)
@@ -1995,7 +2242,10 @@ class TrajectoryScreen(ModalScreen[None]):
         )
 
         self.app.push_screen(
-            TraceExportDialog(self._snapshot), self._trace_export_finished
+            TraceExportDialog(
+                self._snapshot if self._held_snapshot is None else self._held_snapshot
+            ),
+            self._trace_export_finished,
         )
 
     def _trace_export_finished(self, written: Path | None) -> None:
@@ -2028,7 +2278,10 @@ class TrajectoryScreen(ModalScreen[None]):
             imported = await asyncio.to_thread(load_imported_trace, path)
         except TrajectoryImportError as exc:
             if self._alive:
-                self.app.notify(str(exc), title="Import failed", severity="error")
+                # The error may quote the file (TASK-41604): never markup.
+                self.app.notify(
+                    str(exc), title="Import failed", severity="error", markup=False
+                )
             return
         finally:
             self._import_in_flight = False

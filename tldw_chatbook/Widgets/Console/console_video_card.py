@@ -21,6 +21,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Static
 
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
 from tldw_chatbook.Chat.console_message_actions import ConsoleMessageAction
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 from tldw_chatbook.Widgets.Console.console_video_preview import ConsoleVideoPreview
@@ -168,7 +169,7 @@ class ConsoleVideoCard(Vertical):
         actions: tuple[ConsoleMessageAction, ...] | None = None,
     ) -> None:
         super().__init__(
-            id=f"console-video-card-{spec.message_id}",
+            id=f"console-video-card-{message_dom_token(spec.message_id)}",
             classes="console-video-card",
         )
         self.spec = spec
@@ -214,7 +215,7 @@ class ConsoleVideoCard(Vertical):
             )
         yield Static(
             video_card_status_line(self.spec),
-            id=f"console-video-card-status-{self.spec.message_id}",
+            id=f"console-video-card-status-{message_dom_token(self.spec.message_id)}",
             classes=(
                 "console-video-card-status"
                 if self.spec.status == "ready"
@@ -223,14 +224,14 @@ class ConsoleVideoCard(Vertical):
         )
         yield Static(
             video_card_details_table(self.spec),
-            id=f"console-video-card-details-{self.spec.message_id}",
+            id=f"console-video-card-details-{message_dom_token(self.spec.message_id)}",
             classes="console-video-card-details",
         )
         buttons = []
         for action in self.actions:
             button = Button(
                 action.label,
-                id=f"console-message-action-{action.action_id}-{self.spec.message_id}",
+                id=f"console-message-action-{action.action_id}-{message_dom_token(self.spec.message_id)}",
                 classes="console-media-card-action",
                 disabled=not action.enabled,
             )

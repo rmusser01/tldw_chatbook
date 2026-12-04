@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError, fields, replace
 from contextlib import contextmanager
 import hashlib
 
@@ -25,7 +25,7 @@ from tldw_chatbook.Chat.console_thinking_history import (
     ResolvedThinkingBlock,
     ThinkingOwnerGroup,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     continuation_owner_group,
     parse_provider_continuation_json,
 )
@@ -1050,10 +1050,12 @@ def test_explicit_prepared_request_constructor_rejects_missing_on_provenance() -
         count_fn=_word_count,
     )
 
+    # The constructor's own fields: cache_boundary (init=False, 7970fbcada) is
+    # derived in __post_init__ and refused as a keyword (TASK-41508).
     values = {
-        field: getattr(prepared, field)
-        for field in prepared.__dataclass_fields__
-        if field != "provenance"
+        field.name: getattr(prepared, field.name)
+        for field in fields(prepared)
+        if field.init and field.name != "provenance"
     }
     with pytest.raises(TraceProvenanceAlignmentError, match="missing"):
         type(prepared)(**values)
@@ -1718,3 +1720,66 @@ def test_typed_admission_failure_discards_private_cause_and_context() -> None:
     assert raised.value.__context__ is None
     assert getattr(raised.value, "private", None) is None
     assert getattr(raised.value, "__notes__", None) is None
+
+
+def test_child_route_names_a_turn_only_with_actor_chain_and_no_saved_rows() -> None:
+    """TASK-41310: parent_revision_id is the child call's only link to its turn."""
+    module = provenance_module
+    turn = new_opaque_id()
+    child_route = module.request_route_provenance(
+        module.ConsoleRequestRoute.AGENT_FIRST,
+        actor_id=new_opaque_id(),
+        chain_id=new_opaque_id(),
+        parent_revision_id=turn,
+    )
+    policy = _policy()
+    common = dict(
+        system=(),
+        memory=(),
+        mandatory=(),
+        compactable=(),
+        active_thinking=(),
+        active_continuations=(),
+        tools=(),
+        capture_policy=policy,
+        metadata=(child_route,),
+    )
+    ConsoleRequestProvenance(
+        **common,
+        active_request=(_artifact(TraceProvenanceSource.ACTIVE_REQUEST, policy),),
+    )
+    with pytest.raises(TraceProvenanceAlignmentError, match="saved message rows"):
+        ConsoleRequestProvenance(
+            **common, active_request=(SavedRevisionTraceProvenance(new_opaque_id()),)
+        )
+    with pytest.raises(TraceProvenanceAlignmentError, match="actor and chain"):
+        module.request_route_provenance(
+            module.ConsoleRequestRoute.LLAMA_FALLBACK, parent_revision_id=turn
+        )
+
+
+def test_factory_refuses_a_child_route_that_names_another_turn(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentTraceRequestFactory
+
+    module = provenance_module
+    turn, other = new_opaque_id(), new_opaque_id()
+
+    def prepared(parent_revision_id):
+        route = module.request_route_provenance(
+            module.ConsoleRequestRoute.AGENT_FIRST,
+            actor_id=new_opaque_id(),
+            chain_id=new_opaque_id(),
+            parent_revision_id=parent_revision_id,
+        )
+        return SimpleNamespace(
+            semantic=SimpleNamespace(provenance=SimpleNamespace(metadata=(route,)))
+        )
+
+    factory = object.__new__(ConsoleAgentTraceRequestFactory)
+    monkeypatch.setattr(ConsoleAgentTraceRequestFactory, "_turn_revision_id", lambda _: turn)
+    factory.verify_child_route(prepared(turn))
+    for wrong in (other, None):
+        with pytest.raises(TraceProvenanceAlignmentError, match="spawning turn"):
+            factory.verify_child_route(prepared(wrong))

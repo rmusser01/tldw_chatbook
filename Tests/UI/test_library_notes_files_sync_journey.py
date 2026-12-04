@@ -374,10 +374,9 @@ async def test_real_runtime_resume_after_pause_returns_the_root_to_service(
                 "Review changes",
             )
         else:
-            assert (resumed.status_label, resumed.next_action_label) == (
-                "✓ Up to date",
-                "Check changes",
-            )
+            # TASK-32633 slice (N-03): the healthy label is dated.
+            assert resumed.status_label.startswith("✓ Up to date as of ")
+            assert resumed.next_action_label == "Check changes"
 
         await controller.check_root("root-1")
 
@@ -429,10 +428,11 @@ async def test_real_runtime_resumes_a_root_the_old_resume_left_paused_on_disk(
         await controller.resume_root("root-1")
 
         resumed = controller.snapshot.roots[0]
-        assert (resumed.status_label, resumed.next_action_label) == (
-            "✓ Up to date",
-            "Check changes",
-        ), controller.snapshot.status_line
+        # TASK-32633 slice (N-03): the healthy label is dated.
+        assert resumed.status_label.startswith("✓ Up to date as of "), (
+            controller.snapshot.status_line
+        )
+        assert resumed.next_action_label == "Check changes"
         assert store.get_root("root-1").state is NotesSyncRootState.ACTIVE
         assert {binding.state for binding in store.list_bindings("root-1")} == {
             NotesSyncBindingState.ACTIVE
@@ -541,6 +541,8 @@ async def test_activating_a_lasting_root_refreshes_a_seeded_notes_list(
             await _wait_for_selector(screen, pilot, "#notes-sync-receipt")
             assert "3 applied · listed under Receipts" in _painted_text(host)
             assert database.count_notes() == 5
+            # TASK-34000.17 AC#4: the receipt's bar routes onward.
+            assert screen.query_one("#notes-sync-manage-roots", Button)
 
             screen.query_one("#notes-sync-back", Button).press()
             await _wait_for_condition(
@@ -1505,7 +1507,7 @@ async def test_lasting_review_activation_receipt_and_remount_recovery_journey(
         )
         await _wait_for_condition(
             pilot,
-            lambda: "Recovery reviewed" in _painted_text(restarted),
+            lambda: "Recovery finished" in _painted_text(restarted),
             message="recovery status did not reach the compositor",
         )
         assert runtime.roots[0].status == "up_to_date"
@@ -1729,7 +1731,11 @@ async def test_lasting_attention_survives_a_fresh_screen_and_prioritizes_review(
 ):
     """A fresh remount keeps projected attention and its next action."""
     root = NotesSyncRootRuntimeSnapshot(
-        "root.attention:opaque", "needs_attention", "review_changes", "op-1"
+        "root.attention:opaque",
+        "needs_attention",
+        "review_changes",
+        "op-1",
+        display_name="Vault sync",
     )
     for visit in range(2):
         app = _build_test_app()
@@ -1751,7 +1757,10 @@ async def test_lasting_attention_survives_a_fresh_screen_and_prioritizes_review(
 
             assert review.has_class("console-action-primary"), visit
             assert "Needs attention · Next: Review changes" in _painted_text(host)
-            assert "name unavailable before cutover" in _painted_text(host)
+            # task-32451: the row is titled with the runtime's name for the
+            # root, not a placeholder.
+            assert "Vault sync" in _painted_text(host)
+            assert "name unavailable" not in _painted_text(host)
             assert screen.query_one("#notes-sync-root-retarget-0", Button).disabled
             retarget = screen.query_one("#notes-sync-root-retarget-0", Button)
             assert retarget.disabled
@@ -2453,6 +2462,24 @@ async def test_check_changes_lands_on_the_review_it_built_in_a_mounted_screen(
             screen.query_one("#library-notes-manage-sync-folders", Button).press()
             check = await _wait_for_selector(screen, pilot, "#notes-sync-root-check-0")
             assert screen._notes_state.view == "lasting_roots"
+            # Final review (Task 10 N-1): the folder list's ‹ Notes names
+            # where Enter goes -- "back to notes" -- from the same decision
+            # the control and the Escape chip read; the lasting tier paints
+            # that label in place of its literal "run action". RED at
+            # 29d2272b95: the tier fell back to ``enter run action``.
+            roots_back = await _wait_for_selector(screen, pilot, "#notes-sync-roots-back")
+            assert screen._library_focus_enter_label(roots_back) == "back to notes"
+            screen.set_focus(roots_back)
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.focused is roots_back
+                and ("enter", "back to notes") in screen._library_notes_footer_shortcuts(),
+                message=(
+                    "‹ Notes focused with its Enter chip: "
+                    f"{screen._library_notes_footer_shortcuts()!r}"
+                ),
+            )
+            assert ("enter", "run action") not in screen._library_notes_footer_shortcuts()
             check.press()
             await _wait_for_condition(
                 pilot,
@@ -2463,5 +2490,25 @@ async def test_check_changes_lands_on_the_review_it_built_in_a_mounted_screen(
             controller = screen._library_notes_sync_controller
             assert controller.snapshot.phase == "review"
             assert controller.snapshot.review.safe_count == 1
+            # The review opened from Manage sync folders: its Back goes to
+            # the folder list, and Enter on it says so (the SAME decision as
+            # Escape's chip). RED at 29d2272b95 for the same reason.
+            review_back = await _wait_for_selector(screen, pilot, "#notes-sync-back")
+            assert screen._library_focus_enter_label(review_back) == "back to sync folders"
+            screen.set_focus(review_back)
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.focused is review_back
+                and ("enter", "back to sync folders")
+                in screen._library_notes_footer_shortcuts()
+                # 80x30 paints the compact tier: "esc sync folders".
+                and dict(screen._library_notes_footer_shortcuts()).get("esc")
+                in {"back to sync folders", "sync folders"},
+                message=(
+                    "the review's Back focused with its Enter chip: "
+                    f"{screen._library_notes_footer_shortcuts()!r}"
+                ),
+            )
+            assert ("enter", "run action") not in screen._library_notes_footer_shortcuts()
     finally:
         await _close_real_conflict_stack(owner, database, interop)

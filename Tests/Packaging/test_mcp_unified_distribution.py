@@ -44,6 +44,8 @@ BUILTIN_TOOL_NAMES = {
     "create_note",
     "search_notes",
     "list_characters",
+    "create_character",
+    "update_character",
     "get_conversation_history",
     "export_conversation",
 }
@@ -63,8 +65,11 @@ LOCAL_TOOL_NAMES = {
     "web_fetch",
     "web_search",
     "web_crawl",
-    "watchlists_search_items",
-    "watchlists_get_item",
+    "watchlists_list_sources",
+    "watchlists_list_collections",
+    "watchlists_list_briefings",
+    "watchlists_get_operations_status",
+    "watchlists_get_operation_status",
 }
 RESOURCE_TEMPLATES = {
     "conversation://{conversation_id}",
@@ -172,8 +177,10 @@ print(json.dumps({
 """
 SEED_DATA = r"""
 from tldw_chatbook.config import CLI_APP_CLIENT_ID, get_chachanotes_db_path
+from tldw_chatbook.Chat.console_semantic_revision import install_semantic_coordination
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
+install_semantic_coordination()  # bare library use is not a composition root
 database = CharactersRAGDB(get_chachanotes_db_path(), client_id=CLI_APP_CLIENT_ID)
 conversation_id = database.add_conversation({"id": "7", "title": "Artifact conversation"})
 assert conversation_id == "7"

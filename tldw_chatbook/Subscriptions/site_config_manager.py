@@ -23,14 +23,17 @@ from loguru import logger
 
 #
 # Local Imports
+from tldw_chatbook.DB import declare_store
 from ..DB.ChaChaNotes_DB import CharactersRAGDB
 from ..DB.Subscriptions_DB import ensure_site_configs_schema
-from ..Backup_Recovery.participants import _core_operation
+from ..Backup_Recovery.participants import core_operation
 from ..Backup_Recovery.profile_paths import lexical_path
 from ..Utils.config_encryption import ConfigEncryption
+from ..Utils.egress import CROSS_ORIGIN_SAFE_HEADERS
 from ..Metrics.metrics_logger import log_counter
 from ..config import (
     CLI_APP_CLIENT_ID,
+    get_encryption_password,
     get_subscriptions_db_path,
     load_console_library_migration_seed,
 )
@@ -41,6 +44,13 @@ from tldw_chatbook.Utils.timestamps import utc_now_iso
 # Site Configuration Manager
 #
 ########################################################################################################################
+
+
+class SiteConfigLocked(ValueError):
+    """A protected site configuration requires its original session password."""
+
+    def __init__(self) -> None:
+        super().__init__("Site credentials require a valid configuration unlock")
 
 
 class SiteConfig:
@@ -242,6 +252,7 @@ class RateLimiter:
             self._request_times[domain].clear()
 
 
+@declare_store("db.subscriptions.site_configs")
 class SiteConfigManager:
     """Manages per-site configurations for subscriptions."""
 
@@ -279,12 +290,10 @@ class SiteConfigManager:
         )
         self.encryption = ConfigEncryption()
         self.rate_limiter = RateLimiter()
-        self._config_cache = {}
-        self._cache_lock = threading.Lock()
 
     def _initialize_site_configs(self) -> None:
         """Own only this manager's initial table setup; core use is independent."""
-        with _core_operation(self):
+        with core_operation(self):
             ensure_site_configs_schema(self.db_path, _source=self)
 
     def get_config(self, url: str) -> SiteConfig:
@@ -299,117 +308,101 @@ class SiteConfigManager:
         """
         domain = self._extract_domain(url)
 
-        # Check cache first
-        with self._cache_lock:
-            if domain in self._config_cache:
-                return self._config_cache[domain]
-
-        # Load from database
         config = self._load_config(domain)
-        if not config:
-            # Create default config
-            config = SiteConfig(domain)
-            self._save_config(config)
-
-        # Cache it
-        with self._cache_lock:
-            self._config_cache[domain] = config
-
-        return config
+        if config is not None:
+            return config
+        default = SiteConfig(domain)
+        if self._save_config(default, only_if_missing=True):
+            # A concurrent creator may have supplied the first row.
+            return self._load_config(domain) or default
+        return default
 
     def save_config(self, config: SiteConfig) -> bool:
-        """
-        Save site configuration.
+        """Persist a site configuration using the current unlocked session."""
+        return self._save_config(config)
 
-        Args:
-            config: Site configuration to save
-
-        Returns:
-            Success status
-        """
-        success = self._save_config(config)
-
-        if success:
-            # Update cache
-            with self._cache_lock:
-                self._config_cache[config.domain] = config
-
-        return success
-
-    def _save_config(self, config: SiteConfig) -> bool:
-        """Save configuration to database."""
+    def _save_config(self, config: SiteConfig, *, only_if_missing: bool = False) -> bool:
         try:
-            # Update timestamp
-            config.updated_at = utc_now_iso()
-
-            # Encrypt sensitive data
-            config_data = config.to_dict()
-            if config_data.get("auth_credentials"):
-                config_data["auth_credentials"] = self._encrypt_dict(
-                    config_data["auth_credentials"]
-                )
-            if config_data.get("cookies"):
-                config_data["cookies"] = self._encrypt_dict(config_data["cookies"])
-
-            config_json = json.dumps(config_data)
-
-            with self.db.get_connection() as conn:
-                cursor = conn.cursor()
-
-                cursor.execute(
-                    """
-                    INSERT OR REPLACE INTO site_configs 
-                    (domain, config_data, updated_at)
-                    VALUES (?, ?, CURRENT_TIMESTAMP)
-                """,
-                    (config.domain, config_json),
-                )
-
-                conn.commit()
-
-                log_counter("site_config_saved", labels={"domain": config.domain})
-                return True
-
-        except Exception as e:
-            logger.error(f"Error saving site config: {str(e)}")
-            return False
+            data = config.to_dict()
+            password = get_encryption_password()
+            self._protect_values(data, config.domain, password, writing=True)
+            updated = utc_now_iso()
+            data["updated_at"] = updated
+            encoded = json.dumps(data)
+            with self.db.transaction(immediate=True) as connection:
+                if only_if_missing:
+                    connection.execute(
+                        "INSERT INTO site_configs (domain, config_data) VALUES (?, ?) "
+                        "ON CONFLICT(domain) DO NOTHING",
+                        (config.domain, encoded),
+                    )
+                else:
+                    # A locked or incorrectly unlocked session cannot clear a
+                    # stored credential by replacing the row with a plain draft.
+                    current = connection.execute(
+                        "SELECT config_data FROM site_configs WHERE domain = ?", (config.domain,)
+                    ).fetchone()
+                    if current is not None:
+                        self._protect_values(json.loads(current[0]), config.domain, password, writing=False)
+                    connection.execute(
+                        "INSERT INTO site_configs (domain, config_data) VALUES (?, ?) "
+                        "ON CONFLICT(domain) DO UPDATE SET config_data = excluded.config_data, "
+                        "updated_at = CURRENT_TIMESTAMP",
+                        (config.domain, encoded),
+                    )
+            config.updated_at = updated
+            log_counter("site_config_saved", labels={"domain": config.domain})
+            return True
+        except SiteConfigLocked:
+            logger.warning("Unlock configuration to save protected site settings")
+        except Exception as exc:
+            logger.error("Site configuration save failed ({})", type(exc).__name__)
+        return False
 
     def _load_config(self, domain: str) -> Optional[SiteConfig]:
-        """Load configuration from database."""
-        try:
-            with self.db.get_connection() as conn:
-                cursor = conn.cursor()
-
-                cursor.execute(
-                    """
-                    SELECT config_data
-                    FROM site_configs
-                    WHERE domain = ?
-                """,
-                    (domain,),
-                )
-
-                row = cursor.fetchone()
-                if row:
-                    config_data = json.loads(row[0])
-
-                    # Decrypt sensitive data
-                    if config_data.get("auth_credentials"):
-                        config_data["auth_credentials"] = self._decrypt_dict(
-                            config_data["auth_credentials"]
-                        )
-                    if config_data.get("cookies"):
-                        config_data["cookies"] = self._decrypt_dict(
-                            config_data["cookies"]
-                        )
-
-                    return SiteConfig(domain, config_data)
-
-                return None
-
-        except Exception as e:
-            logger.error(f"Error loading site config: {str(e)}")
+        """Read the stored row. Only an absent row can create a new default."""
+        with self.db.get_connection() as connection:
+            row = connection.execute(
+                "SELECT config_data FROM site_configs WHERE domain = ?", (domain,)
+            ).fetchone()
+        if row is None:
             return None
+        data = json.loads(row[0])
+        self._protect_values(data, domain, get_encryption_password(), writing=False)
+        return SiteConfig(domain, data)
+
+    @staticmethod
+    def _public_header(key: str, value: str, preset: dict) -> bool:
+        return key.lower() in CROSS_ORIGIN_SAFE_HEADERS or preset.get(key) == value
+
+    def _protect_values(self, data: dict, domain: str, password: str | None, *, writing: bool) -> None:
+        """Transform credential values at the storage boundary without mutating the caller's maps."""
+        public_headers = self.get_presets().get(domain, {}).get("custom_headers", {})
+        for field in ("auth_credentials", "cookies", "custom_headers"):
+            values = data.get(field) or {}
+            if not isinstance(values, dict):
+                raise ValueError("Invalid site credential map")
+            mapped = {}
+            for key, value in values.items():
+                if not isinstance(value, str):
+                    raise ValueError("Site credential values must be text")
+                if writing:
+                    if value and not (field == "custom_headers" and self._public_header(key, value, public_headers)):
+                        if not password:
+                            raise SiteConfigLocked()
+                        value = self.encryption.encrypt_value(value, password)
+                elif self.encryption.is_encrypted(value):
+                    if not password:
+                        raise SiteConfigLocked()
+                    try:
+                        value = self.encryption.decrypt_value(value, password, log_failure=False)
+                    except ValueError:
+                        raise SiteConfigLocked() from None
+                elif value.startswith("encrypted:"):
+                    # This older marker was never emitted by ConfigEncryption.
+                    raise SiteConfigLocked()
+                mapped[key] = value
+            data[field] = mapped
 
     def delete_config(self, domain: str) -> bool:
         """
@@ -434,10 +427,6 @@ class SiteConfigManager:
                 )
 
                 conn.commit()
-
-                # Clear from cache
-                with self._cache_lock:
-                    self._config_cache.pop(domain, None)
 
                 # Clear rate limit history
                 self.rate_limiter.clear_domain(domain)
@@ -575,29 +564,6 @@ class SiteConfigManager:
 
         return domain.lower()
 
-    def _encrypt_dict(self, data: dict) -> dict:
-        """Encrypt sensitive values in dictionary."""
-        encrypted = {}
-        for key, value in data.items():
-            if isinstance(value, str) and value:
-                encrypted[key] = self.encryption.encrypt_value(value)
-            else:
-                encrypted[key] = value
-        return encrypted
-
-    def _decrypt_dict(self, data: dict) -> dict:
-        """Decrypt sensitive values in dictionary."""
-        decrypted = {}
-        for key, value in data.items():
-            if isinstance(value, str) and value.startswith("encrypted:"):
-                try:
-                    decrypted[key] = self.encryption.decrypt_value(value)
-                except Exception:
-                    decrypted[key] = ""  # Failed to decrypt
-            else:
-                decrypted[key] = value
-        return decrypted
-
     def export_configs(self, export_path: Path) -> bool:
         """
         Export all configurations to file.
@@ -625,6 +591,11 @@ class SiteConfigManager:
                     config_data = json.loads(row[1])
                     config_data.pop("auth_credentials", None)
                     config_data.pop("cookies", None)
+                    public_headers = self.get_presets().get(row[0], {}).get("custom_headers", {})
+                    config_data["custom_headers"] = {
+                        key: value for key, value in config_data.get("custom_headers", {}).items()
+                        if self._public_header(key, value, public_headers)
+                    }
 
                     configs.append({"domain": row[0], "config": config_data})
 

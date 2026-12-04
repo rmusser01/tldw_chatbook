@@ -25,6 +25,9 @@ def main() -> int:
 
     held_slave_fd: int | None = None
     try:
+        # It ignores the hangup and waits forever; never outlive the 300 s a
+        # test may take (TASK-41030).
+        signal.alarm(300)
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, lambda _signum, _frame: raise_exit())
         session_leader = os.getsid(0)

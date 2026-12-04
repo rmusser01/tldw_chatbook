@@ -91,6 +91,9 @@ from Tests.UI.schedules_test_helpers import (
 # (`_row_subtitle`'s definition branch had none -- unlike the reminder
 # branch, which deliberately drops it via `_format_next_run(compact=True)`,
 # task-23111).
+# ``bootstrap_profile``: see the same note in test_schedules_disabled_state.py
+# (pure, but its setup imports the app; whole-PR review of Phase 9, round 2).
+@pytest.mark.bootstrap_profile
 def test_definition_row_subtitle_carries_a_timezone_label() -> None:
     now = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
     row = UnifiedRow(
@@ -110,7 +113,7 @@ def test_definition_row_subtitle_carries_a_timezone_label() -> None:
     )
     subtitle = _row_subtitle(row, now)
     assert "2026-09-06 09:00 UTC" in subtitle
-    assert subtitle == "Daily at 09:00 UTC · 2026-09-06 09:00 UTC (in 21h)"
+    assert subtitle == "2026-09-06 09:00 UTC (in 21h) · Daily at 09:00 UTC"
 
 
 class WorkbenchTestApp(ConsolidatedCSSApp):
@@ -512,7 +515,7 @@ async def test_task_detail_notifications_row_explains_its_permanent_read_only_st
 @pytest.mark.asyncio
 async def test_task_detail_frequency_group_no_longer_wastes_padding_rows():
     """31712 AC#4: an EXPANDED `DetailGroup`'s own region height must equal
-    border(1) + title(3) + its rows' own content height -- no leftover
+    border(1) + title(1) + its rows' own content height -- no leftover
     blank rows from Textual's `Collapsible`/`Contents` body chrome (the
     widget-tier `padding-bottom: 1`, the app-wide `margin-bottom: 1` /
     `border: tall` / `Contents { padding: 1 }` rules all leaked through
@@ -520,8 +523,11 @@ async def test_task_detail_frequency_group_no_longer_wastes_padding_rows():
 
     The Frequency group renders exactly 4 `DetailValueRow`s (Repeat/At/
     Timezone/Notifications) for a recurring reminder -- this pins the
-    group's total height to 1 + 3 + 4 = 8, which the OLD chrome inflated
-    to 12 (revert-check: this assertion fails against the pre-fix CSS)."""
+    group's total height to 1 + 1 + 4 = 6, which the OLD chrome inflated
+    to 12 (revert-check: this assertion fails against the pre-fix CSS).
+    TASK-33003.1 rewrote the pin from 8: the title used to be 3 rows only
+    because `_conversations.tcss`'s leaked `Collapsible > CollapsibleTitle
+    { height: 3 }` reached it, and that rule is retired."""
     async with _BareTaskDetailApp().run_test(size=(80, 60)) as pilot:
         detail = pilot.app.query_one(TaskDetail)
         detail.set_task(_frequency_reminder())
@@ -529,8 +535,8 @@ async def test_task_detail_frequency_group_no_longer_wastes_padding_rows():
 
         group = detail.query_one("#scheduling-detail-group-frequency")
         assert group.collapsed is False
-        assert group.region.height == 8, (
-            f"Frequency group height {group.region.height} != 8 -- "
+        assert group.region.height == 6, (
+            f"Frequency group height {group.region.height} != 6 -- "
             "Collapsible/Contents chrome is leaking blank rows again"
         )
 
@@ -4507,7 +4513,7 @@ async def test_conflicts_tab_renders_rows_and_resolves():
         assert table.row_count == 1
         server_button = tab.query_one("#scheduling-use-server", Button)
         local_button = tab.query_one("#scheduling-use-local", Button)
-        # The Lab/Schedules/Logs UX overhaul (9dd2374b5, ADR-031) replaced the
+        # The Lab/Schedules/Logs UX overhaul (9dd2374b5, ADR-299) replaced the
         # per-button resolve tooltips with one guidance line set by
         # `_set_actions_enabled` whenever rows exist; this pin tracks that
         # shipped copy (the old per-version tooltips only exist pre-populate).
@@ -5644,7 +5650,7 @@ def _connected_service(tmp_path, app):
         db=db,
         server_client=_FakeConnectedServerClient(),
         runtime_source="local",
-        app_getter=lambda: app,
+        active_server_id_getter=lambda: app.active_server_id,
     )
     # task-3 (ruling 4): `transfer_refusal`/`_server_available` now also
     # gate on a real `refresh_server_reachability` probe (default
@@ -5706,7 +5712,7 @@ async def test_header_paints_checking_not_a_false_unreachable_during_mount_probe
         db=db,
         server_client=server_client,
         runtime_source="local",
-        app_getter=lambda: app,
+        active_server_id_getter=lambda: app.active_server_id,
     )
     app.scheduling_service = service
     try:

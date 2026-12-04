@@ -5,12 +5,12 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
-from unittest.mock import patch
 
 import pytest
 from textual.css.query import NoMatches
 from textual.widgets import Button, Static
 
+from Tests.app_module_patches import patch_app_global
 from Tests.UI.test_product_maturity_phase1_core_loop import _core_loop_payload
 from Tests.UI.test_product_maturity_phase1_first_run import (
     _assert_no_local_path_prefixes,
@@ -27,7 +27,7 @@ from tldw_chatbook.Constants import (
     TAB_SKILLS,
 )
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
-from tldw_chatbook.UI.Screens.settings_config_models import SettingsCategoryId
+from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
 
 
@@ -49,7 +49,12 @@ CORE_FIRST_USE_ROUTES = (
     # tab "library") and checks the skills canvas's own empty-state copy
     # rather than the retired SkillsScreen's.
     (TAB_SKILLS, TAB_LIBRARY, "LibraryScreen", ("No skills yet", "New skill")),
-    (TAB_MCP, TAB_MCP, "MCPScreen", ("MCP", "Model Context Protocol")),
+    # ADR-240: the MCP destination retired into Settings > Tools & MCP; the
+    # legacy "mcp" route lands SettingsScreen (canonical tab "settings") via
+    # the alias + default context. TASK-35155: the pane's purpose copy is
+    # now the plain-language three-questions line; the MCP identity rides
+    # the "Tools & MCP" category name -- same shape as the skills row above.
+    (TAB_MCP, TAB_SETTINGS, "SettingsScreen", ("Tools & MCP", "what asks first")),
     (TAB_SETTINGS, TAB_SETTINGS, "SettingsScreen", ("Settings", "Providers & Models")),
 )
 
@@ -123,7 +128,7 @@ async def test_latest_dev_core_first_use_routes_exclude_sync_and_persona(
     app = _build_clean_first_run_app(monkeypatch, tmp_path)
     visited_routes: list[str] = []
 
-    with patch("tldw_chatbook.app.get_cli_setting", side_effect=_test_cli_setting):
+    with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(180, 50)) as pilot:
             await _wait_until(
                 pilot,
@@ -172,7 +177,7 @@ async def test_home_console_model_setup_routes_to_settings_provider_defaults(
 ) -> None:
     app = _build_clean_first_run_app(monkeypatch, tmp_path)
 
-    with patch("tldw_chatbook.app.get_cli_setting", side_effect=_test_cli_setting):
+    with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(180, 50)) as pilot:
             await _wait_until(
                 pilot,
@@ -219,7 +224,7 @@ async def test_latest_dev_library_to_console_staged_context_smoke() -> None:
     app._initial_tab_value = TAB_HOME
     payload = _core_loop_payload()
 
-    with patch("tldw_chatbook.app.get_cli_setting", side_effect=_test_cli_setting):
+    with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
             await _wait_until(
                 pilot,

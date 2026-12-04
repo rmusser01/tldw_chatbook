@@ -15,6 +15,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from Tests.app_module_patches import set_app_global
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -54,10 +56,13 @@ def _run_isolated_python(
     env = {
         **os.environ,
         "TLDW_TEST_MODE": "1",
+        "PYTHONIOENCODING": "utf-8",
         "XDG_DATA_HOME": str(data_home),
         "XDG_CONFIG_HOME": str(config_home),
         "HOME": str(home),
-        "PYTHONPATH": str(REPO_ROOT),
+        "PYTHONPATH": os.pathsep.join(
+            (str(REPO_ROOT), str(REPO_ROOT / "packages/tldw_profile_core/src"))
+        ),
     }
     env.pop("PYTEST_CURRENT_TEST", None)
     if extra_env:
@@ -68,9 +73,46 @@ def _run_isolated_python(
         cwd=REPO_ROOT,
         env=env,
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )
+
+
+def test_response_rule_draft_schema_loads_only_for_learning(tmp_path: Path) -> None:
+    """An ordinary rule runtime needs no helper draft schema until a draft arrives."""
+    result = _run_isolated_python(
+        tmp_path,
+        """
+        import asyncio
+        import json
+
+        from pydantic import BaseModel
+        from tldw_chatbook.Chat.response_rules.runtime import ResponseRuleRuntime
+
+        def draft_schemas():
+            fields = {"candidate", "synthetic_violation", "synthetic_correction", "synthetic_acceptable"}
+            return [
+                cls.__name__ for cls in BaseModel.__subclasses__()
+                if cls.__module__.startswith("tldw_chatbook.Chat.response_rules.")
+                and set(cls.model_fields) == fields
+            ]
+
+        at_start = draft_schemas()
+        from Tests.Chat.test_response_rules_builder import learn
+        learned, _, _ = asyncio.run(learn())
+        print(json.dumps([at_start, draft_schemas(), learned.reason]))
+        """,
+        extra_env={"PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    at_start, after_learning, reason = json.loads(
+        result.stdout.strip().splitlines()[-1]
+    )
+    assert at_start == []
+    assert len(after_learning) == 1
+    assert reason == "tested"
 
 
 def test_optional_deps_import_does_not_eagerly_check_embeddings(tmp_path: Path) -> None:
@@ -134,8 +176,8 @@ def test_app_import_does_not_load_legacy_feature_windows(tmp_path: Path) -> None
 
         guards = (
             "tldw_chatbook.UI.STTS_Window",
-            "tldw_chatbook.Utils.Splash_Screens.classic.glitch_reveal",
-            "tldw_chatbook.Utils.Splash_Screens.tech.code_scroll",
+            "tldw_chatbook.UI.Splash_Screens.classic.glitch_reveal",
+            "tldw_chatbook.UI.Splash_Screens.tech.code_scroll",
         )
         print(json.dumps({"loaded": [name for name in guards if name in sys.modules]}))
         """,
@@ -144,6 +186,31 @@ def test_app_import_does_not_load_legacy_feature_windows(tmp_path: Path) -> None
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["loaded"] == []
+
+
+def test_mcp_connection_health_import_keeps_native_cleanup_deferred(
+    tmp_path: Path,
+) -> None:
+    """Ordinary MCP session checks keep native plugin root custody deferred."""
+    result = _run_isolated_python(
+        tmp_path,
+        """
+        import sys
+        from types import SimpleNamespace
+        from Tests import network_guard, real_profile_guard
+
+        network_guard.install()
+        real_profile_guard.install()
+        assert "tldw_chatbook.MCP.connection_ownership" not in sys.modules
+        from tldw_chatbook.MCP.connection_ownership import ConnectionOwnership
+
+        assert not ConnectionOwnership._session_unavailable(SimpleNamespace())
+        assert ConnectionOwnership._session_unavailable(SimpleNamespace(_closed=True))
+        assert "tldw_chatbook.Plugins.data_cleanup" not in sys.modules
+        """,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_tool_pack_facade_export_is_lazy(tmp_path: Path) -> None:
@@ -172,8 +239,20 @@ def test_tool_pack_facade_export_is_lazy(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("barrier_failure", "barrier_error"),
+    [
+        (None, None),
+        ("root", "os_error"),
+        ("parent", "os_error"),
+        ("root", "value_error"),
+        ("parent", "value_error"),
+    ],
+)
 def test_tool_pack_implementation_imports_only_in_deferred_worker(
     tmp_path: Path,
+    barrier_failure: str | None,
+    barrier_error: str | None,
 ) -> None:
     """App import stays cheap; the post-ready worker owns composition and I/O."""
 
@@ -200,7 +279,39 @@ def test_tool_pack_implementation_imports_only_in_deferred_worker(
         )
         before = [name for name in guarded if name in sys.modules]
         root = Path(__import__("os").environ["XDG_DATA_HOME"])
-        app_module.get_user_data_dir = lambda: root
+        # TASK-33011: the tool-pack composition moved to app_service_wiring.
+        import tldw_chatbook.app_service_wiring as wiring_module
+        environment = __import__("os").environ
+        barrier_failure = environment["TOOL_PACK_TEST_BARRIER"] or None
+        barrier_error = environment["TOOL_PACK_TEST_BARRIER_ERROR"] or None
+        receipt_root = root / "tool_pack_receipts"
+        failed_path = {"root": receipt_root, "parent": root}.get(barrier_failure)
+        directory_syncs = []
+        completed_syncs = []
+        injected_failures = []
+        root_resolutions = []
+
+        def receipt_data_root():
+            root_resolutions.append(str(root))
+            # The real worker imported this owner before resolving its root.
+            receipt_module = sys.modules["tldw_chatbook.Tool_Packs.receipt_store"]
+            store = receipt_module.ToolPackReceiptStore
+            real_sync = store._fsync_directory
+
+            def sync_directory(path):
+                directory_syncs.append(str(path))
+                if path == failed_path:
+                    injected_failures.append(str(path))
+                    if barrier_error == "value_error":
+                        raise ValueError("windows_path_too_long")
+                    raise OSError("controlled_receipt_directory_barrier")
+                real_sync(path)
+                completed_syncs.append(str(path))
+
+            store._fsync_directory = staticmethod(sync_directory)
+            return root
+
+        wiring_module.get_user_data_dir = receipt_data_root
 
         class Registry:
             def __init__(self, guard): self.guard = guard
@@ -244,9 +355,24 @@ def test_tool_pack_implementation_imports_only_in_deferred_worker(
             "before": before,
             "after": after,
             "attached": fake.tool_pack_service is not None and registry.guard is not None,
-            "root": str(fake.tool_pack_service.receipt_root),
+            "root": (
+                str(fake.tool_pack_service.receipt_root)
+                if fake.tool_pack_service is not None else None
+            ),
+            "unavailable_reason": fake.tool_pack_service_unavailable_reason,
+            "reconciliation_reason": fake.tool_pack_receipt_reconciliation_unavailable_reason,
+            "guard_active": bootstrap.active_guard is not None,
+            "guard_unchanged": registry.guard is bootstrap,
+            "directory_syncs": directory_syncs,
+            "completed_syncs": completed_syncs,
+            "injected_failures": injected_failures,
+            "root_resolutions": root_resolutions,
         }))
         """,
+        extra_env={
+            "TOOL_PACK_TEST_BARRIER": barrier_failure or "",
+            "TOOL_PACK_TEST_BARRIER_ERROR": barrier_error or "",
+        },
     )
 
     assert result.returncode == 0, result.stderr
@@ -261,8 +387,36 @@ def test_tool_pack_implementation_imports_only_in_deferred_worker(
         "tldw_chatbook.Tool_Packs.receipt_store",
         "tldw_chatbook.Tool_Packs.removal",
     ]
+    receipt_root = tmp_path / "data" / "tool_pack_receipts"
+    expected_syncs = [str(receipt_root)]
+    if barrier_failure != "root":
+        expected_syncs.append(str(receipt_root.parent))
+    assert payload["directory_syncs"] == expected_syncs
+    assert payload["completed_syncs"] == (
+        expected_syncs[:-1] if barrier_failure is not None else expected_syncs
+    )
+    assert payload["root_resolutions"] == [str(receipt_root.parent)]
+    failed_path = {"root": receipt_root, "parent": receipt_root.parent}.get(
+        barrier_failure
+    )
+    assert payload["injected_failures"] == (
+        [str(failed_path)] if barrier_failure is not None else []
+    )
+    if barrier_failure is not None:
+        # Every mandatory root/parent barrier refusal must prevent activation.
+        assert payload["attached"] is False
+        assert payload["root"] is None
+        assert payload["unavailable_reason"] == "composition_unavailable"
+        assert payload["reconciliation_reason"] == "not_run"
+        assert payload["guard_active"] is False
+        assert payload["guard_unchanged"] is True
+        return
     assert payload["attached"] is True
     assert payload["root"] == str(tmp_path / "data" / "tool_pack_receipts")
+    assert payload["unavailable_reason"] is None
+    assert payload["reconciliation_reason"] is None
+    assert payload["guard_active"] is True
+    assert payload["guard_unchanged"] is True
 
 
 @pytest.mark.parametrize(("enabled", "expected_tasks"), [(False, 0), (True, 1)])
@@ -486,6 +640,7 @@ async def test_deferred_migration_is_single_flight(monkeypatch) -> None:
 
     migration = SimpleNamespace(
         ready=True,
+        writes_enabled=True,  # TASK-33620.8: the driver gates on the switch
         migrate_idle_unit=lambda: LegacyMigrationBatchResult(
             state=LegacyMigrationState.COMPLETE
         ),
@@ -538,6 +693,7 @@ async def test_deferred_migration_retries_exceptions_with_bounded_backoff(
     fake_app = SimpleNamespace(
         citation_legacy_migration_service=SimpleNamespace(
             ready=True,
+            writes_enabled=True,  # TASK-33620.8
             migrate_idle_unit=migrate_idle_unit,
         ),
         loguru_logger=Mock(),
@@ -583,6 +739,7 @@ async def test_deferred_migration_backs_off_running_guard_failures(
     fake_app = SimpleNamespace(
         citation_legacy_migration_service=SimpleNamespace(
             ready=True,
+            writes_enabled=True,  # TASK-33620.8
             migrate_idle_unit=migrate_idle_unit,
         ),
         loguru_logger=Mock(),
@@ -646,6 +803,7 @@ async def test_deferred_migration_isolates_terminal_failures_and_drains_later_wo
     fake_app = SimpleNamespace(
         citation_legacy_migration_service=SimpleNamespace(
             ready=True,
+            writes_enabled=True,  # TASK-33620.8
             migrate_idle_unit=migrate_idle_unit,
         ),
         loguru_logger=logger,
@@ -682,7 +840,9 @@ async def test_deferred_migration_rechecks_disabled_policy_between_units() -> No
         calls = 0
 
         @property
-        def ready(self) -> bool:
+        def writes_enabled(self) -> bool:
+            # TASK-33620.8: the driver re-checks the canonical-write switch;
+            # key readiness is acquired inside each unit (first use).
             return self.enabled
 
         def migrate_idle_unit(self):
@@ -701,7 +861,14 @@ async def test_deferred_migration_rechecks_disabled_policy_between_units() -> No
     assert migration.calls == 1
 
 
+# bootstrap_profile (TASK-33260): these build real config/DB owners, whose
+# reads go through the ADR-126 config admission. Under the per-test env
+# redirect the admission fails closed with
+# RecoveryRequired("raw_source_selection_changed") before the test body runs,
+# which masked every assertion below; keeping the collection-time profile lets
+# them report real results.
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_ui_ready_before_nonessential_startup_services_finish(
     monkeypatch,
 ) -> None:
@@ -748,7 +915,7 @@ async def test_ui_ready_before_nonessential_startup_services_finish(
     monkeypatch.setattr(STTSEventHandler, "initialize_stts", blocked_stts_init)
     monkeypatch.setattr(DBStatusManager, "update_db_sizes", blocked_db_size_update)
     monkeypatch.setattr(TldwCli, "perform_media_cleanup", blocked_media_cleanup)
-    monkeypatch.setattr("tldw_chatbook.app.get_cli_setting", test_cli_setting)
+    set_app_global(monkeypatch, "get_cli_setting", test_cli_setting)
 
     app = _build_test_app()
 
@@ -773,6 +940,7 @@ async def test_ui_ready_before_nonessential_startup_services_finish(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_tts_handler_initializes_on_first_use(monkeypatch) -> None:
     """TTS event paths can initialize the handler lazily after startup."""
 
@@ -905,6 +1073,7 @@ async def test_tts_ui_loop_guard_settles_owner_when_its_checks_fail(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_stts_handler_initializes_on_first_use(monkeypatch) -> None:
     """S/TT/S command paths can initialize the handler lazily after startup."""
 

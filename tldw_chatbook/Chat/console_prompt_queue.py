@@ -104,6 +104,28 @@ class QueueMutationStatus(str, Enum):
     SHUTTING_DOWN = "shutting_down"
 
 
+def queue_refusal_copy(result: PromptQueueMutationResult) -> str:
+    """Say why the queue refused a Send, the same on both Send routes.
+
+    TASK-33621.230. The registry gives no detail for a stale revision, a full
+    queue, a closing chat or shutdown; this is the copy the composer shows.
+
+    Args:
+        result: The queue's refusal.
+
+    Returns:
+        The notice copy.
+    """
+    if result.status is QueueMutationStatus.FULL:
+        return (
+            f"Queue full ({result.snapshot.total_count}/{MAX_CONSOLE_QUEUE_ENTRIES}). "
+            "Manage or remove an item."
+        )
+    if result.status is QueueMutationStatus.STALE_REVISION:
+        return "The prompt queue changed. Review it and try again."
+    return result.detail or "This draft could not be queued."
+
+
 class QueueThreadViolation(RuntimeError):
     """Raised when queue state is touched outside its creating thread."""
 
@@ -192,6 +214,7 @@ class QueuedPrompt:
     custody_request: ConsoleTurnCustodyRequest | None = field(
         default=None, repr=False
     )
+    mcp_capture_witness: object | None = field(default=None, repr=False, compare=False)
 
     def __repr__(self) -> str:
         return (
@@ -666,6 +689,9 @@ class ConsolePromptQueueRegistry:
         if not isinstance(admitted_at, (int, float)) or isinstance(admitted_at, bool):
             return None
         self._next_insertion_order += 1
+        from .console_configuration_preparation import pending_mcp_witness
+
+        witness = pending_mcp_witness(custody_request.configuration) if custody_request else None
         prompt = QueuedPrompt(
             entry_id=entry_id,
             text=text,
@@ -673,6 +699,7 @@ class ConsolePromptQueueRegistry:
             insertion_order=self._next_insertion_order,
             admitted_at=float(admitted_at),
             custody_request=custody_request,
+            mcp_capture_witness=witness,
         )
         self._active_entry_ids.add(entry_id)
         return prompt
@@ -839,8 +866,24 @@ class ConsolePromptQueueRegistry:
                 entry_id=entry_id,
             )
         next_request = custody_request
+        if next_request is not None and existing.custody_request is not None:
+            next_request = replace(next_request, configuration=replace(
+                next_request.configuration,
+                prompt_mixins=existing.custody_request.configuration.prompt_mixins,
+            ))
         if next_request is None and existing.custody_request is not None:
             next_request = replace(existing.custody_request, draft=text)
+        from .console_configuration_preparation import pending_mcp_witness
+
+        witness = None
+        if next_request is not None:
+            if (
+                existing.custody_request is not None
+                and next_request.configuration is existing.custody_request.configuration
+            ):
+                witness = existing.mcp_capture_witness
+            else:
+                witness = pending_mcp_witness(next_request.configuration)
         state.waiting[index] = QueuedPrompt(
             entry_id=existing.entry_id,
             text=text,
@@ -848,6 +891,7 @@ class ConsolePromptQueueRegistry:
             insertion_order=existing.insertion_order,
             admitted_at=existing.admitted_at,
             custody_request=next_request,
+            mcp_capture_witness=witness,
         )
         self._bump(state)
         return self._result(
@@ -984,6 +1028,16 @@ class ConsolePromptQueueRegistry:
                 claim=state.claimed,
             )
 
+    def owns_claimed_prompt(self, session_id, prompt):
+        """Check the exact current in-memory claim without invoking callbacks."""
+        with self._lock:
+            state = self._states.get(session_id)
+            return bool(
+                state is not None
+                and state.claimed is not None
+                and state.claimed.prompt is prompt
+            )
+
     def bind_claimed_preparation(
         self,
         session_id: str,
@@ -1067,8 +1121,23 @@ class ConsolePromptQueueRegistry:
         *,
         entry_id: str,
         preparation_id: str,
+        live_chain_owns_claim: bool = False,
     ) -> PromptQueueMutationResult:
-        """Settle an exact committed claim even after its live chain vanished."""
+        """Settle an exact committed claim, with or without its live chain.
+
+        Args:
+            session_id: Session owning the claim.
+            entry_id: The exact claimed entry the durable commit accepted.
+            preparation_id: The preparation bound to that claim.
+            live_chain_owns_claim: True when the coordinator's live chain is
+                still draining this exact claim. That chain keeps its
+                reservation and advances to the next entry after the turn,
+                so settling must not pause it. Only a detached settlement
+                (no live owner left to advance later work) pauses waiting
+                entries for explicit user action (TASK-33621.19: pausing on
+                the live path halted every multi-entry queue as FAILED after
+                its first successful turn).
+        """
 
         self._assert_owner_thread()
         session_id = self._session_id(session_id)
@@ -1107,11 +1176,13 @@ class ConsolePromptQueueRegistry:
             self._active_entry_ids.discard(entry_id)
             state.claimed = None
             state.claimed_preparation_id = None
-            if state.waiting:
+            # A live owner settles exactly like ``settle_claim``: mode and
+            # reservation stay with the chain that is still draining.
+            if not live_chain_owns_claim and state.waiting:
                 state.mode = PromptQueueMode.PAUSED
                 state.pause_reason = PromptQueuePauseReason.FAILED
                 state.reservation = PromptQueueReservation.RELEASED
-            else:
+            elif not live_chain_owns_claim:
                 state.reservation = PromptQueueReservation.RELEASED
                 self._finalize_released_empty_state(state)
             self._bump(state)
@@ -1457,6 +1528,7 @@ class ConsolePromptQueueRegistry:
 
 
 __all__ = [
+    "queue_refusal_copy",
     "MAX_CONSOLE_QUEUE_ENTRIES",
     "MAX_CONSOLE_QUEUED_PROMPT_LENGTH",
     "PROMPT_PREVIEW_CELL_BUDGET",

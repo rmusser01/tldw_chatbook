@@ -19,7 +19,6 @@ from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import quote
 
-from tldw_chatbook.DB import private_sqlite_files
 from tldw_chatbook.DB.private_sqlite_process import (
     HELPER_ADMISSION,
     HelperLease,
@@ -114,6 +113,16 @@ _PRIVATE_MEMORY_AND_READ_ONLY = frozenset(
 )
 
 _SQLITE_OWNER_POLICIES = {
+    "plugins.registry": SQLiteOwnerPolicy(
+        "tldw_chatbook/Plugins/registry",
+        _PRIVATE_MEMORY_AND_READ_ONLY,
+        "Private plugin intent and process recovery metadata; disk mutation requires the runtime owner.",
+    ),
+    "recovery.plugins.registry": SQLiteOwnerPolicy(
+        "tldw_chatbook/Plugins/backup", _PRIVATE_AND_READ_ONLY,
+        "Installed plugin registry snapshot; restored plugins stay inactive until authority recovery.",
+        centralized_backup_allowed=True, preserve_read_only_source_mode=True, recovery_capture_allowed=True,
+    ),
     "recovery.credentials": SQLiteOwnerPolicy(
         "tldw_chatbook/Backup_Recovery/credentials",
         _PRIVATE_FILE,
@@ -130,7 +139,7 @@ _SQLITE_OWNER_POLICIES = {
         "Restricted disposable Chroma candidate metadata with copied WAL visibility; never a live root.",
     ),
     "recovery.validation_schema": SQLiteOwnerPolicy(
-        "tldw_chatbook/Backup_Recovery/sqlite_validation",
+        "tldw_chatbook/DB/recovery_workflow_schema",
         _MEMORY,
         "Installed SQL only, in-memory reference for exact physical schema metadata.",
     ),
@@ -156,6 +165,12 @@ _SQLITE_OWNER_POLICIES = {
         _READ_ONLY_URI,
         "Native launch discovers pending agent results without creating, "
         "migrating, or reconciling the runs database (ADR-135).",
+    ),
+    "agents.full_agent_tools_upgrade": SQLiteOwnerPolicy(
+        "tldw_chatbook/Agents/full_agent_tools_upgrade",
+        _READ_ONLY_URI,
+        "The one-time light-surface upgrade reads whether the existing runs "
+        "database shows agent use, without creating, migrating or writing it.",
     ),
     "config.server_sqlite_parent": SQLiteOwnerPolicy(
         "tldw_chatbook/config",
@@ -207,6 +222,18 @@ _SQLITE_OWNER_POLICIES = {
         _PRIVATE_FILE,
         "ensure_site_configs_schema declares site_configs on a caller-supplied "
         "path without opening the whole SubscriptionsDB.",
+    ),
+    "recovery.operations.dreams": SQLiteOwnerPolicy(
+        "tldw_chatbook/DB/recovery_dreams_guardian", _PRIVATE_AND_READ_ONLY,
+        "Installed Dreams history snapshot; restored behavior remains inactive.",
+        centralized_backup_allowed=True, preserve_read_only_source_mode=True,
+        recovery_capture_allowed=True,
+    ),
+    "recovery.operations.guardian": SQLiteOwnerPolicy(
+        "tldw_chatbook/DB/recovery_dreams_guardian", _PRIVATE_AND_READ_ONLY,
+        "Installed local Guardian snapshot; restored behavior remains inactive.",
+        centralized_backup_allowed=True, preserve_read_only_source_mode=True,
+        recovery_capture_allowed=True,
     ),
     "recovery.operations.workspaces": SQLiteOwnerPolicy(
         "tldw_chatbook/DB/recovery_operations", _PRIVATE_AND_READ_ONLY,
@@ -390,6 +417,11 @@ _SQLITE_OWNER_POLICIES = {
         _PRIVATE_OR_MEMORY,
         "Prompts owns private file and in-memory primary databases.",
     ),
+    "db.workspace_project_index": SQLiteOwnerPolicy(
+        "tldw_chatbook/DB/Workspace_Project_Index_DB",
+        _PRIVATE_FILE,
+        "Rebuildable per-binding keyword cache; excluded from backup and sync.",
+    ),
     "db.rag_indexing": SQLiteOwnerPolicy(
         "tldw_chatbook/DB/RAG_Indexing_DB",
         _PRIVATE_OR_MEMORY,
@@ -447,14 +479,14 @@ _SQLITE_OWNER_POLICIES = {
         "unchanged (`db.base` allows exactly the same two).",
     ),
     "personal_context.repository": SQLiteOwnerPolicy(
-        "tldw_chatbook/Personal_Context/repository",
-        _PRIVATE_AND_READ_ONLY,
-        "The encrypted Personal Context repository owns one private local database.",
-        preserve_read_only_source_mode=True,
+        "tldw_chatbook/Personal_Context/repository", _PRIVATE_AND_READ_ONLY,
+        "The encrypted Personal Context repository owns one private local database.", preserve_read_only_source_mode=True,
     ),
+    "recovery.personal_context.repository": SQLiteOwnerPolicy(  # TASK-40134/40135
+        "tldw_chatbook/Personal_Context/recovery", _PRIVATE_MEMORY_AND_READ_ONLY, "Personal Context repository snapshot; ciphertext only, its key travels as an encrypted credential record.",
+        centralized_backup_allowed=True, preserve_read_only_source_mode=True, recovery_capture_allowed=True),
     "personal_context.interview_drafts": SQLiteOwnerPolicy(
-        "tldw_chatbook/Personal_Context/interview_draft_repository",
-        _PRIVATE_FILE,
+        "tldw_chatbook/Personal_Context/interview_draft_repository", _PRIVATE_FILE,
         "Encrypted interview drafts are local-only and excluded from centralized backup.",
     ),
     "rag.chachanotes_keyword_leg": SQLiteOwnerPolicy(
@@ -488,22 +520,6 @@ _SQLITE_OWNER_POLICIES = {
         "tldw_chatbook/runtime_policy/server_parity_state",
         _PRIVATE_FILE,
         "Server parity repositories use file-backed storage below this parent.",
-    ),
-    "settings.bulk_backup": SQLiteOwnerPolicy(
-        "tldw_chatbook/UI/Tools_Settings_Window",
-        _PRIVATE_AND_READ_ONLY,
-        "Settings bulk backup reads a checked source into a private target.",
-        centralized_backup_allowed=True,
-    ),
-    "settings.integrity": SQLiteOwnerPolicy(
-        "tldw_chatbook/UI/Tools_Settings_Window",
-        _READ_ONLY_URI,
-        "Settings integrity checks require validated read-only access.",
-    ),
-    "settings.vacuum": SQLiteOwnerPolicy(
-        "tldw_chatbook/UI/Tools_Settings_Window",
-        _PRIVATE_FILE,
-        "Settings VACUUM requires a checked writable private database.",
     ),
     "sync.notes_mirror": SQLiteOwnerPolicy(
         "tldw_chatbook/Sync_Interop/notes_mirror",
@@ -871,7 +887,7 @@ def _prepare_posix_artifact_generation(
     _pin_job: _SQLiteSourcePinJob | None = None,
 ) -> bool:
     if _pin_job is None:
-        parent_fd, leaf = private_paths._open_verified_parent(
+        parent_fd, leaf = private_paths._artifact_parent(
             selected,
             missing_leaf_allowed=create_if_missing,
         )
@@ -1145,7 +1161,7 @@ def _prepare_posix_artifact_generation(
                 os.close(writable_fd)
             if file_fd >= 0:
                 os.close(file_fd)
-            os.close(parent_fd)
+            private_paths._release_artifact_parent(parent_fd)
 
 
 def _prepare_posix_artifact(
@@ -1438,7 +1454,7 @@ class _SQLiteAdmissionOutcome:
 def _independent_sqlite_helpers() -> Iterator[None]:
     """Keep outer raw ownership live while independently admitted SQLite opens."""
     raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
-    discover = getattr(raw, "_runtime_operation", None)
+    discover = getattr(raw, "runtime_operation", None)
     previous = discover() if discover is not None else None
     if previous is None:
         yield
@@ -1451,7 +1467,7 @@ def _independent_sqlite_helpers() -> Iterator[None]:
     finally:
         primary = sys.exception()
         try:
-            raw._check(previous)
+            raw.check(previous)
         except BaseException as cleanup:
             if primary is not None and (
                 not isinstance(primary, Exception) or isinstance(cleanup, Exception)
@@ -1575,10 +1591,10 @@ def _with_storage_admission(function):
                             participant = getattr(lease, "resource_participant", None)
                             if participant is not None:
                                 from tldw_chatbook.Backup_Recovery.participants import (
-                                    _retired_core_connections,
+                                    retired_core_connections,
                                 )
 
-                                _retired_core_connections.add(self)
+                                retired_core_connections.add(self)
                                 participant.connections.pop(self, None)
                                 lease.resource_participant = None
                             storage._changed.notify_all()
@@ -1863,17 +1879,17 @@ def _connect_registered_sqlite(
             )
             if private_paths._WINDOWS_PLATFORM:
                 deadline.remaining(5.0)
-                _prepare_artifact(
-                    selected, writable=request.writable,
-                    create_if_missing=request.create_if_missing,
-                    enforce_private_mode=not request.preserve_source_mode,
-                )
-                for suffix in _SIDECAR_SUFFIXES:
-                    _prepare_artifact(
-                        Path(f"{selected}{suffix}"), writable=request.writable,
-                        create_if_missing=False, optional=True,
-                        enforce_private_mode=not request.preserve_source_mode,
-                    )
+                # One checked walk to the folder serves the database and its
+                # three sidecar names (TASK-40608); each file is still checked.
+                with private_paths._one_artifact_parent(selected):
+                    for suffix in ("", *_SIDECAR_SUFFIXES):
+                        _prepare_artifact(
+                            Path(f"{selected}{suffix}") if suffix else selected,
+                            writable=request.writable,
+                            create_if_missing=request.create_if_missing and not suffix,
+                            optional=bool(suffix),
+                            enforce_private_mode=not request.preserve_source_mode,
+                        )
             else:
                 prepare_in_helper(request, reservation=envelope, deadline=deadline)
             deadline.remaining(5.0)
@@ -1937,6 +1953,21 @@ def connect_private_sqlite(
     )
 
 
+def _connect_recovery_candidate(
+    candidate: Path, *, writable: bool
+) -> sqlite3.Connection:
+    return _connect_registered_sqlite(
+        "recovery.validation",
+        candidate,
+        read_only=not writable,
+        must_exist=True,
+        immutable=not writable,
+        isolation_level=None,
+        cached_statements=0,
+        timeout=0,
+    )
+
+
 @contextlib.contextmanager
 def open_recovery_validation(
     owner_id: str,
@@ -1960,18 +1991,8 @@ def open_recovery_validation(
     )
 
     _installed_owner(owner_id)
-    with contextlib.closing(
-        _connect_registered_sqlite(
-            "recovery.validation",
-            candidate,
-            read_only=not writable,
-            must_exist=True,
-            immutable=not writable,
-            isolation_level=None,
-            cached_statements=0,
-            timeout=0,
-        )
-    ) as connection:
+    connection = _connect_recovery_candidate(candidate, writable=writable)
+    with contextlib.closing(connection):
         restrictions = _restrict_connection(connection, cancel)
         with _recovery_restriction_scope(connection, restrictions):
             yield (connection, restrictions) if with_restrictions else connection
@@ -2718,6 +2739,7 @@ def _backup_pages(
     *,
     restore: bool,
     progress_guard: Callable[[], None] | None = None,
+    pages: int = 1,
 ) -> None:
     def abort_busy(status: int, _remaining: int, _total: int) -> None:
         if status in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
@@ -2732,7 +2754,7 @@ def _backup_pages(
 
     source.backup(
         destination,
-        pages=1,
+        pages=pages,
         progress=abort_busy,
         sleep=0.0,
     )

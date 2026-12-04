@@ -42,6 +42,7 @@ import random
 from typing import Any, Dict, List, Union, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 from xml.dom import minidom
+
 # Stdlib ElementTree for document BUILDING only (`Element`/
 # `SubElement`/`tostring`/`ElementTree` have no defusedxml
 # counterparts, and a tree we construct ourselves carries no
@@ -56,12 +57,6 @@ import xml.etree.ElementTree as xET
 # 3rd-Party Imports
 from defusedxml.ElementTree import fromstring as _safe_fromstring
 from defusedxml.ElementTree import parse as _safe_parse
-# A refusal is NOT an `xET.ParseError`: `DefusedXmlException` subclasses
-# `ValueError`, `ParseError` subclasses `SyntaxError`. Both sitemap entry
-# points below document an empty result for bad input, so both must catch
-# it -- otherwise hardening the parser converted "hostile sitemap" from a
-# silent success into an uncaught exception in the caller.
-from defusedxml.common import DefusedXmlException
 
 #
 # External Libraries
@@ -200,12 +195,15 @@ from tldw_chatbook.Web_Scraping.exceptions import (  # noqa: E402
     TimeoutError as ScrapingTimeoutError,
 )
 
+
 #
 #######################################################################################################################
 # Function Definitions
 #
 def load_and_log_configs():
     return {}
+
+
 # FIXME - Add a config file option/check for the user agent
 web_scraping_user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -468,6 +466,15 @@ async def scrape_article(
             "web_scraper_retry_count", 3
         )
         retries = scrape_retry_count
+        # TASK-38603: ``retries = 0`` used to make ``range(0)`` skip the
+        # loop entirely and fall through to ``return ""`` -- a config typo
+        # masquerading as an empty page. Fail loudly instead: the retry
+        # count must be an integer >= 1.
+        if not isinstance(retries, int) or retries < 1:
+            raise ValueError(
+                "web_scraper.web_scraper_retry_count must be an integer >= 1, "
+                f"got {scrape_retry_count!r}"
+            )
         # Load retry timeout value from config
         web_scraper_retry_timeout = loaded_config["web_scraper"].get(
             "web_scraper_retry_timeout", 60
@@ -508,9 +515,7 @@ async def scrape_article(
                         await stealth_async(page)
 
                     # Navigate to the URL
-                    await check_url_or_raise_async(
-                        url, trusted_origins=trusted_origins
-                    )
+                    await check_url_or_raise_async(url, trusted_origins=trusted_origins)
                     nav_response = await page.goto(
                         url, wait_until="domcontentloaded", timeout=timeout_ms
                     )
@@ -544,6 +549,21 @@ async def scrape_article(
                 )
                 error_type = "timeout"
                 last_error = ScrapingTimeoutError(f"Page load timeout for {url}")
+
+                # TASK-38603: this branch used to fall through to the next
+                # attempt with no backoff and, after the final timeout,
+                # silently ``return ""`` from the bottom of the loop. Back
+                # off and raise exactly like the generic error branch so a
+                # timed-out URL reports failure instead of empty content.
+                if attempt < retries - 1:
+                    logging.info(f"Retrying in {2 * (attempt + 1)} seconds...")
+                    await asyncio.sleep(2 * (attempt + 1))  # Exponential backoff
+                else:
+                    logging.error("Max retries reached, giving up on this URL.")
+                    log_counter(
+                        "html_fetch_error", labels={"url": url, "error": error_type}
+                    )
+                    raise MaxRetriesExceededError(url, retries, last_error)
 
             except EgressBlockedError as e:
                 logging.warning(f"Navigation blocked by egress policy: {e}")
@@ -884,38 +904,98 @@ def scrape_and_no_summarize_then_ingest(url, keywords, custom_article_title):
         return f"Failed to process URL {url}: {str(e)}"
 
 
+def _sitemap_log_name(source: str) -> str:
+    """A sitemap source safe to name in a persistent log.
+
+    Without this, every refusal logged the same "Error parsing sitemap" line
+    and nothing said which import or fetch produced it (Qodo review of
+    #2800). What may be logged is narrower than the source itself:
+
+    * A URL keeps only scheme, host and path. Userinfo carries credentials
+      and the query carries tokens; neither belongs in a persistent sink.
+    * A local path keeps only its basename -- a full path under the user's
+      home is exactly what ``scripts/check_profile_owned_paths.py`` polices.
+
+    Args:
+        source: The sitemap URL or local file path the caller supplied.
+
+    Returns:
+        A short, attributable label. Never the raw source.
+    """
+    parsed = urlparse(source)
+    if parsed.scheme in ("http", "https"):
+        return f"{parsed.scheme}://{parsed.hostname or ''}{parsed.path}"
+    return os.path.basename(source) or "<unnamed>"
+
+
 def scrape_from_filtered_sitemap(sitemap_file: str, filter_function) -> list:
     """
     Scrape articles from a sitemap file, applying an additional filter function.
 
-    :param sitemap_file: Path to the sitemap file. Caller-supplied, so it goes
-        through the central validator before the parser opens it: without that
-        step `../../` walked out of the intended directory and an embedded NUL
-        escaped as an uncaught ValueError from `open()`.
+    :param sitemap_file: Path to the sitemap file. Rejected by
+        `Utils.path_validation` -- and the file never opened -- if it is a
+        traversal spelling or does not exist (shell metacharacters are legal
+        file-name characters and pass since TASK-38227).
     :param filter_function: A function that takes a URL and returns True if it should be scraped
-    :return: List of scraped articles
+    :return: List of scraped articles (empty if the path or the XML is refused)
     """
+    # The LOCAL path is caller-controlled and used to reach `_safe_parse`
+    # unvalidated (Qodo review of #2800), so traversal spellings and
+    # out-of-scope absolute paths were opened as-is. This is the one place
+    # the local branch reads the filesystem -- `scrape_and_convert_with_
+    # filter` forwards its `source` straight here -- so the guard belongs
+    # here and covers both. The URL branch is untouched: it goes to
+    # `scrape_from_sitemap`, which fetches rather than opens.
+    #
+    # `validate_path_simple` (not `validate_path`) is the right mode: there
+    # is no app-owned sitemap directory to confine to -- a user may keep a
+    # sitemap anywhere -- which is the same reasoning `UI/Evals/snippet_
+    # editor.py` and `Character_Chat_Lib.parse_character_card` document for
+    # their user-chosen files.
     try:
         sitemap_path = validate_path_simple(sitemap_file, require_exists=True)
     except ValueError:
-        logging.error("Refusing to parse sitemap: rejected path")
+        # The reason is NOT logged: `validate_path_simple`'s catch-all
+        # message embeds the rejected path, which is exactly what
+        # `_sitemap_log_name` exists to keep out of a persistent sink.
+        logging.error(
+            f"Refused sitemap path {_sitemap_log_name(sitemap_file)}: "
+            "failed path validation"
+        )
         return []
 
+    # PARSE only. `ValueError` is a broad net -- it is how defusedxml's
+    # `EntitiesForbidden` refusal arrives, since that is not an
+    # `ET.ParseError` -- so the block it guards must hold nothing else.
+    # `filter_function` is CALLER-SUPPLIED code (Qodo review of #2800):
+    # running it under this handler reported any `ValueError` it raised as
+    # "Error parsing sitemap" and returned an empty list, so a broken filter
+    # looked like an empty sitemap.
     try:
-        tree = _safe_parse(str(sitemap_path))
+        tree = _safe_parse(sitemap_path)
         root = tree.getroot()
-
-        articles = []
-        for url in root.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc"):
-            if filter_function(url.text):
-                article_data = scrape_article(url.text)
-                if article_data:
-                    articles.append(article_data)
-
-        return articles
-    except (xET.ParseError, DefusedXmlException) as e:
-        logging.error(f"Error parsing sitemap: {type(e).__name__}")
+    except (xET.ParseError, ValueError) as e:
+        # Type only, never the message: `EntitiesForbidden` names the
+        # offending ENTITY, i.e. text the hostile document chose, and this
+        # sink is persistent (`local_watchlists_service._check_url_isolated`
+        # states the rule). The file's BASENAME is safe and is what
+        # attributes the failure when several imports refuse alike; the
+        # directory is not logged, because a full local path in a persistent
+        # sink is what the profile-owned-path census exists to police.
+        logging.error(
+            f"Error parsing sitemap {_sitemap_log_name(sitemap_file)}: "
+            f"{type(e).__name__}"
+        )
         return []
+
+    articles = []
+    for url in root.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc"):
+        if filter_function(url.text):
+            article_data = scrape_article(url.text)
+            if article_data:
+                articles.append(article_data)
+
+    return articles
 
 
 def is_content_page(url: str) -> bool:
@@ -1053,7 +1133,9 @@ def scrape_by_url_level(base_url: str, level: int) -> list:
     return [article for link in filtered_links if (article := scrape_article(link))]
 
 
-def scrape_from_sitemap(sitemap_url: str, *, trusted_origins: frozenset[str] = frozenset()) -> list:
+def scrape_from_sitemap(
+    sitemap_url: str, *, trusted_origins: frozenset[str] = frozenset()
+) -> list:
     """Scrape articles from a sitemap URL.
 
     (TASK-19556 (c)) This used to compute ``origin_set(sitemap_url)`` and use
@@ -1081,6 +1163,12 @@ def scrape_from_sitemap(sitemap_url: str, *, trusted_origins: frozenset[str] = f
         or could not be parsed (malformed, or refused by the hardened
         parser).
     """
+    # Fetch and PARSE only. `ValueError` is a broad net -- it is how
+    # defusedxml's `EntitiesForbidden` refusal arrives, since that is not an
+    # `ET.ParseError` -- so the block it guards must contain nothing but the
+    # parse. Scraping under it too (Qodo review of #2800) turned any
+    # `ValueError` raised while scraping an article into "Error parsing
+    # sitemap" plus a successful-looking empty result.
     try:
         response = guarded_fetch_requests(
             sitemap_url,
@@ -1090,24 +1178,29 @@ def scrape_from_sitemap(sitemap_url: str, *, trusted_origins: frozenset[str] = f
         )
         response.raise_for_status()
         root = _safe_fromstring(response.content)
-
-        return [
-            article
-            for url in root.findall(
-                ".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
-            )
-            if (article := scrape_article(url.text))
-        ]
     except (EgressBlockedError, EgressFetchError) as e:
         logging.error(f"Sitemap fetch blocked or too large: {e}")
+        return []
+    except (xET.ParseError, ValueError) as e:
+        # A refused sitemap yields no articles, not a crash. Type only --
+        # the refusal message names the entity the hostile document chose,
+        # and this sink is persistent. The URL is safe to name (it is the
+        # operator's own argument) and is what attributes the failure when
+        # several fetches refuse alike.
+        logging.error(
+            f"Error parsing sitemap {_sitemap_log_name(sitemap_url)}: "
+            f"{type(e).__name__}"
+        )
         return []
     except requests.RequestException as e:
         logging.error(f"Error fetching sitemap: {e}")
         return []
-    except (xET.ParseError, DefusedXmlException) as e:
-        # Never the payload: a refused document is attacker-chosen content.
-        logging.error(f"Error parsing sitemap: {type(e).__name__}")
-        return []
+
+    return [
+        article
+        for url in root.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc")
+        if (article := scrape_article(url.text))
+    ]
 
 
 #
@@ -1117,7 +1210,9 @@ def scrape_from_sitemap(sitemap_url: str, *, trusted_origins: frozenset[str] = f
 # Sitemap/Crawling-related Functions
 
 
-def collect_internal_links(base_url: str, *, trusted_origins: frozenset[str] = frozenset()) -> set:
+def collect_internal_links(
+    base_url: str, *, trusted_origins: frozenset[str] = frozenset()
+) -> set:
     """
     Crawl a website and collect all internal links.
 
@@ -1659,7 +1754,10 @@ class ContentMetadataHandler:
         """
         metadata = {
             "url": url,
-            "ingestion_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            # Canonical UTC, matching this class's other copy in
+            # Article_Scraper/utils.py; the naive local spelling this
+            # replaces is on the live scrape_article path (tier-2 S14).
+            "ingestion_date": utc_now_iso(),
             "content_hash": hashlib.sha256(content.encode("utf-8")).hexdigest(),
             "scraping_pipeline": pipeline,
         }
@@ -1884,7 +1982,9 @@ async def recursive_scrape(
                         await asyncio.sleep(random.uniform(delay * 0.8, delay * 1.2))
 
                         article_data = await scrape_article_async(
-                            context, current_url, trusted_origins=_hop_trust(current_url)
+                            context,
+                            current_url,
+                            trusted_origins=_hop_trust(current_url),
                         )
 
                         if article_data and article_data["extraction_successful"]:
@@ -1913,7 +2013,8 @@ async def recursive_scrape(
                                 )
 
                                 links = await page.eval_on_selector_all(
-                                    "a[href]", "(elements) => elements.map(el => el.href)"
+                                    "a[href]",
+                                    "(elements) => elements.map(el => el.href)",
                                 )
                                 for link in links:
                                     child_url = urljoin(base_url, link)

@@ -7,7 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from Tests.UI.test_app_quit_guard import _ConfirmationHarness, _ConfirmationScreen
+from Tests.UI.test_app_quit_guard import (
+    _ConfirmationHarness,
+    _ConfirmationScreen,
+    _OneTabStore,
+)
 from Tests.Workflows import test_session as session_tests
 from Tests.Workflows.test_session import launch, until
 from tldw_chatbook.app import TldwCli
@@ -17,11 +21,14 @@ harness = session_tests.harness
 
 @pytest.fixture
 async def console_runtime(tmp_path):
-    from tldw_chatbook.Agents.run_hooks import RunHooksConfig, RunHooksEngine
+    from Tests.Agents.hook_test_utils import trusted_hook_engine
+    from tldw_chatbook.Agents.run_hooks import RunHooksConfig
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
     runtime = ConsoleRuntime(SimpleNamespace())
-    runtime._run_hooks_engine = RunHooksEngine(RunHooksConfig, lambda: str(tmp_path))
+    runtime._run_hooks_engine = trusted_hook_engine(
+        RunHooksConfig, lambda: str(tmp_path)
+    )
     _ = runtime.voice_promotion_owner  # Exercise an existing reversible quit fence.
     try:
         yield runtime
@@ -40,7 +47,7 @@ def assert_console_reopened(runtime):
 class WorkflowQuitHarness(_ConfirmationHarness):
     _shutdown_workflow_session = TldwCli._shutdown_workflow_session
 
-    async def push_screen_wait(self, dialog):
+    async def _await_quit_prompt(self, dialog):
         return self.decision
 
     def __init__(self, session):
@@ -236,7 +243,7 @@ async def test_confirmation_changes_do_not_cancel_newer_review(harness):
             return True
         return False
 
-    app.push_screen_wait = respond
+    app._await_quit_prompt = respond
     await app._confirm_and_quit()
     assert len(calls) == 2
     assert app.cleanup_calls == 0
@@ -268,8 +275,13 @@ async def test_reconfirmation_abort_restores_same_workflow_owners(
     app._workflow_authoring = authoring
     app.decision = True
     impact = ConsoleLifecycleImpact(1, 0, 0, 0, 0)
+    # TASK-33628.1: quit sums every open tab's close impact; one idle tab.
     console_runtime.set_chat_controller(
-        SimpleNamespace(lifecycle_impact=lambda: impact)
+        SimpleNamespace(
+            lifecycle_impact=lambda **_kwargs: impact,
+            store=_OneTabStore(),
+            pending_round_kinds=lambda _session_id: frozenset(),
+        )
     )
 
     def workflow_changed():

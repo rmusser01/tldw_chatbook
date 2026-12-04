@@ -16,6 +16,9 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     ProviderArtifactTraceProvenance,
     TraceProvenanceSource,
 )
+from tldw_chatbook.Chat.console_trace_redaction import (
+    BUILTIN_PII_RULESET_REVISION_ID,
+)
 from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
@@ -51,6 +54,7 @@ def test_project_turn_witness_rejects_invalid_context_counts(count):
         "missing_tag",
         "wrong_role",
         "wrong_policy",
+        "readable_credential_version",
         "wrong_source",
         "wrong_count",
         "wrong_anchor",
@@ -69,6 +73,15 @@ def test_project_turn_preparation_validates_current_context_and_prior_anchor(
         origin = repository.get_call(cursor, witness.origin_call_id)
         policy = repository.get_policy(cursor, origin.policy_id)
     if scenario == "wrong_policy":
+        # PII settings must match exactly. A different credential version no
+        # longer disagrees (TASK-39123, owner decision 2026-11-06), so it is
+        # the accepted case below, not this one (TASK-42513).
+        policy = replace(
+            _policy(),
+            pii_redaction_enabled=True,
+            pii_ruleset_revision_id=BUILTIN_PII_RULESET_REVISION_ID,
+        )
+    if scenario == "readable_credential_version":
         policy = replace(_policy(), credential_filter_version="credentials-v2")
     context = {
         "role": "assistant" if scenario == "wrong_role" else "user",
@@ -113,7 +126,7 @@ def test_project_turn_preparation_validates_current_context_and_prior_anchor(
     admission = replace(admission, descriptors=descriptors, completed_tool_turn=witness)
     with db.transaction() as cursor:
         before = _compound_storage_snapshot(cursor)
-        if scenario in {"valid", "disabled"}:
+        if scenario in {"valid", "disabled", "readable_credential_version"}:
             boundary = service.prepare_surface_provenance(
                 cursor,
                 admission.projection_checkpoint,
@@ -176,12 +189,23 @@ def test_project_transition_keeps_old_suffix_lineage_and_span_guards(
 
 @pytest.mark.parametrize(
     "scenario",
-    ["valid", "stream_complete", "wrong_surface", "wrong_turn", "wrong_policy"],
+    [
+        "valid",
+        "stream_complete",
+        "wrong_surface",
+        "wrong_turn",
+        "wrong_policy",
+        "fallback_origin",
+    ],
 )
 def test_project_fallback_requires_the_exact_preceding_failed_stream(
     db, repository, scenario
 ):
-    """A fallback response cannot replace artifacts owned by a different stream."""
+    """A fallback response cannot replace artifacts owned by a different stream.
+
+    The witness names the streamed call's run origin, not the fallback's own
+    run (TASK-42534 review); naming the fallback is refused.
+    """
     from tldw_chatbook.Chat.console_trace_models import (
         SemanticRevisionRef,
         TraceCallState,
@@ -269,7 +293,11 @@ def test_project_fallback_requires_the_exact_preceding_failed_stream(
             admission,
             completed_tool_turn=replace(
                 witness,
-                origin_call_id=fallback.call_id,
+                origin_call_id=(
+                    fallback.call_id
+                    if scenario == "fallback_origin"
+                    else witness.origin_call_id
+                ),
                 terminal_call_id=fallback.call_id,
                 project_context_count=0,
             ),

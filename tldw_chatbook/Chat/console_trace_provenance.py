@@ -7,9 +7,9 @@ payload, authority, permission, or a durable copy/fingerprint of message text.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 
@@ -61,8 +61,14 @@ class TraceProvenanceSource(str, Enum):
     SKILL_RENDER = "skill_render"
     WORLD_INFO = "world_info"
     DICTIONARY_TRANSFORM = "dictionary_transform"
+    PROMPT_MIXINS = "prompt_mixins"
     CITATION_EVIDENCE = "citation_evidence"
     PREFILL = "prefill"
+
+
+#: A turn's own context rows: provider-only rows after the user row of the
+#: turn that asked for them, renewed every turn, never replayed in history.
+TURN_CONTEXT_SOURCES = frozenset({TraceProvenanceSource.PROJECT_INSTRUCTION})
 
 
 class TraceOmissionReason(str, Enum):
@@ -77,6 +83,12 @@ class TraceOmissionReason(str, Enum):
     PERSISTENCE_FAILED = "persistence_failed"
     ALIGNMENT_MISMATCH = "alignment_mismatch"
     UNSUPPORTED_REPLACEMENT_SPAN = "unsupported_replacement_span"
+    # A placeholder that one link of a chained replacement leaves in place of
+    # its group; the chain's final link replaces it (ADR-337, 2026-11-06).
+    REPLACEMENT_CHAIN_LINK = "replacement_chain_link"
+    # The marker a fallback rewrite leaves for the leading slot it removes;
+    # projections drop it (ADR-337, 2026-11-24, TASK-42525).
+    SURFACE_SLOT_REMOVED = "surface_slot_removed"
 
 
 class TraceTransformKind(str, Enum):
@@ -95,6 +107,7 @@ class TraceTransformKind(str, Enum):
     MESSAGE_REWRITE = "message_rewrite"
     RUNTIME_GUIDANCE = "runtime_guidance"
     CURRENT_TURN_TEXT = "current_turn_text"
+    PROMPT_MIXINS = "prompt_mixins"
     WINDOWING = "windowing"
 
 
@@ -142,28 +155,44 @@ class ConsoleRouteCaptureDisposition(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class ConsoleRequestRouteRecord:
-    """Capture ownership requirements for one logical request route."""
+    """Capture ownership requirements for one logical request route.
+
+    ``source_marker`` is a stripped source line inside ``source_function``;
+    the census is keyed by function, not line number (TASK-42552).
+    """
 
     route: ConsoleRequestRoute
     gateway: Literal["stream_chat", "complete_auxiliary"]
     rag: RouteRagDisposition
     source_module: str
     source_function: str
-    source_line: int
     source_marker: str
     predicate: str
     capture: ConsoleRouteCaptureDisposition
     actor_chain_required: bool = False
 
 
+#: ``capture`` is what a Capture-On chat's call on the route does today
+#: (``Tests/Chat/test_console_route_census_capture.py`` drives each action).
+#: Edit & resend, Regenerate and Continue are traced as calls of their turn
+#: (ADR-337 amendment 2026-11-26, TASK-42560), and Retry as a new run of it
+#: (amendment 2026-11-29, TASK-42555). Impersonate and citation repair carry no
+#: turn preparation or capture mode, so they dispatch Capture Off (TASK-42552).
+#:
+#: The AGENT_FIRST, TOOL_LOOP, DIRECT_PREFILL and LLAMA_FALLBACK rows describe
+#: a fresh send; those routes take the capture mode of the action they serve.
+#: An agent-path Edit & resend, Regenerate or Continue dispatches a traced
+#: AGENT_FIRST call that names the action; an agent-path Retry dispatches
+#: AGENT_FIRST with capture off. An action with a pinned prefill, or in a chat
+#: whose provider replays its own continuation checkpoints, still sends with
+#: capture off (DIRECT_PREFILL for a prefill).
 CONSOLE_REQUEST_ROUTE_CENSUS = (
     ConsoleRequestRouteRecord(
         ConsoleRequestRoute.FRESH,
         "stream_chat",
         RouteRagDisposition.SOURCE_OR_FRESH_OMISSION,
         "tldw_chatbook/Chat/console_chat_controller.py",
-        "_submit_draft_inner",
-        6750,
+        "_submit_draft_body",
         "route=ConsoleRequestRoute.FRESH,",
         "fresh_submit",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
@@ -173,8 +202,7 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         "stream_chat",
         RouteRagDisposition.RETRY_OMISSION,
         "tldw_chatbook/Chat/console_chat_controller.py",
-        "retry_message",
-        11814,
+        "_retry_message_body",
         "route=ConsoleRequestRoute.RETRY,",
         "retry_requested",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
@@ -184,8 +212,7 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         "stream_chat",
         RouteRagDisposition.RETRY_OMISSION,
         "tldw_chatbook/Chat/console_chat_controller.py",
-        "continue_from_message",
-        11968,
+        "_continue_from_message_body",
         "route=ConsoleRequestRoute.CONTINUE,",
         "continue_requested",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
@@ -196,7 +223,6 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         RouteRagDisposition.RETRY_OMISSION,
         "tldw_chatbook/Chat/console_chat_controller.py",
         "regenerate_message",
-        12102,
         "route=ConsoleRequestRoute.REGENERATE,",
         "regenerate_requested",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
@@ -207,7 +233,6 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         RouteRagDisposition.RETRY_OMISSION,
         "tldw_chatbook/Chat/console_chat_controller.py",
         "edit_and_resend_message",
-        12761,
         "route=ConsoleRequestRoute.EDIT,",
         "edit_and_resend_requested",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
@@ -218,7 +243,6 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         RouteRagDisposition.NOT_APPLICABLE,
         "tldw_chatbook/Chat/console_chat_controller.py",
         "_stream_assistant_response_inner",
-        16055,
         "route=(ConsoleRequestRoute.DIRECT_PREFILL if prefill else route),",
         "direct_prefill_present",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
@@ -227,10 +251,9 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         ConsoleRequestRoute.AGENT_FIRST,
         "stream_chat",
         RouteRagDisposition.AGENT_WAKE_OMISSION,
-        "tldw_chatbook/Chat/console_agent_bridge.py",
-        "chat_call",
-        2619,
-        "ConsoleRequestRoute.AGENT_FIRST",
+        "tldw_chatbook/Chat/console_streaming_request.py",
+        "chat_call_impl",
+        "bridge.ConsoleRequestRoute.AGENT_FIRST",
         "agent_first_wake",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
         actor_chain_required=True,
@@ -239,10 +262,9 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         ConsoleRequestRoute.TOOL_LOOP,
         "stream_chat",
         RouteRagDisposition.AGENT_WAKE_OMISSION,
-        "tldw_chatbook/Chat/console_agent_bridge.py",
-        "chat_call",
-        2621,
-        "else ConsoleRequestRoute.TOOL_LOOP",
+        "tldw_chatbook/Chat/console_streaming_request.py",
+        "chat_call_impl",
+        "else bridge.ConsoleRequestRoute.TOOL_LOOP",
         "agent_tool_loop_iteration",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
         actor_chain_required=True,
@@ -253,21 +275,19 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         RouteRagDisposition.NOT_APPLICABLE,
         "tldw_chatbook/Chat/console_chat_controller.py",
         "_select_post_generation_body",
-        17344,
         "route=ConsoleRequestRoute.CITATION_REPAIR,",
         "citation_repair_required",
-        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
     ),
     ConsoleRequestRouteRecord(
         ConsoleRequestRoute.MANUAL_SUMMARY,
-        "stream_chat",
+        "complete_auxiliary",
         RouteRagDisposition.NOT_APPLICABLE,
-        "tldw_chatbook/Chat/console_chat_controller.py",
-        "summarize_up_to",
-        12277,
-        "route=ConsoleRequestRoute.MANUAL_SUMMARY,",
+        "tldw_chatbook/Chat/console_context_compaction.py",
+        "summarize_manual",
+        "completion, summary_engine = await self._summary_completion(",
         "manual_summary_requested",
-        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
     ),
     ConsoleRequestRouteRecord(
         ConsoleRequestRoute.IMPERSONATE,
@@ -275,18 +295,16 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         RouteRagDisposition.NOT_APPLICABLE,
         "tldw_chatbook/Chat/console_chat_controller.py",
         "impersonate_user_reply",
-        12467,
         "route=ConsoleRequestRoute.IMPERSONATE,",
         "impersonate_requested",
-        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
     ),
     ConsoleRequestRouteRecord(
         ConsoleRequestRoute.AUTO_COMPACTION,
         "complete_auxiliary",
         RouteRagDisposition.NOT_APPLICABLE,
         "tldw_chatbook/Chat/console_context_compaction.py",
-        "compact",
-        483,
+        "_compact_once",
         "route=ConsoleRequestRoute.AUTO_COMPACTION,",
         "automatic_conversation_compaction",
         ConsoleRouteCaptureDisposition.CAPTURE_OFF,
@@ -297,7 +315,6 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         RouteRagDisposition.NOT_APPLICABLE,
         "tldw_chatbook/Chat/console_provider_gateway.py",
         "stream_chat",
-        4063,
         "ConsoleRequestRoute.LLAMA_FALLBACK",
         "llama_fallback_selected",
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
@@ -307,12 +324,15 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
 
 @dataclass(frozen=True, slots=True)
 class GatewayCallsiteRecord:
-    """One AST-discoverable gateway callsite and its preparation ownership."""
+    """One AST-discoverable gateway callsite and its preparation ownership.
+
+    ``route_binding`` is the call's ``route=`` expression, ``**name`` when the
+    route travels in a keyword splat, or ``""`` when the call binds none.
+    """
 
     module: str
     function: str
     gateway: Literal["stream_chat", "complete_auxiliary"]
-    source_line: int
     owner: ConsoleRouteCaptureDisposition
     routes: tuple[ConsoleRequestRoute, ...]
     route_binding: str = ""
@@ -323,16 +343,14 @@ CONSOLE_GATEWAY_CALLSITE_CENSUS = (
         "tldw_chatbook/Chat/console_chat_controller.py",
         "_collect_summary_completion",
         "stream_chat",
-        12521,
-        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
-        (ConsoleRequestRoute.MANUAL_SUMMARY, ConsoleRequestRoute.IMPERSONATE),
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
+        (ConsoleRequestRoute.IMPERSONATE,),
         "route",
     ),
     GatewayCallsiteRecord(
         "tldw_chatbook/Chat/console_chat_controller.py",
         "_run_direct_provider_reply",
         "stream_chat",
-        16804,
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
         (
             ConsoleRequestRoute.FRESH,
@@ -349,34 +367,66 @@ CONSOLE_GATEWAY_CALLSITE_CENSUS = (
         "tldw_chatbook/Chat/console_chat_controller.py",
         "_select_post_generation_body",
         "stream_chat",
-        17340,
-        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
         (ConsoleRequestRoute.CITATION_REPAIR,),
         "ConsoleRequestRoute.CITATION_REPAIR",
     ),
     GatewayCallsiteRecord(
-        "tldw_chatbook/Chat/console_agent_bridge.py",
-        "_consume",
+        "tldw_chatbook/Chat/console_streaming_request.py",
+        "_consume_body",
         "stream_chat",
-        2757,
         ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
         (ConsoleRequestRoute.AGENT_FIRST, ConsoleRequestRoute.TOOL_LOOP),
         "route",
     ),
     GatewayCallsiteRecord(
+        "tldw_chatbook/Chat/console_voice_attempts.py",
+        "_run",
+        "stream_chat",
+        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
+        (ConsoleRequestRoute.FRESH,),
+        "**stream_kwargs",
+    ),
+    # The one auxiliary summary call: automatic compaction (route bound),
+    # manual summary and the controller's summarize_span_as_note (via
+    # summarize_span_to_text), both with no route. All Capture Off, because
+    # complete_auxiliary always admits capture off and refuses a traced route.
+    GatewayCallsiteRecord(
         "tldw_chatbook/Chat/console_context_compaction.py",
-        "compact",
+        "_summary_completion",
         "complete_auxiliary",
-        476,
         ConsoleRouteCaptureDisposition.CAPTURE_OFF,
-        (ConsoleRequestRoute.AUTO_COMPACTION,),
-        "ConsoleRequestRoute.AUTO_COMPACTION",
+        (ConsoleRequestRoute.AUTO_COMPACTION, ConsoleRequestRoute.MANUAL_SUMMARY),
+        "**kwargs",
+    ),
+    GatewayCallsiteRecord(
+        "tldw_chatbook/Chat/response_rules/builder.py",
+        "learn",
+        "complete_auxiliary",
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
+        (),
+        "None",
+    ),
+    GatewayCallsiteRecord(
+        "tldw_chatbook/Chat/response_rules/builder.py",
+        "validate_edit",
+        "complete_auxiliary",
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
+        (),
+        "None",
+    ),
+    GatewayCallsiteRecord(
+        "tldw_chatbook/Chat/response_rules/evaluator.py",
+        "_batch",
+        "complete_auxiliary",
+        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
+        (),
+        "None",
     ),
     GatewayCallsiteRecord(
         "tldw_chatbook/Chat/console_side_chat.py",
         "run",
         "stream_chat",
-        151,
         ConsoleRouteCaptureDisposition.EXCLUDED,
         (),
         "None",
@@ -385,7 +435,6 @@ CONSOLE_GATEWAY_CALLSITE_CENSUS = (
         "tldw_chatbook/Chat/console_visual_evaluation.py",
         "_evaluate_representation",
         "stream_chat",
-        833,
         ConsoleRouteCaptureDisposition.EXCLUDED,
         (),
         "None",
@@ -394,7 +443,6 @@ CONSOLE_GATEWAY_CALLSITE_CENSUS = (
         "tldw_chatbook/Prompt_Management/prompt_improvement_service.py",
         "improve",
         "complete_auxiliary",
-        447,
         ConsoleRouteCaptureDisposition.EXCLUDED,
         (),
         "None",
@@ -403,7 +451,6 @@ CONSOLE_GATEWAY_CALLSITE_CENSUS = (
         "tldw_chatbook/UI/Persona_Modules/personas_preview_controller.py",
         "_consume",
         "stream_chat",
-        775,
         ConsoleRouteCaptureDisposition.EXCLUDED,
         (),
         "None",
@@ -412,10 +459,17 @@ CONSOLE_GATEWAY_CALLSITE_CENSUS = (
         "tldw_chatbook/Character_Chat/character_generation_controller.py",
         "_run",
         "stream_chat",
-        97,
         ConsoleRouteCaptureDisposition.EXCLUDED,
         (),
         "None",
+    ),
+    GatewayCallsiteRecord(
+        "tldw_chatbook/UI/Screens/chat_screen.py",
+        "_test_console_generation",
+        "complete_auxiliary",
+        ConsoleRouteCaptureDisposition.EXCLUDED,
+        (),
+        "",
     ),
 )
 
@@ -455,6 +509,36 @@ class SavedRevisionTraceProvenance:
         SemanticRevisionRef(self.revision_id)
 
 
+#: Actions traced as their own calls (ADR-337 amendment 2026-11-26; Retry since
+#: the amendment of 2026-11-29).
+TRACED_ACTION_ROUTES = frozenset(
+    {
+        ConsoleRequestRoute.RETRY,
+        ConsoleRequestRoute.EDIT,
+        ConsoleRequestRoute.REGENERATE,
+        ConsoleRequestRoute.CONTINUE,
+    }
+)
+#: Routes whose descriptor may name the action they belong to.
+_ACTION_CARRIER_ROUTES = frozenset(
+    {
+        ConsoleRequestRoute.AGENT_FIRST,
+        ConsoleRequestRoute.TOOL_LOOP,
+        ConsoleRequestRoute.LLAMA_FALLBACK,
+    }
+)
+
+
+#: First calls that may dispatch a turn again (TASK-33621.181).
+_REDISPATCH_ROUTES = frozenset(
+    {
+        ConsoleRequestRoute.FRESH,
+        ConsoleRequestRoute.AGENT_FIRST,
+        ConsoleRequestRoute.CONTINUE,
+    }
+)
+
+
 @dataclass(frozen=True, slots=True)
 class RequestRouteTraceProvenance:
     """Content-free logical route annotation outside value-parallel slots."""
@@ -463,10 +547,38 @@ class RequestRouteTraceProvenance:
     predicate: str = ""
     actor_id: str | None = field(default=None, repr=False)
     chain_id: str | None = field(default=None, repr=False)
+    # A spawned child's call: the saved user revision of the spawning turn.
+    # The child's own rows carry no saved revision (TASK-41310).
+    parent_revision_id: str | None = field(default=None, repr=False)
+    # The action whose agent run, or llama.cpp resend, this call belongs to
+    # (ADR-337 amendment 2026-11-26, TASK-42560). A direct call's own route
+    # names its action instead.
+    action: ConsoleRequestRoute | None = field(default=None, repr=False)
+    # A first call that dispatches its turn again when the turn already holds
+    # a call (ADR-337 amendment 2026-11-29, TASK-33621.181): an accepted
+    # send's (the trace card's Retry), or a Resend's. Not part of the route's
+    # identity: a recovered reservation is compared with the request that made
+    # it, marked or not.
+    redispatch: bool = field(default=False, repr=False, compare=False)
+    # A held Retry response: the user's press sends the accepted request again
+    # (ADR-337 amendment 2026-11-30, owner decision 11). Not identity either.
+    held: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.route) is not ConsoleRequestRoute:
             raise ValueError("route must be a ConsoleRequestRoute")
+        if type(self.redispatch) is not bool or (
+            self.redispatch and self.route not in _REDISPATCH_ROUTES
+        ):
+            raise TraceProvenanceAlignmentError("redispatch does not match route")
+        if type(self.held) is not bool or self.held and not self.redispatch:
+            raise TraceProvenanceAlignmentError("held does not match redispatch")
+        if self.action is not None and (
+            self.action not in TRACED_ACTION_ROUTES
+            or self.route not in _ACTION_CARRIER_ROUTES
+            or self.parent_revision_id is not None
+        ):
+            raise TraceProvenanceAlignmentError("action does not match route")
         record = next(
             item for item in CONSOLE_REQUEST_ROUTE_CENSUS if item.route is self.route
         )
@@ -489,6 +601,12 @@ class RequestRouteTraceProvenance:
             raise TraceProvenanceAlignmentError(
                 "actor and chain identity are not valid for this route"
             )
+        if self.parent_revision_id is not None:
+            if not record.actor_chain_required:
+                raise TraceProvenanceAlignmentError(
+                    "a child call needs an actor and chain route"
+                )
+            SemanticRevisionRef(self.parent_revision_id)
 
 
 def request_route_provenance(
@@ -496,6 +614,9 @@ def request_route_provenance(
     *,
     actor_id: str | None = None,
     chain_id: str | None = None,
+    parent_revision_id: str | None = None,
+    action: ConsoleRequestRoute | None = None,
+    redispatch: bool = False,
 ) -> RequestRouteTraceProvenance:
     """Build the structural route descriptor from the closed route census."""
 
@@ -507,6 +628,103 @@ def request_route_provenance(
         record.predicate,
         actor_id=actor_id,
         chain_id=chain_id,
+        parent_revision_id=parent_revision_id,
+        action=action,
+        redispatch=redispatch,
+    )
+
+
+def route_action(record: RequestRouteTraceProvenance) -> ConsoleRequestRoute | None:
+    """Return the traced action a call belongs to, if any (TASK-42560)."""
+    if record.route in TRACED_ACTION_ROUTES:
+        return record.route
+    return record.action
+
+
+def mark_redispatch(request: Any, *, held: bool = False) -> Any:
+    """Mark a frozen Capture-On request as dispatching its turn again.
+
+    Every send's accepted request passes here on the UI loop: a trace card's
+    Retry, or a Retry response that still holds its request, dispatches it
+    again, and the reservation records that only when the turn already holds
+    a call. A route that cannot re-dispatch a turn (a direct prefill) keeps
+    its descriptor.
+
+    Args:
+        request: The frozen ``PreparedConsoleRequest``, or None.
+        held: The user pressed Retry response on the held request.
+
+    Returns:
+        The same request with the mark on its route descriptor (None stays).
+    """
+    if request is None or request.provenance is None:
+        return request
+    return replace(
+        request,
+        provenance=replace(
+            request.provenance,
+            metadata=tuple(
+                replace(item, redispatch=True, held=held)
+                if type(item) is RequestRouteTraceProvenance
+                and item.route in _REDISPATCH_ROUTES
+                else item
+                for item in request.provenance.metadata
+            ),
+        ),
+    )
+
+
+def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
+    """Whether a call dispatches its turn again in a new run (TASK-33621.181).
+
+    A marked first call does, and so does a Retry's own first call.
+    """
+    return record.redispatch or (
+        route_action(record) is ConsoleRequestRoute.RETRY
+        and record.route
+        in {ConsoleRequestRoute.RETRY, ConsoleRequestRoute.AGENT_FIRST}
+    )
+
+
+def carries_redispatch(
+    metadata: Iterable[object], route: ConsoleRequestRoute
+) -> bool:
+    """Whether a run's call on ``route`` carries its request's redispatch mark."""
+    return route is ConsoleRequestRoute.AGENT_FIRST and any(
+        type(item) is RequestRouteTraceProvenance and item.redispatch
+        for item in metadata
+    )
+
+
+def stream_fallback_route_provenance(
+    original: RequestRouteTraceProvenance,
+    *,
+    provider: str,
+    execution_key: str,
+    has_tools: bool,
+) -> RequestRouteTraceProvenance:
+    """Keep generic agent retries on the existing failed-call continuation.
+
+    Direct llama and plain requests retain their established fallback route.
+    The TOOL_LOOP admission still proves the settled prior call and unchanged
+    request surface; this projection grants no adapter authority by itself.
+    """
+    generic = bool(execution_key) and not (
+        provider in {"llama_cpp", "local_llamacpp"} and not has_tools
+    )
+    if generic and original.route in {
+        ConsoleRequestRoute.AGENT_FIRST,
+        ConsoleRequestRoute.TOOL_LOOP,
+    }:
+        return request_route_provenance(
+            ConsoleRequestRoute.TOOL_LOOP,
+            actor_id=original.actor_id,
+            chain_id=original.chain_id,
+            parent_revision_id=original.parent_revision_id,
+            action=original.action,
+        )
+    return request_route_provenance(
+        ConsoleRequestRoute.LLAMA_FALLBACK, action=route_action(original)
     )
 
 
@@ -626,12 +844,20 @@ def _validate_derived_shape(descriptor: DerivedTraceProvenance) -> None:
                 "runtime guidance requires its result/control source and exact guidance inputs"
             )
         return
-    if transform is TraceTransformKind.CURRENT_TURN_TEXT:
+    if transform in {
+        TraceTransformKind.CURRENT_TURN_TEXT,
+        TraceTransformKind.PROMPT_MIXINS,
+    }:
         if (
             len(descriptor.inputs) != 1
             or type(descriptor.inputs[0]) is not SavedRevisionTraceProvenance
             or artifact is None
-            or artifact.source is not TraceProvenanceSource.ACTIVE_REQUEST
+            or artifact.source
+            is not (
+                TraceProvenanceSource.PROMPT_MIXINS
+                if transform is TraceTransformKind.PROMPT_MIXINS
+                else TraceProvenanceSource.ACTIVE_REQUEST
+            )
         ):
             raise TraceProvenanceAlignmentError(
                 "current-turn text requires one saved source and its active artifact"
@@ -660,6 +886,23 @@ def _validate_derived_shape(descriptor: DerivedTraceProvenance) -> None:
         ):
             raise TraceProvenanceAlignmentError(
                 "sidecar attachment artifact contradicts its owner"
+            )
+        return
+    if (
+        transform is TraceTransformKind.MESSAGE_REWRITE
+        and artifact is not None
+        and artifact.source is TraceProvenanceSource.PROVIDER_OVERLAY
+    ):
+        if (
+            len(descriptor.inputs) != 2
+            or type(descriptor.inputs[0]) is not SavedRevisionTraceProvenance
+            or type(descriptor.inputs[1]) is not DerivedTraceProvenance
+            or descriptor.inputs[1].transform
+            is not TraceTransformKind.CONTINUATION_ATTACHMENT
+            or descriptor.inputs[1].inputs != (descriptor.inputs[0],)
+        ):
+            raise TraceProvenanceAlignmentError(
+                "completed replay transform requires its exact saved continuation owner"
             )
         return
     required_artifacts = {
@@ -738,9 +981,21 @@ def current_turn_source_revision_id(descriptor: TraceProvenance) -> str | None:
     """
     if type(descriptor) is SavedRevisionTraceProvenance:
         return descriptor.revision_id
+    if type(descriptor) is DerivedTraceProvenance and descriptor.transform in {
+        TraceTransformKind.CURRENT_TURN_TEXT,
+        TraceTransformKind.PROMPT_MIXINS,
+    }:
+        return descriptor.inputs[0].revision_id
+    return None
+
+
+def completed_replay_source_revision_id(descriptor: TraceProvenance) -> str | None:
+    """Identify only the closed saved-owner/continuation replay derivation."""
     if (
         type(descriptor) is DerivedTraceProvenance
-        and descriptor.transform is TraceTransformKind.CURRENT_TURN_TEXT
+        and descriptor.transform is TraceTransformKind.MESSAGE_REWRITE
+        and descriptor.artifact is not None
+        and descriptor.artifact.source is TraceProvenanceSource.PROVIDER_OVERLAY
     ):
         return descriptor.inputs[0].revision_id
     return None
@@ -817,6 +1072,8 @@ def _descriptor_matches_category(
             for item in descriptor.inputs[1:]
         )
     if type(descriptor) is DerivedTraceProvenance and descriptor.artifact is not None:
+        if descriptor.transform is TraceTransformKind.PROMPT_MIXINS:
+            return TraceProvenanceSource.ACTIVE_REQUEST in artifact_sources
         return descriptor.artifact.source in artifact_sources
     if type(descriptor) is SavedRevisionTraceProvenance:
         return allow_saved
@@ -1113,6 +1370,22 @@ class ConsoleRequestProvenance:
         ):
             raise TraceProvenanceAlignmentError(
                 "trace provenance category mismatch: metadata"
+            )
+        def has_saved(descriptor: TraceProvenance) -> bool:
+            return type(descriptor) is SavedRevisionTraceProvenance or (
+                type(descriptor) is DerivedTraceProvenance
+                and any(has_saved(item) for item in descriptor.inputs)
+            )
+
+        if any(
+            type(item) is RequestRouteTraceProvenance
+            and item.parent_revision_id is not None
+            for item in self.metadata
+        ) and any(has_saved(item) for item in self.flattened_messages()):
+            # TASK-41310: a child's rows are its own; it names the spawning
+            # turn only through its route, never by borrowing saved rows.
+            raise TraceProvenanceAlignmentError(
+                "a child call route cannot carry saved message rows"
             )
         policies: set[FrozenTracePolicy] = set()
 
@@ -1454,7 +1727,8 @@ def trace_provenance_admission_transaction(
         raise TypeError("database must provide a transaction context")
     local = getattr(database, "_local", None)
     if local is not None:
-        active = getattr(local, "transaction_depth", 0) > 0
+        depth_of = getattr(database, "managed_transaction_depth", None)
+        active = callable(depth_of) and depth_of() > 0
         connection = getattr(local, "conn", None)
         active = active or bool(
             connection is not None and getattr(connection, "in_transaction", False)

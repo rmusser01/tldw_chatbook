@@ -22,6 +22,16 @@ selector = Path(os.environ['TLDW_CONFIG_PATH'])
 data = selector.parent.parent / 'data'
 selector.write_text('[general]\nusers_name="test"\n[paths]\ndata_dir="' + str(data) + '"\n')
 selector.chmod(0o600)
+# Compose config before the bind (TASK-41125): importing it reads
+# replacement_data_identity(), which refuses a bound activation that has no
+# committed restore journal, and this synthetic state writes none. Then close
+# the startup lease that import took, as test_activation_notes does, or the
+# first database open refuses with close_owners_before_scope_change.
+from tldw_chatbook import config
+from tldw_chatbook.Backup_Recovery import storage_admission as storage
+startup = storage._startups.pop((os.getpid(), str(bootstrap.default_bootstrap_root())), None)
+if startup is not None:
+    startup.close()
 root = bootstrap.default_bootstrap_root()
 authority = admission_authority(root)
 authority.register('profile', (selector.parent, data))
@@ -35,7 +45,17 @@ with authority.maintenance(('profile',), 2) as session:
 # Simulate the later executor's completed fence; activation requirements survive.
 (root / ('pending-' + bootstrap._key('restore') + '.json')).unlink()
 process_attempts = []
+# Every SQLite open runs the fixed private helper child (9c6dbd2bf0); it is
+# storage, not the execution these scripts forbid (as in test_activation_notes).
+from tldw_chatbook.DB import private_sqlite_process
+helper = str(Path(private_sqlite_process.__file__).with_name('private_sqlite_helper_entry.py').resolve())
 def prevent_execution(event, arguments):
+    # On macOS the helper is spawned (TASK-33620.15.55): its one launch also
+    # raises os.posix_spawn, whose environment is the third argument.
+    if event in ('subprocess.Popen', 'os.posix_spawn') and arguments[1] == [sys.executable, '-I', '-S', helper]:
+        environment = arguments[3] if event == 'subprocess.Popen' else arguments[2]
+        assert environment['_TLDW_PRIVATE_SQLITE_PARENT_PID'] == str(os.getpid())
+        return
     if event in ('subprocess.Popen', 'os.posix_spawn', 'os.system'):
         process_attempts.append(event)
         raise PermissionError('test_process_execution_blocked')
@@ -115,7 +135,8 @@ app.local_llm_provider_catalog_service = SimpleNamespace(refresh_stale_configure
 app._init_providers_models = lambda: None
 app.post_message = lambda *a: None
 app.notify = lambda *a, **k: None
-module.load_settings = lambda: {'model_catalog': {'auto_refresh_enabled': True, 'refresh_consent_recorded': True}}
+import tldw_chatbook.app_feature_glue as glue_module
+glue_module.load_settings = lambda: {'model_catalog': {'auto_refresh_enabled': True, 'refresh_consent_recorded': True}}
 
 async def main():
     if scenario == 'speech':
@@ -124,7 +145,10 @@ async def main():
         TldwCli.schedule_media_cleanup(app)
     elif scenario == 'backfill':
         app.subscriptions_db = SimpleNamespace(close=lambda: None)
-        module.backfill_subscription_items_fts = lambda db: effects.append('backfill')
+        # TASK-33011: app.py imports the backfill driver inside the worker body
+        # (census offset), so patch the defining module the import reads.
+        import tldw_chatbook.Subscriptions.fts_backfill as fts_backfill_module
+        fts_backfill_module.backfill_subscription_items_fts = lambda db: effects.append('backfill')
         TldwCli._backfill_subscription_items_fts(app)
     elif scenario == 'catalog':
         await TldwCli._refresh_model_catalogs(app)

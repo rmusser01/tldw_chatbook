@@ -3,13 +3,15 @@
 import asyncio
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Button, Static
+from textual.widgets import Button, Select, Static
 
 from Tests.private_profile import private_profile_test
+from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 from Tests.UI.test_console_provider_apply_defaults_flow import (
     _console_app,
     _ConsoleFlowHarness,
@@ -71,6 +73,84 @@ def expiring_credential(monkeypatch, tmp_path):
         assert not cache._worker.is_alive()
 
 
+@pytest.fixture
+def credential_reads(monkeypatch, tmp_path):
+    """Count every Claude credential read (TASK-42478); nothing real is read or run.
+
+    A read opens the credential file first. The file is absent here, so each
+    read then asks the Keychain, through a fake ``run`` as on a Mac whose
+    Claude Code login lives there. ``reads()`` is (file reads, spawns), and
+    ``lapse()`` moves the snapshot past its TTL with no edit.
+    """
+    path = tmp_path / "credential.json"
+    cache = subscription._SubscriptionReadinessCache()
+    state = SimpleNamespace(files=[], spawns=[], unexpected=[], monotonic=0.0)
+    monkeypatch.setattr(subscription, "_SUBSCRIPTION_READINESS_CACHE", cache)
+    monkeypatch.setattr(subscription, "_KEYCHAIN_CACHE", None)
+    monkeypatch.setattr(subscription, "DEFAULT_CREDENTIALS_PATH", path)
+    monkeypatch.setattr(subscription, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(
+        subscription,
+        "time",
+        SimpleNamespace(time=time.time, monotonic=lambda: state.monotonic),
+    )
+    original_read = Path.read_text
+
+    def read_text(target, *args, **kwargs):
+        if target == path:
+            state.files.append(target)
+        return original_read(target, *args, **kwargs)
+
+    def security(command, **kwargs):
+        # stdlib `subprocess.run` is patched process-wide: fake only the
+        # Keychain read, and fail anything else rather than fake it.
+        if command[0] != "/usr/bin/security":
+            state.unexpected.append(command)
+            pytest.fail(f"unexpected subprocess.run: {command!r}")
+        state.spawns.append(command[0])
+        return SimpleNamespace(returncode=44, stdout="")
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(subscription.subprocess, "run", security)
+    # After the fake `run`, so monkeypatch's undo never leaves the real `run`
+    # in place while this says "home" (TASK-42477).
+    monkeypatch.setattr(subscription, "_home_is_account_home", lambda: True)
+    state.reads = lambda: (len(state.files), len(state.spawns))
+
+    def lapse():
+        state.monotonic += subscription._KEYCHAIN_TTL_S + 1
+
+    state.lapse = lapse
+    yield state
+    if cache._worker is not None:
+        cache._worker.join(timeout=3)
+        assert not cache._worker.is_alive()
+    # A fail raised on a worker thread may never reach the test.
+    assert not state.unexpected, f"unexpected subprocess.run: {state.unexpected}"
+
+
+async def wait_for_reads(credential_reads, count):
+    """Wait until ``count`` credential reads have read the file and asked the Keychain."""
+    try:
+        async with asyncio.timeout(3):
+            while min(credential_reads.reads()) < count:
+                await asyncio.sleep(0.01)
+    except TimeoutError:
+        pytest.fail(f"expected {count} credential reads, saw {credential_reads.reads()}")
+
+
+async def assert_poll_reads_nothing(credential_reads, polled, reads=(0, 0)):
+    """Let the 0.25 s poll commit its gate (``polled``), run two more ticks, lapse the
+    snapshot and run three more; the read count must stay ``reads``."""
+    async with asyncio.timeout(10):
+        while polled() is None:
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.6)
+    credential_reads.lapse()
+    await asyncio.sleep(0.8)
+    assert credential_reads.reads() == reads
+
+
 async def _wait_for_status(widget, text):
     try:
         async with asyncio.timeout(3):
@@ -78,6 +158,21 @@ async def _wait_for_status(widget, text):
                 await asyncio.sleep(0.01)
     except TimeoutError:
         pytest.fail(f"Expected {text!r}; rendered {str(widget.renderable)!r}")
+
+
+async def _held_reread_keeps(credential, widget, text):
+    """Wait for the lapsed snapshot's re-read, then hold it past a poll tick.
+
+    TASK-38948: while the re-read is held the widget must keep ``text`` (the
+    last observed state) and never show the never-read "Checking Claude".
+    """
+    async with asyncio.timeout(3):
+        while len(credential.readers) < 2:
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.3)  # More than one 0.25 s credential poll.
+    rendered = str(widget.renderable)
+    assert text in rendered and "Checking Claude" not in rendered, rendered
+    assert len(credential.readers) == 2 and not credential.release.is_set()
 
 
 @pytest.mark.asyncio
@@ -100,7 +195,7 @@ async def test_modal_refreshes_expiry_and_renews_stale_snapshot_without_edits(
     async with app.run_test(size=(160, 48)) as pilot:
         await app.push_screen(modal)
         status = modal.query_one("#console-settings-readiness", Static)
-        await _wait_for_status(status, "Ready to send")
+        await _wait_for_status(status, "Ready · not tested")  # TASK-33005.3 AC#11
         await pilot.pause(0.3)
         revision = expiring_credential.cache.revision
         expiring_credential.wall = 1002
@@ -111,16 +206,16 @@ async def test_modal_refreshes_expiry_and_renews_stale_snapshot_without_edits(
         expiring_credential.release.clear()
         expiring_credential.expires_at_ms = 2000000
         expiring_credential.monotonic = subscription._KEYCHAIN_TTL_S + 1
-        await _wait_for_status(status, "Checking Claude")
-        assert len(expiring_credential.readers) == 2
+        # TASK-38948 (owner ruling 2026-11-10): the lapsed snapshot is re-read
+        # off the loop while the modal keeps its last state; it no longer
+        # flickers to "Checking Claude" for an unchanged credential.
+        await _held_reread_keeps(expiring_credential, status, "expired")
         assert all(
             reader != threading.get_ident() for reader in expiring_credential.readers
         )
-        assert not modal.query_one(
-            "#console-settings-configure-credential", Button
-        ).display
+        assert modal.query_one("#console-settings-configure-credential", Button).display
         expiring_credential.release.set()
-        await _wait_for_status(status, "Ready to send")
+        await _wait_for_status(status, "Ready · not tested")  # TASK-33005.3 AC#11
         assert "private-token" not in str(status.renderable)
 
 
@@ -152,7 +247,13 @@ async def test_console_send_refreshes_expiry_and_renews_stale_snapshot_without_e
         await pilot.pause(0.3)
         revision = expiring_credential.cache.revision
         status = console.query_one("#console-send-disabled-reason", Static)
+        snapshot = console._console_credential_snapshot
+        console._console_sync_maintenance_close_admission()
         expiring_credential.wall = 1002
+        console._poll_console_credential_readiness()
+        assert console._console_credential_snapshot == snapshot
+        assert not send.disabled
+        console._console_sync_maintenance_resume()
         await _wait_for_status(status, "log in with Claude Code")
         assert send.disabled
         assert expiring_credential.cache.revision == revision
@@ -160,17 +261,35 @@ async def test_console_send_refreshes_expiry_and_renews_stale_snapshot_without_e
         expiring_credential.release.clear()
         expiring_credential.expires_at_ms = 2000000
         expiring_credential.monotonic = subscription._KEYCHAIN_TTL_S + 1
-        await _wait_for_status(status, "Checking Claude")
+        # TASK-38948: the re-read keeps the last state, not "Checking Claude".
+        await _held_reread_keeps(expiring_credential, status, "log in with Claude Code")
         assert send.disabled
-        assert len(expiring_credential.readers) == 2
         assert all(
             reader != threading.get_ident() for reader in expiring_credential.readers
         )
+        snapshot = console._console_credential_snapshot
+        console._console_sync_maintenance_close_admission()
         expiring_credential.release.set()
+        async with asyncio.timeout(3):
+            while expiring_credential.cache.revision == snapshot[0]:
+                await asyncio.sleep(0.01)
+        console._poll_console_credential_readiness()
+        assert console._console_credential_snapshot == snapshot
+        assert send.disabled
+        console._console_sync_maintenance_resume()
         async with asyncio.timeout(3):
             while send.disabled:
                 await asyncio.sleep(0.01)
         assert "private-token" not in str(status.renderable)
+
+        from textual.screen import Screen
+
+        snapshot = console._console_credential_snapshot
+        host.add_mode("credential-owner-away", Screen)
+        await host.switch_mode("credential-owner-away")
+        assert console.is_attached and not console.is_current
+        console._poll_console_credential_readiness()
+        assert console._console_credential_snapshot == snapshot
 
 
 @pytest.mark.asyncio
@@ -211,6 +330,10 @@ async def test_streaming_control_responds_and_readiness_refreshes_after_slow_rea
 
     monkeypatch.setattr(Path, "read_text", gated_file)
     monkeypatch.setattr(subscription.subprocess, "run", security)
+    # TASK-42477: the Keychain is read only under the account's own HOME. Set
+    # after the fake `run`, so monkeypatch's reverse undo never leaves the real
+    # `run` in place while this says "home".
+    monkeypatch.setattr(subscription, "_home_is_account_home", lambda: True)
     app = ModalHarness()
     app.app_config = {
         "api_settings": {"anthropic": {"auth_source": "claude_subscription"}}
@@ -232,7 +355,9 @@ async def test_streaming_control_responds_and_readiness_refreshes_after_slow_rea
             assert readers == [readers[0]]
             assert readers[0] != threading.get_ident()
             initial = modal._build_draft().streaming
-            modal.query_one("#console-settings-streaming", Button).press()
+            # TASK-33006.1: Streaming is an On/Off Select.
+            streaming = modal.query_one("#console-settings-streaming", Select)
+            streaming.value = "off" if streaming.value == "on" else "on"
             await pilot.pause()
             assert modal._build_draft().streaming is not initial
             assert not release.is_set()
@@ -244,7 +369,9 @@ async def test_streaming_control_responds_and_readiness_refreshes_after_slow_rea
             release.set()
             # No user action after release: completion must reach the UI itself.
             async with asyncio.timeout(3):
-                while "Ready to send" not in str(status.renderable):
+                while "Ready · not tested" not in str(
+                    status.renderable
+                ):  # TASK-33005.3 AC#11
                     await asyncio.sleep(0.01)
             assert "private-token" not in str(status.renderable)
             assert len(readers) == 1
@@ -293,7 +420,10 @@ async def test_console_send_unblocks_when_background_credential_read_finishes(
             await console._sync_native_console_chat_ui()
             composer = console.query_one("#console-native-composer")
             composer.load_draft("hello")
-            await pilot.pause()
+            # Native config contention may defer the requested projection.
+            await _wait_for_status(
+                console.query_one("#console-send-disabled-reason"), "Checking Claude"
+            )
             assert entered.is_set()
             send = console.query_one("#console-send-message", Button)
             assert send.disabled
@@ -311,3 +441,49 @@ async def test_console_send_unblocks_when_background_credential_read_finishes(
         if cache._worker is not None:
             cache._worker.join(timeout=3)
             assert not cache._worker.is_alive()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("start", ["other-provider", "api-key"])
+@private_profile_test
+async def test_console_reads_the_credential_only_while_its_chat_uses_the_subscription(
+    credential_reads, start, request
+):
+    """TASK-42478: no read for another provider or an API key; switching starts and stops it."""
+    app = _console_app()
+    anthropic = app.app_config["api_settings"].setdefault("anthropic", {})
+    host = _ConsoleFlowHarness(app)
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen
+        console._provider_readiness_app_config = lambda: app.app_config
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+
+        async def chat_on(provider, model, auth_source):
+            anthropic["auth_source"] = auth_source
+            store.replace_session_settings(
+                store.active_session_id,
+                ConsoleSessionSettings(provider=provider, model=model),
+            )
+            await console._sync_native_console_chat_ui()
+
+        if start == "api-key":
+            await chat_on("anthropic", "claude-sonnet-4-5", "api_key")
+        await assert_poll_reads_nothing(
+            credential_reads, lambda: console._console_credential_pre_gate
+        )
+
+        await chat_on("anthropic", "claude-sonnet-4-5", "claude_subscription")
+        await wait_for_reads(credential_reads, 1)
+        credential_reads.lapse()  # A lapsed snapshot is re-read with no edit.
+        await wait_for_reads(credential_reads, 2)
+
+        if start == "api-key":
+            await chat_on("anthropic", "claude-sonnet-4-5", "api_key")
+        else:
+            await chat_on("llama_cpp", "model-a", "claude_subscription")
+        await assert_poll_reads_nothing(
+            credential_reads,
+            lambda: console._console_credential_pre_gate,
+            reads=credential_reads.reads(),
+        )

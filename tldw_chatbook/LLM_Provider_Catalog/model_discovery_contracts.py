@@ -21,6 +21,21 @@ DiscoveryErrorKind = Literal[
     "invalid_response",
 ]
 
+#: The top-level listing fields capability inference reads
+#: (``model_discovery_merge._metadata_has_positive_capability``). The listing
+#: normaliser drops these last when a model's metadata has to shrink to fit
+#: its bounds, so an oversized listing keeps its hint (TASK-34402).
+CAPABILITY_HINT_KEYS = frozenset(
+    {
+        "vision",
+        "supports_image_input",
+        "capabilities",
+        "modalities",
+        "input_modalities",
+        "architecture",
+    }
+)
+
 
 def _freeze_metadata_value(value: Any) -> Any:
     """Return an immutable copy of JSON-like discovery metadata."""
@@ -75,6 +90,14 @@ class ModelDiscoveryError:
     kind: DiscoveryErrorKind
     message: str
     recovery_hint: str
+    #: TASK-33005.4: the request's bounded failure (the Settings probe's
+    #: categories: "unauthorized", "timeout", "connection_refused", ...);
+    #: ``None`` when no request was sent or none applies.
+    category: str | None = None
+    #: TASK-34100.2 (gap-01): a rejected key's reason in the provider's own
+    #: words (scrubbed, bounded, never the key), for every surface to show;
+    #: ``""`` when the provider gave none.
+    provider_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -88,6 +111,11 @@ class ModelDiscoveryResult:
     models: tuple[DiscoveredModel, ...] = ()
     error: ModelDiscoveryError | None = None
     policy_action: str = "llm.catalog.models.discover.local"
+    #: TASK-34100.2 (gap-01/gap-03): an authenticated check proved the key
+    #: this discovery was sent -- OpenRouter's /api/v1/key, Hugging Face's
+    #: whoami-v2, or Google's models.list. A public listing alone never sets
+    #: it, so it is what lets such a listing accept a key.
+    key_verified: bool = False
 
 
 @dataclass(frozen=True)

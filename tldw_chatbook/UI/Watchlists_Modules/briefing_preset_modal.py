@@ -62,6 +62,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static
 
+from ... import rendered_target
 from ...Subscriptions.briefing_cast import (
     ScriptCastError,
     dump_roster,
@@ -79,8 +80,7 @@ _NO_CHARACTER_OPTIONS_COPY = (
     "a speaker to one."
 )
 _NO_VOICE_OPTIONS_COPY = (
-    "No voice profiles available. Connect TTS profiles to bind a speaker's "
-    "voice."
+    "No voice profiles available. Connect TTS profiles to bind a speaker's voice."
 )
 #: Phase 2a records `voice_profile_id`; nothing consumes it yet -- phase 2b
 #: (audio synthesis) is what reads it. Shown whenever a voice IS selectable,
@@ -199,10 +199,14 @@ class BriefingPresetModal(ModalScreen[bool]):
         self._draft_provider = ""
         self._draft_model = ""
         self._speakers: list[dict[str, Any]] = [_blank_speaker()]
+        #: Each speaker's Remove button to its row, rebuilt by every compose
+        #: (TASK-42150): a Remove from an earlier compose resolves to nothing.
+        self._speaker_removers: dict[Button, int] = {}
 
     # --- Compose -------------------------------------------------------
 
     def compose(self) -> ComposeResult:
+        self._speaker_removers = {}
         with Vertical(id="bpm-dialog"):
             yield Static("Briefing presets", id="bpm-title")
             with Horizontal(id="bpm-body"):
@@ -226,14 +230,10 @@ class BriefingPresetModal(ModalScreen[bool]):
                                     variant="primary" if selected else "default",
                                 )
                         else:
-                            yield Static(
-                                "No presets yet.", id="bpm-preset-list-empty"
-                            )
+                            yield Static("No presets yet.", id="bpm-preset-list-empty")
                 with VerticalScroll(id="bpm-editor-column"):
                     yield Static(
-                        "Edit preset"
-                        if self._editing_id is not None
-                        else "New preset",
+                        "Edit preset" if self._editing_id is not None else "New preset",
                         id="bpm-editor-heading",
                         classes="bpm-column-heading",
                     )
@@ -275,10 +275,21 @@ class BriefingPresetModal(ModalScreen[bool]):
                     # `-role`/`-character`/`-voice`) so each label lands in
                     # the same column as the field it names.
                     with Horizontal(classes="bpm-speaker-header-row"):
-                        yield Static("Name", classes="bpm-speaker-name bpm-speaker-column-label")
-                        yield Static("Role prompt", classes="bpm-speaker-role bpm-speaker-column-label")
-                        yield Static("Character", classes="bpm-speaker-character bpm-speaker-column-label")
-                        yield Static("Voice", classes="bpm-speaker-voice bpm-speaker-column-label")
+                        yield Static(
+                            "Name", classes="bpm-speaker-name bpm-speaker-column-label"
+                        )
+                        yield Static(
+                            "Role prompt",
+                            classes="bpm-speaker-role bpm-speaker-column-label",
+                        )
+                        yield Static(
+                            "Character",
+                            classes="bpm-speaker-character bpm-speaker-column-label",
+                        )
+                        yield Static(
+                            "Voice",
+                            classes="bpm-speaker-voice bpm-speaker-column-label",
+                        )
                     for index, speaker in enumerate(self._speakers):
                         with Horizontal(
                             classes="bpm-speaker-row",
@@ -330,12 +341,14 @@ class BriefingPresetModal(ModalScreen[bool]):
                                     else _VOICE_INERT_COPY
                                 ),
                             )
-                            yield Button(
+                            remove = Button(
                                 "Remove",
                                 id=f"bpm-speaker-remove-{index}",
                                 compact=True,
                                 disabled=len(self._speakers) <= 1,
                             )
+                            self._speaker_removers[remove] = index
+                            yield remove
                     yield Button("Add speaker", id="bpm-add-speaker", compact=True)
                     yield Static("", id="bpm-error")
             with Horizontal(id="bpm-actions"):
@@ -395,9 +408,7 @@ class BriefingPresetModal(ModalScreen[bool]):
         for index, speaker in enumerate(self._speakers):
             name_input = self.query_one(f"#bpm-speaker-name-{index}", Input)
             role_input = self.query_one(f"#bpm-speaker-role-{index}", Input)
-            character_select = self.query_one(
-                f"#bpm-speaker-character-{index}", Select
-            )
+            character_select = self.query_one(f"#bpm-speaker-character-{index}", Select)
             voice_select = self.query_one(f"#bpm-speaker-voice-{index}", Select)
             speaker["name"] = name_input.value
             speaker["role_prompt"] = role_input.value
@@ -609,10 +620,7 @@ class BriefingPresetModal(ModalScreen[bool]):
         confirmed = await self.app.push_screen_wait(
             ConfirmationDialog(
                 title="Delete preset",
-                message=(
-                    f'Delete the preset "{preset_name}"? '
-                    "This cannot be undone."
-                ),
+                message=(f'Delete the preset "{preset_name}"? This cannot be undone.'),
                 confirm_label="Delete",
                 cancel_label="Cancel",
             )
@@ -656,8 +664,11 @@ class BriefingPresetModal(ModalScreen[bool]):
         elif button_id == "bpm-delete":
             self._dispatch_write(self._handle_delete())
         elif button_id.startswith("bpm-speaker-remove-"):
-            index = int(button_id[len("bpm-speaker-remove-") :])
-            self._remove_speaker_row(index)
+            # The row this button was composed for, not the index in its id:
+            # a press from an earlier compose would remove another speaker.
+            index = rendered_target(self._speaker_removers, event.button)
+            if index is not None:
+                self._remove_speaker_row(index)
         elif button_id.startswith("bpm-preset-btn-"):
             preset_id = int(button_id[len("bpm-preset-btn-") :])
             self._select_preset_for_edit(preset_id)
@@ -675,9 +686,7 @@ class BriefingPresetModal(ModalScreen[bool]):
             coro.close()
             return
         self._write_in_flight = True
-        self.run_worker(
-            self._run_write(coro), exclusive=True, group="bpm-write"
-        )
+        self.run_worker(self._run_write(coro), exclusive=True, group="bpm-write")
 
     async def _run_write(self, coro: Any) -> None:
         try:

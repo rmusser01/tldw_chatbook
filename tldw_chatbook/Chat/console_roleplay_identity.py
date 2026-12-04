@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 import re
@@ -14,7 +15,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
 )
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
-from tldw_chatbook.UI.character_display_text import sanitize_character_display_label
+from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 
 
 CHAT_DISPLAY_NAME_MAX_CELLS = 48
@@ -102,7 +103,7 @@ def session_assistant_display_name(session: object) -> str | None:
     """Return the session's kind-appropriate assistant display name.
 
     Character sessions read ``character_name``; persona sessions read
-    ``assistant_name`` (ADR-149); anything else has no bound identity.
+    ``assistant_name`` (ADR-346); anything else has no bound identity.
     Blank values are treated as absent.
     """
     kind = getattr(session, "assistant_kind", None)
@@ -129,7 +130,7 @@ def expand_character_template(
     """Expand trusted character template aliases in one non-recursive pass.
 
     This is the identity-template expander for both character and persona
-    sessions (ADR-149); ``character_name`` carries the persona name for
+    sessions (ADR-346); ``character_name`` carries the persona name for
     persona-kind content.
     """
     def replacement(match: re.Match[str]) -> str:
@@ -169,6 +170,38 @@ def resolve_send_system_prompt(
         identity_template,
         user_name=effective_user_display_name(user_name_override, global_default),
         character_name=name,
+    )
+
+
+def session_send_system_prompt(
+    session: object, *, fallback: str | None, global_user_name: Callable[[], object]
+) -> str | None:
+    """Resolve :func:`resolve_send_system_prompt` for one Console session.
+
+    TASK-33004.2: the one place that picks a session's kind-appropriate name
+    and template, for the selection builder and the controller alike.
+
+    Args:
+        session: A ``ConsoleChatSession`` (or None).
+        fallback: Prompt kept unless a named persona/character template expands.
+        global_user_name: Returns the global display name; a raise means "User".
+
+    Returns:
+        The fresh expansion, or ``fallback``.
+    """
+    kind = getattr(session, "assistant_kind", None)
+    if kind not in {"persona", "character"}:
+        return fallback
+    try:
+        global_default = global_user_name()
+    except Exception:
+        global_default = "User"
+    return resolve_send_system_prompt(
+        identity_name=session_assistant_display_name(session),
+        identity_template=getattr(session, f"{kind}_system_template"),
+        user_name_override=session.user_display_name_override,
+        global_default=global_default,
+        fallback=fallback,
     )
 
 
@@ -230,7 +263,13 @@ def resolve_console_message_presentation(
 
     if message.role is ConsoleMessageRole.USER:
         speaker_label = sanitize_character_display_label(
-            context.user_name,
+            (
+                "Agent handoff"
+                if getattr(message.metadata, "origin", None) == "agent_chat_start"
+                else "Unverified handoff"
+                if getattr(message.metadata, "origin", None) == "untrusted"
+                else context.user_name
+            ),
             max_characters=CHAT_DISPLAY_NAME_MAX_CELLS,
         )
         speaker_tone = "user"
@@ -255,7 +294,7 @@ def resolve_console_message_presentation(
                 "console-transcript-message-roleplay-character"
                 if is_character_session
                 # Persona rows keep the standard assistant treatment:
-                # personas are not roleplay characters (ADR-149).
+                # personas are not roleplay characters (ADR-346).
                 else "console-transcript-message-role-assistant"
             )
         metadata: MessageMetadata | None = message.metadata
@@ -292,3 +331,22 @@ def resolve_console_message_presentation(
         transcript_style=transcript_style,
         revision_token=revision_token,
     )
+
+
+def configured_chat_display_name(config: dict, default: str = "User") -> str:
+    """Resolve the typed Console default, retaining the neutral invalid-name fallback."""
+    from tldw_chatbook.config import logger
+
+    chat_defaults = config.get("chat_defaults")
+    raw_value = (
+        chat_defaults.get("user_display_name", default)
+        if isinstance(chat_defaults, dict)
+        else default
+    )
+    try:
+        return normalize_chat_display_name(raw_value, blank_means_none=False) or "User"
+    except ChatDisplayNameError:
+        logger.warning(
+            "Invalid chat display name in [chat_defaults]; using the neutral default."
+        )
+        return "User"

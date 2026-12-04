@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from loguru import logger
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -542,13 +543,22 @@ class WorkspaceCreateModal(
             self._error = (
                 f"Created {self._created_workspace_name}. Retry the failed folders "
                 "or keep the workspace with its successful bindings.\n"
-                + "\n".join(f"{folder}: {message}" for folder, message in failed)
+                # TASK-41142: most binding errors already name the folder.
+                + "\n".join(
+                    message if folder in message else f"{folder}: {message}"
+                    for folder, message in failed
+                )
             )
             self._stash_form_state()
-            self.run_worker(self._show_binding_retry(), exclusive=True)
+            self.run_worker(
+                self._show_binding_retry(),
+                exclusive=True,
+                group="workspace-create-binding-retry",
+            )
             return
         self._bound_folders = all_bound
         self._failed_folder_messages = {}
+        self._activate_before_dismiss()
         self.dismiss_safe_once(
             WorkspaceCreateResult(
                 workspace_id=self._created_workspace_id,
@@ -560,6 +570,35 @@ class WorkspaceCreateModal(
                 project_skills=self._project_skills_for(all_bound),
             )
         )
+
+    def _activate_before_dismiss(self) -> None:
+        """Make "create and make active" visible as the dialog closes.
+
+        Callers still activate in their result callback, but Textual 8 queues
+        that callback with ``call_next`` on the opener's message pump, so it
+        may run before or after the opener resumes; an idle opener can run it
+        first. When the resume comes first -- in process-backed Console it
+        took about a second -- the previous workspace stayed active after the
+        dialog closed. The profile-interview path keeps deferring activation to
+        the caller's continuation. Any failure here is left to the caller,
+        which retries and reports it under its own policy (Library catches
+        every exception there), so none may escape the dialog.
+        """
+        if (
+            not self._make_active_result
+            or self._offer_profile_interview_result
+            or self._created_workspace_id is None
+            or not self.is_mounted
+            or self.app.screen is not self
+        ):
+            return
+        try:
+            self._registry.set_active_workspace(self._created_workspace_id)
+        except Exception:  # noqa: BLE001 - the caller's own activation reports it
+            logger.opt(exception=True).debug(
+                "Early workspace activation failed; the caller retries it"
+            )
+            return
 
     async def _show_binding_retry(self) -> None:
         """Focus the replacement retry action after its form has mounted."""
@@ -573,7 +612,10 @@ class WorkspaceCreateModal(
         if not confirms:
             return
         retry = confirms.first(Button)
-        retry.focus()
+        # TASK-40318: the reveal below owns the scroll. Textual's own focus
+        # scroll is animated, aims before the error's final layout, and kept
+        # running after the reveal, stopping one row short at 80x24.
+        retry.focus(scroll_visible=False)
         self._error_origin = retry
         self.call_after_refresh(self._reveal_error)
 

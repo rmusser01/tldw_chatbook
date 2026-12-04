@@ -80,6 +80,17 @@ THIS test, three consecutive runs, identical every time:
 
 The ceilings are that maximum plus ~11%, the same formula the 90/95 pair used.
 
+**Notes got its own ceiling 2026-11-29 (TASK-41771).** By then the first Notes
+switch ran 55 or 81 mounts, whichever way two width notices raced, against the
+shared 69. Since 9c010c19a2 and 807d6c9ce0 (September 2026) the Notes canvas
+re-packs its toolbar when its width arrives. A first mount composed at width 0,
+so the pane's own resize and the resolved Items width each asked for that
+rebuild, and the second was judged against the rows the first was replacing.
+The first mount now resolves its layout first, as a resident repaint always
+did, and composes once:
+
+    notes (switch)        32 mounts / 3 unmounts, zero canvas rebuilds
+
 **Mounts are not the same as restyle cost, and this pin only claims mounts.**
 Task 2 measured the 1st Notes switch at 26 mounts, zero canvas rebuilds and
 **459** ``Stylesheet.apply`` calls -- more than a 77-81-mount Media
@@ -108,6 +119,7 @@ from textual.app import App
 from textual.widget import Widget
 from textual.widgets import Button
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
@@ -132,6 +144,8 @@ _MAX_WHOLE_SCREEN_RECOMPOSES = 0
 #: canvas) -> 69/74 (Task 2.5, the sync storm). Before phase C: 114-179
 #: mounts, 121-176 unmounts.
 _MAX_SWITCH_MOUNTS = 69
+#: The first Notes switch: 32 measured, plus ~11% (one toolbar rebuild is 26).
+_MAX_NOTES_SWITCH_MOUNTS = 36
 _MAX_SWITCH_UNMOUNTS = 74
 
 
@@ -260,7 +274,9 @@ def _assert_switch_did_something(label: str, tallies: dict, failures: list) -> N
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_library_rail_mode_switch_does_not_rebuild_the_screen(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A media<->notes rail switch keeps the shell and canvases resident.
@@ -321,10 +337,14 @@ async def test_library_rail_mode_switch_does_not_rebuild_the_screen(
                 f"LibraryScreen.recompose() call(s), expected "
                 f"<= {_MAX_WHOLE_SCREEN_RECOMPOSES}"
             )
-        if tallies["mounts"] > _MAX_SWITCH_MOUNTS:
+        max_mounts = (
+            _MAX_NOTES_SWITCH_MOUNTS
+            if tallies["expected_row_id"] == LIBRARY_ROW_BROWSE_NOTES
+            else _MAX_SWITCH_MOUNTS
+        )
+        if tallies["mounts"] > max_mounts:
             failures.append(
-                f"{label}: {tallies['mounts']} widget mounts, expected "
-                f"<= {_MAX_SWITCH_MOUNTS}"
+                f"{label}: {tallies['mounts']} widget mounts, expected <= {max_mounts}"
             )
         if tallies["unmounts"] > _MAX_SWITCH_UNMOUNTS:
             failures.append(
@@ -340,7 +360,9 @@ async def test_library_rail_mode_switch_does_not_rebuild_the_screen(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_a_failed_resident_repaint_recovers_with_a_whole_screen_recompose(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Qodo #7: the ONE whole-screen recompose the residency pin must allow.

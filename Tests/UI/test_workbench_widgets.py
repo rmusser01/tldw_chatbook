@@ -82,6 +82,11 @@ def test_workbench_frame_sync_state_dispatches_one_snapshot_to_every_region():
         set_class=Mock(),
         add_class=Mock(),
         remove_class=Mock(),
+        # TASK-36571: density and status classes swap in one call each; the
+        # status swap restyles the frame node alone.
+        update_classes=Mock(),
+        has_class=Mock(return_value=False),
+        app=SimpleNamespace(stylesheet=SimpleNamespace(update_nodes=Mock())),
         _route_class=None,
     )
 
@@ -145,9 +150,7 @@ def test_state_child_sorting_matches_latest_snapshot(
         attribute_name,
     )
 
-    assert [
-        getattr(child, attribute_name) for child in widget.children
-    ] == desired_ids
+    assert [getattr(child, attribute_name) for child in widget.children] == desired_ids
 
 
 # ---------------------------------------------------------------------------
@@ -264,12 +267,21 @@ def test_destination_header_first_sync_runs_even_for_the_constructor_state():
         _synced_state=_UNSYNCED,
         query_one=Mock(return_value=Mock()),
         set_class=Mock(),
+        # TASK-36571: the status classes swap in one call and restyle the
+        # header node alone; density classes swap in one call too.
+        has_class=Mock(return_value=False),
+        update_classes=Mock(),
+        app=SimpleNamespace(stylesheet=SimpleNamespace(update_nodes=Mock())),
     )
 
     DestinationHeader.sync_state(header, state)
 
     assert header.query_one.call_count == 3
     assert header.set_class.call_count > 0
+    applied = [call.args[0] for call in header.update_classes.call_args_list]
+    assert any(classes.get("status-running") for classes in applied)
+    assert any(classes.get("density-normal") for classes in applied)
+    header.app.stylesheet.update_nodes.assert_called_once_with([header], animate=True)
     assert header._synced_state == state
 
 
@@ -381,3 +393,55 @@ def test_workbench_frame_direct_child_ids_are_stable_data_contract():
         "workbench-mode-strip",
         "workbench-command-strip",
     )
+
+
+@pytest.mark.asyncio
+async def test_mode_strip_rewrites_only_a_chip_whose_label_changed(monkeypatch):
+    """TASK-40608: a status or active change re-set every chip's label.
+
+    ``Static.update`` asks for a whole-screen layout even for the copy a chip
+    already shows. Classes still follow every change; only new copy is written.
+    """
+    from textual.app import App
+    from textual.widgets import Static
+
+    modes = (
+        WorkbenchMode(id="chat", label="Chat", active=True, status="ready"),
+        WorkbenchMode(id="rag", label="RAG", status="empty"),
+    )
+    strip = ModeStrip(modes, id="strip")
+
+    class Host(App):
+        def compose(self):
+            yield strip
+
+    async with Host().run_test() as pilot:
+        await pilot.pause()
+        chat, rag = strip.query_one("#workbench-mode-chat"), strip.query_one("#workbench-mode-rag")
+        updated: list[Static] = []
+        update = Static.update
+
+        def recorded(widget, *args, **kwargs):
+            updated.append(widget)
+            return update(widget, *args, **kwargs)
+
+        monkeypatch.setattr(Static, "update", recorded)
+
+        strip.sync_modes(
+            (
+                WorkbenchMode(id="chat", label="Chat", status="ready"),
+                WorkbenchMode(id="rag", label="RAG", active=True, status="running"),
+            )
+        )
+        assert updated == []
+        assert not chat.has_class("is-active")
+        assert rag.has_class("is-active") and rag.has_class("status-running")
+
+        strip.sync_modes(
+            (
+                WorkbenchMode(id="chat", label="Chat", status="ready"),
+                WorkbenchMode(id="rag", label="RAG (2)", active=True, status="running"),
+            )
+        )
+        assert updated == [rag]
+        assert rag.content == "RAG (2)"

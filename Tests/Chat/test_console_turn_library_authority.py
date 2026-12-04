@@ -54,6 +54,7 @@ from tldw_chatbook.Chat.provider_continuation import (
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueueReservation
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.Chat.console_controller_factory import bind_app
 
 
 class ConsoleChatStore(_ConsoleChatStore):
@@ -179,9 +180,9 @@ def _wire_automatic_library_service(monkeypatch):
 
     def init_with_library_service(controller, *args, **kwargs):
         original(controller, *args, **kwargs)
-        controller.app = SimpleNamespace(
+        bind_app(controller, SimpleNamespace(
             library_rag_search_service=_EmptyAutomaticLibraryService()
-        )
+        ))
 
     monkeypatch.setattr(ConsoleChatController, "__init__", init_with_library_service)
 
@@ -1136,7 +1137,7 @@ async def test_queued_submit_observes_destination_only_after_dequeue_dispatch() 
     )
     await gateway.starts[0].wait()
     snapshot = controller.prompt_queue_registry.snapshot(session.id)
-    queued = controller.queue_prompt(
+    queued = await controller.queue_prompt(
         session.id,
         text="queued",
         expected_revision=snapshot.revision,
@@ -1205,7 +1206,7 @@ async def test_queued_configuration_and_policy_capture_only_after_dequeue():
     await gateway.starts[0].wait()
     before_queue = len(captures)
     snapshot = controller.prompt_queue_registry.snapshot(session.id)
-    queued = controller.queue_prompt(
+    queued = await controller.queue_prompt(
         session.id,
         text="queued",
         expected_revision=snapshot.revision,
@@ -1288,7 +1289,7 @@ async def test_queued_turn_reads_second_process_policy_only_after_claim(
             ConsoleAssistantLibraryAccess.ALLOWED
         )
         queue_snapshot = controller.prompt_queue_registry.snapshot(session.id)
-        queued = controller.queue_prompt(
+        queued = await controller.queue_prompt(
             session.id,
             text="queued",
             expected_revision=queue_snapshot.revision,
@@ -1480,6 +1481,10 @@ async def test_continuation_recovery_freshly_finalizes_before_agent_boundary(
                 ),
             ),
         )
+        from Tests.Chat.test_console_provider_continuation import (
+            _MOONSHOT_RUN_TARGET,
+        )
+
         store.persist_provider_continuation_event(
             ToolBatchReady(
                 ContinuationEventContext(
@@ -1490,7 +1495,8 @@ async def test_continuation_recovery_freshly_finalizes_before_agent_boundary(
                 ),
                 checkpoint,
                 None,
-            )
+            ),
+            continuation_target=_MOONSHOT_RUN_TARGET,
         )
 
         class UnavailableCoordinator:
@@ -1667,7 +1673,7 @@ async def test_queued_retry_captures_complete_context_only_after_recovery_claim(
     before_enqueue_config = len(capture_reservations)
     before_enqueue_policy = len(coordinator.calls)
     queue_snapshot = controller.prompt_queue_registry.snapshot(session.id)
-    queued = controller.queue_prompt(
+    queued = await controller.queue_prompt(
         session.id,
         text="after retry",
         expected_revision=queue_snapshot.revision,

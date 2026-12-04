@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
 from tldw_chatbook.config import ConfigMutationResult
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
@@ -17,14 +18,27 @@ from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SetupWizardContainer
 
 @pytest.fixture()
 def temp_config(tmp_path, monkeypatch):
-    config_path = tmp_path / "config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    from tldw_chatbook import config as config_module
+    """Select a fresh profile whose config file is ``tmp_path/config.toml``.
 
-    config_module.load_cli_config_and_ensure_existence(force_reload=True)
-    yield config_path
-    monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
-    config_module.load_cli_config_and_ensure_existence(force_reload=True)
+    TASK-38111: redirecting ``TLDW_CONFIG_PATH`` and forcing a reload is
+    refused (``RecoveryRequired: raw_source_selection_changed``), because
+    config stays bound to the profile it first read. Select a fresh config
+    source instead, and bind the config imports of this module and of
+    provider_setup_persistence, the commit owner the tests drive (without
+    that binding its writer refuses the new profile); monkeypatch undoes it.
+    """
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+    from tldw_chatbook.Chat import provider_setup_persistence
+
+    config_path = tmp_path / "config.toml"
+    module = select_config_source(
+        monkeypatch,
+        config_path,
+        globals(),
+        vars(provider_setup_persistence),
+    )
+    module.load_cli_config_and_ensure_existence(force_reload=True)
+    return config_path
 
 
 def _reload():
@@ -127,7 +141,9 @@ class TestCommitRoundTrip:
             )
         }
         assert rows["Notes folder sync"].ok is False
-        assert rows["Notes folder sync"].detail == "set up later in Library"
+        assert rows["Notes folder sync"].detail == (
+            "set up in Library ▸ Notes ▸ Add from files…"
+        )
 
 
 class TestFreshTemplateOfferGuard:
@@ -268,7 +284,22 @@ def _assert_locked_precondition(precondition) -> None:
     assert precondition(get_atomic_config_snapshot())
 
 
-@pytest.mark.usefixtures("temp_config")
+@pytest.fixture
+def atomic_handoff_config(tmp_path, monkeypatch):
+    """Select a real private source before constructing the commit owner."""
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+    from tldw_chatbook.Chat import provider_setup_persistence
+
+    path = tmp_path / "handoff-profile" / "config.toml"
+    path.parent.mkdir(mode=0o700)
+    module = select_config_source(
+        monkeypatch, path, globals(), vars(provider_setup_persistence)
+    )
+    module.load_cli_config_and_ensure_existence(force_reload=True)
+    return path
+
+
+@pytest.mark.usefixtures("atomic_handoff_config")
 class TestWizardAtomicProviderHandoff:
     @pytest.mark.asyncio
     async def test_concurrent_identical_model_commits_share_one_writer(
@@ -662,6 +693,7 @@ class TestWizardAtomicProviderHandoff:
         self, monkeypatch
     ):
         container = SetupWizardContainer(SimpleNamespace(app_config={}))
+
         def writer(
             section_values, *, delete_keys=None, locked_snapshot_precondition=None
         ):
@@ -835,9 +867,7 @@ class TestWizardAtomicProviderHandoff:
                 }
             }
         )
-        replacement = SetupWizardContainer(
-            SimpleNamespace(app_config=_reload())
-        )
+        replacement = SetupWizardContainer(SimpleNamespace(app_config=_reload()))
         replacement.stage_provider_setup(
             _typed_provider_draft(
                 source="draft",
@@ -859,3 +889,289 @@ class TestWizardAtomicProviderHandoff:
         )
         assert readiness.api_key == "new-inline-replacement-key"
         assert readiness.api_key_source == "config:api_settings.custom.api_key"
+
+
+# -- TASK-33001.5 (D1): every setup exit reaches an untouched Console chat ----
+#
+# The shipped template default is OpenAI. With an OpenAI key in the
+# environment it reads Ready, which is the state whose early return used to
+# keep setup's saved provider out of an open, untouched Console chat: only
+# "Start chatting" staged a handoff, and Home, Library, Notes and Skip left the
+# chat on the template. Each case runs the wizard's own commit and exit code
+# against a fresh private profile (real TOML, no mocked config writer).
+
+
+def _console_on_template_defaults(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_session_settings import (
+        build_console_settings_readiness,
+    )
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+        PendingHandoffStore,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-template-ready-key")
+    config_module.load_cli_config_and_ensure_existence(force_reload=True)
+    boot = config_module.load_settings(force_reload=True)
+    app_instance = MagicMock(
+        app_config=boot,
+        pending_handoffs=PendingHandoffStore(),
+        console_new_chat_default_generation=0,
+    )
+    console = ChatScreen(app_instance)
+    console._console_chat_store = ConsoleChatStore()
+    app_instance.screen_stack = [console]
+    template = console._session._ensure_active_console_session_settings()
+    assert template.provider.lower() == "openai"
+    assert build_console_settings_readiness(
+        template, app_config=boot
+    ).native_send_supported, "the template chat must read Ready"
+    return app_instance, console
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_route", ["chat", "home", "library", "library_notes"])
+@private_profile_test
+async def test_saving_setup_exit_moves_an_untouched_console_chat_to_setup_choice(
+    exit_route, monkeypatch, request
+):
+    """AC#3: Start chatting, Home, Library and Notes all land setup's pair."""
+    from unittest.mock import MagicMock
+
+    from tldw_chatbook.Chat.provider_readiness import provider_config_key
+    from tldw_chatbook.Constants import TAB_CHAT, TAB_HOME, TAB_LIBRARY
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
+    from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
+        EXIT_ROUTE_LIBRARY_NOTES,
+    )
+
+    route = {
+        "chat": TAB_CHAT,
+        "home": TAB_HOME,
+        "library": TAB_LIBRARY,
+        "library_notes": EXIT_ROUTE_LIBRARY_NOTES,
+    }[exit_route]
+    app_instance, console = _console_on_template_defaults(monkeypatch)
+    container = SetupWizardContainer(app_instance)
+    container._dismiss_screen = MagicMock()
+    assert container.stage_provider_setup(
+        _typed_provider_draft(
+            provider="llama_cpp",
+            endpoint="http://127.0.0.1:8080",
+            source="none",
+            value="",
+        )
+    )
+    assert await container.commit_staged_provider_setup("setup-model.gguf")
+
+    await container._finalize(route)
+
+    container._dismiss_screen.assert_called_once_with(
+        {"completed": True, "exit_route": route}
+    )
+    if route == TAB_CHAT:
+        # Console consumes the staged first-chat target when it is shown; that
+        # handoff path is pinned elsewhere and unchanged (AC#3).
+        assert console._session.consume_pending_console_first_chat_intent(
+            defer_presentation=True
+        )
+    else:
+        assert (
+            app_instance.pending_handoffs.claim(HandoffChannel.CONSOLE_FIRST_CHAT)
+            is None
+        ), "only Start chatting stages the first-chat handoff"
+    shown = console._session._ensure_active_console_session_settings()
+    assert (provider_config_key(shown.provider), shown.model) == (
+        "llama_cpp",
+        "setup-model.gguf",
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_start_chatting_lands_setup_choice_when_a_config_write_beats_the_handoff(
+    monkeypatch, request
+):
+    """AC#3 in the order the live app runs on a fresh profile.
+
+    Start chatting stages the first-chat handoff at the config generation its
+    commit published. Console's first mount used to write the missing rail
+    scope to the config file (``_ensure_console_rail_scope_seed``) before
+    ``on_mount`` consumed the handoff (tmux capture, 2026-09-26; TASK-36385
+    stopped that write), so this test makes the write itself. That write
+    leaves the saved provider and model alone, and the handoff is fenced on
+    those values (TASK-34100.5), so it applies: its own target is created
+    and shows setup's pair, with nothing left pending.
+    """
+    from unittest.mock import MagicMock
+
+    from tldw_chatbook.Chat.provider_readiness import provider_config_key
+    from tldw_chatbook.config import save_setting_to_cli_config
+    from tldw_chatbook.Constants import TAB_CHAT
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
+
+    app_instance, console = _console_on_template_defaults(monkeypatch)
+    container = SetupWizardContainer(app_instance)
+    container._dismiss_screen = MagicMock()
+    assert container.stage_provider_setup(
+        _typed_provider_draft(
+            provider="llama_cpp",
+            endpoint="http://127.0.0.1:8080",
+            source="none",
+            value="",
+        )
+    )
+    assert await container.commit_staged_provider_setup("setup-model.gguf")
+    await container._finalize(TAB_CHAT)
+    claim = app_instance.pending_handoffs.claim(HandoffChannel.CONSOLE_FIRST_CHAT)
+    assert claim is not None
+    intent = claim.value
+    assert app_instance.pending_handoffs.release(claim)
+
+    assert save_setting_to_cli_config(
+        "console.rail_state",
+        "console_rail_state:global:shared-layout-v1",
+        {"left_open": True},
+    )
+
+    assert console._session.consume_pending_console_first_chat_intent(
+        defer_presentation=True
+    )
+    store = console._session._ensure_console_chat_store()
+    assert store.active_session_id == intent.session_id
+    assert not app_instance.pending_handoffs.has_pending(
+        HandoffChannel.CONSOLE_FIRST_CHAT
+    )
+    shown = console._session._ensure_active_console_session_settings()
+    assert (provider_config_key(shown.provider), shown.model) == (
+        "llama_cpp",
+        "setup-model.gguf",
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_skip_leaves_an_untouched_console_chat_on_the_saved_defaults(
+    monkeypatch, request
+):
+    """AC#4: Skip saves no pair; the chat holds what a new blank chat gets."""
+    from unittest.mock import MagicMock
+
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.Chat.console_session_settings import (
+        blank_console_session_settings,
+    )
+    from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import (
+        SettingsConfigAdapter,
+    )
+
+    app_instance, console = _console_on_template_defaults(monkeypatch)
+    # The saved defaults moved on after this chat was created (the Settings
+    # exit's Providers & Models save), then setup is skipped.
+    adapter = SettingsConfigAdapter()
+    assert adapter.save_values(
+        "api_settings.llama_cpp", {"api_url": "http://127.0.0.1:8080"}
+    )
+    assert adapter.save_values(
+        "chat_defaults", {"provider": "llama_cpp", "model": "settings-model.gguf"}
+    )
+    saved_pair = dict(config_module.load_settings()["chat_defaults"])
+    container = SetupWizardContainer(app_instance)
+    container._dismiss_screen = MagicMock()
+
+    await container._skip_entirely()
+
+    container._dismiss_screen.assert_called_once_with(
+        {"completed": True, "exit_route": None}
+    )
+    config = config_module.load_settings()
+    assert config["first_run"]["setup_completed"] is True
+    assert config["chat_defaults"] == saved_pair, "Skip must save no provider/model"
+    shown = console._session._ensure_active_console_session_settings()
+    assert shown == blank_console_session_settings(config)
+    assert (shown.provider, shown.model) == ("llama_cpp", "settings-model.gguf")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_listed_model_setup_saves_leaves_the_saved_model_list_alone(request):
+    """TASK-35578 AC#3: the Model step's commit of a model a server listed
+    (provenance "discovered", as ``ModelStep.commit`` sends a radio pick)
+    writes chat_defaults through the real writer and leaves the config file's
+    [providers] table as it was."""
+    import os
+    from pathlib import Path
+
+    from tldw_chatbook.config import (
+        load_cli_config_and_ensure_existence,
+        save_settings_to_cli_config,
+    )
+
+    load_cli_config_and_ensure_existence(force_reload=True)
+    assert save_settings_to_cli_config({"providers": {"Llama_cpp": ["model-a"]}})
+    path = Path(os.environ["TLDW_CONFIG_PATH"])
+    saved = tomllib.loads(path.read_text(encoding="utf-8"))["providers"]
+    assert saved["Llama_cpp"] == ["model-a"]
+    draft = _typed_provider_draft(
+        provider="llama_cpp", endpoint="http://127.0.0.1:8080", source="none", value=""
+    )
+    container = SetupWizardContainer(SimpleNamespace(app_config={}))
+    assert container.stage_provider_setup(draft)
+
+    assert await container.commit_staged_provider_setup(
+        "served-y",
+        discovery_key=wizard_state.build_first_run_model_discovery_key(draft),
+        model_provenance="discovered",
+    )
+
+    on_disk = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert on_disk["chat_defaults"]["model"] == "served-y"
+    assert on_disk["providers"] == saved
+
+
+@pytest.mark.parametrize("source", ["none", "stored", "environment"])
+@private_profile_test
+def test_provider_commit_carries_environment_selector_only_for_environment_source(
+    request, monkeypatch, source
+):
+    from tldw_chatbook.Chat import provider_setup_persistence
+
+    env_name = "WIZARD_TEST_CREDENTIAL_SELECTOR"
+    monkeypatch.delenv(env_name, raising=False)
+    if source == "environment":
+        monkeypatch.setenv(env_name, "owned-environment-key")
+    settings = {
+        "api_url": "http://127.0.0.1:8080",
+        "api_key": "owned-stored-key" if source == "stored" else "",
+        "api_key_env_var": env_name,
+    }
+    draft = _typed_provider_draft(
+        provider="llama_cpp",
+        endpoint=settings["api_url"],
+        source="environment" if source == "environment" else "none",
+        value=env_name if source == "environment" else "",
+    )
+    captured = []
+    original = provider_setup_persistence.build_provider_setup_mutation
+
+    def observe(validated, *args, **kwargs):
+        captured.append(validated)
+        return original(validated, *args, **kwargs)
+
+    monkeypatch.setattr(
+        provider_setup_persistence, "build_provider_setup_mutation", observe
+    )
+    mutation = wizard_state.build_first_run_provider_commit(
+        draft, "served-model", {"api_settings": {"llama_cpp": settings}}
+    )
+    assert isinstance(mutation, provider_setup_persistence.ProviderSetupMutation)
+    assert len(captured) == 1
+    assert captured[0].credential_source == source
+    assert captured[0].credential_env_var == (
+        env_name if source == "environment" else None
+    )
+    assert captured[0].credential_value is None

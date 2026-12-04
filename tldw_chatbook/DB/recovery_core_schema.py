@@ -1,15 +1,31 @@
 """Exact current core sqlite_schema SQL, captured from installed domain constructors.
 
 Provenance: TASK-32562, dev a3142cb35 merge qualification.
+Prompts v5: TASK-33422, installed native v4-to-v5 migration qualification.
 Captured from fresh actual constructors in private test directories and checked
 by test_schema_policy_matches_installed_store. Requalification must compare actual schemas,
-not change version labels or silently normalize SQL. Historical schemas unsupported.
+not change version labels or silently normalize SQL. Only declared historical variants
+are supported; Prompts v4 is retained alongside its installed v5 catalog.
+TASK-33621.3 requalified db.chachanotes.primary at v74 (the ALTER-added
+console_auxiliary_attempts.failure_reason) from a fresh actual constructor.
+PR #2946 requalified v75, including continuation receipts, from the same constructor.
+TASK-19565 requalified v76 the same way: the notes_au guard step recreates the
+trigger with the body the catalog already carried, so all 533 entries are
+unchanged and only the version moves.
 """
+
+PROMPTS_DRAFTS_TABLE_SQL = "CREATE TABLE LocalPromptDrafts (\n                        draft_id INTEGER PRIMARY KEY AUTOINCREMENT,\n                        content TEXT NOT NULL CHECK(length(trim(content)) > 0),\n                        created_at TEXT NOT NULL,\n                        updated_at TEXT NOT NULL,\n                        version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)\n                    )"
+PROMPTS_DRAFTS_INDEX_SQL = "CREATE INDEX idx_local_prompt_drafts_updated\n                    ON LocalPromptDrafts(updated_at DESC, draft_id DESC)\n                    "
+PROMPTS_V4_TO_V5_SQL = (
+    PROMPTS_DRAFTS_TABLE_SQL,
+    PROMPTS_DRAFTS_INDEX_SQL,
+    "UPDATE schema_version SET version = 5 WHERE version = 4",
+)
 
 CORE_SCHEMAS = (
     (
-        'db.chachanotes.primary',
-        73,
+        "db.chachanotes.primary",
+        76,
         (
             "CREATE INDEX character_conversation_search_dirty_authority_revision\n  ON character_conversation_search_dirty(data_authority_id, source_revision)",
             "CREATE INDEX character_conversation_search_documents_character\n  ON character_conversation_search_documents(\n    data_authority_id, character_id, generation_id, conversation_id\n  )",
@@ -85,6 +101,7 @@ CORE_SCHEMAS = (
             "CREATE INDEX idx_flashcard_templates_name ON flashcard_templates(name)",
             "CREATE INDEX idx_flashcards_deck_id ON flashcards(deck_id)",
             "CREATE INDEX idx_flashcards_next_review ON flashcards(next_review)",
+            "CREATE INDEX idx_hook_continuation_receipts_conversation\n    ON console_hook_continuation_receipts(conversation_id)",
             "CREATE INDEX idx_kept_briefings_kept_at ON kept_briefings(kept_at DESC, id DESC)",
             "CREATE INDEX idx_kept_scripts_briefing ON kept_scripts(kept_briefing_id)",
             "CREATE INDEX idx_message_attachments_message ON message_attachments(message_id)",
@@ -207,7 +224,7 @@ CORE_SCHEMAS = (
             "CREATE TABLE 'chat_dictionaries_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)",
             "CREATE TABLE 'chat_dictionaries_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID",
             "CREATE TABLE collection_keywords(\n  collection_id INTEGER NOT NULL REFERENCES keyword_collections(id) ON DELETE CASCADE ON UPDATE CASCADE,\n  keyword_id    INTEGER NOT NULL REFERENCES keywords(id)            ON DELETE CASCADE ON UPDATE CASCADE,\n  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY(collection_id,keyword_id)\n)",
-            "CREATE TABLE console_auxiliary_attempts(\n  operation_id             TEXT PRIMARY KEY NOT NULL,\n  conversation_id          TEXT NOT NULL\n                               REFERENCES conversations(id)\n                               ON DELETE CASCADE ON UPDATE CASCADE,\n  purpose                  TEXT NOT NULL,\n  provider                 TEXT NOT NULL,\n  model                    TEXT NOT NULL,\n  requested_output_cap     INTEGER NOT NULL CHECK(requested_output_cap > 0),\n  estimated_input_tokens   INTEGER NOT NULL CHECK(estimated_input_tokens >= 0),\n  status                   TEXT NOT NULL\n                                CHECK(status IN ('started','succeeded','failed','cancelled','stale','timed_out')),\n  started_at               DATETIME NOT NULL,\n  finished_at              DATETIME,\n  elapsed_ms               INTEGER CHECK(elapsed_ms >= 0),\n  pricing_provenance_json  TEXT,\n  provider_usage_json      TEXT\n)",
+            "CREATE TABLE console_auxiliary_attempts(\n  operation_id             TEXT PRIMARY KEY NOT NULL,\n  conversation_id          TEXT NOT NULL\n                               REFERENCES conversations(id)\n                               ON DELETE CASCADE ON UPDATE CASCADE,\n  purpose                  TEXT NOT NULL,\n  provider                 TEXT NOT NULL,\n  model                    TEXT NOT NULL,\n  requested_output_cap     INTEGER NOT NULL CHECK(requested_output_cap > 0),\n  estimated_input_tokens   INTEGER NOT NULL CHECK(estimated_input_tokens >= 0),\n  status                   TEXT NOT NULL\n                                CHECK(status IN ('started','succeeded','failed','cancelled','stale','timed_out')),\n  started_at               DATETIME NOT NULL,\n  finished_at              DATETIME,\n  elapsed_ms               INTEGER CHECK(elapsed_ms >= 0),\n  pricing_provenance_json  TEXT,\n  provider_usage_json      TEXT\n, failure_reason TEXT\n  CHECK(\n    failure_reason IS NULL\n    OR (\n      status IN ('failed', 'cancelled', 'stale', 'timed_out')\n      AND length(failure_reason) BETWEEN 1 AND 64\n      AND failure_reason GLOB '[a-z]*'\n      AND failure_reason NOT GLOB '*[^a-z_]*'\n    )\n  ))",
             "CREATE TABLE console_conversation_capture_policy(\n  conversation_id TEXT PRIMARY KEY NOT NULL\n    REFERENCES conversations(id) ON DELETE CASCADE,\n  capture_detail TEXT NULL CHECK (capture_detail IN ('safe', 'full')),\n  capture_enabled INTEGER NULL CHECK (capture_enabled IN (0, 1)),\n  pii_redaction_enabled INTEGER NULL CHECK (pii_redaction_enabled IN (0, 1)),\n  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  CHECK (\n    capture_detail IS NOT NULL\n    OR capture_enabled IS NOT NULL\n    OR pii_redaction_enabled IS NOT NULL\n  )\n)",
             "CREATE TABLE console_conversation_context_policy(\n  conversation_id      TEXT PRIMARY KEY\n                            REFERENCES conversations(id)\n                            ON DELETE CASCADE ON UPDATE CASCADE,\n  budget_mode          TEXT CHECK(budget_mode IN ('automatic','custom')),\n  custom_budget_tokens INTEGER CHECK(custom_budget_tokens > 0),\n  compaction_mode      TEXT CHECK(compaction_mode IN ('ask','automatic','off')),\n  trigger_ratio        REAL CHECK(trigger_ratio > 0 AND trigger_ratio <= 0.95),\n  target_ratio         REAL CHECK(target_ratio > 0 AND target_ratio < 1),\n  summary_max_tokens   INTEGER CHECK(summary_max_tokens > 0),\n  failure_behavior     TEXT CHECK(failure_behavior IN ('stop_and_ask','omit_older_context')),\n  carry_forward_mode   TEXT CHECK(carry_forward_mode IN ('memory_with_recent_turns','memory_with_latest_exchange')),\n  policy_revision      INTEGER NOT NULL DEFAULT 1 CHECK(policy_revision > 0),\n  updated_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n, compaction_representation TEXT\n    CHECK(compaction_representation IN ('text_summary','visual_transcript','hybrid')))",
             "CREATE TABLE console_conversation_library_policy (\n    conversation_id TEXT PRIMARY KEY\n        REFERENCES conversations(id)\n        ON DELETE CASCADE ON UPDATE CASCADE,\n    schema_version INTEGER NOT NULL DEFAULT 1\n        CHECK(schema_version > 0),\n    auto_retrieve_on_send INTEGER NOT NULL DEFAULT 0\n        CHECK(auto_retrieve_on_send IN (0, 1)),\n    assistant_library_access INTEGER NOT NULL DEFAULT 0\n        CHECK(assistant_library_access IN (0, 1)),\n    policy_revision INTEGER NOT NULL DEFAULT 1\n        CHECK(policy_revision > 0),\n    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n)",
@@ -215,6 +232,7 @@ CORE_SCHEMAS = (
             "CREATE TABLE console_conversation_memory_scopes(\n  memory_id                   TEXT NOT NULL,\n  conversation_id             TEXT NOT NULL\n                                  REFERENCES conversations(id)\n                                  ON DELETE CASCADE ON UPDATE CASCADE,\n  coverage_kind               TEXT NOT NULL\n                                  CHECK(coverage_kind IN ('prefix', 'range')),\n  origin_kind                 TEXT NOT NULL\n                                  CHECK(origin_kind IN ('automatic', 'manual_rewind')),\n  selection_anchor_message_id TEXT,\n  PRIMARY KEY (memory_id),\n  FOREIGN KEY (memory_id, conversation_id)\n    REFERENCES console_conversation_memories(id, conversation_id)\n    ON DELETE CASCADE ON UPDATE CASCADE,\n  FOREIGN KEY (conversation_id, selection_anchor_message_id)\n    REFERENCES messages(conversation_id, id)\n    ON DELETE RESTRICT ON UPDATE CASCADE,\n  CHECK(\n    (origin_kind = 'automatic'\n      AND coverage_kind = 'prefix'\n      AND selection_anchor_message_id IS NULL)\n    OR\n    (origin_kind = 'manual_rewind'\n      AND selection_anchor_message_id IS NOT NULL)\n  )\n)",
             "CREATE TABLE console_conversation_memory_selections(\n  sequence              INTEGER PRIMARY KEY AUTOINCREMENT,\n  selection_id          TEXT NOT NULL UNIQUE,\n  conversation_id       TEXT NOT NULL\n                           REFERENCES conversations(id)\n                           ON DELETE CASCADE ON UPDATE CASCADE,\n  activation_message_id TEXT NOT NULL,\n  selected_memory_id    TEXT,\n  event_kind            TEXT NOT NULL CHECK(event_kind IN ('select', 'reset')),\n  suppresses_legacy     INTEGER NOT NULL DEFAULT 0 CHECK(suppresses_legacy IN (0, 1)),\n  created_at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  revision              INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),\n  active                INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),\n  FOREIGN KEY (conversation_id, activation_message_id)\n    REFERENCES messages(conversation_id, id)\n    ON DELETE RESTRICT ON UPDATE CASCADE,\n  FOREIGN KEY (selected_memory_id, conversation_id)\n    REFERENCES console_conversation_memories(id, conversation_id)\n    ON DELETE RESTRICT ON UPDATE CASCADE,\n  CHECK(\n    (event_kind = 'select' AND selected_memory_id IS NOT NULL)\n    OR\n    (event_kind = 'reset' AND selected_memory_id IS NULL)\n  )\n)",
             "CREATE TABLE console_dispatch_checkpoints (\n    assistant_message_id TEXT PRIMARY KEY\n        REFERENCES messages(id) ON DELETE CASCADE,\n    user_message_id TEXT NOT NULL\n        REFERENCES messages(id) ON DELETE CASCADE,\n    conversation_id TEXT NOT NULL\n        REFERENCES conversations(id) ON DELETE CASCADE,\n    schema_version INTEGER NOT NULL DEFAULT 1\n        CHECK(schema_version > 0),\n    preparation_id TEXT NOT NULL UNIQUE,\n    attempt_id TEXT NOT NULL,\n    state TEXT NOT NULL\n        CHECK(state IN ('accepted', 'dispatch_started')),\n    checkpoint_revision INTEGER NOT NULL DEFAULT 1\n        CHECK(checkpoint_revision > 0),\n    user_message_version INTEGER NOT NULL\n        CHECK(user_message_version > 0),\n    assistant_message_version INTEGER NOT NULL\n        CHECK(assistant_message_version > 0),\n    origin TEXT NOT NULL CHECK(origin IN ('manual', 'queued')),\n    queue_entry_id TEXT,\n    frozen_authority_json TEXT NOT NULL,\n    resolved_destination_json TEXT NOT NULL,\n    reconstructability_json TEXT NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n)",
+            "CREATE TABLE console_hook_continuation_receipts (\n    parent_turn_id TEXT NOT NULL CHECK(length(parent_turn_id) > 0),\n    stop_event_id TEXT NOT NULL CHECK(length(stop_event_id) > 0),\n    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,\n    parent_assistant_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,\n    assistant_message_id TEXT NOT NULL,\n    chain_id TEXT NOT NULL CHECK(length(chain_id) > 0),\n    admitted_turns INTEGER NOT NULL CHECK(admitted_turns BETWEEN 1 AND 3),\n    initiator TEXT NOT NULL CHECK(initiator = 'hook_continuation'),\n    PRIMARY KEY(parent_turn_id, stop_event_id)\n)",
             "CREATE TABLE console_trace_artifacts(\n  artifact_id TEXT PRIMARY KEY NOT NULL,\n  identity_digest TEXT NOT NULL\n    CHECK(length(identity_digest) = 64)\n    CHECK(identity_digest NOT GLOB '*[^0-9a-f]*'),\n  media_type TEXT NOT NULL CHECK(length(media_type) > 0),\n  normalization_version TEXT NOT NULL CHECK(length(normalization_version) > 0),\n  sanitized_bytes BLOB NOT NULL,\n  byte_length INTEGER NOT NULL CHECK(byte_length >= 0),\n  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  CHECK(typeof(sanitized_bytes) = 'blob'),\n  CHECK(length(sanitized_bytes) = byte_length)\n)",
             "CREATE TABLE console_trace_calls(\n  call_id TEXT PRIMARY KEY NOT NULL,\n  owner_id TEXT NOT NULL REFERENCES console_trace_owners(owner_id),\n  segment_id TEXT NOT NULL REFERENCES console_trace_segments(segment_id),\n  turn_id TEXT NOT NULL,\n  run_id TEXT NOT NULL,\n  call_sequence INTEGER NOT NULL CHECK(call_sequence >= 0),\n  idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) > 0),\n  policy_id TEXT NOT NULL REFERENCES console_trace_policies(policy_id),\n  state TEXT NOT NULL DEFAULT 'reserved' CHECK(state IN (\n    'reserved', 'not_dispatched', 'dispatch_started', 'dispatch_unknown',\n    'response_started', 'complete', 'stopped', 'error', 'interrupted',\n    'abandoned'\n  )),\n  surface_node_id TEXT DEFAULT NULL REFERENCES console_trace_surface_nodes(node_id),\n  request_header_id TEXT DEFAULT NULL\n    REFERENCES console_trace_request_headers(header_id),\n  provider_name TEXT DEFAULT NULL,\n  model_name TEXT DEFAULT NULL,\n  route_identity TEXT DEFAULT NULL,\n  dispatch_started_at TEXT DEFAULT NULL,\n  response_started_at TEXT DEFAULT NULL,\n  settled_at TEXT DEFAULT NULL,\n  provider_inactive_at TEXT DEFAULT NULL,\n  outcome TEXT DEFAULT NULL CHECK(outcome IS NULL OR outcome IN (\n    'complete', 'stopped', 'error', 'interrupted', 'abandoned'\n  )),\n  usage_json TEXT DEFAULT NULL\n    CHECK(usage_json IS NULL OR\n          (json_valid(usage_json) AND json_type(usage_json) = 'object')),\n  integrity_state TEXT NOT NULL DEFAULT 'pending'\n    CHECK(integrity_state IN ('pending', 'complete', 'incomplete')),\n  omission_reason_code TEXT DEFAULT NULL,\n  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reservation_provenance TEXT NOT NULL\n  DEFAULT 'crash_durable_reserved'\n  CHECK(reservation_provenance IN (\n    'crash_durable_reserved', 'post_dispatch_promoted'\n  )), import_reason_code TEXT DEFAULT NULL\n  CHECK(import_reason_code IS NULL OR\n        import_reason_code = 'provisional_voice_promoted'),\n  CHECK(\n    (surface_node_id IS NULL AND request_header_id IS NULL) OR\n    (surface_node_id IS NOT NULL AND request_header_id IS NOT NULL)\n  ),\n  CHECK(\n    (provider_name IS NULL AND model_name IS NULL AND route_identity IS NULL) OR\n    (provider_name IS NOT NULL AND model_name IS NOT NULL AND\n     route_identity IS NOT NULL)\n  ),\n  CHECK(\n    state IN ('reserved', 'not_dispatched') OR\n    (surface_node_id IS NOT NULL AND request_header_id IS NOT NULL AND\n     provider_name IS NOT NULL AND dispatch_started_at IS NOT NULL)\n  ),\n  CHECK(\n    (state IN ('complete', 'stopped', 'error', 'interrupted', 'abandoned') AND\n     outcome = state) OR\n    (state NOT IN ('complete', 'stopped', 'error', 'interrupted', 'abandoned') AND\n     outcome IS NULL)\n  ),\n  CHECK(\n    (state = 'reserved' AND dispatch_started_at IS NULL AND\n     response_started_at IS NULL AND settled_at IS NULL AND\n     provider_inactive_at IS NULL) OR\n    (state = 'not_dispatched' AND dispatch_started_at IS NULL AND\n     response_started_at IS NULL AND settled_at IS NOT NULL AND\n     provider_inactive_at IS NULL) OR\n    (state = 'dispatch_started' AND dispatch_started_at IS NOT NULL AND\n     response_started_at IS NULL AND settled_at IS NULL AND\n     provider_inactive_at IS NULL) OR\n    (state = 'dispatch_unknown' AND dispatch_started_at IS NOT NULL AND\n     response_started_at IS NULL AND settled_at IS NOT NULL AND\n     provider_inactive_at IS NULL) OR\n    (state = 'response_started' AND dispatch_started_at IS NOT NULL AND\n     response_started_at IS NOT NULL AND settled_at IS NULL AND\n     provider_inactive_at IS NULL) OR\n    (state IN ('complete', 'stopped', 'interrupted') AND\n     dispatch_started_at IS NOT NULL AND response_started_at IS NOT NULL AND\n     settled_at IS NOT NULL AND provider_inactive_at IS NULL) OR\n    (state = 'error' AND dispatch_started_at IS NOT NULL AND\n     settled_at IS NOT NULL AND provider_inactive_at IS NULL) OR\n    (state = 'abandoned' AND dispatch_started_at IS NOT NULL AND\n     response_started_at IS NULL AND settled_at IS NOT NULL AND\n     provider_inactive_at IS NOT NULL)\n  ),\n  CHECK(\n    usage_json IS NULL OR\n    state IN ('complete', 'stopped', 'error', 'interrupted', 'abandoned')\n  )\n)",
             "CREATE TABLE console_trace_compaction_state(\n  singleton_id INTEGER PRIMARY KEY NOT NULL CHECK(singleton_id = 1),\n  status TEXT NOT NULL DEFAULT 'pending'\n    CHECK(status IN ('pending', 'running', 'complete')),\n  reason_code TEXT NOT NULL DEFAULT 'awaiting_gc'\n    CHECK(length(reason_code) BETWEEN 1 AND 64),\n  last_gc_request_id TEXT DEFAULT NULL\n    CHECK(last_gc_request_id IS NULL OR length(last_gc_request_id) BETWEEN 1 AND 128),\n  attempt_id TEXT DEFAULT NULL\n    CHECK(attempt_id IS NULL OR length(attempt_id) BETWEEN 1 AND 128),\n  retry_count INTEGER NOT NULL DEFAULT 0 CHECK(retry_count BETWEEN 0 AND 32),\n  next_retry_at TEXT DEFAULT NULL,\n  progress_basis_points INTEGER NOT NULL DEFAULT 0\n    CHECK(progress_basis_points BETWEEN 0 AND 10000),\n  allocated_bytes_before INTEGER NOT NULL DEFAULT 0 CHECK(allocated_bytes_before >= 0),\n  allocated_bytes_after INTEGER NOT NULL DEFAULT 0 CHECK(allocated_bytes_after >= 0),\n  freelist_bytes_before INTEGER NOT NULL DEFAULT 0 CHECK(freelist_bytes_before >= 0),\n  freelist_bytes_after INTEGER NOT NULL DEFAULT 0 CHECK(freelist_bytes_after >= 0),\n  wal_bytes_before INTEGER NOT NULL DEFAULT 0 CHECK(wal_bytes_before >= 0),\n  wal_bytes_after INTEGER NOT NULL DEFAULT 0 CHECK(wal_bytes_after >= 0),\n  logical_live_bytes INTEGER NOT NULL DEFAULT 0 CHECK(logical_live_bytes >= 0),\n  started_at TEXT DEFAULT NULL,\n  completed_at TEXT DEFAULT NULL,\n  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n)",
@@ -545,7 +563,7 @@ CORE_SCHEMAS = (
         ),
     ),
     (
-        'db.media.primary',
+        "db.media.primary",
         9,
         (
             "CREATE INDEX idx_chunking_templates_deleted\n            ON ChunkingTemplates(deleted)",
@@ -606,7 +624,7 @@ CORE_SCHEMAS = (
             "CREATE INDEX idx_unvectorizedmediachunks_merge_parent_uuid ON UnvectorizedMediaChunks(merge_parent_uuid)",
             "CREATE INDEX idx_unvectorizedmediachunks_prev_version ON UnvectorizedMediaChunks(prev_version)",
             "CREATE UNIQUE INDEX idx_unvectorizedmediachunks_uuid ON UnvectorizedMediaChunks(uuid)",
-            "CREATE TABLE \"ChunkingTemplates\" (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            uuid TEXT NOT NULL UNIQUE,\n            name TEXT NOT NULL,\n            description TEXT,\n            template_json TEXT NOT NULL,\n            tags TEXT,\n            is_builtin BOOLEAN NOT NULL DEFAULT 0,\n            version INTEGER NOT NULL DEFAULT 1,\n            deleted BOOLEAN NOT NULL DEFAULT 0,\n            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n        )",
+            'CREATE TABLE "ChunkingTemplates" (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            uuid TEXT NOT NULL UNIQUE,\n            name TEXT NOT NULL,\n            description TEXT,\n            template_json TEXT NOT NULL,\n            tags TEXT,\n            is_builtin BOOLEAN NOT NULL DEFAULT 0,\n            version INTEGER NOT NULL DEFAULT 1,\n            deleted BOOLEAN NOT NULL DEFAULT 0,\n            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n        )',
             "CREATE TABLE DocumentVersions (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        media_id INTEGER NOT NULL,\n        version_number INTEGER NOT NULL,\n        prompt TEXT,\n        analysis_content TEXT,\n        content TEXT NOT NULL,\n        created_at DATETIME,\n        uuid TEXT UNIQUE NOT NULL,\n        last_modified DATETIME NOT NULL,\n        version INTEGER NOT NULL DEFAULT 1,\n        client_id TEXT NOT NULL,\n        deleted BOOLEAN NOT NULL DEFAULT 0,\n        prev_version INTEGER,\n        merge_parent_uuid TEXT,\n        FOREIGN KEY (media_id) REFERENCES Media(id) ON DELETE CASCADE,\n        UNIQUE (media_id, version_number)\n    )",
             "CREATE TABLE Keywords (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        keyword TEXT NOT NULL UNIQUE COLLATE NOCASE,\n        uuid TEXT UNIQUE NOT NULL,\n        last_modified DATETIME NOT NULL,\n        version INTEGER NOT NULL DEFAULT 1,\n        client_id TEXT NOT NULL,\n        deleted BOOLEAN NOT NULL DEFAULT 0,\n        prev_version INTEGER,\n        merge_parent_uuid TEXT\n    )",
             "CREATE TABLE Media (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        url TEXT UNIQUE,\n        title TEXT NOT NULL,\n        type TEXT NOT NULL,\n        content TEXT,\n        author TEXT,\n        ingestion_date DATETIME,\n        transcription_model TEXT,\n        is_trash BOOLEAN DEFAULT 0 NOT NULL,\n        trash_date DATETIME,\n        vector_embedding BLOB,\n        chunking_status TEXT DEFAULT 'pending' NOT NULL,\n        vector_processing INTEGER DEFAULT 0 NOT NULL,\n        content_hash TEXT UNIQUE NOT NULL,\n        uuid TEXT UNIQUE NOT NULL,\n        last_modified DATETIME NOT NULL,\n        version INTEGER NOT NULL DEFAULT 1,\n        client_id TEXT NOT NULL,\n        deleted BOOLEAN NOT NULL DEFAULT 0,\n        prev_version INTEGER,\n        merge_parent_uuid TEXT\n    , chunking_config TEXT, transcription_provenance_json TEXT DEFAULT NULL)",
@@ -639,9 +657,10 @@ CORE_SCHEMAS = (
         ),
     ),
     (
-        'db.prompts.primary',
-        4,
+        "db.prompts.primary",
+        5,
         (
+            PROMPTS_DRAFTS_INDEX_SQL,
             "CREATE INDEX idx_promptkeywordlinks_keyword_id ON PromptKeywordLinks(keyword_id)",
             "CREATE INDEX idx_promptkeywordlinks_prompt_id ON PromptKeywordLinks(prompt_id)",
             "CREATE INDEX idx_promptkeywordstable_deleted ON PromptKeywordsTable(deleted)",
@@ -657,6 +676,7 @@ CORE_SCHEMAS = (
             "CREATE INDEX idx_sync_log_entity_uuid ON sync_log(entity_uuid)",
             "CREATE INDEX idx_sync_log_prompt_history\n        ON sync_log (\n            entity,\n            entity_uuid,\n            change_id DESC,\n            operation\n        )\n        WHERE entity = 'Prompts'\n          AND operation IN ('create', 'update')\n    ",
             "CREATE INDEX idx_sync_log_ts ON sync_log(timestamp)",
+            PROMPTS_DRAFTS_TABLE_SQL,
             "CREATE TABLE PromptKeywordLinks ( -- Renamed from PromptKeywords for clarity\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        prompt_id INTEGER NOT NULL,\n        keyword_id INTEGER NOT NULL,\n        UNIQUE (prompt_id, keyword_id),\n        FOREIGN KEY (prompt_id) REFERENCES Prompts(id) ON DELETE CASCADE,\n        FOREIGN KEY (keyword_id) REFERENCES PromptKeywordsTable(id) ON DELETE CASCADE\n    )",
             "CREATE TABLE PromptKeywordsTable ( -- Renamed from Keywords to avoid clash if in same scope\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        keyword TEXT NOT NULL UNIQUE COLLATE NOCASE,\n        uuid TEXT UNIQUE NOT NULL,\n        last_modified DATETIME NOT NULL,\n        version INTEGER NOT NULL DEFAULT 1,\n        client_id TEXT NOT NULL,\n        deleted BOOLEAN NOT NULL DEFAULT 0,\n        prev_version INTEGER,\n        merge_parent_uuid TEXT\n    )",
             "CREATE TABLE Prompts (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        name TEXT NOT NULL UNIQUE,\n        author TEXT,\n        details TEXT,\n        system_prompt TEXT, -- Renamed from 'system'\n        user_prompt TEXT,   -- Renamed from 'user'\n        uuid TEXT UNIQUE NOT NULL,\n        last_modified DATETIME NOT NULL,\n        version INTEGER NOT NULL DEFAULT 1,\n        client_id TEXT NOT NULL,\n        deleted BOOLEAN NOT NULL DEFAULT 0,\n        prev_version INTEGER,\n        merge_parent_uuid TEXT\n    , prompt_format TEXT NOT NULL DEFAULT 'legacy', prompt_schema_version INTEGER, prompt_definition TEXT, artifact_type TEXT NOT NULL DEFAULT 'prompt'\n                    CHECK(artifact_type IN ('prompt', 'recipe')))",
@@ -678,7 +698,7 @@ CORE_SCHEMAS = (
         ),
     ),
     (
-        'db.library_collections',
+        "db.library_collections",
         4,
         (
             "CREATE INDEX idx_collection_capture_highlights_by_item\n        ON collection_capture_highlights(authority_key, capture_id, created_at, highlight_id)\n        ",
@@ -722,7 +742,7 @@ CORE_SCHEMAS = (
         ),
     ),
     (
-        'db.library_ingest_jobs',
+        "db.library_ingest_jobs",
         7,
         (
             "CREATE TABLE \"ingest_jobs\" (\n                    seq INTEGER PRIMARY KEY,\n                    job_id TEXT UNIQUE NOT NULL,\n                    source_path TEXT NOT NULL,\n                    title TEXT NOT NULL DEFAULT '',\n                    author TEXT NOT NULL DEFAULT '',\n                    keywords TEXT NOT NULL DEFAULT '[]',\n                    perform_analysis INTEGER NOT NULL DEFAULT 0,\n                    chunk_enabled INTEGER NOT NULL DEFAULT 0,\n                    chunk_size INTEGER NOT NULL DEFAULT 0,\n                    state TEXT NOT NULL CHECK (state IN ('queued','parsing','writing','done','failed','cancelled')),\n                    retry_count INTEGER NOT NULL DEFAULT 0,\n                    detected_type TEXT NOT NULL DEFAULT '',\n                    error TEXT NOT NULL DEFAULT '',\n                    finished_at_wall TEXT NOT NULL DEFAULT '',\n                    media_id INTEGER,\n                    superseded INTEGER NOT NULL DEFAULT 0,\n                    dismissed INTEGER NOT NULL DEFAULT 0,\n                    permanent INTEGER NOT NULL DEFAULT 0,\n                    ingest_options TEXT DEFAULT '{}',\n                    error_detail TEXT DEFAULT NULL,\n                    progress TEXT DEFAULT NULL,\n                    content_hash TEXT DEFAULT NULL,\n                    origin TEXT NOT NULL DEFAULT 'local' CHECK (origin IN ('local','server')),\n                    remote_job_id TEXT DEFAULT NULL,\n                    batch_id TEXT DEFAULT NULL\n                , remote_media_id TEXT DEFAULT NULL, retry_of_job_id TEXT DEFAULT NULL, stt_failure_provenance_json TEXT DEFAULT NULL, retry_source_failure_provenance_json TEXT DEFAULT NULL, research_source_operation_id TEXT DEFAULT NULL, dispatch_held INTEGER NOT NULL DEFAULT 0\n                    CHECK (dispatch_held IN (0, 1)))",
@@ -731,6 +751,13 @@ CORE_SCHEMAS = (
     ),
 )
 
+
+# TASK-33422: retain the previously accepted exact v4 catalog for old archives.
+PROMPTS_V4_SCHEMA = tuple(
+    sql
+    for sql in next(row[2] for row in CORE_SCHEMAS if row[0] == "db.prompts.primary")
+    if sql not in (PROMPTS_DRAFTS_TABLE_SQL, PROMPTS_DRAFTS_INDEX_SQL)
+)
 
 # TASK-31989: the shipped native dictionary updater recreates this one trigger
 # with fixed indentation. Retain both exact full schemas; never normalize SQL
@@ -744,4 +771,594 @@ CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = tuple(
     for sql in next(
         row[2] for row in CORE_SCHEMAS if row[0] == "db.chachanotes.primary"
     )
+)
+
+
+# ADR-219: exact constructor-captured v76 deltas; retain both qualified v75 catalogs.
+CHACHANOTES_V75_SCHEMA = next(
+    row[2] for row in CORE_SCHEMAS if row[0] == "db.chachanotes.primary"
+)
+CHACHANOTES_V75_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_DICTIONARY_UPDATE_SCHEMA
+_CHACHANOTES_V76_REPLACEMENTS = {
+    "CREATE INDEX idx_console_dispatch_checkpoints_user_message\n  ON console_dispatch_checkpoints(user_message_id)": "CREATE INDEX idx_console_dispatch_checkpoints_user_message\n    ON console_dispatch_checkpoints(user_message_id)",
+    "CREATE TABLE console_dispatch_checkpoints (\n    assistant_message_id TEXT PRIMARY KEY\n        REFERENCES messages(id) ON DELETE CASCADE,\n    user_message_id TEXT NOT NULL\n        REFERENCES messages(id) ON DELETE CASCADE,\n    conversation_id TEXT NOT NULL\n        REFERENCES conversations(id) ON DELETE CASCADE,\n    schema_version INTEGER NOT NULL DEFAULT 1\n        CHECK(schema_version > 0),\n    preparation_id TEXT NOT NULL UNIQUE,\n    attempt_id TEXT NOT NULL,\n    state TEXT NOT NULL\n        CHECK(state IN ('accepted', 'dispatch_started')),\n    checkpoint_revision INTEGER NOT NULL DEFAULT 1\n        CHECK(checkpoint_revision > 0),\n    user_message_version INTEGER NOT NULL\n        CHECK(user_message_version > 0),\n    assistant_message_version INTEGER NOT NULL\n        CHECK(assistant_message_version > 0),\n    origin TEXT NOT NULL CHECK(origin IN ('manual', 'queued')),\n    queue_entry_id TEXT,\n    frozen_authority_json TEXT NOT NULL,\n    resolved_destination_json TEXT NOT NULL,\n    reconstructability_json TEXT NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n)": "CREATE TABLE \"console_dispatch_checkpoints\" (\n    assistant_message_id TEXT PRIMARY KEY\n        REFERENCES messages(id) ON DELETE CASCADE,\n    user_message_id TEXT NOT NULL\n        REFERENCES messages(id) ON DELETE CASCADE,\n    conversation_id TEXT NOT NULL\n        REFERENCES conversations(id) ON DELETE CASCADE,\n    schema_version INTEGER NOT NULL DEFAULT 1\n        CHECK(schema_version > 0),\n    preparation_id TEXT NOT NULL UNIQUE,\n    attempt_id TEXT NOT NULL,\n    state TEXT NOT NULL\n        CHECK(state IN ('accepted', 'dispatch_started')),\n    checkpoint_revision INTEGER NOT NULL DEFAULT 1\n        CHECK(checkpoint_revision > 0),\n    user_message_version INTEGER NOT NULL\n        CHECK(user_message_version > 0),\n    assistant_message_version INTEGER NOT NULL\n        CHECK(assistant_message_version > 0),\n    origin TEXT NOT NULL CHECK(origin IN ('manual', 'queued', 'agent_chat_start')),\n    queue_entry_id TEXT,\n    agent_chat_start_attempt_id TEXT UNIQUE,\n    frozen_authority_json TEXT NOT NULL,\n    resolved_destination_json TEXT NOT NULL,\n    reconstructability_json TEXT NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    CHECK ((origin = 'queued' AND queue_entry_id IS NOT NULL)\n        OR (origin IN ('manual', 'agent_chat_start') AND queue_entry_id IS NULL)),\n    CHECK ((origin = 'agent_chat_start' AND agent_chat_start_attempt_id IS NOT NULL\n            AND length(agent_chat_start_attempt_id) BETWEEN 1 AND 200)\n        OR (origin IN ('manual', 'queued') AND agent_chat_start_attempt_id IS NULL))\n)",
+}
+CHACHANOTES_V76_SCHEMA = tuple(
+    _CHACHANOTES_V76_REPLACEMENTS.get(sql, sql) for sql in CHACHANOTES_V75_SCHEMA
+)
+# Freeze the earlier strong native76/77 catalogs before deriving repaired77.
+CHACHANOTES_V76_NATIVE_SCHEMAS = (
+    CHACHANOTES_V76_SCHEMA,
+    tuple(
+        _CHACHANOTES_V76_REPLACEMENTS.get(sql, sql)
+        for sql in CHACHANOTES_V75_DICTIONARY_UPDATE_SCHEMA
+    ),
+)
+CHACHANOTES_V76_SHIPPED_SCHEMAS = (
+    CHACHANOTES_V75_SCHEMA,
+    CHACHANOTES_V75_DICTIONARY_UPDATE_SCHEMA,
+)
+_CHACHANOTES_V77_QUEUE_CHECK = "CHECK ((origin = 'queued' AND queue_entry_id IS NOT NULL)\n        OR (origin IN ('manual', 'agent_chat_start') AND queue_entry_id IS NULL))"
+CHACHANOTES_V77_SCHEMA, CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = (
+    tuple(
+        sql.replace(
+            _CHACHANOTES_V77_QUEUE_CHECK,
+            "CHECK (origin != 'agent_chat_start' OR queue_entry_id IS NULL)",
+        )
+        for sql in schema
+    )
+    for schema in CHACHANOTES_V76_NATIVE_SCHEMAS
+)
+CORE_SCHEMAS = tuple(
+    (owner, 77, CHACHANOTES_V77_SCHEMA)
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+
+
+CHACHANOTES_NATIVE_V76_TO_V77_SQL = (
+    "UPDATE db_schema_version SET version = 77 "
+    "WHERE schema_name = 'rag_char_chat_schema' AND version = 76",
+)
+
+
+# ADR-199/219: fleet progress follows shipped native v77; old catalogs stay frozen.
+CHACHANOTES_V77_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_DICTIONARY_UPDATE_SCHEMA
+CHACHANOTES_V77_SCHEMAS = (
+    CHACHANOTES_V77_SCHEMA,
+    CHACHANOTES_V77_DICTIONARY_UPDATE_SCHEMA,
+    *CHACHANOTES_V76_NATIVE_SCHEMAS,
+)
+CHACHANOTES_FLEET_PROGRESS_SQL = (
+    "CREATE INDEX idx_fleet_progress_conversation_sequence\n  ON fleet_progress_messages(conversation_id, sequence)",
+    "CREATE TABLE fleet_progress_messages (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  message_id TEXT NOT NULL UNIQUE CHECK(length(message_id) BETWEEN 1 AND 128),\n  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,\n  handle_id TEXT NOT NULL CHECK(length(handle_id) BETWEEN 1 AND 128),\n  run_id TEXT NOT NULL CHECK(length(run_id) BETWEEN 1 AND 128),\n  parent_run_id TEXT NOT NULL CHECK(length(parent_run_id) BETWEEN 1 AND 128),\n  chain_id TEXT CHECK(chain_id IS NULL OR length(chain_id) BETWEEN 1 AND 128),\n  agent TEXT NOT NULL CHECK(length(agent) BETWEEN 1 AND 80),\n  body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 2000),\n  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n)",
+)
+
+
+def _fleet_progress_catalog(schema):
+    """Append the two frozen progress objects in sqlite_schema type/name order."""
+    import re
+
+    def catalog_key(sql):
+        match = re.match(
+            r"""CREATE (?:UNIQUE |VIRTUAL )?(INDEX|TABLE|TRIGGER|VIEW) (?:IF NOT EXISTS )?["`']?([^"`' (]+)""",
+            sql,
+        )
+        assert match is not None
+        return match[1].lower(), match[2]
+
+    return tuple(sorted(schema + CHACHANOTES_FLEET_PROGRESS_SQL, key=catalog_key))
+
+
+CHACHANOTES_V78_SCHEMAS = tuple(
+    _fleet_progress_catalog(schema) for schema in CHACHANOTES_V77_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V78_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 78, CHACHANOTES_V78_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, schema)
+    for owner, version, schema in CORE_SCHEMAS
+)
+# The installed .sql file owns DDL; this fixed step owns only its stamp.
+CHACHANOTES_FLEET_V77_TO_V78_SQL = (
+    "UPDATE db_schema_version SET version=78 WHERE schema_name='rag_char_chat_schema' AND version=77",
+)
+
+# ADR-224: sargable timestamp normalization follows fleet v78; old catalogs
+# stay frozen. The migration's DDL change is exactly these two indexes (the
+# conversations sync trigger is dropped and recreated with identical text,
+# so its catalog entry is unchanged); the data normalization UPDATEs do not
+# appear in sqlite_schema.
+CHACHANOTES_SARGABLE_V79_SQL = (
+    "CREATE INDEX idx_character_cards_visible_name\n    ON character_cards(name COLLATE NOCASE)\n    WHERE deleted = 0\n      AND json_extract(CASE WHEN json_valid(extensions) THEN extensions ELSE '{}' END,\n                       '$.actor_pack_persona_portrait_owner') IS NULL",
+    "CREATE INDEX idx_conv_char_lm\n    ON conversations(character_id, last_modified DESC, id DESC)",
+)
+
+
+def _sargable_catalog(schema):
+    """Append the two frozen ADR-224 indexes in sqlite_schema type/name order."""
+
+    def catalog_key(sql):
+        import re
+
+        match = re.match(
+            r"""CREATE (?:UNIQUE |VIRTUAL )?(INDEX|TABLE|TRIGGER|VIEW) (?:IF NOT EXISTS )?["`']?([^"`' (]+)""",
+            sql,
+        )
+        assert match is not None
+        return match[1].lower(), match[2]
+
+    return tuple(sorted(schema + CHACHANOTES_SARGABLE_V79_SQL, key=catalog_key))
+
+
+CHACHANOTES_V79_SCHEMAS = tuple(
+    _sargable_catalog(schema) for schema in CHACHANOTES_V78_SCHEMAS
+)
+
+# ADR-216: v80 appends the two browse-order indexes to every frozen v79
+# catalog; old catalogs stay frozen.
+CHACHANOTES_BROWSE_ORDER_INDEX_SQL = (
+    "CREATE INDEX idx_conversations_last_modified\n  ON conversations(last_modified DESC, id DESC)",
+    "CREATE INDEX idx_conversations_archived_browse_order\n  ON conversations(archived, last_modified DESC, id DESC)",
+)
+
+
+def _browse_order_catalog(schema):
+    """Merge the two frozen browse-order indexes in sqlite_schema type/name order."""
+
+    def catalog_key(sql):
+        import re
+
+        match = re.match(
+            r"""CREATE (?:UNIQUE |VIRTUAL )?(INDEX|TABLE|TRIGGER|VIEW) (?:IF NOT EXISTS )?["`']?([^"`' (]+)""",
+            sql,
+        )
+        assert match is not None
+        return match[1].lower(), match[2]
+
+    return tuple(sorted(schema + CHACHANOTES_BROWSE_ORDER_INDEX_SQL, key=catalog_key))
+
+
+CHACHANOTES_V80_SCHEMAS = tuple(
+    _browse_order_catalog(schema) for schema in CHACHANOTES_V79_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V80_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 80, CHACHANOTES_V80_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, schema)
+    for owner, version, schema in CORE_SCHEMAS
+)
+# The installed .sql file owns DDL; this fixed step owns only its stamp.
+CHACHANOTES_SARGABLE_V78_TO_V79_SQL = (
+    "UPDATE db_schema_version SET version=79 WHERE schema_name='rag_char_chat_schema' AND version=78",
+)
+# The installed .sql file owns DDL; this fixed step owns only its stamp.
+CHACHANOTES_BROWSE_V79_TO_V80_SQL = (
+    "UPDATE db_schema_version SET version=80 WHERE schema_name='rag_char_chat_schema' AND version=79",
+)
+
+
+# ADR-207: exact fresh and native v4-to-v5 capture table SQL (PR2921).
+COLLECTIONS_V4_SCHEMA = next(schema for owner, _, schema in CORE_SCHEMAS
+                             if owner == "db.library_collections")
+COLLECTIONS_V5_CAPTURE_TABLES = ("CREATE TABLE collection_capture_items (\n            authority_key TEXT NOT NULL,\n            capture_id TEXT NOT NULL,\n            submitted_url TEXT NOT NULL,\n            canonical_url TEXT NOT NULL,\n            domain TEXT NOT NULL DEFAULT '',\n            title TEXT,\n            summary TEXT,\n            freeform_note TEXT,\n            text_content TEXT,\n            clean_html TEXT,\n            byline TEXT,\n            published_at TEXT,\n            read_at TEXT,\n            content_hash TEXT,\n            word_count INTEGER,\n            status TEXT NOT NULL CHECK(status IN ('saved', 'reading', 'read', 'archived')),\n            favorite INTEGER NOT NULL CHECK(favorite IN (0, 1)),\n            processing_state TEXT NOT NULL\n                CHECK(processing_state IN ('queued', 'processing', 'ready', 'failed', 'interrupted')),\n            last_fetch_error TEXT,\n            extraction_owner_token TEXT,\n            extraction_lease_expires_at TEXT,\n            media_authority_key TEXT,\n            media_item_id TEXT,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL,\n            revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),\n            purge_state TEXT,\n            url_provenance TEXT NOT NULL DEFAULT 'unknown'\n                CHECK(url_provenance IN ('unknown', 'user_entered')),\n            PRIMARY KEY(authority_key, capture_id),\n            UNIQUE(authority_key, canonical_url)\n        )", "CREATE TABLE collection_capture_items (\n            authority_key TEXT NOT NULL,\n            capture_id TEXT NOT NULL,\n            submitted_url TEXT NOT NULL,\n            canonical_url TEXT NOT NULL,\n            domain TEXT NOT NULL DEFAULT '',\n            title TEXT,\n            summary TEXT,\n            freeform_note TEXT,\n            text_content TEXT,\n            clean_html TEXT,\n            byline TEXT,\n            published_at TEXT,\n            read_at TEXT,\n            content_hash TEXT,\n            word_count INTEGER,\n            status TEXT NOT NULL CHECK(status IN ('saved', 'reading', 'read', 'archived')),\n            favorite INTEGER NOT NULL CHECK(favorite IN (0, 1)),\n            processing_state TEXT NOT NULL\n                CHECK(processing_state IN ('queued', 'processing', 'ready', 'failed', 'interrupted')),\n            last_fetch_error TEXT,\n            extraction_owner_token TEXT,\n            extraction_lease_expires_at TEXT,\n            media_authority_key TEXT,\n            media_item_id TEXT,\n            created_at TEXT NOT NULL,\n            updated_at TEXT NOT NULL,\n            revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),\n            purge_state TEXT, url_provenance TEXT NOT NULL DEFAULT 'unknown'\nCHECK(url_provenance IN ('unknown', 'user_entered')),\n            PRIMARY KEY(authority_key, capture_id),\n            UNIQUE(authority_key, canonical_url)\n        )")
+COLLECTIONS_V5_SCHEMAS = tuple(
+    tuple(table if sql.startswith("CREATE TABLE collection_capture_items") else sql
+          for sql in COLLECTIONS_V4_SCHEMA)
+    for table in COLLECTIONS_V5_CAPTURE_TABLES
+)
+COLLECTIONS_V4_TO_V5_SQL = (
+    "ALTER TABLE collection_capture_items\nADD COLUMN url_provenance TEXT NOT NULL DEFAULT 'unknown'\nCHECK(url_provenance IN ('unknown', 'user_entered'))",
+    "DELETE FROM schema_version",
+    "INSERT INTO schema_version VALUES (5)",
+)
+
+
+# ADR-232: append fixed rule declarations to all four accepted v80 lineages.
+CHACHANOTES_V81_ADDITIONS = (
+    "CREATE INDEX idx_machine_followup_receipts_conversation ON console_machine_followup_receipts(conversation_id)",
+    "CREATE INDEX idx_response_rule_assessments_source ON console_response_rule_assessments(conversation_id, message_id)",
+    "CREATE INDEX idx_response_rule_drafts_scope ON console_response_rule_drafts(scope_kind, scope_id)",
+    "CREATE TABLE console_machine_followup_receipts (\n    operation_id TEXT NOT NULL CHECK(length(operation_id) > 0),\n    parent_turn_id TEXT NOT NULL CHECK(length(parent_turn_id) > 0),\n    settlement_id TEXT NOT NULL CHECK(length(settlement_id) > 0),\n    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,\n    parent_assistant_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,\n    assistant_message_id TEXT NOT NULL,\n    chain_id TEXT NOT NULL CHECK(length(chain_id) > 0),\n    admitted_turns INTEGER NOT NULL CHECK(admitted_turns BETWEEN 1 AND 3),\n    native_turns INTEGER NOT NULL CHECK(native_turns BETWEEN 0 AND 2 AND native_turns <= admitted_turns),\n    contributors_json TEXT NOT NULL CHECK(json_valid(contributors_json) AND length(contributors_json) <= 64),\n    PRIMARY KEY(operation_id, parent_turn_id, settlement_id)\n)",
+    "CREATE TABLE console_response_rule_assessments (\n    assessment_id TEXT PRIMARY KEY NOT NULL,\n    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,\n    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,\n    state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled','stale')),\n    assessment_json TEXT NOT NULL CHECK(length(CAST(assessment_json AS BLOB)) <= 65536 AND json_valid(assessment_json))\n)",
+    "CREATE TABLE console_response_rule_bindings (\n    scope_kind TEXT NOT NULL CHECK(scope_kind IN ('chat','workspace','global')),\n    scope_id TEXT NOT NULL CHECK(length(scope_id) > 0),\n    rule_id TEXT NOT NULL CHECK(length(rule_id) > 0),\n    revision INTEGER,\n    state TEXT NOT NULL CHECK(state IN ('enabled','disabled','excluded')),\n    binding_revision INTEGER NOT NULL CHECK(binding_revision > 0),\n    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,\n    PRIMARY KEY(scope_kind, scope_id, rule_id),\n    FOREIGN KEY(rule_id, revision) REFERENCES console_response_rule_revisions(rule_id, revision),\n    CHECK(state = 'excluded' OR revision > 0),\n    CHECK(conversation_id IS NULL OR (scope_kind = 'chat' AND scope_id = conversation_id))\n)",
+    "CREATE TABLE console_response_rule_drafts (\n    draft_id TEXT PRIMARY KEY NOT NULL,\n    scope_kind TEXT NOT NULL CHECK(scope_kind IN ('chat','workspace','global')),\n    scope_id TEXT NOT NULL,\n    rule_id TEXT,\n    revision INTEGER,\n    source_json TEXT NOT NULL CHECK(length(CAST(source_json AS BLOB)) <= 8192 AND json_valid(source_json)),\n    result_json TEXT NOT NULL CHECK(length(CAST(result_json AS BLOB)) <= 65536 AND json_valid(result_json)),\n    complaint TEXT NOT NULL CHECK(length(CAST(complaint AS BLOB)) <= 8192),\n    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,\n    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,\n    FOREIGN KEY(rule_id, revision) REFERENCES console_response_rule_revisions(rule_id, revision) ON DELETE CASCADE\n)",
+    "CREATE TABLE console_response_rule_fixtures (\n    rule_id TEXT NOT NULL,\n    revision INTEGER NOT NULL,\n    case_id TEXT NOT NULL,\n    case_type TEXT NOT NULL CHECK(case_type IN ('recorded_violation','synthetic_violation','synthetic_correction','synthetic_acceptable')),\n    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,\n    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,\n    message_version INTEGER NOT NULL CHECK(message_version > 0),\n    input_json TEXT CHECK(input_json IS NULL OR (length(CAST(input_json AS BLOB)) <= 65536 AND json_valid(input_json))),\n    PRIMARY KEY(rule_id, revision, case_id),\n    FOREIGN KEY(rule_id, revision) REFERENCES console_response_rule_revisions(rule_id, revision) ON DELETE CASCADE,\n    CHECK((case_type = 'recorded_violation' AND input_json IS NULL) OR (case_type != 'recorded_violation' AND input_json IS NOT NULL))\n)",
+    "CREATE TABLE console_response_rule_revisions (\n    rule_id TEXT NOT NULL CHECK(length(rule_id) > 0),\n    revision INTEGER NOT NULL CHECK(revision > 0),\n    definition_json TEXT NOT NULL CHECK(length(CAST(definition_json AS BLOB)) <= 8192 AND json_valid(definition_json)),\n    schema_version INTEGER NOT NULL CHECK(schema_version = 1),\n    origin_json TEXT NOT NULL CHECK(length(CAST(origin_json AS BLOB)) <= 8192 AND json_valid(origin_json)),\n    created_at TEXT NOT NULL,\n    PRIMARY KEY(rule_id, revision)\n)",
+    "CREATE TABLE console_response_rule_validations (\n    rule_id TEXT NOT NULL,\n    revision INTEGER NOT NULL,\n    validation_json TEXT NOT NULL CHECK(length(CAST(validation_json AS BLOB)) <= 32768 AND json_valid(validation_json)),\n    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,\n    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,\n    message_version INTEGER NOT NULL CHECK(message_version > 0),\n    PRIMARY KEY(rule_id, revision),\n    FOREIGN KEY(rule_id, revision) REFERENCES console_response_rule_revisions(rule_id, revision) ON DELETE CASCADE\n)",
+    "CREATE TRIGGER console_response_rules_conversation_cleanup\nAFTER DELETE ON conversations BEGIN\n    DELETE FROM console_response_rule_revisions\n    WHERE NOT EXISTS (\n        SELECT 1 FROM console_response_rule_bindings b\n        WHERE b.rule_id = console_response_rule_revisions.rule_id\n          AND b.revision = console_response_rule_revisions.revision\n    ) AND NOT EXISTS (\n        SELECT 1 FROM console_response_rule_drafts d\n        WHERE d.rule_id = console_response_rule_revisions.rule_id\n          AND d.revision = console_response_rule_revisions.revision\n    );\nEND",
+)
+
+def _installed_schema_order(sql: str) -> tuple[str, str]:
+    # Only immutable installed constants enter this ordering function. SQL bodies
+    # are never normalized and archive-supplied SQL never enters this catalog.
+    import re
+    match = re.match(r"CREATE (?:(?:UNIQUE|VIRTUAL) )?(INDEX|TABLE|TRIGGER|VIEW)\s+([^\s(]+)", sql)
+    if match is None:
+        raise ValueError("installed_schema_declaration_invalid")
+    return match[1].lower(), match[2].strip("\"'`[]")
+
+CHACHANOTES_V81_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V81_ADDITIONS, key=_installed_schema_order))
+    for schema in CHACHANOTES_V80_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V81_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 81, CHACHANOTES_V81_SCHEMAS[0])
+    if owner == "db.chachanotes.primary" else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_RULES_V80_TO_V81_SQL = (
+    "UPDATE db_schema_version SET version=81 WHERE schema_name='rag_char_chat_schema' AND version=80",
+)
+
+# ADR-239: fixed successors for every accepted v81 catalog, without SQL normalization.
+CHACHANOTES_V82_SCHEMAS = tuple(
+    tuple(
+        sorted(
+            tuple(
+                sql
+                for sql in schema
+                if sql
+                != (
+                    "CREATE UNIQUE INDEX idx_canvas_revisions_canvas_sequence\n"
+                    "  ON canvas_revisions(canvas_id, sequence)"
+                )
+            )
+            + (
+                (
+                    "CREATE INDEX idx_canvas_revisions_canvas_sequence\n"
+                    "  ON canvas_revisions(canvas_id, sequence, id)"
+                ),
+                (
+                    "CREATE UNIQUE INDEX uq_canvas_revisions_single_root\n"
+                    "  ON canvas_revisions(canvas_id) WHERE parent_revision_id IS NULL"
+                ),
+            ),
+            key=_installed_schema_order,
+        )
+    )
+    for schema in CHACHANOTES_V81_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V82_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 82, CHACHANOTES_V82_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_CANVAS_V81_TO_V82_SQL = (
+    "UPDATE db_schema_version SET version=82 WHERE schema_name='rag_char_chat_schema' AND version=81",
+)
+
+# ADR-242: fixed installed declarations; never execute archive-supplied SQL.
+CHACHANOTES_V83_ADDITIONS = (
+    "CREATE TABLE character_portrait_performance_frames (\n    performance_id INTEGER NOT NULL REFERENCES character_portrait_performances(id) ON DELETE CASCADE,\n    role TEXT NOT NULL CHECK(role IN ('rest','small','open','blink_rest','blink_small','blink_open')),\n    png BLOB NOT NULL CHECK(typeof(png) = 'blob' AND length(png) BETWEEN 1 AND 4194304),\n    width INTEGER NOT NULL CHECK(width > 0),\n    height INTEGER NOT NULL CHECK(height > 0 AND width * height <= 1048576),\n    sha256 TEXT NOT NULL CHECK(length(sha256) = 64),\n    PRIMARY KEY(performance_id, role)\n)",
+    "CREATE TABLE character_portrait_performances (\n    id INTEGER PRIMARY KEY,\n    character_id INTEGER NOT NULL REFERENCES character_cards(id) ON DELETE CASCADE,\n    expression_key TEXT NOT NULL CHECK(length(expression_key) > 0),\n    source_sha256 TEXT NOT NULL CHECK(length(source_sha256) = 64),\n    source_kind TEXT NOT NULL CHECK(source_kind IN ('portrait','legacy_expression','visual_identity')),\n    source_ref_json TEXT NOT NULL CHECK(json_valid(source_ref_json) AND length(source_ref_json) <= 128),\n    schema_version INTEGER NOT NULL DEFAULT 1 CHECK(schema_version = 1),\n    revision INTEGER NOT NULL CHECK(revision > 0),\n    active INTEGER NOT NULL CHECK(active IN (0,1)),\n    UNIQUE(character_id, expression_key)\n)",
+)
+CHACHANOTES_V83_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V83_ADDITIONS, key=_installed_schema_order))
+    for schema in CHACHANOTES_V82_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V83_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 83, CHACHANOTES_V83_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_PORTRAIT_V82_TO_V83_SQL = CHACHANOTES_V83_ADDITIONS + (
+    "UPDATE db_schema_version SET version=83 WHERE schema_name='rag_char_chat_schema' AND version=82",
+)
+
+# Exact installed v84 declarations, including SQLite's ALTER TABLE rendering.
+CHACHANOTES_V84_PARENT = "CREATE TABLE character_portrait_performances (\n    id INTEGER PRIMARY KEY,\n    character_id INTEGER NOT NULL REFERENCES character_cards(id) ON DELETE CASCADE,\n    expression_key TEXT NOT NULL CHECK(length(expression_key) > 0),\n    source_sha256 TEXT NOT NULL CHECK(length(source_sha256) = 64),\n    source_kind TEXT NOT NULL CHECK(source_kind IN ('portrait','legacy_expression','visual_identity')),\n    source_ref_json TEXT NOT NULL CHECK(json_valid(source_ref_json) AND length(source_ref_json) <= 128),\n    schema_version INTEGER NOT NULL DEFAULT 1 CHECK(schema_version = 1),\n    revision INTEGER NOT NULL CHECK(revision > 0),\n    active INTEGER NOT NULL CHECK(active IN (0,1)), composition_recipe_json TEXT\n    CHECK(composition_recipe_json IS NULL OR (json_valid(composition_recipe_json) AND length(CAST(composition_recipe_json AS BLOB)) <= 2048)),\n    UNIQUE(character_id, expression_key)\n)"
+CHACHANOTES_V84_REGIONS = "CREATE TABLE character_portrait_regions (\n    character_id INTEGER NOT NULL REFERENCES character_cards(id) ON DELETE CASCADE,\n    expression_key TEXT NOT NULL CHECK(length(expression_key) > 0),\n    source_sha256 TEXT NOT NULL CHECK(length(source_sha256) = 64),\n    source_kind TEXT NOT NULL CHECK(source_kind IN ('portrait','legacy_expression','visual_identity')),\n    source_ref_json TEXT NOT NULL CHECK(json_valid(source_ref_json) AND length(source_ref_json) <= 128),\n    recipe_json TEXT NOT NULL CHECK(json_valid(recipe_json) AND length(CAST(recipe_json AS BLOB)) <= 2048),\n    revision INTEGER NOT NULL CHECK(revision > 0),\n    PRIMARY KEY(character_id, expression_key)\n)"
+CHACHANOTES_V84_SCHEMAS = tuple(
+    tuple(
+        sorted(
+            tuple(
+                CHACHANOTES_V84_PARENT
+                if statement == CHACHANOTES_V83_ADDITIONS[1]
+                else statement
+                for statement in schema
+            )
+            + (CHACHANOTES_V84_REGIONS,),
+            key=_installed_schema_order,
+        )
+    )
+    for schema in CHACHANOTES_V83_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V84_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 84, CHACHANOTES_V84_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_REGIONS_V83_TO_V84_SQL = (
+    CHACHANOTES_V84_REGIONS,
+    "ALTER TABLE character_portrait_performances ADD COLUMN composition_recipe_json TEXT\n    CHECK(composition_recipe_json IS NULL OR (json_valid(composition_recipe_json) AND length(CAST(composition_recipe_json AS BLOB)) <= 2048))",
+    "UPDATE db_schema_version SET version=84 WHERE schema_name='rag_char_chat_schema' AND version=83",
+)
+
+# ADR-166: exact successors of every shipped v84 lineage; predecessors stay frozen.
+CHACHANOTES_ARCHIVE_INDEX_SQL = "CREATE INDEX idx_conversations_archive_chronology\n    ON conversations(deleted, archived, archived_at DESC, id)"
+CHACHANOTES_ARCHIVE_UPDATE_SQL = "CREATE TRIGGER conversations_sync_update\nAFTER UPDATE ON conversations\nWHEN OLD.deleted = NEW.deleted AND (\n     OLD.title IS NOT NEW.title OR\n     OLD.rating IS NOT NEW.rating OR\n     OLD.forked_from_message_id IS NOT NEW.forked_from_message_id OR\n     OLD.parent_conversation_id IS NOT NEW.parent_conversation_id OR\n     OLD.character_id IS NOT NEW.character_id OR\n     OLD.assistant_kind IS NOT NEW.assistant_kind OR\n     OLD.assistant_id IS NOT NEW.assistant_id OR\n     OLD.persona_memory_mode IS NOT NEW.persona_memory_mode OR\n     OLD.scope_type IS NOT NEW.scope_type OR\n     OLD.workspace_id IS NOT NEW.workspace_id OR\n     OLD.state IS NOT NEW.state OR\n     OLD.topic_label IS NOT NEW.topic_label OR\n     OLD.topic_label_source IS NOT NEW.topic_label_source OR\n     OLD.topic_last_tagged_at IS NOT NEW.topic_last_tagged_at OR\n     OLD.topic_last_tagged_message_id IS NOT NEW.topic_last_tagged_message_id OR\n     OLD.cluster_id IS NOT NEW.cluster_id OR\n     OLD.source IS NOT NEW.source OR\n     OLD.external_ref IS NOT NEW.external_ref OR\n     OLD.runtime_backend IS NOT NEW.runtime_backend OR\n     OLD.discovery_owner IS NOT NEW.discovery_owner OR\n     OLD.discovery_entity_id IS NOT NEW.discovery_entity_id OR\n     OLD.system_prompt IS NOT NEW.system_prompt OR\n     OLD.metadata IS NOT NEW.metadata OR\n     OLD.thinking_history_policy IS NOT NEW.thinking_history_policy OR\n     OLD.root_id IS NOT NEW.root_id OR\n     OLD.created_at IS NOT NEW.created_at OR\n     OLD.client_id IS NOT NEW.client_id OR\n     (OLD.archived IS NEW.archived AND OLD.archived_at IS NEW.archived_at AND (\n         OLD.last_modified IS NOT NEW.last_modified OR\n         OLD.version IS NOT NEW.version)))\nBEGIN\n  INSERT INTO sync_log(entity,entity_id,operation,timestamp,client_id,version,payload)\n  VALUES('conversations',NEW.id,'update',NEW.last_modified,NEW.client_id,NEW.version,\n         json_object('id',NEW.id,'root_id',NEW.root_id,'forked_from_message_id',NEW.forked_from_message_id,\n                     'parent_conversation_id',NEW.parent_conversation_id,'character_id',NEW.character_id,\n                     'assistant_kind',NEW.assistant_kind,'assistant_id',NEW.assistant_id,\n                     'persona_memory_mode',NEW.persona_memory_mode,'scope_type',NEW.scope_type,\n                     'workspace_id',NEW.workspace_id,'state',NEW.state,'topic_label',NEW.topic_label,\n                     'topic_label_source',NEW.topic_label_source,'topic_last_tagged_at',NEW.topic_last_tagged_at,\n                     'topic_last_tagged_message_id',NEW.topic_last_tagged_message_id,'cluster_id',NEW.cluster_id,\n                     'source',NEW.source,'external_ref',NEW.external_ref,\n                     'runtime_backend',NEW.runtime_backend,'discovery_owner',NEW.discovery_owner,\n                     'discovery_entity_id',NEW.discovery_entity_id,'system_prompt',NEW.system_prompt,\n                     'metadata',NEW.metadata,'thinking_history_policy',NEW.thinking_history_policy,\n                     'title',NEW.title,'rating',NEW.rating,'created_at',NEW.created_at,'last_modified',NEW.last_modified,\n                     'deleted',NEW.deleted,'client_id',NEW.client_id,'version',NEW.version));\nEND"
+CHACHANOTES_ARCHIVE_PRUNE_SQL = "CREATE TRIGGER sync_log_prune_conversations\nAFTER INSERT ON sync_log\nWHEN NEW.entity = 'conversations'\nBEGIN\n  DELETE FROM sync_log\n   WHERE entity = 'conversations'\n     AND entity_id = NEW.entity_id\n     AND version < (\n         SELECT MAX(frontier.version) FROM sync_log AS frontier\n          WHERE frontier.entity = 'conversations'\n            AND frontier.entity_id = NEW.entity_id);\nEND"
+CHACHANOTES_V85_SCHEMAS = tuple(
+    tuple(
+        sorted(
+            tuple(
+                sql[:-1] + ", archived_at TEXT)"
+                if sql.startswith("CREATE TABLE conversations(")
+                else CHACHANOTES_ARCHIVE_UPDATE_SQL
+                if sql.startswith("CREATE TRIGGER conversations_sync_update\n")
+                else CHACHANOTES_ARCHIVE_PRUNE_SQL
+                if sql.startswith("CREATE TRIGGER sync_log_prune_conversations\n")
+                else sql
+                for sql in schema
+            )
+            + (CHACHANOTES_ARCHIVE_INDEX_SQL,),
+            key=_installed_schema_order,
+        )
+    )
+    for schema in CHACHANOTES_V84_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V85_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 85, CHACHANOTES_V85_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_ARCHIVE_V84_TO_V85_SQL = (
+    "UPDATE db_schema_version SET version=85 WHERE schema_name='rag_char_chat_schema' AND version=84",
+)
+
+# Prompt v6 rebuilds only Prompts; retain exact v4/v5 catalogs for archives.
+PROMPTS_V5_SCHEMA = next(
+    sql for owner, _, sql in CORE_SCHEMAS if owner == "db.prompts.primary"
+)
+PROMPTS_V6_TABLE_SQL = """CREATE TABLE "Prompts" (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    author TEXT,
+    details TEXT,
+    system_prompt TEXT,
+    user_prompt TEXT,
+    uuid TEXT UNIQUE NOT NULL,
+    last_modified DATETIME NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    client_id TEXT NOT NULL,
+    deleted BOOLEAN NOT NULL DEFAULT 0,
+    prev_version INTEGER,
+    merge_parent_uuid TEXT,
+    prompt_format TEXT NOT NULL DEFAULT 'legacy',
+    prompt_schema_version INTEGER,
+    prompt_definition TEXT,
+    artifact_type TEXT NOT NULL DEFAULT 'prompt'
+        CHECK(artifact_type IN ('prompt', 'recipe', 'mixin'))
+)"""
+PROMPTS_V6_SCHEMA = tuple(
+    PROMPTS_V6_TABLE_SQL if sql.startswith("CREATE TABLE Prompts (") else sql
+    for sql in PROMPTS_V5_SCHEMA
+)
+CORE_SCHEMAS = tuple(
+    (owner, 6, PROMPTS_V6_SCHEMA)
+    if owner == "db.prompts.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+
+# ADR-286: exact installed operational mix-in catalog; v85 stays historical.
+CHACHANOTES_V86_ADDITIONS = (
+    "CREATE TRIGGER console_prompt_mixin_message_marker_preserve\nAFTER UPDATE OF metadata_json ON messages\nWHEN json_valid(OLD.metadata_json)\n AND json_type(OLD.metadata_json, '$.mixin_snapshot_schema_version') IS NOT NULL\n AND (NOT json_valid(NEW.metadata_json)\n      OR json_extract(NEW.metadata_json, '$.mixin_attempt_id') IS NOT json_extract(OLD.metadata_json, '$.mixin_attempt_id')\n      OR json_extract(NEW.metadata_json, '$.mixin_snapshot_schema_version') IS NOT json_extract(OLD.metadata_json, '$.mixin_snapshot_schema_version'))\n AND NOT EXISTS (\n    SELECT 1 FROM console_prompt_mixin_attempts AS successor\n    JOIN console_prompt_mixin_attempts AS predecessor\n      ON predecessor.conversation_id=successor.conversation_id\n     AND predecessor.attempt_id=successor.retry_of_attempt_id\n    WHERE successor.conversation_id=NEW.conversation_id\n      AND successor.assistant_message_id=NEW.id\n      AND predecessor.assistant_message_id=NEW.id\n      AND predecessor.user_message_id=successor.user_message_id\n      AND successor.attempt_id=json_extract(NEW.metadata_json, '$.mixin_attempt_id')\n      AND predecessor.attempt_id=json_extract(OLD.metadata_json, '$.mixin_attempt_id')\n      AND json_type(NEW.metadata_json, '$.mixin_snapshot_schema_version')='integer'\n      AND json_extract(NEW.metadata_json, '$.mixin_snapshot_schema_version')=1\n )\nBEGIN\n    UPDATE messages SET metadata_json=json_set(CASE WHEN json_type(NEW.metadata_json) = 'object' THEN NEW.metadata_json ELSE '{}' END,\n        '$.mixin_attempt_id', json_extract(OLD.metadata_json, '$.mixin_attempt_id'),\n        '$.mixin_snapshot_schema_version', json_extract(OLD.metadata_json, '$.mixin_snapshot_schema_version'))\n    WHERE id=NEW.id;\nEND",
+    "CREATE INDEX idx_console_mixin_attempt_assistant ON console_prompt_mixin_attempts(assistant_message_id)",
+    "CREATE INDEX idx_console_mixin_attempt_user ON console_prompt_mixin_attempts(user_message_id)",
+    "CREATE INDEX idx_console_mixin_revision_digest\nON console_prompt_mixin_revisions(conversation_id, digest)",
+    "CREATE TABLE console_prompt_mixin_attempt_items (\n    conversation_id TEXT NOT NULL,\n    attempt_id TEXT NOT NULL,\n    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),\n    snapshot_id TEXT NOT NULL,\n    PRIMARY KEY(conversation_id, attempt_id, ordinal),\n    FOREIGN KEY(conversation_id, attempt_id)\n        REFERENCES console_prompt_mixin_attempts(conversation_id, attempt_id) ON DELETE CASCADE,\n    FOREIGN KEY(conversation_id, snapshot_id)\n        REFERENCES console_prompt_mixin_revisions(conversation_id, snapshot_id)\n)",
+    "CREATE TABLE console_prompt_mixin_attempts (\n    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,\n    attempt_id TEXT NOT NULL,\n    schema_version INTEGER NOT NULL CHECK(schema_version = 1),\n    user_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,\n    assistant_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,\n    retry_of_attempt_id TEXT,\n    replaces_attempt_id TEXT,\n    result_revision_id TEXT REFERENCES console_trace_semantic_revisions(revision_id) ON DELETE SET NULL,\n    trace_call_id TEXT REFERENCES console_trace_calls(call_id) ON DELETE SET NULL,\n    expected_item_count INTEGER NOT NULL CHECK(expected_item_count >= 0),\n    PRIMARY KEY(conversation_id, attempt_id),\n    FOREIGN KEY(conversation_id, replaces_attempt_id)\n        REFERENCES console_prompt_mixin_attempts(conversation_id, attempt_id)\n        DEFERRABLE INITIALLY DEFERRED,\n    FOREIGN KEY(conversation_id, retry_of_attempt_id)\n        REFERENCES console_prompt_mixin_attempts(conversation_id, attempt_id)\n        DEFERRABLE INITIALLY DEFERRED\n)",
+    "CREATE TABLE console_prompt_mixin_preferences (\n    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,\n    schema_version INTEGER NOT NULL CHECK(schema_version > 0),\n    revision INTEGER NOT NULL CHECK(revision >= 0),\n    selection_json TEXT NOT NULL CHECK(length(CAST(selection_json AS BLOB)) <= 512000)\n)",
+    "CREATE TABLE console_prompt_mixin_revisions (\n    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,\n    snapshot_id TEXT NOT NULL,\n    digest TEXT NOT NULL CHECK(length(digest) = 64),\n    authority_key TEXT NOT NULL,\n    backend TEXT NOT NULL CHECK(backend IN ('local', 'server')),\n    record_uuid TEXT NOT NULL,\n    record_version INTEGER NOT NULL CHECK(record_version > 0),\n    name TEXT NOT NULL,\n    placement TEXT NOT NULL CHECK(placement IN ('before', 'after')),\n    body TEXT NOT NULL CHECK(length(body) > 0 AND length(body) <= 20000),\n    PRIMARY KEY(conversation_id, snapshot_id)\n)",
+    "CREATE TRIGGER console_prompt_mixin_attempt_anchor_insert\nBEFORE INSERT ON console_prompt_mixin_attempts BEGIN\n    SELECT RAISE(ABORT, 'mixin_anchor_ownership') WHERE\n        NEW.result_revision_id IS NOT NULL OR NEW.trace_call_id IS NOT NULL OR\n        (NEW.replaces_attempt_id IS NOT NULL AND NOT EXISTS (\n            SELECT 1 FROM console_prompt_mixin_attempts p WHERE p.conversation_id=NEW.conversation_id\n              AND p.attempt_id=NEW.replaces_attempt_id AND p.user_message_id=NEW.user_message_id)) OR\n        (NEW.user_message_id IS NOT NULL AND NOT EXISTS (\n            SELECT 1 FROM messages WHERE id=NEW.user_message_id\n              AND conversation_id=NEW.conversation_id AND sender='user')) OR\n        (NEW.assistant_message_id IS NOT NULL AND NOT EXISTS (\n            SELECT 1 FROM messages WHERE id=NEW.assistant_message_id\n              AND conversation_id=NEW.conversation_id AND sender='assistant'));\nEND",
+    "CREATE TRIGGER console_prompt_mixin_attempt_immutable\nBEFORE UPDATE ON console_prompt_mixin_attempts BEGIN\n    SELECT RAISE(ABORT, 'mixin_immutable_attempt') WHERE\n        NEW.conversation_id IS NOT OLD.conversation_id OR\n        NEW.attempt_id IS NOT OLD.attempt_id OR\n        NEW.schema_version IS NOT OLD.schema_version OR\n        NEW.retry_of_attempt_id IS NOT OLD.retry_of_attempt_id OR\n        NEW.replaces_attempt_id IS NOT OLD.replaces_attempt_id OR\n        (NEW.result_revision_id IS NOT OLD.result_revision_id AND OLD.result_revision_id IS NOT NULL\n         AND (NEW.result_revision_id IS NOT NULL OR EXISTS (\n             SELECT 1 FROM console_trace_semantic_revisions WHERE revision_id=OLD.result_revision_id))) OR\n        (NEW.trace_call_id IS NOT OLD.trace_call_id AND OLD.trace_call_id IS NOT NULL\n         AND (NEW.trace_call_id IS NOT NULL OR EXISTS (\n             SELECT 1 FROM console_trace_calls WHERE call_id=OLD.trace_call_id))) OR\n        NEW.expected_item_count IS NOT OLD.expected_item_count OR\n        (NEW.user_message_id IS NOT OLD.user_message_id AND NEW.user_message_id IS NOT NULL) OR\n        (NEW.assistant_message_id IS NOT OLD.assistant_message_id AND NEW.assistant_message_id IS NOT NULL);\n    SELECT RAISE(ABORT, 'mixin_result_seal_ownership') WHERE\n        NEW.result_revision_id IS NOT OLD.result_revision_id AND NEW.result_revision_id IS NOT NULL\n        AND NOT EXISTS (\n            SELECT 1 FROM console_trace_semantic_revisions r\n            JOIN messages m ON m.id=r.live_message_id\n            WHERE r.revision_id=NEW.result_revision_id AND r.source_message_id=NEW.assistant_message_id\n              AND r.source_conversation_id=NEW.conversation_id AND r.normalized_role='assistant'\n              AND m.conversation_id=NEW.conversation_id AND m.deleted=0\n              AND m.assistant_generation_state='complete' AND NEW.replaces_attempt_id IS NOT NULL\n              AND json_extract(m.metadata_json,'$.mixin_attempt_id')=NEW.attempt_id\n              AND json_extract(m.metadata_json,'$.mixin_snapshot_schema_version')=1\n              AND r.revision_sequence=(SELECT MAX(revision_sequence) FROM console_trace_semantic_revisions\n                  WHERE live_message_id=m.id));\n    SELECT RAISE(ABORT, 'mixin_trace_seal_ownership') WHERE\n        NEW.trace_call_id IS NOT OLD.trace_call_id AND NEW.trace_call_id IS NOT NULL\n        AND NOT EXISTS (\n            SELECT 1 FROM console_trace_calls c\n            JOIN console_trace_owners o ON o.owner_id=c.owner_id\n            JOIN console_dispatch_checkpoints d ON d.conversation_id=o.conversation_id\n            WHERE c.call_id=NEW.trace_call_id AND c.turn_id=NEW.user_message_id\n              AND c.call_sequence=0 AND o.conversation_id=NEW.conversation_id\n              AND d.attempt_id=NEW.attempt_id AND d.assistant_message_id=NEW.assistant_message_id\n              AND d.user_message_id=NEW.user_message_id AND d.mixin_snapshot_schema_version=1);\nEND",
+    "CREATE TRIGGER console_prompt_mixin_item_immutable\nBEFORE UPDATE ON console_prompt_mixin_attempt_items BEGIN\n    SELECT RAISE(ABORT, 'mixin_immutable_item');\nEND",
+    "CREATE TRIGGER console_prompt_mixin_revision_immutable\nBEFORE UPDATE ON console_prompt_mixin_revisions BEGIN\n    SELECT RAISE(ABORT, 'mixin_immutable_revision');\nEND",
+)
+
+
+def _mixin_checkpoint_schema(schema):
+    return tuple(
+        sql.replace(
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, mixin_snapshot_schema_version INTEGER",
+        )
+        if sql.startswith(
+            (
+                'CREATE TABLE "console_dispatch_checkpoints" (',
+                "CREATE TABLE console_dispatch_checkpoints (",
+            )
+        )
+        else sql.replace(
+            "WHERE old.title IS NOT NULL;",
+            "WHERE old.deleted = 0 AND old.title IS NOT NULL;",
+        )
+        if sql.startswith("CREATE TRIGGER conversations_ad\n")
+        else sql
+        for sql in schema
+    )
+
+
+CHACHANOTES_V86_SCHEMAS = tuple(
+    tuple(
+        sorted(
+            _mixin_checkpoint_schema(schema) + CHACHANOTES_V86_ADDITIONS,
+            key=_installed_schema_order,
+        )
+    )
+    for schema in CHACHANOTES_V85_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V86_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 86, CHACHANOTES_V86_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_MIXINS_V85_TO_V86_SQL = (
+    "UPDATE db_schema_version SET version=86 WHERE schema_name='rag_char_chat_schema' AND version=85",
+)
+
+
+# ADR-337 amendment (TASK-41310): a spawned child run's own trace segment.
+# Exact installed v87 declarations, captured from a fresh constructor; v86
+# stays historical. Seven owner guards are recreated with the child link.
+CHACHANOTES_V87_ADDITIONS = (
+    'CREATE TABLE console_trace_child_segments(\n  segment_id TEXT PRIMARY KEY NOT NULL\n    REFERENCES console_trace_segments(segment_id),\n  owner_id TEXT NOT NULL REFERENCES console_trace_owners(owner_id),\n  turn_id TEXT NOT NULL CHECK(length(turn_id) > 0),\n  run_id TEXT NOT NULL UNIQUE CHECK(length(run_id) > 0),\n  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n)',
+    "CREATE TRIGGER console_trace_child_segments_insert_guard\nBEFORE INSERT ON console_trace_child_segments\nWHEN NOT EXISTS (\n  SELECT 1 FROM console_trace_owners AS owner\n   WHERE owner.owner_id = NEW.owner_id AND owner.attached = 1\n) OR NOT EXISTS (\n  SELECT 1 FROM console_trace_segments AS segment\n   WHERE segment.segment_id = NEW.segment_id\n     AND segment.parent_segment_id IS NULL\n) OR EXISTS (\n  SELECT 1 FROM console_trace_owners WHERE root_segment_id = NEW.segment_id\n) OR EXISTS (\n  SELECT 1 FROM console_trace_segments WHERE parent_segment_id = NEW.segment_id\n) OR EXISTS (\n  SELECT 1 FROM console_trace_surface_nodes WHERE segment_id = NEW.segment_id\n) OR EXISTS (\n  SELECT 1 FROM console_trace_calls WHERE segment_id = NEW.segment_id\n) OR EXISTS (\n  SELECT 1 FROM console_trace_events WHERE segment_id = NEW.segment_id\n)\nBEGIN\n  SELECT RAISE(\n    ABORT,\n    'child segment must link an empty root-less segment to an active owner'\n  );\nEND",
+    "CREATE TRIGGER console_trace_child_segments_no_delete\nBEFORE DELETE ON console_trace_child_segments\nWHEN console_trace_gc_delete_authorized('console_trace_child_segments') <> 1\nBEGIN SELECT RAISE(ABORT, 'trace GC deletion authorization required'); END",
+    "CREATE TRIGGER console_trace_child_segments_no_update\nBEFORE UPDATE ON console_trace_child_segments BEGIN\n  SELECT RAISE(ABORT, 'console_trace_child_segments is append-only');\nEND",
+)
+CHACHANOTES_V87_OWNER_GUARDS = {
+    'console_trace_calls_owner_lineage': "CREATE TRIGGER console_trace_calls_owner_lineage\nBEFORE INSERT ON console_trace_calls\nWHEN NOT EXISTS (\n  WITH RECURSIVE segment_ancestry(segment_id, depth) AS (\n    SELECT COALESCE((\n      SELECT owner.root_segment_id\n        FROM console_trace_child_segments AS link\n        JOIN console_trace_owners AS owner\n          ON owner.owner_id = link.owner_id\n       WHERE link.segment_id = NEW.segment_id\n    ), NEW.segment_id), 0\n    UNION ALL\n    SELECT segment.parent_segment_id, child.depth + 1\n      FROM console_trace_segments AS segment\n      JOIN segment_ancestry AS child\n        ON child.segment_id = segment.segment_id\n     WHERE segment.parent_segment_id IS NOT NULL\n  ),\n  effective_owner AS (\n    SELECT owner.owner_id, owner.attached\n      FROM segment_ancestry AS owned\n      JOIN console_trace_owners AS owner\n        ON owner.root_segment_id = owned.segment_id\n     ORDER BY owned.depth\n     LIMIT 1\n  )\n  SELECT 1\n    FROM effective_owner AS owner\n   WHERE owner.owner_id = NEW.owner_id\n     AND owner.attached = 1\n) OR EXISTS (\n  SELECT 1 FROM console_trace_child_segments AS link\n   WHERE link.segment_id = NEW.segment_id\n     AND (link.turn_id <> NEW.turn_id OR link.run_id <> NEW.run_id)\n)\nBEGIN\n  SELECT RAISE(ABORT, 'provider call must use the active effective owner');\nEND",
+    'console_trace_events_owner_guard': "CREATE TRIGGER console_trace_events_owner_guard\nBEFORE INSERT ON console_trace_events\nWHEN NOT EXISTS (\n  WITH RECURSIVE segment_ancestry(segment_id, depth) AS (\n    SELECT COALESCE((\n      SELECT owner.root_segment_id\n        FROM console_trace_child_segments AS link\n        JOIN console_trace_owners AS owner\n          ON owner.owner_id = link.owner_id\n       WHERE link.segment_id = NEW.segment_id\n    ), NEW.segment_id), 0\n    UNION ALL\n    SELECT segment.parent_segment_id, child.depth + 1\n      FROM console_trace_segments AS segment\n      JOIN segment_ancestry AS child\n        ON child.segment_id = segment.segment_id\n     WHERE segment.parent_segment_id IS NOT NULL\n  ),\n  effective_owner AS (\n    SELECT owner.conversation_id, owner.attached\n      FROM segment_ancestry AS owned\n      JOIN console_trace_owners AS owner\n        ON owner.root_segment_id = owned.segment_id\n     ORDER BY owned.depth\n     LIMIT 1\n  )\n  SELECT 1\n    FROM effective_owner AS owner\n   WHERE owner.attached = 1\n     AND (\n       NEW.semantic_revision_id IS NULL OR EXISTS (\n         SELECT 1\n           FROM console_trace_semantic_revisions AS revision\n          WHERE revision.revision_id = NEW.semantic_revision_id\n            AND revision.source_conversation_id = owner.conversation_id\n       )\n     )\n)\nBEGIN\n  SELECT RAISE(\n    ABORT,\n    'trace event requires one active effective owner and matching revision domain'\n  );\nEND",
+    'console_trace_response_links_owner_guard': "CREATE TRIGGER console_trace_response_links_owner_guard\nBEFORE INSERT ON console_trace_response_links\nWHEN NOT EXISTS (\n  WITH RECURSIVE segment_ancestry(segment_id, depth) AS (\n    SELECT COALESCE((\n      SELECT owner.root_segment_id\n        FROM console_trace_child_segments AS link\n        JOIN console_trace_owners AS owner\n          ON owner.owner_id = link.owner_id\n       WHERE link.segment_id = call.segment_id\n    ), call.segment_id), 0\n      FROM console_trace_calls AS call\n     WHERE call.call_id = NEW.call_id\n    UNION ALL\n    SELECT segment.parent_segment_id, child.depth + 1\n      FROM console_trace_segments AS segment\n      JOIN segment_ancestry AS child\n        ON child.segment_id = segment.segment_id\n     WHERE segment.parent_segment_id IS NOT NULL\n  ),\n  effective_owner AS (\n    SELECT owner.owner_id, owner.conversation_id, owner.attached\n      FROM segment_ancestry AS owned\n      JOIN console_trace_owners AS owner\n        ON owner.root_segment_id = owned.segment_id\n     ORDER BY owned.depth\n     LIMIT 1\n  )\n  SELECT 1\n    FROM console_trace_calls AS call\n    JOIN effective_owner AS owner\n      ON owner.owner_id = call.owner_id\n   WHERE call.call_id = NEW.call_id\n     AND owner.attached = 1\n     AND (\n       NEW.semantic_revision_id IS NULL OR EXISTS (\n         SELECT 1\n           FROM console_trace_semantic_revisions AS revision\n          WHERE revision.revision_id = NEW.semantic_revision_id\n            AND revision.source_conversation_id = owner.conversation_id\n       )\n     )\n)\nBEGIN\n  SELECT RAISE(\n    ABORT,\n    'response link requires one active effective owner and matching revision domain'\n  );\nEND",
+    'console_trace_surface_nodes_owner_guard': "CREATE TRIGGER console_trace_surface_nodes_owner_guard\nBEFORE INSERT ON console_trace_surface_nodes\nWHEN NOT EXISTS (\n  WITH RECURSIVE segment_ancestry(segment_id, depth) AS (\n    SELECT COALESCE((\n      SELECT owner.root_segment_id\n        FROM console_trace_child_segments AS link\n        JOIN console_trace_owners AS owner\n          ON owner.owner_id = link.owner_id\n       WHERE link.segment_id = NEW.segment_id\n    ), NEW.segment_id), 0\n    UNION ALL\n    SELECT segment.parent_segment_id, child.depth + 1\n      FROM console_trace_segments AS segment\n      JOIN segment_ancestry AS child\n        ON child.segment_id = segment.segment_id\n     WHERE segment.parent_segment_id IS NOT NULL\n  ),\n  effective_owner AS (\n    SELECT owner.conversation_id, owner.attached\n      FROM segment_ancestry AS owned\n      JOIN console_trace_owners AS owner\n        ON owner.root_segment_id = owned.segment_id\n     ORDER BY owned.depth\n     LIMIT 1\n  )\n  SELECT 1\n    FROM effective_owner AS owner\n   WHERE owner.attached = 1\n     AND (\n       NEW.semantic_revision_id IS NULL OR EXISTS (\n         SELECT 1\n           FROM console_trace_semantic_revisions AS revision\n          WHERE revision.revision_id = NEW.semantic_revision_id\n            AND revision.source_conversation_id = owner.conversation_id\n       )\n     )\n)\nBEGIN\n  SELECT RAISE(\n    ABORT,\n    'surface node requires one active effective owner and matching revision domain'\n  );\nEND",
+    'console_trace_surface_replacements_owner_guard': "CREATE TRIGGER console_trace_surface_replacements_owner_guard\nBEFORE INSERT ON console_trace_surface_replacements\nWHEN NOT EXISTS (\n  WITH RECURSIVE segment_ancestry(segment_id, depth) AS (\n    SELECT COALESCE((\n      SELECT owner.root_segment_id\n        FROM console_trace_child_segments AS link\n        JOIN console_trace_owners AS owner\n          ON owner.owner_id = link.owner_id\n       WHERE link.segment_id = NEW.segment_id\n    ), NEW.segment_id), 0\n    UNION ALL\n    SELECT segment.parent_segment_id, child.depth + 1\n      FROM console_trace_segments AS segment\n      JOIN segment_ancestry AS child\n        ON child.segment_id = segment.segment_id\n     WHERE segment.parent_segment_id IS NOT NULL\n  ),\n  effective_owner AS (\n    SELECT owner.attached\n      FROM segment_ancestry AS owned\n      JOIN console_trace_owners AS owner\n        ON owner.root_segment_id = owned.segment_id\n     ORDER BY owned.depth\n     LIMIT 1\n  )\n  SELECT 1 FROM effective_owner WHERE attached = 1\n)\nBEGIN\n  SELECT RAISE(\n    ABORT,\n    'surface replacement requires one active effective owner'\n  );\nEND",
+    'console_trace_owners_empty_root_guard': "CREATE TRIGGER console_trace_owners_empty_root_guard\nBEFORE INSERT ON console_trace_owners\nWHEN\n  EXISTS (\n    SELECT 1 FROM console_trace_surface_nodes\n     WHERE segment_id = NEW.root_segment_id\n  ) OR\n  EXISTS (\n    SELECT 1 FROM console_trace_surface_replacements\n     WHERE segment_id = NEW.root_segment_id\n  ) OR\n  EXISTS (\n    SELECT 1 FROM console_trace_calls\n     WHERE segment_id = NEW.root_segment_id\n  ) OR\n  EXISTS (\n    SELECT 1 FROM console_trace_events\n     WHERE segment_id = NEW.root_segment_id\n  ) OR\n  EXISTS (\n    SELECT 1 FROM console_trace_segments\n     WHERE parent_segment_id = NEW.root_segment_id\n  ) OR\n  EXISTS (\n    SELECT 1 FROM console_trace_child_segments\n     WHERE segment_id = NEW.root_segment_id\n  )\nBEGIN\n  SELECT RAISE(ABORT, 'trace owner must attach to a distinct empty root segment');\nEND",
+    'console_trace_segments_parent_owner_guard': "CREATE TRIGGER console_trace_segments_parent_owner_guard\nBEFORE INSERT ON console_trace_segments\nWHEN NEW.parent_segment_id IS NOT NULL AND (\n  EXISTS (\n    SELECT 1 FROM console_trace_child_segments\n     WHERE segment_id = NEW.parent_segment_id\n  ) OR EXISTS (\n  WITH RECURSIVE segment_ancestry(segment_id, depth) AS (\n    SELECT NEW.parent_segment_id, 0\n    UNION ALL\n    SELECT segment.parent_segment_id, child.depth + 1\n      FROM console_trace_segments AS segment\n      JOIN segment_ancestry AS child\n        ON child.segment_id = segment.segment_id\n     WHERE segment.parent_segment_id IS NOT NULL\n  ),\n  effective_owner AS (\n    SELECT owner.attached\n      FROM segment_ancestry AS owned\n      JOIN console_trace_owners AS owner\n        ON owner.root_segment_id = owned.segment_id\n     ORDER BY owned.depth\n     LIMIT 1\n  )\n  SELECT 1 FROM effective_owner WHERE attached = 0\n))\nBEGIN\n  SELECT RAISE(ABORT, 'child segment cannot extend a detached owner prefix');\nEND",
+}
+
+
+def _child_segment_schema(schema):
+    """Replace the five owner guards by name and add the v87 objects."""
+    import re
+
+    def guard(sql):
+        match = re.match(r"CREATE TRIGGER (\w+)\n", sql)
+        return CHACHANOTES_V87_OWNER_GUARDS.get(match[1], sql) if match else sql
+
+    replaced = tuple(guard(sql) for sql in schema)
+    assert sum(a != b for a, b in zip(schema, replaced)) == len(
+        CHACHANOTES_V87_OWNER_GUARDS
+    )
+    return tuple(
+        sorted(replaced + CHACHANOTES_V87_ADDITIONS, key=_installed_schema_order)
+    )
+
+
+CHACHANOTES_V87_SCHEMAS = tuple(
+    _child_segment_schema(schema) for schema in CHACHANOTES_V86_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V87_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 87, CHACHANOTES_V87_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_CHILD_SEGMENTS_V86_TO_V87_SQL = (
+    "UPDATE db_schema_version SET version=87 WHERE schema_name='rag_char_chat_schema' AND version=86",
+)
+
+
+
+# TASK-42517: v88 indexes the voice-promotion locators that joined the
+# census after schema 72 (chachanotes_v87_to_v88_message_locator_indexes.sql).
+# Exact installed declarations, as a fresh constructor writes them
+# (Tests/Backup_Recovery/test_core_owners.py compares them); v87 stays
+# historical.
+CHACHANOTES_V88_ADDITIONS = (
+    "CREATE INDEX idx_hook_continuation_receipts_assistant_message\n  ON console_hook_continuation_receipts(assistant_message_id)",
+    "CREATE INDEX idx_hook_continuation_receipts_parent_assistant_message\n  ON console_hook_continuation_receipts(parent_assistant_message_id)",
+    "CREATE INDEX idx_machine_followup_receipts_assistant_message\n  ON console_machine_followup_receipts(assistant_message_id)",
+    "CREATE INDEX idx_machine_followup_receipts_parent_assistant_message\n  ON console_machine_followup_receipts(parent_assistant_message_id)",
+    "CREATE INDEX idx_response_rule_assessments_message\n  ON console_response_rule_assessments(message_id)",
+    "CREATE INDEX idx_response_rule_drafts_message\n  ON console_response_rule_drafts(message_id)",
+    "CREATE INDEX idx_response_rule_fixtures_message\n  ON console_response_rule_fixtures(message_id)",
+    "CREATE INDEX idx_response_rule_validations_message\n  ON console_response_rule_validations(message_id)",
+    "CREATE INDEX idx_console_mixin_attempt_result_revision\n  ON console_prompt_mixin_attempts(result_revision_id)",
+)
+#: Index name -> table for the restore sandbox's v87->v88 step. The
+#: authorizer checks only that pair; the columns are fixed by the installed
+#: .sql and by the exact post-step catalog check against the V88 schemas.
+CHACHANOTES_V88_LOCATOR_INDEXES = {
+    sql.split()[2]: sql.split()[4].split("(")[0] for sql in CHACHANOTES_V88_ADDITIONS
+}
+CHACHANOTES_V88_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V88_ADDITIONS, key=_installed_schema_order))
+    for schema in CHACHANOTES_V87_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V88_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 88, CHACHANOTES_V88_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_LOCATOR_INDEXES_V87_TO_V88_SQL = (
+    "UPDATE db_schema_version SET version=88 WHERE schema_name='rag_char_chat_schema' AND version=87",
+)
+
+
+# TASK-42544: v89 drops v56's partial response-revision index, superseded by
+# v72's exact index on the same column
+# (chachanotes_v88_to_v89_drop_superseded_response_revision_index.sql). The
+# removed declaration is exactly as every v88 catalog holds it; v88 stays
+# historical.
+CHACHANOTES_V89_REMOVALS = (
+    "CREATE INDEX idx_console_trace_response_revision\n  ON console_trace_response_links(semantic_revision_id)\n  WHERE semantic_revision_id IS NOT NULL",
+)
+#: Index name -> table for the restore sandbox's v88->v89 step, the only
+#: DROP INDEX it admits.
+CHACHANOTES_V89_DROPPED_INDEXES = {
+    sql.split()[2]: sql.split()[4].split("(")[0] for sql in CHACHANOTES_V89_REMOVALS
+}
+assert all(
+    set(CHACHANOTES_V89_REMOVALS) <= set(schema) for schema in CHACHANOTES_V88_SCHEMAS
+)
+CHACHANOTES_V89_SCHEMAS = tuple(
+    tuple(sql for sql in schema if sql not in CHACHANOTES_V89_REMOVALS)
+    for schema in CHACHANOTES_V88_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V89_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 89, CHACHANOTES_V89_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL = (
+    "UPDATE db_schema_version SET version=89 WHERE schema_name='rag_char_chat_schema' AND version=88",
+)
+
+
+# TASK-42857: v90 indexes provider-call chains by run_id
+# (chachanotes_v89_to_v90_trace_call_run_index.sql). The exact installed
+# declaration, as a fresh constructor writes it; v89 stays historical.
+CHACHANOTES_V90_ADDITIONS = (
+    "CREATE INDEX idx_console_trace_calls_run_sequence\n  ON console_trace_calls(run_id, call_sequence)",
+)
+#: Index name -> table for the restore sandbox's v89->v90 step, the only
+#: CREATE INDEX it admits.
+CHACHANOTES_V90_RUN_INDEXES = {
+    sql.split()[2]: sql.split()[4].split("(")[0] for sql in CHACHANOTES_V90_ADDITIONS
+}
+CHACHANOTES_V90_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V90_ADDITIONS, key=_installed_schema_order))
+    for schema in CHACHANOTES_V89_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V90_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 90, CHACHANOTES_V90_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL = (
+    "UPDATE db_schema_version SET version=90 WHERE schema_name='rag_char_chat_schema' AND version=89",
 )

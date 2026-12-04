@@ -26,11 +26,16 @@ from tldw_chatbook.Chat.console_chat_store import (
     ConsoleChatStore,
     ConsoleThinkingCompatibilityError,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ThinkingEnvelope,
 )
 from Tests.console_provider_doubles import provider_resolution
+
+# TASK-40316: the controller-driven regenerate tests read config through the
+# Console controller, which the per-test sandbox refuses (RecoveryRequired:
+# raw_source_selection_changed); the sibling Console files carry the same mark.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _store_with_answer():
@@ -138,7 +143,7 @@ def test_message_repr_hides_displayable_and_opaque_thinking() -> None:
 
 
 def test_select_variant_swaps_complete_generation() -> None:
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationRound,
         ProviderContinuationCheckpoint,
     )

@@ -75,7 +75,7 @@ class BundledCSSWorkbenchApp(ConsolidatedCSSApp):
 
 def _real_service(tmp_path, app: App) -> tuple[ScheduledTasksDB, SchedulingService]:
     db = ScheduledTasksDB(tmp_path / "scheduled_tasks.db")
-    service = SchedulingService(db=db, runtime_source="local", app_getter=lambda: app)
+    service = SchedulingService(db=db, runtime_source="local")
     app.scheduling_service = service
     return db, service
 

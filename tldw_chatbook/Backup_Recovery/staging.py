@@ -19,6 +19,7 @@ from .native_files import (
     pinned_directory,
 )
 from .owner_registry import install_adapters
+from .purge_preservation import PROOF_OWNERS
 from .restore_plan import (
     RestorePlan,
     _ancestor,
@@ -28,7 +29,7 @@ from .restore_plan import (
     recheck_targets,
     retained_config_names,
 )
-from .space import require_capacity
+from .space import held_capacity, require_capacity
 
 
 def _mkdirs(path, root):
@@ -47,10 +48,13 @@ def _copy(source, destination, cancel):
         create_private_file(destination) as fd,
         os.fdopen(os.dup(fd), "wb") as output,
     ):
+        # Resolved once: `require_capacity` re-walks and re-pins every path
+        # component on each call, and this loop runs once per 64 KiB.
+        capacity = held_capacity(destination.parent)
         before = reader._identity(os.fstat(stream.fileno()))
         while chunk := stream.read(64 * 1024):
             reader._check(cancel)
-            require_capacity({destination.parent: len(chunk)})
+            capacity(len(chunk))
             digest.update(chunk)
             total += len(chunk)
             output.write(chunk)
@@ -73,13 +77,14 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
     from tldw_chatbook.MCP.recovery import _Store
     from tldw_chatbook.Model_Artifacts.recovery import _Artifacts, managed_artifact_root
     from tldw_chatbook.Persona_Visual.recovery import _Assets
+    from tldw_chatbook.Plugins.backup import _Plugins
     from tldw_chatbook.runtime_policy.recovery import _SourceState
     from tldw_chatbook.Subscriptions.recovery import _BriefingAudio
     from tldw_chatbook.Widgets.Tamagotchi.recovery import _ConfiguredPets
     from tldw_chatbook.Workspaces.recovery import _ChangeTracking
 
     from .config_adapter import _Definition, _Diagnostics, _Generated
-    from .profile_paths import DATABASE_PATHS, database_path, user_data_dir
+    from .profile_paths import DATABASE_PATHS, database_path, lexical_path, user_data_dir
     from .rag_inventory import _Definitions as _RAGDefinitions
     from .rag_inventory import _Projections
     from .recovered_media import _RecoveredAdapter
@@ -180,7 +185,7 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
             expected = user_data_dir(configured) / "briefing_audio"
         elif type(owner) is _ConfiguredPets:
             expected = owner._restore_path(
-                profile, payload, directories[payload.root_id]
+                profile, payload, directories[payload.root_id], config_target
             )
         elif type(owner) is _Diagnostics:
             expected = owner._restore_path(configured, payload.relative_path)
@@ -212,6 +217,14 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
                 and selected[payload.logical_id] != expected / relative
             ):
                 raise ValueError("owner_relocation_unverified:generation.assets")
+        elif type(owner) is _Plugins:
+            # TASK-40132: the registry and the authenticated plugin authority
+            # bind absolute plugin-root paths, so plugins restore only onto the
+            # profile they came from until a relocation design exists.
+            selector = str(lexical_path(config_target))
+            if hashlib.sha256(selector.encode()).hexdigest()[:24] != profile:
+                raise ValueError("owner_relocation_unverified:" + payload.owner_id)
+            expected = owner._definition_path(configured)
         elif isinstance(owner, _Definition):
             expected = owner._definition_path(configured)
         elif type(owner) is _Artifacts:
@@ -315,10 +328,7 @@ def _retained_config_targets(data, profile, config_target, doc, plan, owners):
     derived = _config_targets(
         data, profile, config_target, doc, plan, owners, derive=True
     )
-    if any(
-        dict(plan.destinations).get(root) != path
-        for root, path in derived.items()
-    ):
+    if any(dict(plan.destinations).get(root) != path for root, path in derived.items()):
         raise ValueError("retained_config_destination_changed")
     prefix = f"profile:{profile}:"
     for selector, destination in plan.selectors:
@@ -474,6 +484,40 @@ def _validate_dependencies(
                 raise ValueError(issues[0])
 
 
+def _credential_destinations(doc, plan):
+    """Map imported references to verified local config credential namespaces."""
+    from .credentials import profile_credential_scopes
+    from .models import Inventory, StorageItem
+
+    destinations = dict(plan.restore)
+    destinations.update(
+        (row.archive_config_id, row.config_path) for row in plan.retained_configs
+    )
+    profiles = profile_credential_scopes(
+        Inventory(
+            tuple(
+                StorageItem(
+                    "config",
+                    row.logical_id,
+                    destinations[row.logical_id],
+                    "included",
+                    (),
+                )
+                for row in doc.files
+                if row.owner_id == "config" and row.logical_id in destinations
+            ),
+            False,
+            "",
+            (),
+        )
+    )
+    return {
+        row.payload: profiles[row.logical_id.split(":")[1]]
+        for row in doc.files
+        if row.owner_id == "mcp.targets" and row.logical_id in destinations
+    }
+
+
 def stage_restore(
     archive: SealedArchive,
     plan: RestorePlan,
@@ -501,6 +545,14 @@ def stage_restore(
     if isolated_profiles and plan.mode != "isolated":
         raise ValueError("isolated_plan_required")
     doc = _document(archive)
+    from tldw_chatbook.Personal_Context.recovery import unacknowledged_locks
+
+    if unacknowledged_locks(plan):
+        # TASK-40136: a restore that leaves Personal Context locked is
+        # acknowledged before anything is written.
+        from .capture import CaptureReviewRequired
+
+        raise CaptureReviewRequired(unacknowledged_locks(plan))
     if plan.retained_configs and session is None:
         raise ValueError("retained_config_native_session_required")
     if plan.local_snapshot is not None:
@@ -586,6 +638,9 @@ def stage_restore(
                         create_private_file(target) as fd,
                         os.fdopen(os.dup(fd), "wb") as output,
                     ):
+                        # Same hoist as `_copy`: one path walk, not one per
+                        # 64 KiB member chunk.
+                        capacity = held_capacity(stage)
                         for chunk in reader._member_chunks(
                             stream, info, offsets[info.filename], cancel
                         ):
@@ -596,7 +651,7 @@ def stage_restore(
                                 or streamed > limits.expanded_bytes
                             ):
                                 raise ValueError("expanded_limit")
-                            require_capacity({stage: total - streamed})
+                            capacity(total - streamed)
                             output.write(chunk)
                             digest.update(chunk)
                     if size != payload.size or digest.hexdigest() != payload.sha256:
@@ -692,7 +747,13 @@ def stage_restore(
                         sort_keys=True,
                     ).encode()
                 )
-                credentials = dict(plan_credential_scopes(stage, fresh=True))
+                credentials = dict(
+                    plan_credential_scopes(
+                        stage,
+                        fresh=True,
+                        profile_scopes=_credential_destinations(doc, plan),
+                    )
+                )
                 publication_payloads = {}
                 for payload in doc.files:
                     if payload.logical_id not in selected:
@@ -740,7 +801,15 @@ def stage_restore(
                 )
                 if role == "sqlite":
                     issues = validate_candidate(
-                        owner, candidate, cancel, migrate=plan.local_snapshot is None
+                        owner,
+                        candidate,
+                        cancel,
+                        # The installed repositories own their exact forward
+                        # migrations. Backup never rewrites control catalogs.
+                        migrate=(
+                            plan.local_snapshot is None
+                            and payload.owner_id not in PROOF_OWNERS
+                        ),
                     )
                 elif plan.local_snapshot is not None and payload.owner_id == "config":
                     from .later_rollback import validate_snapshot_config
@@ -755,6 +824,18 @@ def stage_restore(
                     )
                 if issues:
                     raise ValueError(issues[0])
+                if (
+                    role == "sqlite"
+                    and payload.owner_id == "db.chachanotes.primary"
+                    and plan.local_snapshot is None
+                ):
+                    # This loop contains selected archive payloads only. Retained
+                    # local owners and exact rollback snapshots bypass this route.
+                    from tldw_chatbook.DB.recovery_response_rules import (
+                        prepare_imported_candidate,
+                    )
+
+                    prepare_imported_candidate(candidate, cancel)
                 if payload.owner_id == "config" and plan.local_snapshot is None:
                     import tomllib
 
@@ -852,6 +933,7 @@ def stage_restore(
                     )
                 if issues:
                     raise ValueError(issues[0])
+            _stamp_personal_context(doc, plan, selected, extracted, stage)
         validated = {
             key: reader._hash(path, cancel)
             for key, path in extracted.items()
@@ -1116,7 +1198,9 @@ def stage_restore(
         if plan.mode == "replace" and "settings" in plan.effective_groups:
             from .preserved_groups import preserved_settings_fingerprint
 
-            with session._discovery_reads() if session is not None else _preview_reads():
+            with (
+                session._discovery_reads() if session is not None else _preview_reads()
+            ):
                 preserved_fingerprint = preserved_settings_fingerprint(plan)
         recheck_targets(plan)
         reader.verify_sealed(archive, cancel)
@@ -1192,3 +1276,65 @@ def stage_restore(
                         if not path.is_symlink():
                             os.chmod(path, 0o700, follow_symlinks=False)
                 shutil.rmtree(root)
+
+
+def _stamp_personal_context(doc, plan, selected, extracted, stage):
+    """TASK-40135: point each restored Personal Context copy at its key or marker.
+
+    The keyring entry itself is written just before publication (replacement).
+    A later rollback changes a copy only when its own account is gone (TASK-41122).
+    """
+    from tldw_chatbook.Personal_Context.recovery import (
+        recovery_adapters,
+        restore_account,
+        stamp_restored_key,
+    )
+
+    from .credentials import _material, _read
+
+    isolated = plan.mode == "isolated"
+    material = stage / "credential-recovery.json"
+    if isolated:
+        # Validated by the isolated scope plan above, then set aside: an
+        # isolated copy only needs to know the archive had a key (TASK-40136).
+        material = stage / "payload" / "credential-recovery.json"
+    records = (
+        {
+            record["file"]: record["value"]
+            for record in (
+                json.loads(_read(material))["records"] if isolated else _material(stage)
+            )
+            if record["kind"] == "personal_context" and record["status"] == "captured"
+        }
+        if material.exists()
+        else {}
+    )
+    (owner,) = recovery_adapters()
+    for payload in doc.files:
+        if (
+            payload.logical_id not in selected
+            or payload.owner_id != "personal_context.repository"
+        ):
+            continue
+        key = payload.logical_id
+        stamp_restored_key(
+            extracted[key],
+            record_value=records.get(payload.payload),
+            target=selected[key],
+            logical_id=key,
+            planned=next(
+                (
+                    issue
+                    for issue in plan.issues
+                    if issue.startswith("personal_context_restore_")
+                    and issue.endswith(":" + key)
+                ),
+                None,
+            ),
+            account=restore_account(stage, key),
+            isolated=isolated,
+            rollback=plan.local_snapshot is not None,
+        )
+        issues = owner.validate(extracted[key])
+        if issues:
+            raise ValueError(issues[0])

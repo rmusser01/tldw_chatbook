@@ -277,7 +277,7 @@ class SpeechPlaygroundPane(
 
     _tts_service: Any
 
-    #: Pane-local accelerators that do not shadow ADR-031 global or terminal
+    #: Pane-local accelerators that do not shadow ADR-299 global or terminal
     #: keys. The containing STTS screen owns its plain single-letter actions.
     BINDINGS = [
         Binding("ctrl+g", "generate_tts", "Generate Speech"),
@@ -2684,6 +2684,35 @@ class SpeechPlaygroundPane(
             self._finish_profile_preset_mount,
             self._profile_mount_generation,
         )
+
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether text or a clone reference is unsaved (TASK-41049).
+
+        No clone or reference draft has a persisted baseline here, so either
+        counts even when the synthesis text is the example.
+
+        Raises:
+            TypeError: A draft operation, or the text editor, is unresolved.
+        """
+        control = self.query_one("#tts-text-input", TextArea)
+        if type(control) is not TextArea:
+            raise TypeError("unknown Speech text editor")
+        dirty = control.text not in ("", *EXAMPLE_TEXTS) or any(
+            value is not None
+            for value in (
+                self.reference_audio_path,
+                self.higgs_reference_audio_path,
+                self._clone_setup_source_path,
+                self._clone_setup_canonical,
+            )
+        )
+        if (
+            self._active_profile_name_modal is not None
+            or self._clone_setup_validation_task is not None
+            or self._clone_setup_retained_tasks
+        ):
+            raise TypeError("Speech draft operation unresolved")
+        return dirty
 
     def invalidate_profile_mount_callbacks(self) -> None:
         """Fence callbacks queued by a superseded preset or pane mount."""

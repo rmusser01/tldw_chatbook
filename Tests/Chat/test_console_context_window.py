@@ -439,6 +439,148 @@ async def test_real_http_transport_reads_serving_capacity(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "meta,expected",
+    [
+        # Real llama.cpp /v1/models record: serving window and training bound.
+        ({"n_vocab": 151936, "n_ctx": 8192, "n_ctx_train": 32768, "n_embd": 4096}, 8192),
+        # Router mode with the model registered but not yet loaded: the slot
+        # n_ctx serves 0 (rejected) and only the training bound remains.
+        ({"n_vocab": 151936, "n_ctx": 0, "n_ctx_train": 32768}, 32768),
+    ],
+)
+async def test_llama_cpp_custom_endpoint_model_list_reports_nested_meta(
+    meta, expected
+):
+    """TASK-35079: llama.cpp reports its window under /v1/models meta.n_ctx,
+    which the flat-key record scan never read -- custom-endpoint users always
+    saw the 32k application fallback."""
+    record = {
+        "id": "selected",
+        "object": "model",
+        "created": 1760000000,
+        "owned_by": "llamacpp",
+        "aliases": ["qwen"],
+        "meta": meta,
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"object": "list", "data": [record]}
+            )
+        )
+    ) as client:
+        result = await ContextWindowCache().resolve(
+            ContextWindowTarget(
+                "custom", "custom", "http://localhost:9000", "selected"
+            ),
+            client,
+        )
+    assert (result.tokens, result.source, result.verified) == (
+        expected,
+        "server metadata",
+        True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_flat_model_keys_outrank_nested_meta():
+    """TASK-35079 review: proxies (LiteLLM etc.) merge shapes -- a record can
+    carry both a flat max_model_len and llama.cpp's meta.n_ctx. The flat
+    serving value keeps precedence."""
+    record = {
+        "id": "selected",
+        "max_model_len": 16384,
+        "meta": {"n_ctx": 8192, "n_ctx_train": 32768},
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"object": "list", "data": [record]}
+            )
+        )
+    ) as client:
+        result = await ContextWindowCache().resolve(
+            ContextWindowTarget(
+                "custom", "custom", "http://localhost:9000", "selected"
+            ),
+            client,
+        )
+    assert (result.tokens, result.source, result.verified) == (
+        16384,
+        "server metadata",
+        True,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta", ["8192", ["n_ctx", 8192], 8192, None])
+async def test_non_dict_meta_is_skipped(meta):
+    """TASK-35079 review: a meta of any non-dict shape must not crash the
+    scan or yield a window; the record simply carries none."""
+    record = {"id": "selected", "meta": meta}
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"object": "list", "data": [record]}
+            )
+        )
+    ) as client:
+        result = await ContextWindowCache().resolve(
+            ContextWindowTarget(
+                "custom", "custom", "http://localhost:9000", "selected"
+            ),
+            client,
+        )
+    assert (result.tokens, result.verified) == (32000, False)
+
+
+@pytest.mark.asyncio
+async def test_windowless_probe_logs_one_credential_free_debug_line():
+    """TASK-35079: a supported-family probe that completes without a usable
+    window must be diagnosable from the log, without credentials, and
+    unsupported families (never probed) must stay silent."""
+    from loguru import logger
+
+    records = []
+    sink = logger.add(lambda message: records.append(str(message)), level="DEBUG")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"data": [{"id": "other", "max_model_len": 999999}]}
+                )
+            )
+        ) as client:
+            result = await ContextWindowCache().resolve(
+                ContextWindowTarget(
+                    "custom", "custom", "http://localhost:9000", "selected"
+                ),
+                client,
+            )
+            assert result.tokens == 32000
+            probe_lines = [
+                line for line in records if "probe found no usable window" in line
+            ]
+            assert len(probe_lines) == 1
+            assert "family=custom" in probe_lines[0]
+            assert "http://localhost:9000" in probe_lines[0]
+
+            await ContextWindowCache().resolve(
+                ContextWindowTarget(
+                    "openai", "openai", "https://api.openai.com/v1", "gpt-x"
+                ),
+                client,
+            )
+        assert (
+            len([line for line in records if "probe found no usable window" in line])
+            == 1
+        )
+    finally:
+        logger.remove(sink)
+
+
+@pytest.mark.asyncio
 async def test_failed_probe_is_not_retried_on_every_send(monkeypatch):
     """TASK-32923: failures were cached for 5 s, so an unreachable or slow
     metadata endpoint added up to the 1 s probe timeout to nearly every send.
@@ -513,6 +655,13 @@ async def test_send_boundary_does_not_reprobe_a_failing_server_per_send(
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         gateway = ConsoleProviderGateway(http_client=client)
         resolution = await gateway.resolve_for_send(selection)
+        # task-33081: metadata probes are background refreshes now -- drain
+        # them before counting, then hold the send boundary to the same
+        # no-reprobe-within-the-cache-window contract.
+        await asyncio.gather(
+            *set(gateway._context_window_refreshes),
+            *list(gateway._reasoning_metadata_refreshes.values()),
+        )
         after_first_send = len(probes)
         from tldw_chatbook.Chat import console_context_window
 
@@ -521,6 +670,234 @@ async def test_send_boundary_does_not_reprobe_a_failing_server_per_send(
         for _ in range(4):
             clock[0] += 10  # 40 s of sends: past the old 5 s, inside 60 s
             resolution = await gateway.resolve_for_send(selection)
+            await asyncio.gather(
+                *set(gateway._context_window_refreshes),
+                *list(gateway._reasoning_metadata_refreshes.values()),
+            )
     assert resolution.ready
     assert after_first_send >= 1
     assert len(probes) == after_first_send
+
+
+@pytest.mark.asyncio
+async def test_resolve_for_send_never_waits_on_metadata():
+    """task-33081: a slow metadata endpoint must not delay the send itself."""
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderSelection,
+    )
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    props_calls = 0
+
+    async def handler(request):
+        nonlocal props_calls
+        if request.url.path == "/props":
+            props_calls += 1
+            entered.set()
+            await release.wait()
+            return httpx.Response(
+                200, json={"default_generation_settings": {"n_ctx": 8192}}
+            )
+        return httpx.Response(200, json={"data": [{"id": "selected"}]})
+
+    selection = ConsoleProviderSelection(
+        provider="llama_cpp",
+        base_url="http://localhost:9000",
+        explicit_model="selected",
+        max_tokens=1024,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        first = await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
+        assert first.ready
+        # No probe answer yet: local-table fallback, unverified, immediate.
+        assert first.context_window.verified is False
+
+        await entered.wait()
+        refreshes = set(gateway._context_window_refreshes) | set(
+            gateway._reasoning_metadata_refreshes.values()
+        )
+        assert refreshes, "send path must schedule background metadata refreshes"
+        release.set()
+        await asyncio.gather(*refreshes)
+
+        second = await gateway.resolve_for_send(selection)
+        assert second.ready
+        assert (second.context_window.tokens, second.context_window.verified) == (
+            8192,
+            True,
+        )
+        assert props_calls >= 1
+
+
+@pytest.mark.asyncio
+async def test_answered_endpoint_is_not_retried_on_the_failure_ttl():
+    """task-33081: only transport failures retry on the short TTL."""
+    cache = ContextWindowCache(success_ttl=60, failure_ttl=0.05)
+
+    async def answered(request):
+        return httpx.Response(200, json={"data": [{"id": "other"}]})
+
+    answered_target = ContextWindowTarget("vllm", "vllm", "http://localhost:9000", "m")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answered)) as client:
+        await cache.resolve(answered_target, client)
+    await asyncio.sleep(0.15)
+    assert cache.needs_refresh(answered_target) is False
+
+    def unreachable(request):
+        raise httpx.ConnectError("endpoint down")
+
+    failed_target = ContextWindowTarget("vllm", "vllm", "http://localhost:9001", "m")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unreachable)) as client:
+        await cache.resolve(failed_target, client)
+    await asyncio.sleep(0.15)
+    assert cache.needs_refresh(failed_target) is True
+
+
+@pytest.mark.asyncio
+async def test_declared_oversized_content_length_is_not_downloaded():
+    """task-33081: a Content-Length over the cap aborts before reading the body."""
+
+    class _BoomStream(httpx.AsyncByteStream):
+        async def __aiter__(self):  # pragma: no cover - must never run
+            raise AssertionError("oversized metadata body must not be downloaded")
+            yield b""
+
+    oversized = httpx.Response(
+        200,
+        headers={"Content-Length": str(300_000)},
+        stream=_BoomStream(),
+    )
+    target = ContextWindowTarget("custom", "custom", "http://localhost:9000", "m")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: oversized)
+    ) as client:
+        result = await ContextWindowCache().resolve(target, client)
+    assert result.verified is False
+
+
+@pytest.mark.asyncio
+async def test_cancelled_leader_caches_on_the_failure_ttl():
+    """task-33081 (Qodo round): a cancelled probe must not pin an
+    unverified fallback for a full success TTL."""
+    cache = ContextWindowCache(success_ttl=60, failure_ttl=0.05)
+    entered = asyncio.Event()
+
+    async def handler(request):
+        entered.set()
+        await asyncio.Event().wait()
+
+    target = ContextWindowTarget("custom", "custom", "http://localhost:9000", "m")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        leader = asyncio.create_task(cache.resolve(target, client))
+        await entered.wait()
+        leader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+        # Immediately after cancellation the record is still "fresh" only
+        # on the failure TTL; waiting past it allows a new probe.
+        await asyncio.sleep(0.15)
+        assert cache.needs_refresh(target) is True
+
+
+@pytest.mark.asyncio
+async def test_overlapping_sends_share_one_reasoning_metadata_refresh():
+    """task-33081 (Qodo round): concurrent sends must not race two /props
+    probes for one metadata key."""
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderSelection,
+    )
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def handler(request):
+        nonlocal calls
+        if request.url.path == "/props" and not request.url.params:
+            # The reasoning template probe carries no query params; the
+            # context-window probe carries model/autoload (a separate
+            # consumer with its own single-flight cache).
+            calls += 1
+            entered.set()
+            await release.wait()
+            return httpx.Response(503)
+        if request.url.path == "/props":
+            await release.wait()
+            return httpx.Response(503)
+        return httpx.Response(200, json={"data": [{"id": "selected"}]})
+
+    selection = ConsoleProviderSelection(
+        provider="llama_cpp",
+        base_url="http://localhost:9000",
+        explicit_model="selected",
+        max_tokens=1024,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        first = await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
+        await entered.wait()
+        second = await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
+        assert first.ready and second.ready
+        in_flight = dict(gateway._reasoning_metadata_refreshes)
+        assert len(in_flight) <= 1
+        third = await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
+        assert gateway._reasoning_metadata_refreshes.keys() <= set(in_flight)
+        release.set()
+        await asyncio.gather(*list(gateway._reasoning_metadata_refreshes.values()))
+        assert calls == 1
+
+
+def _stranded_ciphertext() -> str:
+    from tldw_chatbook.Utils.config_encryption import ConfigEncryption
+
+    return ConfigEncryption().encrypt_value("server-key", "stranded-master-pw")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", ["api_settings", "custom_endpoint"])
+async def test_a_still_encrypted_key_is_never_probed_keyless(shape):
+    # TASK-34100.4 review (F4): with the server's key still `enc:`, readiness
+    # already blocks the send, yet opening Chat settings probed the
+    # key-protected server with no key and it logged a 401.
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(401, json={"error": "unauthorized"})
+
+    if shape == "api_settings":
+        config = {
+            "api_settings": {
+                "llama_cpp": {
+                    "api_url": "http://127.0.0.1:8181",
+                    "api_key": _stranded_ciphertext(),
+                }
+            }
+        }
+        provider = "llama_cpp"
+    else:
+        config = {
+            "custom_endpoints": {
+                "home": {
+                    "display_name": "Home llama",
+                    "family": "llama_cpp",
+                    "base_url": "http://127.0.0.1:8181",
+                    "models": ["selected"],
+                    "api_key": _stranded_ciphertext(),
+                }
+            }
+        }
+        provider = "custom-ep:home"
+    settings = ConsoleSessionSettings(provider=provider, model="selected")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway = ConsoleProviderGateway(
+            http_client=client, config_provider=lambda: config, environ={}
+        )
+        await gateway.resolve_context_window(settings)
+
+    assert calls == []

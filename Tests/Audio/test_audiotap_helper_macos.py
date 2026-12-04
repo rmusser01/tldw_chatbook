@@ -36,7 +36,12 @@ def _system_audio_playing():
         yield
         return
     player = subprocess.Popen(
-        ["bash", "-c", f'while true; do "{afplay}" "{_SYSTEM_SOUND}"; done'],
+        # It ends with this process, in its own session (TASK-41030).
+        [
+            "bash",
+            "-c",
+            f'while kill -0 {os.getpid()}; do "{afplay}" "{_SYSTEM_SOUND}"; done',
+        ],
         preexec_fn=os.setsid,
     )
     try:

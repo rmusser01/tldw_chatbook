@@ -189,6 +189,86 @@ def _historical_snapshot_target_available(original, prepared, proof, document):
     return bool(missing)
 
 
+def _snapshot_dependencies_match(current, expected, retained):
+    """Allow a legacy root to omit only authenticated files in its own tree."""
+    dependencies = set(expected.dependencies)
+    observed = set(current.dependencies)
+    if observed == dependencies:
+        return True
+    meta = expected.metadata
+    return (
+        expected.owner == "persona.assets"
+        and expected.status == "included_directory"
+        and meta is not None
+        and meta.root_id == expected.logical_id
+        and meta.parent_id is None
+        and meta.relative_path == ""
+        and meta.kind == "directory"
+        and expected.path is not None
+        and observed <= dependencies
+        and dependencies - observed
+        <= {
+            row.logical_id
+            for row in retained
+            if row.owner == expected.owner
+            and row.status == "included"
+            and row.metadata is not None
+            and row.metadata.kind == "file"
+            and row.metadata.root_id == expected.logical_id
+            and row.path == expected.path / row.metadata.relative_path
+        }
+    )
+
+
+def _snapshot_target_matches(items, expected, originals, *, retained=()):
+    """Choose one reviewed alias only after checking every physical competitor."""
+    matches = [
+        item
+        for item in items
+        if item.path == expected.path or item.logical_id == expected.logical_id
+    ]
+    if any(item.path != expected.path for item in matches) or len(
+        {item.logical_id for item in matches}
+    ) != len(matches):
+        raise ValueError("local_snapshot_preservation_unverified")
+    if len(matches) <= 1:
+        return matches
+    if not expected.shared_group:
+        raise ValueError("local_snapshot_preservation_unverified")
+    for item in matches:
+        prior = originals.get(item.logical_id)
+        if (
+            prior is None
+            or prior.path != expected.path
+            or prior.owner != item.owner
+            or prior.status != item.status
+            or prior.shared_group != expected.shared_group
+            or item.shared_group != expected.shared_group
+            or prior.owner in {"persona.visual_identity_builtin", "persona.assets"}
+            and not _snapshot_dependencies_match(item, prior, retained)
+        ):
+            raise ValueError("local_snapshot_preservation_unverified")
+        topology = [
+            (
+                meta.version,
+                meta.root_id,
+                meta.parent_id,
+                meta.relative_path,
+                meta.kind,
+                meta.policy,
+            )
+            if meta is not None
+            else None
+            for meta in (prior.metadata, item.metadata)
+        ]
+        if topology[0] != topology[1]:
+            raise ValueError("local_snapshot_preservation_unverified")
+    selected = [item for item in matches if item.logical_id == expected.logical_id]
+    if len(selected) != 1:
+        raise ValueError("local_snapshot_preservation_unverified")
+    return selected
+
+
 def _builtin_snapshot_target(original, proof, document, target, *, session=None):
     """Reobserve authenticated builtin/legacy persona trees for this operation."""
     from pydantic import TypeAdapter
@@ -281,7 +361,9 @@ def _builtin_snapshot_target(original, proof, document, target, *, session=None)
             raise ValueError("local_snapshot_preservation_unverified")
         config = configs[0]
         context = DiscoveryContext(config.path, config.logical_id.split(":", 2)[1])
-        current_roots = [item for item in updated if item.path == root.path]
+        current_roots = _snapshot_target_matches(
+            updated, root, originals, retained=selected.values()
+        )
         if (
             len(current_roots) != 1
             or current_roots[0].owner != owner_id
@@ -377,15 +459,11 @@ def _builtin_snapshot_target(original, proof, document, target, *, session=None)
                     matches = (
                         [mapped[key]]
                         if key in mapped
-                        else [
-                            entry
-                            for entry in target.items
-                            if prior is not None
-                            and entry.path == prior.path
-                            and entry.owner == prior.owner
-                        ]
+                        else _snapshot_target_matches(target.items, prior, originals)
+                        if prior is not None
+                        else []
                     )
-                    if len(matches) != 1:
+                    if len(matches) != 1 or matches[0].owner != prior.owner:
                         raise ValueError("local_snapshot_preservation_unverified")
                     dependencies.append(matches[0].logical_id)
                 actual = replace(
@@ -393,11 +471,9 @@ def _builtin_snapshot_target(original, proof, document, target, *, session=None)
                     dependencies=tuple(dependencies),
                     shared_group=item.shared_group,
                 )
-                current = [
-                    entry
-                    for entry in updated
-                    if entry.path == item.path or entry.logical_id == actual.logical_id
-                ]
+                current = _snapshot_target_matches(
+                    updated, actual, originals, retained=selected.values()
+                )
                 # A replacement core may no longer reference retained legacy
                 # files. Reattach only authenticated old edges to this exact
                 # reobserved tree; config/core edges and new dependencies must
@@ -409,21 +485,8 @@ def _builtin_snapshot_target(original, proof, document, target, *, session=None)
                     or current[0].status != "unused"
                     and (
                         current[0].status != actual.status
-                        or (
-                            set(current[0].dependencies) != set(actual.dependencies)
-                            and not (
-                                owner_id == "persona.assets"
-                                and item is root
-                                and set(current[0].dependencies)
-                                <= set(actual.dependencies)
-                                and set(actual.dependencies)
-                                - set(current[0].dependencies)
-                                <= {
-                                    row.logical_id
-                                    for row in mapped.values()
-                                    if row.status == "included"
-                                }
-                            )
+                        or not _snapshot_dependencies_match(
+                            current[0], actual, mapped.values()
                         )
                     )
                 ):
@@ -532,7 +595,7 @@ def _preserved_snapshot_members(source, archive, target):
             or Path(saved.source.path) != item.path
         ):
             raise ValueError("local_snapshot_preservation_unverified")
-        matches = [current for current in target.items if current.path == item.path]
+        matches = _snapshot_target_matches(target.items, item, originals)
         if (
             len(matches) != 1
             or matches[0].owner != item.owner
@@ -542,14 +605,12 @@ def _preserved_snapshot_members(source, archive, target):
         dependencies = set()
         for dependency in item.dependencies:
             prior = originals.get(dependency)
-            current = [
-                entry
-                for entry in target.items
+            current = (
+                _snapshot_target_matches(target.items, prior, originals)
                 if prior is not None
-                and entry.path == prior.path
-                and entry.owner == prior.owner
-            ]
-            if len(current) != 1:
+                else []
+            )
+            if len(current) != 1 or current[0].owner != prior.owner:
                 raise ValueError("local_snapshot_preservation_unverified")
             dependencies.add(current[0].logical_id)
         if set(matches[0].dependencies) != dependencies:
@@ -567,6 +628,129 @@ def _preserved_snapshot_members(source, archive, target):
     return preserved
 
 
+# Tree owners whose whole root a restore may create, and a later rollback may
+# retire again after reobserving it. TASK-40305 added the Actor Pack and
+# reaction trees, which a restore creates in a profile that never had them.
+_CREATED_TREE_ROOT_OWNERS = frozenset(
+    {
+        "persona.visual_identity_builtin",
+        "eval.definitions",
+        "persona.actor_packs",
+        "persona.visual_identity",
+        "chatbooks.archives",
+    }
+)
+# Single-file owners whose file a restore may create, and a later rollback may
+# retire after the same proof as a created root (TASK-41113 for the persona
+# store, TASK-41521 for the rest). A SQLite owner's -wal/-shm sidecars retire
+# with its database (_known_absences).
+_CREATED_FILE_OWNERS = frozenset(
+    {
+        "personas",
+        "audio.history",
+        "chat.dictionary_history",
+        "chat.grammars",
+        "chat.prompt_history",
+        "chat.rag_context",
+        "chatbooks.registry",
+        "feedback",
+        "notes.templates",
+        "db.scheduled_tasks",
+        "db.subscriptions",
+        "kanban.local",
+        "notifications.client",
+        "runtime.event_state",
+        "runtime.sync_state",
+        "config.history",
+        "db.prompts.primary",
+        "db.agent_runs",
+        "notes.file_notes",
+        "tts.profile_store",
+        "db.dreams",
+        "db.guardian",
+        "rag.definitions",
+        "mcp.local",
+        "mcp.targets",
+        "mcp.context",
+        "mcp.permissions",
+        "mcp.history",
+        "db.media.primary",
+        "db.library_collections",
+        "db.library_ingest_jobs",
+        "db.evals",
+        "research.local",
+        "writing.local",
+        "db.rag_indexing",
+        "tamagotchi.config",
+    }
+)
+# The installed declaration class each created root, nested folder or file
+# owner must have (TASK-41521). The proof models exactly these declarations,
+# so a substituted adapter is refused. Module paths are under tldw_chatbook.
+_CREATED_OWNER_CLASSES = {
+    "persona.visual_identity_builtin": ("Persona_Visual.recovery", "_Assets"),
+    "persona.assets": ("Persona_Visual.recovery", "_Assets"),
+    "persona.actor_packs": ("Persona_Visual.recovery", "_Assets"),
+    "persona.visual_identity": ("Persona_Visual.recovery", "_Assets"),
+    "eval.definitions": ("Evals.recovery", "_DefinitionsAdapter"),
+    "personas": ("Backup_Recovery.config_adapter", "_Definition"),
+    "audio.history": ("Backup_Recovery.config_adapter", "_Definition"),
+    "chat.dictionary_history": ("Backup_Recovery.config_adapter", "_Definition"),
+    "chat.grammars": ("Backup_Recovery.config_adapter", "_Definition"),
+    "chat.prompt_history": ("Backup_Recovery.config_adapter", "_Definition"),
+    "chat.rag_context": ("Backup_Recovery.config_adapter", "_Definition"),
+    "feedback": ("Backup_Recovery.config_adapter", "_Definition"),
+    "notes.templates": ("Backup_Recovery.config_adapter", "_Definition"),
+    "chatbooks.registry": ("Backup_Recovery.config_adapter", "_ChatbookRegistry"),
+    "chatbooks.archives": ("Backup_Recovery.config_adapter", "_ChatbookArchives"),
+    "config.history": ("Backup_Recovery.config_adapter", "_History"),
+    "db.prompts.primary": ("DB.recovery_core", "_CoreAdapter"),
+    "db.agent_runs": ("DB.recovery_operations", "_AgentRunsAdapter"),
+    "notes.file_notes": ("Notes.recovery", "_FileNotesAdapter"),
+    "tts.profile_store": ("TTS.recovery", "_Profiles"),
+    "db.dreams": ("DB.recovery_dreams_guardian", "_DreamsAdapter"),
+    "db.guardian": ("DB.recovery_dreams_guardian", "_GuardianAdapter"),
+    "rag.definitions": ("Backup_Recovery.rag_inventory", "_Definitions"),
+    "mcp.local": ("MCP.recovery", "_Store"),
+    "mcp.targets": ("MCP.recovery", "_Store"),
+    "mcp.context": ("MCP.recovery", "_Store"),
+    "mcp.permissions": ("MCP.recovery", "_Store"),
+    "mcp.history": ("MCP.recovery", "_Store"),
+    "db.media.primary": ("DB.recovery_core", "_CoreAdapter"),
+    "db.library_collections": ("DB.recovery_core", "_CoreAdapter"),
+    "db.library_ingest_jobs": ("DB.recovery_core", "_CoreAdapter"),
+    "db.evals": ("Evals.recovery", "_Adapter"),
+    "research.local": ("Research_Interop.recovery", "_Adapter"),
+    "writing.local": ("Writing_Interop.recovery", "_Adapter"),
+    "db.rag_indexing": ("Backup_Recovery.rag_indexing", "_Indexing"),
+    "db.scheduled_tasks": ("Scheduling.recovery", "_ScheduledTasksAdapter"),
+    "db.subscriptions": ("DB.recovery_operations", "_SubscriptionsAdapter"),
+    "kanban.local": ("Kanban_Interop.recovery", "_KanbanAdapter"),
+    "notifications.client": ("Notifications.recovery", "_NotificationsAdapter"),
+    "runtime.event_state": ("Notifications.recovery", "_EventsAdapter"),
+    "runtime.sync_state": ("Sync_Interop.recovery", "_SyncAdapter"),
+    # TASK-42000: the profile's pet files beside its config.
+    "tamagotchi.config": ("Widgets.Tamagotchi.recovery", "_ConfiguredPets"),
+}
+# Owners whose rows share a created owner's database file (TASK-41521).
+_CREATED_FILE_SHARERS = {"tts.profile_store": frozenset({"tts.references"})}
+
+
+def _created_owner_class(owner_id):
+    from importlib import import_module
+
+    module, name = _CREATED_OWNER_CLASSES[owner_id]
+    return getattr(import_module("tldw_chatbook." + module), name)
+
+
+# Artwork tree owners whose existing root a restore may add a nested pack
+# folder to, which a later rollback may retire again (TASK-41113 for the
+# Actor Pack and reaction trees).
+_NESTED_CREATED_OWNERS = frozenset(
+    {"persona.assets", "persona.actor_packs", "persona.visual_identity"}
+)
+
+
 def _builtin_sources(plan):
     return tuple(
         item
@@ -577,13 +761,46 @@ def _builtin_sources(plan):
 
 
 def _stage_read_sources(plan):
-    """Read preserved persona safety trees and reviewed created-tree retirements."""
+    """Read preserved persona safety trees and reviewed created-tree (and
+    created-file) retirements."""
+    from .storage_admission import _config_leaf
+
     sources = {item.logical_id: item for item in _builtin_sources(plan)}
     retired = dict(plan.retire)
+    for item in plan.target.items:
+        if (
+            item.owner in _CREATED_FILE_OWNERS
+            # A fixed config leaf's retirement is proven as a config file
+            # (TASK-42115: the pet files), under its selector's binding.
+            and _config_leaf(item.owner, item.logical_id) is None
+            and item.status == "included"
+            # A SQLite declaration's inventory row carries no file metadata.
+            and (
+                item.metadata is None
+                or item.metadata.kind == "file"
+                and item.metadata.root_id == item.logical_id
+            )
+            and retired.get(item.logical_id) == item.path
+        ):
+            sources[item.logical_id] = item
+            # The created-file proof re-reads its owner's discovery through
+            # the profile's config (TASK-41521).
+            parts = item.logical_id.split(":")
+            config_key = f"profile:{parts[1]}:config" if len(parts) > 2 else None
+            configs = [
+                row
+                for row in plan.target.items
+                if row.logical_id == config_key
+                and row.owner == "config"
+                and row.status == "included"
+            ]
+            if len(configs) != 1:
+                raise ValueError("local_snapshot_created_scope_unverified")
+            sources[config_key] = configs[0]
     roots = {
         item.logical_id: item
         for item in plan.target.items
-        if item.owner in {"persona.visual_identity_builtin", "eval.definitions"}
+        if item.owner in _CREATED_TREE_ROOT_OWNERS
         and item.status == "included_directory"
         and item.metadata is not None
         and item.metadata.parent_id is None
@@ -603,11 +820,13 @@ def _stage_read_sources(plan):
     active_roots = {
         item.metadata.root_id
         for item in plan.target.items
-        if item.owner == "persona.assets"
+        if item.owner in _NESTED_CREATED_OWNERS
         and item.status == "included_directory"
         and item.metadata is not None
         and item.metadata.parent_id is not None
         and retired.get(item.logical_id) == item.path
+        # A folder inside a created root retired whole is that root's member.
+        and item.metadata.root_id not in roots
     }
     for key in active_roots:
         semantic = [row for row in plan.target.items if row.logical_id == key]
@@ -616,8 +835,8 @@ def _stage_read_sources(plan):
             len(semantic) != 1
             or len(parts) != 3
             or parts[0] != "profile"
-            or parts[2] != "persona.assets"
-            or semantic[0].owner != "persona.assets"
+            or parts[2] not in _NESTED_CREATED_OWNERS
+            or semantic[0].owner != parts[2]
             or semantic[0].status != "included_directory"
             or semantic[0].metadata is None
             or semantic[0].metadata.kind != "directory"
@@ -723,11 +942,7 @@ def _preserved_builtin_validation(
         old = originals[key]
         if old.owner not in {"persona.visual_identity_builtin", "persona.assets"}:
             continue
-        current = [
-            item
-            for item in _builtin_sources(plan)
-            if item.path == old.path and item.owner == old.owner
-        ]
+        current = _snapshot_target_matches(plan.target.items, old, originals)
         producer, record, saved = (
             producers.get(key),
             records.get(key),
@@ -743,7 +958,9 @@ def _preserved_builtin_validation(
             or producer.owner_id != old.owner
             or producer.status != old.status
             or set(producer.dependencies) != set(old.dependencies)
+            or current[0].owner != old.owner
             or current[0].status != old.status
+            or current[0].logical_id not in plan.safety_scope
         ):
             raise ValueError("local_snapshot_preservation_unverified")
         item = current[0]
@@ -857,9 +1074,7 @@ def _current_config_scope(plan, document):
             # remain authoritative when historical config cannot be parsed.
             continue
         validator = _retained_config_targets if key in retained else _config_targets
-        validator(
-            data, key.split(":", 2)[1], item.path, document, plan, owners
-        )
+        validator(data, key.split(":", 2)[1], item.path, document, plan, owners)
     recheck_retained_configs(plan)
 
 
@@ -912,7 +1127,7 @@ def _created_manifest(journal, original, prepared, rows):
 def _config_file_relations(original, prepared, document, target, *, proof=None):
     """Join authenticated incoming IDs to exact original/local owner identities."""
     from .staging import _items
-    from .storage_admission import _CONFIG_CAPTURE_LEAVES
+    from .storage_admission import _config_leaf, _rowless_config_leaf
 
     if not _snapshot_target_available(
         original, target
@@ -924,11 +1139,11 @@ def _config_file_relations(original, prepared, document, target, *, proof=None):
     result = {}
     for artifact in prepared.artifacts:
         source = incoming.get(artifact.logical_id)
+        leaf = None if source is None else _config_leaf(source.owner, source.logical_id)
         if (
             artifact.action != "publish"
             or artifact.previous is not None
-            or source is None
-            or source.owner not in _CONFIG_CAPTURE_LEAVES
+            or leaf is None
         ):
             continue
         record = files.get(artifact.logical_id)
@@ -948,8 +1163,7 @@ def _config_file_relations(original, prepared, document, target, *, proof=None):
             or source.path != Path(artifact.target)
             or len(configs) != 1
             or source.dependencies != (configs[0].logical_id,)
-            or source.path
-            != configs[0].path.parent / _CONFIG_CAPTURE_LEAVES[source.owner]
+            or source.path != configs[0].path.parent / leaf
         ):
             raise ValueError("local_snapshot_created_scope_unverified")
         selector = configs[0].path
@@ -967,15 +1181,27 @@ def _config_file_relations(original, prepared, document, target, *, proof=None):
                 for row in inventory.items
                 if row.path == source.path and row.owner == source.owner
             ]
+            if (
+                len(local_configs) == 1
+                and not local_files
+                and status == "unused"
+                and _rowless_config_leaf(source.owner, source.logical_id)
+            ):
+                # TASK-42115: the pet owner lists its seed-once marker only
+                # while it exists; before the restore created it, no row.
+                matched.append(None)
+                continue
             if len(local_configs) != 1 or len(local_files) != 1:
                 raise ValueError("local_snapshot_created_scope_unverified")
             config, item = local_configs[0], local_files[0]
             identity = config.logical_id.split(":")
+            local = source.logical_id.split(":", 3)[3:]
             if (
                 len(identity) != 3
                 or identity[0] != "profile"
                 or identity[2] != "config"
-                or item.logical_id != f"profile:{identity[1]}:{source.owner}"
+                or item.logical_id
+                != ":".join(("profile", identity[1], source.owner, *local))
                 or item.status != status
                 or item.dependencies != (config.logical_id,)
                 or status == "unused"
@@ -991,7 +1217,7 @@ def _config_file_relations(original, prepared, document, target, *, proof=None):
             ):
                 raise ValueError("local_snapshot_created_scope_unverified")
             matched.append(item)
-        if matched[0].logical_id in original.safety_scope:
+        if matched[0] is not None and matched[0].logical_id in original.safety_scope:
             raise ValueError("local_snapshot_absence_overlap")
         result[artifact.logical_id] = (matched[1], selector)
     return result
@@ -999,7 +1225,7 @@ def _config_file_relations(original, prepared, document, target, *, proof=None):
 
 def _config_file_retirement_scopes(plan):
     """Return receipt-proven retirements; callers still prove their live phase."""
-    from .storage_admission import _CONFIG_CAPTURE_LEAVES
+    from .storage_admission import _config_leaf
 
     if plan.local_snapshot is None:
         return ()
@@ -1010,7 +1236,7 @@ def _config_file_retirement_scopes(plan):
         set(dict(plan.retire).values()),
     )
     if not any(
-        item.owner in _CONFIG_CAPTURE_LEAVES
+        _config_leaf(item.owner, item.logical_id) is not None
         and (item.logical_id in retirement_keys or item.path in retirement_paths)
         for item in plan.target.items
     ):
@@ -1039,7 +1265,7 @@ def _config_file_retirement_scopes(plan):
     for key, path in plan.retire:
         item = current.get(key)
         if path not in paths and (
-            item is None or item.owner not in _CONFIG_CAPTURE_LEAVES
+            item is None or _config_leaf(item.owner, item.logical_id) is None
         ):
             continue
         if (key, path) not in proved:
@@ -1056,14 +1282,18 @@ def _created_config_file_targets(
     from .config_adapter import recovery_adapters
     from .generation_witnesses import _witnesses
     from .models import DISCOVERY_CONTEXT_KEY, DiscoveryContext
+    from .owner_registry import install_adapters
     from .storage_admission import (
         _CONFIG_CAPTURE_LEAVES,
+        _config_leaf,
         _contains_owned_path,
         acquire_storage,
     )
 
     config_paths = {
-        item.path for item in target.items if item.owner in _CONFIG_CAPTURE_LEAVES
+        item.path
+        for item in target.items
+        if _config_leaf(item.owner, item.logical_id) is not None
     }
     if not any(
         row.action == "publish"
@@ -1085,6 +1315,12 @@ def _created_config_file_targets(
     owners = {
         owner.owner_id: owner for owner in (*recovery_adapters(), *runtime_adapters())
     }
+    # TASK-42115: the pet owner is installed from the widget layer.
+    owners.update(
+        (owner.owner_id, owner)
+        for owner in install_adapters()
+        if owner.owner_id == "tamagotchi.config"
+    )
     result = {}
     for key, (item, selector) in relations.items():
         lease = acquire_storage(selector) if session is None else None
@@ -1133,7 +1369,7 @@ def _created_config_file_targets(
             tokens = {
                 "path:" + str(item.path),
                 "path:" + str(item.path.resolve()),
-                f"inode:{info.st_dev}:{info.st_ino}",
+                bootstrap.inode_token(info),
             }
             with pinned_directory(selector.parent) as parent:
                 posture = os.fstat(parent)
@@ -1147,7 +1383,7 @@ def _created_config_file_targets(
                 ):
                     raise ValueError("local_snapshot_created_scope_unverified")
                 if any(
-                    tokens.intersection(entry["historical"])
+                    tokens.intersection(bootstrap.identity_view(entry["historical"]))
                     or any(
                         bootstrap._overlap(item.path, Path(path))
                         for path in entry["roots"]
@@ -1163,8 +1399,12 @@ def _created_config_file_targets(
                     raise ValueError("local_snapshot_created_scope_unverified")
                 context = DiscoveryContext(selector, item.logical_id.split(":", 2)[1])
                 observed = owners[item.owner].discover({DISCOVERY_CONTEXT_KEY: context})
+                # An owner of several files lists them all (TASK-42115: the
+                # pets); this one must still be observed once, unchanged.
                 if (
-                    observed != (item,)
+                    [row for row in observed if row.path == item.path] != [item]
+                    or len(_CONFIG_CAPTURE_LEAVES[item.owner]) == 1
+                    and len(observed) != 1
                     or before != bootstrap._control_records(root)
                     or registry != bootstrap._registry(root)
                 ):
@@ -1190,7 +1430,7 @@ def _created_persona_subtree(
         root is None
         or len(identity) != 3
         or identity[0] != "profile"
-        or identity[2] != "persona.assets"
+        or identity[2] != item.owner
         or root.owner != item.owner
         or root.status != "included_directory"
         or root.metadata is None
@@ -1283,14 +1523,14 @@ def _created_persona_subtree(
         len(matching) != 1
         or matching[0].metadata is None
         or matching[0].metadata.relative_path != item.metadata.relative_path
-        or matching[0].metadata.root_id != f"profile:{profile}:persona.assets"
+        or matching[0].metadata.root_id != f"profile:{profile}:{item.owner}"
         or matching[0].metadata.parent_id is None
     ):
         raise ValueError("local_snapshot_created_scope_unverified")
     recorded = {
         row.previous.path: row.previous
         for row in prepared.directory_metadata
-        if row.owner_id == "persona.assets"
+        if row.owner_id == item.owner
     }
     native = {row.logical_id: row for row in observed}
     current, proved = matching[0], []
@@ -1317,11 +1557,10 @@ def _created_persona_subtree(
 def _created_destination_target(
     journal, original, prepared, rows, target, *, session=None, config_files=()
 ):
-    """Reobserve only committed inactive builtin/eval roots created by this copy."""
+    """Reobserve only committed builtin, Actor Pack, reaction or eval roots
+    (and nested Persona packs, and single files such as the persona store)
+    created by this copy."""
     from pydantic import TypeAdapter
-
-    from tldw_chatbook.Evals.recovery import _DefinitionsAdapter
-    from tldw_chatbook.Persona_Visual.recovery import _Assets
 
     from .activation import ActivationStore, _private
     from .generation_witnesses import _witnesses
@@ -1332,6 +1571,9 @@ def _created_destination_target(
     from .storage_admission import (
         _contains_owned_path,
         _digest_recovery_file,
+        _RAW_RECOVERY_LIMITS,
+        _preview_reads,
+        _read_recovery_file,
         acquire_storage,
     )
 
@@ -1350,6 +1592,7 @@ def _created_destination_target(
     if not artifacts or rows[-1].event != "committed":
         return target, {}, {}
     document, _ = _created_manifest(journal, original, prepared, rows)
+    synthetic_roots = {row.logical_id for row in document.directories if row.synthetic}
     limits = ArchiveLimits()
     saved = _items(document, original)
     saved.update(_retained_config_items(original, document))
@@ -1360,33 +1603,46 @@ def _created_destination_target(
         item = saved.get(artifact.logical_id)
         active_persona = (
             item is not None
-            and item.owner == "persona.assets"
+            and item.owner in _NESTED_CREATED_OWNERS
             and item.status == "included_directory"
             and item.metadata is not None
             and item.metadata.kind == "directory"
             and item.metadata.parent_id is not None
         )
+        # An archived single file sits directly under its synthetic archive
+        # root; a file in a declared tree is not one (TASK-41521).
+        created_file = (
+            item is not None
+            and item.owner in _CREATED_FILE_OWNERS
+            and item.status == "included"
+            and item.metadata is not None
+            and item.metadata.kind == "file"
+            and item.metadata.parent_id == item.metadata.root_id
+            and item.metadata.root_id in synthetic_roots
+            and item.metadata.relative_path == item.path.name
+        )
         if (
             item is None
             or item.metadata is None
             or item.metadata.parent_id is not None
-            and not active_persona
+            and not (active_persona or created_file)
             or artifact.candidate is None
-            or artifact.candidate.kind != "directory"
+            or artifact.candidate.kind != ("file" if created_file else "directory")
             or item.path != Path(artifact.target)
         ):
             raise ValueError("local_snapshot_absence_unclassified")
         owner = owners.get(item.owner)
-        if not (
-            item.owner == "persona.visual_identity_builtin"
-            and type(owner) is _Assets
-            or item.owner == "eval.definitions"
-            and type(owner) is _DefinitionsAdapter
-            or active_persona
-            and type(owner) is _Assets
+        if (
+            not (
+                active_persona
+                or created_file
+                or item.owner in _CREATED_TREE_ROOT_OWNERS
+            )
+            or item.owner not in _CREATED_OWNER_CLASSES
+            or type(owner) is not _created_owner_class(item.owner)
         ):
             raise ValueError("local_snapshot_absence_unclassified")
-        members = [
+        members = [item] if created_file else [
             row
             for row in saved.values()
             if row.metadata.root_id == item.logical_id
@@ -1441,10 +1697,14 @@ def _created_destination_target(
             from .effective_roots import effective_roots
 
             registry = bootstrap._registry(bootstrap.default_bootstrap_root())
-            physical = effective_roots(
-                binding["roots"],
-                (registry[name] for name in binding["namespaces"]),
-            ) if binding is not None else ()
+            physical = (
+                effective_roots(
+                    binding["roots"],
+                    (registry[name] for name in binding["namespaces"]),
+                )
+                if binding is not None
+                else ()
+            )
             if (
                 generation is None
                 or generation["operation_id"] != journal.operation_id
@@ -1456,12 +1716,22 @@ def _created_destination_target(
                     if row["selector"] == str(config.path)
                 ]
                 != [generation]
-                or not any(
-                    _contains_owned_path(path, item.path)
-                    for path in physical
-                )
+                or not any(_contains_owned_path(path, item.path) for path in physical)
             ):
                 raise ValueError("local_snapshot_created_scope_unverified")
+            if (
+                created_file
+                and item.path.parent == config.path.parent
+                and any(
+                    Path(row["selector"]).parent == config.path.parent
+                    and row is not binding
+                    for row in profiles
+                )
+            ):
+                # A file beside the config belongs to every profile whose config
+                # shares the folder, as publication and the config files rule
+                # (TASK-41521 review).
+                raise ValueError("local_snapshot_created_config_folder_shared")
             if lease is not None:
                 if generation not in _witnesses(item.path, lease):
                     raise ValueError("local_snapshot_created_scope_unverified")
@@ -1483,7 +1753,8 @@ def _created_destination_target(
                     ):
                         raise ValueError("local_snapshot_created_scope_unverified")
             info = os.stat(item.path, follow_symlinks=False)
-            if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != (
+            kind = stat.S_ISREG if created_file else stat.S_ISDIR
+            if not kind(info.st_mode) or (info.st_dev, info.st_ino) != (
                 artifact.candidate.device,
                 artifact.candidate.inode,
             ):
@@ -1504,9 +1775,33 @@ def _created_destination_target(
                     raise ValueError("local_snapshot_created_scope_unverified")
                 continue
             context = DiscoveryContext(config.path, config.logical_id.split(":", 2)[1])
-            entries = _RawDeclaration(item.owner)._tree(
-                {DISCOVERY_CONTEXT_KEY: context}, item.path
-            )
+            if created_file and item.owner in _RAW_RECOVERY_LIMITS:
+                # Re-read through the owner's own discovery, keyed by path, so a
+                # file keeps its installed logical ID (a sibling's suffix, a
+                # path-keyed history copy) and its live status (TASK-41521).
+                data = tomllib.loads(
+                    _read_recovery_file(
+                        "config", config.path, max_bytes=16 * 1024**2
+                    ).decode("utf-8")
+                )
+                data[DISCOVERY_CONTEXT_KEY] = context
+                with _preview_reads() if session is None else nullcontext():
+                    entries = tuple(
+                        row for row in owner.discover(data) if row.path == item.path
+                    )
+            elif created_file:
+                # A database is not opened here: opening it rewrites its -shm,
+                # which the reviewed plan's fingerprint covers. Its row is the
+                # reviewed inventory's own, discovered and validated there.
+                entries = tuple(
+                    row
+                    for row in target.items
+                    if row.path == item.path and row.owner == item.owner
+                )
+            else:
+                entries = _RawDeclaration(item.owner)._tree(
+                    {DISCOVERY_CONTEXT_KEY: context}, item.path
+                )
             if {(row.path, row.status) for row in entries} != {
                 (row.path, row.status) for row in members
             } or any(
@@ -1515,22 +1810,53 @@ def _created_destination_target(
                 raise ValueError("local_snapshot_created_members_changed")
             for row in entries:
                 if row.status == "included":
-                    if owner.validate(row.path):
-                        raise ValueError("local_snapshot_created_member_invalid")
-                    observations.append(
-                        (
-                            str(row.path),
-                            _digest_recovery_file(
-                                item.owner, row.path, max_bytes=limits.member_bytes
+                    if item.owner in _RAW_RECOVERY_LIMITS or not created_file:
+                        if owner.validate(row.path):
+                            raise ValueError("local_snapshot_created_member_invalid")
+                    if item.owner in _RAW_RECOVERY_LIMITS:
+                        observed = _digest_recovery_file(
+                            item.owner,
+                            row.path,
+                            max_bytes=min(
+                                limits.member_bytes, _RAW_RECOVERY_LIMITS[item.owner]
                             ),
                         )
-                    )
+                    else:
+                        # A live database is observed by identity only: its WAL
+                        # and its writers may still change its bytes, size and
+                        # time; the safety copy keeps them (TASK-41521).
+                        info = os.stat(row.path, follow_symlinks=False)
+                        observed = [info.st_dev, info.st_ino]
+                    observations.append((str(row.path), observed))
+            # Another owner's row on the same database file, in the shared group
+            # the inventory gave the file, stays; it retires with the file. The
+            # re-read row takes that inventory group (TASK-41521).
+            own = [
+                row
+                for row in updated
+                if row.path == item.path and row.owner == item.owner
+            ]
+            group = own[0].shared_group if len(own) == 1 else None
+            sharers = [
+                row
+                for row in updated
+                if created_file
+                and group is not None
+                and row.path == item.path
+                and row.owner in _CREATED_FILE_SHARERS.get(item.owner, ())
+                and row.shared_group == group
+            ]
+            if sharers:
+                entries = tuple(replace(row, shared_group=group) for row in entries)
             by_path = {row.path: row for row in entries}
             replaced = [
                 row
                 for row in updated
-                if row.path in by_path
-                or row.logical_id in {entry.logical_id for entry in entries}
+                if row not in sharers
+                and (
+                    row.path in by_path
+                    or row.logical_id in {entry.logical_id for entry in entries}
+                )
             ]
             if any(
                 row.path not in by_path
@@ -1855,6 +2181,14 @@ def _known_absences(plan, original, prepared, created=None, *, active_ancestors=
                 and entry.path
                 in {path.with_name(path.name + suffix) for suffix in ("-wal", "-shm")}
                 and entry.path.exists()
+                # A declared sharer's row on the same database file (TASK-41521).
+                or created_key is not None
+                and entry.path == path
+                and entry.owner in _CREATED_FILE_SHARERS.get(item.owner, ())
+                and entry.status == "included"
+                and entry.shared_group is not None
+                and entry.shared_group == item.shared_group
+                and entry.logical_id not in plan.safety_scope
             ]
         retained_ancestors = set()
         for key, ancestor, device, inode in (active_ancestors or {}).get(
@@ -1863,7 +2197,7 @@ def _known_absences(plan, original, prepared, created=None, *, active_ancestors=
             row = current.get(key)
             if (
                 created_key is None
-                or item.owner != "persona.assets"
+                or item.owner not in _NESTED_CREATED_OWNERS
                 or row is None
                 or row.owner != item.owner
                 or row.path != ancestor
@@ -2147,10 +2481,13 @@ def execute_rollback(
             if current.effective_groups:
                 from .capture_service import _capture_names
 
-                names.update(_capture_names(
-                    authority, current.target,
-                    include_absent_sqlite="settings" in current.effective_groups,
-                ))
+                names.update(
+                    _capture_names(
+                        authority,
+                        current.target,
+                        include_absent_sqlite="settings" in current.effective_groups,
+                    )
+                )
             with authority.maintenance(
                 tuple(sorted(names)),
                 30,

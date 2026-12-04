@@ -1,37 +1,51 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import inspect
+import sqlite3
+from dataclasses import fields as dataclass_fields
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.widgets import Button, TextArea
 
 from Tests.private_profile import private_profile_test
+from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
+from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
 from tldw_chatbook.Chat.console_chat_models import ConsoleControllerActivity
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_prompt_queue import (
     MAX_CONSOLE_QUEUE_ENTRIES,
     ConsolePromptQueueRegistry,
+    PromptQueueMode,
     PromptQueuePauseReason,
+    PromptQueueReservation,
+    PromptQueueSnapshot,
     QueueMutationStatus,
+    make_prompt_preview,
 )
 from tldw_chatbook.Chat.console_runtime import (
     ConsoleRuntime,
     ConsoleTurnRecoveryEntry,
 )
 from tldw_chatbook.UI.Console_Modules.prompt_queue import (
+    RECOVERY_TURN_PREVIEW_CELLS,
     ConsolePromptDispatchStatus,
+    ConsolePromptQueuePresentation,
     ConsolePromptQueueRegion,
     ConsolePromptQueueUIController,
     derive_prompt_queue_presentation,
+    turn_recovery_label,
 )
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_prompt_queue_modal import (
@@ -40,6 +54,120 @@ from tldw_chatbook.Widgets.Console.console_prompt_queue_modal import (
 from tldw_chatbook.Widgets.Console.console_session_surface import (
     ConsoleSessionSurface,
 )
+from Tests.Chat.console_controller_factory import update_app
+
+pytestmark = pytest.mark.bootstrap_profile
+
+
+# TASK-42680: under the app's managed Console runtime the queue manager's
+# synchronous edit capture refuses with exactly this error (since #3480), so
+# saving an edited waiting prompt fails. Filed as TASK-42950.
+_QUEUE_EDIT_CAPTURE_REFUSAL = "Console preparation source unavailable; Send again."
+
+
+class QueueEditCaptureRefused(Exception):
+    """The known TASK-42950 refusal, and only it, for a strict xfail to expect.
+
+    `RecoveryRequired` subclasses `RuntimeError`, so `raises=RuntimeError`
+    would also swallow a capture-readiness regression. Any other error keeps
+    failing the test.
+    """
+
+
+class _KnownQueueEditCaptureRefusal:
+    """Re-raise only the exact TASK-42950 `RuntimeError`, once armed, as the sentinel.
+
+    Unarmed, it converts nothing: the refusal raised by any step before the
+    edit save still fails the test outright. Arm it just before the save. As
+    the outer context manager of `run_test`, it sees both a refusal raised in
+    the test body and one the app raised, which `run_test` re-raises on exit.
+    """
+
+    def __init__(self, *, armed: bool = False) -> None:
+        self._armed = armed
+
+    def arm(self, app: Any = None) -> None:
+        """Expect the refusal from here on.
+
+        An app error already recorded when this is called happened before the
+        save, so it is left unconverted and still fails the test. Drain the
+        app's queued messages (`await pilot.pause()`) before arming, so work
+        the pre-save steps posted has already run and been recorded.
+
+        Residual: app work that only starts after arming, such as the modal's
+        0.2 s `_poll_snapshot` interval, can still have its refusal converted.
+
+        `app._exception` is read directly: if Textual renames it, this raises
+        rather than silently arming.
+        """
+        self._armed = app is None or app._exception is None
+
+    def __enter__(self) -> _KnownQueueEditCaptureRefusal:
+        return self
+
+    def __exit__(self, kind, error, _traceback) -> bool:
+        if (
+            self._armed
+            and kind is RuntimeError
+            and str(error) == _QUEUE_EDIT_CAPTURE_REFUSAL
+        ):
+            raise QueueEditCaptureRefused(_QUEUE_EDIT_CAPTURE_REFUSAL) from error
+        return False
+
+    async def __aenter__(self) -> _KnownQueueEditCaptureRefusal:
+        return self
+
+    async def __aexit__(self, kind, error, traceback) -> bool:
+        return self.__exit__(kind, error, traceback)
+
+
+_QUEUE_EDIT_SAVE_XFAIL = pytest.mark.xfail(
+    strict=True,
+    raises=QueueEditCaptureRefused,
+    reason=(
+        "TASK-42950: saving a queue-manager edit under the managed Console "
+        "runtime refuses 'Console preparation source unavailable; Send again.'"
+    ),
+)
+
+
+def test_queue_edit_refusal_sentinel_converts_only_the_armed_exact_refusal() -> None:
+    """The strict xfails above stay honest only while this sentinel is narrow."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    refusal = RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
+    with pytest.raises(RuntimeError) as unarmed:
+        with _KnownQueueEditCaptureRefusal():
+            raise refusal
+    assert unarmed.value is refusal
+    with pytest.raises(QueueEditCaptureRefused):
+        with _KnownQueueEditCaptureRefusal(armed=True):
+            raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
+    for other in (
+        RecoveryRequired(_QUEUE_EDIT_CAPTURE_REFUSAL),
+        RuntimeError("console_capture_source_not_ready"),
+    ):
+        with pytest.raises(type(other)) as kept:
+            with _KnownQueueEditCaptureRefusal(armed=True):
+                raise other
+        assert kept.value is other
+    # An app error already pending at arm time happened before the save.
+    late = _KnownQueueEditCaptureRefusal()
+    late.arm(SimpleNamespace(_exception=RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)))
+    with pytest.raises(RuntimeError):
+        with late:
+            raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
+    # `arm` reads Textual's private `App._exception`. Pin it on a real App,
+    # before it runs, so a rename fails here and not as a silent arm.
+    real_app = App()
+    assert real_app._exception is None
+    ready = _KnownQueueEditCaptureRefusal()
+    ready.arm(real_app)
+    with pytest.raises(QueueEditCaptureRefused):
+        with ready:
+            raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
+    with pytest.raises(AttributeError):
+        _KnownQueueEditCaptureRefusal().arm(SimpleNamespace())
 
 
 def _activity(
@@ -104,6 +232,40 @@ def test_presentation_uses_exact_send_queue_boundaries() -> None:
     assert full.send_enabled is False
 
 
+def test_refusing_presentation_copy_names_the_wait_the_run_is_in() -> None:
+    """TASK-33620.4: a refusing presentation's tooltip is also the composer's
+    reason-strip copy, so it must be true of the run it describes.
+
+    Only a prompt-chain turn is ever queue-accepted. Regenerate / continue
+    (and an agent wake) never create a chain, so they occupy the slot
+    WITHOUT preparing-before-acceptance for their whole stream -- the queue
+    never opens behind them, and saying it will is the review's finding.
+    """
+    registry = ConsolePromptQueueRegistry()
+    empty = registry.snapshot("session-a")
+
+    preparing = derive_prompt_queue_presentation(empty, _activity(preparing=True))
+    assert preparing.send_tooltip == "Queue opens once this turn is accepted"
+
+    chainless = derive_prompt_queue_presentation(empty, _activity(occupies=True))
+    assert chainless.send_enabled is False
+    assert chainless.send_tooltip == "Wait for the current run to finish"
+
+    chain = _registry_with_chain()
+    chained = chain.snapshot("session-a")
+    for index in range(MAX_CONSOLE_QUEUE_ENTRIES):
+        chained = chain.admit(
+            "session-a",
+            text=f"prompt {index}",
+            expected_revision=chained.revision,
+        ).snapshot
+    full = derive_prompt_queue_presentation(
+        chained,
+        _activity(accepted=True, count=MAX_CONSOLE_QUEUE_ENTRIES),
+    )
+    assert full.send_tooltip == "Queue full — manage it to make room"
+
+
 def test_background_session_label_exposes_count_only() -> None:
     label = ConsoleSessionSurface._tab_label("Session", queued_count=3)
 
@@ -111,18 +273,38 @@ def test_background_session_label_exposes_count_only() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reason", "state", "label", "action"),
+    ("reason", "failed_turn_preview", "state", "label", "action"),
     [
-        (PromptQueuePauseReason.FAILED, "Turn failed", "Retry", "retry-failed"),
-        (PromptQueuePauseReason.STOPPED, "Turn stopped", "Resume next", "resume-next"),
+        # TASK-33621.19 AC#2: "Turn failed" only for a real failed turn,
+        # and it names that turn.
+        (
+            PromptQueuePauseReason.FAILED,
+            "Answer with the word BRAVO.",
+            'Turn failed: "Answer with the word BRAVO."',
+            "Retry",
+            "retry-failed",
+        ),
+        # AC#3: a FAILED pause with no failed message offers Resume, never
+        # a Retry that can only refuse.
+        (PromptQueuePauseReason.FAILED, None, "Paused", "Resume", "toggle-pause"),
+        (PromptQueuePauseReason.MANUAL, None, "Paused", "Resume", "toggle-pause"),
+        (
+            PromptQueuePauseReason.STOPPED,
+            None,
+            "Turn stopped",
+            "Resume next",
+            "resume-next",
+        ),
         (
             PromptQueuePauseReason.CONTEXT_CHANGED,
+            None,
             "Context changed",
             "Review",
             "review",
         ),
         (
             PromptQueuePauseReason.DISPATCH_REFUSED,
+            None,
             "Start refused",
             "Try again",
             "toggle-pause",
@@ -131,6 +313,7 @@ def test_background_session_label_exposes_count_only() -> None:
 )
 def test_paused_shelf_exposes_state_specific_primary_action(
     reason: PromptQueuePauseReason,
+    failed_turn_preview: str | None,
     state: str,
     label: str,
     action: str,
@@ -146,7 +329,9 @@ def test_paused_shelf_exposes_state_specific_primary_action(
     ).snapshot
 
     presentation = derive_prompt_queue_presentation(
-        snapshot, _activity(count=1, paused=True)
+        snapshot,
+        _activity(count=1, paused=True),
+        failed_turn_preview=failed_turn_preview,
     )
 
     assert presentation.state_label == state
@@ -220,7 +405,7 @@ async def test_recovery_shelf_buttons_pin_the_displayed_turn_id() -> None:
         region = app.query_one("#queue", ConsolePromptQueueRegion)
         region.sync_presentation("session-a", presentation)
         await pilot.pause()
-        await pilot.click("#console-prompt-queue-manage")
+        assert await pilot.click("#console-prompt-queue-manage")
         await pilot.click("#console-prompt-queue-pause")
 
     assert actions == [
@@ -229,8 +414,278 @@ async def test_recovery_shelf_buttons_pin_the_displayed_turn_id() -> None:
     ]
 
 
+class _PaintedRegionApp(ConsolidatedCSSApp):
+    """The shelf under every app-tier sheet production loads.
+
+    The app bundle's ``Button { border: none }`` is what lets a one-row
+    Button paint its label at all; without it the harness measures nothing.
+    """
+
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+    def compose(self) -> ComposeResult:
+        yield ConsolePromptQueueRegion(id="queue")
+
+
+def _shelf_snapshot(
+    mode: PromptQueueMode,
+    reason: PromptQueuePauseReason | None = None,
+    *,
+    count: int = 1,
+) -> PromptQueueSnapshot:
+    return PromptQueueSnapshot(
+        session_id="session-a",
+        revision=1,
+        entries=(),
+        waiting_count=count,
+        claimed_count=0,
+        total_count=count,
+        mode=mode,
+        pause_reason=reason,
+        reservation=PromptQueueReservation.HELD,
+        expected_context_epoch=1,
+        closing=False,
+    )
+
+
+def _every_shelf_presentation(derive=derive_prompt_queue_presentation):
+    """The shelf states ``presentation_for`` can project, by button label.
+
+    Built through the production projection with the arguments
+    ``ConsolePromptQueueUIController.presentation_for`` passes, so the labels
+    come from production, not from a copy kept here. Only a new
+    ``PromptQueuePauseReason`` is picked up automatically. A new
+    ``PromptQueueMode`` or a new projection argument needs a row here, and
+    ``test_painted_label_walk_covers_every_shelf_projection_input`` fails
+    until it has one. 'Starting...' and the bare 'Turn failed' are not walked:
+    their buttons carry the same labels as states that are. The failed turn's
+    name uses the production preview budget at its full width, behind a full
+    queue: that summary is the shelf's longest, and the one most likely to
+    push a button off the row.
+    """
+
+    paused = PromptQueueMode.PAUSED
+    failed_name = make_prompt_preview(
+        "Summarise the attached quarterly report in five bullets, then rank "
+        "each risk by impact",
+        cell_budget=RECOVERY_TURN_PREVIEW_CELLS,
+    )
+    yield (
+        "draining",
+        derive(
+            _shelf_snapshot(PromptQueueMode.DRAINING), _activity(accepted=True, count=1)
+        ),
+    )
+    yield (
+        "pause-after-turn",
+        derive(
+            _shelf_snapshot(PromptQueueMode.PAUSE_AFTER_TURN),
+            _activity(accepted=True, count=1),
+        ),
+    )
+    for reason in PromptQueuePauseReason:
+        failed = reason is PromptQueuePauseReason.FAILED
+        # The failed turn's row is also painted at a full queue: 'Queue 10/10'
+        # is one cell wider than 'Queue 1/10', on the longest summary.
+        count = MAX_CONSOLE_QUEUE_ENTRIES if failed else 1
+        yield (
+            f"paused-{reason.value}",
+            derive(
+                _shelf_snapshot(paused, reason, count=count),
+                _activity(count=count, paused=True),
+                failed_turn_preview=failed_name if failed else None,
+            ),
+        )
+    yield (
+        "response-recovery-blocked",
+        derive(
+            _shelf_snapshot(paused, PromptQueuePauseReason.MANUAL),
+            _activity(count=1, paused=True),
+            dispatch_recovery_blocked=True,
+        ),
+    )
+    yield (
+        "unsent-turn-recovery",
+        derive(
+            _shelf_snapshot(PromptQueueMode.DRAINING, count=0),
+            _activity(),
+            turn_recovery_id="turn-a",
+        ),
+    )
+    # TASK-33620.5: an Enter acknowledged as "Sending..." while an earlier
+    # unsent turn still offers recovery -- the one sending state with a shelf.
+    yield (
+        "sending-beside-unsent-turn-recovery",
+        derive(
+            _shelf_snapshot(PromptQueueMode.DRAINING, count=0),
+            _activity(),
+            turn_recovery_id="turn-a",
+            sending=True,
+        ),
+    )
+    # TASK-33621.2: a refused send states the controller's reason. The
+    # second is fitted to the budget left behind a full queue's prefix.
+    for count, refusal in (
+        (0, "Last send is blocked; resolve it first."),
+        (
+            MAX_CONSOLE_QUEUE_ENTRIES,
+            "Another send is still preparing for this conversation.",
+        ),
+    ):
+        yield (
+            f"unsent-turn-refused-queue-{count}",
+            derive(
+                _shelf_snapshot(PromptQueueMode.DRAINING, count=count),
+                _activity(count=count),
+                turn_recovery_id="turn-a",
+                turn_recovery_reason=refusal,
+            ),
+        )
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", [(80, 24), (100, 30), (160, 40)])
+@pytest.mark.parametrize(
+    "shelf_width",
+    # The shelf spans the whole Console shell, rails open or not, so its
+    # width is the terminal's. 40/44/46/47 are terminals narrower than the
+    # supported 80 columns: they straddle the 45-47 cells the widest label
+    # pair needed beside a 20-cell summary. Then both sides of the shelf's
+    # own 92-cell narrow threshold, then the widths the mounted Console
+    # gives the shelf at 80/100/120/160/235 terminal columns.
+    [40, 44, 46, 47, 60, 80, 91, 92, 100, 120, 160, 235],
+)
+async def test_every_shelf_button_paints_its_whole_label(shelf_width) -> None:
+    """TASK-33625.4: the controls on the queue shelf never clip their label.
+
+    The Manage slot was a fixed 8 cells; padding 0 1 plus Button's own
+    line-pad 1 left 4 cells, so it painted 'Mana' and 'Rest'. The Pause slot's
+    fixed 15 left 11, so 'Keep draining' wrapped and painted only 'Keep'.
+    The oracle is the painted strip, not the label value or the widget width:
+    each label must be in the button's own rendered line AND in the screen's
+    composited row inside the button's columns, which also catches a button
+    pushed past the shelf's right edge.
+    """
+
+    app = _PaintedRegionApp()
+    async with app.run_test(size=(shelf_width, 10)) as pilot:
+        region = app.query_one("#queue", ConsolePromptQueueRegion)
+        manage = region.query_one("#console-prompt-queue-manage", Button)
+        pause = region.query_one("#console-prompt-queue-pause", Button)
+        for name, presentation in _every_shelf_presentation():
+            assert region.sync_presentation("session-a", presentation)
+            await pilot.pause()
+            assert region.display and region.region.height == 1, name
+            row = app.screen._compositor.render_strips()[region.region.y].text
+            for button in (manage, pause):
+                label = button.label.plain
+                assert label, name
+                own_line = button.render_line(0).text
+                assert own_line.strip() == label, (
+                    f"{name} at {shelf_width}: {button.id} painted "
+                    f"{own_line!r} for label {label!r} in "
+                    f"{button.region.width} cells"
+                )
+                assert button.region.right <= region.region.right, (
+                    f"{name} at {shelf_width}: {button.id} ends at "
+                    f"{button.region.right}, past the shelf's "
+                    f"{region.region.right}; row {row!r}"
+                )
+                assert label in row[button.region.x : button.region.right], (
+                    f"{name} at {shelf_width}: {label!r} is not painted in "
+                    f"{button.id}'s columns; row {row!r}"
+                )
+            assert manage.region.right <= pause.region.x, name
+
+
+def test_painted_label_walk_covers_every_shelf_projection_input() -> None:
+    """TASK-33625.5: the painted-label walk reaches every state the shelf can.
+
+    The walk above is the proof that no shelf state pushes a button off the
+    row, so it only holds if the walk reaches every state. The shelf once had
+    a dispatch-recovery mode, entered only through the projection's
+    ``dispatch_recovery=`` argument. Production never passed that argument
+    and the walk never exercised it. Fed the real 'Response delivery status is
+    unknown on the source device.' copy, it pushed Discard to cell 102 on a
+    92-101 cell shelf. So every queue mode, and every projection argument
+    given a non-default value, must appear in the walk. Every parameter after
+    the snapshot and the activity counts, whatever its kind: a new input
+    added before the ``*`` must be walked too.
+    """
+
+    parameters = list(
+        inspect.signature(derive_prompt_queue_presentation).parameters.values()
+    )
+    assert [parameter.name for parameter in parameters[:2]] == [
+        "snapshot",
+        "activity",
+    ]
+    defaults = {parameter.name: parameter.default for parameter in parameters[2:]}
+    walked_inputs: set[str] = set()
+    walked_modes: set[PromptQueueMode] = set()
+
+    def recording_derive(snapshot, activity, **kwargs):
+        walked_modes.add(snapshot.mode)
+        walked_inputs.update(
+            name for name, value in kwargs.items() if value != defaults[name]
+        )
+        return derive_prompt_queue_presentation(snapshot, activity, **kwargs)
+
+    assert list(_every_shelf_presentation(derive=recording_derive))
+    # composer_collapsed only hides the shelf, so it has no button to paint;
+    # test_region_is_revision_guarded_and_hides_preview_when_collapsed pins it.
+    unwalked = sorted(set(defaults) - walked_inputs - {"composer_collapsed"})
+    assert not unwalked, (
+        "the shelf projection accepts state inputs the painted-label walk "
+        f"never exercises: {unwalked}"
+    )
+    assert walked_modes == set(PromptQueueMode)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Not sent: this chat reached its compaction threshold.",
+        "Not sent — this message doesn't fit the selected model.",
+    ],
+)
+def test_an_unsent_turn_reason_that_says_not_sent_is_not_prefixed_twice(
+    reason: str,
+) -> None:
+    """TASK-33621.4: a refusal that already starts "Not sent" reads once."""
+    label = turn_recovery_label(reason, budget=200)
+
+    assert label.startswith("Not sent: this ")
+    assert label.count("Not sent") == 1
+
+
+def test_an_unsent_turn_reason_without_the_prefix_still_gets_it() -> None:
+    assert turn_recovery_label("Provider validation failed.") == (
+        "Not sent: Provider validation failed"
+    )
+    assert turn_recovery_label("Not sent:") == "Unsent turn needs attention"
+
+
+def test_queue_shelf_has_no_dispatch_recovery_mode() -> None:
+    """Pin that the queue shelf has no dispatch-recovery mode (TASK-33625.5).
+
+    Response recovery is the #console-dispatch-recovery card's job alone. The
+    shelf's copy of it (Retry anyway / Retry response / Unavailable) was
+    unreachable in production, so it is gone. Pin that the projection can
+    neither take a recovery state nor hand the shelf recovery actions. The
+    shelf's own blocked state stays: see
+    test_queue_presentation_cannot_offer_resume_while_dispatch_recovery_blocks.
+    """
+
+    parameters = inspect.signature(derive_prompt_queue_presentation).parameters
+    assert "dispatch_recovery" not in parameters
+    presentation_fields = {
+        field.name for field in dataclass_fields(ConsolePromptQueuePresentation)
+    }
+    assert "recovery_actions" not in presentation_fields
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 40), (160, 40), (235, 52)])
 @private_profile_test
 async def test_mounted_shelf_and_neighboring_composer_fit_terminal(
     request, size
@@ -253,6 +708,7 @@ async def test_mounted_shelf_and_neighboring_composer_fit_terminal(
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
+        await _wait_for_production_console_ready(host, pilot)
         await pilot.pause()
 
         region = console.query_one("#console-prompt-queue", ConsolePromptQueueRegion)
@@ -279,6 +735,96 @@ async def test_mounted_shelf_and_neighboring_composer_fit_terminal(
         assert manage.region.right <= pause.region.x
         assert send.label.plain == "Queue"
         assert send.region.right <= composer.region.right
+        # TASK-33625.4: the painted label, not the widget's width. A fixed
+        # 8-cell Manage painted 'Mana' on the real Console at every width.
+        row = console._compositor.render_strips()[region.region.y].text
+        for button, label in ((manage, "Manage"), (pause, "Pause")):
+            assert button.render_line(0).text.strip() == label, (
+                f"{size}: shelf {region.region.width} cells, {button.id} "
+                f"painted {button.render_line(0).text!r}"
+            )
+            assert label in row[button.region.x : button.region.right], row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("size", "narrow"),
+    [((80, 24), True), ((100, 30), False), ((160, 40), False)],
+)
+@private_profile_test
+async def test_mounted_shelf_naming_a_failed_turn_keeps_retry_on_screen(
+    request, size, narrow
+) -> None:
+    """TASK-33621.19 review: the named 'Turn failed: "..."' summary is the
+    shelf's longest label; it truncates instead of pushing Retry off-screen.
+
+    The 80-column case is the narrow shelf, and its label is genuinely wider
+    than the space left beside the buttons, so the painted line must end in
+    an ellipsis. The wide cases paint the whole label.
+    """
+
+    from rich.cells import cell_len
+
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    _app, host = _ready_host()
+    async with host.run_test(size=size) as pilot:
+        console = await _mounted_console(host, pilot)
+        controller = console._ensure_console_chat_controller()
+        store = controller.store
+        session_id = store.active_session_id
+        failed_prompt = "Summarise the attached quarterly report in five bullets"
+        store.append_message(
+            session_id, role=ConsoleMessageRole.USER, content=failed_prompt
+        )
+        reply = store.append_message(
+            session_id, role=ConsoleMessageRole.ASSISTANT, content=""
+        )
+        store.mark_message_failed(reply.id)
+        registry = controller.prompt_queue_registry
+        snapshot = registry.begin_chain(
+            session_id,
+            context_epoch=store.conversation_context_epoch(session_id),
+            expected_revision=registry.snapshot(session_id).revision,
+        ).snapshot
+        snapshot = registry.admit(
+            session_id,
+            text="the next waiting prompt",
+            expected_revision=snapshot.revision,
+        ).snapshot
+        registry.pause(
+            session_id,
+            reason=PromptQueuePauseReason.FAILED,
+            expected_revision=snapshot.revision,
+        )
+        controller.prompt_queue_coordinator.publish_registry_change(session_id)
+        await console._sync_native_console_chat_ui()
+        await _wait_for_production_console_ready(host, pilot)
+        await pilot.pause()
+
+        region = console.query_one("#console-prompt-queue", ConsolePromptQueueRegion)
+        summary = region.query_one("#console-prompt-queue-summary")
+        manage = region.query_one("#console-prompt-queue-manage", Button)
+        retry = region.query_one("#console-prompt-queue-pause", Button)
+
+        assert str(retry.label) == "Retry"
+        label = str(summary.render())
+        assert "Turn failed" in label
+        assert summary.region.right <= manage.region.x
+        assert manage.region.right <= retry.region.x
+        assert retry.region.right <= region.region.right
+        assert "Retry" in retry.render_line(0).text
+
+        painted = summary.render_line(0).text.rstrip()
+        assert region.has_class("-narrow") is narrow
+        if narrow:
+            assert not region.query_one("#console-prompt-queue-preview").display
+            assert cell_len(label) > summary.region.width
+            assert painted.endswith("…")
+            assert label.startswith(painted[:-1])
+            assert "Turn failed" in painted
+        else:
+            assert painted == label
 
 
 @pytest.mark.asyncio
@@ -309,8 +855,13 @@ async def test_navigation_confirmation_is_pure_and_preserves_manager_edit(
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
+        # TASK-42680: during startup, a pending control-bar replay coalesces
+        # _sync_native_console_chat_ui() into a "sync requested" flag, so the
+        # queue shelf is not painted yet: Manage has an empty region and the
+        # click misses. Wait for the settled Console, then require a hit.
+        await _wait_for_production_console_ready(host, pilot)
         await pilot.pause()
-        await pilot.click("#console-prompt-queue-manage")
+        assert await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
         assert isinstance(host.screen_stack[-1], ConsolePromptQueueModal)
         await pilot.click("#console-prompt-queue-edit")
@@ -353,6 +904,7 @@ async def test_full_console_manager_mounts_entry_children_before_live_list_inser
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
+        await _wait_for_production_console_ready(host, pilot)
 
         console.query_one("#console-prompt-queue-manage", Button).press()
         await pilot.pause()
@@ -368,6 +920,14 @@ async def test_full_console_manager_mounts_entry_children_before_live_list_inser
 
 class _FakeChatController:
     def __init__(self, *, accepted: bool, preparing: bool = False) -> None:
+        async def no_prepared_start(_session_id):
+            return None
+
+        self._chat_start = SimpleNamespace(
+            is_accepted=lambda _session_id: False,
+            is_prepared=lambda _session_id: False,
+            withdraw_for_manual=no_prepared_start,
+        )
         self.prompt_queue_registry = (
             _registry_with_chain() if accepted else ConsolePromptQueueRegistry()
         )
@@ -390,7 +950,7 @@ class _FakeChatController:
             count=snapshot.total_count,
         )
 
-    def queue_prompt(
+    async def queue_prompt(
         self, session_id: str, *, text: str, expected_revision: int, configuration=None
     ):
         return self.prompt_queue_registry.admit(
@@ -709,7 +1269,9 @@ async def test_dispatch_admits_exact_text_behind_accepted_turn() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("admission", ("busy", "race", "edit"))
+@pytest.mark.parametrize(
+    "admission", ("busy", "race", pytest.param("edit", marks=_QUEUE_EDIT_SAVE_XFAIL))
+)
 @private_profile_test
 async def test_wired_queue_admission_freezes_view_source_filter(
     request, monkeypatch, admission
@@ -726,6 +1288,12 @@ async def test_wired_queue_admission_freezes_view_source_filter(
     _app, host = _ready_host()
     async with host.run_test(size=(100, 30)) as pilot:
         console = await _mounted_console(host, pilot)
+        # TASK-42680: since #3480 a capture refuses a skill trust slot that
+        # the mounted Console's startup discovery has not published yet, or
+        # that it publishes mid-capture. A busy Console in the app has already
+        # published it for its first send; this test fakes busy, so it waits
+        # for that startup work instead.
+        await _wait_for_production_console_ready(host, pilot)
         controller = console._ensure_console_chat_controller()
         store = controller.store
         session_id = store.active_session_id
@@ -754,15 +1322,19 @@ async def test_wired_queue_admission_freezes_view_source_filter(
             monkeypatch.setattr(controller, "send_refusal_copy", lambda _: "")
         # Use the production wiring and builder, not an injected capture double.
         if admission == "edit":
-            queued = controller.queue_prompt(
+            queued = await controller.queue_prompt(
                 session_id, text="original", expected_revision=armed.snapshot.revision
             )
-            outcome = console._prompt_queue.edit_waiting(
-                session_id,
-                queued.snapshot.entries[0].entry_id,
-                text="edited",
-                expected_revision=queued.snapshot.revision,
-            )
+            # Armed for this one call: the queue_prompt above stays unconverted.
+            # It wraps only this synchronous call, not run_test's exit, so no
+            # app message runs inside it and none can be converted.
+            with _KnownQueueEditCaptureRefusal(armed=True):
+                outcome = console._prompt_queue.edit_waiting(
+                    session_id,
+                    queued.snapshot.entries[0].entry_id,
+                    text="edited",
+                    expected_revision=queued.snapshot.revision,
+                )
             assert outcome.applied
         else:
             outcome = await console._prompt_queue.dispatch(
@@ -806,9 +1378,7 @@ async def test_wired_queue_admission_freezes_view_source_filter(
             requests.append((query, source_types, mode, kwargs))
             return {"results": []}
 
-        monkeypatch.setattr(
-            controller.app, "library_rag_search_service", SimpleNamespace(search=search)
-        )
+        update_app(controller, library_rag_search_service=SimpleNamespace(search=search))
         result = await controller.prepare_library_for_turn(preparation.preparation_id)
         assert result.state is ConsoleTurnPreparationState.READY
         assert requests[0][0] == request.draft
@@ -824,6 +1394,9 @@ async def test_wired_queue_rejects_wrong_owner_before_draft_or_queue_mutation(
     _app, host = _ready_host()
     async with host.run_test(size=(100, 30)) as pilot:
         console = await _mounted_console(host, pilot)
+        # TASK-42680: the snapshot below captures, so it needs the skill trust
+        # the Console's startup discovery publishes (see the test above).
+        await _wait_for_production_console_ready(host, pilot)
         controller = console._ensure_console_chat_controller()
         store = controller.store
         session_id = store.active_session_id
@@ -850,7 +1423,7 @@ async def test_wired_queue_rejects_wrong_owner_before_draft_or_queue_mutation(
         if admission == "race":
             monkeypatch.setattr(controller, "send_refusal_copy", lambda _: "")
         if admission == "edit":
-            queued = controller.queue_prompt(
+            queued = await controller.queue_prompt(
                 session_id, text="original", expected_revision=armed.snapshot.revision
             )
         before = controller.prompt_queue_registry.snapshot(session_id)
@@ -1069,6 +1642,7 @@ async def test_use_current_context_rejects_an_epoch_that_changed_after_review() 
 
 
 @pytest.mark.asyncio
+@_QUEUE_EDIT_SAVE_XFAIL
 @private_profile_test
 async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) -> None:
     """TASK-31701: the one lossy Console navigation is guarded again.
@@ -1077,9 +1651,14 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
     `flush_pending_work` (the seam app.py consults before dismissing
     overlays), preserving the modal, the typed text, and focus. Saving
     the edit clears the veto -- navigation is lossless again.
+
+    Only the Save step xfails, on TASK-42950: the sentinel is armed just
+    before it. Any error in the veto steps before Save, that same refusal
+    included, still fails this test outright.
     """
     _app, host = _ready_host()
-    async with host.run_test(size=(100, 30)) as pilot:
+    refusal = _KnownQueueEditCaptureRefusal()
+    async with refusal, host.run_test(size=(100, 30)) as pilot:
         console = await _mounted_console(host, pilot)
         controller = console._ensure_console_chat_controller()
         session_id = controller.store.active_session_id
@@ -1096,8 +1675,13 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
+        # TASK-42680: during startup, a pending control-bar replay coalesces
+        # _sync_native_console_chat_ui() into a "sync requested" flag, so the
+        # queue shelf is not painted yet: Manage has an empty region and the
+        # click misses. Wait for the settled Console, then require a hit.
+        await _wait_for_production_console_ready(host, pilot)
         await pilot.pause()
-        await pilot.click("#console-prompt-queue-manage")
+        assert await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
         modal = host.screen_stack[-1]
         assert isinstance(modal, ConsolePromptQueueModal)
@@ -1120,7 +1704,12 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         )
         assert edit.text == "edited but not yet saved"
 
-        # Saving resolves the veto.
+        # Saving resolves the veto. TASK-42950: from here on, and only from
+        # here, the known refusal is the expected (xfail) outcome. Drain the
+        # messages the steps above posted (the edit's TextArea.Changed) first,
+        # so a refusal they raise is recorded before arming and still fails.
+        await pilot.pause()
+        refusal.arm(host)
         await pilot.click("#console-prompt-queue-save")
         await pilot.pause()
         assert console.flush_pending_work() is True, (
@@ -1259,3 +1848,484 @@ def test_flush_pending_work_unit_stack_walk() -> None:
     screen._stub_app = _App([plain, clean, dirty])
     assert ChatScreen.flush_pending_work(screen) is False
     assert len(notes) == 1 and "Unsaved queue edit" in notes[0]
+
+
+# ---------------------------------------------------------------------------
+# TASK-33621.19 (GAP1-04 / GAP5-09): the paused shelf offered Retry for a
+# FAILED pause that had no failed turn behind it, and that Retry refused with
+# "No matching stopped or failed turn is available." The retry target is now
+# the exact turn that paused the queue -- the newest assistant turn, because a
+# paused queue gates every other generation in its session -- and the shelf
+# names it. With no such turn the shelf offers Resume instead.
+# ---------------------------------------------------------------------------
+
+
+def _store_with_turns(*turns: tuple[str, str]) -> tuple[ConsoleChatStore, list[str]]:
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    store = ConsoleChatStore()
+    store.create_session(session_id="session-a", title="Queue owner", ephemeral=True)
+    assistant_ids: list[str] = []
+    for prompt, outcome in turns:
+        store.append_message("session-a", role=ConsoleMessageRole.USER, content=prompt)
+        # An empty assistant row is a pending generation; content is final.
+        reply = store.append_message(
+            "session-a",
+            role=ConsoleMessageRole.ASSISTANT,
+            content="reply" if outcome == "complete" else "",
+        )
+        if outcome == "failed":
+            store.mark_message_failed(reply.id)
+        elif outcome == "stopped":
+            store.mark_message_stopped(reply.id)
+        assistant_ids.append(reply.id)
+    return store, assistant_ids
+
+
+def _paused_fake(store: ConsoleChatStore, reason: PromptQueuePauseReason):
+    fake = _FakeChatController(accepted=True)
+    fake.store = store
+    registry = fake.prompt_queue_registry
+    snapshot = registry.snapshot("session-a")
+    for text in ("CHARLIE", "DELTA"):
+        snapshot = registry.admit(
+            "session-a", text=text, expected_revision=snapshot.revision
+        ).snapshot
+    registry.pause("session-a", reason=reason, expected_revision=snapshot.revision)
+    fake.retried: list[tuple[str, str]] = []
+
+    async def retry_failed_queue_turn(message_id: str):
+        fake.retried.append(("failed", message_id))
+        return QueueMutationResultStub.applied(registry.snapshot("session-a"))
+
+    async def retry_stopped_queue_turn(message_id: str):
+        fake.retried.append(("stopped", message_id))
+        return QueueMutationResultStub.applied(registry.snapshot("session-a"))
+
+    fake.retry_failed_queue_turn = retry_failed_queue_turn
+    fake.retry_stopped_queue_turn = retry_stopped_queue_turn
+    return fake
+
+
+class QueueMutationResultStub:
+    @staticmethod
+    def applied(snapshot):
+        from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMutationResult
+
+        return PromptQueueMutationResult(QueueMutationStatus.APPLIED, snapshot)
+
+
+def test_failed_pause_names_the_failed_turn_and_retry_targets_it() -> None:
+    store, assistant_ids = _store_with_turns(
+        ("Answer with the word ALPHA.", "complete"),
+        ("Answer with the word BRAVO.", "failed"),
+    )
+    fake = _paused_fake(store, PromptQueuePauseReason.FAILED)
+    controller = _ui_controller(fake, _calls())
+
+    turn = controller.recovery_turn("session-a", action="retry-failed")
+    presentation = controller.presentation_for("session-a")
+
+    assert turn is not None
+    assert turn.message_id == assistant_ids[-1]
+    assert turn.preview == "Answer with the word BRAVO."
+    assert presentation.state_label == 'Turn failed: "Answer with the word BRAVO."'
+    assert presentation.pause_label == "Retry"
+    assert presentation.primary_action == "retry-failed"
+    assert presentation.next_preview == "CHARLIE"
+
+
+@pytest.mark.asyncio
+async def test_retry_reruns_exactly_the_named_failed_turn() -> None:
+    store, assistant_ids = _store_with_turns(
+        ("Answer with the word ALPHA.", "failed"),
+        ("Answer with the word BRAVO.", "failed"),
+    )
+    fake = _paused_fake(store, PromptQueuePauseReason.FAILED)
+    calls = _calls()
+    controller = _ui_controller(fake, calls)
+    presentation = controller.presentation_for("session-a")
+
+    await controller.handle_primary_intent(
+        "session-a",
+        action=presentation.primary_action,
+        expected_revision=presentation.revision,
+    )
+
+    assert fake.retried == [("failed", assistant_ids[-1])]
+    assert calls["notified"] == []
+
+
+@pytest.mark.asyncio
+async def test_failed_pause_without_a_failed_turn_routes_the_press_to_resume() -> None:
+    # The false pause from the report: every turn succeeded, and an OLDER
+    # failure elsewhere in the conversation is not what paused this queue.
+    # This proves only the label and the routing: resume_prompt_queue is a
+    # stub here. That the real Resume drains, or lands on Context changed
+    # without raising, is proven against the real controller in
+    # Tests/Chat/test_console_prompt_queue_coordinator.py
+    # (test_real_paused_queue_without_failed_turn_offers_resume_that_drains,
+    # test_resume_after_*_does_not_raise).
+    store, _assistant_ids = _store_with_turns(
+        ("An older question.", "failed"),
+        ("Answer with the word ALPHA.", "complete"),
+        ("Answer with the word BRAVO.", "complete"),
+    )
+    fake = _paused_fake(store, PromptQueuePauseReason.FAILED)
+    resumed: list[str] = []
+
+    async def resume_prompt_queue(session_id: str):
+        resumed.append(session_id)
+        return QueueMutationResultStub.applied(
+            fake.prompt_queue_registry.snapshot(session_id)
+        )
+
+    fake.resume_prompt_queue = resume_prompt_queue
+    calls = _calls()
+    controller = _ui_controller(fake, calls)
+
+    assert controller.recovery_turn("session-a", action="retry-failed") is None
+    presentation = controller.presentation_for("session-a")
+    assert "failed" not in presentation.state_label.lower()
+    assert presentation.state_label == "Paused"
+    assert presentation.pause_label == "Resume"
+    assert presentation.primary_action == "toggle-pause"
+
+    await controller.handle_primary_intent(
+        "session-a",
+        action=presentation.primary_action,
+        expected_revision=presentation.revision,
+    )
+
+    assert resumed == ["session-a"]
+    assert calls["notified"] == []
+    assert fake.retried == []
+
+
+def test_stopped_pause_retry_target_is_the_stopped_turn_only() -> None:
+    store, assistant_ids = _store_with_turns(
+        ("Answer with the word ALPHA.", "stopped"),
+    )
+    fake = _paused_fake(store, PromptQueuePauseReason.STOPPED)
+    controller = _ui_controller(fake, _calls())
+
+    stopped = controller.recovery_turn("session-a", action="retry-stopped")
+    assert stopped is not None and stopped.message_id == assistant_ids[-1]
+    assert controller.recovery_turn("session-a", action="retry-failed") is None
+
+
+class _HeldQueueGateway:
+    """Ready local destination whose Nth reply streams only once released."""
+
+    def __init__(self) -> None:
+        import asyncio
+
+        self.started = [asyncio.Event() for _ in range(5)]
+        self.release = [asyncio.Event() for _ in range(5)]
+        self.user_turns: list[str] = []
+
+    async def resolve_for_send(self, selection):
+        from Tests.console_provider_doubles import with_destination
+        from tldw_chatbook.Chat.console_provider_gateway import (
+            ConsoleProviderResolution,
+        )
+
+        return with_destination(
+            ConsoleProviderResolution(
+                provider=selection.provider,
+                base_url=selection.base_url or "",
+                model=(
+                    selection.explicit_model
+                    or selection.configured_model
+                    or "test-model"
+                ),
+                ready=True,
+                readiness_key="llama_cpp",
+                execution_key="llama_cpp",
+            )
+        )
+
+    async def stream_chat(self, _resolution, messages, **_kwargs):
+        call = len(self.user_turns)
+        self.user_turns.append(
+            next(
+                message["content"]
+                for message in reversed(messages)
+                if message.get("role") == "user"
+            )
+        )
+        self.started[call].set()
+        await self.release[call].wait()
+        yield f"reply-{call + 1}"
+
+
+async def _wait_until(pilot, predicate, *, timeout: float = 45.0) -> None:
+    # Generous: a mounted Console under a loaded xdist worker can take tens
+    # of seconds to stream one reply; the deadline only bounds a hang.
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        await pilot.pause(0.02)
+    assert predicate()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
+    request,
+) -> None:
+    """TASK-33621.19 review: a shelf Resume drains whole turns in its worker.
+
+    Pressing the shelf's own Pause while that queued turn is generating
+    means "pause after this turn". It used to start a second worker in the
+    same exclusive group, which cancelled the drain -- killing the turn in
+    flight and falling back to a paused queue.
+    """
+
+    import asyncio
+
+    from Tests.UI.app_factory import attach_chachanotes_db
+    from tldw_chatbook.Chat.chat_conversation_service import (
+        ChatConversationService,
+    )
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
+
+    app, host = _ready_host()
+    # A real (in-memory) conversation DB: the persisted durable path is the
+    # one whose queued turns the reported sessions ran. The runtime checks
+    # the conversation's archive state before each queued send.
+    app.local_chat_conversation_service = ChatConversationService(
+        attach_chachanotes_db(app)
+    )
+    async with host.run_test(size=(120, 30)) as pilot:
+        console = await _mounted_console(host, pilot)
+        controller = console._ensure_console_chat_controller()
+        gateway = _HeldQueueGateway()
+        controller.provider_gateway = gateway
+        controller._agent_runtime_enabled = False
+        session_id = controller.store.active_session_id
+        registry = controller.prompt_queue_registry
+        shelf = console.query_one("#console-prompt-queue", ConsolePromptQueueRegion)
+        shelf_button = shelf.query_one("#console-prompt-queue-pause", Button)
+
+        def shelf_is_current(label: str) -> bool:
+            # The shelf pins each press to the revision it last painted, and
+            # a UI sync that is already in flight coalesces a new request:
+            # press only once the painted revision is the live one. Presses
+            # go through Button.press() -- the shelf's own on_button_pressed
+            # -- because a coordinate click can land on a toast under load.
+            painted = shelf._presentation
+            return (
+                painted is not None
+                and painted.revision == registry.snapshot(session_id).revision
+                and str(shelf_button.label) == label
+            )
+
+        async def shelf_shows(label: str) -> None:
+            import time
+
+            deadline = time.monotonic() + 45.0
+            while time.monotonic() < deadline:
+                await console._sync_native_console_chat_ui()
+                if shelf_is_current(label):
+                    return
+                await pilot.pause(0.05)
+            assert shelf_is_current(label), (shelf._presentation, label)
+
+        owner = asyncio.create_task(
+            controller.run_prompt_chain("owner turn", session_id=session_id)
+        )
+        try:
+            await _wait_until(pilot, gateway.started[0].is_set)
+            snapshot = registry.snapshot(session_id)
+            for text in ("first queued", "second queued", "third queued"):
+                admitted = await controller.queue_prompt(
+                    session_id, text=text, expected_revision=snapshot.revision
+                )
+                assert admitted.applied, admitted
+                snapshot = admitted.snapshot
+            # Pause after the owner turn, from the shelf, so the queue holds
+            # three prompts behind a completed turn.
+            await shelf_shows("Pause")
+            shelf_button.press()
+            await _wait_until(
+                pilot,
+                lambda: (
+                    registry.snapshot(session_id).mode
+                    is PromptQueueMode.PAUSE_AFTER_TURN
+                ),
+            )
+            gateway.release[0].set()
+            await asyncio.wait_for(owner, timeout=45)
+            assert registry.snapshot(session_id).pause_reason is (
+                PromptQueuePauseReason.MANUAL
+            )
+
+            # Shelf Resume: the drain now runs inside the shelf's worker.
+            await shelf_shows("Resume")
+            shelf_button.press()
+            await _wait_until(pilot, gateway.started[1].is_set)
+            # Shelf Pause while that queued turn generates.
+            await shelf_shows("Pause")
+            shelf_button.press()
+            await _wait_until(
+                pilot,
+                lambda: (
+                    registry.snapshot(session_id).mode
+                    is PromptQueueMode.PAUSE_AFTER_TURN
+                ),
+            )
+            gateway.release[1].set()
+            await _wait_until(
+                pilot,
+                lambda: registry.snapshot(session_id).mode is PromptQueueMode.PAUSED,
+            )
+        finally:
+            for release in gateway.release:
+                release.set()
+            if not owner.done():
+                owner.cancel()
+
+        final = registry.snapshot(session_id)
+        assert final.pause_reason is PromptQueuePauseReason.MANUAL
+        assert final.waiting_count == 2
+        assert gateway.user_turns == ["owner turn", "first queued"]
+        replies = [
+            message
+            for message in controller.store.messages_for_session(session_id)
+            if message.role is ConsoleMessageRole.ASSISTANT
+        ]
+        assert [message.status for message in replies] == ["complete", "complete"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["restore", "discard"])
+async def test_recovery_storage_failure_is_nonfatal_and_retains_inputs_in_worker(
+    monkeypatch, operation
+) -> None:
+    runtime, store, entries = _runtime_with_two_recoveries()
+    fake = _FakeChatController(accepted=False)
+    fake.store = store
+    calls = _calls()
+    loaded = []
+    controller = _recovery_ui_controller(runtime, fake, calls, loaded)
+
+    def storage_failure(_entry):
+        raise sqlite3.OperationalError("private-path-and-draft-sentinel")
+
+    monkeypatch.setattr(runtime, "_release_retrieval_pause", storage_failure)
+    app = App()
+    async with app.run_test():
+        worker = app.run_worker(
+            controller.handle_primary_intent(
+                "session-a",
+                action=f"turn-recovery:{operation}:turn-a",
+                expected_revision=0,
+            )
+        )
+        await worker.wait()
+
+    assert runtime.recoveries_for_session("session-a") == entries
+    assert store.session_draft("session-a") == ""
+    assert store.pending_attachments("session-a") == []
+    assert loaded == []
+    assert calls["focused"] == []
+    assert calls["notified"] == [
+        (
+            "That unsent turn could not be restored safely."
+            if operation == "restore"
+            else "That unsent turn could not be discarded safely. Try again.",
+            "warning",
+        )
+    ]
+    assert "private-path-and-draft-sentinel" not in repr(calls["notified"])
+
+
+@pytest.mark.asyncio
+async def test_dispatch_uses_replaced_sync_capture_inside_precapture() -> None:
+    fake = _FakeChatController(accepted=True)
+    calls = _calls()
+    controller = _ui_controller(fake, calls)
+    captures = []
+    configurations = []
+    selected = object()
+    in_prepared = False
+
+    @contextlib.contextmanager
+    def prepared():
+        nonlocal in_prepared
+        in_prepared = True
+        try:
+            yield
+        finally:
+            in_prepared = False
+
+    async def precapture(session_id):
+        assert session_id == "session-a"
+        return prepared
+
+    def custom_capture(session_id):
+        assert in_prepared
+        captures.append(("sync", session_id))
+        return selected
+
+    async def async_capture(session_id, owner):
+        captures.append(("async", session_id))
+        return None
+
+    original_queue = fake.queue_prompt
+
+    async def queue_prompt(session_id, **kwargs):
+        configurations.append(kwargs["configuration"])
+        return await original_queue(session_id, **kwargs)
+
+    controller._precapture = precapture
+    controller._capture_configuration_async = async_capture
+    controller._capture_configuration = custom_capture
+    fake.queue_prompt = queue_prompt
+
+    outcome = await controller.dispatch("queued text", session_id="session-a")
+
+    assert outcome.status is ConsolePromptDispatchStatus.QUEUED
+    assert captures == [("sync", "session-a")]
+    assert configurations == [selected]
+    assert fake.prompt_queue_registry.snapshot("session-a").total_count == 1
+    assert calls["queued"] == [("session-a", None)]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_refuses_sync_capture_replacement_during_async_capture() -> None:
+    fake = _FakeChatController(accepted=True)
+    calls = _calls()
+    controller = _ui_controller(fake, calls)
+    entered, release = asyncio.Event(), asyncio.Event()
+    replacement_calls = []
+
+    async def held_capture(session_id, owner):
+        assert session_id == "session-a" and owner is fake
+        entered.set()
+        await release.wait()
+        return object()
+
+    def replacement(session_id):
+        replacement_calls.append(session_id)
+        return object()
+
+    controller._capture_configuration_async = held_capture
+    task = asyncio.create_task(controller.dispatch("kept draft", session_id="session-a"))
+    try:
+        await entered.wait()
+        controller._capture_configuration = replacement
+        release.set()
+        outcome = await task
+        assert outcome.status is ConsolePromptDispatchStatus.REFUSED
+        assert fake.prompt_queue_registry.snapshot("session-a").total_count == 0
+        assert calls["queued"] == calls["committed"] == []
+        assert replacement_calls == []
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)

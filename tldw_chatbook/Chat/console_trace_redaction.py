@@ -2,18 +2,69 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
+import sys
+import threading
+import time
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from tldw_chatbook.Utils.log_sanitizer import (
     REDACTION_MARKER,
     sanitize_trace_credentials_v1,
+    sanitize_trace_credentials_v2,
+    sanitize_trace_credentials_v3,
+    trace_credential_key_spans,
 )
 
-CREDENTIAL_FILTER_VERSION = "credentials-v1"
+#: TASK-41133: new traces are stored under v3 (TASK-39123 made it v2). Stored
+#: v1 and v2 policies keep their tag and still read; every read, export and
+#: share re-applies the current masks.
+CREDENTIAL_FILTER_VERSION = "credentials-v3"
+#: Rule for adding a version: each newer projection must mask everything the
+#: older ones do, and be idempotent (v2 = v1 + bare underscore keys, v3 = v2 +
+#: ``whsec_``/``gsk_``). Only then does
+#: ``ConsoleTraceService._durable_reference_matches``, which retries a
+#: surface-prefix match under every readable version, accept nothing new; and
+#: ``trace_policies_agree`` / the re-mask on read rely on the same rule. A new
+#: version also needs its keys in ``trace_credential_key_spans`` and its own
+#: legacy policy id (``console_trace_legacy._LEGACY_POLICY_IDS``).
+_CREDENTIAL_PROJECTIONS = {
+    "credentials-v1": sanitize_trace_credentials_v1,
+    "credentials-v2": sanitize_trace_credentials_v2,
+    CREDENTIAL_FILTER_VERSION: sanitize_trace_credentials_v3,
+}
+#: Every credential filter version a stored trace policy can be read under.
+READABLE_CREDENTIAL_FILTER_VERSIONS = frozenset(_CREDENTIAL_PROJECTIONS)
+
+
+def trace_policies_agree(left: object, right: object) -> bool:
+    """Whether two frozen trace policies disclose alike (TASK-39123).
+
+    PII settings must match exactly. Credential versions agree when equal,
+    or when both are readable: every read re-applies the current masks, so
+    a turn stored under an older version continues under the current one
+    (owner decision 2026-11-06).
+
+    Args:
+        left: A ``FrozenTracePolicy``.
+        right: Another ``FrozenTracePolicy``.
+
+    Returns:
+        True when one may continue the other's surface.
+    """
+    versions = {left.credential_filter_version, right.credential_filter_version}
+    return (
+        left.pii_redaction_enabled == right.pii_redaction_enabled
+        and left.pii_ruleset_revision_id == right.pii_ruleset_revision_id
+        and (len(versions) == 1 or versions <= READABLE_CREDENTIAL_FILTER_VERSIONS)
+    )
+
+
 CREDENTIAL_SANITIZER_UNAVAILABLE = "credential_sanitizer_unavailable"
 DEFAULT_CREDENTIAL_MAX_NODES = 100_000
 DEFAULT_CREDENTIAL_MAX_DEPTH = 64
@@ -29,6 +80,7 @@ DEFAULT_PII_MAX_TEXT_CODEPOINTS = 1_000_000
 DEFAULT_PII_MAX_MATCHES = 10_000
 PII_OMISSION_MARKER = "[PII omitted]"
 _OMITTED_TEXT = "[credential omitted]"
+_CREDENTIAL_KEY_SCOPE = hashlib.blake2b(b"credential-key", digest_size=32).digest()
 _CREDENTIAL_KEYS = frozenset(
     {
         "access_token",
@@ -452,15 +504,36 @@ def redact_pii_value(
     )
 
 
+def _widen_over_newer_keys(
+    text: str, spans: Sequence[PIIRedactionSpan]
+) -> tuple[PIIRedactionSpan, ...]:
+    """Widen each span that cuts a key only a newer projection masks."""
+    keys = trace_credential_key_spans(text)
+    widened = []
+    for span in spans:
+        start, end = span.start_codepoint, span.end_codepoint
+        for key_start, key_end in keys:
+            if key_start < end and start < key_end:
+                start, end = min(start, key_start), max(end, key_end)
+        widened.append(replace(span, start_codepoint=start, end_codepoint=end))
+    return tuple(widened)
+
+
 def apply_frozen_pii_masks(
     value: object,
     field_masks: Mapping[str, Sequence[PIIRedactionSpan]],
+    *,
+    widen_over_newer_keys: bool = False,
 ) -> object:
     """Apply persisted masks to a fresh projection without rerunning detection.
 
     Args:
         value: Fresh JSON-like projection of the original frozen source.
         field_masks: Content-free structured paths and immutable codepoint ranges.
+        widen_over_newer_keys: For a stored older policy (TASK-39123,
+            TASK-41133): a span that cuts a key the current projection masks
+            is widened over the key, so the masks the caller applies next
+            leave no fragment.
 
     Returns:
         A new projection with every persisted mask applied.
@@ -482,6 +555,8 @@ def apply_frozen_pii_masks(
             if spans is None:
                 return item
             used.add(path)
+            if widen_over_newer_keys:
+                spans = _widen_over_newer_keys(item, spans)
             return apply_pii_mask(item, spans)
         if isinstance(item, Mapping):
             if any(type(key) is not str for key in item):
@@ -493,6 +568,8 @@ def apply_frozen_pii_masks(
                 key_spans = masks.get(key_path)
                 if key_spans is not None:
                     used.add(key_path)
+                    if widen_over_newer_keys:
+                        key_spans = _widen_over_newer_keys(key, key_spans)
                     masked_key = apply_pii_mask(key, key_spans)
                 else:
                     masked_key = key
@@ -512,6 +589,220 @@ def apply_frozen_pii_masks(
     return projected
 
 
+#: Sanitized strings by content digest (TASK-40608). Every provider request
+#: re-sanitizes the whole conversation and tool list, twice, and all but the
+#: newest strings are the ones the previous request already sanitized: 0.47
+#: CPU-seconds in a four-request turn, growing with the conversation. The key
+#: is a keyed-scope BLAKE2b-256 digest, never text. The value is ``None`` for
+#: a string the filter left unchanged. For a string it changed, the value is
+#: the filter's own output: the input with its credentials replaced, which is
+#: what traces store, and which is still conversation text. Those outputs are
+#: therefore bounded in size as well as in number (``_SANITIZED_TEXT_CHARS_MAX``,
+#: ``_SANITIZED_RESULT_CHARS_MAX``) and in time: all of them are dropped once
+#: the filter has gone ``_SANITIZED_OUTPUT_IDLE_SECONDS`` without storing or
+#: serving one (``_drop_idle_outputs``), and at once by ``forget_sanitized_text``.
+#:
+#: Each entry also names the projection function that computed it, and is used
+#: only by a caller holding that same function. The version string alone is
+#: not enough: ``_CREDENTIAL_PROJECTIONS`` is a mutable table, and a result
+#: computed while one version's entry pointed at a weaker filter must never be
+#: served once it points at the real one (a test that replays a pre-upgrade
+#: trace does exactly that; it kept a bare key unmasked before this rule).
+_SANITIZED_TEXT_MAX = 8192
+_SANITIZED_TEXT_MIN_LENGTH = 48
+#: Code points of changed outputs the long table may hold in all (the oldest
+#: entries go first), and the longest single output it remembers; a longer
+#: one is filtered again on every request.
+_SANITIZED_TEXT_CHARS_MAX = 4_000_000
+_SANITIZED_RESULT_CHARS_MAX = 262_144
+_sanitized_text: OrderedDict[bytes, tuple[object, str | None]] = OrderedDict()
+#: Code points of the outputs now held in ``_sanitized_text``.
+_sanitized_text_chars = 0
+#: Strings shorter than ``_SANITIZED_TEXT_MIN_LENGTH``, in a table of their own
+#: (TASK-40608, measured 2026-11-26). They were left out as cheap and never
+#: repeated. A provider request's tool list is thousands of them (schema keys
+#: and one-word values), filtered again for every request: 22,101 short strings
+#: in a six-request turn at about 13 microseconds each, against about 2 to find
+#: a remembered answer. Their own table, because a response stream's one-off
+#: chunks must never push out the long strings above. Same rules for an entry.
+#: Its outputs come from inputs under 48 code points, so the entry limit
+#: bounds its size too.
+_SANITIZED_SHORT_TEXT_MAX = 4096
+_sanitized_short_text: OrderedDict[bytes, tuple[object, str | None]] = OrderedDict()
+_sanitized_text_lock = threading.Lock()
+_MISSING = object()
+#: Whether ``forget_sanitized_text`` is registered to run when storage pauses.
+_forgetting_on_pause = False
+_STORAGE_ADMISSION = "tldw_chatbook.Backup_Recovery.storage_admission"
+#: A remembered output is conversation text, so none is kept once the filter
+#: has gone this long without storing or serving one. The outputs of a closed
+#: session or a deleted conversation go this way, whichever code closed or
+#: deleted it: no caller has to tell the filter. Thirty seconds spans the
+#: requests of one turn and a short wait for an approval; the request after a
+#: longer gap filters its changed strings once more (about 0.4 ms per 1,000
+#: code points, measured 2026-11-28). While requests keep coming with no such
+#: gap, only the size limits above apply. Strings the filter left unchanged
+#: keep their entries: those are digests, not text. So do the answers to "is
+#: this mapping key a credential name" (entries stored with no projection):
+#: their value is a marker, and neither storing nor serving one counts as use.
+_SANITIZED_OUTPUT_IDLE_SECONDS = 30.0
+#: ``_monotonic()`` when an output was last stored or served.
+_output_used = 0.0
+#: The one timer that drops idle outputs; alive while any output is held.
+_output_timer: threading.Timer | None = None
+#: Counts the clears, so a result computed before one is not stored after it.
+_memo_generation = 0
+_monotonic = time.monotonic
+_Timer = threading.Timer
+
+
+def _text_digest(scope: bytes, value: str) -> bytes:
+    return hashlib.blake2b(
+        value.encode("utf-8", "surrogatepass"), digest_size=32, key=scope
+    ).digest()
+
+
+def _remembered(key: bytes, projection: object, *, short: bool = False) -> object:
+    global _output_used
+    table = _sanitized_short_text if short else _sanitized_text
+    with _sanitized_text_lock:
+        found = table.get(key)
+        if found is None or found[0] is not projection:
+            return _MISSING
+        table.move_to_end(key)
+        if found[1] is not None and projection is not None:
+            _output_used = _monotonic()
+        return found[1]
+
+
+def _forget_on_pause() -> None:
+    """Register the clear with a storage pause, once the storage layer is loaded.
+
+    A backup or restore may replace the conversations the remembered outputs
+    came from. Looked up, never imported: without the storage layer in the
+    process there is no pause to hear about.
+    """
+    global _forgetting_on_pause
+    storage = sys.modules.get(_STORAGE_ADMISSION)
+    if storage is None:
+        return
+    with _sanitized_text_lock:
+        if not _forgetting_on_pause:
+            storage._pause_listeners.append(forget_sanitized_text)
+            _forgetting_on_pause = True
+
+
+def _start_output_timer(delay: float) -> None:
+    """Start the timer that drops idle outputs. Called with the lock held."""
+    global _output_timer
+    timer = _Timer(max(delay, 0.0), lambda: _drop_idle_outputs(timer))
+    timer.daemon = True
+    timer.name = "trace-filter-memory"
+    try:
+        timer.start()
+    except RuntimeError:
+        # No thread can be started (the interpreter is going down). The next
+        # stored output tries again.
+        _output_timer = None
+        return
+    _output_timer = timer
+
+
+def _drop_idle_outputs(timer: object) -> None:
+    """Drop every remembered output once none was stored or served for the idle time.
+
+    Run by ``timer``. A timer that a clear cancelled, or that another one has
+    replaced, drops nothing. One that fires before the idle time is over
+    starts its successor for the rest of it.
+    """
+    global _output_timer, _sanitized_text_chars
+    with _sanitized_text_lock:
+        if timer is not _output_timer:
+            return
+        _output_timer = None
+        left = _output_used + _SANITIZED_OUTPUT_IDLE_SECONDS - _monotonic()
+        if left > 0:
+            _start_output_timer(left)
+            return
+        for table in (_sanitized_text, _sanitized_short_text):
+            for key in [
+                key
+                for key, entry in table.items()
+                if entry[1] is not None and entry[0] is not None
+            ]:
+                del table[key]
+        _sanitized_text_chars = 0
+
+
+def _remember(
+    key: bytes,
+    projection: object,
+    result: str | None,
+    *,
+    began: int,
+    short: bool = False,
+) -> None:
+    """Keep ``result``, computed since clear number ``began``. A clear made meanwhile wins."""
+    global _sanitized_text_chars, _output_used
+    if result is not None and len(result) > _SANITIZED_RESULT_CHARS_MAX:
+        return
+    if not _forgetting_on_pause:
+        _forget_on_pause()
+    table = _sanitized_short_text if short else _sanitized_text
+    with _sanitized_text_lock:
+        if began != _memo_generation:
+            return
+        previous = table.pop(key, None)
+        table[key] = (projection, result)
+        if result is not None and projection is not None:
+            _output_used = _monotonic()
+            # ``is_alive``: a timer does not survive a fork, and its thread
+            # may have failed to start.
+            if _output_timer is None or not _output_timer.is_alive():
+                _start_output_timer(_SANITIZED_OUTPUT_IDLE_SECONDS)
+        if short:
+            while len(table) > _SANITIZED_SHORT_TEXT_MAX:
+                table.popitem(last=False)
+            return
+        # The total is of outputs only (entries stored with a projection): a
+        # key answer's marker is not text, and the idle drop keeps it.
+        if previous is not None and previous[0] is not None and previous[1] is not None:
+            _sanitized_text_chars -= len(previous[1])
+        if projection is not None and result is not None:
+            _sanitized_text_chars += len(result)
+        while table and (
+            len(table) > _SANITIZED_TEXT_MAX
+            or _sanitized_text_chars > _SANITIZED_TEXT_CHARS_MAX
+        ):
+            _, (owner, dropped) = table.popitem(last=False)
+            if owner is not None and dropped is not None:
+                _sanitized_text_chars -= len(dropped)
+
+
+def forget_sanitized_text() -> None:
+    """Drop every remembered result at once.
+
+    Called when a conversation is deleted through the conversation service
+    and when storage pauses for a backup or restore: a remembered output is
+    conversation text with its credentials replaced. Every other way a
+    conversation goes away (a closed Console session, the Console's own
+    delete, an import that replaces one) is covered by the idle rule alone
+    (``_SANITIZED_OUTPUT_IDLE_SECONDS``). Tests that replace a projection
+    call it too. A result being computed while this runs is not stored
+    afterwards. The only cost is filtering the next request's strings once
+    more.
+    """
+    global _sanitized_text_chars, _memo_generation, _output_timer
+    with _sanitized_text_lock:
+        _memo_generation += 1
+        _sanitized_text.clear()
+        _sanitized_short_text.clear()
+        _sanitized_text_chars = 0
+        timer, _output_timer = _output_timer, None
+    if timer is not None:
+        timer.cancel()
+
+
 class CredentialSanitizer:
     """Remove recognized credentials without retaining findings or failures."""
 
@@ -520,6 +811,8 @@ class CredentialSanitizer:
         "_max_depth",
         "_max_nodes",
         "_max_text_codepoints",
+        "_memo_scopes",
+        "_version",
     )
 
     def __init__(
@@ -529,6 +822,7 @@ class CredentialSanitizer:
         max_nodes: int = DEFAULT_CREDENTIAL_MAX_NODES,
         max_depth: int = DEFAULT_CREDENTIAL_MAX_DEPTH,
         max_text_codepoints: int = DEFAULT_CREDENTIAL_MAX_TEXT_CODEPOINTS,
+        version: str = CREDENTIAL_FILTER_VERSION,
     ) -> None:
         """Create a bounded credential sanitizer.
 
@@ -537,11 +831,17 @@ class CredentialSanitizer:
             max_nodes: Maximum aggregate container, key, and scalar nodes inspected.
             max_depth: Maximum recursive JSON-like value depth inspected.
             max_text_codepoints: Maximum code points inspected in any one string.
+            version: Credential projection to apply. Only readers that compare
+                with or index into a stored older policy's projection ask for
+                an older version, and they re-apply the current masks
+                afterwards (TASK-39123).
 
         Raises:
-            ValueError: If a work limit is invalid or known values exceed the
-                bounded detector budget.
+            ValueError: If a work limit or version is invalid, or known values
+                exceed the bounded detector budget.
         """
+        if version not in _CREDENTIAL_PROJECTIONS:
+            raise ValueError("version")
 
         for limit, name in (
             (max_nodes, "max_nodes"),
@@ -558,9 +858,24 @@ class CredentialSanitizer:
         ):
             raise ValueError("known_credentials")
         self._known_credentials = filtered_credentials
+        # One digest key per (version, known values, with or without known
+        # values): results are only shared between sanitizers that would
+        # compute the same thing, and the known values are not kept in a key.
+        # Each part is length-prefixed, so no two lists of values spell the
+        # same scope (("ab", "cd") against a single value with a separator).
+        scope = hashlib.blake2b(digest_size=32)
+        for part in (version, *filtered_credentials):
+            encoded = part.encode("utf-8", "surrogatepass")
+            scope.update(len(encoded).to_bytes(8, "big"))
+            scope.update(encoded)
+        without_known = hashlib.blake2b(
+            b"text:" + version.encode("utf-8"), digest_size=32
+        ).digest()
+        self._memo_scopes = (without_known, scope.digest())
         self._max_nodes = max_nodes
         self._max_depth = max_depth
         self._max_text_codepoints = max_text_codepoints
+        self._version = version
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}()"
@@ -580,12 +895,14 @@ class CredentialSanitizer:
                 available=False,
                 value=None,
                 omission_reason_code=CREDENTIAL_SANITIZER_UNAVAILABLE,
+                detector_version=self._version,
             )
         return CredentialSanitizationResult(
             available=True,
             value=sanitized,
             omission_reason_code=None,
             redacted=redacted,
+            detector_version=self._version,
         )
 
     def _sanitize(
@@ -681,6 +998,19 @@ class CredentialSanitizer:
     def _credential_key(key: str) -> bool:
         if "://" in key:
             return False
+        # Mapping keys are mostly one word: they go to the short table, by the
+        # same length rule as text, and never push a long string out.
+        short = len(key) < _SANITIZED_TEXT_MIN_LENGTH
+        digest = _text_digest(_CREDENTIAL_KEY_SCOPE, key)
+        began = _memo_generation
+        found = _remembered(digest, None, short=short)
+        if found is _MISSING:
+            found = "key" if CredentialSanitizer._is_credential_key(key) else None
+            _remember(digest, None, found, short=short, began=began)
+        return found is not None
+
+    @staticmethod
+    def _is_credential_key(key: str) -> bool:
         normalized = re.sub(r"[^a-z0-9]+", "_", key.strip().lower()).strip("_")
         components = tuple(part for part in normalized.split("_") if part)
         for credential in _CREDENTIAL_KEYS:
@@ -697,6 +1027,33 @@ class CredentialSanitizer:
         return any(credential in key for credential in self._known_credentials)
 
     def _sanitize_text(self, value: str, *, include_known: bool = True) -> str:
+        # Streamed chunks, schema keys and one-word fields have their own table.
+        short = len(value) < _SANITIZED_TEXT_MIN_LENGTH
+        digest = _text_digest(self._memo_scopes[include_known], value)
+        # Read the projection once: the result is remembered for the function
+        # that will compute it, and only that function's results are reused.
+        projection = _CREDENTIAL_PROJECTIONS[self._version]
+        began = _memo_generation
+        found = _remembered(digest, projection, short=short)
+        if found is _MISSING:
+            result = self._sanitize_text_now(
+                value, include_known=include_known, projection=projection
+            )
+            _remember(
+                digest,
+                projection,
+                None if result == value else result,
+                short=short,
+                began=began,
+            )
+            return result
+        return value if found is None else found  # type: ignore[return-value]
+
+    def _sanitize_text_now(
+        self, value: str, *, include_known: bool, projection: object = None
+    ) -> str:
+        if projection is None:
+            projection = _CREDENTIAL_PROJECTIONS[self._version]
         if _PRIVATE_KEY_TEXT.search(value):
             return _OMITTED_TEXT
         value = _URL_TEXT.sub(lambda match: self._sanitize_url(match.group()), value)
@@ -705,7 +1062,7 @@ class CredentialSanitizer:
                 value = value.replace(credential, _OMITTED_TEXT)
         if _SECRET_TEXT.search(value):
             value = _SECRET_TEXT.sub(_OMITTED_TEXT, value)
-        return sanitize_trace_credentials_v1(value).replace(
+        return projection(value).replace(  # type: ignore[operator]
             REDACTION_MARKER, _OMITTED_TEXT
         )
 

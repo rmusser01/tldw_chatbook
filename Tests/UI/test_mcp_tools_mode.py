@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from unittest.mock import patch
 from textual.app import ComposeResult
 from textual.widgets import Button, DataTable, Input, Select, Static
 
@@ -266,13 +267,20 @@ def test_builtin_tools_use_form_except_for_nested_spec_schemas():
         "create_note",
         "search_notes",
         "list_characters",
+        "create_character",
+        "update_character",
         "get_conversation_history",
         "export_conversation",
     }
     assert {tool["name"] for tool in tools} == (
         legacy_tool_names | set(LIBRARY_TOOL_DESCRIPTORS)
     )
-    raw_tool_names = {"library_save_chunk_spec", "library_rechunk_media"}
+    raw_tool_names = {
+        "library_save_chunk_spec",
+        "library_rechunk_media",
+        "create_character",
+        "update_character",
+    }
     assert {
         tool["name"] for tool in tools if parse_schema(tool["inputSchema"]) is None
     } == raw_tool_names
@@ -280,7 +288,13 @@ def test_builtin_tools_use_form_except_for_nested_spec_schemas():
         parsed = parse_schema(tool["inputSchema"])
         if tool["name"] in raw_tool_names:
             assert parsed is None
-            assert tool["inputSchema"]["properties"]["spec"]["type"] == "object"
+            field = (
+                "fields"
+                if tool["name"] in {"create_character", "update_character"}
+                else "spec"
+            )
+            field_type = tool["inputSchema"]["properties"][field]["type"]
+            assert field_type == "object" or field_type == ["object", "null"]
         else:
             assert parsed is not None, tool["name"]
 
@@ -438,11 +452,13 @@ async def test_filter_by_text_narrows_rows_without_touching_empty_state():
             ],
             empty_diagnosis=None,
         )
-        await pilot.pause()
+        # TASK-34394: the text filter is debounced; wait out the timer.
+        await pilot.pause(0.5)
 
         text_input = app.query_one("#mcp-tools-filter-text", Input)
         text_input.value = "sea"
-        await pilot.pause()
+        # TASK-34394: the text filter is debounced; wait out the timer.
+        await pilot.pause(0.5)
 
         table = app.query_one("#mcp-tools-table", DataTable)
         assert table.row_count == 1
@@ -688,10 +704,12 @@ async def test_select_tool_row_clears_an_active_filter_hiding_the_target():
             ],
             empty_diagnosis=None,
         )
-        await pilot.pause()
+        # TASK-34394: the text filter is debounced; wait out the timer.
+        await pilot.pause(0.5)
         text_input = app.query_one("#mcp-tools-filter-text", Input)
         text_input.value = "bare"
-        await pilot.pause()
+        # TASK-34394: the text filter is debounced; wait out the timer.
+        await pilot.pause(0.5)
         table = app.query_one("#mcp-tools-table", DataTable)
         assert table.row_count == 1  # "search" is currently filtered out
 
@@ -769,11 +787,13 @@ async def test_tags_column_stays_stable_while_filtering_to_a_tagless_subset():
             ],
             empty_diagnosis=None,
         )
-        await pilot.pause()
+        # TASK-34394: the text filter is debounced; wait out the timer.
+        await pilot.pause(0.5)
 
         text_input = app.query_one("#mcp-tools-filter-text", Input)
         text_input.value = "bare"
-        await pilot.pause()
+        # TASK-34394: the text filter is debounced; wait out the timer.
+        await pilot.pause(0.5)
 
         table = app.query_one("#mcp-tools-table", DataTable)
         assert table.row_count == 1
@@ -824,10 +844,10 @@ def test_filter_server_select_width_rule_pinned_in_bundle_source_and_bundle() ->
     bundle) as higher priority than any widget's own DEFAULT_CSS regardless
     of selector specificity -- so `_conversations.tcss`'s global, unscoped
     `Select { width: 100%; }` rule (compiled into the same bundle, intended
-    for a completely different screen's sidebar forms) silently won,
-    collapsing the filter-server Select to a 0x0 region in the real running
-    app. Fix has to live in the bundle itself, with equal-or-higher
-    specificity than that bare rule, to actually win -- mirrors
+    for a completely different screen's sidebar forms; retired in
+    TASK-33003.1) silently won, collapsing the filter-server Select to a 0x0
+    region in the real running app. The fix lives in the bundle itself, so
+    it wins over any widget-tier rule -- mirrors
     `test_tools_table_height_rule_pinned_in_bundle_source_and_bundle`
     immediately above and `test_prompt_picker_css_blocks_pinned_in_source_
     and_bundle` in test_console_prompt_picker.py."""
@@ -852,9 +872,9 @@ def test_filter_server_select_width_rule_pinned_in_bundle_source_and_bundle() ->
 
 class ToolsModeAppWithBundledCSS(ConsolidatedCSSApp):
     """Same harness as `ToolsModeApp` above but with the real bundled
-    stylesheet loaded, so the filter-server Select contests its actual CSS
-    priority battle against `_conversations.tcss`'s global
-    `Select { width: 100%; }` rule exactly as it does in the live app --
+    stylesheet loaded, so the filter-server Select resolves its width under
+    the same CSS tiers as the live app (it once lost to `_conversations.tcss`'s
+    global `Select { width: 100%; }` rule, retired in TASK-33003.1) --
     mirrors `CanvasAppWithBundledCSS` in test_mcp_servers_mode.py and
     `RailAppWithBundledCSS` in test_mcp_rail.py. Regression coverage for
     Defect 1 (QA round mcp-hub-phase3-2026-07): before the bundle-layer fix
@@ -894,8 +914,8 @@ async def test_filter_server_select_has_nonzero_geometry_with_bundled_css():
         assert select.size.width > 0, (
             "filter-server Select collapsed to zero width under the real "
             "bundled stylesheet (Defect 1, QA round mcp-hub-phase3-2026-07) "
-            "-- _conversations.tcss's global `Select { width: 100%; }` rule "
-            "is clobbering MCPToolsMode's own BUNDLED_CSS override again."
+            "-- an app-tier Select rule is clobbering MCPToolsMode's own "
+            "BUNDLED_CSS override again."
         )
         assert select.size.height > 0, "filter-server Select collapsed to zero height"
 
@@ -1464,3 +1484,32 @@ async def test_pointer_filter_choice_survives_queued_click_and_catalog_refresh(
         await pilot.pause()
         assert select.value == (Select.NULL if change == "remove" else "local:b")
         assert canvas.query_one(DataTable).row_count == (2 if change == "remove" else 1)
+
+async def test_text_refilter_does_not_reparse_tool_schemas():
+    """TASK-34394: the form/raw schema verdict is computed once per tool
+    per catalog -- a debounced re-filter must not re-parse JSON schemas
+    per keystroke."""
+    app = ToolsModeApp()
+    async with app.run_test() as pilot:
+        canvas = app.query_one(MCPToolsMode)
+        with patch(
+            "tldw_chatbook.UI.MCP_Modules.mcp_tools_mode.parse_schema",
+            wraps=parse_schema,
+        ) as spy:
+            await canvas.update_tools(
+                [
+                    _tool(server_key="local:docs", server_label="docs", name="search"),
+                    _tool(server_key="local:docs", server_label="docs", name="bare"),
+                ],
+                empty_diagnosis=None,
+            )
+            await pilot.pause()
+
+            text_input = app.query_one("#mcp-tools-filter-text", Input)
+            text_input.value = "sea"
+            # TASK-34394: the text filter is debounced; wait out the timer.
+            await pilot.pause(0.5)
+
+            # One parse per tool (the initial rebuild), not one per
+            # re-filter: the verdict cache absorbed the keystroke.
+            assert spy.call_count == 2

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import hashlib
 import json
+import re
 from typing import Any, Mapping
 
 from tldw_chatbook.Chat.console_context_policy import (
@@ -56,6 +57,9 @@ TERMINAL_AUXILIARY_ATTEMPT_STATUSES = frozenset(
 DEFAULT_ACTIVE_MEMORY_PAGE_SIZE = 100
 DEFAULT_MEMORY_SELECTION_PAGE_SIZE = 100
 DEFAULT_AUXILIARY_ATTEMPT_PAGE_SIZE = 50
+#: TASK-33621.3: the content-free reason codes a compaction attempt records.
+#: Mirrors the v74 CHECK constraint on ``console_auxiliary_attempts``.
+_FAILURE_REASON_RE = re.compile(r"[a-z][a-z_]{0,63}")
 MAX_REPOSITORY_PAGE_SIZE = 500
 
 
@@ -676,7 +680,7 @@ class ConsoleContextRepository:
                 or expected_memory_revision <= 0
             ):
                 raise ValueError("expected_memory_revision must be positive")
-        with self.db.transaction() as cursor:
+        with self.db.transaction(immediate=True) as cursor:
             if expected_memory_id is not None:
                 row = cursor.execute(
                     """
@@ -980,6 +984,35 @@ class ConsoleContextRepository:
                 continue
         return tuple(records)
 
+    def has_active_memory_selection(self, conversation_id: str) -> bool:
+        """Return whether any active selection event exists, decodable or not.
+
+        ``load_applicable_branch_memory`` finds a branch head only among these
+        rows, so without one it finds none for any lineage. The Console sync
+        checks this before capturing a lineage (TASK-33628.5.2).
+
+        Args:
+            conversation_id: Durable conversation to check.
+
+        Returns:
+            True when at least one active selection row exists.
+
+        Raises:
+            ValueError: If ``conversation_id`` is invalid.
+        """
+        _validate_bounded_text("conversation_id", conversation_id, 200)
+        with self.db.transaction() as cursor:
+            row = cursor.execute(
+                """
+                SELECT 1
+                  FROM console_conversation_memory_selections
+                 WHERE conversation_id = ? AND active = 1
+                 LIMIT 1
+                """,
+                (conversation_id,),
+            ).fetchone()
+        return row is not None
+
     def load_applicable_branch_memory(
         self,
         conversation_id: str,
@@ -1160,14 +1193,43 @@ class ConsoleContextRepository:
         elapsed_ms: int | None = None,
         usage: ProviderUsage | None = None,
         pricing: AuxiliaryPricingProvenance | None = None,
+        failure_reason: str | None = None,
     ) -> bool:
-        """Record one terminal outcome using only bounded content-free fields."""
+        """Record one terminal outcome using only bounded content-free fields.
+
+        Args:
+            operation_id: The attempt started by ``start_auxiliary_attempt``.
+            status: Terminal status to record.
+            finished_at: ISO timestamp of the terminal outcome.
+            elapsed_ms: Wall-clock duration, when measured.
+            usage: Provider-reported token usage, when any was reported.
+            pricing: Read-time pricing identity for ``usage``.
+            failure_reason: TASK-33621.3 -- the content-free reason code a
+                non-successful attempt ended with (``invalid_summary_output``,
+                ``memory_commit_failed``, ...). Never set on a success.
+
+        Returns:
+            True when the still-started attempt row was finished.
+
+        Raises:
+            ValueError: If a field is out of bounds, or a reason accompanies a
+                successful attempt.
+        """
         _validate_bounded_text("operation_id", operation_id, 200)
         _validate_bounded_text("finished_at", finished_at, 80)
         if status not in TERMINAL_AUXILIARY_ATTEMPT_STATUSES:
             raise ValueError("status must be a terminal auxiliary-attempt status")
         if elapsed_ms is not None and (type(elapsed_ms) is not int or elapsed_ms < 0):
             raise ValueError("elapsed_ms must be a non-negative integer")
+        if failure_reason is not None and (
+            status is AuxiliaryAttemptStatus.SUCCEEDED
+            or not isinstance(failure_reason, str)
+            or _FAILURE_REASON_RE.fullmatch(failure_reason) is None
+        ):
+            raise ValueError(
+                "failure_reason must be a lowercase reason code on a "
+                "non-successful attempt"
+            )
         usage_json = usage.to_json() if usage is not None else None
         pricing_json = pricing.to_json() if pricing is not None else None
         with self.db.transaction() as cursor:
@@ -1175,7 +1237,8 @@ class ConsoleContextRepository:
                 """
                 UPDATE console_auxiliary_attempts
                    SET status = ?, finished_at = ?, elapsed_ms = ?,
-                       provider_usage_json = ?, pricing_provenance_json = ?
+                       provider_usage_json = ?, pricing_provenance_json = ?,
+                       failure_reason = ?
                  WHERE operation_id = ? AND status = 'started'
                 """,
                 (
@@ -1184,6 +1247,7 @@ class ConsoleContextRepository:
                     elapsed_ms,
                     usage_json,
                     pricing_json,
+                    failure_reason,
                     operation_id,
                 ),
             )
@@ -1227,7 +1291,7 @@ class ConsoleContextRepository:
                 SELECT operation_id, conversation_id, purpose, provider, model,
                        requested_output_cap, estimated_input_tokens, status,
                        started_at, finished_at, elapsed_ms, provider_usage_json,
-                       pricing_provenance_json
+                       pricing_provenance_json, failure_reason
                   FROM console_auxiliary_attempts
                  WHERE conversation_id = ?
                  ORDER BY started_at DESC, operation_id DESC
@@ -1236,6 +1300,245 @@ class ConsoleContextRepository:
                 (conversation_id, limit, offset),
             ).fetchall()
         return tuple(dict(row) for row in rows)
+
+
+PRESENTATION_GLOBAL_POLICY_UNSET = object()
+
+
+async def read_context_presentation_inputs(
+    controller: Any, session_id: str, *,
+    global_overrides: Any = PRESENTATION_GLOBAL_POLICY_UNSET,
+) -> tuple:
+    """Read a detached display with the current no-memory fast path.
+
+    The first finite read shares policy and the existing memory-presence probe.
+    Only a possible memory captures lineage on the loop and reads its versions
+    in a second finite callback. Neither result grants action authority.
+    """
+    import copy
+    from contextlib import ExitStack
+    from types import MethodType, SimpleNamespace
+
+    from ..Backup_Recovery.participants import core_operation
+    from ..DB.base_db import operation_owned_connection
+    from .console_context_compaction import (
+        NO_LEGACY_MEMORY,
+        EffectiveMemoryKind,
+        EffectiveMemoryResult,
+        LegacyMemorySnapshot,
+        select_effective_memory,
+    )
+    from .console_preparation_reads import run_preparation_read
+    from .chat_persistence_service import ChatPersistenceService
+
+    if (global_overrides is not PRESENTATION_GLOBAL_POLICY_UNSET
+        and global_overrides is not None
+        and not isinstance(global_overrides, ConsoleContextPolicyOverrides)):
+        raise TypeError("Invalid Console presentation policy.")
+    from .console_chat_controller import (
+        _CONTEXT_DISPLAY_CALLBACKS,
+        ConsoleChatController,
+    )
+
+    def callbacks_current():
+        for name, function, code, defaults, kwdefaults, static in _CONTEXT_DISPLAY_CALLBACKS:
+            bound = getattr(controller, name, None)
+            original_binding = (bound is function if static else (
+                type(bound) is MethodType and bound.__self__ is controller
+                and bound.__func__ is function
+            ))
+            if (not original_binding or function.__code__ is not code
+                or function.__defaults__ is not defaults
+                or function.__kwdefaults__ is not kwdefaults):
+                return False
+        return True
+
+    if getattr(controller, "_disposed", False):
+        raise RuntimeError("Console context display owner changed.")
+    if type(controller) is not ConsoleChatController or not callbacks_current():
+        return controller.context_control_inputs(session_id)
+    store = controller.store
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    owner = next((item for item in store.sessions() if item.id == session_id), None)
+    if owner is None:
+        raise KeyError(session_id)
+    repository = controller._context_repository
+    persistence = getattr(store, "persistence", None)
+    repository_db = getattr(repository, "db", None)
+    persistence_db = getattr(persistence, "db", None)
+    conversation_id = owner.persisted_conversation_id
+    overrides = owner.context_policy_overrides
+    summary, boundary = store.session_context_summary(session_id)
+    policy_reader = controller._global_context_policy_overrides
+    snapshots_reader = controller._durable_context_snapshots
+    branch_reader = controller._applicable_branch_memory_state
+    captured = SimpleNamespace(
+        _context_repository=repository,
+        store=SimpleNamespace(session_context_summary=lambda _id: (summary, boundary)),
+    )
+
+    def current():
+        if (not callbacks_current() or controller._disposed or controller.store is not store
+            or controller._context_repository is not repository
+            or session_id in controller._session_close_generations
+            or getattr(controller, "_hooks_v2_runtime", None) is not runtime
+            or (
+                runtime is not None
+                and not runtime.owns_session(controller, store, session_id)
+            )
+            or getattr(store, "persistence", None) is not persistence
+            or getattr(repository, "db", None) is not repository_db
+            or getattr(persistence, "db", None) is not persistence_db
+            or not any(item is owner for item in store.sessions())):
+            raise RuntimeError("Console context display owner changed.")
+
+    databases = tuple(dict.fromkeys(
+        db for db in (repository_db, persistence_db)
+        if type(db) is CharactersRAGDB and not db.is_memory_db
+    ))
+
+    worker_eligible = (
+        (repository is None or type(repository) is ConsoleContextRepository)
+        and (persistence is None or type(persistence) is ChatPersistenceService)
+        and all(
+            database is None
+            or (type(database) is CharactersRAGDB and not database.is_memory_db)
+            for database in (repository_db, persistence_db)
+        )
+    )
+
+    async def finite(read):
+        if not worker_eligible:
+            current()
+            result = read()
+            current()
+            return result
+        def native():
+            with ExitStack() as stack:
+                for database in databases:
+                    stack.enter_context(operation_owned_connection(database))
+                    stack.enter_context(core_operation(database))
+                return read()
+        return await run_preparation_read(
+            native, creator=controller, session_id=session_id,
+            reads=controller._preparation_reads,
+            observers=() if runtime is None else (runtime._preparation_reads,),
+            require_current=current,
+        )
+
+    def probe():
+        policy = global_overrides
+        if policy is PRESENTATION_GLOBAL_POLICY_UNSET:
+            try:
+                policy = policy_reader()
+            except Exception:  # noqa: BLE001 - preserve the existing optional presentation-policy fallback.
+                policy = None
+        return policy, may_hold_branch_memory(captured, session_id, conversation_id)
+
+    policy, possible_memory = await finite(probe)
+    effective = EffectiveMemoryResult(EffectiveMemoryKind.RAW)
+    if not possible_memory:
+        return overrides, policy, effective
+    active_ids = tuple(store.active_path_message_ids(session_id))
+    messages = {message.id: copy.deepcopy(message)
+                for message in store.messages_for_session(session_id)}
+    parents = {native_id: store.durable_parent_for_message(native_id)
+               for native_id in active_ids}
+    lineage = persistence, active_ids, messages, parents, controller._held_send_echo_id(session_id)
+    boundary_row = messages.get(boundary)
+    legacy = NO_LEGACY_MEMORY
+    if (conversation_id is not None and isinstance(summary, str) and summary.strip()
+        and boundary in active_ids and boundary_row is not None
+        and boundary_row.persisted_message_id is not None):
+        legacy = LegacyMemorySnapshot(
+            conversation_id=conversation_id, summary_text=summary,
+            boundary_message_id=boundary_row.persisted_message_id,
+        )
+
+    def read():
+        effective = EffectiveMemoryResult(EffectiveMemoryKind.RAW)
+        snapshots = snapshots_reader(session_id, _presentation_lineage=lineage)
+        if snapshots:
+            head, memory, scope = branch_reader(
+                repository, conversation_id,
+                frozenset(snapshot.message_id for snapshot in snapshots),
+            )
+            effective = select_effective_memory(
+                conversation_id, snapshots,
+                memories=(memory,) if memory is not None else (),
+                scopes=(scope,) if scope is not None else (),
+                selection_candidates=(head,) if head is not None else (), legacy=legacy,
+            )
+        return overrides, policy, effective
+
+    return await finite(read)
+
+
+def may_hold_branch_memory(
+    controller: Any,
+    session_id: str,
+    conversation_id: str | None,
+) -> bool:
+    """Return False only when a Console session's effective memory is raw history.
+
+    ``ConsoleChatController.context_control_inputs`` feeds the Console
+    settings summary and the transcript's memory banner, so every post-action
+    Console sync runs it, twice. Proving which memory applies captures the
+    active lineage: one SQLite version read and one validated
+    ``DurableMessageSnapshot`` per active-path message, ~19 ms of each ~29 ms
+    call at 3,000 messages, on the event loop (TASK-33628.5.2).
+
+    ``select_effective_memory`` returns raw history unless a validated legacy
+    ``/rewind`` summary or an active branch selection names a lineage message.
+    Without either input, which is most conversations, the capture can be
+    skipped. Anything that cannot be ruled out answers True, so a session
+    that holds memory, and any repository double without the real API, keeps
+    the full validated path. Lives here, not in a module of its own, because
+    the first Console sync runs it before the UI is ready (ADR-097 census).
+
+    Args:
+        controller: The ``ConsoleChatController`` asking; its ``store`` owns
+            ``session_id`` and its ``_context_repository`` holds the memory.
+        session_id: Native Console session whose memory is wanted.
+        conversation_id: The session's persisted conversation, if any.
+
+    Returns:
+        False when no memory can apply: no persisted conversation or
+        repository, or no usable legacy summary and no active selection event.
+
+    Raises:
+        KeyError: If ``session_id`` is unknown to the store.
+        ValueError: If ``conversation_id`` is invalid for the repository.
+    """
+    repository = controller._context_repository
+    if conversation_id is None or repository is None:
+        return False
+    summary, boundary = controller.store.session_context_summary(session_id)
+    if isinstance(summary, str) and summary.strip() and boundary is not None:
+        return True
+    probe = getattr(repository, "has_active_memory_selection", None)
+    # Only the real repository finds branch heads solely among active
+    # selection rows; doubles may derive one from memories alone.
+    applicable = getattr(repository, "load_applicable_branch_memory", None)
+    if not callable(probe) or not callable(applicable):
+        return True
+    return bool(probe(conversation_id))
+
+
+def validate_branch_memory_commit(commit: BranchMemoryCommit) -> None:
+    """Run the commit fence's structural checks without reading the database.
+
+    TASK-33621.3: none of these checks read the summary, so automatic
+    compaction runs them BEFORE its billed call. A commit that can never land
+    (the live-session parent-chain fault) then fails at no cost.
+
+    Args:
+        commit: The branch memory commit the summary would be saved with.
+
+    Raises:
+        ValueError: If the memory, scope, selection or lineage disagree.
+    """
+    _validate_branch_memory_commit_ownership(commit)
 
 
 def _validate_branch_memory_commit_ownership(commit: BranchMemoryCommit) -> None:

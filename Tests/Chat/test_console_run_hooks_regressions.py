@@ -14,9 +14,13 @@ from Tests.Chat.test_console_chat_controller import (
     ConsoleChatStore,
     FakePersistence,
     RecordingStreamingGateway,
+    _patch_capability,
     _pending_image,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleRunState, ConsoleRunStatus
+from Tests.Chat.console_controller_factory import bind_app
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 @pytest.mark.parametrize("large", [False, True])
@@ -162,9 +166,9 @@ def test_stop_is_per_accepted_turn_even_while_queue_owns_notifications():
 
 @pytest.mark.asyncio
 async def test_hook_refusal_preserves_pending_attachment(monkeypatch):
-    monkeypatch.setattr(
-        "tldw_chatbook.Chat.console_chat_controller.is_vision_capable", lambda *_: True
-    )
+    # 3e618d7119 moved the send's vision gate into console_configuration_capture;
+    # patching only the controller's binding left the gate refusing the image.
+    _patch_capability(monkeypatch, "is_vision_capable", lambda *_: True)
     hooks = Hooks(blocked=True)
     store = ConsoleChatStore()
     session = store.ensure_session()
@@ -211,8 +215,8 @@ async def test_queue_runs_skip_prompt_hook_and_each_emit_stop():
         controller.run_prompt_chain("manual", session_id=session_id)
     )
     await gateway.started[0].wait()
-    _queue(controller, session_id, "queued one")
-    _queue(controller, session_id, "queued two")
+    await _queue(controller, session_id, "queued one")
+    await _queue(controller, session_id, "queued two")
     for index in range(3):
         await gateway.started[index].wait()
         gateway.release[index].set()
@@ -237,7 +241,7 @@ async def test_queued_turn_cancellation_emits_one_stop():
         controller.run_prompt_chain("manual", session_id=session_id)
     )
     await gateway.started[0].wait()
-    _queue(controller, session_id, "queued")
+    await _queue(controller, session_id, "queued")
     gateway.release[0].set()
     await gateway.started[1].wait()
     assert controller.stop_active_run()
@@ -305,7 +309,7 @@ def test_all_permission_rounds_notify_once_with_truthful_view_state(
         provider_gateway=object(),
         ensure_run_hooks=lambda: hooks,
     )
-    controller.app = SimpleNamespace(call_from_thread=lambda fn, *args: fn(*args))
+    bind_app(controller, SimpleNamespace(call_from_thread=lambda fn, *args: fn(*args)))
     controller.set_pending_approval = lambda _payload: None
     controller.set_pending_skill_install = lambda _payload: None
     controller.set_pending_skill_script = lambda _payload: None
@@ -384,7 +388,7 @@ def test_worktree_confirmation_notifies_requesting_run_and_recovery_action(
         provider_gateway=object(),
         ensure_run_hooks=lambda: hooks,
     )
-    controller.app = SimpleNamespace(call_from_thread=lambda fn, *args: fn(*args))
+    bind_app(controller, SimpleNamespace(call_from_thread=lambda fn, *args: fn(*args)))
     controller.set_pending_worktree_merge = lambda _payload: None
     controller._interrupt_host.view_visible = visible
     armed = threading.Event()
@@ -481,7 +485,7 @@ async def test_durable_acceptance_emits_stop_after_failed_audit(monkeypatch, rec
     original = store.persist_message_if_needed
 
     def unavailable_audit(message_id):
-        if message_id.startswith("hook:"):
+        if message_id.startswith("hook-"):
             raise OSError("audit publication temporarily unavailable")
         return original(message_id)
 
@@ -519,7 +523,7 @@ def test_production_skill_approvals_keep_run_and_target_identity(kind):
         provider_gateway=object(),
         ensure_run_hooks=lambda: hooks,
     )
-    controller.app = SimpleNamespace(call_from_thread=lambda fn, *args: fn(*args))
+    bind_app(controller, SimpleNamespace(call_from_thread=lambda fn, *args: fn(*args)))
     controller._interrupt_host.view_visible = True
 
     def accept_install(payload):
@@ -562,3 +566,115 @@ def test_production_skill_approvals_keep_run_and_target_identity(kind):
         assert summary["skill_name"] == "real-skill"
         assert summary["script_path"] == "scripts/check.py"
         assert summary["args"] == ["verify"]
+
+
+@pytest.mark.asyncio
+async def test_v2_bridge_uses_pinned_owner_and_holds_model_and_normal_completion(
+    tmp_path,
+):
+    from Tests.Agents.test_hooks_v2_tool_pipeline import hook_command
+    from Tests.Chat.test_console_agent_bridge import (
+        _bridge,
+        _fence,
+        _run,
+        _tool_messages,
+    )
+    from tldw_chatbook.Agents.hooks_v2.budgets import HookBudgetOwner
+    from tldw_chatbook.Agents.hooks_v2.engine import HookEngine
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+
+    entered = threading.Event()
+    release = threading.Event()
+    seen_sessions = []
+
+    def authority(_handler, _event, stage):
+        if stage == "accept":
+            entered.set()
+            assert release.wait(30)
+        return True
+
+    engine = HookEngine(
+        (hook_command("post", event="PostToolUse", required=True),),
+        authority,
+        HookBudgetOwner(),
+    )
+    old, db, store, session, aid = _bridge(
+        tmp_path, [[_fence("calculator", {"expression": "6*7"})], ["finished"]]
+    )
+
+    def get_hooks(session_id):
+        seen_sessions.append(session_id)
+        return engine
+
+    bridge = ConsoleAgentBridge(
+        agent_runs_db=db,
+        store=store,
+        provider_gateway=old._gateway,
+        get_hooks_v2=get_hooks,
+    )
+    future = asyncio.create_task(asyncio.to_thread(_run, bridge, store, session, aid))
+    try:
+        assert await asyncio.to_thread(entered.wait, 10)
+        for _ in range(200):
+            if _tool_messages(store, session.id):
+                break
+            await asyncio.sleep(0.005)
+        assert _tool_messages(store, session.id)
+        assert not future.done()
+        assert store.get_message(aid).content != "finished"
+        release.set()
+        outcome = await asyncio.wait_for(future, 5)
+        assert outcome.status == "done"
+        assert store.get_message(aid).content == "finished"
+        assert seen_sessions == [session.id]
+    finally:
+        release.set()
+        await future
+        await engine.close()
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_durable_prompt_hook_context_row_builds_its_transcript_widgets():
+    """TASK-33620.1.18.1.4: the hook context row must be renderable.
+
+    The durable acceptance path recorded a UserPromptSubmit hook's stdout as a
+    SYSTEM row with id ``hook:<preparation id>``. The transcript derives its
+    row, header and action ids from the message id, and ``:`` is not a valid
+    Textual identifier, so the first real context injection crashed the app
+    with BadIdentifier (live, 2026-11-25). It went unseen while no run hook
+    could launch in the real Console (TASK-33620.1.18.1).
+    """
+    from tldw_chatbook.Chat.console_roleplay_identity import (
+        ConsolePresentationContext,
+        resolve_console_message_presentation,
+    )
+    from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
+    from tldw_chatbook.Widgets.Console.console_transcript import (
+        ConsoleMarkdownMessage,
+        ConsoleMessageHeader,
+        ConsoleTranscriptMessage,
+    )
+
+    hooks = Hooks(context="injected hook context")
+    store = ConsoleChatStore(persistence=FakePersistence())
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=RecordingStreamingGateway(),
+        ensure_run_hooks=lambda: hooks,
+    )
+    result = await controller.submit_draft("hello")
+    assert result.accepted
+    rows = [
+        message
+        for message in store.messages_for_session(result.session_id)
+        if getattr(message.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+    ]
+    assert [row.content for row in rows] == ["injected hook context"]
+    row = rows[0]
+    presentation = resolve_console_message_presentation(
+        row, ConsolePresentationContext()
+    )
+    ConsoleTranscriptMessage(row)
+    ConsoleMarkdownMessage(row)
+    ConsoleMessageHeader(row, presentation, "idle", markdown=False)

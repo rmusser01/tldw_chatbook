@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-from .settings_config_models import SettingsValidationResult
+from ...state.settings_config_models import SettingsValidationResult
 
 
 SEARCH_MODES = frozenset({"plain", "semantic", "hybrid"})
@@ -86,7 +86,7 @@ class SettingsLibraryRagDefaults:
     # (Chat_Functions, Internal_Prompts) into this otherwise-light module;
     # kept honest by test_reranker_top_k_default_matches_reranking_config.
     reranker_top_k: int = 20
-    # task-1337 (ADR-030): global [console] toggle -- when True, Console
+    # task-1337 (ADR-298): global [console] toggle -- when True, Console
     # agents get the 18 direct Library tools; when False, they fall back to
     # the bounded Library RAG tool. Global app config, NOT profile-scoped and
     # never serialized into per-conversation session settings; the adapter
@@ -202,6 +202,15 @@ def load_assistant_library_access_default(
     )
 
 
+#: The privacy sentence Settings shows for Library data sent to a cloud model.
+#: TASK-34100.13: one constant, so the first-run Search step quotes Settings
+#: verbatim instead of paraphrasing it.
+LIBRARY_CLOUD_MODEL_PRIVACY_COPY = (
+    "If you use a cloud model, this Library data leaves your device and is "
+    "handled by that provider. Use a local model if the data must remain "
+    "on-device."
+)
+
 #: Visible copy for the provider-mode selector. Rendered below the control as
 #: plain text so Direct/RAG cannot be mistaken for either policy axis.
 CONSOLE_DIRECT_LIBRARY_TOOLS_COPY = (
@@ -212,9 +221,7 @@ CONSOLE_DIRECT_LIBRARY_TOOLS_COPY = (
     "populated index.\n"
     "Neither mode grants access or changes Automatic retrieval.\n"
     "Privacy: Retrieved titles, metadata, content, and RAG excerpts are "
-    "included in model requests. If you use a cloud model, this Library data "
-    "leaves your device and is handled by that provider. Use a local model if "
-    "the data must remain on-device.\n"
+    f"included in model requests. {LIBRARY_CLOUD_MODEL_PRIVACY_COPY}\n"
     "Scope: This setting affects Console agents only. MCP Library access is "
     "controlled separately."
 )
@@ -248,9 +255,7 @@ def build_library_rag_save_sections(
     )
     chat_defaults = app_config.get("chat_defaults")
     merged_chat_defaults = (
-        dict(deepcopy(chat_defaults))
-        if isinstance(chat_defaults, Mapping)
-        else {}
+        dict(deepcopy(chat_defaults)) if isinstance(chat_defaults, Mapping) else {}
     )
     merged_chat_defaults["rag_auto_retrieve_on_send"] = bool(
         values.rag_auto_retrieve_on_send
@@ -511,14 +516,10 @@ def validate_library_rag_defaults(
             f"{MIN_RAG_CONTEXT_CHARS} and {MAX_RAG_CONTEXT_CHARS} characters.",
         )
     if not str(values.embedding_model).strip():
-        return SettingsValidationResult(
-            False, "Embedding model must not be empty."
-        )
+        return SettingsValidationResult(False, "Embedding model must not be empty.")
     embedding_max_length = _strict_int(values.embedding_max_length)
     if embedding_max_length is None or embedding_max_length <= 0:
-        return SettingsValidationResult(
-            False, "Embedding max length must be positive."
-        )
+        return SettingsValidationResult(False, "Embedding max length must be positive.")
     if values.chunking_method not in CHUNKING_METHODS:
         return SettingsValidationResult(
             False, "Chunking method must be words, sentences, or paragraphs."

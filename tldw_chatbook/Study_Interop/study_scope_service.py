@@ -64,7 +64,7 @@ _LOCAL_UNSUPPORTED_CAPABILITIES = [
         "source": "local",
         "supported": False,
         "reason_code": "remote_only_surface",
-        "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, tag suggestions, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
+        "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
         "affected_action_ids": [
             "study.flashcard.analytics.observe.local",
             "study.flashcard.assistant.detail.local",
@@ -82,6 +82,25 @@ _LOCAL_UNSUPPORTED_CAPABILITIES = [
             "study.flashcard.templates.list.local",
             "study.flashcard.templates.update.local",
         ],
+    },
+    # TASK-41043. No action ids, as for study.packs.local: the tag list id also
+    # gates get_flashcard_tags, which works locally, and the update id is the
+    # generic flashcard update.
+    {
+        "operation_id": "study.flashcard_scheduling_reset.local",
+        "source": "local",
+        "supported": False,
+        "reason_code": "remote_only_surface",
+        "user_message": "Resetting a flashcard's review schedule is server-only; local cards keep their schedule until reviewed.",
+        "affected_action_ids": [],
+    },
+    {
+        "operation_id": "study.flashcard_tag_suggestions.local",
+        "source": "local",
+        "supported": False,
+        "reason_code": "remote_only_surface",
+        "user_message": "Flashcard tag suggestions are server-only; local cards can still be tagged by hand.",
+        "affected_action_ids": [],
     },
 ]
 
@@ -126,11 +145,6 @@ class StudyScopeService:
         if normalized_mode == StudyBackend.LOCAL:
             raise ValueError(f"{feature_label} are server-only in Chatbook.")
         return self._service_for_mode(normalized_mode)
-
-    def _enforce_policy(self, mode: StudyBackend, action_id: str) -> None:
-        if self.policy_enforcer is None:
-            return
-        self.policy_enforcer.require_allowed(action_id=f"{action_id}.{mode.value}")
 
     @staticmethod
     def _with_source(source: str, payload: Any) -> Any:
@@ -847,30 +861,56 @@ class StudyScopeService:
         *,
         service: Any,
         limit: int,
+        offset: int,
         scope_type: str,
         workspace_id: str | None,
     ) -> list[dict[str, Any]]:
-        page_size = max(1, int(limit or 100))
-        fetched_records: list[dict[str, Any]] = []
-        page_offset = 0
-        while True:
-            page = await self._maybe_await(
-                service.list_decks(limit=page_size, offset=page_offset)
-            )
-            page_items = list(page or [])
-            fetched_records.extend(page_items)
-            if len(page_items) < page_size:
-                break
-            page_offset += page_size
+        if limit == 0:
+            return []
+        scoped_page = getattr(service, "list_scoped_decks", None)
+        read_page = scoped_page or service.list_decks
+        scope_args = {"workspace_id": workspace_id} if scoped_page else {}
+        page_size = min(limit, 100) if limit > 0 else 100
 
-        normalized_records = [
-            normalize_study_deck_record("server", record)
-            for record in fetched_records
-            if self._filter_deck_scope(
-                record, scope_type=scope_type, workspace_id=workspace_id
+        async def read(start: int) -> list[dict[str, Any]]:
+            page = await self._maybe_await(
+                read_page(limit=page_size, offset=start, **scope_args)
             )
-        ]
-        return normalized_records
+            return list(page or [])
+
+        def matches(row: Mapping[str, Any]) -> bool:
+            return self._filter_deck_scope(row, scope_type=scope_type, workspace_id=workspace_id)
+
+        # A scope-aware endpoint can skip directly to the requested offset.
+        # Compatibility adapters may return mixed records; in that case count
+        # matches from the beginning and stop as soon as the slice is full.
+        direct_offset = bool(scoped_page and offset >= 0)
+        page_offset = offset if direct_offset else 0
+        skip = 0 if direct_offset else max(0, offset)
+        records = []
+        while True:
+            items = await read(page_offset)
+            if direct_offset and offset and any(not matches(row) for row in items):
+                direct_offset = False
+                page_offset, skip = 0, offset
+                records.clear()
+                continue
+            for row in items:
+                if not matches(row):
+                    continue
+                if skip:
+                    skip -= 1
+                    continue
+                records.append(normalize_study_deck_record("server", row))
+                if offset >= 0 and limit > 0 and len(records) == limit:
+                    return records
+            if len(items) < page_size:
+                break
+            page_offset += len(items)
+        if offset < 0:
+            records = records[offset:]
+            return records[:limit] if limit >= 0 else records
+        return records
 
     async def list_decks(
         self,
@@ -899,26 +939,13 @@ class StudyScopeService:
                 for record in list(records or [])
             ]
 
-        if normalized_scope_type == "workspace":
-            records = await self._load_scoped_server_decks(
-                service=service,
-                limit=limit,
-                scope_type=normalized_scope_type,
-                workspace_id=normalized_workspace_id,
-            )
-        else:
-            records = await self._load_scoped_server_decks(
-                service=service,
-                limit=limit,
-                scope_type=normalized_scope_type,
-                workspace_id=None,
-            )
-
-        if offset:
-            records = records[offset:]
-        if limit >= 0:
-            records = records[:limit]
-        return records
+        return await self._load_scoped_server_decks(
+            service=service,
+            limit=limit,
+            offset=offset,
+            scope_type=normalized_scope_type,
+            workspace_id=normalized_workspace_id if normalized_scope_type == "workspace" else None,
+        )
 
     async def count_decks(
         self,
@@ -1112,11 +1139,6 @@ class StudyScopeService:
         )
         return normalize_study_flashcard_record(normalized_mode.value, record)
 
-
-
-
-
-
     async def list_review_sessions(
         self,
         *,
@@ -1225,8 +1247,6 @@ class StudyScopeService:
             backend=normalized_mode, payload=result
         )
 
-
-
     async def create_flashcards_bulk(
         self,
         *,
@@ -1243,8 +1263,6 @@ class StudyScopeService:
         return self._normalize_bulk_create_payload(
             backend=normalized_mode, payload=result
         )
-
-
 
     async def import_flashcards(
         self,
@@ -1303,13 +1321,6 @@ class StudyScopeService:
             payload=result,
             import_kind="json",
         )
-
-
-
-
-
-
-
 
     async def move_flashcard(
         self,

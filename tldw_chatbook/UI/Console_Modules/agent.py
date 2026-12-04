@@ -51,8 +51,9 @@ already names:
    at line 587+, so a cold `import chat_screen` would find them missing.
 
 **Zero DOM.** No `query_one`/`query`/`mount` traffic reaches through
-`screen` here, matching every other controller. That is what keeps
-`_sync_console_agent_section` on `ChatScreen`: its second half is nine
+`screen` here, matching every other controller (TASK-41959's fleet reveal
+acts only on the section and rail body the screen hands it). That is what
+keeps `_sync_console_agent_section` on `ChatScreen`: its second half is nine
 `query_one` calls against the mounted rail. Only its first half -- deriving
 the seven-field payload, the part that reads the bridge, the run store, the
 rail state and the full-log probe -- moved, as `_console_agent_section_
@@ -134,14 +135,16 @@ straight from `ConsoleAgentBridge.fleet_snapshot`/`historical_snapshot`.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import replace
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Dict, Iterable, TYPE_CHECKING
 
 import re
 import time
+from types import SimpleNamespace
 from time import monotonic as _run_log_clock
 
 from loguru import logger
@@ -154,6 +157,7 @@ from ...Agents.agent_models import (
 )
 from ...Chat.cost_display import format_token_count
 from ...Chat.console_chat_models import (
+    CONSOLE_LIBRARY_SEARCHING_COPY,
     ConsoleMessageRole,
     console_pending_round_copy_for,
 )
@@ -163,12 +167,18 @@ from ...Widgets.Console.console_agent_steering_bar import (
     ConsoleAgentSteeringState,
 )
 from ...Widgets.Console.console_inspector_section import (
+    ConsoleInspectorSection,
     ConsoleInspectorSectionState,
     InspectorSectionRow,
 )
 from textual.worker import get_current_worker
 
 from ...Widgets.Console.console_transcript import CONSOLE_GENERATING_PLACEHOLDER
+
+#: TASK-33620.15: while a run is active the badge counts are re-queried at
+#: most this often (each query is a storage-admitted AgentRunsDB read on the
+#: UI thread); the run's first sync still refreshes at once.
+CONSOLE_SUBAGENT_COUNTS_ACTIVE_REFRESH_SECONDS = 1.0
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ...Agents.fleet_coordinator import FleetHandle
@@ -187,6 +197,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: renders statuses with one glyph language. Same keys, same marks; the
 #: shared map additionally covers "blocked" (Environment/Tasks rows).
 _AGENT_STATUS_GLYPHS: Dict[str, str] = dict(STATUS_GLYPHS)
+_SUBAGENT_COUNTS_ROW_SET_CACHE_LIMIT = 16
 
 #: TASK-31429: the rail's Agent status line ("Agent: running · step 3",
 #: "Sub-agent · done") carries its run status as the first word after the
@@ -221,14 +232,19 @@ def apply_console_agent_status_state(widget: Any, status_line: str) -> None:
 
     Args:
         widget: The status-line widget (any object exposing Textual's
-            ``set_class(bool, name)``), normally the
+            ``update_classes(mapping)``), normally the
             ``#console-agent-section-status`` Static.
         status_line: The rendered status text the widget shows; see
             :func:`console_agent_status_state` for the accepted shapes.
     """
     state = console_agent_status_state(status_line)
-    for status in _AGENT_STATUS_GLYPHS:
-        widget.set_class(status == state, f"console-agent-section-status-{status}")
+    # TASK-36571: one restyle for the swap, not one per changed class.
+    widget.update_classes(
+        {
+            f"console-agent-section-status-{status}": status == state
+            for status in _AGENT_STATUS_GLYPHS
+        }
+    )
 
 
 #: The ``ConsoleInspectorSection.section_id`` the fleet mini-section is
@@ -236,6 +252,50 @@ def apply_console_agent_status_state(widget: Any, status_line: str) -> None:
 #: ``chat_screen.py``'s ``RowActivated`` handler matches against -- one
 #: constant so the two sides can never drift apart.
 CONSOLE_AGENT_FLEET_SECTION_ID = "agent-fleet"
+
+#: TASK-41959: Environment landings this soon after the fleet reveal may redo
+#: it. The window covers the opening's PR-and-checks tier, which lands after
+#: the local tier: one `gh pr view`, bounded per call by
+#: `Workspaces/environment_status._GH_TIMEOUT_SECONDS` (5.0) but measured at
+#: up to about 12 s end to end (the `_pending_ack_tiers` note in
+#: `environment.py`). Do not shrink it to the 5 s call timeout. A landing that
+#: leaves the fleet in view scrolls nothing and spends nothing; at most this
+#: many replays scroll, and nothing replays after the window.
+FLEET_REVEAL_REPLAY_SECONDS = 15.0
+FLEET_REVEAL_REPLAY_LIMIT = 2
+#: A reveal's layout wait does not count the attempts made while paints are
+#: held, since nothing is laid out then. `hold_paints` ends a hold within 1 s;
+#: past twice that the attempts count again, so a hold that never ends cannot
+#: keep the reveal waiting.
+FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS = 2.0
+#: Read at call time, so a test can move the clock.
+_fleet_reveal_clock = time.monotonic
+
+
+def _paints_held(app: Any) -> bool:
+    """Whether a `batch_update` hold is open on ``app``.
+
+    Textual 8.2.8 keeps the count on the private ``App._batch_count`` and has
+    no public reader; read directly, so a rename fails loudly here.
+    """
+    return app._batch_count > 0
+
+
+@dataclass(frozen=True)
+class _FleetReveal:
+    """One owed fleet reveal: what to show, and what must not have moved."""
+
+    section: Any
+    body: Any
+    token: int
+    gestures: int
+    #: The body's inner scroll areas and their offsets at the opening.
+    inner: tuple[tuple[Any, float], ...]
+    offset: float
+    deadline: float
+    replays_left: int
+    #: Whether a scroll by this reveal spends a replay (the opening's does not).
+    spends: bool = False
 
 
 def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> str:
@@ -260,7 +320,9 @@ def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> 
     }
     explanation = limits.get(reason) or review.get(reason, "review needed")
     next_step = "Send a message to continue"
-    if reason == "history_unavailable":
+    if reason == "compaction_ask":  # TASK-33621.80: compacting lets it go on.
+        explanation, next_step = "context limit", "Run /compact to continue"
+    elif reason == "history_unavailable":
         next_step = "Retry View all runs"
     elif reason not in limits:
         next_step = "Review View all runs"
@@ -431,6 +493,9 @@ def console_turn_activity_text(
     children: Sequence[Any] = (),
     pending_approval: bool = False,
     pending_copy: str = "",
+    turn_started_at: float | None = None,
+    self_hosted: bool = False,
+    reply_streaming: bool = False,
 ) -> str:
     """Return the live activity line for one in-flight Console turn.
 
@@ -501,6 +566,12 @@ def console_turn_activity_text(
         pending_approval: Whether an approval-like round is outstanding for
             this session (``ConsoleChatController.has_pending_approval_
             round``) -- never inferred from a tool name.
+        turn_started_at: TASK-34100.5 -- when the view first saw this
+            turn running; the elapsed base before any call usage exists.
+        self_hosted: Whether the session's provider is self-hosted; only
+            then does a long first-token wait add the cold-load hint.
+        reply_streaming: Review A-F6 -- with nothing published, whether the
+            viewed transcript already streams a real answer (no wait copy).
         pending_copy: Qodo #4 -- the waiting label for the KIND of round
             actually outstanding (``console_chat_models.console_pending_
             round_copy_for``): "Waiting for your answer" for an ask_user
@@ -528,7 +599,11 @@ def console_turn_activity_text(
             else CONSOLE_TURN_ACTIVITY_SETUP
         )
     if getattr(snapshot, "status", "idle") != "running":
-        return ""
+        if turn_started_at is None or getattr(snapshot, "status", "idle") != "idle":
+            return ""
+        # TASK-34100.5: nothing published for this conversation yet (its
+        # first send) -- still time the wait from when the view saw it run.
+        snapshot = SimpleNamespace(status="running", steps=(), turn_usage=None)
     step = next(
         (
             candidate
@@ -553,15 +628,37 @@ def console_turn_activity_text(
         if fleet:
             return fleet
     usage = getattr(snapshot, "turn_usage", None)
+    if usage is None and turn_started_at is not None:
+        usage = SimpleNamespace(
+            started_at=turn_started_at, output_tokens=0, source="local"
+        )
     usage_label = _live_usage_label(usage)
     if step is None:
         label = CONSOLE_GENERATING_PLACEHOLDER
         started_at = getattr(usage, "started_at", None)
-        elapsed = (
-            _format_fleet_elapsed(max(0.0, now - started_at))
-            if started_at is not None
-            else ""
-        )
+        waited = max(0.0, now - started_at) if started_at is not None else None
+        elapsed = _format_fleet_elapsed(waited) if waited is not None else ""
+        output = getattr(usage, "output_tokens", 0)
+        if (
+            waited is not None
+            and waited >= _FIRST_TOKEN_HINT_AFTER_SECONDS
+            and (type(output) is not int or output < _FIRST_TOKEN_MIN_OUTPUT)
+            and not reply_streaming
+        ):
+            # TASK-34100.5 AC#5: the answer has not started (a cold local
+            # model still processing the prompt streams at most a stray
+            # delta) -- say so; a self-hosted model gets the cold-load hint.
+            # The line rides the reply's one-line header (64 cells at
+            # 120x40), so it stays short; the composer's Stop ends the wait.
+            return CONSOLE_TURN_ACTIVITY_SEPARATOR.join(
+                segment
+                for segment in (
+                    CONSOLE_TURN_ACTIVITY_FIRST_TOKEN,
+                    elapsed,
+                    _FIRST_TOKEN_HINT if self_hosted else "",
+                )
+                if segment
+            )
         segments = (label, elapsed, usage_label)
         return CONSOLE_TURN_ACTIVITY_SEPARATOR.join(
             segment for segment in segments if segment
@@ -584,6 +681,151 @@ def console_turn_activity_text(
     return CONSOLE_TURN_ACTIVITY_SEPARATOR.join(
         segment for segment in segments if segment
     )
+
+
+def project_held_tool_slots(screen: Any, count: int) -> None:
+    """Show how many tool slots unproven cleanups hold (TASK-41307)."""
+    from textual.css.query import QueryError
+    from ...Widgets.Console.console_status_chips import ConsoleStatusChips
+
+    try:
+        screen.query_one("#console-status-chips", ConsoleStatusChips).sync_held_slots(
+            count
+        )
+    except QueryError:
+        pass
+
+
+def project_console_run_feedback(screen: Any, copy: str) -> None:
+    """Paint resident run feedback without configuration or authority reads."""
+    from textual.css.query import QueryError
+    from ...Widgets.Console.console_status_chips import ConsoleStatusChips
+
+    try:
+        screen.query_one("#console-status-chips", ConsoleStatusChips).sync_run_chip(
+            bool(copy), copy
+        )
+    except QueryError:
+        pass
+
+
+def console_send_activity_copy(
+    run_state: Any, *, snapshot: Any = None, reply_started: bool = False
+) -> str:
+    """Project current send feedback without implying remote receipt."""
+    status = getattr(run_state.status, "value", run_state.status)
+    if status == "validating":
+        # TASK-33620.15.41: the automatic Library search -- and, on an
+        # embedding profile, the Library's first-use runtime build ahead of
+        # it (seconds to tens of seconds) -- is the one preparation wait the
+        # user is told about by name (TASK-33621.20). Every other
+        # preparation step reads "Sending…".
+        if getattr(run_state, "visible_copy", "") == CONSOLE_LIBRARY_SEARCHING_COPY:
+            return CONSOLE_LIBRARY_SEARCHING_COPY
+        return "Sending…"
+    if status in {"retrying", "checking_citations"}:
+        return run_state.visible_copy or status
+    if status != "streaming":
+        return ""
+    if getattr(snapshot, "status", None) == "setup":
+        return CONSOLE_TURN_ACTIVITY_SETUP
+    step = next(
+        (
+            item
+            for item in reversed(tuple(getattr(snapshot, "steps", ()) or ()))
+            if getattr(item, "agent_kind", "") == AGENT_KIND_PRIMARY
+        ),
+        None,
+    )
+    if (
+        getattr(snapshot, "status", None) == "running"
+        and getattr(step, "kind", None) == STEP_TOOL_CALL
+    ):
+        return f"{CONSOLE_TURN_ACTIVITY_TOOL_GLYPH} {step.text}"
+    return "Streaming reply…" if reply_started else "Waiting for reply…"
+
+
+def _viewed_provider_is_self_hosted(controller: Any, session_id: Any) -> bool:
+    """Whether the viewed session's provider is self-hosted (review A-F6)."""
+    store = getattr(controller, "store", None)
+    read = getattr(store, "session_settings", None)
+    if not callable(read) or not session_id:
+        return False
+    try:
+        provider = getattr(read(session_id), "provider", None)
+    except Exception:  # noqa: BLE001 -- the hint is optional copy
+        return False
+    from tldw_chatbook.Chat.provider_readiness import is_self_hosted_provider
+
+    return is_self_hosted_provider(provider)
+
+
+def _viewed_reply_is_streaming(controller: Any, session_id: Any) -> bool:
+    """Whether the viewed transcript already streams a real answer (A-F6).
+
+    Read only when the bridge published nothing for the turn, so the view
+    has no output count: the newest assistant row must be streaming and
+    hold the published path's floor (``_FIRST_TOKEN_MIN_OUTPUT`` tokens,
+    ~4 characters each, whitespace ignored -- a stray delta is not one).
+    Thinking counts as the answer under way (review round 2, R2-F2): it
+    streams into the row's thinking envelope while the row stays
+    ``pending`` with no content, and the published path counts it too.
+    """
+    store = getattr(controller, "store", None)
+    read = getattr(store, "read_only_messages_for_session", None)
+    if not callable(read) or not session_id:
+        return False
+    try:
+        messages = read(session_id)
+    except Exception:  # noqa: BLE001 -- the wait copy is optional
+        return False
+    for message in reversed(messages):
+        if getattr(message, "role", None) is ConsoleMessageRole.ASSISTANT:
+            status = getattr(message, "status", "")
+            text = "".join(str(getattr(message, "content", "") or "").split())
+            blocks = getattr(getattr(message, "thinking", None), "blocks", ()) or ()
+            thought = "".join(
+                "".join(str(getattr(block, "text", "") or "").split())
+                for block in blocks
+            )
+            floor = _FIRST_TOKEN_MIN_OUTPUT * 4
+            return (status == "streaming" and len(text) >= floor) or (
+                status in ("pending", "streaming") and len(thought) >= floor
+            )
+    return False
+
+
+def _memoized_reply_is_streaming(owner: Any, controller: Any, session_id: Any) -> bool:
+    """``_viewed_reply_is_streaming``, read again only when the transcript moved.
+
+    The 0.2s tick asks on every pass and the read copies the whole session,
+    so the answer is kept per (store, session, display revision): most
+    transcript-visible store changes advance that revision (TASK-41313). A
+    ~3 s time bucket re-reads it anyway, like the transcript gate's forced
+    pass, for the changes that do not (a resumed attempt, an empty chunk).
+    """
+    try:
+        store = controller.store
+        revision = store.display_projection_revision(session_id)
+        key = (id(store), session_id, revision, int(time.monotonic() // 3))
+    except Exception:  # noqa: BLE001 - store double or unknown session: no memo
+        return _viewed_reply_is_streaming(controller, session_id)
+    memo = getattr(owner, "_console_reply_streaming_memo", None)
+    if memo is None or memo[0] != key:
+        memo = (key, _viewed_reply_is_streaming(controller, session_id))
+        vars(owner)["_console_reply_streaming_memo"] = memo
+    return memo[1]
+
+
+#: TASK-34100.5 AC#5: the first-token wait copy and when it replaces
+#: "Generating…" (a warm model answers well inside this).
+_FIRST_TOKEN_HINT_AFTER_SECONDS = 15.0
+#: Live run (llama.cpp, CPU, 4.4k-token prompt, 2026-10-03): stray deltas
+#: during prompt processing read "~1-2 local output tok" for 3+ minutes.
+_FIRST_TOKEN_MIN_OUTPUT = 8
+CONSOLE_TURN_ACTIVITY_FIRST_TOKEN = "Waiting for a reply"
+#: Live at 120x40 the header fits ~58 cells of activity (review round 1).
+_FIRST_TOKEN_HINT = "model may be loading"
 
 
 def _live_usage_label(usage: Any) -> str:
@@ -641,7 +883,13 @@ def _fleet_row_from_handle(
         elapsed = _format_fleet_elapsed(max(0.0, end - handle.started_at))
         if elapsed:
             primary = f"{primary} · {elapsed}"
-    secondary = (handle.error or handle.result or handle.task or "").strip()
+    target = (
+        f"{handle.resolved_provider} · {handle.resolved_model}"
+        if handle.resolved_provider and handle.resolved_model
+        else "Target unavailable"
+    )
+    detail = (handle.error or handle.result or handle.task or "").strip()
+    secondary = f"{target} · {detail}" if detail else target
     usage_segment = ""
     if status not in TERMINAL_RUN_STATUSES:
         usage_segment = _live_usage_label(getattr(live_snapshot, "turn_usage", None))
@@ -680,9 +928,7 @@ def _fleet_row_from_handle(
         row_id=handle.handle_id,
         primary_text=primary,
         secondary_text=secondary,
-        wrap_secondary=bool(
-            usage_segment or (unread and status in TERMINAL_RUN_STATUSES)
-        ),
+        wrap_secondary=True,
         status=status,
         clickable=bool(handle.run_id),
         cancellable=status not in TERMINAL_RUN_STATUSES,
@@ -727,11 +973,18 @@ def _fleet_row_from_summary(
         f"{glyph} ~{elapsed} · {summary.text}" if elapsed else f"{glyph} {summary.text}"
     )
     budget = _budget_token_label(summary.budget_tokens)
-    secondary = f"{summary.detail} · {budget}" if summary.detail else budget
+    target = (
+        f"{summary.resolved_provider} · {summary.resolved_model}"
+        if summary.resolved_provider and summary.resolved_model
+        else "Target unavailable"
+    )
+    detail = f"{summary.detail} · {budget}" if summary.detail else budget
+    secondary = f"{target} · {detail}"
     return InspectorSectionRow(
         row_id=row_id,
         primary_text=primary.strip(),
         secondary_text=secondary,
+        wrap_secondary=True,
         status=status,
         clickable=bool(summary.run_id),
     )
@@ -773,6 +1026,7 @@ class ConsoleAgentController:
         chat_controller_accessor: Callable[[], Any],
         sync_native_console_chat_ui_accessor: Callable[[], Any],
         reveal_agent_detail: Callable[[], None],
+        current_agent_section_open_accessor: Callable[[], bool] | None = None,
     ) -> None:
         """Wire the agent controller. Built in `Console_Modules/wiring.py`.
 
@@ -820,6 +1074,10 @@ class ConsoleAgentController:
             sync_native_console_chat_ui_accessor: Returns the screen's
                 `_sync_native_console_chat_ui` **method object**, handed
                 straight to `run_worker` by the drill-in toggle.
+            current_agent_section_open_accessor: `ChatScreen._current_
+                console_agent_section_open`: the Agent section's open state
+                without the whole rail state (TASK-36571.1). Without it the
+                section reads ``current_rail_state_accessor().agent_open``.
         """
         self._reveal_agent_detail = reveal_agent_detail
         self._screen = screen
@@ -829,6 +1087,7 @@ class ConsoleAgentController:
         self._native_tool_calls_enabled_accessor = native_tool_calls_enabled_accessor
         self._current_rail_conversation_id = current_rail_conversation_id
         self._current_rail_state_accessor = current_rail_state_accessor
+        self._current_agent_section_open_accessor = current_agent_section_open_accessor
         self._chat_controller_accessor = chat_controller_accessor
         self._sync_native_console_chat_ui_accessor = (
             sync_native_console_chat_ui_accessor
@@ -846,6 +1105,13 @@ class ConsoleAgentController:
         #: that drill-in is scoped to. Both proxied read-write on the screen.
         self._console_agent_drilldown_run_id: str | None = None
         self._console_agent_drilldown_conversation_id: str | None = None
+        #: TASK-41959: the fleet section and rail body, when the section
+        #: opened behind a closed rail and so lost its own reveal.
+        self._fleet_reveal_owed: tuple[ConsoleInspectorSection, Any] | None = None
+        #: The reveal that ran, while a landing may still redo it.
+        self._fleet_replay: _FleetReveal | None = None
+        #: Bumped by every stand-down; a reveal in flight checks it.
+        self._fleet_reveal_token = 0
         #: `_console_agent_full_log_available`'s probe cache -- the resolved
         #: target run id and the answer for it. No reader outside this
         #: cluster, so no screen proxy.
@@ -856,12 +1122,31 @@ class ConsoleAgentController:
         self._console_agent_full_log_probe_generation = 0
         self._console_agent_full_log_probe_pending: int | None = None
         self._console_agent_full_log_probe_worker: Any = None
+        #: TASK-34100.5 AC#5: when this view first saw the viewed session's
+        #: run active -- the elapsed base while the bridge has published no
+        #: usage yet (a just-created conversation's first send).
+        self._console_turn_seen_active: tuple[Any, float] | None = None
         self._console_agent_full_log_retry_at = 0.0
         #: The batched `[N Sub-Agents]` badge-count cache and its two
         #: invalidation keys. Also cluster-private.
         self._console_subagent_counts_cache: Dict[str, int] = {}
         self._console_subagent_counts_cache_row_ids: frozenset = frozenset()
         self._console_subagent_counts_cache_at: float = 0.0
+        #: Whether that cache was filled while a run was active (TASK-33620.15).
+        self._console_subagent_counts_cache_during_run = False
+        self._console_subagent_counts_read: dict[frozenset[str], dict[str, Any]] = {}
+        self._console_subagent_counts_read_owner: tuple[Any, Any] | None = None
+        #: TASK-36571.1 review: the last count read's (bridge, rows, row ids),
+        #: which ``_renew_due_subagent_counts`` re-reads once it ages.
+        self._console_subagent_counts_last: tuple[Any, tuple, frozenset] | None = None
+        self._console_historical_read: dict[str, Any] | None = None
+        #: ``(owner, snapshot)`` a superseded same-owner re-read carried, for
+        #: the next re-key to keep showing (TASK-39044).
+        self._console_historical_kept: tuple[tuple, Any] | None = None
+        self._historical_reads_held = False  # TASK-33620.15.1 input reads.
+        #: TASK-33620.15.1.1: the drilled sub-agent run reads one poll tick
+        #: made, as ``(bridge, run_id, record)``; None outside a tick.
+        self._tick_drill_reads: list[tuple[Any, str, Any]] | None = None
         #: TASK-915: sticky suppression of the fleet force-open for the rest
         #: of THIS busy window. Written by the screen's own `_toggle_console_
         #: rail_section`, so it is proxied read-write there.
@@ -950,6 +1235,27 @@ class ConsoleAgentController:
 
         return ensure_console_runtime(self.app_instance, view=screen)
 
+    def _agent_runs_reads_closed(self) -> bool:
+        """Whether this view's Console is closing (TASK-42426).
+
+        Quit approval's `begin_dispose` sets the runtime's `_disposed` first
+        (`_dispose_owned` sets it otherwise, before its first await), and
+        `_shutdown_console_runtime` marks the view tearing down before it
+        drains the view's workers, on every exit route. The runtime then
+        retires the AgentRuns file while the view stays live, so a fresh
+        finite read started by a render would race that retirement. Reads
+        already in flight are not affected. This reads the screen's
+        already-resolved runtime; every caller resolves it to obtain the
+        bridge. ADR-225 needs no amendment: this is a per-view admission
+        fence on the runtime's existing latch.
+        """
+        screen = self._screen
+        if getattr(screen, "_console_chat_tearing_down", False) is True:
+            return True
+        resolver = getattr(screen, "_console_runtime", None)
+        runtime = resolver() if callable(resolver) else None
+        return getattr(runtime, "_disposed", False) is True
+
     @property
     def _console_agent_bridge(self) -> Any:
         """The runtime's Console agent bridge, or `None`."""
@@ -989,6 +1295,29 @@ class ConsoleAgentController:
         )
         return self._console_agent_bridge
 
+    def console_run_feedback_copy(self, run_state: Any) -> str:
+        """Read only resident viewed-session messages and current bridge activity."""
+        if getattr(run_state.status, "value", run_state.status) != "streaming":
+            return console_send_activity_copy(run_state)
+        controller = self._console_chat_controller
+        store = getattr(controller, "store", None)
+        session_id = getattr(store, "active_session_id", None)
+        runtime = getattr(self._screen, "_console_runtime_ref", None)
+        bridge = getattr(runtime, "agent_bridge", None)
+        read = getattr(bridge, "live_snapshot", None)
+        snapshot = (
+            read(self._current_console_rail_conversation_id() or "")
+            if callable(read)
+            else None
+        )
+        has_output = getattr(store, "has_live_reply_output", None)
+        reply_started = bool(
+            callable(has_output) and session_id and has_output(session_id)
+        )
+        return console_send_activity_copy(
+            run_state, snapshot=snapshot, reply_started=reply_started
+        )
+
     def console_turn_activity(self) -> str:
         """The viewed session's live turn-activity line, or ``""``.
 
@@ -1022,8 +1351,14 @@ class ConsoleAgentController:
 
         controller = self._console_chat_controller
         run_state = getattr(controller, "run_state", None) if controller else None
+        # getattr/vars: partial gate doubles call this unbound (see below).
         if run_state is None or run_state.status not in CONSOLE_ACTIVE_RUN_STATUSES:
+            vars(self)["_console_turn_seen_active"] = None
             return ""
+        viewed = getattr(getattr(controller, "store", None), "active_session_id", None)
+        seen = getattr(self, "_console_turn_seen_active", None)
+        if seen is None or seen[0] != viewed:
+            seen = vars(self)["_console_turn_seen_active"] = (viewed, time.monotonic())
         bridge = self._console_agent_bridge
         if bridge is None:
             return ""
@@ -1063,12 +1398,89 @@ class ConsoleAgentController:
                 pending_copy = console_pending_round_copy_for(
                     controller, session_id or ""
                 )
+        now = time.monotonic()
         return console_turn_activity_text(
             snapshot,
-            now=time.monotonic(),
+            now=now,
             children=children,
             pending_approval=pending_approval,
             pending_copy=pending_copy,
+            turn_started_at=seen[1],
+            self_hosted=_viewed_provider_is_self_hosted(controller, viewed),
+            reply_streaming=(
+                getattr(snapshot, "status", "idle") == "idle"
+                and now - seen[1] >= _FIRST_TOKEN_HINT_AFTER_SECONDS
+                and _memoized_reply_is_streaming(self, controller, viewed)
+            ),
+        )
+
+    def sync_unproven_cleanup(self, transcript: Any, messages: Any = ()) -> int:
+        """Push Release rows for unproven tool cleanups (TASK-40716, TASK-41307).
+
+        Returns:
+            The tool slots unproven cleanups still hold, for the status line.
+        """
+        controller = self._console_chat_controller
+        capacity = getattr(
+            getattr(controller, "_hooks_v2_runtime", None), "_execution_capacity", None
+        )
+        rows, held = {}, 0
+        if getattr(controller, "run_terminal_rows", None) or (
+            capacity is not None and capacity.retained()
+        ):
+            from tldw_chatbook.Chat.console_unproven_cleanup import (
+                unproven_cleanup_rows,
+                unreleased_slot_count,
+            )
+
+            rows = unproven_cleanup_rows(controller, messages)
+            held = unreleased_slot_count(controller)
+        transcript.set_unproven_cleanup_rows(rows)
+        return held
+
+    def open_held_tool_slots(self) -> None:
+        """List every held tool slot with Release (TASK-41307)."""
+        from functools import partial
+
+        from tldw_chatbook.Chat.console_unproven_cleanup import (
+            held_tool_slots,
+            release_held_tool_slot,
+        )
+        from tldw_chatbook.Widgets.Console.console_held_tool_slots import (
+            ConsoleHeldToolSlotsModal,
+        )
+
+        controller = self._console_chat_controller
+        if controller is None:
+            return
+        self.push_screen(
+            ConsoleHeldToolSlotsModal(
+                held_tool_slots(controller), partial(release_held_tool_slot, controller)
+            ),
+            callback=lambda _result: self.resync_held_tool_slots(),
+        )
+
+    def resync_held_tool_slots(self) -> None:
+        """Repaint the held-slots segment and Release rows after a release.
+
+        Forced: abandoning a record changes nothing the TASK-34958 transcript
+        gate reads, so an ordinary pass would skip it while the Console idles.
+        """
+        self.run_worker(
+            self._screen._sync_native_console_transcript(force=True),
+            exclusive=True,
+            group="console-held-slots",
+        )
+
+    def release_unproven_tool_slot(self, message_id: str) -> bool:
+        """Return only the tool slot; the tool's workspace stays held."""
+        from tldw_chatbook.Chat.console_unproven_cleanup import (
+            release_unproven_tool_slot,
+        )
+
+        controller = self._console_chat_controller
+        return controller is not None and release_unproven_tool_slot(
+            controller, message_id
         )
 
     def console_turn_activity_abandon_action(self) -> str:
@@ -1113,7 +1525,9 @@ class ConsoleAgentController:
         sub-agent, that run's durable record) via the Console agent bridge --
         the same bridge whose ``AgentRunsDB`` backs resume re-derivation, so
         this always reflects the latest known state without any extra event
-        plumbing (the 0.2s Console poll re-calls this on every tick).
+        plumbing: every 0.2s poll tick reads this (with the fleet rows) as a
+        projection input and re-renders the rail on the tick it changes
+        (``config_sync._projection_inputs``, TASK-33620.15.1).
 
         Finding B: none of this text is escaped -- every string returned
         here is rendered into a ``markup=False`` Static (see the compose
@@ -1154,7 +1568,7 @@ class ConsoleAgentController:
             self._console_agent_drilldown_conversation_id = conversation_id
         drill = self._console_agent_drilldown_run_id
         if drill:
-            record = bridge.subagent_run(drill)
+            record = self._drilled_run_record(bridge, drill)
             if record is not None and record.get("conversation_id") == conversation_id:
                 # Finding A (review round 2): this used to slice the raw
                 # `summary`/`result` field to a hardcoded 80 characters,
@@ -1247,7 +1661,7 @@ class ConsoleAgentController:
             # test double that only implements ``live_snapshot``.
             historical = getattr(bridge, "historical_snapshot", None)
             if historical is not None:
-                snapshot = historical(conversation_id)
+                snapshot = self._presentation_historical_snapshot(bridge, conversation_id)
         status = f"Agent: {snapshot.status}"
         if snapshot.status == "running":
             status = f"Agent: running · step {snapshot.step}"
@@ -1368,14 +1782,20 @@ class ConsoleAgentController:
         worker = get_current_worker()
         run_id = None
         try:
-            run_id = bridge.resolve_run_log_target(selection[0], selection[1])
-            available = bool(
-                run_id
-                and not worker.is_cancelled
-                and bridge.run_log_available(
-                    run_id, cancelled=lambda: worker.is_cancelled
+            from .run_log_probe_scope import finite_stock_probe
+
+            def read():
+                nonlocal run_id
+                run_id = bridge.resolve_run_log_target(selection[0], selection[1])
+                return bool(
+                    run_id
+                    and not worker.is_cancelled
+                    and bridge.run_log_available(
+                        run_id, cancelled=lambda: worker.is_cancelled
+                    )
                 )
-            )
+
+            available = finite_stock_probe(bridge, read)
         except Exception as error:  # noqa: BLE001 - optional log reads fail closed.
             logger.error("Run-log availability failed ({})", type(error).__name__)
             available = False
@@ -1505,17 +1925,35 @@ class ConsoleAgentController:
         )
 
         bridge = self._ensure_console_agent_bridge()
-        conversation_id = self._progress_owner_id()
-        native_session_id = self._console_chat_controller.store.active_session_id
-        store = getattr(bridge, "message_store", None)
-        inbox = store.get_inbox(conversation_id) if store and conversation_id else None
+        controller = self._console_chat_controller
+        if controller is None:
+            return
+        native = controller.store
+        native_session_id = native.active_session_id
+        conversation_id = (
+            native.progress_owner_id(native_session_id) if native_session_id else None
+        )
+        store = None
+        inbox = None
+
+        def prepare() -> None:
+            nonlocal inbox, store
+            store = getattr(bridge, "message_store", None)
+            native.prepare_progress_inbox(native_session_id, message_store=store)
+            with native.progress_owner_scope(
+                native_session_id, message_store=store
+            ) as owner:
+                if owner != conversation_id:
+                    raise MessageError("unavailable")
+                inbox = store.get_inbox(owner) if store and owner else None
 
         def require_current_owner() -> None:
             if (
                 inbox is None
                 or not self._screen.is_mounted
-                or self._console_chat_controller.store.active_session_id
-                != native_session_id
+                or self._console_chat_controller is None
+                or self._console_chat_controller.store is not native
+                or native.active_session_id != native_session_id
                 or self._progress_owner_id() != conversation_id
                 or store.get_inbox(conversation_id) is not inbox
             ):
@@ -1535,6 +1973,7 @@ class ConsoleAgentController:
                     conversation_id=conversation_id,
                     load=load,
                     discard=discard,
+                    prepare=prepare,
                 )
             )
 
@@ -1648,7 +2087,15 @@ class ConsoleAgentController:
         fleet_line = self._console_agent_fleet_summary_line()
         back_visible = bool(self._console_agent_drilldown_run_id)
         try:
-            section_open = self._current_console_rail_state().agent_open
+            # TASK-36571.1: the open state alone. The whole rail state built
+            # the Inspector state (and, first in each projection, the whole
+            # workspace context) for this one flag.
+            read_open = self._current_agent_section_open_accessor
+            section_open = (
+                read_open()
+                if read_open is not None
+                else self._current_console_rail_state().agent_open
+            )
         except (AttributeError, NoActiveAppError):
             # A bare/unmounted screen (several tests construct
             # `ChatScreen(app)` directly with no active Textual app
@@ -1697,12 +2144,13 @@ class ConsoleAgentController:
            THIS process -- real per-child status, plus ``started_at``/
            ``finished_at`` (monotonic floats), which is the only source
            that can render an "elapsed" segment.
-        2. ``bridge.historical_snapshot(conversation_id).subagents``: the
-           durable, DB-re-derived fallback for a resumed conversation (no
-           live coordinator this process has ever seen) -- cached by the
-           bridge itself, so this costs no extra DB round trip beyond what
-           ``_console_agent_section_lines`` already pays each tick.
-        3. ``bridge.subagent_runs(conversation_id)``: a last-resort raw-
+        2. The exact standard bridge's process-owned setup or bound running
+           primary snapshot, including a meaningful empty child list.
+        3. ``bridge.historical_snapshot(conversation_id).subagents``: the
+           durable fallback for a resumed or terminal conversation. Exact file-backed
+           bridges share a finite owned projection with the overview; cold
+           reads defer instead of admitting database work on the UI thread.
+        4. ``bridge.subagent_runs(conversation_id)``: a last-resort raw-
            record fallback for a bridge stub that implements only the
            oldest surface (no ``historical_snapshot``) -- several test
            doubles in ``Tests/UI/test_console_agent_rail.py`` predate
@@ -1721,9 +2169,17 @@ class ConsoleAgentController:
         """
         bridge = self._ensure_console_agent_bridge()
         if bridge is None:
+            self.release_historical_presentation()
             return ()
         conversation_id = self._current_console_rail_conversation_id() or ""
         if not conversation_id:
+            state = self._console_historical_read
+            if state is not None and (
+                state["key"][0] is not bridge
+                or state["key"]
+                != self._historical_presentation_key(bridge, conversation_id)
+            ):
+                self.release_historical_presentation()
             return ()
         fleet_snapshot = getattr(bridge, "fleet_snapshot", None)
         handles = fleet_snapshot(conversation_id) if fleet_snapshot is not None else []
@@ -1742,12 +2198,38 @@ class ConsoleAgentController:
                 )
                 for handle in handles
             )
+        from ...Chat.console_agent_bridge import ConsoleAgentBridge
+        from ...DB.AgentRuns_DB import AgentRunsDB
+
+        database = getattr(bridge, "_db", None)
+        if (
+            type(bridge) is ConsoleAgentBridge
+            and type(database) is AgentRunsDB
+            and not database.is_memory_db
+        ):
+            live = bridge.live_snapshot(conversation_id)
+            established = (
+                live.status == "setup"
+                and bridge._setup_started_at.get(conversation_id) is not None
+            ) or (
+                live.status == "running"
+                and bool(bridge.live_primary_run_id(conversation_id))
+            )
+            if established:
+                # Empty is meaningful for this actual process-owned turn.
+                # Previous durable children must not overlay current setup.
+                return tuple(
+                    _fleet_row_from_summary(summary, index)
+                    for index, summary in enumerate(live.subagents)
+                )
         historical_snapshot = getattr(bridge, "historical_snapshot", None)
         if historical_snapshot is not None:
             return tuple(
                 _fleet_row_from_summary(summary, index)
                 for index, summary in enumerate(
-                    historical_snapshot(conversation_id).subagents
+                    self._presentation_historical_snapshot(
+                        bridge, conversation_id
+                    ).subagents
                 )
             )
         subagent_runs = getattr(bridge, "subagent_runs", None)
@@ -1756,6 +2238,7 @@ class ConsoleAgentController:
         return tuple(
             _fleet_row_from_record(record) for record in subagent_runs(conversation_id)
         )
+
 
     def _console_agent_fleet_token_total(self) -> int:
         """Sum the active conversation's LIVE fleet's run-budget counters.
@@ -2092,6 +2575,187 @@ class ConsoleAgentController:
             group="console-sync",
         )
 
+    def open_fleet_section_for_rows(
+        self, fleet_section: ConsoleInspectorSection, body: Any
+    ) -> None:
+        """Open the Inspector's fleet section for a busy window's first rows.
+
+        TASK-41959. Behind a closed rail the section's ``scroll_on_expand``
+        reveal scrolls nothing, and the section sits below the Sources tray,
+        Library search and Scope row. The section is kept here and revealed
+        by ``reveal_fleet_after_rail_auto_open`` when the Inspector next opens
+        itself while sub-agents are running.
+
+        Args:
+            fleet_section: The mounted ``#console-agent-section-subagents``.
+            body: The rail's scrolling body, ``#console-inspector-rail-body``.
+        """
+        hidden = any(
+            node.display is False for node in fleet_section.ancestors_with_self
+        )
+        self._fleet_reveal_owed = (fleet_section, body) if hidden else None
+        fleet_section.set_open(True)
+
+    def cancel_fleet_reveal(self) -> None:
+        """Stand the fleet reveal down for good: the user acted in the rail."""
+        self._fleet_reveal_token += 1
+        self._fleet_reveal_owed = None
+        self._fleet_replay = None
+
+    def reveal_fleet_after_rail_auto_open(self, rail_state: ConsoleRailState) -> None:
+        """Scroll the fleet section into view when the Inspector opens itself.
+
+        Runs at the screen's rail-becomes-visible seam. Any time the Inspector
+        opens itself while sub-agents are running -- the fleet's own opening,
+        a launch's, or the one when the user closes the Context rail in a
+        window too narrow for both -- the owed reveal runs once, because the
+        rail opened without being asked. A rail the user opened
+        (``preferred_right_open``) keeps its scroll: the owed reveal is
+        dropped, not replayed.
+
+        Args:
+            rail_state: The state that just made the rail visible.
+        """
+        owed, self._fleet_reveal_owed = self._fleet_reveal_owed, None
+        if owed is None or rail_state.preferred_right_open:
+            return
+        section, body = owed
+        self._fleet_reveal_token += 1
+        self._schedule_fleet_reveal(
+            _FleetReveal(
+                section=section,
+                body=body,
+                token=self._fleet_reveal_token,
+                gestures=body.user_gestures,
+                inner=body.inner_scroll_state(),
+                offset=body.scroll_y,
+                deadline=_fleet_reveal_clock() + FLEET_REVEAL_REPLAY_SECONDS,
+                replays_left=FLEET_REVEAL_REPLAY_LIMIT,
+            )
+        )
+
+    def replay_fleet_reveal(
+        self,
+        environment_section: ConsoleInspectorSection,
+        tasks_section: ConsoleInspectorSection,
+    ) -> None:
+        """Redo the reveal after one of the opening's Environment landings.
+
+        Opening the rail starts the Environment fetch: its local tier, then
+        the PR and its checks, grow the sections above and pushed the fleet's
+        rows and "View all runs" back below the fold. A landing within
+        ``FLEET_REVEAL_REPLAY_SECONDS`` of the reveal redoes it, and only while
+        the rail is open, still the one that opened itself, and the user has
+        done nothing in it. Landings that change nothing (the poll, a focus
+        regain, a TTL re-land) find the fleet in view and spend nothing; at
+        most ``FLEET_REVEAL_REPLAY_LIMIT`` replays scroll.
+
+        Args:
+            environment_section: The landed Environment section.
+            tasks_section: The landed Tasks section. Both queued any rebuild
+                with ``call_next``, so the reveal waits behind them.
+        """
+        replay, self._fleet_replay = self._fleet_replay, None
+        rail_state = self._screen._last_console_rail_state
+        if (
+            replay is None
+            or replay.replays_left < 1
+            or _fleet_reveal_clock() > replay.deadline
+            or rail_state is None
+            or not rail_state.right_open
+            or rail_state.preferred_right_open
+            or not self._fleet_reveal_current(replay)
+        ):
+            return
+        environment_section.call_next(
+            tasks_section.call_next,
+            self._schedule_fleet_reveal,
+            replace(replay, spends=True),
+        )
+
+    def _fleet_reveal_current(self, reveal: _FleetReveal) -> bool:
+        """Whether ``reveal`` may still scroll.
+
+        It may not once it was cancelled or superseded, the sub-agents
+        finished, the user acted in the rail body, or an offset moved: the
+        body's own from the one the reveal knows, or a scroll area's inside
+        it (the user scrolled). A reveal that may not scroll arms no replay,
+        so the stand-down is for good.
+        """
+        return (
+            reveal.token == self._fleet_reveal_token
+            and self._screen._console_fleet_rows_present
+            and reveal.body.user_gestures == reveal.gestures
+            and reveal.body.scroll_y == reveal.offset
+            and not reveal.body.inner_scrolled_since(reveal.inner)
+        )
+
+    def _schedule_fleet_reveal(self, reveal: _FleetReveal) -> None:
+        """Scroll the section into view once the opened rail has laid it out.
+
+        Queued behind any rebuild the section has (the opening's held one,
+        TASK-37000), then after the refresh that lays it out. The offset the
+        scroll leaves is what a later landing compares against.
+        """
+        section, body = reveal.section, reveal.body
+        armed = False
+        # Real time, not `_fleet_reveal_clock`: a hold ends in wall-clock time,
+        # and the frozen test clock would never reach the cap.
+        hold_cap = time.monotonic() + FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS
+
+        def arm(replays_left: int) -> None:
+            # Once per reveal: `scroll_to_widget` hands `on_complete` to every
+            # scrolling ancestor, and a late duplicate re-armed a replay a
+            # landing had already used. Nor after a cancel: the opening's
+            # late `on_complete` must not re-arm a stood-down reveal.
+            nonlocal armed
+            if not armed and reveal.token == self._fleet_reveal_token:
+                armed = True
+                self._fleet_replay = replace(
+                    reveal, offset=body.scroll_y, replays_left=replays_left
+                )
+
+        def run(attempts: int) -> None:
+            if not self._fleet_reveal_current(reveal):
+                return
+            # Wait for the layout. With no region yet it has not reached the
+            # section: the normal case when a landing arrived while the rail
+            # was hidden, since the opening rebuilds inside `batch_update`,
+            # where `Screen._on_idle` runs after-refresh callbacks without a
+            # layout. While the rail still re-fits its caps, a long Sources
+            # list is about to shrink and move the section up. Attempts made
+            # while paints are held (wide windows spent 15 of 20 that way)
+            # do not count, up to `FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS`.
+            if (not section.region or body.layout_settling()) and attempts > 1:
+                if _paints_held(section.app) and time.monotonic() < hold_cap:
+                    # Re-check on a short timer: under a hold, `Screen._on_idle`
+                    # runs after-refresh callbacks at once, so `call_after_refresh`
+                    # spun the loop (2,549 runs in a 0.5 s hold).
+                    section.set_timer(0.02, partial(run, attempts))
+                else:
+                    section.call_after_refresh(run, attempts - 1)
+                return
+            if not section.region:
+                return  # never laid out (the rail closed again): nothing to show
+            # A section taller than the body is in view once its top part
+            # fills the window: that is all `scroll_visible` would show.
+            window = body.content_region
+            if window.contains_region(section.region.crop_size(window.size)):
+                arm(reveal.replays_left)  # in view: nothing to scroll or spend
+                return
+            spent = reveal.replays_left - (1 if reveal.spends else 0)
+            # Minimal scroll, not `top=True`: the rail's first layouts still
+            # move the rows above (a scrollbar narrows it, the tray's cap
+            # re-fits), and a header pinned to the top was pushed out.
+            # `immediate`, so `arm` reads the offset the scroll left.
+            section.scroll_visible(
+                animate=False, immediate=True, on_complete=lambda: arm(spent)
+            )
+
+        # ponytail: a fixed 20-refresh bound; a reveal that never lays out
+        # just stops.
+        section.call_next(section.call_after_refresh, run, 20)
+
     def _apply_fleet_agent_section_auto_open(
         self, rail_state: ConsoleRailState
     ) -> ConsoleRailState:
@@ -2137,17 +2801,33 @@ class ConsoleAgentController:
         touches the persisted preference -- only the transient flag and the
         returned dataclass change.
         """
+        agent_open = self._fleet_agent_section_open(rail_state.agent_open)
+        if agent_open == rail_state.agent_open:
+            return rail_state
+        return replace(rail_state, agent_open=agent_open)
+
+    def _fleet_agent_section_open(self, agent_open: bool) -> bool:
+        """The Agent section's rendered open state given its stored preference.
+
+        ``_apply_fleet_agent_section_auto_open``'s rule on the flag alone
+        (TASK-36571.1), so the Agent section's own sync need not build the
+        whole rail state to learn it.
+
+        Args:
+            agent_open: The stored preference's ``agent_open``.
+
+        Returns:
+            True when the section renders open.
+        """
         fleet_line = self._console_agent_fleet_summary_line()
         if not fleet_line:
             # Fleet is quiet: release any sticky dismissal so the NEXT busy
             # window auto-opens again (TASK-915 AC2).
             self._agent_section_user_dismissed_while_busy = False
-            return rail_state
-        if rail_state.agent_open:
-            return rail_state
-        if self._agent_section_user_dismissed_while_busy:
-            return rail_state
-        return replace(rail_state, agent_open=True)
+            return agent_open
+        if agent_open:
+            return True
+        return not self._agent_section_user_dismissed_while_busy
 
     def _console_subagent_counts_refresh_needed(self, row_ids: frozenset) -> bool:
         """Decide whether the sub-agent badge-count cache needs a DB round trip.
@@ -2161,7 +2841,10 @@ class ConsoleAgentController:
            rows may need counts we have never cached.
         2. A run is actively streaming/validating/retrying for this
            screen -- a just-spawned sub-agent's count should show up
-           promptly rather than wait out the full TTL.
+           promptly rather than wait out the full TTL. The run's first sync
+           refreshes, then at most once per
+           ``CONSOLE_SUBAGENT_COUNTS_ACTIVE_REFRESH_SECONDS``, and the first
+           idle sync after it once more (TASK-33620.15).
         3. The cache has aged past ``CONSOLE_SUBAGENT_COUNTS_CACHE_TTL_SECONDS``
            -- a fallback bound covering counts that changed from a
            different Console session/tab or a resumed run, where neither
@@ -2185,14 +2868,25 @@ class ConsoleAgentController:
 
         if row_ids != self._console_subagent_counts_cache_row_ids:
             return True
-        controller = self._console_chat_controller
-        if (
-            controller is not None
-            and controller.run_state.status in CONSOLE_ACTIVE_RUN_STATUSES
-        ):
-            return True
         age = time.monotonic() - self._console_subagent_counts_cache_at
-        return age >= CONSOLE_SUBAGENT_COUNTS_CACHE_TTL_SECONDS
+        if self._console_run_active(CONSOLE_ACTIVE_RUN_STATUSES):
+            # TASK-33620.15: the run's first sync refreshes, then at most once
+            # a second -- not every sync (the 0.2 s tick plus each event).
+            return (
+                not self._console_subagent_counts_cache_during_run
+                or age >= CONSOLE_SUBAGENT_COUNTS_ACTIVE_REFRESH_SECONDS
+            )
+        # The first idle sync after a run refreshes once: its last counts can
+        # be up to a second old. Then the next active sync is a new run's first.
+        return (
+            self._console_subagent_counts_cache_during_run
+            or age >= CONSOLE_SUBAGENT_COUNTS_CACHE_TTL_SECONDS
+        )
+
+    def _console_run_active(self, active_statuses: Iterable[Any]) -> bool:
+        """Whether the viewed session's run is in one of ``active_statuses``."""
+        controller = self._console_chat_controller
+        return controller is not None and controller.run_state.status in active_statuses
 
     def _console_subagent_counts_for_rows(
         self,
@@ -2220,16 +2914,551 @@ class ConsoleAgentController:
         """
         if bridge is None:
             return {}
+        rows = tuple(rows)
         row_ids = frozenset(
             cid for row in rows if (cid := getattr(row, "conversation_id", None))
         )
+        self._console_subagent_counts_last = (bridge, rows, row_ids)
+        from ...DB.AgentRuns_DB import AgentRunsDB
+
+        database = getattr(bridge, "_db", None)
+        if type(database) is AgentRunsDB and not database.is_memory_db:
+            if self._agent_runs_reads_closed():
+                state = self._console_subagent_counts_read.get(row_ids)
+                return state["values"] if state is not None else {}
+            authority = getattr(self.app_instance, "chachanotes_db", None)
+            query, query_definition, query_key, stock_query = (
+                self._subagent_count_query(bridge, database)
+            )
+            key = (
+                bridge,
+                row_ids,
+                self._subagent_count_live_token(
+                    bridge, row_ids, stock_query=stock_query
+                ),
+                authority,
+                query_key,
+                database,
+            )
+            owner = self._console_subagent_counts_read_owner
+            if owner is None or owner[0] is not bridge or owner[1] is not authority:
+                self._console_subagent_counts_read.clear()
+                self._console_subagent_counts_read_owner = (bridge, authority)
+            state = self._console_subagent_counts_read.get(row_ids)
+            if state is None or state["key"] != key:
+                state = {
+                    "key": key,
+                    "values": {},
+                    "pending": False,
+                    "at": 0.0,
+                    "database": authority,
+                    "query": query,
+                    # Keep the original function/Code/namespace alive while its
+                    # identity IDs participate in the pending input key.
+                    "query_definition": query_definition,
+                    "stock_query": stock_query,
+                }
+                self._console_subagent_counts_read[row_ids] = state
+                # Browser and workspace projections may alternate subsets.
+                # Keep their pending owners rather than cancelling each other;
+                # this small process-local memo contains only IDs and counts.
+                while (
+                    len(self._console_subagent_counts_read)
+                    > _SUBAGENT_COUNTS_ROW_SET_CACHE_LIMIT
+                ):
+                    self._console_subagent_counts_read.pop(
+                        next(iter(self._console_subagent_counts_read))
+                    )
+            # Live run/child/owner tokens invalidate immediately; unchanged
+            # display counts share the existing two-second observation window.
+            from ..Screens.chat_screen import (
+                CONSOLE_SUBAGENT_COUNTS_CACHE_TTL_SECONDS,
+            )
+
+            ttl = CONSOLE_SUBAGENT_COUNTS_CACHE_TTL_SECONDS
+            if (
+                row_ids
+                and not state["pending"]
+                and (not state["at"] or time.monotonic() - state["at"] >= ttl)
+            ):
+                state["pending"] = True
+                self.run_worker(
+                    self._load_subagent_counts(bridge, database, state),
+                    exclusive=False,
+                    group="console-subagent-counts",
+                )
+            return state["values"]
         if self._console_subagent_counts_refresh_needed(row_ids):
+            from ..Screens.chat_screen import CONSOLE_ACTIVE_RUN_STATUSES
+
             self._console_subagent_counts_cache = (
                 bridge.subagent_counts(list(row_ids)) if row_ids else {}
             )
             self._console_subagent_counts_cache_row_ids = row_ids
             self._console_subagent_counts_cache_at = time.monotonic()
+            self._console_subagent_counts_cache_during_run = self._console_run_active(
+                CONSOLE_ACTIVE_RUN_STATUSES
+            )
         return self._console_subagent_counts_cache
+
+    def release_historical_presentation(self) -> None:
+        """Drop the historical read and the rows kept for its re-key (TASK-39044)."""
+        self._console_historical_read = None
+        self._console_historical_kept = None
+
+    @staticmethod
+    def _historical_owner(key: tuple) -> tuple:
+        """The key's owner and chat fields: all but the config and live status."""
+        return key[:3] + key[4:9]
+
+    def _renew_due_subagent_counts(self) -> None:
+        """Re-read the last count read's rows once that read is due, as a build would.
+
+        TASK-36571.1 review: idle, the Console's syncs built the workspace
+        context, and each build's ``_console_subagent_counts_for_rows`` call
+        re-read aged counts (the off-loop read publishes a change). The
+        cheaper reads that replaced those builds call this instead. It checks
+        the read's own TTL rule first, so fresh counts cost no live-token pass.
+        """
+        last = self._console_subagent_counts_last
+        if last is None or not last[2] or last[0] is not self._console_agent_bridge:
+            return
+        bridge, rows, row_ids = last
+        state = self._console_subagent_counts_read.get(row_ids)
+        if state is None:
+            due = self._console_subagent_counts_refresh_needed(row_ids)
+        else:
+            from ..Screens.chat_screen import CONSOLE_SUBAGENT_COUNTS_CACHE_TTL_SECONDS
+
+            due = not state["pending"] and (
+                not state["at"]
+                or time.monotonic() - state["at"]
+                >= CONSOLE_SUBAGENT_COUNTS_CACHE_TTL_SECONDS
+            )
+        if due:
+            self._console_subagent_counts_for_rows(bridge, rows)
+
+    def _historical_presentation_key(self, bridge: Any, conversation_id: str) -> tuple:
+        """Capture only process-local source and display ownership identities."""
+        from tldw_chatbook import config
+
+        store = getattr(self._screen, "_console_chat_store", None)
+        session_id = getattr(store, "active_session_id", None)
+        owner = (
+            next((item for item in store.sessions() if item.id == session_id), None)
+            if store is not None
+            else None
+        )
+        live = bridge.live_snapshot(conversation_id)
+        return (
+            bridge,
+            bridge._db,
+            getattr(self.app_instance, "chachanotes_db", None),
+            config.current_config_identity(),
+            store,
+            session_id,
+            getattr(owner, "workspace_id", None),
+            conversation_id,
+            bridge.run_log_target_token(conversation_id),
+            live.status,
+            tuple((child.run_id, child.status) for child in live.subagents),
+        )
+
+
+    @contextmanager
+    def tick_reads_shared(self) -> Iterator[None]:
+        """Read the drilled sub-agent run once for one synchronous poll tick.
+
+        TASK-33620.15.1.1: the config-sync cadence reads the rail's section
+        lines as a projection input on every tick, and a tick that projects
+        computes them again to render them. While drilled into a sub-agent
+        each computation read that run's durable record, so a projecting
+        tick read it twice. The tick (``config_sync.project_console_tick``)
+        runs both inside this scope, which hands the render the durable
+        record the input read, so the lines it renders come from the record
+        the cadence recorded. Only that record is shared: the live-slot
+        fallback (``live_run_snapshot``, used while the record has no steps
+        yet) is still read on each computation, and the next tick
+        re-projects whatever moved. Nothing awaits inside a tick; outside
+        one, every computation reads the record afresh, as before.
+        """
+        if self._tick_drill_reads is not None:  # The outer tick owns them.
+            yield
+            return
+        self._tick_drill_reads = []
+        try:
+            yield
+        finally:
+            self._tick_drill_reads = None
+
+    def _drilled_run_record(self, bridge: Any, run_id: str) -> Any:
+        """``bridge.subagent_run(run_id)``, read once per poll tick."""
+        reads = self._tick_drill_reads
+        if reads is None:
+            return bridge.subagent_run(run_id)
+        for owner, read_id, record in reads:
+            if owner is bridge and read_id == run_id:
+                return record
+        record = bridge.subagent_run(run_id)
+        reads.append((bridge, run_id, record))
+        return record
+
+    @contextmanager
+    def historical_reads_held(self) -> Iterator[None]:
+        """Read the rail's presentation without starting a cold historical read.
+
+        For the config-sync cadence's input read (TASK-33620.15.1): the
+        projection after it starts that read, as before the cadence, so the
+        read's publication (the fleet sync and the Environment refresh it
+        nudges) does not run ahead of a deferred projection's replay.
+        """
+        self._historical_reads_held = True
+        try:
+            yield
+        finally:
+            self._historical_reads_held = False
+
+    def _presentation_historical_snapshot(
+        self, bridge: Any, conversation_id: str
+    ) -> Any:
+        """Share one finite historical read across rail and fleet presentation."""
+        from ...Chat.console_agent_bridge import AgentLiveSnapshot, ConsoleAgentBridge
+        from ...DB.AgentRuns_DB import AgentRunsDB
+
+        database = getattr(bridge, "_db", None)
+        if (
+            type(bridge) is not ConsoleAgentBridge
+            or type(database) is not AgentRunsDB
+            or database.is_memory_db
+        ):
+            self.release_historical_presentation()
+            return bridge.historical_snapshot(conversation_id)
+        key = self._historical_presentation_key(bridge, conversation_id)
+        state = self._console_historical_read
+        if self._agent_runs_reads_closed():
+            same = state is not None and self._historical_owner(
+                state["key"]
+            ) == self._historical_owner(key)
+            return (same and (state["value"] or state.get("stale"))) or (
+                AgentLiveSnapshot()
+            )
+        if self._historical_reads_held:
+            current = state is not None and state["key"] == key
+            return (current and state["value"]) or AgentLiveSnapshot()
+        if state is None or state["key"] != key:
+            # TASK-39044: a re-read for the same owner and chat (a config
+            # write or a child's status change re-keys it) keeps showing the
+            # last rows until it lands. Blank rows reset the fleet flags, so
+            # a collapsed Agents section reopened and the rail scrolled.
+            owner = self._historical_owner(key)
+            stale = None
+            if state is not None and self._historical_owner(state["key"]) == owner:
+                stale = state["value"] or state.get("stale")
+            kept, self._console_historical_kept = self._console_historical_kept, None
+            if stale is None and kept is not None and kept[0] == owner:
+                stale = kept[1]
+            state = {"key": key, "value": None, "pending": False, "stale": stale}
+            self._console_historical_read = state
+        if state["value"] is None and not state["pending"]:
+            state["pending"] = True
+            state["worker"] = self.run_worker(
+                self._load_historical_presentation(
+                    bridge, database, conversation_id, state
+                ),
+                exclusive=False,
+                group="console-agent-history",
+            )
+        return state["value"] or state.get("stale") or AgentLiveSnapshot()
+
+
+    async def _load_historical_presentation(
+        self, bridge: Any, database: Any, conversation_id: str, state: dict
+    ) -> None:
+        """Retire the captured callback before any current-owner publication."""
+        import asyncio
+
+        from ...DB.base_db import run_owned_db_call
+
+        try:
+            operation = run_owned_db_call(
+                database,
+                bridge._derive_historical_snapshot,
+                conversation_id,
+                database=database,
+            )
+            try:
+                worker = asyncio.create_task(operation)
+            except BaseException:
+                # A factory may issue this exact coroutine before raising.
+                # Do not cancel its Task: the original to_thread callback must
+                # physically retire before the defining owner returns its error.
+                issued = tuple(
+                    task for task in asyncio.all_tasks(asyncio.get_running_loop())
+                    if task.get_coro() is operation
+                )
+                if not issued:
+                    operation.close()
+                for task in issued:
+                    while not task.done():
+                        try:
+                            await asyncio.shield(task)
+                        except asyncio.CancelledError:
+                            continue
+                        except BaseException:  # noqa: BLE001 - preserve the original factory error after its issued work settles.
+                            break
+                    if not task.cancelled():
+                        task.exception()
+                raise
+            try:
+                try:
+                    value = await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    while not worker.done():
+                        try:
+                            await asyncio.shield(worker)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:  # noqa: BLE001 - retain cancellation identity.
+                            break
+                    if not worker.cancelled():
+                        worker.exception()
+                    raise
+                current_key = self._historical_presentation_key(bridge, conversation_id)
+                same_owner = (
+                    self._console_agent_bridge is bridge
+                    and (self._current_console_rail_conversation_id() or "")
+                    == conversation_id
+                )
+                if (
+                    self._console_historical_read is not state
+                    or not same_owner
+                    or state["key"] != current_key
+                ):
+                    if self._console_historical_read is state:
+                        self._console_historical_read = None
+                        # The key moved during this read (a config write, or
+                        # a live or child status change): the next re-key
+                        # still shows these rows (TASK-39044).
+                        if same_owner and self._historical_owner(
+                            state["key"]
+                        ) == self._historical_owner(current_key):
+                            self._console_historical_kept = (
+                                self._historical_owner(current_key),
+                                value,
+                            )
+                            # Nothing else is bound to ask again: request
+                            # the sync that re-keys and re-reads.
+                            repaint = getattr(
+                                self._screen, "_request_console_agent_fleet_sync", None
+                            )
+                            if callable(repaint):
+                                repaint()
+                    return
+                state["value"] = value
+            except asyncio.CancelledError:
+                if self._console_historical_read is state:
+                    self.release_historical_presentation()
+                raise
+            except Exception:  # noqa: BLE001 - failed historical reads remain retryable.
+                return
+        finally:
+            state["pending"] = False
+        from ...Chat.console_agent_bridge import AgentLiveSnapshot
+
+        if value == AgentLiveSnapshot() and not state.get("stale"):
+            return
+        repaint = getattr(self._screen, "_request_console_agent_fleet_sync", None)
+        if callable(repaint):
+            repaint()
+        else:
+            self.run_worker(self._sync_native_console_chat_ui, exclusive=False)
+
+
+    @staticmethod
+    def _subagent_count_query(bridge: Any, database: Any) -> tuple:
+        """Capture one selected callable and its disposable semantic identity."""
+        import inspect
+        from types import FunctionType, MethodType
+
+        from ...Chat.console_agent_bridge import _SUBAGENT_BADGE_COUNT_CALLBACK
+        from ...DB.AgentRuns_DB import _CONVERSATION_SUBAGENT_COUNT_CALLBACK
+
+        def definition_current(receiver, record):
+            owner, name, function, code, namespace, lookup, dictionary = record
+            return (
+                type(receiver) is owner
+                and inspect.getattr_static(owner, "__getattribute__") is lookup
+                and inspect.getattr_static(owner, "__dict__") is dictionary
+                and inspect.getattr_static(owner, "__getattr__", None) is None
+                and inspect.getattr_static(receiver, name, None) is function
+                and function.__code__ is code
+                and function.__globals__ is namespace
+            )
+
+        def bound_current(method, receiver, record):
+            return (
+                type(method) is MethodType
+                and method.__self__ is receiver
+                and method.__func__ is record[2]
+            )
+
+        bridge_record = _SUBAGENT_BADGE_COUNT_CALLBACK
+        database_record = _CONVERSATION_SUBAGENT_COUNT_CALLBACK
+        bridge_stock = definition_current(bridge, bridge_record)
+        bridge_query = bridge.subagent_counts
+        bridge_stock = bridge_stock and bound_current(
+            bridge_query, bridge, bridge_record
+        )
+        database_stock = definition_current(database, database_record)
+        query = (
+            database.count_subagents_by_conversation if bridge_stock else bridge_query
+        )
+        stock = (
+            bridge_stock
+            and database_stock
+            and bound_current(query, database, database_record)
+        )
+        if type(query) is MethodType:
+            receiver, function = query.__self__, query.__func__
+        elif type(query) is FunctionType:
+            receiver, function = None, query
+        else:
+            # Preserve arbitrary callable ABI without probing its properties.
+            receiver = query
+            function = inspect.getattr_static(type(query), "__call__", None)
+        code = function.__code__ if type(function) is FunctionType else None
+        namespace = function.__globals__ if type(function) is FunctionType else None
+        definition = receiver, function, code, namespace
+        return query, definition, tuple(id(item) for item in definition), stock
+
+
+    @staticmethod
+    def _subagent_count_live_token(
+        bridge: Any, row_ids: frozenset[str], *, stock_query: bool = False
+    ) -> tuple:
+        """Read process-local run/child identities without database work."""
+        import inspect
+        from types import MethodType
+
+        from ...Chat.console_agent_bridge import (
+            _SUBAGENT_BADGE_LIVE_CALLBACKS,
+            ConsoleAgentBridge,
+        )
+
+        lookup, dictionary, callbacks = _SUBAGENT_BADGE_LIVE_CALLBACKS
+        stock = (
+            type(bridge) is ConsoleAgentBridge
+            and inspect.getattr_static(ConsoleAgentBridge, "__getattribute__") is lookup
+            and inspect.getattr_static(ConsoleAgentBridge, "__dict__") is dictionary
+            and inspect.getattr_static(ConsoleAgentBridge, "__getattr__", None) is None
+            and all(
+                inspect.getattr_static(bridge, name, None) is function
+                and function.__code__ is code
+                and function.__globals__ is namespace
+                for name, function, code, namespace in callbacks
+            )
+        )
+        snapshot = getattr(bridge, "live_snapshot", None)
+        target = getattr(bridge, "run_log_target_token", None)
+        stock = stock and all(
+            type(method) is MethodType
+            and method.__self__ is bridge
+            and method.__func__ is record[1]
+            for method, record in zip((snapshot, target), callbacks)
+        )
+        # Primary turn/run publication cannot change the sub-agent-only count.
+        # Custom callbacks keep their preceding primary-token contract.
+        if stock and stock_query:
+            target = None
+        return tuple(
+            (
+                cid,
+                target(cid) if callable(target) else None,
+                tuple(
+                    (getattr(child, "run_id", None), getattr(child, "handle_id", None))
+                    for child in getattr(snapshot(cid), "subagents", ())
+                )
+                if callable(snapshot)
+                else (),
+            )
+            for cid in sorted(row_ids)
+        )
+
+
+    async def _load_subagent_counts(
+        self, bridge: Any, database: Any, state: dict
+    ) -> None:
+        """Retire a finite worker read before publishing to its exact input owner."""
+        import asyncio
+
+        from ...DB.base_db import run_owned_db_call
+
+        operation = run_owned_db_call(
+            database,
+            state["query"],
+            list(state["key"][1]),
+        )
+        try:
+            if state.get("stock_query", False):
+                # The stock finite worker owns its callback until the native
+                # connection retires; cancellation must not detach that read.
+                worker = asyncio.Task(operation)
+                try:
+                    values = await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    while not worker.done():
+                        try:
+                            await asyncio.shield(worker)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:  # noqa: BLE001 - cancellation wins.
+                            break
+                    if not worker.cancelled():
+                        worker.exception()
+                    raise
+            else:
+                values = await operation
+        except Exception:  # noqa: BLE001 - counts remain retryable.
+            return
+        finally:
+            if self._console_subagent_counts_read.get(state["key"][1]) is state:
+                state["pending"] = False
+        if self._console_subagent_counts_read.get(state["key"][1]) is not state:
+            return
+        if (
+            self._console_agent_bridge is not bridge
+            or bridge._db is not database
+            or getattr(self.app_instance, "chachanotes_db", None)
+            is not state["database"]
+        ):
+            return
+        try:
+            _query, _definition, query_key, stock_query = self._subagent_count_query(
+                bridge, database
+            )
+        except Exception:  # noqa: BLE001 - changed custom getter remains retryable.
+            return
+        if state["key"] != (
+            bridge,
+            state["key"][1],
+            self._subagent_count_live_token(
+                bridge, state["key"][1], stock_query=stock_query
+            ),
+            getattr(self.app_instance, "chachanotes_db", None),
+            query_key,
+            database,
+        ):
+            return
+        changed = state["values"] != values
+        state["values"] = values
+        state["at"] = time.monotonic()
+        if changed:
+            self.run_worker(
+                self._sync_native_console_chat_ui_accessor(),
+                exclusive=False,
+                group="console-subagent-count-publication",
+            )
+
 
     def _inject_resume_agent_markers(
         self,
@@ -2271,7 +3500,7 @@ class ConsoleAgentController:
         if bridge is None:
             return messages
         from tldw_chatbook.Chat.console_agent_bridge import inject_resume_agent_markers
-        from tldw_chatbook.Chat.thinking_blocks import ThinkingEnvelope
+        from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingEnvelope
 
         thinking_rounds_by_owner = {
             message.persisted_message_id or message.id: frozenset(

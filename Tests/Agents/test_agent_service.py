@@ -79,6 +79,9 @@ from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 from Tests.Agents.conftest import join_fleet_children
 
+# Every real-config test keeps the same explicitly selected private source.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def fence(name, args):
     return f"```tool_call\n{json.dumps({'name': name, 'arguments': args})}\n```"
@@ -488,7 +491,9 @@ def test_catalog_schema_tokens_measures_one_complete_native_schema_set(monkeypat
 
     monkeypatch.setattr(agent_service, "estimate_tokens", estimate)
     monkeypatch.setattr(
-        agent_service, "provider_supports_native_tools", lambda _endpoint, **_kwargs: True
+        agent_service,
+        "provider_supports_native_tools",
+        lambda _endpoint, **_kwargs: True,
     )
 
     assert (
@@ -566,7 +571,7 @@ def test_first_request_plan_direct_discloses_many_compact_schemas(monkeypatch):
     )
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a: 10_000)
     monkeypatch.setattr(agent_service, "catalog_schema_tokens", lambda *_a, **_k: 999)
-    monkeypatch.setattr(agent_service, "_count_model_messages", lambda *_a, **_k: 500)
+    monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 500)
 
     plan = build_first_request_schema_plan(
         registry,
@@ -598,7 +603,7 @@ def _fleet_schema_plan(monkeypatch, *, worktree_merge_enabled: bool):
     )
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a: 10_000)
     monkeypatch.setattr(agent_service, "catalog_schema_tokens", lambda *_a, **_k: 50)
-    monkeypatch.setattr(agent_service, "_count_model_messages", lambda *_a, **_k: 500)
+    monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 500)
 
     return build_first_request_schema_plan(
         registry,
@@ -670,11 +675,12 @@ def test_first_request_plan_defers_large_or_history_cramped_catalog(monkeypatch)
     )
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a: 10_000)
     monkeypatch.setattr(agent_service, "catalog_schema_tokens", lambda *_a, **_k: 900)
+
     def count(messages, *_args, **_kwargs):
         system = str(messages[0].get("content", ""))
         return 9_000 if FIND_TOOLS_NAME in system else 9_901
 
-    monkeypatch.setattr(agent_service, "_count_model_messages", count)
+    monkeypatch.setattr(agent_service, "count_model_messages", count)
 
     plan = build_first_request_schema_plan(
         registry,
@@ -713,7 +719,7 @@ def test_first_request_plan_drops_discovery_tools_when_only_no_tool_request_fits
         rendered = str(messages[0].get("content", ""))
         return 91 if "tool_0" in rendered or FIND_TOOLS_NAME in rendered else 80
 
-    monkeypatch.setattr(agent_service, "_count_model_messages", count)
+    monkeypatch.setattr(agent_service, "count_model_messages", count)
 
     plan = build_first_request_schema_plan(
         registry,
@@ -765,7 +771,7 @@ def test_first_request_plan_counts_canvas_guidance_before_direct_disclosure(
         measured_systems.append(system)
         return 91 if "V1 supports inline HTML/CSS and classic scripts" in system else 80
 
-    monkeypatch.setattr(agent_service, "_count_model_messages", count)
+    monkeypatch.setattr(agent_service, "count_model_messages", count)
 
     plan = build_first_request_schema_plan(
         registry,
@@ -796,7 +802,7 @@ def test_first_request_plan_stops_before_provider_when_even_no_tool_request_fail
 ):
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a: 100)
     monkeypatch.setattr(agent_service, "catalog_schema_tokens", lambda *_a, **_k: 5)
-    monkeypatch.setattr(agent_service, "_count_model_messages", lambda *_a, **_k: 91)
+    monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 91)
     service, chat = make_service(db, ["must not send"])
     config = dataclasses.replace(
         CFG,
@@ -836,7 +842,7 @@ def test_first_request_plan_counts_workspace_context_note(monkeypatch):
             return 9_000
         return 9_901 if "BOUND WORKSPACE AUTHORITY" in system else 500
 
-    monkeypatch.setattr(agent_service, "_count_model_messages", count)
+    monkeypatch.setattr(agent_service, "count_model_messages", count)
 
     plan = build_first_request_schema_plan(
         registry,
@@ -869,7 +875,9 @@ def test_first_request_plan_invalid_model_limit_fails_into_discovery(
 
     monkeypatch.setattr(agent_service, "get_model_token_limit", model_limit)
     config = AgentConfig(
-        model="m", system_prompt="direct", allowed_tools=allowed,
+        model="m",
+        system_prompt="direct",
+        allowed_tools=allowed,
         budget=RunBudget(max_subagents=0),
     )
 
@@ -1387,6 +1395,48 @@ def test_child_uses_exactly_one_root_delivery_path(
     assert sum(sentinel in str(row) for row in child_first) == 1
 
 
+def test_failed_project_consent_callback_cancels_and_logs_only_its_type(
+    db, tmp_path
+):
+    """TASK-41312: a raising consent callback stays fail-closed, but not silent."""
+    from loguru import logger
+
+    candidate = StartupInstructionCandidate(
+        binding_id="binding",
+        binding_root=tmp_path,
+        locator_fingerprint="fingerprint",
+        dispatch_started_wall_ns=time.time_ns(),
+        source=None,
+        outcomes=(),
+    )
+
+    def confirm(_snapshot):
+        raise AttributeError("CONSENT-SECRET-DETAIL")
+
+    chat = ScriptedChat(["never sent"])
+    service = AgentService(
+        db=db,
+        registry=ToolCatalogRegistry(),
+        chat_call=chat,
+        startup_instruction_candidate=candidate,
+        confirm_project_instruction_dispatch=confirm,
+    )
+    messages = []
+    sink = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+    try:
+        _run_id, outcome = service.run_turn(
+            conversation_id="c-consent-raises",
+            messages=[{"role": "user", "content": "go"}],
+            config=CFG,
+            api_endpoint="openai",
+        )
+    finally:
+        logger.remove(sink)
+    assert outcome.status == agent_service.RUN_CANCELLED and not chat.calls
+    assert any("exception_type=AttributeError" in m for m in messages), messages
+    assert not any("CONSENT-SECRET-DETAIL" in m for m in messages)
+
+
 def test_native_endpoint_sends_tools_and_suppresses_fence_protocol(db):
     service, chat = make_service(
         db,
@@ -1550,12 +1600,9 @@ def test_managed_skill_proposal_schema_and_callback_are_primary_only(db):
     join_fleet_children(service)
 
     assert outcome.status == RUN_DONE
-    primary_names = {
-        row["function"]["name"] for row in chat.parent_calls[0]["tools"]
-    }
+    primary_names = {row["function"]["name"] for row in chat.parent_calls[0]["tools"]}
     child_names = {
-        row["function"]["name"]
-        for row in chat.child_calls["inspect only"][0]["tools"]
+        row["function"]["name"] for row in chat.child_calls["inspect only"][0]["tools"]
     }
     assert PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME in primary_names
     assert PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME not in child_names
@@ -1813,12 +1860,17 @@ def test_inline_spawn_capture_failure_never_links_child_to_absent_step(db, monke
     rows = db.list_runs("inline-spawn-capture", include_superseded=True)
     parent = next(row for row in rows if row["id"] == parent_id)
     child = next(row for row in rows if row["agent_kind"] == "subagent")
-    diagnostic = next(step for step in parent["steps"] if step["kind"] == "capture_failed")
+    diagnostic = next(
+        step for step in parent["steps"] if step["kind"] == "capture_failed"
+    )
     diagnostic_id = f"agent-step:{parent_id}:{diagnostic['index']}"
     assert child["spawn_event_id"] == diagnostic_id
-    assert next(
-        step for step in child["steps"] if step["kind"] == "agent_run_reserved"
-    )["parent_event_id"] == diagnostic_id
+    assert (
+        next(step for step in child["steps"] if step["kind"] == "agent_run_reserved")[
+            "parent_event_id"
+        ]
+        == diagnostic_id
+    )
 
 
 def test_spawn_propagates_workspace_note_to_child_prompt(db):
@@ -2123,9 +2175,9 @@ def test_agent_lifecycle_capture_failure_uses_actual_diagnostic_cause_after_relo
         diagnostic = diagnostics[0]
         assert failed_kind not in [step["kind"] for step in steps]
         assert diagnostic["field_states"][failed_kind] == "not_observed"
-    event_ids = {
-        f"agent-step:{run_id}:{step['index']}" for step in steps
-    } | {f"agent-run:{run_id}"}
+    event_ids = {f"agent-step:{run_id}:{step['index']}" for step in steps} | {
+        f"agent-run:{run_id}"
+    }
     for step in steps:
         assert step["parent_event_id"] in event_ids
         assert step["source_event_id"] is None or step["source_event_id"] in event_ids
@@ -2148,12 +2200,11 @@ def test_runtime_observation_and_concurrent_cancellation_share_owner_sequence(
     def block_model_request_once(run_id, indexed_steps):
         nonlocal blocked
         if not blocked and any(
-            step["kind"] == "model_request_started"
-            for _index, step in indexed_steps
+            step["kind"] == "model_request_started" for _index, step in indexed_steps
         ):
             blocked = True
             runtime_waiting.set()
-            assert release_runtime.wait(5)
+            assert release_runtime.wait(60)
         return original_insert(run_id, indexed_steps)
 
     monkeypatch.setattr(db, "insert_steps_at_indices", block_model_request_once)
@@ -2170,12 +2221,16 @@ def test_runtime_observation_and_concurrent_cancellation_share_owner_sequence(
 
     worker = threading.Thread(target=run)
     worker.start()
-    assert runtime_waiting.wait(5)
-    run_id = db.list_runs("owner-seq-race", include_superseded=True)[0]["id"]
-    assert db.set_status(run_id, "cancelled") is True
-    service._record_terminal_lifecycle(run_id, "cancelled")
-    release_runtime.set()
-    worker.join(5)
+    try:
+        # Real profile/catalog startup can exceed five seconds on Windows.
+        # The race begins at the observed write, not at thread creation.
+        assert runtime_waiting.wait(60), result
+        run_id = db.list_runs("owner-seq-race", include_superseded=True)[0]["id"]
+        assert db.set_status(run_id, "cancelled") is True
+        service._record_terminal_lifecycle(run_id, "cancelled")
+    finally:
+        release_runtime.set()
+        worker.join(60)
     assert not worker.is_alive()
 
     path = db.db_path
@@ -2183,9 +2238,7 @@ def test_runtime_observation_and_concurrent_cancellation_share_owner_sequence(
     reopened = AgentRunsDB(path, client_id="owner-seq-race-reload")
     row = reopened.get_run(run_id)
     owner_sequences = [
-        step["owner_seq"]
-        for step in row["steps"]
-        if step["owner_seq"] is not None
+        step["owner_seq"] for step in row["steps"] if step["owner_seq"] is not None
     ]
     assert len(owner_sequences) == len(set(owner_sequences))
     assert sorted(owner_sequences) == list(
@@ -2258,9 +2311,7 @@ def test_transient_control_capture_recovery_has_unique_owner_sequence(db, monkey
         and f"failed_tool_call_{original['index']}" in step["field_states"]
     )
     owner_sequences = [
-        step["owner_seq"]
-        for step in row["steps"]
-        if step["owner_seq"] is not None
+        step["owner_seq"] for step in row["steps"] if step["owner_seq"] is not None
     ]
     assert diagnostic["owner_seq"] > original["owner_seq"]
     assert len(owner_sequences) == len(set(owner_sequences))
@@ -2301,9 +2352,7 @@ def test_terminal_recovery_does_not_duplicate_lifecycle_transition(db):
     assert len(completed) == 1
 
 
-def test_project_instruction_service_error_has_durable_causal_identity(
-    db, monkeypatch
-):
+def test_project_instruction_service_error_has_durable_causal_identity(db, monkeypatch):
     def fail_before_runtime(*_args, **_kwargs):
         raise agent_service._ProjectInstructionPayloadError("delivery failed")
 
@@ -2361,9 +2410,7 @@ def test_project_instruction_service_error_has_durable_causal_identity(
     reopened.close()
 
 
-def test_service_error_capture_recovers_once_before_failed_lifecycle(
-    db, monkeypatch
-):
+def test_service_error_capture_recovers_once_before_failed_lifecycle(db, monkeypatch):
     original_insert = db.insert_steps_at_indices
     failed_once = False
     attempts = 0
@@ -2440,9 +2487,9 @@ def test_persistent_service_error_capture_is_diagnosed_without_dangling_links(
     assert not any(step["kind"] == "error" for step in row["steps"])
     assert not any(step["kind"] == "agent_run_failed" for step in row["steps"])
     diagnostic = next(step for step in row["steps"] if step["kind"] == "capture_failed")
-    event_ids = {
-        f"agent-step:{run_id}:{step['index']}" for step in row["steps"]
-    } | {f"agent-run:{run_id}"}
+    event_ids = {f"agent-step:{run_id}:{step['index']}" for step in row["steps"]} | {
+        f"agent-run:{run_id}"
+    }
     assert diagnostic["status"] == "incomplete"
     assert diagnostic["field_states"]["payload"] == "capture_failed"
     for step in row["steps"]:
@@ -2525,6 +2572,7 @@ def test_run_turn_reuses_planned_runtime_schema_set_verbatim(db):
     ]
 
 
+# Real config getters retain the collection-time source authority.
 def test_run_turn_reuses_planned_agent_roster_without_db_reread(db):
     definition = AgentDefinition(
         name="researcher",
@@ -2687,7 +2735,8 @@ def test_replacement_updates_permission_set_in_lockstep(db):
     assert load1["result"] == "loaded: t0"
     assert t0_before["result"] == "invoked fake:t0"
     assert load2["result"] == "loaded: t1"
-    assert "Tool not permitted: t0" in t0_after["result"]
+    assert "schema not loaded: t0" in t0_after["result"]
+    assert "load_tools" in t0_after["result"]
     assert t0_after["tool_outcome"] == "blocked"
     assert t1_result["result"] == "invoked fake:t1"
 
@@ -2695,6 +2744,83 @@ def test_replacement_updates_permission_set_in_lockstep(db):
 # --- Q7: disclosure (initial active set, find_tools, load_tools) must
 # respect config.allowed_tools; the permission gate is a backstop, not
 # the only checkpoint. ---
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize(
+    ("name", "refusal"),
+    [("t0", "Tool not permitted"), ("t2", "Call load_tools alone"), ("t1", "")],
+)
+def test_review_only_receives_allowed_and_loaded_catalog_proposals(
+    db, monkeypatch, native, name, refusal
+):
+    registry = ToolCatalogRegistry()
+    refusal_states = []
+    check_availability = agent_service._tool_availability_refusal
+
+    def observe_availability(*args):
+        result = check_availability(*args)
+        if result is not None:
+            refusal_states.append(result.dispatch_state)
+        return result
+
+    monkeypatch.setattr(
+        agent_service, "_tool_availability_refusal", observe_availability
+    )
+    provider = FakeBigProvider()
+    invoked = []
+    invoke = provider.invoke
+
+    def record_invoke(tool_id, args):
+        invoked.append(tool_id)
+        return invoke(tool_id, args)
+
+    provider.invoke = record_invoke
+    registry.register_provider(provider)
+    reviews = []
+
+    def review(calls, _run_id):
+        # Only this callback can create the human decision or store its verdict.
+        reviews.extend(call.name for call in calls)
+        return {call.call_id: "proceed" for call in calls}
+
+    proposal = (
+        {"content": "", "tool_calls": [native_call(name, {}, "proposal")]}
+        if native
+        else fence(name, {})
+    )
+    service = AgentService(
+        db=db,
+        registry=registry,
+        chat_call=ScriptedChat([proposal, "done"]),
+        review_tool_calls=review,
+    )
+    plan = dataclasses.replace(
+        _forced_discovery_plan(),
+        active_schemas=(provider.load_schema("fake:t1"),),
+    )
+    run_id, outcome = service.run_turn(
+        conversation_id="review-scope",
+        messages=[{"role": "user", "content": "review fixture"}],
+        config=dataclasses.replace(
+            CFG, allowed_tools=("t1", "t2"), native_tools=native
+        ),
+        first_request_schema_plan=plan,
+        api_endpoint="groq" if native else "llama_cpp",
+    )
+    assert outcome.status == RUN_DONE
+    results = [
+        step for step in db.get_run(run_id)["steps"] if step["kind"] == "tool_result"
+    ]
+    assert len(results) == 1
+    assert reviews == ([] if refusal else [name])
+    assert invoked == ([] if refusal else ["fake:t1"])
+    if refusal:
+        assert refusal in results[0]["result"]
+        assert results[0]["tool_outcome"] == "blocked"
+        assert refusal_states == ["not_started"]
+    else:
+        assert results[0]["result"] == "invoked fake:t1"
 
 
 def test_direct_disclosure_excludes_disallowed_tools(db):
@@ -3100,9 +3226,7 @@ def test_load_tools_adds_canvas_guidance_on_the_next_budgeted_request(db, native
     assert post_load_system.count(CANVAS_OFFER_POLICY) == 1
 
 
-def test_protocol_rerenders_when_replacement_changes_same_named_schema(
-    db, monkeypatch
-):
+def test_protocol_rerenders_when_replacement_changes_same_named_schema(db, monkeypatch):
     """Replacing a tool definition under the same name invalidates the fence."""
 
     class MutableSchemaProvider:
@@ -3136,7 +3260,7 @@ def test_protocol_rerenders_when_replacement_changes_same_named_schema(
             return ToolResult(ok=True, content=tool_id)
 
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a: 100_000)
-    monkeypatch.setattr(agent_service, "_count_model_messages", lambda *_a, **_k: 1)
+    monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 1)
     registry = ToolCatalogRegistry()
     registry.register_provider(MutableSchemaProvider())
     config = AgentConfig(
@@ -3295,9 +3419,10 @@ def test_usage_total_tokens_reads_total():
 
 
 def test_usage_total_tokens_sums_prompt_and_completion():
-    assert _usage_total_tokens(
-        {"usage": {"prompt_tokens": 100, "completion_tokens": 50}}
-    ) == 150
+    assert (
+        _usage_total_tokens({"usage": {"prompt_tokens": 100, "completion_tokens": 50}})
+        == 150
+    )
 
 
 def test_usage_total_tokens_none_when_absent_or_malformed():
@@ -3309,19 +3434,23 @@ def test_usage_total_tokens_none_when_absent_or_malformed():
     assert _usage_total_tokens({"usage": {"total_tokens": True}}) is None  # bool
     assert _usage_total_tokens({"usage": {"total_tokens": 0}}) is None
     assert _usage_total_tokens({"usage": {"total_tokens": -7}}) is None
-    assert _usage_total_tokens(
-        {"usage": {"prompt_tokens": -5, "completion_tokens": 10}}
-    ) is None
-    assert _usage_total_tokens(
-        {"usage": {"prompt_tokens": False, "completion_tokens": 5}}
-    ) is None
-    assert _usage_total_tokens(
-        {"usage": {"prompt_tokens": 0, "completion_tokens": 0}}
-    ) is None
+    assert (
+        _usage_total_tokens({"usage": {"prompt_tokens": -5, "completion_tokens": 10}})
+        is None
+    )
+    assert (
+        _usage_total_tokens({"usage": {"prompt_tokens": False, "completion_tokens": 5}})
+        is None
+    )
+    assert (
+        _usage_total_tokens({"usage": {"prompt_tokens": 0, "completion_tokens": 0}})
+        is None
+    )
     # Valid non-negative sum still works.
-    assert _usage_total_tokens(
-        {"usage": {"prompt_tokens": 0, "completion_tokens": 5}}
-    ) == 5
+    assert (
+        _usage_total_tokens({"usage": {"prompt_tokens": 0, "completion_tokens": 5}})
+        == 5
+    )
 
 
 def _service_with_chat(db, chat_call):
@@ -3336,6 +3465,7 @@ def test_call_model_uses_real_provider_usage(db):
             "choices": [{"message": {"content": "hello there"}}],
             "usage": {"total_tokens": 150},
         }
+
     service = _service_with_chat(db, chat)
     cfg = AgentConfig(model="gpt-4o", system_prompt="s", native_tools=False)
     call_model = service._make_call_model(cfg, "openai", [])
@@ -3346,6 +3476,7 @@ def test_call_model_uses_real_provider_usage(db):
 def test_call_model_estimates_when_no_usage(db):
     def chat(**kwargs):
         return {"choices": [{"message": {"content": "hello there world"}}]}
+
     service = _service_with_chat(db, chat)
     cfg = AgentConfig(model="gpt-4o", system_prompt="s", native_tools=False)
     call_model = service._make_call_model(cfg, "openai", [])
@@ -3360,15 +3491,18 @@ def test_call_model_estimate_strips_provider_prefix(db):
     # model. (Qodo review: prefixed models otherwise undercount.)
     def chat(**kwargs):
         return {"choices": [{"message": {"content": "hello there world"}}]}
+
     service = _service_with_chat(db, chat)
     msgs = [{"role": "user", "content": "count these tokens please"}]
     prefixed = service._make_call_model(
         AgentConfig(model="openai/gpt-4o-mini", system_prompt="s", native_tools=False),
-        "openai", [],
+        "openai",
+        [],
     )(msgs, ())
     bare = service._make_call_model(
         AgentConfig(model="gpt-4o-mini", system_prompt="s", native_tools=False),
-        "openai", [],
+        "openai",
+        [],
     )(msgs, ())
     assert prefixed.tokens == bare.tokens
     assert prefixed.tokens > 0
@@ -3385,7 +3519,9 @@ def test_call_model_native_path_reports_provider_tokens(db):
                 {
                     "message": {
                         "content": None,
-                        "tool_calls": [native_call("calculator", {"expression": "2+2"})],
+                        "tool_calls": [
+                            native_call("calculator", {"expression": "2+2"})
+                        ],
                     }
                 }
             ],
@@ -3466,7 +3602,9 @@ def test_service_native_turn_reaches_batch_barrier_only_with_exact_raw_arguments
     assert any(isinstance(event, ToolBatchReady) for event in events) is (
         canonical_raw == raw_arguments
     )
-    assert outcome.status == ("cancelled" if canonical_raw == raw_arguments else "error")
+    assert outcome.status == (
+        "cancelled" if canonical_raw == raw_arguments else "error"
+    )
 
 
 # task-327 (AC#4): per-tool-call timeout, enforced entirely in this impure
@@ -3476,7 +3614,9 @@ def test_service_native_turn_reaches_batch_barrier_only_with_exact_raw_arguments
 
 
 def test_call_with_timeout_returns_result_when_fast():
-    out = _call_with_timeout(lambda: ToolResult(ok=True, content="hi"), 5.0, "fast_tool")
+    out = _call_with_timeout(
+        lambda: ToolResult(ok=True, content="hi"), 5.0, "fast_tool"
+    )
     assert out.ok and out.content == "hi"
 
 
@@ -3484,6 +3624,7 @@ def test_call_with_timeout_trips_on_slow_call():
     def slow():
         time.sleep(2.0)
         return ToolResult(ok=True, content="late")
+
     t0 = time.monotonic()
     out = _call_with_timeout(slow, 0.2, "slow_tool")
     # Bounds the wrapper's own wall-clock: a future "cleanup" that added a
@@ -3497,6 +3638,7 @@ def test_call_with_timeout_trips_on_slow_call():
 def test_call_with_timeout_wraps_exception():
     def boom():
         raise ValueError("kaboom")
+
     out = _call_with_timeout(boom, 5.0, "bad_tool")
     assert out.ok is False and "kaboom" in out.error
 
@@ -3507,8 +3649,10 @@ def test_call_with_timeout_wraps_base_exception():
     asyncio.run() and any tool wrapping argparse) left neither box key set,
     so `return box["result"]` raised KeyError out of invoke_tool into the
     pure loop instead of returning a failed ToolResult. Must not regress."""
+
     def boom():
         raise SystemExit("bye")
+
     out = _call_with_timeout(boom, 5.0, "exiting_tool")
     assert out.ok is False and "bye" in out.error
 
@@ -3520,6 +3664,7 @@ def test_call_with_timeout_polls_cancellation_promptly():
     that can observe a Stop until the call finishes or times out, so it must
     poll should_cancel() itself rather than a single blocking join(seconds).
     """
+
     def slow():
         time.sleep(2.0)
         return ToolResult(ok=True, content="too late")
@@ -3538,14 +3683,21 @@ def test_make_invoke_tool_wraps_slow_custom_tool_cancellable(db, monkeypatch):
     """The should_cancel seam threaded through _make_invoke_tool (the
     production wiring in _run_one) must let a Stop during a hung tool call
     return promptly instead of waiting out max_tool_call_seconds."""
+
     def chat(**kwargs):  # pragma: no cover - unused by this test
         return {"choices": [{"message": {"content": "unused"}}]}
 
     service = _service_with_chat(db, chat)
 
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
     def slow_invoke_by_name(name, args):
-        time.sleep(2.0)
-        return ToolResult(ok=True, content="too late")
+        started.set()
+        try:
+            assert release.wait(5)
+            return ToolResult(ok=True, content="too late")
+        finally:
+            finished.set()
 
     monkeypatch.setattr(service.registry, "invoke_by_name", slow_invoke_by_name)
     cfg = AgentConfig(
@@ -3560,13 +3712,18 @@ def test_make_invoke_tool_wraps_slow_custom_tool_cancellable(db, monkeypatch):
     invoke_tool = service._make_invoke_tool(
         cfg,
         disclosed_names={"calculator"},
-        should_cancel=lambda: True,
+        should_cancel=started.is_set,
         run_id="run-1",
     )
     from tldw_chatbook.Agents.agent_models import ToolCall
+
     t0 = time.monotonic()
-    result = invoke_tool(ToolCall(name="calculator", args={"expression": "2+2"}))
-    elapsed = time.monotonic() - t0
+    try:
+        result = invoke_tool(ToolCall(name="calculator", args={"expression": "2+2"}))
+        elapsed = time.monotonic() - t0
+    finally:
+        release.set()
+        assert finished.wait(5)
     assert result.ok is False
     assert "cancelled" in result.error and "calculator" in result.error
     assert elapsed < 1.5
@@ -3579,6 +3736,7 @@ def test_make_invoke_tool_bypasses_wrapper_when_unlimited(db, monkeypatch):
     test would pass identically whether or not the wrapper is used, since a
     fast call looks the same either way -- the monkeypatch makes it actually
     prove the bypass by failing loudly if the wrapper is invoked at all."""
+
     def chat(**kwargs):  # pragma: no cover - unused by this test
         return {"choices": [{"message": {"content": "unused"}}]}
 
@@ -3598,14 +3756,13 @@ def test_make_invoke_tool_bypasses_wrapper_when_unlimited(db, monkeypatch):
         cfg, disclosed_names={"calculator"}, run_id="run-1"
     )
     from tldw_chatbook.Agents.agent_models import ToolCall
+
     result = invoke_tool(ToolCall(name="calculator", args={"expression": "2+2"}))
     assert result.ok is True
     assert json.loads(result.content)["result"] == 4
 
 
-def test_make_invoke_tool_binds_exact_subagent_actor_on_timeout_thread(
-    db, monkeypatch
-):
+def test_make_invoke_tool_binds_exact_subagent_actor_on_timeout_thread(db, monkeypatch):
     """Provider capture sees child and parent identity on the actual tool thread."""
     from tldw_chatbook.Agents.agent_models import ToolCall
     from tldw_chatbook.Agents.run_context import (
@@ -3663,9 +3820,7 @@ def test_primary_and_threaded_child_keep_exact_actor_at_review_and_tool_boundari
                 {
                     "content": None,
                     "tool_calls": [
-                        native_call(
-                            "calculator", {"expression": "6*7"}, "child-calc"
-                        )
+                        native_call("calculator", {"expression": "6*7"}, "child-calc")
                     ],
                 },
                 "child done",
@@ -3686,9 +3841,7 @@ def test_primary_and_threaded_child_keep_exact_actor_at_review_and_tool_boundari
     original_invoke = registry.invoke_by_name
 
     def invoke_by_name(name, args):
-        tool_seen.append(
-            (current_run_actor(), name, threading.current_thread().name)
-        )
+        tool_seen.append((current_run_actor(), name, threading.current_thread().name))
         return original_invoke(name, args)
 
     monkeypatch.setattr(registry, "invoke_by_name", invoke_by_name)
@@ -3716,8 +3869,7 @@ def test_primary_and_threaded_child_keep_exact_actor_at_review_and_tool_boundari
     assert all(actor is not None for actor, _run_id, _thread in review_seen)
     assert all(actor is not None for actor, _name, _thread in tool_seen)
     review_by_kind = {
-        actor.kind: (actor, run_id, thread)
-        for actor, run_id, thread in review_seen
+        actor.kind: (actor, run_id, thread) for actor, run_id, thread in review_seen
     }
     tool_by_kind = {
         actor.kind: (actor, name, thread) for actor, name, thread in tool_seen
@@ -3777,6 +3929,7 @@ def test_make_invoke_tool_binds_native_call_id_on_tool_thread(db, monkeypatch):
 def test_make_invoke_tool_wraps_slow_custom_tool_in_timeout(db, monkeypatch):
     """A blocking custom tool provider must not wedge the run past
     max_tool_call_seconds -- the boundary this task exists to add."""
+
     def chat(**kwargs):  # pragma: no cover - unused by this test
         return {"choices": [{"message": {"content": "unused"}}]}
 
@@ -3797,14 +3950,13 @@ def test_make_invoke_tool_wraps_slow_custom_tool_in_timeout(db, monkeypatch):
         cfg, disclosed_names={"calculator"}, run_id="run-1"
     )
     from tldw_chatbook.Agents.agent_models import ToolCall
+
     result = invoke_tool(ToolCall(name="calculator", args={"expression": "2+2"}))
     assert result.ok is False
     assert "timed out" in result.error and "calculator" in result.error
 
 
-def test_make_invoke_tool_waits_for_definitive_watchlists_mutation(
-    db, tmp_path
-):
+def test_make_invoke_tool_waits_for_definitive_watchlists_mutation(db, tmp_path):
     """Once an approved definitive mutation starts, neither a tiny runtime
     budget nor cancellation may return before its transaction outcome."""
     from tldw_chatbook.Agents.agent_models import ToolCall
@@ -3832,6 +3984,7 @@ def test_make_invoke_tool_waits_for_definitive_watchlists_mutation(
 
     def unavailable(*_args, **_kwargs):
         return None
+
     commands = WatchlistsCommandService(
         runtime_source_loader=lambda: "local",
         create_sources_batch=unavailable,
@@ -3948,6 +4101,9 @@ def test_definitive_result_observer_receives_structured_success_and_failure_only
         on_tool_terminal=lambda *args: legacy.append(args),
         on_tool_result_terminal=lambda *args: observed.append(args),
     )
+    provider = PlanningProvider(0)
+    provider.schemas = (_schema("watchlists_check_sources"), _schema("calculator"))
+    service.registry.register_provider(provider)
     monkeypatch.setattr(
         service.registry,
         "execution_policy_for",
@@ -3986,6 +4142,8 @@ def test_definitive_result_observer_receives_structured_success_and_failure_only
     )
     invoke(ToolCall(name="calculator", args={}, call_id="ordinary"))
 
+    assert success.ok and success.content == '{"status":"accepted"}'
+    assert not failure.ok and failure.error == "safe failure"
     assert [row[:3] for row in observed] == [
         ("run-receipt", "success", "watchlists_check_sources"),
         ("run-receipt", "failure", "watchlists_check_sources"),
@@ -4124,6 +4282,7 @@ def _seed_definition(db, defn=RESEARCHER_DEFN):
     db.create_agent_definition(defn)
 
 
+# Real config getters retain the collection-time source authority.
 def test_named_spawn_appends_instructions_and_keeps_identity_prefix(db):
     _seed_definition(db)
     # PR2a Task 6.5: addressed script (the child is on its own thread).
@@ -4152,6 +4311,7 @@ def test_named_spawn_appends_instructions_and_keeps_identity_prefix(db):
     assert "Always cite sources" in child_system["content"]
 
 
+# Real config getters retain the collection-time source authority.
 def test_named_spawn_intersects_allowlist_never_grants(db):
     _seed_definition(
         db,
@@ -4236,12 +4396,11 @@ def test_starter_preset_spawn_respects_parent_tool_authority(
         assert tool_name not in child_names
 
 
+# Real config getters retain the collection-time source authority.
 def test_named_spawn_model_override_same_endpoint(db):
     _seed_definition(
         db,
-        AgentDefinition(
-            name="cheap", instructions="Do it.", model="tiny-model"
-        ),
+        AgentDefinition(name="cheap", instructions="Do it.", model="tiny-model"),
     )
     # PR2a Task 6.5: addressed script (the child is on its own thread).
     chat = FleetChat(
@@ -4299,11 +4458,10 @@ def test_unknown_agent_refused_without_burning_budget(db):
     # own second turn, addressed rather than counted (`calls[1]` may now be
     # a child's).
     refusal = chat.parent_calls[1]["messages_payload"]
-    assert any(
-        "unknown agent 'nope'" in str(m.get("content", "")) for m in refusal
-    )
+    assert any("unknown agent 'nope'" in str(m.get("content", "")) for m in refusal)
 
 
+# Real config getters retain the collection-time source authority.
 def test_named_spawn_records_audit_fields(db):
     _seed_definition(db)
     service, _ = make_service(
@@ -4321,15 +4479,12 @@ def test_named_spawn_records_audit_fields(db):
         api_endpoint="llama_cpp",
     )
     join_fleet_children(service)  # PR3a-1 Task 2: the child outlives the turn
-    child = next(
-        r for r in db.list_runs("c") if r["agent_kind"] == "subagent"
-    )
+    child = next(r for r in db.list_runs("c") if r["agent_kind"] == "subagent")
     assert child["agent_definition"] == "researcher"
-    assert child["definition_fingerprint"] == definition_fingerprint(
-        RESEARCHER_DEFN
-    )
+    assert child["definition_fingerprint"] == definition_fingerprint(RESEARCHER_DEFN)
 
 
+# Real config getters retain the collection-time source authority.
 def test_definitions_load_once_per_turn_roster_in_protocol(db):
     _seed_definition(db)
     service, chat = make_service(db, ["no tools needed"])
@@ -4345,6 +4500,7 @@ def test_definitions_load_once_per_turn_roster_in_protocol(db):
     assert "researcher" in json.dumps(chat.calls[0], default=str)
 
 
+# Real config getters retain the collection-time source authority.
 def test_no_definitions_spawn_unchanged(db):
     # Guard the identity path: with an empty definitions table the primary
     # system prompt must NOT mention an 'agent' parameter.
@@ -4358,7 +4514,7 @@ def test_no_definitions_spawn_unchanged(db):
     assert '"agent"' not in json.dumps(chat.calls[0], default=str)
 
 
-# -- ADR-067: pausable per-call deadline ---------------------------------
+# -- ADR-314: pausable per-call deadline ---------------------------------
 #
 # A blocking human prompt (approval card / skill confirm) can wait inside
 # the callable handed to _call_with_timeout. The pre-ADR invariant
@@ -4375,16 +4531,16 @@ def test_call_with_timeout_pauses_deadline_while_predicate_holds():
     spent waiting on a human decision inside ``fn`` does not consume the
     tool's execution budget. The 0.3s ceiling would abandon this 1.0s
     call without the pause."""
+
     def fn():
         time.sleep(1.0)
         return ToolResult(ok=True, content="worth the wait")
 
-    pause_until = time.monotonic() + 1.2
     out = _call_with_timeout(
         fn,
         0.3,
         "paused_tool",
-        pauses_deadline=lambda: time.monotonic() < pause_until,
+        pauses_deadline=lambda: True,
     )
     assert out.ok is True and out.content == "worth the wait"
 
@@ -4394,6 +4550,7 @@ def test_call_with_timeout_deadline_resumes_after_pause_ends():
     predicate goes False the armed deadline applies again, so a call that
     keeps hanging AFTER its human decision still trips the ceiling
     promptly instead of riding a frozen clock forever."""
+
     def fn():
         time.sleep(3.0)
         return ToolResult(ok=True, content="too late")
@@ -4412,10 +4569,11 @@ def test_call_with_timeout_deadline_resumes_after_pause_ends():
 
 
 def test_make_invoke_tool_pauses_deadline_during_human_input_wait(db, monkeypatch):
-    """The ADR-067 production wiring: ``_make_invoke_tool`` feeds
+    """The ADR-314 production wiring: ``_make_invoke_tool`` feeds
     ``human_input_wait_active(run_id)`` into the wrapper, so a registry
     tool blocked on a human decision (marked from ANY thread via
     ``use_human_input_wait``) outlives max_tool_call_seconds."""
+
     def chat(**kwargs):  # pragma: no cover - unused by this test
         return {"choices": [{"message": {"content": "unused"}}]}
 
@@ -4619,3 +4777,280 @@ def test_run_model_scope_attributes_fleet_child_on_its_thread(db):
     children = [event for event in events if event[2] != "primary"]
     assert [event[0] for event in children] == ["enter", "exit"]
     assert children[0][1] == children[1][1]
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        None,
+        "capture",
+        "absent_owner",
+        pytest.param(("owner_marker", None), id="owner_none"),
+        pytest.param(("owner_marker", 42), id="owner_int"),
+        pytest.param(("owner_marker", []), id="owner_list"),
+        pytest.param(("owner_marker", {}), id="owner_dict"),
+        pytest.param(("owner_marker", True), id="owner_bool"),
+        pytest.param(("owner_marker", b"live-owner"), id="owner_bytes"),
+        pytest.param(("owner_marker", ""), id="owner_empty"),
+        pytest.param(("owner_marker", " \t"), id="owner_blank"),
+        pytest.param(
+            ("owner_marker", type("OwnerText", (str,), {})("live-owner")),
+            id="owner_str_subclass",
+        ),
+        "old_arguments",
+        "old_non_native",
+        "foreign_anchor",
+        "missing_anchor",
+        "duplicate_old",
+        "malformed_anchor",
+    ],
+)
+def test_current_continuation_projection_preserves_rows_and_other_owners(
+    db, corruption
+):
+    from copy import deepcopy
+
+    from tldw_chatbook.Chat.console_prepared_request import (
+        CONTINUATION_OWNER_KEY,
+        build_console_request,
+    )
+    from tldw_chatbook.Chat.local_reasoning import EXCHANGE_CONTINUATION_KEY
+    from tldw_chatbook.Chat.provider_continuation import (
+        ContinuationOwnerGroup,
+        ContinuationResult,
+    )
+
+    rounds = tuple(
+        ContinuationRound(
+            "",
+            ("PRIVATE-ROUND",),
+            (
+                ContinuationCall(
+                    call_id, "check_agents", "{}", "completed", ContinuationResult("ok")
+                ),
+            ),
+        )
+        for call_id in ("first", "latest")
+    )
+    current = ProviderContinuationCheckpoint(
+        3,
+        6,
+        "custom-hosted",
+        "chat_completions",
+        "model",
+        "http://127.0.0.1:8010/v1",
+        "active",
+        rounds,
+        selected_provider="custom-ep:private",
+    )
+    # A canonical completed engine owner: every custom-hosted round carries
+    # its native calls (a call-free round is only valid for moonshot).
+    historical = dataclasses.replace(
+        current,
+        state="complete",
+        rounds=(
+            ContinuationRound(
+                "",
+                ("PRIVATE-OLD",),
+                (
+                    ContinuationCall(
+                        "old",
+                        "check_agents",
+                        "{}",
+                        "completed",
+                        ContinuationResult("ok"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    old_group = ContinuationOwnerGroup("old-owner", historical, historical.rounds)
+    source = [
+        {"role": "user", "content": "old question"},
+        {
+            "role": "assistant",
+            "content": "prior answer",
+            CONTINUATION_OWNER_KEY: "old-owner",
+        },
+        {"role": "user", "content": "current task"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [native_call("check_agents", {}, "first")],
+            CONTINUATION_OWNER_KEY: "live-owner",
+        },
+        {"role": "tool", "tool_call_id": "first", "content": "ok"},
+        {
+            "role": "user",
+            "content": "STEERING BETWEEN ROUNDS",
+            EXCHANGE_CONTINUATION_KEY: True,
+        },
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [native_call("check_agents", {}, "latest")],
+            CONTINUATION_OWNER_KEY: "live-owner",
+        },
+        {"role": "tool", "tool_call_id": "latest", "content": "ok"},
+    ]
+    if isinstance(corruption, tuple):
+        source[3][CONTINUATION_OWNER_KEY] = corruption[1]
+    elif corruption == "absent_owner":
+        source[3].pop(CONTINUATION_OWNER_KEY)
+        source[6].pop(CONTINUATION_OWNER_KEY)
+    elif corruption == "old_arguments":
+        source[3]["tool_calls"][0]["function"]["arguments"] = '{"forged":true}'
+    elif corruption == "old_non_native":
+        source[3].pop("tool_calls")
+    elif corruption == "foreign_anchor":
+        source[6][CONTINUATION_OWNER_KEY] = "old-owner"
+    elif corruption == "missing_anchor":
+        source[6]["tool_calls"][0]["id"] = "unknown"
+    elif corruption == "duplicate_old":
+        source.insert(4, deepcopy(source[3]))
+    elif corruption == "malformed_anchor":
+        source[6]["tool_calls"].append("malformed")
+    before = deepcopy(source)
+    sent = []
+    entered_chat = []
+
+    def chat(**kwargs):
+        entered_chat.append(True)
+        if corruption == "capture":
+            from tldw_chatbook.Chat.console_agent_bridge import (
+                ConsoleAgentTraceRequestFactory,
+            )
+            from tldw_chatbook.Chat.console_trace_models import (
+                FrozenTracePolicy,
+                new_opaque_id,
+            )
+            from tldw_chatbook.Chat.console_trace_provenance import (
+                ConsoleRequestRoute,
+                SavedRevisionTraceProvenance,
+            )
+
+            policy = FrozenTracePolicy(new_opaque_id(), "credentials-v1", False, None)
+            admitted = build_console_request(
+                [{"role": "user", "content": "current task"}],
+                message_provenance=(SavedRevisionTraceProvenance(new_opaque_id()),),
+                memory_provenance=(),
+                mandatory_provenance=(),
+                tool_provenance=(),
+                capture_policy=policy,
+            )
+            prepared = ConsoleAgentTraceRequestFactory(admitted).build(
+                kwargs["messages_payload"],
+                continuation_groups=kwargs["continuation_groups"],
+                tools=(),
+                route=ConsoleRequestRoute.TOOL_LOOP,
+                actor_id=new_opaque_id(),
+                chain_id=new_opaque_id(),
+            )
+            assert len(prepared.provenance.active_continuations) == 1
+            assert (
+                sum(len(unit.continuations) for unit in prepared.provenance.compactable)
+                == 1
+            )
+        else:
+            prepared = build_console_request(
+                kwargs["messages_payload"],
+                continuation_groups=kwargs["continuation_groups"],
+            )
+        sent.append((kwargs["messages_payload"], prepared))
+        return provider_reply("done")
+
+    service = AgentService(
+        db=db,
+        registry=ToolCatalogRegistry(),
+        chat_call=chat,
+        prepare_provider_continuation_request=True,
+        child_continuation_owner_key=CONTINUATION_OWNER_KEY,
+    )
+    call = service._make_call_model(
+        AgentConfig(model="model", system_prompt="system", native_tools=True),
+        "custom-hosted",
+        [],
+        continuation_groups=(old_group,),
+        continuation_owner_key=CONTINUATION_OWNER_KEY,
+        continuation_owner_message_id="live-owner",
+    )
+    if corruption not in (None, "capture", "absent_owner"):
+        with pytest.raises(ValueError):
+            call(source, (), current)
+        assert sent == []
+        if isinstance(corruption, tuple):
+            assert entered_chat == []
+    else:
+        call(source, (), current)
+        expected = deepcopy(source)
+        expected[3].pop(CONTINUATION_OWNER_KEY, None)
+        expected[6][CONTINUATION_OWNER_KEY] = "live-owner"
+        assert sent[0][0] == [{"role": "system", "content": "system"}] + expected
+        assert [
+            group.owner_message_id
+            for group in (
+                tuple(
+                    group
+                    for unit in sent[0][1].compactable
+                    for group in unit.continuation_groups
+                )
+                + sent[0][1].active_continuation_groups
+            )
+        ] == ["old-owner", "live-owner"]
+        assert sent[0][1].active_continuation_groups[-1].checkpoint == current
+        assert "PRIVATE-ROUND" not in repr(sent[0][0])
+        # Windowing may discard the old owner, but the live exchange is indivisible.
+        from tldw_chatbook.Chat.console_prepared_request import (
+            ConsoleRequestCapacity,
+            prepare_provider_request,
+        )
+
+        bounded = prepare_provider_request(
+            sent[0][1],
+            wire_style="distinct_roles",
+            model="model",
+            capacity=ConsoleRequestCapacity(
+                64, None, None, 1, 1, 0, 1, "detected", True
+            ),
+            count_fn=lambda rows, _model: len(json.dumps(rows)),
+        )
+        assert bounded.known_overflow
+        assert bounded.semantic.active_continuation_groups[0].checkpoint == current
+        active = bounded.semantic.flattened_messages()
+        assert [call["id"] for row in active for call in row.get("tool_calls", ())] == [
+            "first",
+            "latest",
+        ]
+        assert [row["tool_call_id"] for row in active if row["role"] == "tool"] == [
+            "first",
+            "latest",
+        ]
+        # Verifier compaction protects every call in the full checkpoint, including
+        # earlier rows whose redundant attachment marker was removed.
+        from tldw_chatbook.Agents.code_review_history import (
+            ReviewHistoryCheckpoint,
+            project_verifier_history,
+        )
+
+        review_rows = deepcopy(sent[0][0])
+        review_rows[-1]["content"] = (
+            '{"accepted_ids":[],"submission_revision":1,"cursor":"ack"}'
+        )
+        review_checkpoint = ReviewHistoryCheckpoint(
+            "attempt", "a" * 64, 1, acknowledged_cursors=("ack",)
+        )
+        protected = project_verifier_history(
+            review_rows,
+            review_checkpoint,
+            continuation_groups=(sent[0][1].active_continuation_groups[-1],),
+            native=True,
+        )
+        assert [
+            call["id"] for row in protected for call in row.get("tool_calls", ())
+        ] == ["first", "latest"]
+        assert any(row.get("content") == "STEERING BETWEEN ROUNDS" for row in protected)
+        unprotected = project_verifier_history(
+            review_rows, review_checkpoint, continuation_groups=(), native=True
+        )
+        assert not any(row.get("tool_calls") for row in unprotected)
+    assert source == before

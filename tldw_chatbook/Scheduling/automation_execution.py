@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 from ..config import coerce_int_setting, get_cli_setting
@@ -41,6 +42,7 @@ from ..Library.library_rag_answer_service import (
     ANSWER_STATUS_READY,
     LibraryRagAnswer,
     generate_library_rag_answer,
+    resolve_library_rag_answer_model,
     resolve_library_rag_answer_provider,
 )
 from ..Library.library_rag_score_kinds import library_rag_similarity_input
@@ -118,7 +120,10 @@ def resolve_execution_target(definition_row: dict) -> dict:
     layer falls through to the next one, it never wins by being present):
     definition `input.provider`/`input.model`/`input.max_tokens`, then
     `[scheduling] executor_provider`/`executor_model`/`executor_max_tokens`,
-    then `resolve_library_rag_answer_provider()` for provider/model (there
+    then -- only when NO layer named a provider -- the pair from
+    `resolve_library_rag_answer_provider()`; a provider named without a
+    model takes that provider's OWN remembered model
+    (`resolve_library_rag_answer_model`), never another provider's (there
     is no config-default fallback for `max_tokens`). `max_tokens` defaults
     to `_DEFAULT_MAX_TOKENS` when nothing resolves one, and is always capped
     at `_MAX_TOKENS_CAP`.
@@ -149,12 +154,18 @@ def resolve_execution_target(definition_row: dict) -> dict:
             get_cli_setting("scheduling", "executor_max_tokens", None)
         )
 
-    if provider is None or model is None:
-        fallback_provider, fallback_model = resolve_library_rag_answer_provider()
-        if provider is None:
-            provider = fallback_provider
+    # TASK-34000.21 review round 1: the fallback PAIR is adopted only when no
+    # higher layer named a provider. Once one did, a missing model is THAT
+    # provider's own remembered model -- never the chat-defaults model of a
+    # different provider, which is what `if model is None: model =
+    # fallback_model` quietly became once the Library resolver started
+    # returning a real model (anthropic + gpt-4.1-mini, unattended).
+    if provider is None:
+        provider, fallback_model = resolve_library_rag_answer_provider()
         if model is None:
             model = fallback_model
+    elif model is None:
+        model = resolve_library_rag_answer_model(provider)
 
     if max_tokens is None:
         max_tokens = _DEFAULT_MAX_TOKENS
@@ -360,7 +371,9 @@ def _classify(
     )
 
 
-async def execute_recurring_question(app: Any, definition_row: dict) -> ExecutionOutcome:
+async def execute_recurring_question(
+    search_service: Any, definition_row: dict
+) -> ExecutionOutcome:
     """Run one `recurring_question` definition: scope -> retrieval -> (maybe)
     generation -> classification.
 
@@ -373,8 +386,8 @@ async def execute_recurring_question(app: Any, definition_row: dict) -> Executio
     "never raises" boundary for a scheduled run.
 
     Args:
-        app: The running `TldwCli` app instance, passed through to
-            `run_library_rag_search`.
+        search_service: The app's Library RAG search service, or `None`
+            when it is unavailable (retrieval then degrades).
         definition_row: The `recurring_question` automation-definition row
             (as a dict) to execute.
 
@@ -429,7 +442,8 @@ async def execute_recurring_question(app: Any, definition_row: dict) -> Executio
     top_k, high_confidence_only = _resolve_finding_policy(row.get("finding_policy"))
 
     retrieval_outcome = await run_library_rag_search(
-        app,
+        # `run_library_rag_search` reads the service off an app-shaped object.
+        SimpleNamespace(library_rag_search_service=search_service),
         LibraryRagSearchRequest(
             query=question,
             source_types=source_types,

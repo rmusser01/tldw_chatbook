@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 
+import pytest
+
 from Tests.Chat.test_console_agent_bridge import (
     _bridge_with_gateway,
     _ChunkGateway,
@@ -12,37 +14,47 @@ from Tests.Chat.test_console_agent_bridge import (
 from tldw_chatbook.Chat.console_provider_gateway import ProviderThinkingDelta
 from tldw_chatbook.Chat.console_thinking_capture import ThinkingCapture
 
+# The agent loop reads config, which keeps the collection-time profile only
+# (TASK-41508; the runs ended "error" under the per-test sandbox).
+pytestmark = pytest.mark.bootstrap_profile
 
-def _delta(text):
+
+def _delta(text, provider="llama_cpp"):
     return ProviderThinkingDelta(
         text=text,
-        provider="llama_cpp",
+        provider=provider,
         model="reasoner",
         protocol="chat_completions",
         source_format="reasoning_content",
     )
 
 
-def test_aggregate_tool_thinking_cannot_become_final_answer_thinking():
+@pytest.mark.parametrize("provider", ["llama_cpp", "strata", "polystrata"])
+def test_aggregate_tool_thinking_cannot_become_final_answer_thinking(provider):
     capture = ThinkingCapture(assistant_owner_id="answer")
-    capture.observe(_delta("tool thought"))
+    capture.observe(_delta("tool thought", provider))
     capture.observe_tool()
     capture.observe_answer("final answer without thinking")
     envelope = capture.settle("complete").envelope
     assert envelope.blocks[0].source_format == "reasoning_content:tool_call"
 
 
-def test_live_native_loop_passes_exact_call_envelope_before_preparation(tmp_path):
+@pytest.mark.parametrize("provider", ["llama_cpp", "strata", "polystrata"])
+def test_live_native_loop_passes_exact_call_envelope_before_preparation(
+    tmp_path, provider
+):
+    from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
+
     class Gateway(_ChunkGateway):
         def __init__(self):
             super().__init__(
                 [
                     [
-                        _delta("first tool"),
+                        _delta("first tool", provider),
                         _native_calls("calculator", {"expression": "1+1"}),
                     ],
                     [
-                        _delta("second tool"),
+                        _delta("second tool", provider),
                         _native_calls("calculator", {"expression": "2+2"}, "c2"),
                     ],
                     ["The answer is 4."],
@@ -56,7 +68,15 @@ def test_live_native_loop_passes_exact_call_envelope_before_preparation(tmp_path
 
     gateway = Gateway()
     bridge, db, store, session, aid = _bridge_with_gateway(tmp_path, gateway)
-    outcome = _run(bridge, store, session, aid, resolution=_native_resolution())
+    resolution = replace(
+        _native_resolution(),
+        provider=provider,
+        execution_key=provider,
+        reasoning_replay=ReasoningReplayPolicy(
+            "server_default", "default", native_tools=True
+        ),
+    )
+    outcome = _run(bridge, store, session, aid, resolution=resolution)
     assert outcome.final_text == "The answer is 4."
     assert len(gateway.prepared) == 2
     rows, sidecars = gateway.prepared[-1]
@@ -127,7 +147,7 @@ def test_runtime_steering_retains_current_exchange_annotation():
 
 
 def test_agent_budget_counts_exact_model_projected_reasoning():
-    from tldw_chatbook.Agents.agent_service import _count_model_messages
+    from tldw_chatbook.Agents.agent_service import count_model_messages
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
 
     capture = ThinkingCapture(assistant_owner_id="tool")
@@ -146,14 +166,14 @@ def test_agent_budget_counts_exact_model_projected_reasoning():
         {"role": "assistant", "content": "call", "_tldw_call_thinking": envelope},
     ]
     policy = ReasoningReplayPolicy("all", "override")
-    included = _count_model_messages(
+    included = count_model_messages(
         messages,
         "org/exact-model",
         "llama_cpp",
         reasoning_replay=policy,
         tokenizer_model="exact-model",
     )
-    excluded = _count_model_messages(
+    excluded = count_model_messages(
         messages,
         "org/exact-model",
         "llama_cpp",
@@ -161,9 +181,6 @@ def test_agent_budget_counts_exact_model_projected_reasoning():
         tokenizer_model="exact-model",
     )
     assert included > excluded + 100
-
-
-import pytest
 
 
 @pytest.mark.parametrize(
@@ -686,7 +703,9 @@ def test_resumed_child_retains_its_final_call_thinking_only(
             cfg.reasoning_replay is (policy if child_model == "reasoner" else None)
             for cfg in configs
         )
-        assert retained.messages[-1].get("_tldw_call_thinking") is envelope
+        # Retention deep-copies the transcript (827b622638), so the envelope
+        # comes back equal, not the same object.
+        assert retained.messages[-1].get("_tldw_call_thinking") == envelope
         resumed_rows = chat.child_calls["calculate"][1]["messages_payload"]
         projected = project_reasoning_history(
             resumed_rows, provider="llama_cpp", model=child_model, policy=policy

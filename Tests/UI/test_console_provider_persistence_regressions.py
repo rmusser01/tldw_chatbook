@@ -23,14 +23,16 @@ from dataclasses import replace
 
 import pytest
 
-import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
+import tldw_chatbook.UI.Console_Modules.model_switcher as model_switcher_module
 import tldw_chatbook.Widgets.compact_model_bar as compact_model_bar_module
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
+    build_default_console_session_settings,
     unsaved_console_endpoint_warning,
 )
 from tldw_chatbook.Chat.local_server_discovery import DiscoveredLocalServer
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -278,7 +280,9 @@ async def test_compact_bar_selects_no_arbitrary_first_provider(monkeypatch):
         )
 
 
-def test_stale_default_refresh_swap_is_visible(monkeypatch):
+@pytest.mark.asyncio
+@private_profile_test
+def test_stale_default_refresh_swap_is_visible(monkeypatch, request):
     """TASK-16475: a stale-default refresh that changes provider must notify.
 
     Setup mirrors ``test_console_stale_default_refresh_respects_user_marked_
@@ -318,11 +322,49 @@ def test_stale_default_refresh_swap_is_visible(monkeypatch):
         f"(openai -> llama_cpp) without any user-visible notice; "
         f"notifies seen: {notifies}"
     )
-    notice = swap_notices[0].lower()
-    assert "openai" in notice and "llama_cpp" in notice
+    # TASK-33002.5 rewrote this pin on purpose: the notice names both
+    # providers by their catalog display names, never by config key.
+    notice = swap_notices[0]
+    assert "OpenAI" in notice and "llama.cpp" in notice
+    assert "openai" not in notice and "llama_cpp" not in notice
 
 
-def test_detected_server_adoption_keeps_configured_endpoint(monkeypatch):
+def _adopt_detected_llama_cpp(console, monkeypatch, detected_endpoint: str) -> dict:
+    """Run the adoption writer for a detected llama.cpp and return its save.
+
+    TASK-33008.3 moved the writer out of ``ChatScreen`` to
+    ``model_switcher.adopt_detected_local_server`` and made the picked pair
+    its argument; the config writer is patched where the writer now reads it
+    (a patch of chat_screen's old name would raise, not capture nothing).
+    """
+    captured_sections: dict = {}
+
+    def fake_save(section_values):
+        captured_sections.update(section_values)
+        return True
+
+    monkeypatch.setattr(model_switcher_module, "save_settings_to_cli_config", fake_save)
+    monkeypatch.setattr(console, "_sync_console_transcript_guidance", lambda: None)
+    console._session._sync_chat_core_state_fn = lambda: None
+    console._session._sync_settings_summary_fn = lambda: None
+
+    model_switcher_module.adopt_detected_local_server(
+        console,
+        DiscoveredLocalServer(
+            provider_key="llama_cpp",
+            base_url=detected_endpoint,
+            model_ids=("detected-model",),
+        ),
+        build_default_console_session_settings(
+            console.app_instance.app_config, "llama_cpp", "detected-model"
+        ),
+    )
+    return captured_sections
+
+
+@pytest.mark.asyncio
+@private_profile_test
+def test_detected_server_adoption_keeps_configured_endpoint(monkeypatch, request):
     """TASK-16476: adoption must not clobber a configured endpoint.
 
     The user's llama.cpp endpoint is persisted at
@@ -340,43 +382,46 @@ def test_detected_server_adoption_keeps_configured_endpoint(monkeypatch):
     console = ChatScreen(app)
     store = console._ensure_console_chat_store()
     store.ensure_session()
+    notifies = _capture_notifies(app, monkeypatch)
 
-    captured_sections: dict = {}
-
-    def fake_save(section_values):
-        captured_sections.update(section_values)
-        return True
-
-    monkeypatch.setattr(
-        chat_screen_module, "save_settings_to_cli_config", fake_save
+    captured_sections = _adopt_detected_llama_cpp(
+        console, monkeypatch, detected_endpoint
     )
-    monkeypatch.setattr(console, "_sync_console_transcript_guidance", lambda: None)
-    monkeypatch.setattr(console, "run_worker", _discard_worker)
-    console._session._sync_chat_core_state_fn = lambda: None
-    console._session._sync_settings_summary_fn = lambda: None
 
-    console._console_detected_local_server = DiscoveredLocalServer(
-        provider_key="llama_cpp",
-        base_url=detected_endpoint,
-        model_ids=("detected-model",),
-    )
-    console._apply_detected_local_server()
-
-    provider_write = captured_sections.get("api_settings.llama_cpp", {})
-    assert provider_write.get("api_url") != detected_endpoint, (
+    # The picked pair is saved; the endpoint is not.
+    assert captured_sections == {
+        "api_settings.llama_cpp": {"model": "detected-model"},
+        "chat_defaults": {"provider": "llama_cpp", "model": "detected-model"},
+    }, (
         "Adoption overwrote the configured llama.cpp endpoint "
         f"({configured_endpoint}) with the detected one ({detected_endpoint})."
     )
-    active_settings = store.session_settings(store.active_session_id)
+    warning = (
+        f"Keeping the saved endpoint {configured_endpoint} for llama.cpp; "
+        "using the detected server for this session only."
+    )
+    assert [m for m, _kwargs in notifies if "Keeping" in m] == [warning]
+    # TASK-33008.3 fix round 1 (rewritten on purpose; it read the raw session
+    # settings): the detected endpoint is the session's live-only endpoint
+    # policy, so it applies now but never enters conversation metadata.
+    session_id = store.active_session_id
+    active_settings = store.effective_session_settings(session_id)
     assert active_settings.base_url == detected_endpoint, (
         "Adoption must apply the detected endpoint to the active session so "
         "'Use detected ...' stays effective without the config write; got "
         f"{active_settings.base_url!r}."
     )
+    assert store.session_settings(session_id).base_url != detected_endpoint
+    assert store.session_ephemeral_endpoint_policy(session_id).base_url == (
+        detected_endpoint
+    )
+    assert (active_settings.model, active_settings.source) == ("detected-model", "user")
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_detected_server_adoption_treats_trailing_slash_as_same_endpoint(
-    monkeypatch,
+    monkeypatch, request
 ):
     """TASK-16476 / Qodo review (PR #1720): identity, not raw-string, compare.
 
@@ -392,28 +437,11 @@ def test_detected_server_adoption_treats_trailing_slash_as_same_endpoint(
     console = ChatScreen(app)
     store = console._ensure_console_chat_store()
     store.ensure_session()
-
     notifies = _capture_notifies(app, monkeypatch)
-    captured_sections: dict = {}
 
-    def fake_save(section_values):
-        captured_sections.update(section_values)
-        return True
-
-    monkeypatch.setattr(
-        chat_screen_module, "save_settings_to_cli_config", fake_save
+    captured_sections = _adopt_detected_llama_cpp(
+        console, monkeypatch, detected_endpoint
     )
-    monkeypatch.setattr(console, "_sync_console_transcript_guidance", lambda: None)
-    monkeypatch.setattr(console, "run_worker", _discard_worker)
-    console._session._sync_chat_core_state_fn = lambda: None
-    console._session._sync_settings_summary_fn = lambda: None
-
-    console._console_detected_local_server = DiscoveredLocalServer(
-        provider_key="llama_cpp",
-        base_url=detected_endpoint,
-        model_ids=("detected-model",),
-    )
-    console._apply_detected_local_server()
 
     assert not [message for message, _kwargs in notifies if "Keeping" in message], (
         f"Same-server endpoints (trailing slash) must not warn; saw: {notifies}"

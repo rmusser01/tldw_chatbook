@@ -41,6 +41,7 @@ from tldw_chatbook.RAG_Search.ingestion_indexing import (
     IngestionIndexer,
     backfill_semantic_index,
     conversation_document,
+    index_entries,
     install_media_ingest_hook,
     media_document,
     media_index_entry,
@@ -150,6 +151,10 @@ class FakeRAGService:
         self.cache = FakeSearchCache()
         self.indexed_docs = []
         self.fail = False
+        # TASK-38591: when set, results mimic a PARTIAL store -- success=True
+        # with a non-None error (some chunks failed embedding generation),
+        # exactly what indexing_helpers._record_success produces.
+        self.partial = False
         self.close_calls = 0
 
     def close(self):
@@ -164,7 +169,15 @@ class FakeRAGService:
         self.indexed_docs.extend(documents)
         return [
             IndexingResult(
-                doc_id=d["id"], chunks_created=2, time_taken=0.0, success=True
+                doc_id=d["id"],
+                chunks_created=2,
+                time_taken=0.0,
+                success=True,
+                error=(
+                    "2 chunks failed embedding generation"
+                    if self.partial
+                    else None
+                ),
             )
             for d in documents
         ]
@@ -609,6 +622,57 @@ class TestDocumentBuilders:
 
 @pytest.mark.unit
 class TestIngestionIndexer:
+    def test_committed_media_queue_does_not_retain_backlogged_bodies(
+        self, media_db, indexer, fake_service, monkeypatch
+    ):
+        entered, release = threading.Event(), threading.Event()
+        original = fake_service.index_batch_optimized
+
+        async def hold_first(documents, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(15)
+            return await original(documents, **kwargs)
+
+        monkeypatch.setattr(fake_service, "index_batch_optimized", hold_first)
+        monkeypatch.setattr(ingestion_indexing, "semantic_indexing_available", lambda: True)
+        monkeypatch.setattr(ingestion_indexing, "get_ingestion_indexer", lambda: indexer)
+        install_media_ingest_hook()
+        try:
+            _add_media(media_db, url="fixture:blocker")
+            assert entered.wait(10)
+            retained_bytes = []
+            for n in range(16):
+                _add_media(media_db, url=f"fixture:item-{n}", content=f"{n} " + "T" * 65536)
+                if n in (3, 15):
+                    with indexer._queue.mutex:
+                        retained_bytes.append(sum(
+                            len(getattr(work.entry, "document", {}).get("content", ""))
+                            for work in indexer._queue.queue
+                        ))
+            assert retained_bytes == [0, 0]
+        finally:
+            release.set()
+        assert indexer.wait_until_idle(15)
+        assert indexer.stats()["indexed"] == 17
+
+    def test_duplicate_revisions_keep_newest_timestamp_and_retry_partial_writes(
+        self, indexing_db, fake_service
+    ):
+        older = _entry("revision", last_modified=datetime.now(timezone.utc))
+        newer = _entry("revision", last_modified=older.last_modified + timedelta(seconds=1))
+        older.document["content"] = "superseded"
+        newer.document["content"] = "latest"
+        fake_service.partial = True
+        result = asyncio.run(index_entries(fake_service, indexing_db, [newer, older]))
+        assert [d["content"] for d in fake_service.indexed_docs] == ["latest"]
+        assert result["failed"] == 1
+        assert indexing_db.get_indexed_item_info("revision", "media") is None
+        fake_service.partial = False
+        result = asyncio.run(index_entries(fake_service, indexing_db, [older, newer]))
+        assert result["indexed"] == 1
+        assert not indexing_db.needs_reindexing("revision", "media", newer.last_modified)
+
     def test_submit_indexes_and_marks_item(self, indexer, fake_service, indexing_db):
         entry = _entry("11")
         assert indexer.submit(entry) is True
@@ -666,6 +730,66 @@ class TestIngestionIndexer:
         assert indexer.wait_until_idle(timeout=10)
         assert indexer.stats()["indexed"] == 1
         assert indexing_db.get_indexed_item_info("45", "media") is not None
+
+    def test_partial_chunk_loss_is_surfaced_and_left_for_retry(
+        self, indexer, fake_service, indexing_db
+    ):
+        """TASK-38591(b): success=True + error is a partial store; the item
+        must NOT be recorded as fully indexed (that would skip it forever)
+        and the loss must surface in the summary the daemon reports."""
+        fake_service.partial = True
+        entry = _entry("77")
+        summary = asyncio.run(index_entries(fake_service, indexing_db, [entry]))
+
+        assert fake_service.indexed_docs, "the document WAS submitted for indexing"
+        assert summary["indexed"] == 0
+        assert summary["failed"] == 1
+        assert any("partial chunk loss" in message for message in summary["errors"])
+        # No indexing-state row: the item re-indexes on the next pass.
+        assert indexing_db.get_indexed_item_info("77", "media") is None
+
+    def test_partial_item_is_retried_until_it_fully_succeeds(
+        self, indexer, fake_service, indexing_db
+    ):
+        """The unchanged-timestamp retry: a partially-stored item is
+        re-indexed (same last_modified) until a pass fully succeeds, after
+        which the normal skip semantics resume."""
+        entry = _entry("78", last_modified=datetime.now(timezone.utc))
+
+        fake_service.partial = True
+        asyncio.run(index_entries(fake_service, indexing_db, [entry]))
+        assert len(fake_service.indexed_docs) == 1
+        # Same last_modified, NOT skipped -- retry, not full success.
+        asyncio.run(index_entries(fake_service, indexing_db, [entry]))
+        assert len(fake_service.indexed_docs) == 2
+
+        fake_service.partial = False
+        summary = asyncio.run(index_entries(fake_service, indexing_db, [entry]))
+        assert summary["indexed"] == 1
+        assert indexing_db.get_indexed_item_info("78", "media") is not None
+        # Fully indexed now: an unchanged rerun skips.
+        summary = asyncio.run(index_entries(fake_service, indexing_db, [entry]))
+        assert summary["skipped"] == 1
+        assert len(fake_service.indexed_docs) == 3
+
+    def test_partial_update_of_previously_indexed_item_keeps_old_timestamp(
+        self, fake_service, indexing_db
+    ):
+        """A partial re-index of an item recorded at an older timestamp
+        leaves that OLD row in place (so the newer last_modified still
+        compares as un-indexed), rather than pinning the new one."""
+        old = datetime.now(timezone.utc) - timedelta(hours=1)
+        indexing_db.mark_item_indexed("79", "media", last_modified=old, chunk_count=2)
+
+        fake_service.partial = True
+        entry = _entry("79", last_modified=datetime.now(timezone.utc))
+        summary = asyncio.run(index_entries(fake_service, indexing_db, [entry]))
+        assert summary["failed"] == 1
+
+        info = indexing_db.get_indexed_item_info("79", "media")
+        assert info is not None
+        recorded = datetime.fromisoformat(str(info["last_modified"]))
+        assert recorded == old, "partial store must not advance the timestamp"
 
     def test_submit_does_not_block_caller(self, indexing_db):
         release = threading.Event()
@@ -755,6 +879,7 @@ def _make_real_service(store_type="memory", persist_dir=None):
 
 
 @pytest.mark.integration
+@pytest.mark.bootstrap_profile
 @pytest.mark.skipif(
     not embeddings_rag_deps_installed(), reason="embeddings_rag deps not installed"
 )
@@ -791,6 +916,58 @@ class TestEndToEndSemanticSearch:
         finally:
             uninstall_media_ingest_hook()
             indexer.stop()
+
+    def test_queued_overwrites_leave_only_the_latest_persistent_chunks(
+        self, media_db, indexing_db, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("chromadb")
+        service = _make_real_service("chroma", str(tmp_path / "chroma"))
+        indexer = IngestionIndexer(rag_service=service, indexing_db=indexing_db)
+        entered, release = threading.Event(), threading.Event()
+        original = service.index_batch_optimized
+
+        async def hold_first(documents, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(15)
+            return await original(documents, **kwargs)
+
+        monkeypatch.setattr(service, "index_batch_optimized", hold_first)
+        monkeypatch.setattr(ingestion_indexing, "get_ingestion_indexer", lambda: indexer)
+        install_media_ingest_hook()
+        try:
+            _add_media(media_db, url="fixture:other")
+            assert entered.wait(10)
+            media_id, _, _ = _add_media(
+                media_db, url="fixture:revision", content="previous cobalt details " * 90
+            )
+            overwritten_id, _, _ = _add_media(
+                media_db, url="fixture:revision", content="current turquoise replacement"
+            )
+            assert overwritten_id == media_id
+            removed_id, _, _ = _add_media(media_db, url="fixture:remove", content="removed document")
+            restored_id, _, _ = _add_media(media_db, url="fixture:restore", content="restored document")
+            assert media_db.soft_delete_media(removed_id)
+            assert media_db.soft_delete_media(restored_id)
+            assert media_db.undelete_media(restored_id)
+            release.set()
+            assert indexer.wait_until_idle(30)
+            stored = service.vector_store.collection.get(
+                where={"doc_id": f"media_{media_id}"}, include=["documents"]
+            )["documents"]
+            assert len(stored) == 1
+            assert "turquoise" in stored[0] and "cobalt" not in stored[0]
+            tracked = indexing_db.get_indexed_item_info(str(media_id), "media")
+            assert tracked["chunk_count"] == len(stored)
+            collection = service.vector_store.collection
+            assert not collection.get(where={"doc_id": f"media_{removed_id}"})["ids"]
+            assert collection.get(where={"doc_id": f"media_{restored_id}"})["ids"]
+            assert indexing_db.get_indexed_item_info(str(removed_id), "media") is None
+            assert indexer.stats()["failed"] == 0
+        finally:
+            release.set()
+            indexer.stop()
+            service.close()
 
     def test_semantic_search_returns_newly_ingested_document(
         self, media_db, tmp_path, monkeypatch
@@ -970,6 +1147,7 @@ class TestEndToEndSemanticSearch:
     not embeddings_rag_deps_installed(), reason="embeddings_rag deps not installed"
 )
 class TestBackfill:
+    @pytest.mark.bootstrap_profile
     def test_backfill_media_notes_conversations_and_incremental_rerun(
         self, media_db, tmp_path
     ):
@@ -1123,13 +1301,17 @@ class TestSharedRagService:
             ingestion_indexing.reset_shared_rag_service()
         assert ingestion_indexing.peek_shared_rag_service() is None
 
-    def test_chat_rag_events_uses_shared_service(self):
+    def test_chat_rag_events_uses_shared_service(self, monkeypatch):
         from types import SimpleNamespace
 
         from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
             get_or_initialize_rag_service,
         )
+        from tldw_chatbook.RAG_Search import semantic_availability
 
+        monkeypatch.setattr(
+            semantic_availability, "embeddings_rag_deps_installed", lambda: True
+        )
         fake = FakeRAGService()
         ingestion_indexing.set_shared_rag_service(fake)
         try:
@@ -1665,3 +1847,50 @@ class TestFirstRunIndexingIsNotReportedAsFailure:
         assert notes and notes[-1][0] == "failure", (
             f"a real failure was downgraded on a configured install: {notes}"
         )
+
+
+@pytest.mark.unit
+class TestBackfillCliStorage:
+    """TASK-36947.7 (ADR-250 s6): the backfill CLI opens only the databases its
+    item types read, through the shared factory, and closes them in a finally."""
+
+    @staticmethod
+    def _run(tmp_path, monkeypatch, argv, seen, *, fail=False):
+        import tldw_chatbook.config as config
+        from tldw_chatbook.DB.ChaChaNotes_DB import ConsoleLibraryMigrationSeed
+        from tldw_chatbook.RAG_Search import backfill
+
+        async def fake_backfill(**kwargs):
+            seen.update(kwargs)
+            if fail:
+                raise RuntimeError("backfill failed")
+            return {"status": "ok", "failed": 0}
+
+        monkeypatch.setattr(backfill, "semantic_indexing_available", lambda: True)
+        monkeypatch.setattr(backfill, "backfill_semantic_index", fake_backfill)
+        monkeypatch.setattr(config, "get_media_db_path", lambda: tmp_path / "media.db")
+        monkeypatch.setattr(
+            config, "get_chachanotes_db_path", lambda: tmp_path / "chachanotes.db"
+        )
+        monkeypatch.setattr(
+            config,
+            "load_console_library_migration_seed",
+            lambda *_a, **_k: ConsoleLibraryMigrationSeed(auto_retrieve_on_send=False),
+        )
+        return backfill.main(argv)
+
+    def test_opens_only_what_the_types_need_and_closes_it(self, tmp_path, monkeypatch):
+        seen = {}
+        assert self._run(tmp_path, monkeypatch, ["--types", "media"], seen) == 0
+
+        assert seen["chachanotes_db"] is None
+        assert isinstance(seen["media_db"], MediaDatabase)
+        assert getattr(seen["media_db"]._local, "conn", None) is None
+
+    def test_closes_the_databases_when_the_backfill_raises(self, tmp_path, monkeypatch):
+        seen = {}
+        with pytest.raises(RuntimeError, match="backfill failed"):
+            self._run(tmp_path, monkeypatch, ["--types", "note"], seen, fail=True)
+
+        assert seen["media_db"] is None
+        assert getattr(seen["chachanotes_db"]._local, "conn", None) is None

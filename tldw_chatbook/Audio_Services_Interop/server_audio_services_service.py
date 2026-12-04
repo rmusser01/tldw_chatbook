@@ -2,28 +2,87 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Literal, Mapping, Optional
+from collections.abc import AsyncGenerator, Mapping
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from ..runtime_policy.bootstrap import build_runtime_api_client_provider_from_config
 from ..runtime_policy.types import PolicyDeniedError
+from ..tldw_api.exceptions import APIResponseError, AuthenticationError
 
 if TYPE_CHECKING:
     from ..tldw_api import (
+        AudiobookJobRequest,
+        AudiobookParseRequest,
         AudioTokenizerDecodeRequest,
         AudioTokenizerEncodeRequest,
         AudioTranscriptionRequest,
         AudioTranslationRequest,
-        AudiobookJobRequest,
-        AudiobookParseRequest,
         OpenAISpeechRequest,
         SpeechChatRequest,
         SubmitAudioJobRequest,
         SubtitleExportRequest,
-        TLDWAPIClient,
         TTSHistoryFavoriteUpdate,
         VoiceEncodeRequest,
         VoiceProfileCreateRequest,
     )
+
+
+class ServerAudioServicesClient(Protocol):
+    """Client methods ServerAudioServicesService calls (TASK-36953.1)."""
+
+    async def create_audio_speech(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_audio_speech_job(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_audio_transcription(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_audio_translation(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_audiobook_job(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_audiobook_voice_profile(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def create_speech_chat(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def decode_audio_tokenizer(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_audiobook_voice_profile(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def delete_custom_voice(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_tts_history_entry(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def encode_audio_tokenizer(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def encode_audio_tokenizer_file(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def encode_custom_voice_reference(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def export_audiobook_subtitles(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_audio_job(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_audio_streaming_limits(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_audio_streaming_status(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_audiobook_job_status(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_audiobook_project(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_current_user_capabilities(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_custom_voice(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_stt_health(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_tts_health(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_tts_history_entry(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_audio_speech_job_artifacts(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def list_audiobook_job_artifacts(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_audiobook_project_artifacts(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def list_audiobook_project_chapters(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def list_audiobook_projects(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_audiobook_voice_profiles(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_custom_voices(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_tts_history(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_tts_providers(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_tts_voices(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def parse_audiobook_source(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def preview_custom_voice(self, *args: Any, **kwargs: Any) -> Any: ...
+    def stream_audio_job_progress(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def submit_audio_job(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def test_audio_streaming(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_tts_history_favorite(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def upload_custom_voice(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 class ServerAudioServicesService:
@@ -33,7 +92,7 @@ class ServerAudioServicesService:
 
     def __init__(
         self,
-        client: Optional[TLDWAPIClient],
+        client: ServerAudioServicesClient | None,
         *,
         client_provider: Any | None = None,
         policy_enforcer: Any | None = None,
@@ -48,7 +107,7 @@ class ServerAudioServicesService:
         app_config: Mapping[str, Any],
         *,
         policy_enforcer: Any | None = None,
-    ) -> "ServerAudioServicesService":
+    ) -> ServerAudioServicesService:
         return cls(
             client=None,
             client_provider=build_runtime_api_client_provider_from_config(app_config),
@@ -61,14 +120,14 @@ class ServerAudioServicesService:
         provider: Any,
         *,
         policy_enforcer: Any | None = None,
-    ) -> "ServerAudioServicesService":
+    ) -> ServerAudioServicesService:
         return cls(
             client=None,
             client_provider=provider,
             policy_enforcer=policy_enforcer,
         )
 
-    def _require_client(self) -> TLDWAPIClient:
+    def _require_client(self) -> ServerAudioServicesClient:
         if self.client is not None:
             return self.client
         if self.client_provider is not None:
@@ -112,6 +171,46 @@ class ServerAudioServicesService:
             return dict(response)
         return response
 
+    @staticmethod
+    def _admin_required(action_id: str) -> PolicyDeniedError:
+        return PolicyDeniedError(
+            action_id=action_id,
+            reason_code="admin_required",
+            user_message="A server administrator is required for this audio diagnostic.",
+            effective_source="server",
+            authority_owner="server",
+        )
+
+    @staticmethod
+    def _auth_required(action_id: str) -> PolicyDeniedError:
+        # tldw_server#3058 made the STT health and streaming status probes
+        # require an authenticated user, and Chatbook allows a server binding
+        # with no token -- so a 401 here is a state to report, not a failure.
+        return PolicyDeniedError(
+            action_id=action_id,
+            reason_code="auth_required",
+            user_message="Authentication with the active server is required to check audio status.",
+            effective_source="server",
+            authority_owner="server",
+        )
+
+    async def _require_audio_diagnostic_capability(
+        self, client: ServerAudioServicesClient, action_id: str
+    ) -> None:
+        try:
+            capabilities = self._dump(await client.get_current_user_capabilities())
+        except APIResponseError as exc:
+            if exc.status_code == HTTPStatus.FORBIDDEN:
+                raise self._admin_required(action_id) from exc
+            if exc.status_code == HTTPStatus.NOT_FOUND:
+                return  # Older servers retain the diagnostic endpoint as final authority.
+            raise
+        if (
+            isinstance(capabilities, dict)
+            and capabilities.get("can_run_audio_diagnostics") is False
+        ):
+            raise self._admin_required(action_id)
+
     async def get_tts_health(self) -> dict[str, Any]:
         self._enforce("audio.health.observe.server")
         return self._dump(await self._require_client().get_tts_health())
@@ -119,10 +218,35 @@ class ServerAudioServicesService:
     async def get_stt_health(
         self, *, model: str | None = None, warm: bool = False
     ) -> dict[str, Any]:
-        self._enforce("audio.health.observe.server")
-        return self._dump(
-            await self._require_client().get_stt_health(model=model, warm=warm)
-        )
+        """Read STT status, optionally asking the server to warm a model.
+
+        Args:
+            model: Optional STT model name for the server diagnostic.
+            warm: Whether to perform the privileged model warm-up.
+
+        Returns:
+            The server's STT health data.
+
+        Raises:
+            PolicyDeniedError: The server rejected the request as
+                unauthenticated (``auth_required``), or warm-up is denied by
+                current server capability or a later server 403
+                (``admin_required``).
+            APIResponseError: Other server or capability-request failures.
+        """
+        action_id = "audio.health.observe.server"
+        self._enforce(action_id)
+        client = self._require_client()
+        try:
+            if warm:
+                await self._require_audio_diagnostic_capability(client, action_id)
+            return self._dump(await client.get_stt_health(model=model, warm=warm))
+        except AuthenticationError as exc:
+            raise self._auth_required(action_id) from exc
+        except APIResponseError as exc:
+            if warm and exc.status_code == HTTPStatus.FORBIDDEN:
+                raise self._admin_required(action_id) from exc
+            raise
 
     async def list_tts_providers(self) -> dict[str, Any]:
         self._enforce("audio.providers.list.server")
@@ -135,16 +259,48 @@ class ServerAudioServicesService:
         )
 
     async def get_audio_streaming_status(self) -> dict[str, Any]:
-        self._enforce("audio.streaming.status.server")
-        return self._dump(await self._require_client().get_audio_streaming_status())
+        """Read streaming status from the active server.
+
+        Returns:
+            The server's streaming status data.
+
+        Raises:
+            PolicyDeniedError: Runtime policy denies the probe or the server
+                requires authentication (``auth_required``).
+            APIResponseError: Other server response failures.
+        """
+        action_id = "audio.streaming.status.server"
+        self._enforce(action_id)
+        try:
+            return self._dump(await self._require_client().get_audio_streaming_status())
+        except AuthenticationError as exc:
+            raise self._auth_required(action_id) from exc
 
     async def get_audio_streaming_limits(self) -> dict[str, Any]:
         self._enforce("audio.streaming.detail.server")
         return self._dump(await self._require_client().get_audio_streaming_limits())
 
     async def test_audio_streaming(self) -> dict[str, Any]:
-        self._enforce("audio.streaming.launch.server")
-        return self._dump(await self._require_client().test_audio_streaming())
+        """Run the server's administrator-only streaming diagnostic.
+
+        Returns:
+            The server's diagnostic result.
+
+        Raises:
+            PolicyDeniedError: Current server capability or a later 403 denies
+                the diagnostic.
+            APIResponseError: Other server or capability-request failures.
+        """
+        action_id = "audio.streaming.launch.server"
+        self._enforce(action_id)
+        client = self._require_client()
+        await self._require_audio_diagnostic_capability(client, action_id)
+        try:
+            return self._dump(await client.test_audio_streaming())
+        except APIResponseError as exc:
+            if exc.status_code == HTTPStatus.FORBIDDEN:
+                raise self._admin_required(action_id) from exc
+            raise
 
     async def create_speech_chat(
         self, request_data: SpeechChatRequest

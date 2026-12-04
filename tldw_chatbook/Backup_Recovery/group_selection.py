@@ -99,6 +99,6 @@ def validate_archive_group_scope(doc) -> None:
         for row in doc.files
     ):
         raise ValueError("unexpected_group_scope_payload")
-    synthetic = {row.logical_id for row in doc.directories if row.synthetic}
-    if any(row.logical_id not in admitted | synthetic for row in doc.directories):
+    admitted.update(row.logical_id for row in doc.directories if row.synthetic)
+    if any(row.logical_id not in admitted for row in doc.directories):
         raise ValueError("unexpected_group_scope_directory")

@@ -294,6 +294,26 @@ def test_windows_adapter_discovers_and_reads_selected_file_without_posix_flags(
     assert filesystem.inheritable_values == [False]
 
 
+def test_windows_sync_skips_large_members_and_one_time_import_keeps_its_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "Vault"
+    root.mkdir()
+    (root / "ok.md").write_bytes(b"ok")
+    (root / "large.bin").write_bytes(b"too large")
+    _force_windows_adapter(monkeypatch, FakeWindowsFilesystem())
+    bounds = _bounds(max_file_bytes=4)
+    with pytest.raises(ImportSelectionError) as strict:
+        discover_import_sources([root], bounds)
+    assert strict.value.reason_code == "max_file_bytes_exceeded"
+    discovery = discover_import_sources([root], bounds, skip_oversized_files=True)
+    assert [c.source.source_path.name for c in discovery.candidates] == ["ok.md"]
+    assert [(f.source_path.name, f.reason_code) for f in discovery.failures] == [
+        ("large.bin", "max_file_bytes_exceeded")
+    ]
+    assert discovery.failures[0].identity is not None
+
+
 def test_windows_adapter_recursively_discovers_and_reads_folder(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

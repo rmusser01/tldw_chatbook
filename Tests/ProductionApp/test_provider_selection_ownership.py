@@ -5,25 +5,28 @@ import logging
 
 import pytest
 from textual.css.query import NoMatches
-from textual.widgets import Button, Input, OptionList, Select
+from textual.widgets import Button, Input, OptionList
 
+from Tests.app_module_patches import set_app_global
+from Tests.private_profile import private_profile_test
 import tldw_chatbook.app as app_module
-from tldw_chatbook.app import LLMProviderProvider, TldwCli
-from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+from tldw_chatbook.app import TldwCli
 from tldw_chatbook.config import load_settings
 from tldw_chatbook.Constants import TAB_CHAT
+from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
+from tldw_chatbook.UI.Console_Modules.wiring import _capture_console_configuration_async
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
-from tldw_chatbook.UI.Navigation.pending_handoff_store import (
-    ConsoleProviderIntent,
-    HandoffChannel,
-)
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
-from tldw_chatbook.UI.Screens.settings_config_adapter import SettingsConfigAdapter
-from tldw_chatbook.UI.Screens.settings_config_models import SettingsCategoryId
+from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
+from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
 from tldw_chatbook.Widgets.Console.console_model_popover import ConsoleModelPopover
 
 
+# TASK-33001.11: every test here saves chat_defaults and api_settings through
+# the real config writer, so each runs in its own pytest child on a fresh
+# profile (private_profile_test). The bootstrap profile is shared by every
+# bootstrap_profile test in a worker and would carry those values to the next.
 PROVIDERS_MODELS = {
     "OpenAI": ["gpt-task-648"],
     "Anthropic": ["claude-task-648"],
@@ -38,7 +41,7 @@ def _disable_splash(monkeypatch: pytest.MonkeyPatch) -> None:
             return False
         return real_get_cli_setting(section, key, default)
 
-    monkeypatch.setattr(app_module, "get_cli_setting", get_cli_setting_without_splash)
+    set_app_global(monkeypatch, "get_cli_setting", get_cli_setting_without_splash)
 
 
 def _save_initial_provider_config() -> None:
@@ -102,8 +105,14 @@ async def _wait_for_stable_provider_picker(
     settings: SettingsScreen,
     pilot,
 ) -> OptionList:
+    """Return the provider list once its painted Provider control is stable.
+
+    TASK-33007.2, rewritten on purpose: the list is hidden until the user
+    types in the one-row Provider control, so the control is what paints.
+    """
     for _ in range(300):
         try:
+            provider_control = settings.query_one("#settings-provider-search", Input)
             provider_picker = settings.query_one(
                 "#settings-provider-picker", OptionList
             )
@@ -111,9 +120,9 @@ async def _wait_for_stable_provider_picker(
             await pilot.pause(0.01)
             continue
         if (
-            provider_picker.is_mounted
-            and provider_picker.region.width > 0
-            and provider_picker.region.height > 0
+            provider_control.is_mounted
+            and provider_control.region.width > 0
+            and provider_control.region.height > 0
         ):
             await pilot.pause()
             if (
@@ -146,7 +155,9 @@ async def _close_production_app(app: TldwCli) -> None:
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_real_app_restart_routes_saved_global_and_model_profile_to_new_chat(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A fresh TldwCli mount consumes the persisted global/profile defaults."""
@@ -197,9 +208,12 @@ async def test_real_app_restart_routes_saved_global_and_model_profile_to_new_cha
 
 
 @pytest.mark.asyncio
-async def test_real_console_consumes_typed_provider_intents_and_opens_real_picker(
+@private_profile_test
+async def test_real_console_change_model_command_opens_real_picker(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """TASK-33001.6: the palette reaches providers only through the model picker."""
     app = _production_app(monkeypatch)
     notifications: list[str] = []
 
@@ -219,107 +233,56 @@ async def test_real_console_consumes_typed_provider_intents_and_opens_real_picke
                 session_id,
                 replace(
                     original,
-                    provider="anthropic",
-                    model="claude-task-648",
-                    base_url="https://old-provider.invalid/v1",
+                    provider="openai",
+                    model="gpt-task-648",
                     system_prompt="PRESERVE_TASK_648_SYSTEM_PROMPT",
                     source="user",
                 ),
             )
 
-            app.pending_handoffs.stage(
-                HandoffChannel.CONSOLE_PROVIDER,
-                ConsoleProviderIntent(provider="OpenAI"),
-            )
-            assert screen.consume_pending_console_provider_intent() is True
-            applied = store.session_settings(session_id)
-            assert applied is not None
-            assert store.active_session_id == session_id
-            assert applied.provider == "openai"
-            assert applied.model == "gpt-task-648"
-            assert applied.base_url is None
-            assert applied.system_prompt == "PRESERVE_TASK_648_SYSTEM_PROMPT"
-            assert applied.source == "user"
-
-            app.pending_handoffs.stage(
-                HandoffChannel.CONSOLE_PROVIDER,
-                ConsoleProviderIntent(provider="Unavailable Provider"),
-            )
-            assert screen.consume_pending_console_provider_intent() is True
-            assert not app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_PROVIDER)
-            assert app.pending_handoffs.claim(HandoffChannel.CONSOLE_PROVIDER) is None
-            assert "configured provider" in notifications[-1].lower()
-            assert len(notifications[-1]) <= 200
-
-            app.pending_handoffs.stage(
-                HandoffChannel.CONSOLE_PROVIDER,
-                ConsoleProviderIntent(provider="Anthropic"),
-            )
-            real_replace = store.replace_session_settings
-            replace_attempts = 0
-
-            def fail_once(
-                target_session_id: str,
-                settings: ConsoleSessionSettings,
-            ):
-                nonlocal replace_attempts
-                replace_attempts += 1
-                if replace_attempts == 1:
-                    raise RuntimeError("PRIVATE_TRANSIENT_FAILURE")
-                return real_replace(target_session_id, settings)
-
-            monkeypatch.setattr(store, "replace_session_settings", fail_once)
-            assert screen.consume_pending_console_provider_intent() is False
-            assert app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_PROVIDER)
-            assert "PRIVATE_TRANSIENT_FAILURE" not in "\n".join(notifications)
-            assert screen.consume_pending_console_provider_intent() is True
-            retried = store.session_settings(session_id)
-            assert retried is not None
-            assert retried.provider == "anthropic"
-            assert retried.model == "claude-task-648"
-
-            command_provider = LLMProviderProvider(screen)
-            command_provider.handle_llm_command("OpenAI", "switch_OpenAI")
-            command_applied = store.session_settings(session_id)
-            assert command_applied is not None
-            assert command_applied.provider == "openai"
-            command_provider.handle_llm_command(None, "show_current")
-            assert notifications[-1] == "Current LLM provider: openai"
-
-            await screen.action_open_console_model_popover()
+            palette = ConsoleCommandProvider(screen, match_style=None)
+            # TASK-33004.7: the entry is named for the surface it opens.
+            hits = [hit async for hit in palette.search("switch model")]
+            change_model = [
+                hit for hit in hits if str(hit.text) == "Console: Switch model…"
+            ]
+            assert len(change_model) == 1
+            # The palette runs a selected command exactly like this.
+            app.call_later(change_model[0].command)
             popover = await _wait_for_screen(app, pilot, ConsoleModelPopover)
+            # TASK-33004.4: Switch model's Find replaces the popover picker,
+            # and a pair row replaces the provider Select.
             search = await _wait_for_widget(
                 popover,
                 pilot,
-                "#model-search-picker-input",
+                "#console-popover-find",
                 Input,
             )
+            for _ in range(300):  # readiness resolves in a worker after open
+                if popover._first_readiness_done and not popover._readiness_pending:
+                    break
+                await pilot.pause(0.01)
+            else:
+                raise AssertionError("Switch model readiness did not settle in 3 s")
             search.value = "gpt-task"
             await pilot.pause()
-            results = popover.query_one(
-                "#model-search-picker-results",
-                OptionList,
-            )
-            assert results.display is True
-            assert results.option_count == 1
-            assert str(results.get_option_at_index(0).prompt) == "gpt-task-648"
+            pairs = [row for row in popover._rows if row.kind == "pair"]
+            assert [(row.provider, row.model) for row in pairs] == [
+                ("openai", "gpt-task-648")
+            ]
 
-            before_apply = screen._session._build_console_turn_execution_context(
-                session_id
+            before_apply = await _capture_console_configuration_async(
+                screen, session_id
             )
-            popover.query_one(
-                "#console-popover-provider", Select
-            ).value = "anthropic"
+            search.value = "claude-task"
             await pilot.pause()
-            model_picker = popover.query_one("#console-popover-model-search")
-            model_picker.set_model_value("claude-task-648")
-            model_picker.post_message(
-                model_picker.ModelSelected("claude-task-648")
+            row = popover.highlighted_row()
+            assert (row.kind, row.provider, row.model) == (
+                "pair",
+                "anthropic",
+                "claude-task-648",
             )
-            await pilot.pause()
             apply_button = popover.query_one("#console-popover-apply", Button)
-            apply_button.scroll_visible(animate=False, force=True)
-            await pilot.pause()
             assert await pilot.click(apply_button) is True
             returned = await _wait_for_screen(app, pilot, ChatScreen)
 
@@ -331,8 +294,8 @@ async def test_real_console_consumes_typed_provider_intents_and_opens_real_picke
                 "anthropic",
                 "claude-task-648",
             )
-            after_apply = screen._session._build_console_turn_execution_context(
-                session_id
+            after_apply = await _capture_console_configuration_async(
+                screen, session_id
             )
             assert (
                 before_apply.provider_selection.provider,
@@ -348,11 +311,12 @@ async def test_real_console_consumes_typed_provider_intents_and_opens_real_picke
 
 
 @pytest.mark.asyncio
-async def test_settings_save_preserves_user_session_then_away_command_hands_off(
+@private_profile_test
+async def test_settings_save_preserves_user_session(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _production_app(monkeypatch)
-    notifications: list[str] = []
 
     try:
         async with app.run_test(size=(140, 48)) as pilot:
@@ -395,7 +359,10 @@ async def test_settings_save_preserves_user_session_then_away_command_hands_off(
                 "#settings-provider-search",
                 Input,
             )
-            provider_search.value = "anthropic"
+            # TASK-33007.2, rewritten on purpose: typed into the focused
+            # Provider control; the list never takes focus, Enter chooses.
+            provider_search.focus()
+            await pilot.press(*"anthropic")
             await _wait_until(
                 pilot,
                 lambda: (
@@ -411,7 +378,6 @@ async def test_settings_save_preserves_user_session_then_away_command_hands_off(
                 ),
                 "the provider picker did not highlight Anthropic",
             )
-            provider_picker.focus()
             await pilot.press("enter")
             await _wait_until(
                 pilot,
@@ -421,16 +387,20 @@ async def test_settings_save_preserves_user_session_then_away_command_hands_off(
                 ),
                 "the rendered provider control did not stage Anthropic",
             )
-            model_input = await _wait_for_widget(
+            # TASK-33007.3, rewritten on purpose: the rendered Model control
+            # is the Default model picker (#settings-model-value is its hidden
+            # adapter); an id no list holds is typed after its Custom ID.
+            model_field = await _wait_for_widget(
                 settings,
                 pilot,
-                "#settings-model-value",
+                "#model-search-picker-input",
                 Input,
             )
-            model_input.value = "claude-task-648"
-            settings.handle_model_value_changed(
-                Input.Changed(model_input, model_input.value)
-            )
+            model_field.focus()
+            await pilot.pause()
+            settings.query_one("#model-search-picker-custom", Button).press()
+            await pilot.pause()
+            await pilot.press("home", "shift+end", "backspace", *"claude-task-648")
             await _wait_until(
                 pilot,
                 lambda: (
@@ -462,38 +432,5 @@ async def test_settings_save_preserves_user_session_then_away_command_hands_off(
             assert restored.model == "gpt-task-648"
             assert restored.system_prompt == "PRESERVE_ACROSS_SETTINGS"
             assert restored.source == "user"
-
-            app.post_message(NavigateToScreen("settings"))
-            settings = await _wait_for_screen(app, pilot, SettingsScreen)
-            monkeypatch.setattr(
-                app,
-                "notify",
-                lambda message, *args, **kwargs: notifications.append(str(message)),
-            )
-            command_provider = LLMProviderProvider(settings)
-            command_provider.handle_llm_command(None, "show_current")
-            assert notifications[-1] == "Current LLM provider: anthropic"
-
-            command_provider.handle_llm_command("Anthropic", "switch_Anthropic")
-            assert app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_PROVIDER)
-            assert "next Console" in notifications[-1]
-
-            app.post_message(NavigateToScreen("chat"))
-            handed_off_chat = await _wait_for_screen(app, pilot, ChatScreen)
-            for _ in range(100):
-                handed_off_store = handed_off_chat._ensure_console_chat_store()
-                handed_off = handed_off_store.session_settings(session_id)
-                if not app.pending_handoffs.has_pending(
-                    HandoffChannel.CONSOLE_PROVIDER
-                ):
-                    break
-                await pilot.pause(0.01)
-            assert handed_off_store.active_session_id == session_id
-            assert handed_off is not None
-            assert handed_off.provider == "anthropic"
-            assert handed_off.model == "claude-task-648"
-            assert handed_off.system_prompt == "PRESERVE_ACROSS_SETTINGS"
-            assert handed_off.source == "user"
-            assert not app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_PROVIDER)
     finally:
         await _close_production_app(app)

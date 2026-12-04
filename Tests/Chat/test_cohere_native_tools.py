@@ -21,10 +21,15 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import pytest
+
 from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
 from tldw_chatbook.Agents.session_todo_store import SessionTodoStore
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 from tldw_chatbook.LLM_Calls.LLM_API_Calls import _cohere_tools_payload
+
+# The real dispatcher reads provider configuration through recovery admission.
+pytestmark = pytest.mark.bootstrap_profile
 
 COHERE_V2_URL = "https://api.cohere.com/v2/chat"
 
@@ -411,6 +416,7 @@ def test_openai_tools_passthrough_into_v2_payload(mock_post):
     ]
 
 
+@pytest.mark.bootstrap_profile
 def test_strict_todo_schemas_project_supported_subset_without_aliasing():
     tools = [_todo_tool("todo_create"), _todo_tool("todo_update")]
     original = deepcopy(tools)
@@ -450,11 +456,9 @@ def test_strict_todo_schemas_project_supported_subset_without_aliasing():
     assert update["properties"]["activeForm"] == {
         "anyOf": [{"type": "string"}, {"type": "null"}]
     }
-    assert update["anyOf"] == [
-        {"required": ["content"]},
-        {"required": ["status"]},
-        {"required": ["activeForm"]},
-    ]
+    # TASK-33621.1: todo_update no longer carries a top-level anyOf (OpenAI
+    # and Anthropic refuse one); its change rule is enforced by the handler.
+    assert "anyOf" not in update
 
     update["properties"]["status"]["enum"].append("changed")
     assert tools == original
@@ -1372,3 +1376,26 @@ def test_stream_forwards_token_usage_from_message_end(mock_post):
         "completion_tokens": 5,
         "total_tokens": 16,
     }
+
+
+@patch("requests.Session.post")
+def test_multiple_text_parts_are_concatenated_in_order(mock_post):
+    """v2 replies arrive as a content parts array; the assistant text is the
+    in-order concatenation of the text parts (re-pins the behavior the
+    summarizer-side suite carried before TASK-34895 consolidated it here)."""
+    result = _call_cohere_get_result(
+        mock_post,
+        {
+            "id": "resp-1",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "First part. "},
+                    {"type": "text", "text": "Second part."},
+                ],
+            },
+            "finish_reason": "COMPLETE",
+        },
+        [{"role": "user", "content": "hi"}],
+    )
+    assert result["choices"][0]["message"]["content"] == ("First part. Second part.")

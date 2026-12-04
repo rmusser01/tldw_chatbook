@@ -18,10 +18,14 @@ from tldw_chatbook.Chat.console_trace_provenance import (
 )
 from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
 from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
+
+# The replay harness's sends read `[hooks]` in-process; see the module mark
+# in test_console_trace_sidecar_replay.py (TASK-42513).
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _save_reasoning(

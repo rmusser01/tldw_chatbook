@@ -66,8 +66,8 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
 UNRECONSTRUCTABLE_REASON = (
-    "Retry response is unavailable because one-shot prefill or transient evidence "
-    "cannot be reconstructed exactly."
+    "Retry is unavailable because the original request cannot be rebuilt exactly. "
+    "Discard, then Resend the message."
 )
 DISCARD_COPY = "Response discarded."
 TERMINAL_RECEIPT = "44444444-4444-4444-8444-444444444444"
@@ -310,15 +310,107 @@ def test_loader_hydrates_dispatch_started_without_auto_replay(
 
     assert recovery.kind is kind.DISPATCH_STARTED
     assert recovery.checkpoint == started
-    assert recovery.visible_copy == (
-        "Response delivery status is unknown on the source device."
-    )
+    # TASK-33621.6 AC#3: a local owner never says "on the source device".
+    assert recovery.visible_copy == "Response delivery status is unknown."
     assert recovery.warning == (
         "Retry anyway may send a duplicate request because delivery status is unknown."
     )
     assert _action_projection(recovery) == (
         ("retry_anyway", "Retry anyway", True, ""),
         ("discard", "Discard", True, ""),
+    )
+
+
+def test_an_accepted_checkpoint_changes_in_place_only_to_rotate_its_attempt(
+    tmp_path: Path,
+) -> None:
+    """ADR-079 amendment 2026-11-30 (decision 14): a Retry response's press
+    rotates the attempt of its own accepted checkpoint. The same attempt again
+    is refused, a stale checkpoint conflicts, and nothing goes back to
+    accepted; the rotated owner still reopens with Retry response."""
+    db, conversation_id, repository = _database(tmp_path / "rotate.sqlite")
+    inserted = _insert(db, repository, _acceptance(conversation_id))
+
+    def write(checkpoint, attempt_id, state=ConsoleDispatchCheckpointState.ACCEPTED):
+        return repository.cas_state(
+            ConsoleDispatchTransition(
+                assistant_message_id=checkpoint.assistant_message_id,
+                expected_state=checkpoint.state,
+                expected_checkpoint_revision=checkpoint.checkpoint_revision,
+                expected_user_message_version=checkpoint.user_message_version,
+                expected_assistant_message_version=checkpoint.assistant_message_version,
+                new_state=state,
+                new_attempt_id=attempt_id,
+            )
+        )
+
+    def contract_rows():
+        connection = db.get_connection()
+        return (
+            connection.execute(
+                "SELECT COUNT(*) FROM console_trace_semantic_revisions "
+                "WHERE live_message_id = ?",
+                (inserted.assistant_message_id,),
+            ).fetchone()[0],
+            connection.execute(
+                "SELECT COUNT(*) FROM sync_log WHERE entity = 'messages' "
+                "AND entity_id = ? AND operation = 'update'",
+                (inserted.assistant_message_id,),
+            ).fetchone()[0],
+        )
+
+    with pytest.raises(ConsoleDispatchCheckpointValidationError):
+        write(inserted, inserted.attempt_id)
+    revisions, updates = contract_rows()
+    rotated = write(inserted, "attempt-2")
+    assert rotated.status is ConsoleDispatchResultStatus.COMMITTED
+    # A version bump like any other: one sync update, no new semantic revision.
+    assert contract_rows() == (revisions, updates + 1)
+    assert rotated.checkpoint == replace(
+        inserted,
+        attempt_id="attempt-2",
+        frozen_authority=replace(inserted.frozen_authority, attempt_id="attempt-2"),
+        checkpoint_revision=inserted.checkpoint_revision + 1,
+        assistant_message_version=inserted.assistant_message_version + 1,
+    )
+    assert write(inserted, "attempt-3").status is ConsoleDispatchResultStatus.CONFLICT
+    assert _action_projection(_reconcile(repository, conversation_id))[0][1] == (
+        "Retry response"
+    )
+    # The start keeps the rotated attempt (review A-I1).
+    assert (
+        repository.cas_state(
+            replace(
+                _transition(rotated.checkpoint, "attempt-1"),
+                expected_attempt_id="attempt-1",
+            )
+        ).status
+        is ConsoleDispatchResultStatus.CONFLICT
+    )
+    started = repository.cas_state(
+        replace(
+            _transition(rotated.checkpoint, "attempt-2"),
+            expected_attempt_id="attempt-2",
+        )
+    ).checkpoint
+    assert (started.state, started.attempt_id) == (
+        ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+        "attempt-2",
+    )
+    with pytest.raises(ConsoleDispatchCheckpointValidationError):
+        write(started, "attempt-4")
+    assert _reconcile(repository, conversation_id).checkpoint == started
+
+
+def _transition(checkpoint, attempt_id):
+    return ConsoleDispatchTransition(
+        assistant_message_id=checkpoint.assistant_message_id,
+        expected_state=checkpoint.state,
+        expected_checkpoint_revision=checkpoint.checkpoint_revision,
+        expected_user_message_version=checkpoint.user_message_version,
+        expected_assistant_message_version=checkpoint.assistant_message_version,
+        new_state=ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+        new_attempt_id=attempt_id,
     )
 
 
@@ -564,19 +656,24 @@ def test_orphan_continuation_active_is_quarantined(tmp_path: Path) -> None:
     assert recovery.actions == ()
 
 
+#: TASK-33621.30 (owner decision 2026-11-23): a checkpoint-free owner can be
+#: synced or imported, another window's turn still streaming, or this device's
+#: own pre-provider reply row, so its copy names no device.
+REMOTE_ACCEPTED_COPY = (
+    "Response was accepted but its delivery wasn't confirmed. "
+    "Send a new message to continue."
+)
+REMOTE_DISPATCH_STARTED_COPY = (
+    "Response delivery status is unknown; it may have reached the provider. "
+    "Send a new message to continue."
+)
+
+
 @pytest.mark.parametrize(
     ("assistant_state", "kind_name", "copy"),
     [
-        (
-            "accepted",
-            "REMOTE_ACCEPTED",
-            "Response accepted on another device; waiting for dispatch.",
-        ),
-        (
-            "dispatch_started",
-            "REMOTE_DISPATCH_STARTED",
-            "Response delivery status is unknown on the source device.",
-        ),
+        ("accepted", "REMOTE_ACCEPTED", REMOTE_ACCEPTED_COPY),
+        ("dispatch_started", "REMOTE_DISPATCH_STARTED", REMOTE_DISPATCH_STARTED_COPY),
     ],
 )
 def test_checkpoint_free_active_states_are_inert_source_device_projections(
@@ -605,6 +702,234 @@ def test_checkpoint_free_active_states_are_inert_source_device_projections(
     assert recovery.visible_copy == copy
     assert recovery.actions == ()
     assert recovery.checkpoint is None
+
+
+@pytest.mark.parametrize("assistant_state", ["accepted", "dispatch_started"])
+def test_checkpoint_free_recovery_copy_names_no_device(
+    tmp_path: Path,
+    assistant_state: str,
+) -> None:
+    """TASK-33621.30 AC#1: no checkpoint-free owner's copy mentions a device.
+
+    The row cannot say where it was sent from: this profile writes such rows
+    too (a pre-provider reply row), so "another device" / "the source device"
+    states a fact the record does not hold.
+    """
+    _recovery_symbols()
+    db, conversation_id, repository = _database(
+        tmp_path / f"no-device-{assistant_state}.sqlite"
+    )
+    inserted = _insert(db, repository, _acceptance(conversation_id))
+    connection = db.get_connection()
+    connection.execute("DELETE FROM console_dispatch_checkpoints")
+    _raw_semantic_corruption(
+        db,
+        "UPDATE messages SET assistant_generation_state = ? WHERE id = ?",
+        (assistant_state, inserted.assistant_message_id),
+    )
+    connection.commit()
+
+    recovery = _reconcile(repository, conversation_id)
+
+    texts = (recovery.visible_copy, recovery.warning) + tuple(
+        text
+        for action in recovery.actions
+        for text in (action.label, action.disabled_reason)
+    )
+    assert all("device" not in text.lower() for text in texts), texts
+
+
+def test_this_devices_pending_reply_reopens_device_neutral_and_admits_a_send(
+    tmp_path: Path,
+) -> None:
+    """TASK-33621.30: this profile's own stale reply row, through the real writer.
+
+    ``save_pending_assistant`` saves an ``accepted`` reply row before provider
+    entry with no dispatch checkpoint. Reopened, it is the checkpoint-free
+    owner: inert (no replay authority), device-neutral, and the next action
+    its copy names (send a new message) is one the store admits.
+    """
+    _action_id, kind, _state = _recovery_symbols()
+    db, conversation_id, repository = _database(tmp_path / "pending-reply.sqlite")
+    persistence = ChatPersistenceService(db)
+    user_id = persistence.create_message(
+        conversation_id=conversation_id,
+        sender="user",
+        content="hello",
+        message_id="user-pending-1",
+    )
+    persistence.save_pending_assistant(
+        conversation_id, "assistant-pending-1", user_id, None
+    )
+    db.set_conversation_active_leaf(conversation_id, "assistant-pending-1")
+    assert (
+        db.get_connection()
+        .execute("SELECT COUNT(*) FROM console_dispatch_checkpoints")
+        .fetchone()[0]
+        == 0
+    )
+
+    recovery = _reconcile(repository, conversation_id)
+
+    assert recovery.kind is kind.REMOTE_ACCEPTED
+    assert recovery.assistant_message_id == "assistant-pending-1"
+    assert recovery.visible_copy == REMOTE_ACCEPTED_COPY
+    assert "device" not in recovery.visible_copy.lower()
+    assert recovery.actions == ()
+    assert recovery.checkpoint is None
+
+    store, session_id = _restored_store(db, conversation_id)
+    presented = store.dispatch_recovery_for_presentation(session_id)
+    assert presented is not None
+    assert presented.kind is kind.REMOTE_ACCEPTED
+    assert presented.visible_copy == REMOTE_ACCEPTED_COPY
+    assert store.dispatch_recovery_blocks_submission(session_id) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # hook admission, as the first-send suite runs
+@pytest.mark.parametrize(
+    ("stale_state", "kind_name", "copy"),
+    [
+        ("accepted", "REMOTE_ACCEPTED", REMOTE_ACCEPTED_COPY),
+        ("dispatch_started", "REMOTE_DISPATCH_STARTED", REMOTE_DISPATCH_STARTED_COPY),
+    ],
+)
+async def test_a_new_message_after_a_checkpoint_free_owner_is_sent_once(
+    tmp_path: Path,
+    stale_state: str,
+    kind_name: str,
+    copy: str,
+) -> None:
+    """TASK-33621.30 AC#2: the next action the copy names actually works.
+
+    On dev the send was admitted, durably committed, then refused at runtime
+    publication ("Durable dispatch recovery owner changed.") because the inert
+    checkpoint-free owner still held the session: no provider call, and the
+    new turn was left as a never-dispatched owner. Live: 0 POSTs.
+    """
+    from Tests.Chat.test_console_first_send_atomicity import (
+        _controller as _send_controller,
+    )
+
+    _action_id, kind, _state = _recovery_symbols()
+    db, first_store, first_controller, gateway = _send_controller(tmp_path)
+    first = await first_controller.submit_draft("first prompt", session_id="session-1")
+    assert first.accepted is True
+    assert gateway.calls == 1
+    conversation_id = first_store.sessions()[0].persisted_conversation_id
+    assert conversation_id is not None
+    user_id = next(
+        row["id"]
+        for row in db.get_messages_for_conversation(conversation_id, limit=20)
+        if row["sender"] == "user"
+    )
+    # This device's regenerate: a reply row saved before provider entry, then
+    # the app dies before the reply settles. No checkpoint is written.
+    ChatPersistenceService(db).save_pending_assistant(
+        conversation_id, "stale-reply-1", user_id, None
+    )
+    if stale_state != "accepted":
+        # A synced row whose source device had started dispatch.
+        _raw_semantic_corruption(
+            db,
+            "UPDATE messages SET assistant_generation_state = ? WHERE id = ?",
+            (stale_state, "stale-reply-1"),
+        )
+        db.get_connection().commit()
+    db.set_conversation_active_leaf(conversation_id, "stale-reply-1")
+
+    store, session_id = _restored_store(db, conversation_id)
+    # Reopen as the runtime does: the chat's durable Library policy is loaded.
+    await store.hydrate_session_library_policy(session_id)
+    stale = store.dispatch_recovery_for_presentation(session_id)
+    assert stale is not None and stale.kind is getattr(kind, kind_name)
+    assert stale.visible_copy == copy
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=gateway,
+        provider="llama_cpp",
+        model="test-model",
+    )
+
+    result = await controller.submit_draft("second prompt", session_id=session_id)
+
+    assert result.accepted is True, result.visible_copy
+    assert gateway.calls == 2
+    assert store.dispatch_recovery_for_presentation(session_id) is None
+    rows = db.get_messages_for_conversation(conversation_id, limit=20)
+    assert [
+        (row["sender"], row["content"], row["assistant_generation_state"])
+        for row in rows
+    ][-2:] == [("user", "second prompt", None), ("assistant", "done", "complete")]
+    stale_row = db.get_message_by_id("stale-reply-1")
+    assert stale_row["assistant_generation_state"] == stale_state
+    assert (
+        db.get_connection()
+        .execute("SELECT COUNT(*) FROM console_dispatch_checkpoints")
+        .fetchone()[0]
+        == 0
+    )
+    assert _reconcile(ConsoleDispatchRepository(db), conversation_id) is None
+
+
+@pytest.mark.parametrize("owner_case", ["checkpoint", "quarantined", "continuation"])
+def test_a_checkpoint_owning_owner_is_never_replaced_by_another_publication(
+    tmp_path: Path,
+    owner_case: str,
+) -> None:
+    """Guard for the TASK-33621.30 store change: only an inert REMOTE_* yields.
+
+    A device-local owner (with a checkpoint) keeps its Retry/Discard authority;
+    publishing a different durable owner over it is still refused. So are the
+    other checkpoint-free owners: quarantined ownership and an active provider
+    continuation must never be silently dropped by a new send.
+    """
+    _action_id, kind, _state = _recovery_symbols()
+    db, conversation_id, repository = _database(tmp_path / f"{owner_case}.sqlite")
+    checkpoint = _insert(db, repository, _acceptance(conversation_id))
+    if owner_case != "checkpoint":
+        connection = db.get_connection()
+        connection.execute("DELETE FROM console_dispatch_checkpoints")
+        _raw_semantic_corruption(
+            db,
+            "UPDATE messages SET provider_continuation_json = ?, "
+            "assistant_generation_state = ? WHERE id = ?",
+            (
+                (
+                    None
+                    if owner_case == "quarantined"
+                    else _active_continuation_json()
+                ),
+                "continuation_active" if owner_case == "quarantined" else None,
+                checkpoint.assistant_message_id,
+            ),
+        )
+        connection.commit()
+    reconciled = _reconcile(repository, conversation_id)
+    store, session_id = _restored_store(db, conversation_id)
+    if owner_case == "continuation":
+        # This minimal restore carries no continuation sidecar, so the restore
+        # normalizer drops the owner; install the repository's real projection.
+        assert reconciled.kind is kind.CONTINUATION
+        store._dispatch_recoveries_by_session[session_id] = reconciled
+    owner = store.dispatch_recovery_for_session(session_id)
+    expected = {
+        "checkpoint": kind.ACCEPTED,
+        "quarantined": kind.QUARANTINED,
+        "continuation": kind.CONTINUATION,
+    }[owner_case]
+    assert owner is not None and owner.kind is expected
+    assert (owner.checkpoint is None) is (owner_case != "checkpoint")
+
+    with pytest.raises(RuntimeError, match="Durable dispatch recovery owner changed"):
+        store.publish_durable_dispatch_checkpoint(
+            session_id,
+            replace(checkpoint, assistant_message_id="another-assistant"),
+            in_flight=False,
+        )
+
+    assert store.dispatch_recovery_for_session(session_id) == owner
 
 
 @pytest.mark.parametrize(
@@ -647,6 +972,8 @@ def _restored_store(
                 if row.get("parent_message_id") is not None
                 else None
             ),
+            # As the app reopens a chat: the reply's mix-in attempt marker.
+            metadata=MessageMetadata.from_json(row.get("metadata_json")),
         )
         for row in rows
     ]
@@ -873,7 +1200,9 @@ async def test_accepted_retry_cas_precedes_provider_and_reuses_exact_owners(
     result = await controller.retry_dispatch_recovery(session_id)
 
     assert result.accepted is True
-    assert gateway.provider_states == [("dispatch_started", 2)]
+    # The press rotated the attempt (version 2), the provider entry started it
+    # (version 3): ADR-079 amendment 2026-11-30, TASK-33621.209.
+    assert gateway.provider_states == [("dispatch_started", 3)]
     after = (
         db.get_connection()
         .execute("SELECT id, role FROM messages ORDER BY timestamp, id")
@@ -2011,3 +2340,87 @@ async def test_discard_rejects_changed_or_deleted_owner_without_half_settlement(
         ).fetchone()[0]
         == 1
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("recorded", "accepted"),
+    [
+        ("pre_upgrade", True),
+        ("same_tuple", True),
+        ("changed_tuple", False),
+        ("changed_identity", False),
+    ],
+)
+async def test_retry_accepts_pre_upgrade_checkpoint_without_continuation_tuple(
+    monkeypatch, recorded, accepted
+):
+    """Pre-upgrade checkpoints carry no continuation tuple; identity decides."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_close_fence_composition import rig
+    from tldw_chatbook.Chat.console_chat_controller import _DispatchRecoveryRefusal
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleEgressClass,
+        ConsoleResolvedDestination,
+    )
+
+    current = ConsoleResolvedDestination(
+        provider="deepseek",
+        model="deepseek-v4-flash",
+        endpoint_identity="https://api.deepseek.com",
+        egress_class=ConsoleEgressClass.PUBLIC_NETWORK,
+        continuation_provider="deepseek",
+        continuation_protocol="responses",
+        continuation_base_url="https://api.deepseek.com/v1",
+    )
+    checkpoint_destination = {
+        "pre_upgrade": replace(
+            current,
+            continuation_provider=None,
+            continuation_protocol=None,
+            continuation_base_url=None,
+        ),
+        "same_tuple": current,
+        "changed_tuple": replace(
+            current, continuation_base_url="https://api.deepseek.com/v2"
+        ),
+        "changed_identity": replace(current, model="other-model"),
+    }[recorded]
+    _store, _session, controller, _bridge = rig()
+
+    class Reached(Exception):
+        pass
+
+    async def authority(*_args):
+        return "authority"
+
+    async def resolve(*_args):
+        return SimpleNamespace(ready=True)
+
+    def finalize(*_args):
+        raise Reached
+
+    monkeypatch.setattr(
+        controller,
+        "resolve_turn_configuration_snapshot",
+        lambda _: SimpleNamespace(provider_selection=None),
+    )
+    monkeypatch.setattr(controller, "_capture_turn_library_authority", authority)
+    monkeypatch.setattr(controller, "_dispatch_authority_matches", lambda *_: True)
+    monkeypatch.setattr(controller, "_resolve_for_send_bounded", resolve)
+    monkeypatch.setattr(
+        controller, "_resolved_destination_for_context", lambda _: current
+    )
+    monkeypatch.setattr(controller, "_finalize_turn_execution_context", finalize)
+    recovery = SimpleNamespace(
+        assistant_message_id="assistant",
+        checkpoint=SimpleNamespace(
+            frozen_authority="authority",
+            resolved_destination=checkpoint_destination,
+        ),
+    )
+
+    with pytest.raises(Reached if accepted else _DispatchRecoveryRefusal):
+        await controller._resolve_dispatch_retry_context("session", recovery)

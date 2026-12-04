@@ -6,15 +6,14 @@ import asyncio
 import time
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from textual.widgets import Button, Input, Static
 
+from Tests.app_module_patches import patch_app_global
 from Tests.UI.test_destination_shells import (
     DestinationHarness,
     RaisingLibraryNotesScopeService,
-    RaisingSkillsScopeService,
     RaisingWatchlistsScopeService,
     StaticLibraryConversationScopeService,
     StaticLibraryMediaScopeService,
@@ -23,7 +22,6 @@ from Tests.UI.test_destination_shells import (
     _visible_text,
     _wait_for_library_snapshot,
     _wait_for_personas_snapshot,
-    _wait_for_skills_snapshot,
     _wait_for_wc_snapshot,
 )
 from Tests.UI.app_factory import _build_test_app
@@ -143,7 +141,7 @@ async def test_clean_run_setup_and_runtime_blockers_expose_recovery_copy(
 ) -> None:
     app = _build_clean_setup_state_app(monkeypatch, tmp_path)
 
-    with patch("tldw_chatbook.app.get_cli_setting", side_effect=_test_cli_setting):
+    with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
             await _wait_until(
                 pilot,
@@ -155,7 +153,7 @@ async def test_clean_run_setup_and_runtime_blockers_expose_recovery_copy(
             )
 
             home_text = _screen_text(app)
-            assert "Model: Blocked" in home_text
+            assert "Model: Not set up" in home_text
             assert "Set up Console model" in home_text
             assert "Console needs a working model before live AI tasks." in home_text
 
@@ -216,6 +214,8 @@ async def test_clean_run_setup_and_runtime_blockers_expose_recovery_copy(
             )
 
 
+# The retired Skills destination's failure and no-handoff contract is covered by
+# test_library_skills_retry_recovers_transient_list_failure on Library.
 @pytest.mark.parametrize(
     ("route", "button_selector", "expected_copy", "setup"),
     [
@@ -231,15 +231,10 @@ async def test_clean_run_setup_and_runtime_blockers_expose_recovery_copy(
             "Watchlists services unavailable; retry Watchlists later.",
             "wc-error",
         ),
-        (
-            "skills",
-            "#skills-attach-to-console",
-            "Skills service unavailable; retry Skills later.",
-            "skills-error",
-        ),
     ],
-    ids=("library", "watchlists", "skills"),
+    ids=("library", "watchlists"),
 )
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_service_unavailable_states_disable_false_console_handoffs(
     route: str,
@@ -257,9 +252,6 @@ async def test_service_unavailable_states_disable_false_console_handoffs(
         app.watchlist_scope_service = RaisingWatchlistsScopeService()
         app.collections_feeds_scope_service = StaticReadItLaterScopeService([])
         wait_for_snapshot = _wait_for_wc_snapshot
-    elif setup == "skills-error":
-        app.skills_scope_service = RaisingSkillsScopeService()
-        wait_for_snapshot = _wait_for_skills_snapshot
     else:
         raise AssertionError(f"unexpected setup: {setup}")
 
@@ -290,7 +282,7 @@ async def test_personas_default_state_disables_false_console_handoff(
     (stubbed deterministically; the harness otherwise reads the ambient
     character DB).
     """
-    monkeypatch.setattr(character_handler_module, "fetch_all_characters", lambda: [])
+    monkeypatch.setattr(character_handler_module, "fetch_all_characters", lambda _db: [])
     patch_character_paging(monkeypatch, records=[])
     app = _build_test_app()
     host = DestinationHarness(app, "personas")

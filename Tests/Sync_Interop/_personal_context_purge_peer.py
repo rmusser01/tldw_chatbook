@@ -33,10 +33,21 @@ def _inspect_owner(command):
         dataset = service.store.enroll_dataset(SyncDatasetCreate(**values))
     else:
         assert command["operation"] == "inspect"
+    state = dataset.metadata["personal_context"]
+    retained = service.store.db.execute(
+        """SELECT COUNT(*) AS payload_count FROM sync_envelopes
+           WHERE dataset_id = ? AND domain LIKE 'personal_context.%'
+             AND domain <> 'personal_context.purge'
+             AND (payload_size_bytes > 0 OR COALESCE(length(payload_ciphertext), 0) > 0
+                  OR COALESCE(payload_json, '{}') <> '{}' OR COALESCE(payload_clear_json, '{}') <> '{}')""",
+        (dataset.dataset_id,),
+    ).rows[0]["payload_count"]
     return {
         "archived": dataset.archived_at is not None,
-        "ongoing_sync_version": dataset.metadata["personal_context"].get(
-            "ongoing_sync_version", 0
+        "ongoing_sync_version": state.get("ongoing_sync_version", 0),
+        "retained_profile_payloads": retained,
+        "signed_purge_history_shredded": state.get("signed_purge_fence", {}).get(
+            "history_shredded", False
         ),
         "acknowledgments": asdict(
             service.store.list_device_acknowledgments(

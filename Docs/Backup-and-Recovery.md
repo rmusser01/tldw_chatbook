@@ -7,7 +7,18 @@ system, or the application installer.
 
 Complete backup and replacement have separate availability checks. They require
 a matching qualified platform, the Python encryption backend, and supported storage
-locations. The screen shows availability alongside coverage and required space. Follow the
+locations. Backup and every restore also need the SQLite that your Python uses to be
+3.41.0 or newer: an older one cannot check a backup's databases. With an older one,
+reviewing a backup, a restore or a rollback stops at once with "Backup and restore
+need SQLite 3.41.0 or newer, and this Python uses SQLite …", naming the version found.
+Inspecting a backup and extracting its files without restoring still work, and so does
+the rest of Chatbook. Check a Python with
+`python -c "import sqlite3; print(sqlite3.sqlite_version)"`. A Python that uses
+Debian 12's system SQLite, such as the `python:3.12-bookworm` image, has 3.40.1;
+Ubuntu 24.04's Python 3.12 has 3.45.1; and Pythons installed with
+`uv python install` ship their own SQLite instead of the system's (3.49.1 and 3.50.4
+in the macOS builds checked), so check the version there too.
+The screen shows availability alongside coverage and required space. Follow the
 operation's actual review and refusal messages; platform support alone does not
 establish that a particular selection can be captured or restored.
 
@@ -29,6 +40,12 @@ establish that a particular selection can be captured or restored.
 5. Choose **Review**, inspect coverage and exclusions, then confirm the reviewed
    backup. Acknowledging partial coverage does not make a partial archive complete.
 
+A backup fails, as **Failed: capturing**, while a screen holds unsaved work or
+work whose state cannot be told yet, such as a save still running or an open
+dialog with fields. Nothing waits, and the backup is not tried again: save or
+discard the work, or close the dialog, and start a new backup. Settings counts an
+unsaved edit in any of its categories, shown or not.
+
 Groups contain whole data stores. Conversations, notes, and personas share a
 database and are backed up together. Required linked groups appear in the review.
 **Complete selected coverage** means the chosen groups and their required data
@@ -40,6 +57,33 @@ Selected external files have per-file stability checks. Their presence makes the
 archive **Partial**, even when every selected file is included. Review and explicitly
 acknowledge Partial creation. Partial archives support validated isolated recovery
 and file extraction; they cannot replace existing installation data.
+
+**Plugins** belong to the **Tools and skills** group. A backup holds the plugin
+folder: the plugin registry, installed package bytes, every plugin's saved data,
+and each repository fetch's checked snapshot and fetch record, which recovery
+needs to re-verify a plugin installed from a repository. Left out, and shown as
+excluded in the review: the plugin runtime lock file, the plugin change list
+(`authority-changes.json`, which a later restore keeps so recovery can name the
+changes it undoes), every `reset-…` folder that setting plugin authority up
+again after a reset sets plugin files aside in (after a restore: the restored
+registry, downloads and package files; otherwise: downloads made under the old
+authority; a later restore keeps it),
+and everything else in each fetch folder, such as the copies of your git and SSH configuration the fetch used
+(they can hold credential helpers), its git object store (`repository.git`) and
+its working copy (`content/`). Each is one excluded entry; Chatbook does not look
+inside it. Plugins in use are not copied: while a plugin process may still be
+running, or Chatbook's plugin service is active, the review lists
+`plugin_writers_active` with an explanation and shows the plugin folder as
+unavailable. A partial backup then leaves plugins out, and a backup of groups
+without **Tools and skills** is unaffected. Chatbook keeps its plugin service
+running from the first plugin use, in Plugins or in a Console chat that uses a
+plugin, until you quit. For a complete backup after using plugins, quit Chatbook,
+reopen it and back up before using plugins. If the review still lists
+`plugin_writers_active` after reopening, an earlier session left a plugin process
+recorded as running: open **Plugins → Authority…** and unlock plugin authority
+(or recover it if already unlocked); if that session stopped unexpectedly, also
+review the plugin's reboot reconciliation. Then quit, reopen and back up before
+using plugins.
 
 Keep the password separately. Chatbook does not retain it, and a lost password
 cannot be recovered. Encryption does not eliminate plaintext working files:
@@ -78,6 +122,11 @@ For custom tokenizers, the default tokenizer directory may already exist only if
 it is empty, owned by you, and private. An isolated restore refuses an occupied
 tokenizer destination.
 
+Pet settings (the optional footer pet) belong to **Settings** and restore into the
+new profile's configuration folder, beside its `config.toml`. Each restored profile
+gets its own pets, including from an older backup taken while every profile shared
+one pet folder.
+
 An isolated restore retains included credentials in an encrypted recovery copy;
 they do not need a destination slot. The restored configuration is sanitized, and
 credentials still require the applicable local setup before use.
@@ -101,8 +150,10 @@ bytes: this does not register, migrate, or open a working profile.
 
 Choose **Replace selected stored data** and identify the existing local profile
 configuration. From the normal application, **Continue in recovery mode** closes
-Chatbook before replacement review. Enter passwords and inspect the archive again
-in the fresh recovery screen; approval does not carry across the restart.
+Chatbook before replacement review. While a screen holds unsaved work, as under
+**Create a backup**, it only asks you to save or discard that work first. Enter
+passwords and inspect the archive again in the fresh recovery screen; approval
+does not carry across the restart.
 
 Selected groups replace their current data; individual records are not merged.
 Unselected groups are preserved. If **Settings** is unselected, existing local
@@ -110,7 +161,33 @@ settings determine the destinations and remain unchanged. If Settings is selecte
 restore also checks that unselected data remains reachable at its current paths.
 
 An empty selected data source replaces its current contents with that empty state;
-the safety copy retains the removed data. If source and target locations cannot
+the safety copy retains the removed data.
+
+Pet settings are part of **Settings** and live in each profile's configuration
+folder, beside `config.toml`, so Replace treats them like the profile's other
+settings files. A backup's pets replace the profile's pets, and a backup from a
+profile without pets removes them, at the default configuration location
+(`~/.config/tldw_cli`) as in a configuration folder of its own. The pet's dated copies are its own rotating
+backups, so a backup leaves them out and Replace leaves the profile's copies in
+place. A backup made before this change holds dated copies; a restore skips
+them and still restores the current pets. An older backup taken while every profile
+shared one pet folder restores its pets into this profile. If that backup holds
+several profiles, restore all of them together, as for any data they share. The old shared folder
+(`~/.config/tldw_chatbook`, or `%APPDATA%\tldw_chatbook` on Windows) is never
+changed or removed.
+
+A backup keeps track of each single file it saves, such as a database or a
+settings file beside `config.toml`. If such a file is later removed, by a
+restore or by you, the app still starts and later backups and restores still
+work, as long as the same folder that held it is still there. A folder that
+was deleted and created again, for example by a sync tool, is not the same
+folder. If that folder is gone, as when the drive it is on is not connected,
+or has been replaced, the app stops with "Recovery required" instead of
+carrying on without it. So does a removed file that sat at the top level of a
+drive or in a folder another drive is mounted on. A file the app started
+tracking in an earlier version still stops it once the file is removed.
+
+If source and target locations cannot
 be matched safely, replacement refuses. Restore into a separate profile to recover
 that selection without guessing which existing files to remove.
 
@@ -135,6 +212,12 @@ untouched prepared replacement may need **Recovery copies → Abort untouched
 replacement** before returning to inspection, choosing the explicit omission
 acknowledgements, and creating a fresh reviewed plan. Do not treat an omission as
 covered by the credential-recovery guarantee.
+
+A **Replace** restore keeps credentials it cannot install in an encrypted archive and
+asks you to accept that retention before anything is replaced. When the only such
+credential is a Personal Context key that the restore installs itself, the review
+says so instead of asking for manual recovery; a copy of the key also stays in the
+encrypted archive.
 
 Target changes invalidate review. Re-inspect and review the actual current state
 instead of trying to reuse a stale confirmation.
@@ -166,6 +249,14 @@ invalidates the reviewed plan.
 Confirm the reviewed consequences, re-enter the old password, and provide matching
 passwords for the new safety copy before executing later rollback. A refused
 review is not a completed rollback; retain the existing copy and operation records.
+
+Files and databases the restore created where the profile had none are removed
+again by later rollback (a database with its `-wal` and `-shm` files). The review
+refuses instead, and leaves the file, when such a file was replaced after the
+restore or sits beside a configuration file that another profile's configuration
+now shares. Two kinds of created data are not removed yet, so the review refuses
+when a restore created them: a Personal Context database, and Saved chatbook
+archives the restore added to an existing chatbooks folder.
 
 ## Manage recovered media
 
@@ -228,6 +319,87 @@ refresh. Use the owning feature's explicit recovery review when available; one
 feature's approval does not approve another. Unavailable review controls leave the
 corresponding capability inactive.
 
+Restored settings have their own review. Until you approve them, model-catalog
+auto-refresh and workspace change tracking stay off: **Current profile** lists
+**Profile settings** under **Needs setup**, followed by a **Settings review** note and
+**Approve settings**. Approving records the review for the generation shown, which
+covers every profile that recovery restored, and turns both back on: workspace change
+tracking at once, model-catalog auto-refresh from the next start. Local model files
+(downloading, installing, activating or using them) and speech start-up also need
+these settings, but each needs its own review as well, so approving settings alone
+does not turn them on. It approves nothing else, and it does not resume server
+sync: sync calls stay refused (`sync_activation_required`) until the restored sync
+identity is reviewed separately. If the current profile changed after the summary was
+shown, approval is refused; open **Restored profiles** again and review the new
+summary.
+
+Restored voices and voice profiles have their own review as well. Until you approve
+them, speech start-up stays off: **Current profile** lists **Voice profiles** and
+**Saved voices** under **Needs setup**, followed by a **Speech review** note and
+**Approve voices**. Approving records the review for the generation shown, which
+covers every profile that recovery restored, and approves only those two. Speech
+also needs the restored settings (**Approve settings**) and model files (**Approve
+model files**) approved; it starts from the next start once all three are.
+
+Restored model files have their own review too. Until you approve them, local model
+files (downloading, installing, activating or using them), speech start-up and a
+restored local embedding model stay off: **Current profile** lists
+**Model files** under **Needs setup**, followed by a **Model files review** note
+and **Approve model files**. Approving records the review for the generation shown,
+which covers every profile that recovery restored, and approves only the model files.
+A local embedding model for RAG also keeps its own review in **Settings →
+Library/RAG** (below), which checks its exact files; RAG needs both.
+
+Server sync has its own review too, beside **Approve settings**. A restore brings
+back the old device's sync identity, so server sync (Notes, Chat and Personal
+Context) stays off: otherwise it would act as the device the backup came from.
+While a restored generation awaits it, **Current profile** shows a **Sync identity
+review** that counts what it will clear: device ids, dataset bindings and cursors,
+pull cursors, remote heads, Personal Context links, unsent changes and saved Prepare
+results. **Clear sync identity and approve sync** clears all of them for every
+server profile, then approves the profile settings and the sync state together.
+Then prepare sync again: in Settings > Overview > **Advanced / Diagnostics**, choose
+**Switch Source / Server**, then **Activate Server** with the same server. That
+registers this device as a new one and downloads again (sync refuses to run until
+then). Changes that were queued
+but never sent are dropped from the queue (they stay in your local data). If the
+counts changed after they were shown, nothing is cleared; open **Restored
+profiles** again and review the new counts. If the sync state cannot be read, the
+review says so and nothing changes. The old device stays registered on the server;
+remove it there if it is lost.
+
+Plugins restore only onto the profile and data folder they came from: their
+registry and authority record those folder paths, so restoring them into a
+separate profile, or after the profile's data folder moved, is refused with
+`owner_relocation_unverified`. Choose groups without **Tools and skills** to
+restore the rest of such a backup. Plugins downloaded from a
+repository since the backup (a source refresh, an update check, an install or an
+update) each leave a download folder the backup does not have, holding files a
+backup never includes. **Review restore** lists those folders and the files that
+removing them deletes, and offers **Remove newer plugin downloads**. Before you
+press it, the review says what it does: it deletes each folder's git copy
+(`repository.git`, `content`) and the copies of your git and SSH settings the
+download made (`host-git-config`, `host-ssh-*`) now, with no safety copy, so a
+rollback cannot bring them back; your own git configuration and `~/.ssh` are not
+touched. Each folder's `snapshot` and its download record stay until you start
+the restore, which moves them into the before-replacement safety copy with the
+rest of your current data. Installed plugins keep working. The review then runs
+again. `tldw-cli recovery restore` lists the same folders, files and warning,
+then refuses (`plugin_fetch_removal_required`) unless you add
+`--remove-newer-plugin-downloads`; with it, typing `remove` deletes them the same
+way and the restore is reviewed again. (Uninstalling a plugin does not remove
+these folders. Restoring without **Tools and skills** leaves them alone.) After a restore, plugins stay off until plugin
+authority recovery completes: open **Plugins → Authority…** and unlock with the
+plugin passphrase the backup was made with. With plugins unchanged since the
+backup on the same computer, unlocking recovers them. On another computer at the
+same paths, after the OS keyring was reset (the protected marker lives in the OS
+keyring and is never in a backup), or after plugins changed since the backup,
+the same passphrase opens **Recover plugins from this backup**, which lists what
+recovery undoes before you confirm it. Restored folders with a new identity are
+each reviewed on their own, and a lost passphrase falls back to a reset that keeps
+saved data. See
+[Managed plugin operations](Plugins/operations.md#after-restoring-a-backup).
+
 Re-enter missing credentials, review external-folder bindings against their current
 local contents, and explicitly rebuild derived indexes when required. Missing model
 files are setup requirements; restore does not automatically download them. Historic
@@ -252,11 +424,18 @@ For an existing local HF embedding model, use **Settings → Library/RAG** with 
 active RAG profile selected and any draft changes saved or discarded:
 
 1. Choose **Review local model**. Check the displayed model directory, file count,
-   and recovery generations, then choose **Approve local model**. This records
-   only the model review; it does not load or download a model or rebuild an index.
+   and recovery generations, then choose **Record review**. This records only the
+   review of that model's exact files; it does not load or download a model or
+   rebuild an index. The restored model files also need **Approve model files** in
+   **Backup & Restore → Restored profiles**, in either order. If the folder is also
+   part of another restored profile, the review names that profile's generation:
+   its model files need their own **Approve model files** too, or RAG stays off.
 2. Choose **Review recovery**, inspect the RAG owners, sources, and prerequisites,
-   then choose **Approve RAG owners**. Model permission and RAG permission are
-   separate; neither approval completes index validation.
+   then choose **Approve RAG owners**. The review lists the owners it approves
+   (Retrieval definitions, Retrieval indexes and Retrieval indexing records),
+   and the message that follows names the ones it approved: "Approved RAG
+   owners: …". Model permission and RAG permission are separate; neither
+   approval completes index validation.
 3. When the required local sources and model are available, choose
    **Reconcile / rebuild** and confirm that action. This explicitly rebuilds and
    verifies the index before recovered semantic retrieval can become available.

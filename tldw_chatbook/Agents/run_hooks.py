@@ -1,6 +1,6 @@
 """Console run hooks: user-configured external commands on session/run lifecycle events.
 
-Spec: Docs/superpowers/specs/2026-09-11-console-run-hooks-design.md (ADR-148).
+Spec: Docs/superpowers/specs/2026-09-11-console-run-hooks-design.md (ADR-345).
 Deny-only guardrails, argv-list commands, JSON-on-stdin protocol, per-purpose
 fail direction (PreToolUse fails closed, UserPromptSubmit fails open).
 """
@@ -12,7 +12,6 @@ import datetime
 import fnmatch
 import hashlib
 import json
-import math
 import os
 import signal
 import subprocess
@@ -21,27 +20,34 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
-from typing import Any
+from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, get_args
 
 from loguru import logger
+from pydantic import ValidationError
 
 from tldw_chatbook.Agents.agent_models import ToolCall
+from tldw_chatbook.Utils.input_validation import (
+    CONSOLE_HOOK_CONTAINER_INPUT,
+    CONSOLE_HOOK_DEFAULT_TIMEOUT_S,
+    CONSOLE_HOOK_ID_INPUT,
+    CONSOLE_HOOK_ROWS_INPUT,
+    CONSOLE_HOOK_SWITCH_INPUT,
+    CONSOLE_HOOK_TOOL_EVENTS,
+    ConsoleHookEvent,
+    ConsoleHookInput,
+)
 from tldw_chatbook.Utils.path_validation import validate_existing_absolute_directory
 
-HOOK_EVENTS: frozenset[str] = frozenset(
-    {
-        "UserPromptSubmit",
-        "PreToolUse",
-        "PostToolUse",
-        "ApprovalRequested",
-        "Stop",
-        "SubagentStop",
-    }
-)
-TOOL_NAME_EVENTS: frozenset[str] = frozenset({"PreToolUse", "PostToolUse"})
+if TYPE_CHECKING:
+    from tldw_chatbook.Agents.hooks_v2.models import HookHandler
+
+HOOK_EVENTS: frozenset[str] = frozenset(get_args(ConsoleHookEvent))
+TOOL_NAME_EVENTS: frozenset[str] = CONSOLE_HOOK_TOOL_EVENTS
 HOOK_IO_BUDGET_CHARS: int = 4000
-HOOK_DEFAULT_TIMEOUT_S: float = 10.0
+HOOK_DEFAULT_TIMEOUT_S: float = CONSOLE_HOOK_DEFAULT_TIMEOUT_S
 # Bound retained stream bytes, including four-byte UTF-8 characters.
 HOOK_IO_BUDGET_BYTES = HOOK_IO_BUDGET_CHARS * 4
 HOOK_NOTIFY_CAPACITY = 64
@@ -54,6 +60,84 @@ HOOK_NOTIFY_MAX_DEPTH = 64
 # prerequisite for closing readers and reaping the owned subprocess.
 HOOK_POST_KILL_REAP_TIMEOUT_S: float = 5.0
 BLOCKING_EVENTS: frozenset[str] = frozenset({"UserPromptSubmit", "PreToolUse"})
+
+
+_prompt_handoff = ContextVar("legacy_prompt_hook_handoff", default=None)
+native_hook_submission = ContextVar("native_plugin_hook_submission", default=None)
+
+
+class _PromptHandoff:
+    def __init__(self, controller):
+        self.controller = controller
+        import asyncio
+
+        self.loop = asyncio.get_running_loop()
+        self.cancelled = self.closed = self.failed_write = self.deferred = False
+        self.event = None
+        self._lock = threading.Lock()
+
+    def attach(self, event):
+        with self._lock:
+            self.event = event
+            closed, failed = self.closed, self.failed_write
+        if closed:
+            event.host_done(required_write_ok=not failed)
+
+    def check(self):
+        if self.event is not None and not self.event.source.current_memory(
+            handoff=True
+        ):
+            raise RuntimeError("original hook outcome source changed")
+
+    def discard(self):
+        # Retirement is invoked under the existing store lock. Publish native
+        # retirement on the original host loop only after that lock returns.
+        if not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self.complete)
+
+    def complete(self, *, required_write_ok=True):
+        with self._lock:
+            self.closed = True
+            self.failed_write |= not required_write_ok
+            event, failed = self.event, self.failed_write
+        if event is not None:
+            event.cancel_queued_if_requested()
+            event.host_done(required_write_ok=not failed)
+
+
+@contextmanager
+def prompt_handoff(controller: Any) -> Iterator[None]:
+    """The original submit coroutine owns outcome consumption and all discards."""
+    handoff = _PromptHandoff(controller)
+    token = _prompt_handoff.set(handoff)
+    try:
+        yield
+    except BaseException:
+        handoff.cancelled = True
+        raise
+    finally:
+        if not handoff.deferred:
+            handoff.complete()
+        _prompt_handoff.reset(token)
+
+
+def prompt_handed_off(*, required_write_ok: bool = True) -> None:
+    handoff = _prompt_handoff.get()
+    if handoff is not None:
+        handoff.complete(required_write_ok=required_write_ok)
+
+
+def pending_prompt_handoff() -> _PromptHandoff | None:
+    handoff = _prompt_handoff.get()
+    if handoff is not None and handoff.event is not None and not handoff.closed:
+        return handoff
+    return None
+
+
+def check_prompt_handoff() -> None:
+    handoff = _prompt_handoff.get()
+    if handoff is not None:
+        handoff.check()
 
 
 @dataclass(frozen=True)
@@ -86,6 +170,47 @@ class HookSpec:
         return fnmatch.fnmatchcase(tool_name, self.matcher)
 
 
+@dataclass(frozen=True, slots=True)
+class HookTarget:
+    """An exact definition and grant epoch captured for one firing."""
+
+    config_scope: str
+    key: str
+    fingerprint: str
+    spec: HookSpec | HookHandler = field(repr=False)
+    approval_token: str | None
+
+
+class HookLaunchRefused(Exception):
+    """Consent refusal, distinct from an execution error that may fail open."""
+
+    def __init__(self, reason: str, skip: bool = False) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.skip = skip
+
+
+@dataclass(frozen=True)
+class V2InvalidAdmission:
+    """Bounded metadata for a rejected v2 batch entry, never its raw body.
+
+    `policy` is explicit_required, event_control, optional or unresolved.
+    `event` is None when no supported event can be trusted. H2 must refuse
+    activation of the rejected v2 set; it uses these records to retain each
+    possible controlling event scope, not as a global run-denial boolean.
+    """
+
+    index: int | None
+    event: str | None
+    policy: str
+
+
+_V2_EVENT_CONTROL_EFFECTS = {
+    "PreToolUse": frozenset({"deny", "updated_input"}),
+    "SubagentStart": frozenset({"deny", "child_limits"}),
+}
+
+
 @dataclass(frozen=True)
 class RunHooksConfig:
     """Validated user configuration.
@@ -97,81 +222,335 @@ class RunHooksConfig:
 
     enabled: bool = True
     hooks: tuple[HookSpec, ...] = ()
+    v2_handlers: tuple[HookHandler, ...] = ()
+    v2_invalid: bool = False
+    v2_invalid_required: bool = False
+    v2_invalid_admissions: tuple[V2InvalidAdmission, ...] = ()
+
+    @property
+    def v2_requirements_unsatisfied(self) -> bool:
+        """Whether configuration alone prevents required v2 satisfaction.
+
+        Execution/success remains the later runtime owner's responsibility.
+        """
+        return self.v2_invalid_required or (
+            not self.enabled and any(handler.required for handler in self.v2_handlers)
+        )
 
 
-def _parse_hook(raw: object) -> HookSpec | None:
-    if not isinstance(raw, dict):
-        logger.warning("run-hooks: hook entry is not a table; disabled")
-        return None
-    event = raw.get("event")
-    if not isinstance(event, str) or event not in HOOK_EVENTS:
-        logger.warning("run-hooks: unknown event; hook disabled")
-        return None
-    command = raw.get("command")
-    if (
-        not isinstance(command, list)
-        or not command
-        or not all(isinstance(a, str) and "\x00" not in a for a in command)
-        or not command[0]
-    ):
-        logger.warning(
-            "run-hooks: command must be a non-empty list of strings; hook disabled"
+def _invalid_v2_admissions(raw: object) -> tuple[V2InvalidAdmission, ...]:
+    """Retain bounded, body-free scope hints when a whole batch is rejected."""
+    from tldw_chatbook.Agents.hooks_v2.validation import EFFECTS
+
+    if not isinstance(raw, list):
+        return (V2InvalidAdmission(None, None, "unresolved"),)
+    records: list[V2InvalidAdmission] = []
+    for index, item in enumerate(raw[:256]):
+        if type(item) is not dict:
+            records.append(V2InvalidAdmission(index, None, "unresolved"))
+            continue
+        proposed_event = item.get("event")
+        event = (
+            proposed_event
+            if type(proposed_event) is str and proposed_event in EFFECTS
+            else None
         )
-        return None
-    matcher = raw.get("matcher")
-    if matcher is not None:
-        if event not in TOOL_NAME_EVENTS:
-            logger.warning(
-                "run-hooks: matcher is only valid on {}, got {}; hook disabled",
-                sorted(TOOL_NAME_EVENTS),
-                event,
-            )
-            return None
-        if not isinstance(matcher, str) or not matcher:
-            logger.warning(
-                "run-hooks: matcher must be a non-empty string; hook disabled"
-            )
-            return None
-    timeout = raw.get("timeout_s", HOOK_DEFAULT_TIMEOUT_S)
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout <= 0
-    ):
-        logger.warning(
-            "run-hooks: timeout_s must be a positive finite number; hook disabled"
+        required = item.get("required", False)
+        effects = item.get("effects")
+        if required is True:
+            policy = "explicit_required"
+        elif (
+            required is not False
+            or event is None
+            or not isinstance(effects, list)
+            or len(effects) > 6
+        ):
+            policy = "unresolved"
+        elif any(
+            effect in _V2_EVENT_CONTROL_EFFECTS.get(event, ())
+            for effect in effects
+            if type(effect) is str
+        ):
+            policy = "event_control"
+        elif (
+            any(type(effect) is not str for effect in effects)
+            or len(set(effects)) != len(effects)
+            or not set(effects) <= EFFECTS[event]
+        ):
+            policy = "unresolved"
+        else:
+            policy = "optional"
+        records.append(V2InvalidAdmission(index, event, policy))
+    if len(raw) > 256:
+        records.append(V2InvalidAdmission(None, None, "unresolved"))
+    return tuple(records)
+
+
+@dataclass(frozen=True, slots=True)
+class HookInventoryRow:
+    """One source row; invalid definitions remain visible for repair."""
+
+    index: int
+    key: str
+    spec: HookSpec | HookHandler | None
+    enabled: bool | None
+    error: str | None
+    source: str = "hook"
+
+
+@dataclass(frozen=True, slots=True)
+class HookInventory:
+    """Lossless inventory, independent of the executable projection."""
+
+    master_enabled: bool | None
+    container_error: str | None
+    rows: tuple[HookInventoryRow, ...] = ()
+    v2_rows: tuple[HookInventoryRow, ...] = ()
+
+    @property
+    def review_rows(self) -> tuple[HookInventoryRow, ...]:
+        """Both schemas share consent while legacy editor indices stay stable."""
+        return self.rows + self.v2_rows
+
+    @property
+    def requires_authority(self) -> bool:
+        """Require review unless absence/disable is explicitly verified."""
+        if self.master_enabled is False:
+            return False
+        return bool(
+            self.container_error
+            or any(row.enabled is not False for row in self.review_rows)
         )
-        return None
-    return HookSpec(
-        event=event, command=tuple(command), matcher=matcher, timeout_s=float(timeout)
+
+
+def fingerprint_hook(spec: HookSpec | HookHandler) -> str:
+    """Hash an exact normalized execution definition, without enable switches.
+
+    Args:
+        spec: Validated lifecycle event, argv, matcher, and timeout.
+
+    Returns:
+        Versioned SHA-256 identity of the execution definition.
+    """
+    definition = (
+        {
+            "version": 1,
+            "event": spec.event,
+            "command": list(spec.command),
+            "matcher": spec.matcher,
+            "timeout_s": float(spec.timeout_s),
+        }
+        if isinstance(spec, HookSpec)
+        else {"version": 2, **spec.model_dump(mode="json")}
     )
+    encoded = json.dumps(
+        definition,
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def validate_hook_definition(raw: object) -> tuple[HookSpec | None, str | None]:
+    """Validate execution fields and return a content-free repair message.
+
+    Args:
+        raw: Saved hook table, including any unknown fields to preserve.
+
+    Returns:
+        Validated execution specification or a bounded repair message.
+    """
+    if not isinstance(raw, Mapping):
+        return None, "Hook entry must be a table."
+    try:
+        validated = ConsoleHookInput.model_validate(dict(raw))
+    except ValidationError as error:
+        field = error.errors(include_input=False, include_context=False)[0]["loc"][0]
+        messages = {
+            "event": "Choose a supported hook event.",
+            "command": "Command must be a nonempty argv list of NUL-free strings.",
+            "matcher": (
+                "Matcher is only valid for PreToolUse or PostToolUse."
+                if raw.get("event") not in ("PreToolUse", "PostToolUse")
+                else "Matcher must be a nonempty glob string."
+            ),
+            "timeout_s": "Timeout must be a positive finite number.",
+        }
+        return None, messages[field]
+    return HookSpec(
+        validated.event,
+        tuple(validated.command),
+        validated.matcher,
+        validated.timeout_s,
+    ), None
+
+
+def inspect_hooks_config(config: Mapping[str, object]) -> HookInventory:
+    """Inspect every raw row and retain malformed containers for recovery.
+
+    Args:
+        config: Raw configuration mapping with an optional Hooks section.
+
+    Returns:
+        Lossless inventory of switches, identities, and repair states.
+    """
+    if not isinstance(config, Mapping):
+        return HookInventory(None, "Configuration must be a table.")
+    if "hooks" not in config:
+        return HookInventory(True, None)
+    section = config["hooks"]
+    try:
+        section = CONSOLE_HOOK_CONTAINER_INPUT.validate_python(
+            dict(section) if isinstance(section, Mapping) else section
+        )
+    except ValidationError:
+        return HookInventory(
+            None, "Hooks section must be a table; repair in Advanced Config."
+        )
+    container_error = None
+    try:
+        master = CONSOLE_HOOK_SWITCH_INPUT.validate_python(section.get("enabled", True))
+    except ValidationError:
+        master = None
+        container_error = "Hooks enabled must be a boolean."
+    try:
+        raw_hooks = CONSOLE_HOOK_ROWS_INPUT.validate_python(section.get("hook", []))
+    except ValidationError:
+        return HookInventory(master, "Hooks list must be an array of tables.")
+    ids: dict[str, int] = {}
+    identities = []
+    for raw in raw_hooks:
+        hook_id = None
+        if isinstance(raw, Mapping) and "id" in raw:
+            try:
+                hook_id = CONSOLE_HOOK_ID_INPUT.validate_python(raw["id"])
+            except ValidationError:
+                pass  # The raw row remains visible with a repair error below.
+        identities.append(hook_id)
+        if hook_id is not None:
+            ids[hook_id] = ids.get(hook_id, 0) + 1
+    occurrences: dict[str, int] = {}
+    rows = []
+    for index, raw in enumerate(raw_hooks):
+        spec, error = validate_hook_definition(raw)
+        try:
+            enabled = CONSOLE_HOOK_SWITCH_INPUT.validate_python(
+                raw.get("enabled", True) if isinstance(raw, Mapping) else None
+            )
+        except ValidationError:
+            enabled = None
+            error = "Hook enabled must be a boolean."
+        hook_id = identities[index]
+        if isinstance(raw, Mapping) and "id" in raw and hook_id is None:
+            error = "Hook ID must be a nonempty string."
+        if hook_id is not None and ids.get(hook_id, 0) > 1:
+            error = "Duplicate hook ID; assign distinct IDs."
+        if error:
+            spec = None
+        if spec is None:
+            key = f"invalid:{index}"
+        elif hook_id is not None:
+            key = f"id:{hook_id}"
+        else:
+            fingerprint = fingerprint_hook(spec)
+            occurrence = occurrences.get(fingerprint, 0)
+            occurrences[fingerprint] = occurrence + 1
+            key = f"legacy:{fingerprint}:{occurrence}"
+        rows.append(HookInventoryRow(index, key, spec, enabled, error))
+    raw_v2 = section.get("handler", [])
+    v2_rows = ()
+    if raw_v2 or not isinstance(raw_v2, list):
+        from tldw_chatbook.Agents.hooks_v2.validation import parse_handlers
+
+        try:
+            handlers = parse_handlers(raw_v2)
+        except ValueError:
+            # The schema rejects the whole batch. Never approve a valid-looking
+            # prefix or retain an unbounded malformed body in review metadata.
+            indices = range(min(len(raw_v2), 256)) if isinstance(raw_v2, list) else (0,)
+            v2_rows = tuple(
+                HookInventoryRow(
+                    index,
+                    f"v2:invalid:{index}",
+                    None,
+                    True,
+                    "Invalid v2 handler batch; repair in Advanced Config.",
+                    "handler",
+                )
+                for index in indices
+            )
+            if not v2_rows:
+                v2_rows = (
+                    HookInventoryRow(
+                        0,
+                        "v2:invalid:0",
+                        None,
+                        True,
+                        "Invalid v2 handler batch; repair in Advanced Config.",
+                        "handler",
+                    ),
+                )
+        else:
+            v2_rows = tuple(
+                HookInventoryRow(
+                    index, "v2:id:" + handler.id, handler, True, None, "handler"
+                )
+                for index, handler in enumerate(handlers)
+            )
+    return HookInventory(master, container_error, tuple(rows), v2_rows)
 
 
 def load_hooks_config(config: Mapping) -> RunHooksConfig:
-    """Parse user configuration, logging invalid entries without their contents.
+    """Project valid enabled rows; inventory remains the consent authority.
 
     Args:
-        config: Loaded application configuration containing the optional hooks section.
+        config: Saved configuration mapping with an optional Hooks section.
 
     Returns:
-        Valid hooks, with invalid master switches disabled and invalid entries omitted.
+        Master switch and valid enabled execution definitions. Invalid raw
+        rows remain in the separate consent inventory for repair. V2 batches
+        are independently validated; rejected batches retain body-free
+        requirement metadata for the later v2 execution owner.
     """
-    section = config.get("hooks") if isinstance(config, Mapping) else None
-    if not isinstance(section, Mapping):
-        return RunHooksConfig(enabled=True, hooks=())
-    enabled = section.get("enabled", True)
-    if type(enabled) is not bool:
-        logger.warning("run-hooks: enabled must be a boolean; hooks disabled")
-        enabled = False
-    raw_hooks = section.get("hook", [])
-    if not isinstance(raw_hooks, list):
-        logger.warning(
-            "run-hooks: [hooks] hook must be a list of tables; hooks disabled"
+    inventory = inspect_hooks_config(config)
+    if inventory.container_error:
+        logger.warning("run-hooks: {}", inventory.container_error)
+    for row in inventory.rows:
+        if row.error:
+            logger.warning("run-hooks: {}; hook disabled", row.error)
+    enabled = inventory.master_enabled is True
+    hooks = tuple(
+        row.spec
+        for row in inventory.rows
+        if row.spec is not None and row.enabled is True
+    )
+    section = config.get("hooks", {}) if isinstance(config, Mapping) else {}
+    raw_v2 = section.get("handler", []) if isinstance(section, Mapping) else []
+    try:
+        # Keep the v2 import out of default startup and all legacy-only loads.
+        if raw_v2:
+            from tldw_chatbook.Agents.hooks_v2.validation import parse_handlers
+
+            v2_handlers = parse_handlers(raw_v2)
+        else:
+            v2_handlers = ()
+            if not isinstance(raw_v2, list):
+                raise ValueError("handlers must be a list")
+    except ValueError:
+        logger.warning("run-hooks: invalid v2 handler batch; activation refused")
+        invalid_admissions = _invalid_v2_admissions(raw_v2)
+        return RunHooksConfig(
+            enabled=enabled,
+            hooks=hooks,
+            v2_invalid=True,
+            v2_invalid_required=any(
+                item.policy == "explicit_required" for item in invalid_admissions
+            ),
+            v2_invalid_admissions=invalid_admissions,
         )
-        raw_hooks = []
-    hooks = tuple(h for h in (_parse_hook(r) for r in raw_hooks) if h is not None)
-    return RunHooksConfig(enabled=enabled, hooks=hooks)
+    return RunHooksConfig(enabled=enabled, hooks=hooks, v2_handlers=v2_handlers)
 
 
 # ---------------------------------------------------------------------------
@@ -307,8 +686,17 @@ class _HookProtocol(asyncio.SubprocessProtocol):
 
     def __init__(self) -> None:
         self.done = asyncio.get_running_loop().create_future()
+        self.exited = asyncio.get_running_loop().create_future()
+        self.transport = None
         self.output = {1: bytearray(), 2: bytearray()}
         self.overflow = {1: False, 2: False}
+
+    def connection_made(self, transport) -> None:
+        self.transport = transport
+
+    def process_exited(self) -> None:
+        if not self.exited.done():
+            self.exited.set_result(None)
 
     def pipe_data_received(self, fd: int, data: bytes) -> None:
         retained = self.output[fd]
@@ -347,23 +735,54 @@ def _kill_process_group(pid: int) -> None:
 
 
 async def _capture_hook(
-    spec: HookSpec, payload: dict[str, Any], closed: threading.Event | None
+    target: HookTarget,
+    payload: dict[str, Any],
+    closed: threading.Event | None,
+    launch_guard: Callable[..., AbstractContextManager[None]],
 ) -> tuple[int, _HookProtocol, bool]:
+    spec = target.spec
     protocol = _HookProtocol()
     transport = None
     timed_out = False
+    cleanup_deadline = None
+    from .legacy_hook_ownership import current_target
+
+    native = current_target()
     try:
         if closed is not None and closed.is_set():
             raise RuntimeError("engine closed")
         cwd = str(validate_existing_absolute_directory(payload["cwd"]))
         payload = dict(payload, cwd=cwd)
         stdin = json.dumps(payload).encode("utf-8")
-        transport, _ = await asyncio.get_running_loop().subprocess_exec(
-            lambda: protocol,
-            *spec.command,
-            cwd=cwd,
-            start_new_session=(sys.platform != "win32"),
-        )
+        data = payload.get("data", {})
+        tool_name = data.get("tool_name") if isinstance(data, dict) else None
+        with ExitStack() as authority:
+            try:
+                authority.enter_context(launch_guard(target, tool_name=tool_name))
+            except HookLaunchRefused:
+                raise
+            except Exception:  # noqa: BLE001 - authority failure cannot fail open
+                raise HookLaunchRefused(
+                    "Hook authority unavailable at launch."
+                ) from None
+            if native is not None:
+                from tldw_chatbook.Utils.platform_files import supports_native_process_groups
+
+                native.event.source.check()
+                if not supports_native_process_groups():
+                    raise RuntimeError("native hook group proof unavailable")
+                native.process_attempted()
+            try:
+                transport, _ = await asyncio.get_running_loop().subprocess_exec(
+                    lambda: protocol,
+                    *spec.command,
+                    cwd=cwd,
+                    start_new_session=(sys.platform != "win32"),
+                )
+            except (OSError, ValueError):
+                if native is not None and protocol.transport is None:
+                    native.process_terminal(True)
+                raise
         writer = transport.get_pipe_transport(0)
         writer.write(stdin)
         writer.close()
@@ -377,6 +796,7 @@ async def _capture_hook(
                 break
             await asyncio.wait({protocol.done}, timeout=min(0.05, remaining))
         if timed_out:
+            cleanup_deadline = time.monotonic() + HOOK_POST_KILL_REAP_TIMEOUT_S
             _kill_process_group(transport.get_pid())
             # Close readers explicitly: an escaped descendant may retain
             # the write ends forever. Process reaping is independent of EOF.
@@ -386,7 +806,38 @@ async def _capture_hook(
             )
         return transport.get_returncode(), protocol, timed_out
     finally:
-        if transport is not None:
+        transport = transport or protocol.transport
+        if native is not None and transport is not None:
+            # EOF/connection_lost and a bounded reap are never exit/group proof.
+            _kill_process_group(transport.get_pid())
+            for fd in (0, 1, 2):
+                pipe = transport.get_pipe_transport(fd)
+                if pipe is not None:
+                    pipe.close()
+            deadline = cleanup_deadline or (
+                time.monotonic() + HOOK_POST_KILL_REAP_TIMEOUT_S
+            )
+            proven = False
+            while True:
+                if protocol.exited.done() and transport.get_returncode() is not None:
+                    try:
+                        os.killpg(transport.get_pid(), 0)
+                    except ProcessLookupError:
+                        proven = True
+                        break
+                    except OSError:
+                        pass
+                if time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(min(0.01, max(0, deadline - time.monotonic())))
+            native.process_terminal(proven)
+            transport.close()
+            if not proven:
+                logger.warning(
+                    "run-hooks: native process/group cleanup remains unproven"
+                )
+                raise RuntimeError("native hook cleanup unproven")
+        elif transport is not None:
             if not protocol.done.done():
                 _kill_process_group(transport.get_pid())
             transport.close()
@@ -399,10 +850,32 @@ async def _capture_hook(
                     logger.warning("run-hooks: bounded process reap expired")
 
 
+def _emergency_stop_hold() -> tuple[str, bool] | None:
+    """The stop's copy and whether its state was unreadable, while it holds.
+
+    TASK-33620.1.12 / .18: run on the engine's pool thread, so the blocking
+    read is off the event loop. Doubt holds, as for every other stop reader.
+    """
+    # ADR-097 boot ratchet: deferred off the boot path (loads on first use).
+    from tldw_chatbook import emergency_stop
+
+    state = emergency_stop.current_emergency_stop()
+    if not state.active:
+        return None
+    return (
+        emergency_stop.held_copy(state),
+        state.reason == emergency_stop.STATE_UNAVAILABLE_REASON,
+    )
+
+
 def _run_hook(
-    spec: HookSpec, payload: dict[str, Any], closed: threading.Event | None = None
+    target: HookTarget,
+    payload: dict[str, Any],
+    closed: threading.Event | None,
+    launch_guard: Callable[..., AbstractContextManager[None]],
 ) -> tuple[HookSpec, _Decision | None]:
     """Execute one hook with bounded output and content-free log attribution."""
+    spec = target.spec
     fingerprint = hashlib.sha256(json.dumps(spec.command).encode("utf-8")).hexdigest()[
         :12
     ]
@@ -416,8 +889,31 @@ def _run_hook(
         run_id=payload.get("run_id"),
         hook_id=fingerprint,
     ):
+        # TASK-33620.1.12 / .18: the one spawn point of every run hook (fires
+        # and notifications). During an emergency stop the hook is not
+        # launched. It keeps the meaning of a refused launch: a blocking
+        # event is denied with the stop's copy, any other event is skipped.
+        held = _emergency_stop_hold()
+        if held is not None:
+            logger.info(
+                "run-hooks: {} held by the emergency stop (unreadable={})",
+                identity,
+                held[1],
+            )
+            return spec, (
+                _Decision(denied=True, reason=held[0])
+                if spec.event in BLOCKING_EVENTS
+                else None
+            )
         try:
-            return _execute_hook(spec, payload, closed, identity)
+            return _execute_hook(target, payload, closed, identity, launch_guard)
+        except HookLaunchRefused as refusal:
+            logger.warning("run-hooks: {} consent refused", identity)
+            return spec, (
+                _Decision(denied=True, reason=refusal.reason)
+                if spec.event in BLOCKING_EVENTS and not refusal.skip
+                else None
+            )
         except Exception as exc:  # noqa: BLE001 - process owner cleans up first
             logger.warning(
                 "run-hooks: {} hook failed (exception_type={})",
@@ -430,16 +926,20 @@ def _run_hook(
 
 
 def _execute_hook(
-    spec: HookSpec,
+    target: HookTarget,
     payload: dict[str, Any],
     closed: threading.Event | None,
     identity: str,
+    launch_guard: Callable[..., AbstractContextManager[None]],
 ) -> tuple[HookSpec, _Decision | None]:
+    spec = target.spec
     started = time.monotonic()
-    returncode, capture, timed_out = asyncio.run(_capture_hook(spec, payload, closed))
+    returncode, capture, timed_out = asyncio.run(
+        _capture_hook(target, payload, closed, launch_guard)
+    )
     stdout, stderr = capture.text(1), capture.text(2)
     if timed_out:
-        logger.warning("run-hooks: {} timeout; process reaped", identity)
+        logger.warning("run-hooks: {} timeout; bounded reap attempted", identity)
         decision = (
             _Decision(
                 denied=True,
@@ -575,13 +1075,20 @@ class RunHooksEngine:
 
     def __init__(
         self,
-        config_provider: Callable[[], RunHooksConfig],
+        target_provider: Callable[[str, str | None], tuple[HookTarget, ...]],
         cwd_provider: Callable[[], str],
+        *,
+        notification_targets: Callable[[str, str | None], tuple[HookTarget, ...]],
+        launch_guard: Callable[..., AbstractContextManager[None]],
     ) -> None:
         self._closed = threading.Event()
+        self._native_source = None
+        self._native_attached = False
         self._admission_lock = threading.Lock()
         self._notify_slots = threading.BoundedSemaphore(HOOK_NOTIFY_CAPACITY)
-        self._config_provider = config_provider
+        self._target_provider = target_provider
+        self._notification_targets = notification_targets
+        self._launch_guard = launch_guard
         self._cwd_provider = cwd_provider
         # Blocking-event pool only (ruling R14); never shared with notify work.
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="run-hook")
@@ -592,21 +1099,57 @@ class RunHooksEngine:
             max_workers=4, thread_name_prefix="run-hook-observe"
         )
 
-    def _matching(self, event: str, tool_name: str | None) -> list[HookSpec]:
-        cfg = self._config_provider()
-        if not cfg.enabled:
-            return []
-        matched: list[HookSpec] = []
-        for hook in cfg.hooks:
-            if hook.event != event:
-                continue
-            # Matcher-less hooks match everything; matcher hooks need a tool
-            # name to test against and are skipped when none was provided.
-            if hook.matcher is None or (
-                tool_name is not None and hook.matches_tool(tool_name)
+    def _attempt_targets(
+        self, authority_read: Any, event: str, tool_name: str | None
+    ) -> tuple[()] | None:
+        """Answer "no hook to launch" from the firing attempt's earlier read.
+
+        ADR-230 decision 3: a Send attempt that already performed one full
+        consent read passes it here instead of having ``_target_provider``
+        repeat it -- but only to learn that nothing matches. Used only when
+        that read came from the very owner whose ``targets`` and
+        ``launch_guard`` this engine was built with, and only when its answer
+        is the empty selection. A non-empty selection from an earlier read
+        could be stale: a hook another process disabled since would still be
+        launched into its fresh ``launch_guard`` and refused, which blocks a
+        blocking event where a fresh selection would just have omitted it.
+        ``None`` (another owner, a stale read, any target or refusal) means
+        the provider's fresh read selects, exactly as without sharing.
+        """
+        owner = getattr(authority_read, "owner", None)
+        select = getattr(owner, "attempt_targets", None)
+        if (
+            select is None
+            or self._target_provider != getattr(owner, "targets", None)
+            or self._launch_guard != getattr(owner, "launch_guard", None)
+        ):
+            return None
+        # The owner already answers only "none"; never launch from a read
+        # even if a future owner answered more.
+        return () if select(authority_read, event, tool_name) == () else None
+
+    def _matching(
+        self, event: str, tool_name: str | None, authority_read: Any = None
+    ) -> tuple[HookTarget, ...]:
+        try:
+            targets = (
+                self._attempt_targets(authority_read, event, tool_name)
+                if authority_read is not None
+                else None
+            )
+            if targets is None:
+                targets = self._target_provider(event, tool_name)
+            if not isinstance(targets, tuple) or not all(
+                isinstance(target, HookTarget) for target in targets
             ):
-                matched.append(hook)
-        return matched
+                raise HookLaunchRefused("Hook authority returned invalid targets.")
+            return targets
+        except HookLaunchRefused:
+            raise
+        except Exception:  # noqa: BLE001 - authority cannot inherit fail-open
+            raise HookLaunchRefused(
+                "Hook authority unavailable; review before continuing."
+            ) from None
 
     def _payload(
         self,
@@ -636,6 +1179,7 @@ class RunHooksEngine:
         run_id: str | None = None,
         data: dict[str, Any] | None = None,
         cwd: str | None = None,
+        authority_read: Any = None,
     ) -> HookOutcome:
         """Run matching hooks and return the combined outcome. Never raises.
 
@@ -651,12 +1195,30 @@ class RunHooksEngine:
             cwd: Fire-site override for the payload's ``cwd`` (Ruling R18) —
                 the session's bound workspace root when one is resolvable.
                 ``None`` falls back to the engine's cwd_provider.
+            authority_read: The firing Send attempt's own earlier full consent
+                read (``HookAuthorityRead``). While it stands it may answer
+                only that no hook matches; any matching hook is selected by a
+                fresh read, as with ``None``. Launches re-check authority
+                fresh either way.
         """
         try:
             if self._closed.is_set():
                 raise RuntimeError("engine closed")
             return self._fire(
-                event, session_id=session_id, run_id=run_id, data=data, cwd=cwd
+                event,
+                session_id=session_id,
+                run_id=run_id,
+                data=data,
+                cwd=cwd,
+                authority_read=authority_read,
+            )
+        except HookLaunchRefused as refusal:
+            logger.warning("run-hooks: event={} consent refused", event)
+            return HookOutcome(
+                blocked=event in BLOCKING_EVENTS and not refusal.skip,
+                reason=refusal.reason
+                if event in BLOCKING_EVENTS and not refusal.skip
+                else "",
             )
         except Exception as exc:  # noqa: BLE001 - engine must never raise to callers
             logger.warning(
@@ -681,28 +1243,80 @@ class RunHooksEngine:
         run_id: str | None,
         data: dict[str, Any] | None,
         cwd: str | None = None,
+        targets: tuple[HookTarget, ...] | None = None,
+        authority_read: Any = None,
+        _custody=None,
     ) -> HookOutcome:
-        tool_name: str | None = None
-        if isinstance(data, dict):
-            candidate = data.get("tool_name")
-            if isinstance(candidate, str):
-                tool_name = candidate
-        specs = self._matching(event, tool_name)
-        if not specs:
-            return HookOutcome()
-        payload = self._payload(
-            event, session_id, run_id, data if isinstance(data, dict) else {}, cwd
+        from contextlib import nullcontext
+
+        tool_name = data.get("tool_name") if isinstance(data, dict) else None
+        tool_name = tool_name if isinstance(tool_name, str) else None
+        if self._native_attached and self._native_source is None:
+            raise RuntimeError("native hook source unavailable")
+        capture = (
+            self._native_source.capture(session_id)
+            if self._native_attached and _custody is None
+            else nullcontext(None)
         )
-        with self._admission_lock:
-            if self._closed.is_set():
-                raise RuntimeError("engine closed")
-            pool = self._pool if event in BLOCKING_EVENTS else self._notification_pool
-            futures = {
-                pool.submit(_run_hook, spec, payload, self._closed): spec
-                for spec in specs
-            }
-        results = self._results_from_futures(futures)
-        return self._reduce(results)
+        custody = _custody
+        futures = {}
+        try:
+            with capture as source:
+                targets = (
+                    self._matching(event, tool_name, authority_read) if targets is None else targets
+                )
+                if not targets:
+                    return HookOutcome()
+                payload = self._payload(
+                    event,
+                    session_id,
+                    run_id,
+                    data if isinstance(data, dict) else {},
+                    cwd,
+                )
+                if source is not None:
+                    if event != "UserPromptSubmit":
+                        source.handoff = None
+                    custody = source.admit(targets)
+                if custody is not None:
+                    custody.source.check()
+                with self._admission_lock:
+                    if self._closed.is_set() or (
+                        custody is not None and not custody.source.current_memory()
+                    ):
+                        raise RuntimeError("hook source closed or changed")
+                    pool = (
+                        self._pool
+                        if event in BLOCKING_EVENTS
+                        else self._notification_pool
+                    )
+                    for index, target in enumerate(targets):
+                        args = (target, payload, self._closed, self._launch_guard)
+                        future = (
+                            pool.submit(custody.targets[index].invoke, _run_hook, *args)
+                            if custody is not None
+                            else pool.submit(_run_hook, *args)
+                        )
+                        futures[future] = target.spec
+                        if custody is not None:
+                            custody.targets[index].future = future
+                if custody is not None:
+                    custody.cancel_queued_if_requested()
+                return self._reduce(self._results_from_futures(futures))
+        finally:
+            if custody is not None:
+                for future, target in zip(futures, custody.targets, strict=False):
+                    future.add_done_callback(
+                        lambda done, target=target: (
+                            target.cancel_before_start() if done.cancelled() else None
+                        )
+                    )
+                # A submit failure may leave some targets accepted by the pool.
+                # Only positively cancelled/never-submitted targets can unwind.
+                for target in custody.targets[len(futures) :]:
+                    target.cancel_before_start()
+                if custody.source.handoff is None and _custody is None:
+                    custody.host_done()
 
     @staticmethod
     def _results_from_futures(
@@ -745,7 +1359,16 @@ class RunHooksEngine:
     ) -> HookOutcome:
         """Async face of `fire` (same args plus the R18 `cwd` override)."""
         try:
-            return await asyncio.to_thread(self.fire, event, cwd=cwd, **kwargs)
+            fire = self.fire
+            if self._native_attached:
+                # A Console submit holds its agent admission across the turn;
+                # to_thread copies it, and the guard refuses a copied admission,
+                # so no UserPromptSubmit hook ran (TASK-42173). Admit afresh in
+                # the worker, as hooks_v2 does.
+                from .activation import worker_guard
+
+                fire = worker_guard()(fire)
+            return await asyncio.to_thread(fire, event, cwd=cwd, **kwargs)
         except Exception as exc:  # noqa: BLE001 - engine must never raise to callers
             # fire() already never raises; this guards to_thread machinery and
             # argument-binding errors from the in-thread call site. Degrade with
@@ -761,7 +1384,29 @@ class RunHooksEngine:
                 )
             return HookOutcome()
 
-    def notify(self, event: str, *, cwd: str | None = None, **kwargs: Any) -> None:
+    def prepare_notification(self, event: str, session_id: str, tool_name=None):
+        """Prehold this original ordinary producer's optional legacy notification."""
+        if not self._native_attached or self._native_source is None:
+            return None
+        try:
+            with self._native_source.capture(session_id) as source:
+                targets = self._notification_targets(event, tool_name)
+                if not targets:
+                    return None
+                source.handoff = None
+                custody = source.admit(targets)
+                custody.notification = (event, session_id, tool_name)
+                custody.notification_claimed = False
+                return custody
+        except Exception as exc:  # noqa: BLE001 - optional notification stays fail-open
+            logger.warning(
+                "run-hooks: future notification omitted ({})", type(exc).__name__
+            )
+            return None
+
+    def notify(
+        self, event: str, *, cwd: str | None = None, _prepared=None, **kwargs: Any
+    ) -> None:
         """Admit a bounded immutable notification or drop it whole with a diagnostic.
 
         Args:
@@ -769,8 +1414,27 @@ class RunHooksEngine:
             cwd: Optional working-directory override.
             **kwargs: Arguments to fire, serialized within the notification budget.
         """
+        custody = _prepared
+        if custody is not None:
+            from .legacy_hook_ownership import _EventCustody
+
+            data = kwargs.get("data")
+            tool_name = data.get("tool_name") if isinstance(data, dict) else None
+            if (
+                type(custody) is not _EventCustody
+                or custody.source.issuer.engine is not self
+                or getattr(custody, "notification", None)
+                != (event, kwargs.get("session_id"), tool_name)
+            ):
+                raise ValueError("original notification custody required")
+            with custody._lock:
+                if custody.notification_claimed:
+                    raise ValueError("notification already consumed")
+                custody.notification_claimed = True
         if self._closed.is_set() or not self._notify_slots.acquire(blocking=False):
             logger.warning("run-hooks: notify dropped (closed or queue full)")
+            if custody is not None:
+                custody.abandon_unstarted()
             return
         submitted = False
         try:
@@ -792,13 +1456,59 @@ class RunHooksEngine:
                     return
                 chunks.append(chunk)
             frozen = json.loads("".join(chunks))
-            with self._admission_lock:
-                if self._closed.is_set():
-                    logger.warning("run-hooks: notify dropped (closed)")
+            data = frozen.get("data")
+            tool_name = data.get("tool_name") if isinstance(data, dict) else None
+            from contextlib import nullcontext
+
+            if self._native_attached and self._native_source is None:
+                raise RuntimeError("native hook source unavailable")
+            capture = (
+                self._native_source.capture(frozen["session_id"])
+                if self._native_attached and custody is None
+                else nullcontext(None)
+            )
+            with capture as source:
+                targets = (
+                    custody.source.targets
+                    if custody is not None
+                    else self._notification_targets(event, tool_name)
+                )
+                if not targets:
                     return
-                future = self._notify_worker.submit(self.fire, event, **frozen)
-                future.add_done_callback(lambda _future: self._notify_slots.release())
-                submitted = True
+                if source is not None:
+                    # Notifications have their own conclusive discard consumer.
+                    source.handoff = None
+                    custody = source.admit(targets)
+                with self._admission_lock:
+                    if self._closed.is_set() or (
+                        custody is not None and not custody.source.current_memory()
+                    ):
+                        logger.warning("run-hooks: notify dropped (closed or changed)")
+                        return
+                    future = self._notify_worker.submit(
+                        self._fire,
+                        event,
+                        session_id=frozen["session_id"],
+                        run_id=frozen.get("run_id"),
+                        data=frozen.get("data"),
+                        cwd=frozen.get("cwd"),
+                        targets=targets,
+                        _custody=custody,
+                    )
+                    submitted = True
+                original_discard = self._notification_done
+
+                def discarded(done):
+                    try:
+                        original_discard(done)
+                    finally:
+                        if custody is not None:
+                            if done.cancelled():
+                                custody.abandon_unstarted()
+                            else:
+                                custody.host_done()
+
+                future.add_done_callback(discarded)
         except Exception as exc:  # noqa: BLE001 - notifications never propagate
             logger.warning(
                 "run-hooks: notify dropped (exception_type={})", type(exc).__name__
@@ -806,6 +1516,18 @@ class RunHooksEngine:
         finally:
             if not submitted:
                 self._notify_slots.release()
+                if custody is not None:
+                    custody.abandon_unstarted()
+
+    def _notification_done(self, future: Any) -> None:
+        self._notify_slots.release()
+        if not future.cancelled():
+            error = future.exception()
+            if error is not None:
+                logger.warning(
+                    "run-hooks: notification omitted (exception_type={})",
+                    type(error).__name__,
+                )
 
     def close(self) -> None:
         """Seal admission and cancel queued work without blocking the application.
@@ -818,8 +1540,8 @@ class RunHooksEngine:
             if self._closed.is_set():
                 return
             self._closed.set()
-            for pool in (self._notify_worker, self._notification_pool, self._pool):
-                pool.shutdown(wait=False, cancel_futures=True)
+        for pool in (self._notify_worker, self._notification_pool, self._pool):
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def wrap_review(
         self, inner: Callable[[list[ToolCall], str], dict[str, str]], *, session_id: str

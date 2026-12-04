@@ -38,7 +38,10 @@ from tldw_chatbook.Personal_Context.lifecycle import (
 from tldw_chatbook.Personal_Context.purge_models import PersonalContextOwner
 from tldw_chatbook.Personal_Context.reconciliation import build_reconciliation_plan
 from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
-from tldw_chatbook.Personal_Context.service import PersonalContextService
+from tldw_chatbook.Personal_Context.service import (
+    PersonalContextService,
+    ProfileOperationalState,
+)
 
 installation = _installation_fixture
 
@@ -161,6 +164,21 @@ def test_service_status_becomes_locked_without_canonical_probe(canonical, monkey
     monkeypatch.setattr(repository, "_connect", tracked)
     assert service.status().locked
     assert opened == []
+
+
+def test_cached_absent_status_still_requires_the_durable_registry(installation):
+    path, registry, protector = installation
+    service = PersonalContextService(
+        PersonalContextRepository(path, key_protector=protector)
+    )
+    assert service.status().state is ProfileOperationalState.ABSENT
+    assert service._absent_storage_signature is not None
+
+    registry.state_repository.db_path.unlink()
+
+    status = service.status()
+    assert status.state is ProfileOperationalState.LOCKED
+    assert not status.runtime_enabled
 
 
 def test_read_guard_spans_decryption_after_connection_close(canonical, monkeypatch):

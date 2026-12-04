@@ -5,7 +5,6 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from tldw_profile_core import (
     ActorType,
     AgentVisibility,
@@ -30,9 +29,11 @@ from tldw_chatbook.Personal_Context.runtime_policy import (
     AgentAuthority,
     PersonalContextAuthorityError,
 )
-from tldw_chatbook.Personal_Context.service import PersonalContextService
-from tldw_chatbook.Personal_Context.service import ProfileConflictError, RecordMutation
-
+from tldw_chatbook.Personal_Context.service import (
+    PersonalContextService,
+    ProfileConflictError,
+    RecordMutation,
+)
 
 NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
@@ -74,6 +75,52 @@ def _create_request(value: str = "concise") -> ProfileProposeRequest:
             subject="response.detail", polarity="like", value=value
         ),
     )
+
+
+def test_context_sends_do_not_authenticate_historical_proposal_bodies(
+    tmp_path, memory_protector, monkeypatch
+):
+    from collections import Counter
+    from tldw_chatbook.Personal_Context.context_service import (
+        ProfileContextRequest,
+        ProfileContextService,
+    )
+
+    repo, service, proposals, manifest, scope = _harness(tmp_path, memory_protector)
+    head = proposals.create(
+        _create_request(),
+        profile_id=manifest.profile_id,
+        scope_id=scope.scope_id,
+        turn_id="1",
+        session_id="1",
+    )
+    terminal = proposals.reject(head.proposal_id)
+    context = ProfileContextService(service, clock=lambda: NOW)
+    request = ProfileContextRequest("hello", 8192)
+    previous = 1
+    counts = []
+    observed = Counter()
+    original = repo._decrypt_row_authenticated
+
+    def counted(row):
+        observed[row["object_type"]] += 1
+        return original(row)
+
+    for total in (1, 16, 64):
+        for index in range(previous, total):
+            repo.commit_synced_proposal(
+                terminal.model_copy(update={"proposal_id": f"history-{index}"})
+            )
+        previous = total
+        observed.clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(repo, "_decrypt_row_authenticated", counted)
+            snapshot = context.build_snapshot(request)
+        assert snapshot.source_version_ids == () and not snapshot.serialized_block
+        counts.append((observed["manifest"], observed["proposal"]))
+        assert len(repo.read_export_snapshot()[3]) == total
+    assert counts[0][0] > 0
+    assert counts == [(counts[0][0], 0)] * len(counts)
 
 
 def test_service_owned_proposal_collaborator_creates_pending_canonical_proposal(
@@ -211,7 +258,7 @@ def test_accept_create_atomically_commits_record_manifest_outbox_and_receipt(
 def test_user_can_edit_proposed_content_before_atomic_acceptance(
     tmp_path, memory_protector
 ) -> None:
-    repository, service, proposals, manifest, scope = _harness(
+    repository, _service, proposals, manifest, scope = _harness(
         tmp_path, memory_protector
     )
     proposal = proposals.create(
@@ -279,7 +326,7 @@ def test_update_proposal_inherits_controls_and_semantic_identity(
         ),
         semantic_key={"namespace": "preference", "subject": "stable-key"},
         controls=ProfileControls(
-            sync_mode=SyncMode.DEVICE_ONLY,
+            sync_mode=SyncMode.SYNCABLE,
             agent_visibility=AgentVisibility.AGENT_VISIBLE,
         ),
     )

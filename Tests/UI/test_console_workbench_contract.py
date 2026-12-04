@@ -1,4 +1,9 @@
 import pytest
+
+# The harness mounts the real ChatScreen/config chain; per-test env redirect
+# trips the config-participant admission (sibling strip suites' opt-in).
+pytestmark = pytest.mark.bootstrap_profile
+import time
 from unittest.mock import AsyncMock, Mock
 from textual.app import ComposeResult
 
@@ -8,15 +13,23 @@ from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from textual.containers import Vertical
 from textual.widgets import Static
 
+from Tests.UI.app_factory import persist_seeded_config, run_on_host
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
+from Tests.UI.console_rail_section_helpers import _wait_for_console_quiet
+from Tests.UI.test_console_internals_decomposition import (
+    _build_bound_mcp_test_app,
+    _open_console_inspector,
+)
 from Tests.UI.test_console_native_chat_flow import (
     ConsoleNavigationHarness,
     _ReadyResolutionGateway,
+    _sync_console_control_bar_now,
 )
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleRunState, ConsoleRunStatus
 from tldw_chatbook.Chat.console_display_state import (
     CONSOLE_INSPECTOR_NO_APPROVAL_REASON,
+    ConsoleBlockedReason,
     ConsoleControlState,
     build_console_disabled_reason,
 )
@@ -33,12 +46,21 @@ from tldw_chatbook.UI.Screens.chat_screen import (
 from tldw_chatbook.UI.Screens.chat_screen_state import TaskResumeState
 from tldw_chatbook.UI.Workbench.workbench_widgets import WorkbenchActionRequested
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ApprovalSummary
+from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
+    build_composer_menu_entries,
+)
 from tldw_chatbook.Widgets.Console.console_control_bar import _summary_line
 from tldw_chatbook.Widgets.Console.console_setup_modal import ConsoleSetupModal
+from tldw_chatbook.Widgets.Console.console_status_chips import (
+    ConsoleStatusChips,
+    ConsoleStatusText,
+)
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 from tldw_chatbook.Widgets.Console.console_workbench_state import (
     build_console_workbench_state,
 )
+
 
 class ConsoleHarness(ConsolidatedCSSApp):
     def __init__(self, app_instance):
@@ -46,6 +68,7 @@ class ConsoleHarness(ConsolidatedCSSApp):
         self.app_instance = app_instance
 
     async def on_mount(self) -> None:
+        run_on_host(self.app_instance, self)
         await self.push_screen(ChatScreen(self.app_instance))
 
 
@@ -58,7 +81,9 @@ class _CountingReadyResolutionGateway(_ReadyResolutionGateway):
         return await super().resolve_for_send(selection)
 
 
-class _UnavailableResolutionGateway:
+class _UnavailableResolutionGateway(_ReadyResolutionGateway):
+    # 3e618d7119: the mounted Console reads the gateway's cached context
+    # window while composing; only the send resolution is unavailable here.
     async def resolve_for_send(self, _selection):
         raise RuntimeError("provider unavailable")
 
@@ -81,6 +106,7 @@ class ConsoleFooterHarness(ConsolidatedCSSApp):
         yield AppFooterStatus(id="app-footer-status")
 
     async def on_mount(self) -> None:
+        run_on_host(self.app_instance, self)
         await self.push_screen(ChatScreen(self.app_instance))
 
 
@@ -130,6 +156,48 @@ def _configure_native_ready_console(app, model: str = "local-model") -> None:
     }
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = model
+
+
+async def _wait_until(pilot, predicate, what: str, timeout: float = 10.0) -> None:
+    """Poll ``predicate`` between pauses; fail naming ``what`` after ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Timed out waiting for {what}")
+        await pilot.pause(0.02)
+
+
+def _approval_card_displayed(console) -> bool:
+    return any(_is_displayed(card) for card in console.query("#chat-approval-card"))
+
+
+async def _stage_pending_tool_card(console, pilot) -> None:
+    """Stage one legacy tool-approval card once Console startup is quiet.
+
+    Staged while startup work is still owed (attach reconcile, control-bar
+    replay, credential poll), the card was wiped: the runtime's attach
+    projects its empty decision head through `_set_console_pending_decision`,
+    which writes `pending_approval=None` (TASK-41959 review).
+    """
+    await _wait_for_console_quiet(pilot, console)
+    console.set_task_resume_state(
+        TaskResumeState(
+            pending_approval={
+                "calls": [
+                    {
+                        "llm_name": "mcp__srv__auth",
+                        "server_label": "Srv",
+                        "tool_name": "auth",
+                        "arguments": {},
+                    }
+                ],
+                "timeout_seconds": 30.0,
+            }
+        )
+    )
+    await _wait_until(
+        pilot, lambda: _approval_card_displayed(console), "the approval card to display"
+    )
 
 
 def _is_displayed(widget) -> bool:
@@ -380,37 +448,36 @@ async def test_console_control_bar_renders_visible_state_chips():
         control_bar = console.query_one("#console-control-bar")
         assert _is_displayed(control_bar)
 
-        expected_selectors = (
-            "#console-provider-chip",
-            "#console-model-chip",
-            "#console-assistant-chip",
-            "#console-library-chip",
-            "#console-sources-chip",
-            "#console-approvals-chip",
-        )
-        # Chips now live in the #console-status-chips strip below the composer,
-        # not inside #console-control-bar; query them by global id.
-        visible_chip_text = []
-        for selector in expected_selectors:
-            chip = console.query_one(selector)
-            assert _is_displayed(chip), selector
-            visible_chip_text.append(_widget_text(chip))
+        # TASK-35160: the readiness chips are segments of one text line now;
+        # the per-chip selector list becomes the segment contract.
+        strip = console.query_one("#console-status-chips", ConsoleStatusChips)
+        line = strip.query_one("#console-status-text", ConsoleStatusText)
+        for name in ("provider", "model", "assistant", "sources", "approvals"):
+            assert strip.segment_visible(name), name
+        assert _is_displayed(line)
 
-        # TX-04 (TASK-2154.12): the tools chip HIDES at a zero tool count
+        # TX-04 (TASK-2154.12): the tools segment HIDES at a zero tool count
         # instead of showing the "not loaded" lazy-loading placeholder.
-        tools_chip = console.query_one("#console-tools-chip")
-        assert not _is_displayed(tools_chip)
+        assert not strip.segment_visible("tools")
 
-        assert any("Provider:" in text for text in visible_chip_text)
-        assert any("Model:" in text for text in visible_chip_text)
-        assert [text for text in visible_chip_text if "Assistant:" in text] == [
-            "Assistant: General"
-        ]
+        # ConsoleStatusText.update() takes a markup string (c5ceca1247), so
+        # read the rendered line.
+        line_text = str(line.render())
+        assert line_text.count("Provider:") == 1
+        assert line_text.count("Model:") == 1
+        assert line_text.count("Assistant:") == 1
+        assert strip.segment_text("assistant") == "Assistant: General"
         assert not console.query("#console-character-chip")
         assert not console.query("#console-persona-chip")
-        assert any("Library · Auto " in text for text in visible_chip_text)
-        assert any("Sources:" in text for text in visible_chip_text)
-        assert any("Approvals:" in text for text in visible_chip_text)
+        # TASK-35160 follow-up: the Library policy readout LEFT the line --
+        # it lives behind the composer menu's "Library access..." entry,
+        # which opens the same policy editor the segment click used to.
+        assert "Library" not in line_text
+        assert "Library access…" in [
+            entry.label for entry in build_composer_menu_entries()
+        ]
+        assert line_text.count("Sources:") == 1
+        assert line_text.count("Approvals:") == 1
 
 
 @pytest.mark.asyncio
@@ -419,22 +486,24 @@ async def test_console_counter_chips_dim_when_zero():
     host = ConsoleHarness(app)
     async with host.run_test(size=(180, 48)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-sources-chip")
-        for chip_id in (
-            "#console-sources-chip",
-            "#console-tools-chip",
-            "#console-approvals-chip",
-        ):
-            chip = console.query_one(chip_id)
-            assert chip.has_class("console-chip-dim"), chip_id
-            assert not chip.has_class("console-chip-alert"), chip_id
-        assert not console.query_one("#console-provider-chip").has_class(
-            "console-chip-dim"
-        )
+        await _wait_for_selector(console, pilot, "#console-status-text")
+        # TASK-35160: the counter chips' dim/alert classes are the segments'
+        # dim/alert fields now; the zero-count tools segment is OFF the line
+        # (TX-04) and its segment state carries the same low emphasis.
+        strip = console.query_one("#console-status-chips", ConsoleStatusChips)
+        segments = {segment.name: segment for segment in strip._build_segments()}
+        for name in ("sources", "tools", "approvals"):
+            assert segments[name].dim is True, name
+            assert segments[name].alert is False, name
+        assert segments["provider"].dim is False
 
 
 @pytest.mark.asyncio
-async def test_console_control_chips_are_focusable_and_reveal_full_label_on_focus():
+async def test_console_status_line_is_focusable_and_never_caps_the_model_label():
+    """TASK-35160 successor of the chips' focus/ellipsis contract: the strip
+    is one focusable line, and the full model label renders uncapped -- the
+    chip era's 22-cell cap with a focus reveal is gone (overflow scrolls).
+    """
     long_model = "very-long-local-model-name-for-ellipsis"
     app = _build_test_app()
     _configure_native_ready_console(app, model=long_model)
@@ -442,29 +511,19 @@ async def test_console_control_chips_are_focusable_and_reveal_full_label_on_focu
 
     async with host.run_test(size=(120, 40)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-control-bar")
+        await _wait_for_selector(console, pilot, "#console-status-text")
 
-        chip_ids = (
-            "#console-provider-chip",
-            "#console-model-chip",
-            "#console-assistant-chip",
-            "#console-library-chip",
-            "#console-sources-chip",
-            "#console-tools-chip",
-            "#console-approvals-chip",
-        )
-        for chip_id in chip_ids:
-            chip = console.query_one(chip_id)
-            assert chip.can_focus, chip_id
-            chip.focus()
-            await pilot.pause()
-            assert chip.has_focus, chip_id
-
-        # Chips ellipsize at 22 cells; focus lifts the cap so the full label
-        # is reachable by keyboard (the tooltip carries the same full text).
-        model_chip = console.query_one("#console-model-chip")
-        assert long_model in str(model_chip.tooltip)
-        assert model_chip.region.width > 22
+        strip = console.query_one("#console-status-chips", ConsoleStatusChips)
+        line = strip.query_one("#console-status-text", ConsoleStatusText)
+        assert line.can_focus
+        line.focus()
+        await pilot.pause()
+        assert line.has_focus
+        # No ellipsis cap to lift: the full label is on the line.
+        assert long_model in strip.segment_text("model")
+        # Per-chip tooltips (which carried the full label) are gone; the one
+        # line tooltip teaches the strip interaction.
+        assert str(line.tooltip)
 
 
 @pytest.mark.asyncio
@@ -475,8 +534,12 @@ async def test_console_approvals_chip_activation_focuses_the_decision_not_submit
     documented keyboard route jump-to-card + Enter -- one keystroke from
     granting a tool access to a call the user had not read. Rows are pre-armed
     to `approve_once` (correct: a blank Select breaks `allow_blank=False`), so
-    the fix was to move the FOCUS target, not the default. The contract is now
-    the row's decision Select, via `ChatApprovalCard.first_focus_widget_id`.
+    the fix was to move the FOCUS target, not the default.
+
+    TASK-41959: a2fcbe61bc (#3036) moved that target again, from the row's
+    decision Select (now hidden behind More options) to the card's neutral
+    request summary, `ChatApprovalCard.first_focus_widget_id`'s
+    ``approval-request-summary``, where Enter does nothing.
     """
     app = _build_test_app()
     _configure_native_ready_console(app)
@@ -486,37 +549,33 @@ async def test_console_approvals_chip_activation_focuses_the_decision_not_submit
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-control-bar")
 
-        console.set_task_resume_state(
-            TaskResumeState(
-                pending_approval={
-                    "calls": [
-                        {
-                            "llm_name": "mcp__srv__auth",
-                            "server_label": "Srv",
-                            "tool_name": "auth",
-                            "arguments": {},
-                        }
-                    ],
-                    "timeout_seconds": 30.0,
-                }
-            )
-        )
-        await pilot.pause(0.1)
+        # Bounded waits, not fixed pauses: in a whole-file `-n 4` run the
+        # 0.1 s pauses left focus on the status line (TASK-41959).
+        await _stage_pending_tool_card(console, pilot)
 
-        chip = console.query_one("#console-approvals-chip")
-        chip.focus()
+        # TASK-35160: focus the status line, walk its segment cursor to the
+        # approvals segment, activate with Space (the chip's focus+Space).
+        line = console.query_one("#console-status-text", ConsoleStatusText)
+        line.focus()
         await pilot.pause()
+        for _ in range(len(line.segment_spans)):
+            if line.segment_spans[line._cursor][0] == "approvals":
+                break
+            await pilot.press("right")
+        assert line.segment_spans[line._cursor][0] == "approvals"
         await pilot.press("space")
-        await pilot.pause(0.1)
+        await _wait_until(
+            pilot, lambda: host.focused is not line, "focus to leave the status line"
+        )
 
         focused = host.focused
         assert getattr(focused, "id", None) != "approval-submit", (
-            "focus landed on the commit control: Enter would approve an "
-            "unread call"
+            "focus landed on the commit control: Enter would approve an unread call"
         )
-        assert "approval-row-decision" in getattr(focused, "classes", set()), (
-            f"expected the row's decision Select, got {focused!r}"
+        assert isinstance(focused, ApprovalSummary), (
+            f"expected the card's neutral request summary, got {focused!r}"
         )
+        assert focused.id == "approval-request-summary"
 
 
 @pytest.mark.asyncio
@@ -530,9 +589,16 @@ async def test_console_approvals_chip_activation_without_pending_approval_notifi
         await _wait_for_selector(console, pilot, "#console-control-bar")
 
         host.notify = Mock()
-        chip = console.query_one("#console-approvals-chip")
-        chip.focus()
+        # TASK-35160: focus the line, walk the cursor to the approvals
+        # segment, activate with Enter (the chip's focus+Enter).
+        line = console.query_one("#console-status-text", ConsoleStatusText)
+        line.focus()
         await pilot.pause()
+        for _ in range(len(line.segment_spans)):
+            if line.segment_spans[line._cursor][0] == "approvals":
+                break
+            await pilot.press("right")
+        assert line.segment_spans[line._cursor][0] == "approvals"
         await pilot.press("enter")
         await pilot.pause(0.1)
 
@@ -618,7 +684,9 @@ async def test_composer_menu_opens_current_draft_directly_in_recommended_review(
         assert len(direct) == 1
         assert str(direct[0].label) == "Improve current draft…"
         assert len(browse) == 1
-        assert str(browse[0].label) == "Browse Prompt Library…"
+        # 7970fbcada: the Prompts row also manages this chat's mix-ins and
+        # names their count.
+        assert str(browse[0].label) == "Prompts · 0 mix-ins…"
 
         direct[0].press()
         await pilot.pause()
@@ -647,7 +715,9 @@ async def test_composer_menu_opens_current_draft_directly_in_recommended_review(
 
 
 @pytest.mark.asyncio
-async def test_direct_improve_keeps_provider_recovery_when_review_is_unavailable() -> None:
+async def test_direct_improve_keeps_provider_recovery_when_review_is_unavailable() -> (
+    None
+):
     """Direct entry must not strand users beside disabled model actions."""
     app = _build_test_app()
     _configure_native_ready_console(app)
@@ -823,7 +893,6 @@ async def test_console_left_rail_keeps_session_and_moves_staged_context_out():
 async def test_console_inspector_prioritizes_actionable_status_before_secondary_groups():
     app = _build_test_app()
     _configure_native_ready_console(app)
-    app.console_pending_approval_count = 1
     app.console_tool_count = 1
     app.console_chatbook_artifact_available = True
     host = ConsoleHarness(app)
@@ -831,6 +900,29 @@ async def test_console_inspector_prioritizes_actionable_status_before_secondary_
     async with host.run_test(size=(120, 40)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-shell")
+        # TASK-41959: since 55f86c9538 (#2953) a mounted Console counts the
+        # controller's pending rounds plus a legacy tool card;
+        # `app.console_pending_approval_count` is only the no-controller
+        # fallback. So stage a real pending card, and open the Inspector:
+        # TASK-37000 holds a closed rail's rebuild for its opening.
+        await _stage_pending_tool_card(console, pilot)
+        await _open_console_inspector(console, pilot)
+        await _wait_until(
+            pilot,
+            lambda: _approval_card_displayed(console),
+            "the approval card to survive the rail opening",
+        )
+        # Staging a card refreshes only the task cards; nothing re-projects
+        # the Inspector from it. Without this sync, Review approval never
+        # enabled within 10 s, on head or on dev.
+        console._sync_console_rail_and_controls()
+        await _wait_until(
+            pilot,
+            lambda: (
+                not console.query_one("#console-inspector-review-approval").disabled
+            ),
+            "Review approval to enable",
+        )
 
         inspector = console.query_one("#console-run-inspector-state")
         ordered_ids = _children_in_display_order(inspector)
@@ -868,6 +960,10 @@ async def test_console_blocked_inspector_explains_impact_and_next_action():
     async with host.run_test(size=(120, 40)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-shell")
+        # TASK-41959: d5e1a26ab3 (TASK-23197, #2233) stopped the 118-128
+        # column auto-open while the Context rail is open, so at 120 columns
+        # the Inspector stays closed until the user opens it.
+        await _open_console_inspector(console, pilot)
 
         inspector = console.query_one("#console-run-inspector-state")
         visible_text = " ".join(
@@ -884,13 +980,17 @@ async def test_console_blocked_inspector_explains_impact_and_next_action():
 
 @pytest.mark.asyncio
 async def test_console_ready_inspector_shows_run_recipe_and_operational_groups():
-    app = _build_test_app()
+    # TASK-41308: a ready Console has a bound MCP store; the factory's own data
+    # folder leaves it unbound, and its "MCP: off" row would lift Tools above
+    # More. The Inspector rail opens on request, so open it before reading.
+    app = _build_bound_mcp_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(120, 40)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-shell")
+        await _open_console_inspector(console, pilot)
 
         inspector = console.query_one("#console-run-inspector-state")
         text = " ".join(
@@ -1000,9 +1100,7 @@ async def test_console_composer_keeps_disabled_reason_outside_input_row():
         assert visible_draft.region.width >= 20
         assert actions.region.y == send.region.y
         assert visible_draft.region.x < actions.region.x
-        assert (
-            visible_draft.region.x + visible_draft.region.width <= reason.region.x
-        )
+        assert visible_draft.region.x + visible_draft.region.width <= reason.region.x
         assert reason.region.x + reason.region.width <= actions.region.x + 1
         assert "api key" in (send.tooltip or "").lower()
         assert "nowrap" in str(reason.styles.text_wrap)
@@ -1017,6 +1115,9 @@ async def test_console_empty_transcript_exposes_beginner_activation_actions():
     # DIFFERENT branch of `_console_provider_recovery_action` ("Set up
     # provider": chosen provider, missing key).
     app.app_config.setdefault("chat_defaults", {})["provider"] = ""
+    # TASK-33001.5: an untouched chat follows the SAVED defaults, so the seed
+    # must be on disk too, not only in the in-memory snapshot.
+    persist_seeded_config(app, "chat_defaults")
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(120, 40)) as pilot:
@@ -1065,7 +1166,9 @@ async def test_console_ready_empty_transcript_exposes_activation_panel_copy():
         assert _is_displayed(empty_panel)
         # Ready state shows one ready line and hides the setup card + action row.
         assert _widget_text(console.query_one("#console-empty-body")) == (
-            "Ready — type a message to begin."
+            # TASK-34100.5 AC#11: the arrival line names what setup connected.
+            "Setup complete — llama.cpp · local-model. "
+            "Ready · not tested — type a message to begin."
         )
         assert not list(console.query("#console-empty-title"))
         assert not list(console.query("#console-empty-action-row"))
@@ -1115,7 +1218,9 @@ async def test_console_ready_empty_transcript_omits_setup_action_row():
         assert not list(console.query("#console-empty-action-row"))
         assert not list(console.query("#console-empty-choose-model"))
         assert _widget_text(console.query_one("#console-empty-body")) == (
-            "Ready — type a message to begin."
+            # TASK-34100.5 AC#11: the arrival line names what setup connected.
+            "Setup complete — llama.cpp · local-model. "
+            "Ready · not tested — type a message to begin."
         )
 
 
@@ -1163,33 +1268,30 @@ async def test_console_transcript_empty_state_renders_ready_activation_copy():
 # ``Tests/Chat/test_console_onboarding_state.py``.
 
 
+# 939dee8dc2 (#2365): the label no longer parses the blocker sentence. A
+# provider-specific label arrives as ``provider_action_label`` from readiness
+# (see the next tests); the sentence alone only chooses between these two.
 @pytest.mark.parametrize(
     ("blocker_copy", "expected_label", "expected_tooltip"),
     (
+        *(
+            (
+                blocker,
+                "Review settings",
+                "Review Console provider settings before sending",
+            )
+            for blocker in (
+                "Provider setup needed: choose a model",
+                "Provider setup needed: choose a provider",
+                "Provider setup needed: API key missing for OpenAI",
+                "Provider setup needed: save the endpoint in settings",
+                "Provider setup needed: verify local runtime",
+            )
+        ),
         (
-            "Provider setup needed: choose a model",
+            "",
             "Choose model",
-            "Choose a model for this Console session",
-        ),
-        (
-            "Provider setup needed: choose a provider",
-            "Choose provider",
-            "Choose a provider for this Console session",
-        ),
-        (
-            "Provider setup needed: API key missing for OpenAI",
-            CONSOLE_PROVIDER_CONFIGURE_API_KEY_LABEL,
-            "Configure API and API key before sending",
-        ),
-        (
-            "Provider setup needed: save the endpoint in settings",
-            "Configure endpoint",
-            "Configure the provider endpoint before sending",
-        ),
-        (
-            "Provider setup needed: verify local runtime",
-            "Review settings",
-            "Review Console provider settings before sending",
+            "Choose the provider and model for this Console session.",
         ),
     ),
 )
@@ -1260,6 +1362,7 @@ def test_console_workbench_state_exposes_core_actions_visibly():
     assert tuple(actions) == (
         "new-tab",
         "settings",
+        "hooks",
         "attach-context",
         "run-library-rag",
         "send",
@@ -1339,46 +1442,62 @@ def test_console_disabled_reason_copy_prefers_setup_blocker():
         action_id="send",
         has_draft=False,
         send_blocked=True,
-        setup_blocked_reason="Provider setup needed: choose a model",
+        setup_blocked_reason=ConsoleBlockedReason(
+            "Choose a model in Chat settings before sending.", code="model_missing"
+        ),
     )
 
     assert reason == "Send blocked — choose a model to continue"
 
 
+#: TASK-33621.11: the strip follows the blocker CODE the reason carries (the
+#: sentence each code ships with is ``console_setup_blocked_reason``'s). The
+#: substring table this replaced named the wrong blocker whenever a sentence
+#: changed (TASK-2154.12: "model" in "Providers & Models" read "choose a
+#: model"); Tests/Chat/test_console_readiness_codes.py drives each real
+#: readiness blocker through it.
 @pytest.mark.parametrize(
     ("setup_blocked_reason", "expected_reason"),
     (
         (
-            "Provider setup needed: choose a provider",
+            ConsoleBlockedReason(
+                "Choose a provider in Chat settings before sending.",
+                code="provider_missing",
+            ),
             "Send blocked — choose a provider to continue",
         ),
         (
-            "Provider setup needed: API key missing for OpenAI",
+            ConsoleBlockedReason(
+                "Add API key in Settings > Providers & Models before sending.",
+                code="credential_missing",
+            ),
             "Send blocked — add an API key to continue",
         ),
         (
-            "Provider setup needed: configure endpoint",
-            "Send blocked — configure the endpoint to continue",
+            ConsoleBlockedReason(
+                "Save provider endpoint in Chat settings before sending.",
+                code="endpoint_not_saved",
+            ),
+            "Send blocked — save the endpoint to continue",
         ),
         (
-            "Provider setup needed: llama.cpp endpoint unavailable",
-            "Send blocked — configure the endpoint to continue",
-        ),
-        (
-            "Provider setup needed: verify local runtime",
+            ConsoleBlockedReason(
+                "Finish provider setup before sending.", code="endpoint_invalid"
+            ),
             "Send blocked — finish provider setup to continue",
         ),
-        # TASK-2154.12: the REAL blocker copy points at the "Providers &
-        # Models" settings screen -- a "model"-first substring match named
-        # the wrong blocker ("choose a model") for missing-key and
-        # missing-endpoint states.
+        # TASK-33005.7: a rejected key is never "add an API key".
+        (
+            ConsoleBlockedReason(
+                "API key rejected. Update it in Settings > Providers & Models.",
+                code="credential_rejected",
+            ),
+            "Send blocked — key rejected; update the API key",
+        ),
+        # An uncoded sentence names no blocker, whatever its words say.
         (
             "Add API key in Settings > Providers & Models before sending.",
-            "Send blocked — add an API key to continue",
-        ),
-        (
-            "Save provider endpoint in Settings > Providers & Models before sending.",
-            "Send blocked — configure the endpoint to continue",
+            "Send blocked — finish provider setup to continue",
         ),
     ),
 )
@@ -1394,6 +1513,77 @@ def test_console_disabled_reason_copy_maps_setup_blockers(
         )
 
         assert reason == expected_reason
+
+
+def test_console_disabled_reason_names_queue_state_never_provider_setup():
+    """TASK-33620.4: the prompt queue's Preparing / Queue-full refusal has its
+    own slot. It used to ride ``setup_blocked_reason`` and fall through to
+    "finish provider setup" -- mid-run, as the setup-wizard link."""
+    for queue_copy in (
+        "Queue opens once this turn is accepted",
+        "Wait for the current run to finish",
+        "Queue full — manage it to make room",
+    ):
+        for has_draft in (False, True):
+            reason = build_console_disabled_reason(
+                action_id="send",
+                has_draft=has_draft,
+                send_blocked=True,
+                queue_blocked_reason=queue_copy,
+            )
+            assert reason == queue_copy
+            assert "provider setup" not in reason.lower()
+    # A genuine setup blocker still outranks the queue's wait.
+    assert (
+        build_console_disabled_reason(
+            action_id="send",
+            has_draft=True,
+            send_blocked=True,
+            setup_blocked_reason=ConsoleBlockedReason(
+                "Add API key in Settings > Providers & Models before sending.",
+                code="credential_missing",
+            ),
+            queue_blocked_reason="Queue opens once this turn is accepted",
+        )
+        == "Send blocked — add an API key to continue"
+    )
+    # And a sub-agent wake still names itself over the queue's Preparing.
+    assert (
+        build_console_disabled_reason(
+            action_id="send",
+            has_draft=False,
+            send_blocked=True,
+            wake_turn_active=True,
+            queue_blocked_reason="Queue opens once this turn is accepted",
+        )
+        == "Send blocked — delivering a sub-agent result"
+    )
+
+
+def test_console_disabled_reason_keeps_the_run_hold_under_the_preparing_label():
+    """TASK-33620.4 on top of TASK-33625.1's label-keyed copy: a regenerate /
+    continue / agent wake holds the slot labelled "Preparing..." with no
+    prompt chain, so the strip names the run it waits on -- never the queue
+    that only opens for a pre-acceptance prompt turn."""
+    from tldw_chatbook.Chat.console_display_state import (
+        QUEUE_REASON_PREPARING,
+        QUEUE_REASON_RUN_HOLD,
+        SEND_LABEL_PREPARING,
+    )
+
+    def preparing(queue_copy: str) -> str:
+        return build_console_disabled_reason(
+            action_id="send",
+            has_draft=True,
+            send_blocked=True,
+            queue_blocked_reason=queue_copy,
+            send_label=SEND_LABEL_PREPARING,
+        )
+
+    assert preparing(QUEUE_REASON_RUN_HOLD) == "Wait for the current run to finish"
+    assert preparing(QUEUE_REASON_PREPARING) == "Queue opens once this turn is accepted"
+    # Any other Preparing tooltip keeps TASK-33625.1's queue-state copy.
+    assert preparing("Wait for this turn to be accepted.") == QUEUE_REASON_PREPARING
 
 
 def test_console_disabled_reason_copy_handles_draft_and_ready_states():
@@ -1581,7 +1771,7 @@ async def test_console_workbench_send_action_disables_during_active_run():
                 "Streaming response.",
             )
         )
-        console._sync_console_control_bar()
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
 
         assert not _is_displayed(console.query_one("#console-workbench-command-strip"))
@@ -1714,7 +1904,7 @@ async def test_console_active_stream_sync_skips_unchanged_chrome_and_inspector(
         monkeypatch.setattr(inspector, "refresh", count_inspector_refresh)
 
         for _ in range(5):
-            console._sync_console_control_bar()
+            await _sync_console_control_bar_now(console)
         await pilot.pause()
 
         assert workbench_syncs == 0
@@ -1801,7 +1991,12 @@ async def test_console_f1_help_lists_visible_actions():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_console_registers_footer_workbench_shortcuts():
+    # TASK-15512: the real-app mount reads config through the guarded loader;
+    # under the per-test sandbox that trips the config-participant admission
+    # (RecoveryRequired("raw_source_selection_changed")). Keep the
+    # collection-time profile (TASK-32873 per-node enrollment).
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleFooterHarness(app)
@@ -1827,15 +2022,22 @@ async def test_console_registers_footer_workbench_shortcuts():
             # Ctrl+Shift+F toggle pair PREPENDED — AppFooterStatus drops
             # trailing hints first when width runs out, and the focus
             # toggle is the only exit affordance visible in focus mode.
-            "Ctrl+Shift+F focus | F6 next pane | Shift+F6 previous pane | F1 help | "
+            "Ctrl+Shift+F focus | F6 next pane | F1 help | "
+            # TASK-33004.7: the two model surfaces follow F1, as in mockup (a).
+            "Alt+M switch model | Ctrl+O chat settings | "
             # TASK-24604: Alt+I sits before the palette hint. The Inspect
             # rail ships CLOSED and F6 could not reach it, so the footer is
             # where its accelerator has to be taught -- an accelerator only
             # the source mentions is not a discoverable one.
             # task-32277: Alt+A follows immediately after, same reasoning --
             # the approval card had no key binding at all before this.
-            "Enter send / queue | Y trace | Ctrl+K switch session | Ctrl+T new "
-            "tab | Alt+I inspect | Alt+A approval | Ctrl+P palette | Ctrl+Q quit"
+            "Ctrl+K switch session | Ctrl+T new "
+            # TASK-32320's Alt+C was missing here (red on dev before 33004.7).
+            "tab | Alt+I inspect | Alt+A approval | Alt+C context rail | "
+            # Y trace belongs only to the transcript's active footer.
+            "Ctrl+P palette | Enter send / queue | "
+            # Review reports, like Trace, is advertised in transcript mode.
+            "Shift+F6 previous pane | Ctrl+Q quit"
         )
 
         await console.remove()
@@ -1927,7 +2129,10 @@ async def test_console_header_carries_inline_class_and_dash_subtitle():
         await _wait_for_selector(console, pilot, "#console-workbench-header")
         header = console.query_one("#console-workbench-header")
         assert header.has_class("console-header-inline")
-        assert _widget_text(console.query_one("#workbench-header-title")).strip() == "Console"
+        assert (
+            _widget_text(console.query_one("#workbench-header-title")).strip()
+            == "Console"
+        )
         subtitle = _widget_text(console.query_one("#workbench-header-subtitle"))
         assert subtitle.lstrip().startswith("—")
         assert "source handoffs" in subtitle
@@ -1940,6 +2145,7 @@ async def test_console_header_inline_css_renders_single_row():
 
     class _HeaderApp(ConsolidatedCSSApp):
         CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield DestinationHeader(
                 WorkbenchHeaderState(
@@ -1970,6 +2176,7 @@ async def test_console_header_inline_subtitle_ellipsizes_when_narrow():
 
     class _NarrowHeaderApp(ConsolidatedCSSApp):
         CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield DestinationHeader(
                 WorkbenchHeaderState(

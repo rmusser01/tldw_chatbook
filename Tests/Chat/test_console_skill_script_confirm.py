@@ -38,6 +38,8 @@ from tldw_chatbook.Skills_Interop.local_skills_service import ScriptPlan
 from tldw_chatbook.Skills_Interop.skill_script_runner import ScriptRunResult
 from Tests.console_provider_doubles import persisted_console_store
 from Tests.console_provider_doubles import provider_resolution
+from Tests.private_profile import private_profile_test
+from Tests.Chat.console_controller_factory import bind_app, bound_app
 
 
 def _wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
@@ -92,7 +94,7 @@ def make_controller() -> Callable[[], ConsoleChatController]:
     ``timeout_seconds``/``request_id``) read that list instead of the
     payloads being silently discarded.
 
-    Teardown fails every controller's armed rounds closed: ADR-067 made
+    Teardown fails every controller's armed rounds closed: ADR-314 made
     the confirm timeout default to no-deadline, so a test that ends (or
     FAILS mid-assert) with a round armed would leave its non-daemon worker
     thread waiting forever and hang interpreter shutdown. Flipping
@@ -103,7 +105,7 @@ def make_controller() -> Callable[[], ConsoleChatController]:
     def _make() -> ConsoleChatController:
         store = persisted_console_store()
         controller = ConsoleChatController(store=store, provider_gateway=object())
-        controller.app = _FakeApp()
+        bind_app(controller, _FakeApp())
         controller.pending_skill_script_payloads = []
         controller.set_pending_skill_script = (
             controller.pending_skill_script_payloads.append
@@ -416,7 +418,7 @@ def bridge_without_confirm(tmp_path, monkeypatch) -> _BridgeWithoutConfirm:
 def test_no_ui_bridge_denies_immediately(make_controller):
     """Headless must fail closed at once, not block for the full timeout."""
     controller = make_controller()
-    controller.app = None
+    bind_app(controller, None)
     controller.set_pending_skill_script = None
     decision = controller.request_skill_script_confirm({"skill_name": "demo"})
     assert decision == {"allow": False, "remember": False}
@@ -554,7 +556,7 @@ def test_request_skill_script_confirm_parks_for_a_non_active_session(make_contro
     thread.start()
     _wait_until(lambda: bool(controller.pending_skill_script_ids()))
 
-    assert controller.app.notifications == [
+    assert bound_app(controller).notifications == [
         "A Console session needs confirmation to run a skill script. "
         "Return to Console to respond."
     ]
@@ -626,7 +628,7 @@ def test_confirm_payload_carries_timeout_and_request_id(make_controller):
     a card built from an under-described payload is a security defect,
     since that payload is exactly what the human approves on.
 
-    ADR-067: the timeout is exercised through a POSITIVE seam value -- the
+    ADR-314: the timeout is exercised through a POSITIVE seam value -- the
     shipped default is now 0 (= no deadline), and the payload must carry
     whatever was resolved, but this test's subject is the round trip of a
     real deadline onto the card."""
@@ -761,6 +763,7 @@ def test_confirm_timeout_denies(make_controller):
 # -- Step 3b: bridge closure --------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 def test_closure_denies_on_policy_without_prompting(bridge_closure_env):
     """Policy denial must not show a card."""
     from tldw_chatbook.runtime_policy.types import PolicyDeniedError
@@ -780,6 +783,7 @@ def test_closure_denies_on_policy_without_prompting(bridge_closure_env):
     assert env.confirm_calls == []
 
 
+@pytest.mark.bootstrap_profile
 def test_closure_denies_on_bad_path_without_prompting(bridge_closure_env):
     env = bridge_closure_env(
         describe_side_effect=ValueError("local_skill_script_not_found:../x.py")
@@ -789,6 +793,7 @@ def test_closure_denies_on_bad_path_without_prompting(bridge_closure_env):
     assert env.confirm_calls == []
 
 
+@pytest.mark.bootstrap_profile
 def test_closure_skips_the_prompt_when_the_skill_is_granted(bridge_closure_env):
     env = bridge_closure_env(granted=True)
     result = env.closure("demo", "scripts/hello.py", [])
@@ -797,6 +802,7 @@ def test_closure_skips_the_prompt_when_the_skill_is_granted(bridge_closure_env):
     assert env.run_calls, "the script must still actually run"
 
 
+@pytest.mark.bootstrap_profile
 def test_closure_confirm_payload_describes_the_run_being_approved(bridge_closure_env):
     """The confirm payload is exactly what the human approves on -- dropping
     a field here (e.g. the script path or args) would be a real security
@@ -811,12 +817,14 @@ def test_closure_confirm_payload_describes_the_run_being_approved(bridge_closure
     assert payload["args"] == ["--flag", "value"]
 
 
+@pytest.mark.bootstrap_profile
 def test_closure_records_the_grant_on_always_allow(bridge_closure_env):
     env = bridge_closure_env(confirm_result={"allow": True, "remember": True})
     env.closure("demo", "scripts/hello.py", [])
     assert env.granted_names == ["demo"]
 
 
+@pytest.mark.bootstrap_profile
 def test_closure_denies_when_the_user_declines(bridge_closure_env):
     env = bridge_closure_env(confirm_result={"allow": False, "remember": False})
     result = env.closure("demo", "scripts/hello.py", [])
@@ -825,6 +833,7 @@ def test_closure_denies_when_the_user_declines(bridge_closure_env):
     assert env.run_calls == []
 
 
+@pytest.mark.bootstrap_profile
 def test_closure_fails_closed_when_confirm_raises(bridge_closure_env):
     env = bridge_closure_env(confirm_side_effect=RuntimeError("ui exploded"))
     result = env.closure("demo", "scripts/hello.py", [])
@@ -832,6 +841,7 @@ def test_closure_fails_closed_when_confirm_raises(bridge_closure_env):
     assert env.run_calls == []
 
 
+@pytest.mark.bootstrap_profile
 def test_nonzero_exit_is_ok_true_with_the_failure_described(bridge_closure_env):
     """A failed SCRIPT is a successful TOOL CALL -- the agent must see it."""
     env = bridge_closure_env(run_result_exit_code=3, run_result_stderr="boom")
@@ -841,11 +851,13 @@ def test_nonzero_exit_is_ok_true_with_the_failure_described(bridge_closure_env):
     assert "boom" in result.content
 
 
+@pytest.mark.bootstrap_profile
 def test_tool_is_absent_without_a_confirm_callback(bridge_without_confirm):
     """Advertised must equal usable (the #847 lesson)."""
     assert bridge_without_confirm.run_skill_script_tool is None
 
 
+@pytest.mark.bootstrap_profile
 def test_tool_is_absent_on_an_unsupported_platform(tmp_path, monkeypatch):
     """Advertised must equal usable, applied to the Windows gap (Qodo #871
     finding 2): even with a skills service AND a confirm callback wired,
@@ -943,14 +955,18 @@ def _bridged_controller(tmp_path) -> tuple[ConsoleChatController, list[dict[str,
     return controller, captured
 
 
+@private_profile_test
 @pytest.mark.asyncio
-async def test_confirm_callback_absent_from_bridge_when_no_ui_sink_wired(tmp_path):
+async def test_confirm_callback_absent_from_bridge_when_no_ui_sink_wired(
+    tmp_path, request
+):
     """The #847 lesson, applied to run_skill_script: with no
     `set_pending_skill_script` wired, the controller must NOT forward
     `request_skill_script_confirm` to the bridge at all -- passing the
     (always fail-closed) bound method anyway would advertise a tool the
     model can never successfully use."""
     controller, captured = _bridged_controller(tmp_path)
+    assert await controller.hook_admission_reason() is None
     assert controller.set_pending_skill_script is None  # not wired (default)
 
     result = await controller.submit_draft("hi")
@@ -959,9 +975,11 @@ async def test_confirm_callback_absent_from_bridge_when_no_ui_sink_wired(tmp_pat
     assert captured[0]["request_skill_script_confirm"] is None
 
 
+@private_profile_test
 @pytest.mark.asyncio
-async def test_confirm_callback_present_when_ui_sink_wired(tmp_path):
+async def test_confirm_callback_present_when_ui_sink_wired(tmp_path, request):
     controller, captured = _bridged_controller(tmp_path)
+    assert await controller.hook_admission_reason() is None
     controller.set_pending_skill_script = lambda payload: None
 
     result = await controller.submit_draft("hi")
@@ -978,6 +996,7 @@ async def test_confirm_callback_present_when_ui_sink_wired(tmp_path):
     assert confirm.keywords == {"session_id": captured[0]["session_id"]}
 
 
+@pytest.mark.bootstrap_profile
 def test_confirm_payload_shows_the_canonical_skill_name_not_the_raw_one(
     bridge_closure_env,
 ):
@@ -1095,6 +1114,7 @@ def test_revoking_an_unknown_run_leaves_a_skill_script_confirm_armed(make_contro
     assert result["decision"] == {"allow": True, "remember": False}
 
 
+@pytest.mark.bootstrap_profile
 def test_a_late_allow_after_a_revoke_cannot_run_the_script(tmp_path, monkeypatch):
     """END TO END: the cancelled child's card is clicked Allow, and the
     script still does not run.
@@ -1114,7 +1134,7 @@ def test_a_late_allow_after_a_revoke_cannot_run_the_script(tmp_path, monkeypatch
 
     store = persisted_console_store()
     controller = ConsoleChatController(store=store, provider_gateway=object())
-    controller.app = _FakeApp()
+    bind_app(controller, _FakeApp())
     controller.skill_script_confirm_timeout_seconds = lambda: 30.0
     session_id = store.ensure_session().id
     store.switch_session(session_id)
@@ -1198,7 +1218,7 @@ def test_a_late_allow_after_a_revoke_cannot_run_the_script(tmp_path, monkeypatch
 
 
 def test_confirm_zero_timeout_keeps_round_armed_for_late_decision(make_controller):
-    """ADR-067: timeout 0 = no deadline -- mirrors the install-confirm
+    """ADR-314: timeout 0 = no deadline -- mirrors the install-confirm
     sibling; the round survives the first 1s poll that the pre-ADR
     `deadline = now + 0` tripped, and resolves on the decision."""
     controller = make_controller()

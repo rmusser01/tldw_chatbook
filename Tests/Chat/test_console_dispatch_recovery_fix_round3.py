@@ -7,10 +7,13 @@ from typing import Any
 
 import pytest
 
+from Tests.private_profile import private_profile_test
+
 from Tests.Chat.test_console_automatic_library_preparation import (
     _PolicyCoordinator,
     _capture_staged_evidence,
     _real_retrieval_controller_for_launch,
+    _wire_retrieval_evidence_owner,
     _staged_evidence_launch,
 )
 from Tests.Chat.test_console_dispatch_recovery_fix_round2 import (
@@ -21,9 +24,11 @@ from Tests.Chat.test_console_durable_turn_fix_round1 import (
 )
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+from tldw_chatbook.Chat.console_chat_models import CONSOLE_DISPATCH_NOT_HELD_REASON
 from tldw_chatbook.Chat.console_library_policy import ConsoleAutoRetrieve
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.UI.Console_Modules import retrieval as retrieval_module
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 
 _EARLY_POSTCOMMIT_EFFECTS = (
@@ -61,6 +66,7 @@ async def test_app_disposal_retires_live_postcommit_bodies_even_without_tasks(
     runtime = ConsoleRuntime(SimpleNamespace(persona_buddy_controller=None))
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     await runtime.dispose()
 
@@ -76,17 +82,20 @@ async def test_app_disposal_retires_live_postcommit_bodies_even_without_tasks(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_app_disposal_releases_only_its_frozen_evidence_lease(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     db, store, controller, gateway = _controller(tmp_path)
+    assert await controller.hook_admission_reason() is None
     original = _staged_evidence_launch("original")
     newer = _staged_evidence_launch("newer")
     evidence_state: dict[str, object] = {"launch": original, "released": []}
     retrieval = _real_retrieval_controller_for_launch(evidence_state)
     store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.NEVER)
-    controller._rag_capture_provider = retrieval._capture_console_staged_rag
+    _wire_retrieval_evidence_owner(controller, retrieval)
     monkeypatch.setattr(
         retrieval_module,
         "capture_console_staged_evidence_for_chat",
@@ -104,6 +113,7 @@ async def test_app_disposal_releases_only_its_frozen_evidence_lease(
     runtime = ConsoleRuntime(SimpleNamespace(persona_buddy_controller=None))
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     await runtime.dispose()
 
@@ -119,11 +129,14 @@ async def test_app_disposal_releases_only_its_frozen_evidence_lease(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_app_disposal_scrubs_content_when_evidence_release_raises(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     db, store, controller, gateway = _controller(tmp_path)
+    assert await controller.hook_admission_reason() is None
     evidence_state: dict[str, object] = {
         "launch": _staged_evidence_launch("faulting"),
         "released": [],
@@ -142,7 +155,7 @@ async def test_app_disposal_scrubs_content_when_evidence_release_raises(
         fail_release,
     )
     store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.NEVER)
-    controller._rag_capture_provider = retrieval._capture_console_staged_rag
+    _wire_retrieval_evidence_owner(controller, retrieval)
     monkeypatch.setattr(
         retrieval_module,
         "capture_console_staged_evidence_for_chat",
@@ -158,6 +171,7 @@ async def test_app_disposal_scrubs_content_when_evidence_release_raises(
     runtime = ConsoleRuntime(SimpleNamespace(persona_buddy_controller=None))
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     await runtime.dispose()
 
@@ -296,7 +310,7 @@ async def test_replacement_controller_cannot_discard_unfinished_live_continuatio
     refused = await replacement.discard_dispatch_recovery("session-1")
 
     assert refused.accepted is False
-    assert "continuation is unavailable" in refused.visible_copy.lower()
+    assert refused.visible_copy == CONSOLE_DISPATCH_NOT_HELD_REASON
     assert counts == {"attempts": 1, "successes": 0}
     assert gateway.calls == 0
     assert _checkpoint_count(db) == 1
@@ -307,17 +321,20 @@ async def test_replacement_controller_cannot_discard_unfinished_live_continuatio
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_discard_releases_only_exact_frozen_evidence_once(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     db, store, controller, gateway = _controller(tmp_path)
+    assert await controller.hook_admission_reason() is None
     original = _staged_evidence_launch("original")
     newer = _staged_evidence_launch("newer")
     evidence_state: dict[str, object] = {"launch": original, "released": []}
     retrieval = _real_retrieval_controller_for_launch(evidence_state)
     store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.NEVER)
-    controller._rag_capture_provider = retrieval._capture_console_staged_rag
+    _wire_retrieval_evidence_owner(controller, retrieval)
     monkeypatch.setattr(
         retrieval_module,
         "capture_console_staged_evidence_for_chat",

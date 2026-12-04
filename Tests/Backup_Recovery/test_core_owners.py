@@ -87,8 +87,17 @@ def core_store(request, tmp_path):
         library_ingest_jobs=LibraryIngestJobsDB,
     )
     name = request.param
+    historical_prompt = name == "prompts-v5"
+    if historical_prompt:
+        name = "prompts"
     path = tmp_path / (name + ".db")
-    owner = classes[name](path, "recovery-fixture")
+    if historical_prompt:
+        from unittest.mock import patch
+
+        with patch.object(PromptsDatabase, "_CURRENT_SCHEMA_VERSION", 5):
+            owner = classes[name](path, "recovery-fixture")
+    else:
+        owner = classes[name](path, "recovery-fixture")
     conn = (
         owner.get_connection()
         if name in ("chachanotes", "media", "prompts")
@@ -124,10 +133,74 @@ def test_schema_policy_matches_installed_store(core_store):
     )
     policy = adapter.schema_policy()
     assert policy is not None
-    assert policy.versions == (owner._CURRENT_SCHEMA_VERSION,)
+    assert policy.versions == (
+        (owner._CURRENT_SCHEMA_VERSION, 4, 5)
+        if name == "prompts"
+        else (owner._CURRENT_SCHEMA_VERSION, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
+        if name == "chachanotes"
+        else (5, 4)
+        if name == "library_collections"
+        else (owner._CURRENT_SCHEMA_VERSION,)
+    )
     assert policy.schema_sql[0] == (owner._CURRENT_SCHEMA_VERSION, actual)
-    assert len(policy.schema_sql) == (2 if name == "chachanotes" else 1)
-    assert policy.migration_steps == ()
+    assert len(policy.schema_sql) == (
+        62
+        if name == "chachanotes"
+        else 3
+        if name == "prompts"
+        else 3
+        if name == "library_collections"
+        else 1
+    )
+    if name == "chachanotes":
+        from tldw_chatbook.DB.recovery_core_schema import (
+            CHACHANOTES_BROWSE_V79_TO_V80_SQL,
+            CHACHANOTES_CANVAS_V81_TO_V82_SQL,
+            CHACHANOTES_FLEET_V77_TO_V78_SQL,
+            CHACHANOTES_NATIVE_V76_TO_V77_SQL,
+            CHACHANOTES_PORTRAIT_V82_TO_V83_SQL,
+            CHACHANOTES_REGIONS_V83_TO_V84_SQL,
+            CHACHANOTES_RULES_V80_TO_V81_SQL,
+            CHACHANOTES_SARGABLE_V78_TO_V79_SQL,
+            CHACHANOTES_V87_SCHEMAS,
+            CHACHANOTES_V88_SCHEMAS,
+            CHACHANOTES_V89_SCHEMAS,
+            CHACHANOTES_V90_SCHEMAS,
+            CHACHANOTES_ARCHIVE_V84_TO_V85_SQL,
+            CHACHANOTES_MIXINS_V85_TO_V86_SQL,
+            CHACHANOTES_CHILD_SEGMENTS_V86_TO_V87_SQL,
+            CHACHANOTES_LOCATOR_INDEXES_V87_TO_V88_SQL,
+            CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL,
+            CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL,
+        )
+
+        assert policy.schema_sql[-14:] == tuple(
+            (87, schema) for schema in CHACHANOTES_V87_SCHEMAS
+        ) + tuple((88, schema) for schema in CHACHANOTES_V88_SCHEMAS) + tuple(
+            (89, schema) for schema in CHACHANOTES_V89_SCHEMAS
+        ) + tuple((90, schema) for schema in CHACHANOTES_V90_SCHEMAS[2:])
+        assert policy.migration_steps == (
+            (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),
+            (77, 78, CHACHANOTES_FLEET_V77_TO_V78_SQL),
+            (78, 79, CHACHANOTES_SARGABLE_V78_TO_V79_SQL),
+            (79, 80, CHACHANOTES_BROWSE_V79_TO_V80_SQL),
+            (80, 81, CHACHANOTES_RULES_V80_TO_V81_SQL),
+            (81, 82, CHACHANOTES_CANVAS_V81_TO_V82_SQL),
+            (82, 83, CHACHANOTES_PORTRAIT_V82_TO_V83_SQL),
+            (83, 84, CHACHANOTES_REGIONS_V83_TO_V84_SQL),
+            (84, 85, CHACHANOTES_ARCHIVE_V84_TO_V85_SQL),
+            (85, 86, CHACHANOTES_MIXINS_V85_TO_V86_SQL),
+            (86, 87, CHACHANOTES_CHILD_SEGMENTS_V86_TO_V87_SQL),
+            (87, 88, CHACHANOTES_LOCATOR_INDEXES_V87_TO_V88_SQL),
+            (88, 89, CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL),
+            (89, 90, CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL),
+        )
+    elif name == "library_collections":
+        from tldw_chatbook.DB.recovery_core_schema import COLLECTIONS_V4_TO_V5_SQL
+
+        assert policy.migration_steps == ((4, 5, COLLECTIONS_V4_TO_V5_SQL),)
+    elif name != "prompts":
+        assert policy.migration_steps == ()
 
 
 def test_native_maintenance_mints_scoped_capture_authority(tmp_path):
@@ -151,6 +224,61 @@ def adapter_for(name):
         == "db."
         + name
         + (".primary" if name in ("chachanotes", "media", "prompts") else "")
+    )
+
+
+@pytest.mark.parametrize("core_store", ["prompts-v5"], indirect=True)
+@pytest.mark.parametrize("version", [4, 5])
+def test_prompt_reader_accepts_current_and_retained_schema(core_store, version):
+    from threading import Event
+
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import (
+        validate_candidate,
+        validated_schema_version,
+    )
+
+    _, source, owner, connection = core_store
+    if version == 4:
+        connection.execute("DROP TABLE LocalPromptDrafts")
+        connection.execute("UPDATE schema_version SET version=4")
+    else:
+        connection.execute(
+            "INSERT INTO LocalPromptDrafts (content,created_at,updated_at) "
+            "VALUES (?,?,?)",
+            ("Retained draft", "2026-09-29", "2026-09-29"),
+        )
+    connection.commit()
+    owner.close()
+    before = source.read_bytes()
+    adapter = adapter_for("prompts")
+    assert adapter.validate(source) == ()
+    assert validate_candidate(adapter, source, Event(), migrate=False) == ()
+    assert validated_schema_version(adapter, source, Event()) == version
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("core_store", ["prompts-v5"], indirect=True)
+@pytest.mark.parametrize("version,stamp", [(4, 5), (5, 4)])
+def test_prompt_schema_rejects_other_supported_version_stamp(
+    core_store, version, stamp
+):
+    from threading import Event
+
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+
+    _, source, owner, connection = core_store
+    if version == 4:
+        connection.execute("DROP TABLE LocalPromptDrafts")
+    connection.execute("UPDATE schema_version SET version=?", (stamp,))
+    connection.commit()
+    owner.close()
+    adapter = adapter_for("prompts")
+    assert adapter.validate(source) == ("unsupported_schema_version",)
+    assert validate_candidate(adapter, source, Event(), migrate=False) == (
+        "unsupported_schema_version",
+    )
+    assert validate_candidate(adapter, source, Event(), migrate=True) == (
+        "unsupported_schema_version",
     )
 
 
@@ -223,7 +351,7 @@ def seed_domain(name, owner):
         )
         note = owner.add_note("nebula note", "Soft deleted durable note")
         owner.soft_delete_note(note, 1)
-        owner.create_flashcard_asset(
+        owner.learning.create_flashcard_asset(
             original_filename="asset.bin",
             mime_type="application/octet-stream",
             content=b"\x00asset\xff",
@@ -639,7 +767,9 @@ def test_discovery_custom_paths_and_explicit_core_dependencies(tmp_path):
         assert item.path == Path(config["database"][adapter.setting_name])
         assert item.logical_id == "profile:selected:" + adapter.owner_id
         assert item.status == (
-            "unavailable" if adapter.owner_id == "db.chachanotes.primary" else "included"
+            "unavailable"
+            if adapter.owner_id == "db.chachanotes.primary"
+            else "included"
         )
         assert "profile:selected:config" in item.dependencies
         assert not classify_entries((item,)).complete
@@ -767,10 +897,25 @@ def test_factory_discovery_and_schema_policy_are_runtime_independent(tmp_path):
     import subprocess
     import sys
 
+    from Tests.Backup_Recovery.test_inventory import PURE_CHILD_CHECK, pure_child_guard
+
     home = tmp_path / "fresh-home"
-    program = """import sys
+    # Importing recovery_operations replays installed DDL into in-memory SQLite
+    # through private_sqlite (175ea27008, the workflow admission catalog). That
+    # is allowed, with the core's own recovery modules; any SQLite file,
+    # config, service store or process is not (TASK-41116).
+    program = (
+        "import sys\nsys.path.insert(0, sys.argv[1])\n"
+        + pure_child_guard(
+            "tldw_chatbook.DB.recovery_core",
+            "tldw_chatbook.DB.recovery_core_schema",
+            "tldw_chatbook.DB.recovery_goal_schema",
+            "tldw_chatbook.DB.recovery_operations",
+            "tldw_chatbook.DB.recovery_review_boundary_schema",
+            "tldw_chatbook.DB.recovery_workflow_schema",
+        )
+        + """
 from pathlib import Path
-sys.path.insert(0, sys.argv[1])
 from tldw_chatbook.DB.recovery_core import core_adapters
 from tldw_chatbook.Backup_Recovery.models import DISCOVERY_CONTEXT_KEY, DiscoveryContext
 home = Path(sys.argv[2])
@@ -781,13 +926,11 @@ for adapter in core_adapters():
     # The absent HOME also makes private ancestor proof unavailable. Either
     # explicit absence or refusal is valid; no store may be included or created.
     assert item.status in {"missing_required", "unused", "unavailable"}, (adapter.owner_id, item.status)
-assert "tldw_chatbook.config" not in sys.modules
-assert "tldw_chatbook.DB.private_sqlite" not in sys.modules
-assert "tldw_chatbook.DB.ChaChaNotes_DB" not in sys.modules
-assert "tldw_chatbook.DB.base_db" not in sys.modules
 assert not home.exists()
-print("pure")
 """
+        + PURE_CHILD_CHECK
+        + 'print("pure")\n'
+    )
     environment = dict(
         os.environ,
         HOME=str(home),
@@ -1032,11 +1175,12 @@ def test_dependency_validation_scans_each_real_peer_once_per_invocation(tmp_path
     import sys
     from collections import Counter
     from contextlib import closing
-    from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB
-    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
-    from tldw_chatbook.DB.Prompts_DB import PromptsDatabase
+
     from tldw_chatbook.Backup_Recovery.models import StorageItem
     from tldw_chatbook.DB import private_sqlite
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB
+    from tldw_chatbook.DB.Prompts_DB import PromptsDatabase
 
     stores = {
         "db.library_collections": LibraryCollectionsDB(tmp_path / "collections.db"),

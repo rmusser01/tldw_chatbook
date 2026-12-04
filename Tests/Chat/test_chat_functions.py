@@ -30,7 +30,7 @@ from tldw_chatbook.Chat.Chat_Functions import (
     ChatDictionary,
 )
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
-from tldw_chatbook.Chat.Chat_Deps import ChatAuthenticationError, ChatAPIError
+from tldw_chatbook.Provider_Contract import ChatAuthenticationError, ChatAPIError
 #
 #######################################################################################################################
 #
@@ -270,11 +270,8 @@ def test_chat_with_llama_posts_to_v1_chat_completions_regardless_of_suffix(
             },
         ),
     )
-    monkeypatch.setattr(
-        LLM_API_Calls_Local,
-        "create_default_session",
-        lambda: _CapturedSession(captured, response_data),
-    )
+    monkeypatch.setattr(LLM_API_Calls_Local, "create_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
+    monkeypatch.setattr(LLM_API_Calls_Local, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
 
     LLM_API_Calls_Local.chat_with_llama(
         input_data=[{"role": "user", "content": "hi"}],
@@ -629,13 +626,15 @@ class TestProviderRequestPayloads:
                 },
             ),
         )
-        monkeypatch.setattr(
-            llm_api_calls_module,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(llm_api_calls_module, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured, {"choices": [{"message": {"content": "OK"}}]}
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(llm_api_calls_module, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(llm_api_calls_module, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
 
         llm_api_calls_module.chat_with_deepseek(
             input_data=[{"role": "user", "content": "test"}],
@@ -668,13 +667,19 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured, {"choices": [{"message": {"content": "OK"}}]}
-            ),
-        )
+            ), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -707,13 +712,19 @@ class TestProviderRequestPayloads:
                 "openai_api": {"api_base_url": "https://legacy.test/v1"},
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured, {"choices": [{"message": {"content": "OK"}}]}
-            ),
-        )
+            ), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -746,13 +757,19 @@ class TestProviderRequestPayloads:
                 },
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured, {"choices": [{"message": {"content": "OK"}}]}
-            ),
-        )
+            ), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -773,13 +790,19 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured, {"choices": [{"message": {"content": "OK"}}]}
-            ),
-        )
+            ), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": "OK"}}]}
+            ), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -833,13 +856,19 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured, {"choices": [{"message": {"content": '{"answer":"ok"}'}}]}
-            ),
-        )
+            ), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": '{"answer":"ok"}'}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": '{"answer":"ok"}'}}]}
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured, {"choices": [{"message": {"content": '{"answer":"ok"}'}}]}
+            ), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=messages,
@@ -871,11 +900,10 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(captured, {"output_text": "OK"}),
-        )
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -900,11 +928,10 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(captured, {"output_text": "OK"}),
-        )
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -935,11 +962,10 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(captured, {"output_text": "OK"}),
-        )
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, {"output_text": "OK"}), raising=False)
 
         LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -980,11 +1006,10 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(captured, response_data),
-        )
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
 
         response = LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -1028,11 +1053,10 @@ class TestProviderRequestPayloads:
             "load_settings",
             lambda: {"openai_api": {"api_base_url": "https://api.openai.test/v1"}},
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(captured, response_events),
-        )
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(captured, response_events), raising=False)
+        # chat_with_openai builds its session with the owned factory (TASK-41708).
+        monkeypatch.setattr(LLM_API_Calls, "create_owned_default_session", lambda *a, **k: _CapturedSession(captured, response_events), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, response_events), raising=False)
 
         stream = LLM_API_Calls.chat_with_openai(
             input_data=[{"role": "user", "content": "test"}],
@@ -1071,11 +1095,8 @@ class TestProviderRequestPayloads:
                 }
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(captured, response_data),
-        )
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
 
         response = LLM_API_Calls.chat_with_huggingface(
             input_data=[{"role": "user", "content": "test"}],
@@ -1111,11 +1132,8 @@ class TestProviderRequestPayloads:
                 }
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(captured, response_data),
-        )
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(captured, response_data), raising=False)
         monkeypatch.setattr(
             LLM_API_Calls.logger,
             "debug",
@@ -1145,10 +1163,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1157,8 +1172,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-4-20250514",
+                    "content": [{"type": "text", "text": "thinking answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-4-20250514",
+                    "content": [{"type": "text", "text": "thinking answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1194,10 +1228,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1206,8 +1237,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-haiku-4-5-20251001",
+                    "content": [{"type": "text", "text": "modern answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-haiku-4-5-20251001",
+                    "content": [{"type": "text", "text": "modern answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
         monkeypatch.setattr(
             LLM_API_Calls.logger,
             "warning",
@@ -1246,10 +1296,7 @@ class TestProviderRequestPayloads:
                 }
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1258,8 +1305,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-haiku-4-5-20251001",
+                    "content": [{"type": "text", "text": "top-p answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-haiku-4-5-20251001",
+                    "content": [{"type": "text", "text": "top-p answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1284,10 +1350,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1296,8 +1359,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-4-20250514",
+                    "content": [{"type": "text", "text": "thinking answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-4-20250514",
+                    "content": [{"type": "text", "text": "thinking answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         response = LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1327,10 +1409,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1339,8 +1418,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-opus-4-7",
+                    "content": [{"type": "text", "text": "adaptive answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-opus-4-7",
+                    "content": [{"type": "text", "text": "adaptive answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1366,10 +1464,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1378,8 +1473,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-opus-4-8",
+                    "content": [{"type": "text", "text": "adaptive answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-opus-4-8",
+                    "content": [{"type": "text", "text": "adaptive answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1403,7 +1517,7 @@ class TestProviderRequestPayloads:
         monkeypatch.setattr(
             LLM_API_Calls.logger,
             "warning",
-            lambda message, *args, **kwargs: warnings.append(str(message) % args),
+            lambda message, *args, **kwargs: warnings.append(str(message).format(*args)),
         )
         monkeypatch.setattr(
             LLM_API_Calls,
@@ -1417,10 +1531,7 @@ class TestProviderRequestPayloads:
                 }
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1429,8 +1540,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-5",
+                    "content": [{"type": "text", "text": "Sonnet 5 answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-5",
+                    "content": [{"type": "text", "text": "Sonnet 5 answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1469,10 +1599,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1481,8 +1608,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-5",
+                    "content": [{"type": "text", "text": "Sonnet 5 answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-5",
+                    "content": [{"type": "text", "text": "Sonnet 5 answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1517,10 +1663,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1529,8 +1672,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-5",
+                    "content": [{"type": "text", "text": "Sonnet 5 answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-sonnet-5",
+                    "content": [{"type": "text", "text": "Sonnet 5 answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1563,10 +1725,7 @@ class TestProviderRequestPayloads:
                 "anthropic_api": {"api_base_url": "https://api.anthropic.test/v1"}
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "msg_test",
@@ -1575,8 +1734,27 @@ class TestProviderRequestPayloads:
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 4, "output_tokens": 5},
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-opus-4-8",
+                    "content": [{"type": "text", "text": "adaptive answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "msg_test",
+                    "model": "claude-opus-4-8",
+                    "content": [{"type": "text", "text": "adaptive answer"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 4, "output_tokens": 5},
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_anthropic(
             input_data=[{"role": "user", "content": "test"}],
@@ -1607,10 +1785,7 @@ class TestProviderRequestPayloads:
                 }
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "hf-test",
@@ -1619,8 +1794,27 @@ class TestProviderRequestPayloads:
                         {"message": {"content": "OK"}, "finish_reason": "stop"}
                     ],
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "hf-test",
+                    "model": "openai/gpt-oss-120b",
+                    "choices": [
+                        {"message": {"content": "OK"}, "finish_reason": "stop"}
+                    ],
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "hf-test",
+                    "model": "openai/gpt-oss-120b",
+                    "choices": [
+                        {"message": {"content": "OK"}, "finish_reason": "stop"}
+                    ],
+                },
+            ), raising=False)
 
         response = LLM_API_Calls.chat_with_huggingface(
             input_data=[{"role": "user", "content": "test"}],
@@ -1648,10 +1842,7 @@ class TestProviderRequestPayloads:
                 }
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "hf-test",
@@ -1660,8 +1851,27 @@ class TestProviderRequestPayloads:
                         {"message": {"content": "OK"}, "finish_reason": "stop"}
                     ],
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "hf-test",
+                    "model": "openai/gpt-oss-120b",
+                    "choices": [
+                        {"message": {"content": "OK"}, "finish_reason": "stop"}
+                    ],
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "hf-test",
+                    "model": "openai/gpt-oss-120b",
+                    "choices": [
+                        {"message": {"content": "OK"}, "finish_reason": "stop"}
+                    ],
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_huggingface(
             input_data=[{"role": "user", "content": "test"}],
@@ -1690,10 +1900,7 @@ class TestProviderRequestPayloads:
                 }
             },
         )
-        monkeypatch.setattr(
-            LLM_API_Calls,
-            "create_default_session",
-            lambda: _CapturedSession(
+        monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda *a, **k: _CapturedSession(
                 captured,
                 {
                     "id": "hf-test",
@@ -1702,8 +1909,27 @@ class TestProviderRequestPayloads:
                         {"message": {"content": "OK"}, "finish_reason": "stop"}
                     ],
                 },
-            ),
-        )
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "hf-test",
+                    "model": "openai/gpt-oss-120b",
+                    "choices": [
+                        {"message": {"content": "OK"}, "finish_reason": "stop"}
+                    ],
+                },
+            ), raising=False)
+        monkeypatch.setattr(LLM_API_Calls, "create_pooled_default_session", lambda *a, **k: _CapturedSession(
+                captured,
+                {
+                    "id": "hf-test",
+                    "model": "openai/gpt-oss-120b",
+                    "choices": [
+                        {"message": {"content": "OK"}, "finish_reason": "stop"}
+                    ],
+                },
+            ), raising=False)
 
         LLM_API_Calls.chat_with_huggingface(
             input_data=[{"role": "user", "content": "test"}],

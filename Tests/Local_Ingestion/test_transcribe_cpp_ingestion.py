@@ -6,7 +6,7 @@ import wave
 from pathlib import Path
 from types import SimpleNamespace
 
-import tldw_chatbook.app as app_module
+import tldw_chatbook.app_ingest_queue as ingest_queue_module
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.Local_Ingestion import local_file_ingestion
 from tldw_chatbook.Local_Ingestion.audio_processing import LocalAudioProcessor
@@ -230,7 +230,11 @@ def test_parse_worker_preserves_bounded_stt_failure_and_failed_attempt(
         failed_attempt=failed_attempt,
     )
 
-    def fail(_path: str, _options: dict[str, object]) -> None:
+    # (TASK-20973) ``run_parse_job`` now forwards the threaded
+    # ``url_provenance`` keyword to the parse seam; the stub keeps
+    # **kwargs so it tracks the real signature without naming every
+    # parameter.
+    def fail(_path: str, _options: dict[str, object], **_kwargs: object) -> None:
         raise error
 
     monkeypatch.setattr(local_file_ingestion, "parse_local_file_for_ingest", fail)
@@ -325,7 +329,7 @@ def test_manual_library_job_reaches_fake_native_model_and_parent_writer(
         ),
     )
     monkeypatch.setattr(
-        app_module,
+        ingest_queue_module,
         "get_cli_setting",
         lambda key, *args: (
             str(model_path)

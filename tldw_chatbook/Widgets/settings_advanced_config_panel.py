@@ -5,7 +5,7 @@ from textual.app import ComposeResult
 from textual.containers import Grid, Vertical
 from textual.widgets import Button, Collapsible, Static, TextArea
 
-from ..UI.Screens.settings_advanced_config import AdvancedConfigSettings
+from ..UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
 from .confirmation_dialog import ConfirmationDialog
 
 
@@ -74,6 +74,10 @@ class AdvancedConfigPanel(Vertical):
     def editor_text(self) -> str:
         """Read the document before deferred change events are delivered."""
         return self.query_one(TextArea).text
+
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether the raw text is unsaved, delivered or not (TASK-41049)."""
+        return self.model.state.is_dirty or self.editor_text() != self._rendered_text
 
     def refresh_state(self) -> None:
         if not self.is_mounted:

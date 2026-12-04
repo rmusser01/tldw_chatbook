@@ -19,8 +19,8 @@ not by scanning the draft text for marker substrings.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 COMMAND_PREFIX = "/"
 """Leading character that marks a Console draft as a candidate slash command."""
@@ -81,10 +81,18 @@ REDIRECT_COMMAND_ARGUMENT_HINT = "<correction for the running turn>"
 REDIRECT_COMMAND_HANDLER_ID = "redirect"
 
 #: TASK-26004: the global emergency stop. Holds NEW agent runs and scheduled
-#: dispatches; in-flight work is untouched. `/emergency-stop clear` resumes.
+#: dispatches, and (TASK-33620.1.12) tool calls, hook actions and /research.
+#: `/emergency-stop clear` resumes.
 EMERGENCY_STOP_COMMAND_NAME = "emergency-stop"
 EMERGENCY_STOP_COMMAND_ARGUMENT_HINT = "[clear | <reason>]"
 EMERGENCY_STOP_COMMAND_HANDLER_ID = "emergency-stop"
+
+#: TASK-33625.1: stop THIS tab's running turn -- the typed twin of the Stop
+#: button and the Ctrl+G key. Unlike /emergency-stop it touches in-flight
+#: work only, and only the viewed tab's.
+STOP_COMMAND_NAME = "stop"
+STOP_COMMAND_ARGUMENT_HINT = ""
+STOP_COMMAND_HANDLER_ID = "stop"
 
 REWIND_COMMAND_NAME = "rewind"
 REWIND_COMMAND_ARGUMENT_HINT = ""
@@ -94,6 +102,10 @@ REWIND_COMMAND_HANDLER_ID = "rewind"
 RESEARCH_COMMAND_NAME = "research"
 RESEARCH_COMMAND_ARGUMENT_HINT = "<question>"
 RESEARCH_COMMAND_HANDLER_ID = "research"
+GOAL_COMMAND_NAME = "goal"
+GOAL_COMMAND_ARGUMENT_HINT = "[task description]"
+GOAL_COMMAND_HANDLER_ID = "goal"
+WORKFLOW_COMMAND_HANDLER_ID = "workflow"
 HELP_COMMAND_NAME = "help"
 HELP_COMMAND_ARGUMENT_HINT = "[command]"
 HELP_COMMAND_HANDLER_ID = "help"
@@ -105,9 +117,11 @@ DOCTOR_COMMAND_HANDLER_ID = "doctor"
 # one handler_id; the screen maps each name to the action method that already
 # implements it (see ChatScreen._CONSOLE_ACTION_COMMAND_TARGETS). No new
 # capability -- every one maps to a palette entry / key binding that works today.
+# A command with an argument hint receives its arguments (TASK-33004.7:
+# `/model son` opens Switch model with `son` in Find); the rest take none.
 CONSOLE_ACTION_COMMAND_HANDLER_ID = "console-action"
 CONSOLE_ACTION_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("model", ""),
+    ("model", "[query]"),
     ("sessions", ""),
     ("workspace", ""),
     ("new", ""),
@@ -115,6 +129,8 @@ CONSOLE_ACTION_COMMANDS: tuple[tuple[str, str], ...] = (
     ("settings", ""),
     ("context", ""),
     ("endpoint", ""),
+    # TASK-33621.4: Compact now, without opening Chat settings.
+    ("compact", ""),
 )
 
 
@@ -312,9 +328,28 @@ def default_console_registry() -> ConsoleCommandRegistry:
     )
     registry.register(
         ConsoleCommand(
+            name="omfg", argument_hint="<problem>", handler_id="learn-response-rule"
+        )
+    )
+    registry.register(
+        ConsoleCommand(
+            name="rules",
+            argument_hint="[chat|workspace|global]",
+            handler_id="manage-response-rules",
+        )
+    )
+    registry.register(
+        ConsoleCommand(
             name=REDIRECT_COMMAND_NAME,
             argument_hint=REDIRECT_COMMAND_ARGUMENT_HINT,
             handler_id=REDIRECT_COMMAND_HANDLER_ID,
+        )
+    )
+    registry.register(
+        ConsoleCommand(
+            name=STOP_COMMAND_NAME,
+            argument_hint=STOP_COMMAND_ARGUMENT_HINT,
+            handler_id=STOP_COMMAND_HANDLER_ID,
         )
     )
     registry.register(
@@ -360,4 +395,18 @@ def default_console_registry() -> ConsoleCommandRegistry:
                 handler_id=CONSOLE_ACTION_COMMAND_HANDLER_ID,
             )
         )
+    registry.register(
+        ConsoleCommand(
+            name=GOAL_COMMAND_NAME,
+            argument_hint=GOAL_COMMAND_ARGUMENT_HINT,
+            handler_id=GOAL_COMMAND_HANDLER_ID,
+        )
+    )
+    registry.register(
+        ConsoleCommand(
+            name="workflow",
+            argument_hint="[new]",
+            handler_id=WORKFLOW_COMMAND_HANDLER_ID,
+        )
+    )
     return registry

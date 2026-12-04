@@ -135,6 +135,8 @@ _SHADOWED_BUILTIN_NAMES = frozenset(
         "prepare_managed_skill_promotion",
         "read_agent_messages",
         "report_to_supervisor",
+        "list_peer_agents",
+        "send_to_peer",
         "context",
         "doctor",
         "emergency-stop",
@@ -146,6 +148,7 @@ _SHADOWED_BUILTIN_NAMES = frozenset(
         "sessions",
         "settings",
         "steer",
+        "stop",
         "temp",
         "workspace",
     )
@@ -607,6 +610,11 @@ class SkillListRow:
         blocked: Whether the skill is currently trust-blocked
             (``trust_blocked``) -- unusable until reviewed/re-trusted.
         selected: Whether this row owns the retained Work pane.
+        is_builtin: A read-only built-in skill (TASK-32954): badged, and
+            opens a preview instead of the editor.
+        overridden: A user skill that overrides a built-in of the same name.
+        builtin_disabled: A built-in the user turned off (Library-only row,
+            so it can be turned back on; the model never sees it).
     """
 
     name: str
@@ -615,6 +623,9 @@ class SkillListRow:
     blocked: bool
     selected: bool = False
     trust_label: str = ""
+    is_builtin: bool = False
+    overridden: bool = False
+    builtin_disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -714,6 +725,9 @@ class SkillEditorState:
     # line (no frontmatter description on disk) -- shown as a hint, never
     # echoed into the Description field.
     description_derived: bool = False
+    plugin_owned: bool = False
+    plugin_installation_id: str | None = None
+    plugin_component_id: str | None = None
 
 
 def _text(value: Any) -> str:
@@ -863,10 +877,13 @@ def skill_trust_header_line(posture: str, blocked_count: int) -> tuple[str, str]
         # task-32363 (critique #10, B D5): with no trust store every skill
         # reads "needs review", including ones approved earlier -- the list
         # looked wrong rather than unverifiable. The banner now states the
-        # precedence instead of leaving the reader to infer it.
+        # precedence instead of leaving the reader to infer it. TASK-32954:
+        # built-in skills skip the trust store (their rows show ✓), so the
+        # banner scopes the claim to the user's own skills.
         return (
-            "Skill trust isn't set up, so every skill reads \"needs review\" — "
-            "set it up to review and use skills.",
+            "Skill trust isn't set up, so every skill you added reads "
+            "\"needs review\" — built-in skills don't need it. Set it up to "
+            "review and use yours.",
             "setup",
         )
     if posture == "needs_resetup":
@@ -952,6 +969,9 @@ def _row(
         trust_label=trust_label,
         blocked=blocked,
         selected=name == selected_name,
+        is_builtin=record.get("source") == "builtin",
+        overridden=bool(record.get("overrides_builtin")),
+        builtin_disabled=bool(record.get("builtin_disabled")),
     )
 
 
@@ -1104,8 +1124,17 @@ def build_skill_editor_state(detail: Mapping[str, Any]) -> SkillEditorState:
         body=body,
         supporting_files=supporting_files,
         version=_to_int(detail.get("version")),
-        trust_status=_text(detail.get("trust_status")) or "trusted",
-        trust_blocked=bool(detail.get("trust_blocked", False)),
+        plugin_owned=bool(detail.get("plugin_owned")),
+        plugin_installation_id=_text(detail.get("plugin_installation_id")) or None,
+        plugin_component_id=_text(detail.get("plugin_component_id")) or None,
+        trust_status=(
+            "plugin_managed"
+            if detail.get("plugin_owned")
+            else _text(detail.get("trust_status")) or "trusted"
+        ),
+        trust_blocked=bool(
+            detail.get("plugin_owned") or detail.get("trust_blocked", False)
+        ),
         trust_changed_files=tuple(str(item) for item in changed_files),
     )
 

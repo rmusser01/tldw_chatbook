@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import sqlite3
 from collections.abc import Mapping, Sequence
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Optional
+from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from ..DB.Prompts_DB import ConflictError, PromptsDatabase
 from ..Library.library_content_evidence import LibraryContentEvidence
@@ -16,9 +19,14 @@ from ..runtime_policy.bootstrap import (
     derive_configured_server_binding,
 )
 from ..runtime_policy.types import PolicyDeniedError
+from ..Utils.input_validation import validate_prompt_draft_shelf_content
 
 if TYPE_CHECKING:
     from ..tldw_api import PromptCreateRequest, TLDWAPIClient
+from . import (
+    PROMPT_DRAFT_SHELF_CAPACITY,
+    PROMPT_DRAFT_SHELF_MAX_PAGE_SIZE,
+)
 from .prompt_artifact_codec import deserialize_definition
 from .prompt_batch_models import (
     PromptBatchDeleteResult,
@@ -42,13 +50,28 @@ from .prompt_source_capabilities import (
     PromptSourceCapabilities,
     local_prompt_capabilities,
     normalize_server_prompt_capabilities,
+    prepare_local_mixin_payload,
     validate_console_artifact_payload,
     validate_prompt_request_size,
 )
 from .server_prompt_adapter import normalize_artifact_type
 
-
 _SQLITE_SIGNED_INTEGER_MAX = PromptsDatabase._SQLITE_SIGNED_INTEGER_MAX
+
+
+class PromptDraftShelfFullError(RuntimeError):
+    """Raised when a new local Prompt draft would exceed the shelf cap."""
+
+    def __init__(self, *, capacity: int = PROMPT_DRAFT_SHELF_CAPACITY) -> None:
+        self.capacity = capacity
+        super().__init__(
+            f"Draft Shelf is full ({capacity} of {capacity}). Open Browse Prompt "
+            "Library…, select Draft Shelf, delete an entry, and retry."
+        )
+
+
+class PromptDraftConflictError(RuntimeError):
+    """Raised when a reviewed Prompt draft changed before mutation."""
 
 
 def _positive_signed_id(value: Any, *, field_name: str) -> int:
@@ -56,6 +79,66 @@ def _positive_signed_id(value: Any, *, field_name: str) -> int:
     if type(value) is not int or value < 1 or value > _SQLITE_SIGNED_INTEGER_MAX:
         raise ValueError(f"{field_name} must be a positive signed 64-bit integer.")
     return value
+
+
+def _prompt_draft_version(value: Any, *, field_name: str = "expected_version") -> int:
+    if type(value) is not int or value < 1 or value > _SQLITE_SIGNED_INTEGER_MAX:
+        raise ValueError(f"{field_name} must be a positive signed 64-bit integer.")
+    return value
+
+
+def _prompt_draft_page_args(
+    *, query: Any, page: Any, per_page: Any
+) -> tuple[str, int, int]:
+    if not isinstance(query, str):
+        raise TypeError("query must be a string.")
+    if type(page) is not int or page < 1:
+        raise ValueError("page must be a positive integer.")
+    if (
+        type(per_page) is not int
+        or not 1 <= per_page <= PROMPT_DRAFT_SHELF_MAX_PAGE_SIZE
+    ):
+        raise ValueError(
+            f"per_page must be between 1 and {PROMPT_DRAFT_SHELF_MAX_PAGE_SIZE}."
+        )
+    offset = (page - 1) * per_page
+    if offset > _SQLITE_SIGNED_INTEGER_MAX:
+        raise ValueError("page offset exceeds SQLite's signed integer range.")
+    return query.strip().casefold(), page, per_page
+
+
+def _prompt_draft_display_name(content: str) -> str:
+    for line in content.splitlines():
+        candidate = line.strip()
+        if candidate:
+            return candidate[:80]
+    return "Untitled draft"
+
+
+def _normalize_prompt_draft_record(record: Any) -> dict[str, Any]:
+    if not isinstance(record, Mapping):
+        raise TypeError("Prompt draft response must be a mapping.")
+    draft_id = _positive_signed_id(record.get("draft_id"), field_name="draft_id")
+    content = validate_prompt_draft_shelf_content(record.get("content"))
+    version = _prompt_draft_version(record.get("version"), field_name="version")
+    created_at = record.get("created_at")
+    updated_at = record.get("updated_at")
+    if not isinstance(created_at, str) or not created_at:
+        raise ValueError("Prompt draft response requires created_at.")
+    if not isinstance(updated_at, str) or not updated_at:
+        raise ValueError("Prompt draft response requires updated_at.")
+    return {
+        "id": f"draft_shelf:{draft_id}",
+        "draft_id": draft_id,
+        "content": content,
+        "display_name": _prompt_draft_display_name(content),
+        "preview": " ".join(content.strip().split())[:160],
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "version": version,
+        "backend": "draft_shelf",
+        "artifact_type": "draft",
+    }
 
 
 def _unique_positive_signed_ids(values: Any, *, field_name: str) -> tuple[int, ...]:
@@ -209,6 +292,8 @@ class ServerPromptService:
     async def update_prompt(
         self, prompt_identifier: str | int, payload: dict[str, Any]
     ) -> Any:
+        if payload.get("expected_version") is not None:
+            raise PromptCapabilityError("server", "conditional update")
         return await self._require_client().update_prompt(
             prompt_identifier,
             _prompt_create_request_from_payload(payload),
@@ -314,6 +399,231 @@ class LocalPromptService:
             """
         )
         conn.commit()
+
+    def _require_draft_shelf_db(self) -> Any:
+        if self.prompt_db is None or not hasattr(self.prompt_db, "get_connection"):
+            raise ValueError("Local Prompt Draft Shelf backend is unavailable.")
+        self._ensure_draft_shelf_schema()
+        return self.prompt_db
+
+    def _ensure_draft_shelf_schema(self) -> None:
+        """Install per-connection search support for the versioned draft table."""
+        conn = self.prompt_db.get_connection()
+        conn.create_function(
+            "PY_CASEFOLD",
+            1,
+            lambda value: str(value).casefold(),
+            deterministic=True,
+        )
+        table = conn.execute(
+            """
+            SELECT 1
+            FROM sqlite_master
+            WHERE type = 'table' AND name = 'LocalPromptDrafts'
+            """
+        ).fetchone()
+        if table is None:
+            raise ValueError("Local Prompt Draft Shelf schema is unavailable.")
+
+    @staticmethod
+    def _prompt_draft_row(conn: sqlite3.Connection, draft_id: int) -> dict[str, Any]:
+        row = conn.execute(
+            """
+            SELECT draft_id, content, created_at, updated_at, version
+            FROM LocalPromptDrafts
+            WHERE draft_id = ?
+            """,
+            (draft_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(draft_id)
+        return _normalize_prompt_draft_record(dict(row))
+
+    def create_prompt_draft(self, content: str) -> dict[str, Any]:
+        """Create one exact local draft without evicting an older entry.
+
+        Args:
+            content: Exact unsent Console text to persist.
+
+        Returns:
+            The normalized created Draft Shelf record.
+
+        Raises:
+            ValueError: If content violates the shared Draft Shelf boundary.
+            PromptDraftShelfFullError: If the shelf already holds its capacity.
+            RuntimeError: If local Draft Shelf storage is unavailable.
+        """
+        content = validate_prompt_draft_shelf_content(content)
+        db = self._require_draft_shelf_db()
+        with db.transaction(immediate=True) as conn:
+            total = int(
+                conn.execute("SELECT COUNT(*) FROM LocalPromptDrafts").fetchone()[0]
+            )
+            if total >= PROMPT_DRAFT_SHELF_CAPACITY:
+                raise PromptDraftShelfFullError()
+            cursor = conn.execute(
+                """
+                INSERT INTO LocalPromptDrafts (
+                    content, created_at, updated_at, version
+                ) VALUES (
+                    ?,
+                    STRFTIME('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                    STRFTIME('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                    1
+                )
+                """,
+                (content,),
+            )
+            return self._prompt_draft_row(conn, int(cursor.lastrowid))
+
+    def list_prompt_drafts(
+        self,
+        *,
+        query: str = "",
+        page: int = 1,
+        per_page: int = 10,
+    ) -> dict[str, Any]:
+        """Return one snapshot-consistent newest-first Draft Shelf page.
+
+        Args:
+            query: Optional literal case-insensitive content substring.
+            page: One-based result page.
+            per_page: Number of entries to return, bounded by the shelf contract.
+
+        Returns:
+            A normalized page with items and pagination metadata from one read
+            snapshot.
+
+        Raises:
+            TypeError: If the query is not text.
+            ValueError: If a page bound is invalid.
+            RuntimeError: If local Draft Shelf storage is unavailable.
+        """
+        query, page, per_page = _prompt_draft_page_args(
+            query=query, page=page, per_page=per_page
+        )
+        db = self._require_draft_shelf_db()
+        predicate = ""
+        predicate_params: tuple[Any, ...] = ()
+        if query:
+            predicate = "WHERE INSTR(PY_CASEFOLD(content), ?) > 0"
+            predicate_params = (query,)
+        with db.transaction() as conn:
+            total = int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM LocalPromptDrafts {predicate}",
+                    predicate_params,
+                ).fetchone()[0]
+            )
+            offset = (page - 1) * per_page
+            rows = conn.execute(
+                f"""
+                SELECT draft_id, content, created_at, updated_at, version
+                FROM LocalPromptDrafts
+                {predicate}
+                ORDER BY updated_at DESC, draft_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (*predicate_params, per_page, offset),
+            ).fetchall()
+            return {
+                "items": [_normalize_prompt_draft_record(dict(row)) for row in rows],
+                "page": page,
+                "per_page": per_page,
+                "total_pages": max(1, (total + per_page - 1) // per_page),
+                "total_items": total,
+            }
+
+    def get_prompt_draft(self, draft_id: int) -> dict[str, Any]:
+        """Return one exact local draft by stable identity.
+
+        Args:
+            draft_id: Positive local Draft Shelf identifier.
+
+        Returns:
+            The normalized Draft Shelf record.
+
+        Raises:
+            ValueError: If the identifier is outside SQLite's positive range.
+            KeyError: If the draft does not exist.
+            RuntimeError: If local Draft Shelf storage is unavailable.
+        """
+        draft_id = _positive_signed_id(draft_id, field_name="draft_id")
+        db = self._require_draft_shelf_db()
+        with db.transaction() as conn:
+            return self._prompt_draft_row(conn, draft_id)
+
+    def update_prompt_draft(
+        self,
+        *,
+        draft_id: int,
+        content: str,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        """Replace one reviewed draft only while its version is current.
+
+        Args:
+            draft_id: Positive local Draft Shelf identifier.
+            content: Exact replacement text.
+            expected_version: Version observed when the draft was opened.
+
+        Returns:
+            The normalized updated record with its incremented version.
+
+        Raises:
+            ValueError: If an identifier, version, or content value is invalid.
+            PromptDraftConflictError: If the draft changed or was deleted.
+            RuntimeError: If local Draft Shelf storage is unavailable.
+        """
+        draft_id = _positive_signed_id(draft_id, field_name="draft_id")
+        content = validate_prompt_draft_shelf_content(content)
+        expected_version = _prompt_draft_version(expected_version)
+        db = self._require_draft_shelf_db()
+        with db.transaction(immediate=True) as conn:
+            cursor = conn.execute(
+                """
+                UPDATE LocalPromptDrafts
+                SET content = ?,
+                    updated_at = STRFTIME('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                    version = version + 1
+                WHERE draft_id = ? AND version = ?
+                """,
+                (content, draft_id, expected_version),
+            )
+            if cursor.rowcount != 1:
+                raise PromptDraftConflictError(
+                    "Draft changed or was deleted. Reload it before saving."
+                )
+            return self._prompt_draft_row(conn, draft_id)
+
+    def delete_prompt_draft(self, *, draft_id: int, expected_version: int) -> bool:
+        """Hard-delete one current local draft without a sync tombstone.
+
+        Args:
+            draft_id: Positive local Draft Shelf identifier.
+            expected_version: Version observed when the draft was opened.
+
+        Returns:
+            ``True`` after the row is deleted.
+
+        Raises:
+            ValueError: If the identifier or version is invalid.
+            PromptDraftConflictError: If the draft changed or was deleted.
+            RuntimeError: If local Draft Shelf storage is unavailable.
+        """
+        draft_id = _positive_signed_id(draft_id, field_name="draft_id")
+        expected_version = _prompt_draft_version(expected_version)
+        db = self._require_draft_shelf_db()
+        with db.transaction(immediate=True) as conn:
+            cursor = conn.execute(
+                "DELETE FROM LocalPromptDrafts WHERE draft_id = ? AND version = ?",
+                (draft_id, expected_version),
+            )
+            if cursor.rowcount != 1:
+                raise PromptDraftConflictError(
+                    "Draft changed or was deleted. Reload it before deleting."
+                )
+        return True
 
     @staticmethod
     def _collection_display_name(
@@ -465,12 +775,14 @@ class LocalPromptService:
         page: int = 1,
         per_page: int = 10,
         include_deleted: bool = False,
+        artifact_type: str | None = None,
         **_kwargs: Any,
     ) -> Any:
         return self.prompt_db.list_prompts(
             page=page,
             per_page=per_page,
             include_deleted=include_deleted,
+            **({"artifact_type": artifact_type} if artifact_type is not None else {}),
         )
 
     def browse_prompts(
@@ -482,6 +794,7 @@ class LocalPromptService:
         sort_order: str = "desc",
         page: int = 1,
         page_size: int = 50,
+        artifact_type: str | None = None,
     ) -> Any:
         """Delegate one exact browse page to the local database.
 
@@ -503,9 +816,10 @@ class LocalPromptService:
             sort_order=sort_order,
             page=page,
             page_size=page_size,
+            **({"artifact_type": artifact_type} if artifact_type is not None else {}),
         )
 
-    def count_prompts(self, *, include_deleted: bool = False, **_kwargs: Any) -> int:
+    def count_prompts(self, *, include_deleted: bool = False, artifact_type: str | None = None, **_kwargs: Any) -> int:
         """Count local prompts without fetching a full page.
 
         Mirrors ``list_prompts`` above: fetches a single row
@@ -526,9 +840,15 @@ class LocalPromptService:
                 page=1,
                 per_page=1,
                 include_deleted=include_deleted,
+                **({"artifact_type": artifact_type} if artifact_type is not None else {}),
             )
         )
         return total_items
+
+    def read_mixin_records(
+        self, record_uuids: tuple[str, ...]
+    ) -> tuple[dict[str, Any], ...]:
+        return self.prompt_db.fetch_mixin_snapshot(record_uuids)
 
     def get_prompt(
         self, prompt_identifier: str | int, *, include_deleted: bool = False
@@ -548,6 +868,7 @@ class LocalPromptService:
         limit: int = 10,
         include_deleted: bool = False,
         fts_match_query: Optional[str] = None,
+        artifact_type: str | None = None,
         **_kwargs: Any,
     ) -> Any:
         """Search local prompts via the prompts FTS index.
@@ -584,10 +905,12 @@ class LocalPromptService:
             results_per_page=max(1, int(limit)),
             include_deleted=include_deleted,
             **fts_kwargs,
+            **({"artifact_type": artifact_type} if artifact_type is not None else {}),
         )
         return results
 
     def create_prompt(self, payload: dict[str, Any]) -> Any:
+        payload = prepare_local_mixin_payload(payload)
         prompt_id, prompt_uuid, _message = self.prompt_db.add_prompt(
             name=payload.get("name"),
             author=payload.get("author"),
@@ -610,6 +933,7 @@ class LocalPromptService:
         existing = self.get_prompt(prompt_identifier, include_deleted=True)
         if not existing:
             raise ValueError(f"Prompt '{prompt_identifier}' not found.")
+        payload = prepare_local_mixin_payload(payload, existing=existing)
 
         if hasattr(self.prompt_db, "update_prompt_by_id"):
             expected_version = payload.get("expected_version")
@@ -1185,6 +1509,7 @@ class PromptScopeService:
         self.server_service = server_service
         self.policy_enforcer = policy_enforcer
         self._server_capabilities_cache: PromptSourceCapabilities | None = None
+        self._mixin_memory_authorities: WeakKeyDictionary = WeakKeyDictionary()
 
     def _normalize_mode(self, mode: PromptBackend | str | None) -> PromptBackend:
         if mode is None:
@@ -1209,6 +1534,27 @@ class PromptScopeService:
         if inspect.isawaitable(value):
             return await value
         return value
+
+    async def _run_local(self, service: Any, call: Any, *, native_runner: Any = None) -> Any:
+        """Run one finite local Prompts call off the event loop (TASK-38686).
+
+        A ':memory:' database runs inline instead: a worker thread's own
+        connection to it would be a fresh, empty database (TASK-38749).
+        """
+        if getattr(getattr(service, "prompt_db", None), "is_memory_db", False):
+            return await self._maybe_await(call())
+        from functools import partial
+
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        def complete() -> Any:
+            result = call()
+            return asyncio.run(result) if inspect.isawaitable(result) else result
+
+        callback = partial(run_finite_local_worker, complete)
+        if native_runner is not None:
+            return await native_runner(callback)
+        return await asyncio.to_thread(callback)
 
     def _enforce_policy(self, action_id: str) -> None:
         if self.policy_enforcer is None:
@@ -1285,6 +1631,18 @@ class PromptScopeService:
         return f"prompts.collections.{action}.{mode.value}"
 
     @staticmethod
+    def _draft_action_id(action: str) -> str:
+        return f"prompts.drafts.{action}.local"
+
+    @staticmethod
+    def _local_draft_mode(
+        mode: PromptBackend | str | None,
+    ) -> PromptBackend:
+        if mode in (None, PromptBackend.LOCAL, PromptBackend.LOCAL.value):
+            return PromptBackend.LOCAL
+        raise ValueError("Prompt drafts are local-only.")
+
+    @staticmethod
     def _local_membership_mode(mode: PromptBackend | str) -> PromptBackend:
         if mode != PromptBackend.LOCAL and mode != PromptBackend.LOCAL.value:
             raise ValueError("Prompt collection memberships are local-only.")
@@ -1331,8 +1689,11 @@ class PromptScopeService:
         include_deleted: bool = False,
         sort_by: str = "last_modified",
         sort_order: str = "desc",
+        artifact_type: str | None = None,
     ) -> dict[str, Any]:
         normalized_mode = self._normalize_mode(mode)
+        if artifact_type is not None and normalized_mode != PromptBackend.LOCAL:
+            raise PromptCapabilityError(normalized_mode.value, "artifact type filtering")
         self._enforce_policy(self._action_id(normalized_mode, "list"))
         service = self._service_for_mode(normalized_mode)
         response = await self._maybe_await(
@@ -1342,6 +1703,7 @@ class PromptScopeService:
                 include_deleted=include_deleted,
                 sort_by=sort_by,
                 sort_order=sort_order,
+                **({"artifact_type": artifact_type} if artifact_type is not None else {}),
             )
         )
         return self._normalize_prompt_list(
@@ -1356,6 +1718,7 @@ class PromptScopeService:
         collection_id: int | None = None,
         sort_by: str = "last_modified",
         sort_order: str = "desc",
+        artifact_type: str | None = None,
         page: int = 1,
         page_size: int = 50,
     ) -> dict[str, Any]:
@@ -1416,6 +1779,7 @@ class PromptScopeService:
                 collection_id=collection_id,
                 sort_by=sort_by,
                 sort_order=sort_order,
+                **({"artifact_type": artifact_type} if artifact_type is not None else {}),
                 page=page,
                 page_size=page_size,
             )
@@ -1427,7 +1791,7 @@ class PromptScopeService:
             per_page=page_size,
         )
 
-    async def count_prompts(self, *, mode: PromptBackend | str = "local") -> int:
+    async def count_prompts(self, *, mode: PromptBackend | str = "local", artifact_type: str | None = None) -> int:
         """Count prompts in the given backend without fetching a full page.
 
         Mirrors ``NotesScopeService.count_notes``: reuses the existing
@@ -1455,14 +1819,8 @@ class PromptScopeService:
                 "Server prompt counts are not supported; use list_prompts for a scoped total."
             )
         service = self._service_for_mode(normalized_mode)
-
-        def count_local_prompts() -> Any:
-            result = service.count_prompts()
-            return asyncio.run(result) if inspect.isawaitable(result) else result
-
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
-
-        return int(await asyncio.to_thread(run_finite_local_worker, count_local_prompts))
+        kwargs = {"artifact_type": artifact_type} if artifact_type is not None else {}
+        return int(await self._run_local(service, lambda: service.count_prompts(**kwargs)))
 
     async def get_library_user_content_evidence(
         self, *, mode: PromptBackend | str = "local"
@@ -1528,9 +1886,12 @@ class PromptScopeService:
         limit: int = 10,
         include_deleted: bool = False,
         fts_match_query: Optional[str] = None,
+        artifact_type: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search one source, using paginated server listing for an empty query."""
         normalized_mode = self._normalize_mode(mode)
+        if artifact_type is not None and normalized_mode != PromptBackend.LOCAL:
+            raise PromptCapabilityError(normalized_mode.value, "artifact type filtering")
         if normalized_mode == PromptBackend.SERVER and not query.strip():
             page = await self.list_prompts(
                 mode=normalized_mode,
@@ -1571,12 +1932,62 @@ class PromptScopeService:
                 limit=limit,
                 include_deleted=include_deleted,
                 **local_kwargs,
+                **({"artifact_type": artifact_type} if artifact_type is not None else {}),
             )
         )
         return [
             self._normalize_prompt_record(item, backend=normalized_mode.value)
             for item in response or ()
         ]
+
+    def mixin_source_identity(
+        self, *, mode: PromptBackend | str
+    ) -> tuple[str, object, object]:
+        """Return a credential-free authority and exact source replacement fences.
+
+        File authorities survive reopen; memory authorities have process lifetime.
+        No credential-bearing server endpoint participates in this identity.
+        """
+        normalized = self._normalize_mode(mode)
+        if normalized != PromptBackend.LOCAL:
+            raise PromptCapabilityError(normalized.value, "mix-in snapshot reads")
+        service = self._service_for_mode(normalized)
+        database = service.prompt_db
+        if database.is_memory_db:
+            key = self._mixin_memory_authorities.get(database)
+            if key is None:
+                key = f"local-memory:{uuid4()}"
+                self._mixin_memory_authorities[database] = key
+        else:
+            key = (
+                "local:" + hashlib.sha256(str(database.db_path).encode("utf-8")).hexdigest()
+            )
+        return key, service, database
+
+    async def read_mixin_records(
+        self, *, mode: PromptBackend | str, record_uuids: tuple[str, ...], _native_runner=None
+    ) -> tuple[dict[str, Any], ...]:
+        """Read exact active mix-ins only through a revision-qualified source."""
+        normalized_mode = self._normalize_mode(mode)
+        self._enforce_policy(self._action_id(normalized_mode, "detail"))
+        if normalized_mode != PromptBackend.LOCAL:
+            # Current client APIs do not advertise coherent UUID/revision reads.
+            raise PromptCapabilityError(
+                normalized_mode.value, "revision-qualified mix-in snapshot reads"
+            )
+        capabilities = await self.get_capabilities(mode=normalized_mode)
+        if (
+            not capabilities.mixin_snapshot_reads
+            or "mixin" not in capabilities.artifact_types
+            or (3, "text_mixin") not in capabilities.structured_kinds
+        ):
+            raise PromptCapabilityError(normalized_mode.value, "mix-in snapshot reads")
+        service = self._service_for_mode(normalized_mode)
+        return await self._run_local(
+            service,
+            lambda: service.read_mixin_records(record_uuids),
+            native_runner=_native_runner,
+        )
 
     async def get_prompt(
         self,
@@ -1614,6 +2025,12 @@ class PromptScopeService:
         action = "update" if prompt_identifier not in (None, "") else "create"
         self._enforce_policy(self._action_id(normalized_mode, action))
         service = self._service_for_mode(normalized_mode)
+        if (
+            action == "update"
+            and normalized_mode == PromptBackend.SERVER
+            and expected_version is not None
+        ):
+            raise PromptCapabilityError(normalized_mode.value, "conditional update")
         payload = _payload_from_fields(
             name=name,
             author=author,
@@ -1626,6 +2043,27 @@ class PromptScopeService:
             prompt_definition=prompt_definition,
             artifact_type=artifact_type,
         )
+        if (
+            action == "update"
+            and normalized_mode == PromptBackend.LOCAL
+            and payload.get("artifact_type") == "mixin"
+            and "prompt_definition" not in payload
+        ):
+            current = await self._maybe_await(
+                service.get_prompt(prompt_identifier, include_deleted=True)
+            )
+            if (
+                not isinstance(current, Mapping)
+                or current.get("artifact_type") != "mixin"
+            ):
+                raise ValueError("The requested mix-in is unavailable.")
+            for field in (
+                "prompt_format",
+                "prompt_schema_version",
+                "prompt_definition",
+            ):
+                payload.setdefault(field, current.get(field))
+            payload["expected_version"] = expected_version if expected_version is not None else current["version"]
         raw_definition = deserialize_definition(payload.get("prompt_definition"))
         definition_kind = (
             raw_definition.get("kind") if raw_definition is not None else None
@@ -1634,7 +2072,9 @@ class PromptScopeService:
             raw_definition.get("schema_version") if raw_definition is not None else None
         )
         is_console_v2_candidate = (
-            (
+            payload.get("artifact_type") == "mixin"
+            or definition_kind == "text_mixin"
+            or (
                 type(payload.get("prompt_schema_version")) is int
                 and payload.get("prompt_schema_version") == 2
             )
@@ -1662,12 +2102,18 @@ class PromptScopeService:
                     payload, for_update=action == "update"
                 )
             validate_prompt_request_size(payload, capabilities)
-        if action == "create":
-            response = await self._maybe_await(service.create_prompt(payload))
+        from functools import partial
+
+        write = (
+            partial(service.create_prompt, payload)
+            if action == "create"
+            else partial(service.update_prompt, prompt_identifier, payload)
+        )
+        if normalized_mode == PromptBackend.LOCAL:
+            # A contended local write waits up to SQLite's busy timeout.
+            response = await self._run_local(service, write)
         else:
-            response = await self._maybe_await(
-                service.update_prompt(prompt_identifier, payload)
-            )
+            response = await self._maybe_await(write())
         return self._normalize_prompt_record(response, backend=normalized_mode.value)
 
     async def delete_prompt(
@@ -1949,6 +2395,205 @@ class PromptScopeService:
             "backend": normalized_mode.value,
             "collection_id": collection_id,
         }
+
+    async def create_prompt_draft(
+        self,
+        *,
+        mode: PromptBackend | str | None = PromptBackend.LOCAL,
+        content: str,
+    ) -> dict[str, Any]:
+        """Persist one exact device-local unsent Console draft.
+
+        Args:
+            mode: Backend selection; only ``local`` is accepted.
+            content: Exact unsent Console text to persist.
+
+        Returns:
+            The normalized created Draft Shelf record.
+
+        Raises:
+            ValueError: If mode or content is invalid.
+            PolicyDeniedError: If runtime policy denies local draft creation.
+            PromptDraftShelfFullError: If the local shelf is full.
+            RuntimeError: If the local Draft Shelf service is unavailable.
+        """
+        self._local_draft_mode(mode)
+        self._enforce_policy(self._draft_action_id("create"))
+        method = getattr(self.local_service, "create_prompt_draft", None)
+        if not callable(method):
+            raise RuntimeError("Local Prompt Draft Shelf is unavailable.")
+        response = await self._maybe_await(method(content))
+        return _normalize_prompt_draft_record(response)
+
+    async def list_prompt_drafts(
+        self,
+        *,
+        mode: PromptBackend | str | None = PromptBackend.LOCAL,
+        query: str = "",
+        page: int = 1,
+        per_page: int = 10,
+    ) -> dict[str, Any]:
+        """Return one bounded local Draft Shelf page or literal search page.
+
+        Args:
+            mode: Backend selection; only ``local`` is accepted.
+            query: Optional literal case-insensitive content substring.
+            page: One-based result page.
+            per_page: Number of entries to return.
+
+        Returns:
+            A validated page containing normalized Draft Shelf records.
+
+        Raises:
+            TypeError: If query or the backend response has an invalid shape.
+            ValueError: If mode, bounds, or response metadata is invalid.
+            PolicyDeniedError: If runtime policy denies local draft listing.
+            RuntimeError: If the local Draft Shelf service is unavailable.
+        """
+        self._local_draft_mode(mode)
+        query, page, per_page = _prompt_draft_page_args(
+            query=query, page=page, per_page=per_page
+        )
+        self._enforce_policy(self._draft_action_id("list"))
+        method = getattr(self.local_service, "list_prompt_drafts", None)
+        if not callable(method):
+            raise RuntimeError("Local Prompt Draft Shelf is unavailable.")
+        response = await self._maybe_await(
+            method(query=query, page=page, per_page=per_page)
+        )
+        if not isinstance(response, Mapping):
+            raise TypeError("Prompt draft list response must be a mapping.")
+        raw_items = response.get("items")
+        if not isinstance(raw_items, Sequence) or isinstance(
+            raw_items, (str, bytes, bytearray)
+        ):
+            raise TypeError("Prompt draft list response requires an item sequence.")
+        items = [_normalize_prompt_draft_record(item) for item in raw_items]
+        total_items = response.get("total_items")
+        total_pages = response.get("total_pages")
+        response_page = response.get("page")
+        if type(total_items) is not int or total_items < 0:
+            raise ValueError("Prompt draft list response has an invalid total_items.")
+        if type(total_pages) is not int or total_pages < 1:
+            raise ValueError("Prompt draft list response has an invalid total_pages.")
+        if type(response_page) is not int or response_page < 1:
+            raise ValueError("Prompt draft list response has an invalid page.")
+        return {
+            "items": items,
+            "page": response_page,
+            "per_page": per_page,
+            "total_pages": total_pages,
+            "total_items": total_items,
+        }
+
+    async def get_prompt_draft(
+        self,
+        *,
+        mode: PromptBackend | str | None = PromptBackend.LOCAL,
+        draft_id: int,
+    ) -> dict[str, Any]:
+        """Return one device-local Draft Shelf entry.
+
+        Args:
+            mode: Backend selection; only ``local`` is accepted.
+            draft_id: Positive local Draft Shelf identifier.
+
+        Returns:
+            The normalized Draft Shelf record.
+
+        Raises:
+            ValueError: If mode or the identifier is invalid.
+            KeyError: If the draft does not exist.
+            PolicyDeniedError: If runtime policy denies local draft reads.
+            RuntimeError: If the local Draft Shelf service is unavailable.
+        """
+        self._local_draft_mode(mode)
+        draft_id = _positive_signed_id(draft_id, field_name="draft_id")
+        self._enforce_policy(self._draft_action_id("detail"))
+        method = getattr(self.local_service, "get_prompt_draft", None)
+        if not callable(method):
+            raise RuntimeError("Local Prompt Draft Shelf is unavailable.")
+        response = await self._maybe_await(method(draft_id))
+        return _normalize_prompt_draft_record(response)
+
+    async def update_prompt_draft(
+        self,
+        *,
+        mode: PromptBackend | str | None = PromptBackend.LOCAL,
+        draft_id: int,
+        content: str,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        """Conditionally replace one device-local Draft Shelf entry.
+
+        Args:
+            mode: Backend selection; only ``local`` is accepted.
+            draft_id: Positive local Draft Shelf identifier.
+            content: Exact replacement text.
+            expected_version: Version observed when the draft was opened.
+
+        Returns:
+            The normalized updated record.
+
+        Raises:
+            ValueError: If mode, identity, version, or content is invalid.
+            PromptDraftConflictError: If the draft changed or was deleted.
+            PolicyDeniedError: If runtime policy denies local draft updates.
+            RuntimeError: If the local Draft Shelf service is unavailable.
+        """
+        self._local_draft_mode(mode)
+        draft_id = _positive_signed_id(draft_id, field_name="draft_id")
+        content = validate_prompt_draft_shelf_content(content)
+        expected_version = _prompt_draft_version(expected_version)
+        self._enforce_policy(self._draft_action_id("update"))
+        method = getattr(self.local_service, "update_prompt_draft", None)
+        if not callable(method):
+            raise RuntimeError("Local Prompt Draft Shelf is unavailable.")
+        response = await self._maybe_await(
+            method(
+                draft_id=draft_id,
+                content=content,
+                expected_version=expected_version,
+            )
+        )
+        return _normalize_prompt_draft_record(response)
+
+    async def delete_prompt_draft(
+        self,
+        *,
+        mode: PromptBackend | str | None = PromptBackend.LOCAL,
+        draft_id: int,
+        expected_version: int,
+    ) -> bool:
+        """Conditionally hard-delete one device-local Draft Shelf entry.
+
+        Args:
+            mode: Backend selection; only ``local`` is accepted.
+            draft_id: Positive local Draft Shelf identifier.
+            expected_version: Version observed when the draft was opened.
+
+        Returns:
+            ``True`` after the backend confirms deletion.
+
+        Raises:
+            ValueError: If mode, identity, version, or confirmation is invalid.
+            PromptDraftConflictError: If the draft changed or was deleted.
+            PolicyDeniedError: If runtime policy denies local draft deletion.
+            RuntimeError: If the local Draft Shelf service is unavailable.
+        """
+        self._local_draft_mode(mode)
+        draft_id = _positive_signed_id(draft_id, field_name="draft_id")
+        expected_version = _prompt_draft_version(expected_version)
+        self._enforce_policy(self._draft_action_id("delete"))
+        method = getattr(self.local_service, "delete_prompt_draft", None)
+        if not callable(method):
+            raise RuntimeError("Local Prompt Draft Shelf is unavailable.")
+        response = await self._maybe_await(
+            method(draft_id=draft_id, expected_version=expected_version)
+        )
+        if response is not True:
+            raise ValueError("Prompt draft delete response must confirm deletion.")
+        return True
 
     async def list_prompt_collections(
         self,

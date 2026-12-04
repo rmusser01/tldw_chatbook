@@ -261,9 +261,7 @@ class NotesScopeSyncAuthority:
             ) from None
         return self._snapshot(record, expected_note_id=note_id)
 
-    async def observe_versions(
-        self, note_ids: tuple[str, ...]
-    ) -> Mapping[str, int]:
+    async def observe_versions(self, note_ids: tuple[str, ...]) -> Mapping[str, int]:
         """Read only the live version of each given note, in one snapshot.
 
         TASK-23027: the change signal behind observation reuse. Every notes
@@ -550,6 +548,7 @@ class NotesScopeSyncAuthority:
                 owner_id=owner_id,
                 desired=desired,
                 user_id=self._user_id,
+                return_memberships=False,
             )
         except Exception as exc:
             raise NotesSyncAuthorityError(

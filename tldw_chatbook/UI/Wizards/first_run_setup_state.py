@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from unicodedata import category as unicode_category
 
 from tldw_chatbook.Utils.Utils import elide_path_middle
@@ -49,7 +50,6 @@ _MAX_SETUP_DRAFT_FIELDS = 64
 _MAX_SETUP_DRAFT_BYTES = 16 * 1024
 _MAX_PROVIDER_CHARS = 128
 _MAX_ENDPOINT_CHARS = 4096
-_MAX_MODEL_CHARS = 120
 _MAX_CREDENTIAL_CHARS = 8192
 _MAX_IDENTITY_COUNTER = 2**63 - 1
 _SECRET_FIELD_TOKENS = ("api_key", "credential", "password", "token", "secret")
@@ -247,7 +247,7 @@ def build_first_run_model_discovery_key(
 ) -> FirstRunModelDiscoveryKey:
     """Build a canonical cache/evidence key without reading credential value."""
 
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         canonical_connection_identity,
         resolve_provider_endpoint,
     )
@@ -365,17 +365,33 @@ def _resolve_first_run_provider_endpoints(
         effective_provider_discovery_endpoint,
         first_configured_endpoint,
     )
-    from tldw_chatbook.Chat.provider_endpoint_contract import resolve_provider_endpoint
+    from tldw_chatbook.Chat.provider_setup_persistence import (
+        MLX_HOST_PORT_PROVIDER_KEYS,
+        mlx_host_port,
+        mlx_saved_endpoint,
+    )
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
+        koboldcpp_route_refusal,
+        resolve_provider_endpoint,
+    )
 
     endpoint = editable_endpoint.strip()
     owner_key = _first_run_provider_owner_key(provider)
     provider_settings = _first_run_provider_settings(app_config, provider)
-    if not endpoint:
+    if owner_key in MLX_HOST_PORT_PROVIDER_KEYS:
+        # TASK-41145: MLX-LM's endpoint is its host and port, shown and saved
+        # as http://<host>:<port>/v1; its api_url is never read.
+        endpoint = mlx_saved_endpoint(
+            mlx_host_port(endpoint) if endpoint else provider_settings
+        )
+    elif not endpoint:
         endpoint = first_configured_endpoint(provider_settings) or ""
-    if endpoint:
+    if endpoint and owner_key not in MLX_HOST_PORT_PROVIDER_KEYS:
         resolution = resolve_provider_endpoint(owner_key, endpoint)
         if resolution.errors or resolution.persisted_endpoint is None:
             raise ValueError("Provider endpoint is invalid.")
+        if refusal := koboldcpp_route_refusal(owner_key, resolution.chat_url):
+            raise ValueError(refusal)
         endpoint = resolution.persisted_endpoint
     if owner_key in _ENDPOINT_REQUIRED_PROVIDER_KEYS:
         if not endpoint:
@@ -386,13 +402,37 @@ def _resolve_first_run_provider_endpoints(
         provider_settings,
     )
     if discovery_endpoint:
-        discovery_resolution = resolve_provider_endpoint(
-            owner_key, discovery_endpoint
-        )
+        discovery_resolution = resolve_provider_endpoint(owner_key, discovery_endpoint)
         if discovery_resolution.errors or discovery_resolution.chat_url is None:
             raise ValueError("Provider discovery endpoint is invalid.")
-        discovery_endpoint = discovery_resolution.chat_url
+        discovery_endpoint = _first_run_discovery_base(
+            owner_key, discovery_endpoint, discovery_resolution.chat_url
+        )
     return endpoint, discovery_endpoint or ""
+
+
+def _first_run_discovery_base(owner_key: str, raw: str, chat_url: str) -> str:
+    """The endpoint discovery is handed: Google's own API base for Gemini.
+
+    TASK-34100.2 AC#5 (gap-03): Gemini is listed from Google's models.list,
+    so it keeps Google's API base, which the generic endpoint contract would
+    otherwise rewrite to ``.../v1beta/v1/chat/completions``. Every other
+    provider keeps the chat URL it always staged. (AC#4's engine presets get
+    their API base from dev's TASK-34100.6 staging,
+    ``first_run_model_discovery._first_run_discovery_staged_settings``; review
+    v5r2 TE-1 found a second strip here had no effect, so it is gone.)
+
+    Args:
+        owner_key: The shared owner key of the provider being set up.
+        raw: The validated discovery endpoint before contract rewriting.
+        chat_url: The contract's chat URL for ``raw``.
+
+    Returns:
+        The discovery endpoint to stage.
+    """
+    if owner_key == "google":
+        return raw.rstrip("/")
+    return chat_url
 
 
 def build_current_first_run_model_discovery_key(
@@ -405,7 +445,7 @@ def build_current_first_run_model_discovery_key(
 ) -> FirstRunModelDiscoveryKey:
     """Resolve a current secret-free discovery key for persistence CAS."""
 
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         canonical_connection_identity,
     )
 
@@ -439,19 +479,53 @@ def build_current_first_run_model_discovery_key(
 
 
 def validate_first_run_model_id(model_id: object) -> str:
-    """Return one bounded display/config-safe model identifier."""
+    """Return one model id the combined provider save writes (TASK-35712).
+
+    The save's own check (``is_writable_model_id``, ``MAX_MODEL_ID_CHARS``),
+    not a copy of it: this id feeds the same save Settings does.
+    """
+    from tldw_chatbook.Chat.provider_setup_persistence import is_writable_model_id
 
     if type(model_id) is not str:
         raise ValueError("Model is invalid.")
     model = model_id.strip()
-    if (
-        not model
-        or len(model) > _MAX_MODEL_CHARS
-        or not model.isprintable()
-        or _contains_unsafe_text(model)
-    ):
+    if not is_writable_model_id(model):
         raise ValueError("Model is invalid.")
     return model
+
+
+#: Local registry records whose chat path cannot stream: KoboldCpp's native
+#: ``/api/v1/generate`` handler forces streaming off, so writing it on would
+#: record a choice the handler ignores.
+_LOCAL_NON_STREAMING_RECORD_KEYS = frozenset({"koboldcpp"})
+
+
+def _local_streaming_owner_keys() -> frozenset[str]:
+    """Owner keys of the local servers setup turns streaming on for.
+
+    TASK-34100.2 AC#10: derived from the provider registry's ``local``
+    records (Custom / Custom 2 are the LM Studio-style OpenAI-compatible
+    slots), so a local server added to the registry later streams too.
+    """
+    from tldw_chatbook.provider_registry import ALL_RECORDS
+
+    keys: set[str] = set()
+    for record in ALL_RECORDS:
+        if (
+            record.classification != "local"
+            or record.key in _LOCAL_NON_STREAMING_RECORD_KEYS
+        ):
+            continue
+        try:
+            keys.add(_first_run_provider_owner_key(record.key))
+        except ValueError:
+            continue  # a registry record setup cannot own (custom-hosted)
+    return frozenset(keys)
+
+
+#: TASK-34100.2 AC#10: local OpenAI-compatible providers whose setup commit
+#: turns streaming on.
+FIRST_RUN_LOCAL_STREAMING_PROVIDER_KEYS = _local_streaming_owner_keys()
 
 
 def build_first_run_provider_commit(
@@ -461,7 +535,7 @@ def build_first_run_provider_commit(
 ) -> ProviderSetupMutation:
     """Delegate one validated first-run provider/default commit to its owner."""
 
-    from tldw_chatbook.Chat.provider_endpoint_contract import resolve_provider_endpoint
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import resolve_provider_endpoint
     from tldw_chatbook.Chat.provider_setup_persistence import (
         ProviderSetupDraft,
         ProviderSetupMutation,
@@ -483,6 +557,13 @@ def build_first_run_provider_commit(
 
     credential = provider_draft.credential
     credential_value = _credential_value_for_boundary(credential)
+    resolved_env_var = None
+    # TASK-34100.2 AC#10: a local OpenAI-compatible server streams its first
+    # reply (the Custom sections used to ship streaming off).
+    streams = (
+        _first_run_provider_owner_key(effective_draft.provider)
+        in FIRST_RUN_LOCAL_STREAMING_PROVIDER_KEYS
+    )
 
     def shared_draft(source: str) -> ProviderSetupDraft:
         return ProviderSetupDraft(
@@ -498,19 +579,33 @@ def build_first_run_provider_commit(
                 else None
             ),
             credential_env_var=(
-                credential_value if credential.source == "environment" else None
+                credential_value
+                if credential.source == "environment"
+                else resolved_env_var
+                if source == "environment"
+                else None
             ),
         )
 
     if credential.source == "none":
-        from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+        from tldw_chatbook.Chat.provider_readiness import (
+            get_provider_readiness,
+            resolve_provider_credential,
+        )
 
         readiness = get_provider_readiness(
             effective_draft.provider, config, background_credentials=True
         )
-        if str(readiness.api_key_source or "").startswith("config:"):
+        key_source = readiness.api_key_source
+        if readiness.subscription_status is None:
+            _, key_source, resolved_env_var = resolve_provider_credential(
+                _first_run_provider_owner_key(effective_draft.provider),
+                _first_run_provider_settings(config, effective_draft.provider),
+                environ=os.environ,
+            )
+        if str(key_source or "").startswith("config:"):
             source = "stored"
-        elif str(readiness.api_key_source or "").startswith("env:"):
+        elif str(key_source or "").startswith("env:"):
             source = "environment"
         else:
             source = "none"
@@ -518,12 +613,22 @@ def build_first_run_provider_commit(
             shared_draft(source),
             config,
             preserve_credentials=readiness.subscription_status is not None,
+            record_environment_credentials=True,
+            enable_streaming=streams,
         )
-    elif credential.source == "draft" and not credential_value:
-        mutation = build_provider_setup_mutation(shared_draft("none"), config)
     else:
+        # TASK-34100.6 AC#6 (coverage-08): every other exported key is recorded
+        # by its variable's name (api_key_env_var) in the same write -- no
+        # secret and no credential_source (review v3r1, R1-04).
         mutation = build_provider_setup_mutation(
-            shared_draft(credential.source), config
+            shared_draft(
+                "none"
+                if credential.source == "draft" and not credential_value
+                else credential.source
+            ),
+            config,
+            record_environment_credentials=True,
+            enable_streaming=streams,
         )
     if type(mutation) is not ProviderSetupMutation:
         raise ValueError("Provider setup mutation is invalid.")
@@ -538,21 +643,43 @@ def build_first_run_provider_commit(
 PROVIDER_PROBE_NONE = ""
 PROVIDER_PROBE_AUTH = "authentication"
 PROVIDER_PROBE_CONNECTION = "connection"
+#: TASK-33008 (capture 06a): the server refused a check that carried no key.
+#: Nothing was rejected; the server wants a key and none was set.
+PROVIDER_PROBE_KEY_REQUIRED = "key_required"
+#: TASK-34100.6 review round 2 (R2-02): the server answered, with an HTTP
+#: error (429, 5xx, ...) -- a failure, but never 'couldn't be reached'.
+PROVIDER_PROBE_SERVER_ERROR = "server_error"
+#: Review round 2 (found live, g6-r2fix/41): the server answered, but over
+#: the wrong transport -- plain HTTP at an https:// address, or a
+#: certificate that isn't trusted. Failures, never 'couldn't be reached'.
+PROVIDER_PROBE_PLAIN_HTTP = "plain_http"
+PROVIDER_PROBE_CERTIFICATE = "certificate"
+#: Model's transport categories (first_run_model_discovery) -> the above.
+_TRANSPORT_PROBE_FAILURES = {
+    "plain HTTP": PROVIDER_PROBE_PLAIN_HTTP,
+    "untrusted certificate": PROVIDER_PROBE_CERTIFICATE,
+}
 
 
 def classify_discovery_failure(
-    discovery_state: str, failure_category: str
+    discovery_state: str, failure_category: str, *, key_sent: bool = True
 ) -> str:
-    """Collapse a discovery UI outcome into the trust-chain's three states.
+    """Collapse a discovery UI outcome into the trust-chain's states.
 
     Args:
         discovery_state: The model step's discovery state string
             ("available", "connection_failed", "listing_unavailable", ...).
         failure_category: The human category rendered with a failure
             ("authentication", "connection error", "request failed", ...).
+        key_sent: Whether the check carried a key (see
+            ``discovery_sends_a_key``).
 
     Returns:
-        PROVIDER_PROBE_AUTH for credential rejections,
+        PROVIDER_PROBE_AUTH for a key the server refused,
+        PROVIDER_PROBE_KEY_REQUIRED for a refusal when no key was sent,
+        PROVIDER_PROBE_SERVER_ERROR for an HTTP error answer ("HTTP 503"),
+        PROVIDER_PROBE_PLAIN_HTTP / PROVIDER_PROBE_CERTIFICATE for a server
+        that answered over the wrong transport,
         PROVIDER_PROBE_CONNECTION for any other failed probe, and
         PROVIDER_PROBE_NONE when discovery did not fail (including
         "listing_unavailable", which is a provider capability, not an
@@ -561,8 +688,136 @@ def classify_discovery_failure(
     if discovery_state != "connection_failed":
         return PROVIDER_PROBE_NONE
     if failure_category == "authentication":
-        return PROVIDER_PROBE_AUTH
-    return PROVIDER_PROBE_CONNECTION
+        return PROVIDER_PROBE_AUTH if key_sent else PROVIDER_PROBE_KEY_REQUIRED
+    if failure_category.startswith("HTTP "):
+        return PROVIDER_PROBE_SERVER_ERROR
+    return _TRANSPORT_PROBE_FAILURES.get(failure_category, PROVIDER_PROBE_CONNECTION)
+
+
+def discovery_sends_a_key(provider_draft: object) -> bool:
+    """Whether model discovery for ``provider_draft`` carries a key.
+
+    The same rule as ``_first_run_discovery_staged_settings``: source "none",
+    or a typed draft with no text, sends an empty key. Without a draft the
+    answer is unknown and counts as sent, so the copy stays the rejected-key
+    wording it always was.
+    """
+    if type(provider_draft) is not FirstRunProviderDraft:
+        return True
+    credential = provider_draft.credential
+    if credential.source == "draft":
+        return bool(_credential_value_for_boundary(credential))
+    return credential.source != "none"
+
+
+class ProbeFailureCopy(NamedTuple):
+    """What each surface says about one failed check ({display}: the provider)."""
+
+    model_line: str  # the Model step's status line
+    provider_line: str  # the Provider step's status while its Next is allowed
+    confirm: str  # the Model step's Next asks this before it moves on
+    provider_notice: str  # pinned on Provider when you come back to it
+    summary_detail: str  # the Summary's Provider row
+
+
+PROBE_FAILURE_COPY: dict[str, ProbeFailureCopy] = {
+    PROVIDER_PROBE_AUTH: ProbeFailureCopy(
+        "Authentication failed — this API key was rejected. Go Back to fix it, "
+        "or enter a model ID below.",
+        "{display} rejected this API key. Update it, or continue anyway.",
+        "The API key failed an authentication check, so this model setup is "
+        "unverified. Continue anyway?",
+        "The last connection check failed: this API key was rejected. Update "
+        "it, or continue anyway.",
+        "saved, but the key failed an authentication check",
+    ),
+    PROVIDER_PROBE_KEY_REQUIRED: ProbeFailureCopy(
+        "{display} needs an API key and none was set. Go Back to add one, or "
+        "enter a model ID below.",
+        "{display} needs an API key and none was set. Add one under "
+        "Authentication, or continue anyway.",
+        "The server needs an API key and none was set, so this model setup is "
+        "unverified. Continue anyway?",
+        "The last connection check failed: the server needs an API key and "
+        "none was set. Add one under Authentication, or continue anyway.",
+        "saved, but the server needs an API key and none was set",
+    ),
+    PROVIDER_PROBE_CONNECTION: ProbeFailureCopy(
+        "",  # the Model step names the server it could not reach
+        "Couldn't discover models for {display}. You can continue anyway.",
+        "The server couldn't be reached, so this model setup is unverified. "
+        "Continue anyway?",
+        "The last connection check couldn't reach the server. Check it's "
+        "running, or continue anyway.",
+        "saved, but the server couldn't be reached when models were checked",
+    ),
+    # TASK-34100.6 review round 2 (R2-02, g6-r2fix/41): a server that answered
+    # is never 'couldn't be reached'; Model's line names it
+    # (first_run_model_discovery.connection_failed_text).
+    PROVIDER_PROBE_SERVER_ERROR: ProbeFailureCopy(
+        "",
+        "{display} answered with an error. Check the server, or continue anyway.",
+        "The server answered with an error, so this model setup is unverified. "
+        "Continue anyway?",
+        "The last connection check got an error answer from the server. Check "
+        "the server, or continue anyway.",
+        "saved, but the server answered with an error when models were checked",
+    ),
+    PROVIDER_PROBE_PLAIN_HTTP: ProbeFailureCopy(
+        "",
+        "{display} speaks plain HTTP — use http:// in its address, or continue "
+        "anyway.",
+        "The server speaks plain HTTP at an https:// address, so this model "
+        "setup is unverified. Continue anyway?",
+        "The last connection check found a plain-HTTP server — change the "
+        "address to http://, or continue anyway.",
+        "saved, but the server speaks plain HTTP — its address needs http://",
+    ),
+    PROVIDER_PROBE_CERTIFICATE: ProbeFailureCopy(
+        "",
+        "{display}'s certificate isn't trusted — add your CA in Settings ▸ "
+        "Network, or continue anyway.",
+        "The server's certificate isn't trusted, so this model setup is "
+        "unverified. Continue anyway?",
+        "The last connection check found a server whose certificate isn't "
+        "trusted — add your CA bundle in Settings ▸ Network, or continue anyway.",
+        "saved, but the server's certificate isn't trusted",
+    ),
+}
+
+
+#: A listing that cannot list (no model list, or a Claude subscription's):
+#: the Model step's status line, over its model ID field.
+MODEL_LISTING_UNAVAILABLE_LINE = (
+    "Model listing unavailable; enter the model ID used by this endpoint."
+)
+#: The same cause on the Provider step, which has no model ID field (as each
+#: ``ProbeFailureCopy`` pairs a ``model_line`` with a ``provider_line``).
+PROVIDER_LISTING_UNAVAILABLE_LINE = (
+    "Model listing unavailable; you can enter the model ID on the next step."
+)
+#: The owner's decision of 2026-10-17 (PR #3144, D2): after a 403 to a check
+#: that sent no key, each line adds that the server may want a key, where the
+#: step's key field is (Provider's Authentication section is below its line;
+#: Model has none, so the key is one step Back).
+PROVIDER_KEYLESS_REFUSAL_HINT = "If this server needs a key, add one under Authentication."
+MODEL_KEYLESS_REFUSAL_HINT = "If this server needs a key, go Back to add one."
+
+
+#: TASK-34100.6 (review provider-03): Back to a keyed provider whose key a
+#: definitive 401 rejected. Next refuses that key there, so the notice never
+#: offers to continue anyway as ``PROVIDER_PROBE_AUTH``'s does.
+PROVIDER_REFUSED_KEY_NOTICE = (
+    "The last connection check failed: this API key was rejected. Update it, "
+    "then continue."
+)
+
+
+def probe_failure_copy(probe_failure: str) -> ProbeFailureCopy:
+    """Copy for a failed check; an unclassified one reads as a connection failure."""
+    return PROBE_FAILURE_COPY.get(
+        probe_failure, PROBE_FAILURE_COPY[PROVIDER_PROBE_CONNECTION]
+    )
 
 
 def probe_failure_summary_detail(probe_failure: str) -> str:
@@ -576,11 +831,20 @@ def probe_failure_summary_detail(probe_failure: str) -> str:
         no failure to describe.
     """
 
-    if probe_failure == PROVIDER_PROBE_AUTH:
-        return "saved, but the key failed an authentication check"
-    if probe_failure == PROVIDER_PROBE_CONNECTION:
-        return "saved, but the server couldn't be reached when models were checked"
-    return ""
+    copy = PROBE_FAILURE_COPY.get(probe_failure)
+    return copy.summary_detail if copy else ""
+
+
+def probe_failure_confirm_text(probe_failure: str) -> str:
+    """Model's 'Continue anyway?' question for a known failure, or ""."""
+    copy = PROBE_FAILURE_COPY.get(probe_failure)
+    return copy.confirm if copy else ""
+
+
+def probe_failure_return_notice(probe_failure: str) -> str:
+    """The notice Provider shows on Back after a failed check, or ""."""
+    copy = PROBE_FAILURE_COPY.get(probe_failure)
+    return copy.provider_notice if copy else ""
 
 
 def apply_probe_failure_to_summary_rows(
@@ -783,6 +1047,34 @@ def _api_settings_entry_for_provider(
     return {}
 
 
+def _summary_key_counts(
+    settings: Mapping[str, object], environ: Mapping[str, str]
+) -> bool:
+    """``any_provider_configured``'s per-provider test, under ``credential_source``.
+
+    ``"none"`` counts nothing, ``"stored"`` only the table's key,
+    ``"environment"`` only the variable it names; unset, either (the offer
+    gate's rule, with no default variable added).
+    """
+    from tldw_chatbook.Chat.provider_readiness import (
+        configured_provider_credential_source,
+    )
+
+    source = configured_provider_credential_source(settings)
+    if source == "none":
+        return False
+    if source != "environment" and _is_real_provider_api_key(settings.get("api_key")):
+        return True
+    if source == "stored":
+        return False
+    env_var = settings.get("api_key_env_var")
+    return (
+        isinstance(env_var, str)
+        and bool(env_var.strip())
+        and _is_real_provider_api_key(environ.get(env_var.strip()))
+    )
+
+
 def provider_summary_configured(
     app_config: Mapping[str, object], environ: Mapping[str, str]
 ) -> bool:
@@ -843,8 +1135,18 @@ def provider_summary_configured(
     Provider without touching it this time, will still see this row read
     off whatever endpoint survives from that earlier run for whatever
     provider is currently named in ``chat_defaults.provider``.
+
+    Review RR1-01 (TASK-34100.13): unlike the offer gate, a key counts here
+    only where the provider's own ``credential_source`` allows it, as
+    readiness and the Speech row resolve it. ``credential_source = "stored"``
+    with nothing stored read "✓ Provider" off an environment key the send
+    never uses, directly above the Speech row's "no OpenAI key is available".
     """
-    if any_provider_configured(app_config, environ):
+    api_settings = app_config.get("api_settings")
+    if isinstance(api_settings, Mapping) and any(
+        isinstance(settings, Mapping) and _summary_key_counts(settings, environ)
+        for settings in api_settings.values()
+    ):
         return True
     if not (
         _wizard_flag(app_config, SETUP_STARTED_KEY)
@@ -934,6 +1236,8 @@ STEP_VOICE = "voice"
 STEP_RAG = "rag"
 STEP_SPEECH = "speech"
 STEP_TOOLS = "tools"
+#: Retired by TASK-34100.13 (fulltrack-05): the Notes step configured nothing.
+#: Kept only so drafts saved at it still resume (see ``_RETIRED_DRAFT_STEPS``).
 STEP_NOTES = "notes"
 STEP_APPEARANCE = "appearance"
 STEP_PROTECT = "protect-keys"
@@ -947,7 +1251,6 @@ STEP_TITLES: Mapping[str, str] = {
     STEP_RAG: "RAG",
     STEP_SPEECH: "Speech",
     STEP_TOOLS: "Tools",
-    STEP_NOTES: "Notes",
     STEP_APPEARANCE: "Style",
     STEP_PROTECT: "Protect",
     STEP_SUMMARY: "Summary",
@@ -960,7 +1263,36 @@ class SetupProgressItem:
 
     step_id: str
     title: str
-    state: Literal["active", "complete", "upcoming", "attention"]
+    state: Literal["active", "complete", "upcoming", "attention", "not_needed", "skipped"]
+
+
+#: A visited step that had nothing to do (TASK-34100.4: Protect with no key
+#: in config.toml). It renders '–', never the ✓ users read as "done and OK".
+PROGRESS_NOT_NEEDED = "not_needed"
+#: The states of a visited step; their connector draws as travelled.
+VISITED_PROGRESS_STATES = frozenset({"complete", "attention", PROGRESS_NOT_NEEDED, "skipped"})
+PROGRESS_GLYPHS: Mapping[str, str] = {
+    "complete": "✓",
+    "attention": "!",
+    PROGRESS_NOT_NEEDED: "–",
+    "skipped": "–",
+}
+
+
+def progress_glyph(state: str, index: int) -> str:
+    """The tracker's number-box text for one step.
+
+    ✓ for a completed step, ! for one that needs attention (TASK-21143), –
+    for one that had nothing to do (TASK-34100.4), else the 1-based number.
+
+    Args:
+        state: The item's progress state.
+        index: The item's 0-based position on the track.
+
+    Returns:
+        The glyph or step number to render.
+    """
+    return PROGRESS_GLYPHS.get(state, str(index + 1))
 
 
 # TASK-1301: Speech transcription joins the FULL track only, right after RAG
@@ -974,7 +1306,6 @@ _FULL_TRACK = (
     STEP_RAG,
     STEP_SPEECH,
     STEP_TOOLS,
-    STEP_NOTES,
     STEP_APPEARANCE,
     STEP_PROTECT,
     STEP_SUMMARY,
@@ -1001,15 +1332,54 @@ _SETUP_DRAFT_FIELD_TYPES: Mapping[str, Mapping[str, type]] = {
         "speed": float,
         "sample_text": str,
         "use_as_default": bool,
+        "preset": str,
     },
-    STEP_RAG: {"embedding_model": str},
+    STEP_RAG: {"auto_retrieve": bool},
     STEP_SPEECH: {},
     STEP_TOOLS: {},
-    STEP_NOTES: {},
-    STEP_APPEARANCE: {"theme": str, "splash_card": str},
+    STEP_APPEARANCE: {
+        "theme": str,
+        "startup": str,
+        "reduce_motion": bool,
+        "ascii_glyphs": bool,
+    },
     STEP_PROTECT: {"encryption_enabled": bool},
     STEP_SUMMARY: {},
 }
+
+
+#: TASK-34100.13: steps that left the tracks, mapped to the step a draft
+#: saved at them resumes on. Their values are dropped, not rejected, so an
+#: upgrade mid-setup keeps every other choice.
+_RETIRED_DRAFT_STEPS: Mapping[str, str] = {STEP_NOTES: STEP_APPEARANCE}
+
+#: TASK-34100.13: draft fields whose control left a step (the RAG step's
+#: embedding-model picker, the Appearance step's splash-card gallery).
+_RETIRED_DRAFT_FIELDS: Mapping[str, frozenset[str]] = {
+    STEP_RAG: frozenset({"embedding_model"}),
+    STEP_APPEARANCE: frozenset({"splash_card"}),
+}
+
+
+def _without_retired_draft_parts(
+    active_step_id: object, values: object
+) -> tuple[object, object]:
+    """Map a retired active step forward and drop retired steps and fields."""
+    if isinstance(active_step_id, str):
+        active_step_id = _RETIRED_DRAFT_STEPS.get(active_step_id, active_step_id)
+    if not isinstance(values, Mapping):
+        return active_step_id, values
+    cleaned: dict[object, object] = {}
+    for step_id, step_values in values.items():
+        if step_id in _RETIRED_DRAFT_STEPS:
+            continue
+        retired = _RETIRED_DRAFT_FIELDS.get(step_id) if isinstance(step_id, str) else None
+        if retired and isinstance(step_values, Mapping):
+            step_values = {
+                name: value for name, value in step_values.items() if name not in retired
+            }
+        cleaned[step_id] = step_values
+    return active_step_id, cleaned
 
 
 @dataclass(frozen=True, slots=True)
@@ -1080,6 +1450,7 @@ def _validated_setup_draft(
         return None
     if track not in (TRACK_QUICK, TRACK_FULL):
         return None
+    active_step_id, values = _without_retired_draft_parts(active_step_id, values)
     if not isinstance(active_step_id, str):
         return None
     allowed_steps = active_step_ids(str(track), key_entered=True)
@@ -1249,10 +1620,15 @@ def setup_recovery_action(
 
 WIZARD_OWNED_SECTIONS = frozenset(
     {
+        # TASK-34100.13: no "embedding_config" -- the Search step writes
+        # [chat_defaults] rag_auto_retrieve_on_send, the key RAG and Console
+        # actually read, and nothing writes the legacy embedding table.
         "chat_defaults",
-        "embedding_config",
         "tools",
-        "notes",
+        # TASK-34100.13: "appearance" for the Appearance step's comfort
+        # settings (reduce_motion, ascii_glyphs); no "notes" -- nothing in
+        # setup writes it since the Notes step left the Full track.
+        "appearance",
         "general",
         # TASK-21146 (UAT H-1): the Summary step records the online
         # model-list consent answer through the exact [model_catalog]
@@ -1260,6 +1636,9 @@ WIZARD_OWNED_SECTIONS = frozenset(
         "model_catalog",
         "splash_screen",
         "transcription",
+        # TASK-34100.13 (voice-speech-15): the Speech step's cloud choice
+        # points remote Whisper at OpenAI (the key stays the provider's).
+        "transcription.remote_whisper",
         "provider_setup.confirmed",
         WIZARD_STATE_SECTION,
     }
@@ -1289,6 +1668,7 @@ def setup_attention_ids(
     wizard_data: Mapping[str, object] | None,
     *,
     probe_failed: bool = False,
+    provider_warned: bool = False,
 ) -> frozenset[str]:
     """Which visited steps must not wear the completion tick.
 
@@ -1309,6 +1689,10 @@ def setup_attention_ids(
             non-mapping (or missing step) counts as unconfigured.
         probe_failed: Whether the provider probe demonstrably failed, which
             flags both steps regardless of what was configured.
+        provider_warned: Whether Provider's own check ended in a warning
+            that never blocks -- an HTTP 403 to the listing (TASK-34100.6
+            review v3r1, G6-BV3-03). Flags Provider only: Model's model ID
+            is the user's and stays ✓ once set.
 
     Returns:
         frozenset[str]: Step ids that must render the attention marker
@@ -1327,6 +1711,8 @@ def setup_attention_ids(
     flagged: set[str] = set()
     if probe_failed:
         flagged.update({STEP_PROVIDER, STEP_MODEL})
+    if provider_warned:
+        flagged.add(STEP_PROVIDER)
     if not _configured(STEP_PROVIDER, "provider_key"):
         flagged.add(STEP_PROVIDER)
     if not _configured(STEP_MODEL, "model_id"):
@@ -1334,18 +1720,105 @@ def setup_attention_ids(
     return frozenset(flagged)
 
 
+def setup_not_needed_ids(
+    wizard_data: Mapping[str, object] | None,
+) -> frozenset[str]:
+    """Visited steps that left nothing done, so they wear '–' not ✓.
+
+    TASK-34100.4 (protect-summary-06): Protect with no key in config.toml
+    (nothing saved, keys only in environment variables, or a typed key that
+    was never saved) used to tick ✓ as if the keys were protected. Review
+    round 1 (R1-F7): so did keys kept as plain text, and a session resumed
+    past Protect, whose checkpoint keeps only ``encryption_enabled``.
+
+    Args:
+        wizard_data: Collected per-step values, keyed by step id.
+
+    Returns:
+        ``{STEP_PROTECT}`` unless its record says the keys are encrypted,
+        else an empty set.
+    """
+    from tldw_chatbook.UI.Wizards.first_run_protect_state import PROTECT_UNTICKED
+
+    values = wizard_data if isinstance(wizard_data, Mapping) else {}
+    protect = values.get(STEP_PROTECT)
+    if not isinstance(protect, Mapping):
+        return frozenset()
+    kind = protect.get("protect_state")
+    if kind in PROTECT_UNTICKED or (
+        kind is None and protect.get("encryption_enabled") is False
+    ):
+        return frozenset({STEP_PROTECT})
+    return frozenset()
+
+
+def setup_skipped_ids(wizard_data: Mapping[str, object] | None) -> frozenset[str]:
+    """Steps the user deliberately skipped, shown as "–" rather than "!".
+
+    TASK-34100.6 (review new-provider-01): skipping Provider -- Enter in the
+    empty key field, Next with no key, or 'Skip — connect later' -- leaves
+    nothing for Model to save either, so both read as skipped.
+
+    Args:
+        wizard_data: Collected per-step values, keyed by step id.
+
+    Returns:
+        frozenset[str]: Provider and Model when Provider recorded a skip.
+    """
+    values = wizard_data if isinstance(wizard_data, Mapping) else {}
+    provider = values.get(STEP_PROVIDER)
+    if isinstance(provider, Mapping) and provider.get("skipped") is True:
+        return frozenset({STEP_PROVIDER, STEP_MODEL})
+    return frozenset()
+
+
+def setup_progress_items(
+    active_ids: tuple[str, ...],
+    current_index: int,
+    wizard_data: Mapping[str, object] | None,
+    *,
+    probe_failed: bool = False,
+    provider_warned: bool = False,
+) -> tuple[SetupProgressItem, ...]:
+    """The tracker rows the container renders, from what each step recorded.
+
+    Args:
+        active_ids: The resolved active step ids.
+        current_index: The active step's position on that track.
+        wizard_data: Collected per-step values, keyed by step id.
+        probe_failed: Whether the provider probe demonstrably failed.
+        provider_warned: Whether Provider has a nonblocking check warning.
+
+    Returns:
+        The rows, with attention ('!') and nothing-to-do ('–') applied.
+    """
+    return build_setup_progress(
+        active_ids,
+        current_index,
+        attention_ids=setup_attention_ids(
+            wizard_data, probe_failed=probe_failed, provider_warned=provider_warned
+        ),
+        not_needed_ids=setup_not_needed_ids(wizard_data),
+        skipped_ids=setup_skipped_ids(wizard_data),
+    )
+
+
 def build_setup_progress(
     active_ids: tuple[str, ...],
     current_index: int,
     attention_ids: frozenset[str] | set[str] = frozenset(),
+    not_needed_ids: frozenset[str] | set[str] = frozenset(),
+    skipped_ids: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[SetupProgressItem, ...]:
     """Project a resolved setup path into display-ready progress rows.
 
     TASK-21143 (UAT N-7): a visited step whose probe demonstrably failed
     must not wear the ✓ users read as "this part is OK" — ``attention_ids``
     downgrades those completed steps to the "attention" state (rendered as
-    an amber "!"). Only completed steps downgrade: the active step keeps
-    its position marker, upcoming steps have nothing to report on yet.
+    an amber "!"). TASK-34100.4: ``not_needed_ids`` marks completed steps
+    that had nothing to do as "not_needed" (rendered '–'); attention wins.
+    Only completed steps change: the active step keeps its position marker,
+    upcoming steps have nothing to report on yet.
     """
 
     unknown_ids = tuple(step_id for step_id in active_ids if step_id not in STEP_TITLES)
@@ -1357,7 +1830,11 @@ def build_setup_progress(
 
     def state_for(index: int, step_id: str) -> str:
         if index < active_index:
-            return "attention" if step_id in attention_ids else "complete"
+            if step_id in skipped_ids:
+                return "skipped"
+            if step_id in attention_ids:
+                return "attention"
+            return PROGRESS_NOT_NEEDED if step_id in not_needed_ids else "complete"
         return "active" if index == active_index else "upcoming"
 
     return tuple(
@@ -1449,7 +1926,7 @@ def curated_models_for_provider(
         return []
     direct = catalog.get(provider_value)
     if direct:
-        return list(direct)
+        return _real_model_ids(direct)
     from tldw_chatbook.Chat.provider_readiness import provider_config_key
 
     target_key = provider_config_key(provider_value)
@@ -1457,20 +1934,26 @@ def curated_models_for_provider(
         return []
     for name, models in catalog.items():
         if provider_config_key(str(name)) == target_key:
-            return list(models)
+            return _real_model_ids(models)
     return []
 
 
-def build_rag_commit(*, default_model_id: str) -> dict[str, dict[str, Any]]:
-    """Mutation for the RAG step.
+#: Template placeholders the ``[providers]`` table ships for engines whose
+#: models the user names (``Llama_cpp = ["None"]``); never offered as models.
+_PLACEHOLDER_MODEL_IDS = frozenset({"none", "null"})
 
-    Args:
-        default_model_id: The chosen default embedding model id.
 
-    Returns:
-        The section/value mapping to persist under ``embedding_config``.
+def _real_model_ids(models: Any) -> list[str]:
+    """Drop blank and placeholder entries from a curated model list.
+
+    TASK-34100.6 folded defect (a): llama.cpp's shipped ``["None"]`` rendered
+    as a pickable 'None (recommended)' model on the Model step.
     """
-    return {"embedding_config": {"default_model_id": default_model_id}}
+    return [
+        str(model)
+        for model in models
+        if str(model).strip() and str(model).strip().casefold() not in _PLACEHOLDER_MODEL_IDS
+    ]
 
 
 def build_tools_commit(*, gate_values: Mapping[str, bool]) -> dict[str, dict[str, Any]]:
@@ -1505,49 +1988,6 @@ def tools_commit_delta(
         for key, value in gate_values.items()
         if bool(value) != bool(current_gates.get(key, False))
     }
-
-
-
-def build_appearance_commit(
-    *,
-    default_theme: str | None,
-    splash_card: str | None = None,
-    reset_splash_to_random: bool = False,
-) -> dict[str, dict[str, Any]]:
-    """Mutation for the appearance step.
-
-    Bug-2 fix: both ``default_theme`` and the splash-card write are now
-    each individually optional, so the caller (``AppearanceStep.commit()``)
-    can build a delta-aware commit -- e.g. a rerun that only changes the
-    splash card omits ``general.default_theme`` entirely instead of
-    rewriting it back to a (possibly stale) fallback value.
-
-    Args:
-        default_theme: Theme name to persist under
-            ``general.default_theme``, or falsy (``None``/``""``) to omit
-            that key entirely -- e.g. the chosen theme matches what is
-            already persisted, so nothing needs to change.
-        splash_card: A specific card name to persist under
-            ``splash_screen.card_selection``, or falsy to leave that key
-            out (e.g. nothing was chosen, or "Surprise me" was picked --
-            see ``reset_splash_to_random``).
-        reset_splash_to_random: When True and ``splash_card`` is falsy,
-            write ``splash_screen.card_selection = "random"``. This is the
-            explicit "Surprise me" choice over a previously persisted
-            specific card, which otherwise has no truthy value of its own
-            to signal that a write is even needed.
-
-    Returns:
-        The section/value mapping to persist; empty where nothing changed.
-    """
-    commit: dict[str, dict[str, Any]] = {}
-    if default_theme:
-        commit["general"] = {"default_theme": default_theme}
-    if splash_card:
-        commit["splash_screen"] = {"card_selection": splash_card}
-    elif reset_splash_to_random:
-        commit["splash_screen"] = {"card_selection": "random"}
-    return commit
 
 
 def build_wizard_state_commit(
@@ -1668,8 +2108,7 @@ _TEMPLATE_DEFAULT_THEME = "textual-dark"
 #: Shipped template defaults that get merged into app_config at load time.
 #: Like `_TEMPLATE_DEFAULT_THEME`, their mere presence is not a user choice
 #: (task-2724: a Ctrl+N-only walk rendered "✓ Default model — gpt-5.6-terra"
-#: and "✓ RAG — embedding model: e5-small-v2" beneath "✗ Provider").
-_TEMPLATE_DEFAULT_RAG_MODEL = "e5-small-v2"
+#: beneath "✗ Provider").
 _TEMPLATE_DEFAULT_MODEL = "gpt-5.6-terra"
 
 
@@ -1732,8 +2171,7 @@ def read_provider_secret_presence(
     explicit_source = (
         credential_source.strip().lower()
         if type(credential_source) is str
-        and credential_source.strip().lower()
-        in {"none", "stored", "environment"}
+        and credential_source.strip().lower() in {"none", "stored", "environment"}
         else None
     )
     env_var_raw = settings.get("api_key_env_var")
@@ -1761,6 +2199,80 @@ def read_provider_secret_presence(
     )
 
 
+def theme_is_custom(theme: str) -> bool:
+    """Whether a saved theme is a choice rather than the template default (or unset)."""
+    return bool(theme and theme != _TEMPLATE_DEFAULT_THEME)
+
+
+def full_config_sections(
+    app_config: Mapping[str, object], *names: str
+) -> dict[str, dict[str, object]]:
+    """Sections a step must read from the full TOML, with mirrored saves on top.
+
+    TASK-34100.13: ``app.app_config`` is ``load_settings()``'s projection. It
+    carries no ``[tools]`` or ``[splash_screen]`` table of its own (so a
+    re-run after a restart showed every tool switch off and "Surprise me" as
+    the card); the full TOML rides along as ``COMPREHENSIVE_CONFIG_RAW``.
+    Values the wizard saved this run are mirrored into ``app_config`` and win.
+
+    Args:
+        app_config: The app's in-memory config.
+        *names: Section names to read.
+
+    Returns:
+        ``{name: merged_section}`` for every requested name.
+    """
+    raw = app_config.get("COMPREHENSIVE_CONFIG_RAW") if isinstance(app_config, Mapping) else None
+    raw = raw if isinstance(raw, Mapping) else {}
+    view: dict[str, dict[str, object]] = {}
+    for name in names:
+        merged: dict[str, object] = {}
+        for source in (raw.get(name), app_config.get(name)):
+            if isinstance(source, Mapping):
+                merged.update(source)
+        view[name] = merged
+    return view
+
+
+def wizard_config_sections(
+    wizard: object, *names: str
+) -> dict[str, dict[str, object]]:
+    """Sections a step reads: the config file as it is now, under the app's wizard.
+
+    Review F8 (TASK-34100.13): ``COMPREHENSIVE_CONFIG_RAW`` is the TOML as it
+    was at launch, and ``app_config``'s own tables are launch-time copies too
+    (the MCP hub's gate switches write only the file). A same-session re-run
+    after changing a gate in MCP ▸ Tool gates or a setting in Settings ▸
+    Splash Screen showed the launch state. Under the app's own wizard
+    (``reads_live_config``) a step reads ``load_cli_config_and_ensure_
+    existence()``: a warm cache every in-app save refreshes and an external
+    edit invalidates. This run's saves are already in it -- the wizard writes
+    before it mirrors into ``app_config``. Any other host (a step mounted on
+    its own, a test double) reads ``full_config_sections``.
+
+    Args:
+        wizard: The step's wizard.
+        *names: Section names to read.
+
+    Returns:
+        ``{name: section}`` for every requested name.
+    """
+    app_config = getattr(getattr(wizard, "app_instance", None), "app_config", None)
+    app_config = app_config if isinstance(app_config, Mapping) else {}
+    if getattr(type(wizard), "reads_live_config", False) is not True:
+        return full_config_sections(app_config, *names)
+    from tldw_chatbook.config import load_cli_config_and_ensure_existence
+
+    try:
+        live = load_cli_config_and_ensure_existence()
+    except Exception:  # noqa: BLE001 -- a step must still render
+        return full_config_sections(app_config, *names)
+    return {
+        name: dict(live[name]) if isinstance(live.get(name), Mapping) else {}
+        for name in names
+    }
+
+
 def read_wizard_prefill(app_config: Mapping[str, object]) -> WizardPrefill:
     chat_defaults = _section(app_config, "chat_defaults")
     general = _section(app_config, "general")
@@ -1777,6 +2289,39 @@ def read_wizard_prefill(app_config: Mapping[str, object]) -> WizardPrefill:
     )
 
 
+def _voice_summary_row(app_config: Mapping[str, object]) -> "SummaryRow":
+    """TASK-32959: read back what the Voice step saved.
+
+    Only the raw ``[app_tts]`` table counts: the loaded settings back-fill
+    ``default_provider = "openai"`` when nothing was saved, which must not
+    read as the user's choice. TASK-34100.8 (voice-speech-06): the row names
+    service, model and voice -- "OpenAI · tts-1-hd · shimmer". Review round 1:
+    it names the voice replies use (an OpenAI-slot endpoint with no
+    default_provider IS that voice), names an endpoint saved beside another
+    provider's default as extra, and gives the old wizard's unspeakable
+    PocketTTS write no tick.
+    """
+    from tldw_chatbook.UI.Wizards import first_run_voice_prefill as voice_prefill
+
+    saved = voice_prefill.saved_voice_from_config(_section(app_config, "app_tts"))
+    if saved is None:
+        return SummaryRow("Voice", ROW_DEFAULT, "not set up (optional)")
+    if saved.legacy:
+        return SummaryRow(
+            "Voice", ROW_ATTENTION, voice_prefill.legacy_summary_detail()
+        )
+    label = voice_prefill.voice_label(saved)
+    if saved.other_provider:
+        extra = (
+            f"; {voice_prefill.service_name(saved.slot_preset, saved.draft.endpoint)}"
+            " also saved"
+            if saved.slot_preset
+            else ""
+        )
+        return SummaryRow("Voice", ROW_CONFIGURED, f"{label} (default voice){extra}")
+    return SummaryRow("Voice", ROW_CONFIGURED, label)
+
+
 def build_summary_rows(
     app_config: Mapping[str, object],
     environ: Mapping[str, str],
@@ -1784,6 +2329,9 @@ def build_summary_rows(
     rag_deps_installed: bool,
     speech_installed: bool = False,
     speech_runtime_installed: bool = False,
+    rag_model: Any = None,
+    themes: Mapping[str, Any] | None = None,
+    installed_stt: tuple[str, ...] = (),
 ) -> tuple[SummaryRow, ...]:
     """Build the summary matrix strictly from persisted config.
 
@@ -1811,6 +2359,15 @@ def build_summary_rows(
             itself now says "runtime not installed" -- the two must agree.
             Defaults to False (conservative: unknown runtime state reads as
             not-ready, matching ``speech_installed``'s own default bias).
+        rag_model: TASK-34100.13 -- the ``EmbeddingModelFacts`` RAG resolves
+            from its active profile (``first_run_rag_state``), resolved off
+            the loop by the caller like ``speech_installed``; ``None`` when
+            unknown, and the Search row then names only the flag.
+        themes: TASK-34100.13 -- the app's registered themes, for the Theme
+            row's tone tag ("Nord · dark"); Textual's built-ins otherwise.
+        installed_stt: TASK-34100.13 -- the local speech engines whose
+            runtime imports (``installed_local_providers()``, resolved by the
+            caller), so the Speech row can name one already in use.
 
     Returns:
         Ordered tuple of SummaryRow for the Summary step to render.
@@ -1821,28 +2378,36 @@ def build_summary_rows(
     # docstring for why the two deliberately disagree on a bare, wizard-
     # committed endpoint (the one-click "Use this server" path).
     provider_ok = provider_summary_configured(app_config, environ)
-    tools_on = [key for key, value in prefill.tool_gates if value]
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        summarize_tool_surface,
+        tool_surface_detail,
+    )
+
+    # TASK-34100.5.3: the row names exactly the tools plain Console chat is
+    # offered -- the light set, each tool switched on, or the full agent
+    # surface -- read from the same config the send reads. TASK-34100.13's
+    # fulltrack-02 derivation from all_tool_gates() was folded into this one
+    # reading in the rebase onto it (one posture, never two).
+    tool_surface = summarize_tool_surface(app_config)
     encryption_on = coerce_wizard_flag(
         _section(app_config, "encryption").get("enabled")
     )
-    rag_model = str(
-        _section(app_config, "embedding_config").get("default_model_id") or ""
-    )
+    # TASK-34100.13 (fulltrack-01): built from what RAG and Console read --
+    # the auto-retrieve flag and the active profile's embedding model --
+    # never from the legacy [embedding_config] default_model_id.
+    from tldw_chatbook.UI.Wizards import first_run_rag_state as rag_state
 
-    if not rag_deps_installed:
-        rag_row = SummaryRow(
-            "RAG", ROW_DEFAULT, "optional — embeddings deps not installed"
-        )
-    elif rag_model and rag_model != _TEMPLATE_DEFAULT_RAG_MODEL:
-        rag_row = SummaryRow("RAG", ROW_CONFIGURED, f"embedding model: {rag_model}")
-    elif rag_model:
-        # The untouched template value — matches the header's "RAG off"
-        # sentence instead of contradicting it (task-2724).
-        rag_row = SummaryRow(
-            "RAG", ROW_DEFAULT, f"off by default — embedding model {rag_model}"
-        )
-    else:
-        rag_row = SummaryRow("RAG", ROW_DEFAULT, "no embedding model selected")
+    auto_retrieve = rag_state.read_auto_retrieve(app_config)
+    search_detail = rag_state.search_summary_detail(
+        auto_retrieve=auto_retrieve,
+        facts=rag_model,
+        extras_installed=rag_deps_installed,
+    )
+    # AC#5: a saved "automatic" that cannot run without the extras is no tick.
+    automatic_state = ROW_CONFIGURED if rag_deps_installed else ROW_ATTENTION
+    rag_row = SummaryRow(
+        "Search", automatic_state if auto_retrieve else ROW_DEFAULT, search_detail
+    )
 
     if prefill.model_id and provider_ok:
         model_row = SummaryRow("Default model", ROW_CONFIGURED, prefill.model_id)
@@ -1862,15 +2427,46 @@ def build_summary_rows(
         # merged template default, not a choice (task-2724).
         model_row = SummaryRow("Default model", ROW_DEFAULT, "not selected")
 
-    theme_is_custom = bool(
-        prefill.default_theme and prefill.default_theme != _TEMPLATE_DEFAULT_THEME
+    custom_theme = theme_is_custom(prefill.default_theme)
+    from tldw_chatbook.UI.Wizards import first_run_appearance_state as look
+
+    startup_changed, startup_detail = look.startup_summary(
+        _section(app_config, "splash_screen"), _section(app_config, "appearance")
     )
 
+    # TASK-34100.4 AC #5: a line about changing this later names the
+    # Settings Encryption card, never a bare category.
+    from tldw_chatbook.UI.Wizards.first_run_protect_state import (
+        encryption_card_path,
+        plaintext_secret_paths,
+        stranded_fix_page,
+        stranded_secret_paths,
+    )
+
+    stranded = () if encryption_on else stranded_secret_paths(app_config)
     if encryption_on:
-        encryption_row = SummaryRow("Key encryption", ROW_CONFIGURED, "")
-    elif stored_plaintext_key_present(app_config):
         encryption_row = SummaryRow(
-            "Key encryption", ROW_ATTENTION, "API keys are stored as plain text"
+            "Key encryption",
+            ROW_CONFIGURED,
+            f"on — change the password or turn it off in {encryption_card_path()}",
+        )
+    elif stranded:
+        # Review v5r1 (R1-4): "off" hid a key stuck under an earlier password;
+        # encrypting is refused until it is re-entered or cleared.
+        encryption_row = SummaryRow(
+            "Key encryption",
+            ROW_ATTENTION,
+            "off — a saved key is still encrypted with an earlier password and "
+            f"can't be read; re-enter or clear it in {stranded_fix_page(stranded)}",
+        )
+    elif plaintext_secret_paths(app_config):
+        # Review round 1 (R1-F1): the same secrets Protect offers to encrypt
+        # (a legacy `[API]` key or a custom endpoint's key included).
+        encryption_row = SummaryRow(
+            "Key encryption",
+            ROW_ATTENTION,
+            "API keys are stored as plain text — encrypt them in "
+            f"{encryption_card_path()}",
         )
     else:
         encryption_row = SummaryRow("Key encryption", ROW_DEFAULT, "off")
@@ -1892,7 +2488,33 @@ def build_summary_rows(
     speech_configured = (
         speech_prefill.provider_id == routing_policy().parakeet_provider_id
     )
-    if not speech_configured:
+    from tldw_chatbook.UI.Wizards import first_run_speech_engine as engines
+
+    remote = _section(_section(app_config, "transcription"), "remote_whisper")
+    if (
+        speech_prefill.provider_id == engines.REMOTE_WHISPER_PROVIDER
+        and coerce_wizard_flag(remote.get("enabled"))
+    ):
+        # TASK-34100.13 (voice-speech-15): the Speech step's cloud choice,
+        # or a Whisper server of the user's own (named by host, review R1).
+        # Review LV1-F1: OpenAI's endpoint with no key to send is no tick.
+        keyless = engines.saved_openai_whisper_lacks_key(
+            _section(app_config, "transcription"), app_config, environ
+        )
+        speech_row = SummaryRow(
+            "Speech transcription",
+            ROW_ATTENTION if keyless else ROW_CONFIGURED,
+            engines.CLOUD_NO_KEY_SUMMARY if keyless else engines.remote_whisper_summary(remote),
+        )
+    elif not speech_configured and speech_prefill.provider_id in installed_stt:
+        # An engine already installed here (the template's platform pick, or
+        # the step's "Already available" choice): name it, claim nothing.
+        speech_row = SummaryRow(
+            "Speech transcription",
+            ROW_DEFAULT,
+            f"{engines.engine_display_name(speech_prefill.provider_id)} on this computer",
+        )
+    elif not speech_configured:
         speech_row = SummaryRow(
             "Speech transcription", ROW_DEFAULT, "not set up (optional)"
         )
@@ -1931,8 +2553,6 @@ def build_summary_rows(
         raw_name = chat_defaults.get("provider")
         if isinstance(raw_name, str):
             provider_name = raw_name.strip()
-    from tldw_chatbook.Agents.builtin_tool_gate import TOOL_GATES_PANE_PATH
-
     return (
         SummaryRow(
             "Provider",
@@ -1942,34 +2562,97 @@ def build_summary_rows(
         model_row,
         rag_row,
         speech_row,
+        _voice_summary_row(app_config),
+        # TASK-34100.13 (fulltrack-02): never a count of truthy [tools] keys
+        # and never "all off" -- the same reading as the Tools step's posture
+        # and the Quick note. task-32289/32284: the detail still names
+        # TOOL_GATES_PANE_PATH, the one place every gate lives.
         SummaryRow(
             "Tools",
-            ROW_CONFIGURED if tools_on else ROW_DEFAULT,
-            f"{len(tools_on)} enabled"
-            if tools_on
-            # task-32289 AC#1: name the destination -- Quick setup never
-            # shows the Tools step, and a Full-setup user who left every
-            # switch off has the same "nothing is enabled" state, so one
-            # detail string covers both without threading `track` through.
-            # task-32284 (Qodo #2600 #17): the path comes from
-            # `TOOL_GATES_PANE_PATH`, never retyped. The shortened
-            # "MCP ▸ Servers ▸ Tool gates" written here omitted the
-            # built-in server ROW, and the pane only exists inside that
-            # row's detail view -- so the breadcrumb did not lead anywhere.
-            else f"all off; turn them on under {TOOL_GATES_PANE_PATH}",
+            ROW_CONFIGURED if tool_surface.user_turned_on else ROW_DEFAULT,
+            tool_surface_detail(tool_surface),
         ),
+        # TASK-34100.13 (fulltrack-05): text only -- Library has no deep
+        # link to Add from files; "Write your first note" lands in Notes.
+        # Review G13-R1-01: an action pointer, never "not set up" -- sync
+        # roots live in the Library database, which this config never shows.
         SummaryRow(
             "Notes folder sync",
             ROW_DEFAULT,
-            "set up later in Library",
+            "set up in Library ▸ Notes ▸ Add from files…",
         ),
+        # TASK-34100.13 (fulltrack-13): the display name with a tone tag,
+        # the same label the Appearance step's theme rows carry.
         SummaryRow(
             "Theme",
-            ROW_CONFIGURED if theme_is_custom else ROW_DEFAULT,
-            prefill.default_theme or "default",
+            ROW_CONFIGURED if custom_theme else ROW_DEFAULT,
+            look.theme_display_label(
+                prefill.default_theme,
+                dark=look.theme_tone(prefill.default_theme, themes),
+            )
+            if prefill.default_theme
+            else "default",
+        ),
+        # TASK-34100.13 (coverage-15): what the Appearance step's startup and
+        # comfort controls saved.
+        SummaryRow(
+            "Startup and motion",
+            ROW_CONFIGURED if startup_changed else ROW_DEFAULT,
+            startup_detail,
         ),
         encryption_row,
     )
+
+
+def quick_track_defaults_note(app_config: Mapping[str, object]) -> str:
+    """The Quick-track Summary's opening line, true to the tool surface.
+
+    TASK-34100.5.3 (TASK-34100.5 owner question 2): it said "tools off" while
+    plain chat offered the agent surface. The tools part now comes from the
+    same reading as the Tools row.
+
+    TASK-34100.13: the rest is derived too. Search names what Console does
+    with the Library (``[chat_defaults] rag_auto_retrieve_on_send``, the
+    Search row's flag) instead of "RAG off"; the theme is named only while it
+    is the default one (review R6, ``theme_is_custom``); and nothing is said
+    about notes folder sync, whose roots live in the Library's database where
+    config cannot see them (the Summary's own row points there).
+
+    Review G13-R2-01: R6's rule holds for every part. A setting is listed
+    under "Left at recommended defaults" only while it is the default; a
+    saved automatic search is stated on its own, with where to change it.
+    """
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        summarize_tool_surface,
+        tool_surface_phrase,
+    )
+    from tldw_chatbook.UI.Wizards.first_run_rag_state import (
+        SEARCH_SETTINGS_PATH,
+        read_auto_retrieve,
+    )
+
+    summary = summarize_tool_surface(app_config)
+    stated: list[str] = []
+    defaults: list[str] = []
+    if summary.user_turned_on:
+        stated.append(f"Tools as you set them ({tool_surface_phrase(summary)}).")
+    else:
+        defaults.append(tool_surface_phrase(summary))
+    if read_auto_retrieve(app_config):
+        stated.append(
+            "Library searched on every message "
+            f"(change it in {SEARCH_SETTINGS_PATH})."
+        )
+    else:
+        defaults.append("Library searched only when you ask")
+    if not theme_is_custom(read_wizard_prefill(app_config).default_theme):
+        defaults.append("default theme")
+    if defaults:
+        stated.append(
+            f"Left at recommended defaults: {', '.join(defaults)} — "
+            "each lives in Settings when you want it."
+        )
+    return " ".join(stated)
 
 
 def rerun_model_prefill(

@@ -10,7 +10,6 @@ import copy
 import math
 import os
 import selectors
-import struct
 import subprocess
 import sys
 import threading
@@ -22,14 +21,20 @@ from pathlib import Path
 from typing import Self
 
 from tldw_chatbook.DB.private_sqlite_protocol import (
-    MAX_BODY_BYTES,
     PrepareRequest,
     PrepareResult,
     ProtocolError,
-    decode_frame,
     encode_frame,
     is_tts_authority_refusal,
+    read_frame_from,
 )
+
+#: TASK-33620.15.55: macOS has no vfork launch, so a ``close_fds=True`` helper is
+#: forked with the GIL held for the whole fork of this process. ``close_fds=False``
+#: selects ``posix_spawn`` there instead. Every other platform keeps
+#: ``close_fds=True`` and lets ``subprocess`` pick its launch (on Linux a vfork-based
+#: ``fork_exec``, which releases the GIL); Windows launches no helper.
+_SPAWN_WITHOUT_FORK = sys.platform == "darwin"
 
 _LEASE_KINDS = {
     "prepare": "transient",
@@ -363,6 +368,13 @@ class HelperLease:
             # ambient override. Capture before exec, including delayed startup.
             environment = os.environ.copy()
             environment["_TLDW_PRIVATE_SQLITE_PARENT_PID"] = str(os.getpid())
+            # TASK-33620.15.55: on macOS, launch through posix_spawn, not fork
+            # (see _SPAWN_WITHOUT_FORK): every other Python thread, the UI loop
+            # included, stalled for each fork, and a Console send launches 25-55
+            # helpers. Descriptor isolation is unchanged: Python creates
+            # descriptors non-inheritable (PEP 446), the spawn maps the pipes
+            # below onto 0-2, and the entry closes anything else it inherited
+            # before it reads its request.
             lease._child = subprocess.Popen(
                 [
                     sys.executable,
@@ -377,7 +389,7 @@ class HelperLease:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                close_fds=True,
+                close_fds=not _SPAWN_WITHOUT_FORK,
                 bufsize=0,
                 env=environment,
             )
@@ -490,27 +502,20 @@ class HelperLease:
                         continue
                 selector.unregister(outgoing)
                 selector.register(incoming, selectors.EVENT_READ)
-                data = bytearray()
-                expected = 4
-                while len(data) < expected:
-                    if not selector.select(deadline.remaining(phase_cap)):
-                        raise HelperTimeoutError()
-                    deadline.remaining(phase_cap)
-                    try:
-                        part = os.read(incoming, expected - len(data))
-                    except BlockingIOError:
-                        continue
-                    if not part:
-                        if data:
-                            raise HelperProtocolError()
-                        raise HelperUnavailableError()
-                    data.extend(part)
-                    if len(data) == 4 and expected == 4:
-                        length = struct.unpack("!I", data)[0]
-                        if not 0 < length <= MAX_BODY_BYTES:
-                            raise HelperProtocolError()
-                        expected += length
-                response = decode_frame(bytes(data))
+
+                def read_ready(count: int) -> bytes:
+                    while True:
+                        if not selector.select(deadline.remaining(phase_cap)):
+                            raise HelperTimeoutError()
+                        deadline.remaining(phase_cap)
+                        try:
+                            return os.read(incoming, count)
+                        except BlockingIOError:
+                            continue
+
+                response = read_frame_from(read_ready)
+                if response is None:
+                    raise HelperUnavailableError()
                 self._reject_extra_reply(incoming)
                 if response["operation"] != operation or "status" not in response:
                     raise HelperProtocolError()

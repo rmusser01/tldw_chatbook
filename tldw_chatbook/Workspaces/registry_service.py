@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import base64
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
+import inspect
 import json
 from pathlib import Path, PurePosixPath
+import re
 from secrets import token_urlsafe
 import sqlite3
+import sys
 import threading
-from typing import Any, ContextManager, Protocol
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, ContextManager, Protocol
 from uuid import NAMESPACE_URL, RFC_4122, UUID, uuid4, uuid5
+
+if TYPE_CHECKING:
+    from .project_index.models import IndexAuthorityReader, IndexAuthorityFence
+
 
 from loguru import logger
 
@@ -25,7 +33,9 @@ from tldw_chatbook.Chat.rag_scope import (
     serialize_scope,
 )
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.Utils.input_validation import validate_workspace_name
+from tldw_chatbook.Utils.path_validation import fold_path_part
 from tldw_chatbook.Utils.sensitive_paths import find_root_binding_conflict
 
 from .models import (
@@ -247,6 +257,14 @@ class WorkspaceRegistryServiceError(Exception):
     """Base exception for workspace registry failures."""
 
 
+class WorkspaceArchiveConflict(WorkspaceRegistryServiceError):
+    """The captured workspace archive episode or name no longer matches."""
+
+    def __init__(self, workspace_id: str) -> None:
+        super().__init__("Workspace archive state changed. Refresh and try again.")
+        self.workspace_id = workspace_id
+
+
 class WorkspaceNotFound(WorkspaceRegistryServiceError):
     """Raised when a workspace operation targets a missing workspace."""
 
@@ -336,6 +354,111 @@ def _validate_folder_overlap(
             )
 
 
+#: Interpreter command charset for SSH bindings (spec: "Charset
+#: validation, three distinct sets"). The value crosses the remote
+#: command line, so it is one whitespace-free token of basename/path
+#: characters — no shell metacharacters — and must not start with ``-``
+#: (enforced separately in :func:`_validate_ssh_python_interpreter`,
+#: mirroring the locator-component dash rule).
+_SSH_PYTHON_INTERPRETER_RE = re.compile(r"[A-Za-z0-9_./-]+")
+
+
+def _validate_ssh_python_interpreter(value: Any) -> None:
+    """Vet the remote python interpreter command for an SSH binding.
+
+    Args:
+        value: Candidate interpreter command (expected ``str``).
+
+    Raises:
+        WorkspaceRegistryServiceError: If the value is not a string of
+            one or more ``[A-Za-z0-9_./-]`` characters (no spaces or
+            shell metacharacters) or starts with ``-``.
+    """
+    if not isinstance(value, str) or not _SSH_PYTHON_INTERPRETER_RE.fullmatch(value):
+        raise WorkspaceRegistryServiceError(
+            f"Invalid python interpreter {value!r}: allowed charset is "
+            "[A-Za-z0-9_./-] with no spaces"
+        )
+    if value.startswith("-"):
+        raise WorkspaceRegistryServiceError(
+            f"Invalid python interpreter {value!r}: leading '-' is not allowed"
+        )
+
+
+def _ssh_canonical_identity(
+    metadata: Mapping[str, Any],
+) -> tuple[str, int, str | None] | None:
+    """Read a stored SSH binding's canonical identity from its metadata.
+
+    Private helper for the overlap check. Returns ``None`` for rows whose
+    metadata lacks a well-formed identity (hand-edited or foreign writes):
+    such rows cannot be grouped by destination and are skipped rather
+    than crashing admission — the same defensive-read posture as
+    ``binding_exclusion_entries``.
+    """
+    host = metadata.get("canonical_host")
+    port = metadata.get("canonical_port")
+    user = metadata.get("canonical_user")
+    if not isinstance(host, str) or not host:
+        return None
+    if not isinstance(port, int) or isinstance(port, bool):
+        return None
+    if user is not None and not isinstance(user, str):
+        return None
+    return (host, port, user)
+
+
+def _validate_ssh_overlap(
+    identity: tuple[str, int, str | None],
+    path: PurePosixPath,
+    existing_bindings: Sequence[WorkspaceRuntimeBinding],
+) -> None:
+    """Validate that an SSH root does not duplicate or nest existing ones.
+
+    Private helper; keyed on the ``ssh -G``-resolved canonical identity
+    (hostname, port, user) so alias-vs-hostname spellings of one
+    destination collide, while different hosts (or ports) never do.
+    Local-filesystem bindings never participate: the caller passes only
+    SSH bindings, and a remote path never conflicts with a laptop path.
+    Raises WorkspaceRegistryServiceError on duplicate or nesting in
+    either direction.
+    """
+    # Deferred (ADR-097 boot ratchet): the registry loads at UI-ready, the
+    # SSH locator module only when an SSH binding is added or checked.
+    from tldw_chatbook.Tools.remote_binding_locator import (
+        RemoteLocatorError,
+        parse_remote_locator,
+    )
+
+    for binding in existing_bindings:
+        if _ssh_canonical_identity(binding.metadata) != identity:
+            continue
+        try:
+            existing_path = parse_remote_locator(binding.locator).path
+        except RemoteLocatorError:
+            # Defensive: rows are written via locator_string(), so an
+            # unparseable locator means a foreign/hand-edited row; it
+            # cannot be compared and must not crash admission.
+            logger.debug(
+                "ssh binding overlap check skipped an unparseable locator",
+                binding_id=binding.binding_id,
+            )
+            continue
+        if path == existing_path:
+            raise WorkspaceRegistryServiceError(
+                f"{binding.locator} is already bound to this workspace."
+            )
+        if existing_path in path.parents:
+            raise WorkspaceRegistryServiceError(
+                f"{path} is inside the already-bound SSH root {binding.locator}."
+            )
+        if path in existing_path.parents:
+            raise WorkspaceRegistryServiceError(
+                f"The already-bound SSH root {binding.locator} is inside "
+                f"{path}; remove it first."
+            )
+
+
 def validate_folder_binding_path(
     path: str | Path,
     existing_locators: Sequence[str] = (),
@@ -416,7 +539,12 @@ def binding_exclusion_entries(binding: Any) -> tuple[BindingExclusion, ...]:
         path = item.get("path")
         kind = item.get("kind", "directory")
         added_at = item.get("added_at", "")
-        if isinstance(path, str) and path and kind in {"file", "directory"} and isinstance(added_at, str):
+        if (
+            isinstance(path, str)
+            and path
+            and kind in {"file", "directory"}
+            and isinstance(added_at, str)
+        ):
             entries.append(BindingExclusion(path=path, kind=kind, added_at=added_at))
         else:
             dropped += 1
@@ -445,7 +573,12 @@ def _validated_exclusion_relative(binding: Any, path: str) -> PurePosixPath:
     """
     raw = str(path).strip()
     candidate = PurePosixPath(raw)
-    if not raw or raw.startswith("~") or candidate.is_absolute() or ".." in candidate.parts:
+    if (
+        not raw
+        or raw.startswith("~")
+        or candidate.is_absolute()
+        or ".." in candidate.parts
+    ):
         raise WorkspaceRegistryServiceError(
             "Exclusion path must be relative to the binding root."
         )
@@ -457,14 +590,55 @@ def _validated_exclusion_relative(binding: Any, path: str) -> PurePosixPath:
         # ValueError: embedded NUL bytes; RuntimeError: symlink loops.
         # Both must surface as the service's own error contract, not crash
         # the Settings handler with an unexpected exception type.
-        raise WorkspaceRegistryServiceError(
-            "Binding root is not resolvable."
-        ) from exc
+        raise WorkspaceRegistryServiceError("Binding root is not resolvable.") from exc
     if target != resolved_root and resolved_root not in target.parents:
-        raise WorkspaceRegistryServiceError(
-            "Exclusion path escapes the binding root."
-        )
+        raise WorkspaceRegistryServiceError("Exclusion path escapes the binding root.")
     if target == resolved_root:
+        raise WorkspaceRegistryServiceError(
+            "Exclude specific paths; remove the binding to exclude the whole root."
+        )
+    return candidate
+
+
+def _validated_remote_exclusion_relative(binding: Any, path: str) -> PurePosixPath:
+    """Vet one SSH-binding exclusion path LEXICALLY (Task 17, Phase 3c).
+
+    The remote host owns the filesystem, so the laptop resolve/stat in
+    :func:`_validated_exclusion_relative` is structurally impossible:
+    validation reduces to what is decidable from the stored locator —
+    the same relative-text rules (empty/home-relative/absolute/parent-
+    escaping refused) plus a lexical root check against the locator's
+    path component (``.`` names the root; users remove the binding
+    instead).
+
+    Documented choice: NO ping-style validation call at edit time (a
+    probe was considered and declined — add-binding's advisory probe
+    keeps setup offline-safe, and exclusions must match that posture).
+    Real validation is worker-side at apply time: the exclusion rides
+    every request as a serialized relative string and the worker's
+    matcher refuses reads/writes/enumeration under it.
+    """
+    raw = str(path).strip()
+    candidate = PurePosixPath(raw)
+    if (
+        not raw
+        or raw.startswith("~")
+        or candidate.is_absolute()
+        or ".." in candidate.parts
+    ):
+        raise WorkspaceRegistryServiceError(
+            "Exclusion path must be relative to the binding root."
+        )
+    try:
+        from tldw_chatbook.Tools.remote_binding_locator import (
+            RemoteLocatorError,
+            parse_remote_locator,
+        )
+
+        root = parse_remote_locator(str(binding.locator)).path
+    except (RemoteLocatorError, ValueError, TypeError) as exc:
+        raise WorkspaceRegistryServiceError("Binding root is not resolvable.") from exc
+    if candidate == PurePosixPath(".") or root == root / candidate:
         raise WorkspaceRegistryServiceError(
             "Exclude specific paths; remove the binding to exclude the whole root."
         )
@@ -490,6 +664,7 @@ class LocalWorkspaceRegistryService:
         self._id_factory = id_factory or (lambda: f"workspace-link-{uuid4().hex}")
         self._now_factory = now_factory or registry_now_iso
         self._mutation_generation = 0
+        self._project_index_listeners: set[Callable[[str], None]] = set()
         self._change_review_binding_owner: _ChangeReviewBindingOwner | None = None
         self._receipt_token_factory = receipt_token_factory or (
             lambda: token_urlsafe(32)
@@ -499,37 +674,17 @@ class LocalWorkspaceRegistryService:
 
     @property
     def mutation_generation(self) -> int:
-        """Monotonic count of registry display-read mutations (TASK-21118).
+        """Monotonic version for in-process registry display caches.
 
-        Bumped by every mutator that can change what a workspace-record
-        read (``get_active_workspace``, ``get_workspace``,
-        ``list_workspaces``) returns: create, rename, archive, unarchive,
-        set-active, clear-active, and the built-in Default restore.
-        ``ensure_default_workspace`` bumps through those same legs when
-        (and only when) it actually changed something. TASK-22201 widened
-        the contract to the Console context build's whole display read set:
-        runtime-binding mutators (``save_runtime_binding`` — which
-        ``add_folder_binding`` and ``set_folder_binding_access`` route
-        through — ``remove_runtime_binding``, and the Default stale-binding
-        repair) and ``link_membership`` now bump too, so
-        ``list_runtime_bindings`` / ``list_workspace_memberships`` results
-        are also safe to cache against this value.
-        ``set_workspace_scope`` / ``set_change_review_enabled`` write
-        tables outside that read set and deliberately do not bump.
+        Workspace record changes, active/default selection, runtime binding
+        writes/repairs and membership links bump it (TASK-21118/22201).
+        An unchanged Default ensure, scope writes and Change Review consent
+        writes do not affect this display read set.
 
-        This is the invalidation subscription point for read caches: the
-        Console keystroke path memoizes its active-workspace resolution
-        against this value instead of re-reading SQLite ~1.25x per key,
-        and the Console run tick serves its registry display reads from a
-        generation-keyed view instead of ~80 SQLite round-trips per 0.2 s
-        tick (TASK-22201).
-        Every UI seam that changes the active workspace (Console switcher,
-        browser-row open, session switch, Settings "Set active", Library's
-        create modal, archive flows) funnels through these mutators on the
-        one app-level service instance, so comparing generations is
-        equivalent to subscribing to all of them. In-memory only: a
-        different process writing the same registry file is out of scope,
-        as for every other in-process cache over this database.
+        Console keystrokes and run ticks use it to reuse workspace, binding
+        and membership reads instead of repeating SQLite queries. All UI
+        selection changes go through this app-owned service. A different
+        process writing the registry is outside this in-memory cache contract.
         """
         return self._mutation_generation
 
@@ -601,7 +756,9 @@ class LocalWorkspaceRegistryService:
         description: str = "",
         authority: WorkspaceAuthority | str = WorkspaceAuthority.LOCAL_ONLY,
         sync_status: WorkspaceSyncStatus | str = WorkspaceSyncStatus.NOT_CONFIGURED,
-        assistant_defaults: WorkspaceAssistantDefaults | None | object = _OMITTED_ASSISTANT_DEFAULTS,
+        assistant_defaults: WorkspaceAssistantDefaults
+        | None
+        | object = _OMITTED_ASSISTANT_DEFAULTS,
         confirm_read_write: bool = False,
         tool_profile_confirmation_token: str | None = None,
     ) -> WorkspaceRecord:
@@ -717,9 +874,9 @@ class LocalWorkspaceRegistryService:
         try:
             defaults = hook(created)
         except Exception as exc:
-            logger.warning(
-                "Workspace agent provisioning hook failed; error_type={}",
-                type(exc).__name__,
+            # TASK-39060: constant message; the forwarder appends the class.
+            logger.bind(exception_type=type(exc).__name__).warning(
+                "Workspace agent provisioning hook failed"
             )
             return created
         if defaults is None:
@@ -730,9 +887,8 @@ class LocalWorkspaceRegistryService:
                 created.workspace_id, defaults, confirm_read_write=True
             )
         except Exception as exc:
-            logger.warning(
-                "Workspace agent defaults could not be persisted; error_type={}",
-                type(exc).__name__,
+            logger.bind(exception_type=type(exc).__name__).warning(
+                "Workspace agent defaults could not be persisted"
             )
             return created
 
@@ -757,7 +913,7 @@ class LocalWorkspaceRegistryService:
                 """
             params = (0,)
         try:
-            with self.db.connection() as conn:
+            with operation_owned_connection(self.db), self.db.connection() as conn:
                 rows = conn.execute(query, params).fetchall()
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
@@ -768,7 +924,7 @@ class LocalWorkspaceRegistryService:
 
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
         try:
-            with self.db.connection() as conn:
+            with operation_owned_connection(self.db), self.db.connection() as conn:
                 row = conn.execute(
                     """
                     SELECT *
@@ -834,99 +990,128 @@ class LocalWorkspaceRegistryService:
             raise WorkspaceRegistryServiceError("Workspace rename failed.")
         return renamed
 
-    def archive_workspace(self, workspace_id: str) -> WorkspaceRecord:
-        """Archive a workspace, hiding it from listings (TASK-714).
-
-        Conversations and memberships are untouched - archiving only removes
-        the workspace from the switcher/browser. When the archived workspace
-        was active, the built-in Default workspace becomes active so Console
-        always has a real context.
+    def archive_workspace(
+        self, workspace_id: str, *, expected_archive_revision: int | None = None
+    ) -> WorkspaceRecord:
+        """Archive a workspace with an atomic lifecycle revision check.
 
         Args:
             workspace_id: Workspace to archive.
+            expected_archive_revision: Captured revision, or current state when omitted.
 
         Returns:
-            The archived workspace record.
+            The archived record. Conversations and memberships retain their identity.
 
         Raises:
-            WorkspaceNotFound: Unknown or already-archived workspace.
-            WorkspaceRegistryServiceError: Default workspace or storage
-                failure.
+            WorkspaceArchiveConflict: Captured lifecycle state no longer matches.
+            WorkspaceNotFound: Unknown or already-archived workspace without a snapshot.
+            WorkspaceRegistryServiceError: Default workspace or storage failure.
         """
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
         if safe_workspace_id == DEFAULT_WORKSPACE_ID:
             raise WorkspaceRegistryServiceError(
                 "The Default workspace cannot be archived."
             )
-        record = self.get_workspace(safe_workspace_id)
-        if record is None or record.archived:
-            raise WorkspaceNotFound(safe_workspace_id)
-        was_active = record.active
         now = self._now_factory()
         try:
-            with self.db.transaction() as conn:
-                conn.execute(
+            with self.db.transaction(immediate=True) as conn:
+                index_bindings = tuple(row[0] for row in conn.execute(
+                    "SELECT binding_id FROM workspace_runtime_bindings WHERE workspace_id=?",
+                    (safe_workspace_id,),
+                ))
+                record = self._archive_lifecycle_record(
+                    conn,
+                    safe_workspace_id,
+                    archived=False,
+                    expected_archive_revision=expected_archive_revision,
+                )
+                cursor = conn.execute(
                     """
                     UPDATE workspace_records
-                    SET archived = 1, active = 0, updated_at = ?
-                    WHERE workspace_id = ?
+                    SET archived = 1, active = 0, archived_at = ?,
+                        archive_revision = archive_revision + 1, updated_at = ?
+                    WHERE workspace_id = ? AND archived = 0 AND archive_revision = ?
                     """,
-                    (now, safe_workspace_id),
+                    (now, now, safe_workspace_id, record.archive_revision),
                 )
+                if cursor.rowcount != 1:
+                    raise WorkspaceArchiveConflict(safe_workspace_id)
+                archived = self.get_workspace(safe_workspace_id)
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         self._bump_mutation_generation()
-        if was_active:
+        for binding_id in index_bindings:
+            self._notify_project_index_change(binding_id)
+        if record.active:
             self.ensure_default_workspace()
             self.set_active_workspace(DEFAULT_WORKSPACE_ID)
-        archived = self.get_workspace(safe_workspace_id)
         if archived is None:
             raise WorkspaceRegistryServiceError("Workspace archive failed.")
         return archived
 
     def unarchive_workspace(
-        self, workspace_id: str, *, name: str | None = None
+        self,
+        workspace_id: str,
+        *,
+        name: str | None = None,
+        expected_archive_revision: int | None = None,
+        expected_name: str | None = None,
     ) -> WorkspaceRecord:
-        """Restore an archived workspace to listings (spec §2).
-
-        Never auto-activates: the user chooses when to switch. A replacement
-        name resolves name reuse in the same transaction as restoration.
+        """Restore the captured archive episode without activating the workspace.
 
         Args:
             workspace_id: Archived workspace to restore.
-            name: Optional replacement display name; strict text, trimmed
-                and nonblank.
+            name: Optional replacement display name.
+            expected_archive_revision: Captured revision, or current state when omitted.
+            expected_name: Captured display name, or current name when omitted.
+
+        Returns:
+            The restored workspace record.
 
         Raises:
-            WorkspaceNotFound: Unknown, not-archived, or concurrently restored
-                workspace.
-            WorkspaceRegistryServiceError: Invalid name, duplicate name, or
-                storage failure.
+            WorkspaceArchiveConflict: Captured lifecycle state or name changed.
+            WorkspaceNotFound: Unknown or active workspace without a snapshot.
+            WorkspaceRegistryServiceError: Invalid/duplicate name or storage failure.
         """
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
-        record = self.get_workspace(safe_workspace_id)
-        if record is None or not record.archived:
-            raise WorkspaceNotFound(safe_workspace_id)
-        try:
-            safe_name = validate_workspace_name(record.name if name is None else name)
-        except ValueError as exc:
-            raise WorkspaceRegistryServiceError(str(exc)) from exc
         now = self._now_factory()
         try:
             with self.db.transaction(immediate=True) as conn:
+                record = self._archive_lifecycle_record(
+                    conn,
+                    safe_workspace_id,
+                    archived=True,
+                    expected_archive_revision=expected_archive_revision,
+                    expected_name=expected_name,
+                )
+                try:
+                    safe_name = validate_workspace_name(
+                        record.name if name is None else name
+                    )
+                except ValueError as exc:
+                    raise WorkspaceRegistryServiceError(str(exc)) from exc
                 self._reject_duplicate_name(
                     safe_name, exclude_workspace_id=safe_workspace_id
                 )
                 cursor = conn.execute(
                     """
                     UPDATE workspace_records
-                    SET archived = 0, name = ?, updated_at = ?
+                    SET archived = 0, archived_at = NULL,
+                        archive_revision = archive_revision + 1, name = ?, updated_at = ?
                     WHERE workspace_id = ? AND archived = 1
+                      AND archive_revision = ? AND name = ?
                     """,
-                    (safe_name, now, safe_workspace_id),
+                    (
+                        safe_name,
+                        now,
+                        safe_workspace_id,
+                        record.archive_revision,
+                        record.name,
+                    ),
                 )
                 if cursor.rowcount != 1:
-                    raise WorkspaceNotFound(safe_workspace_id)
+                    raise WorkspaceArchiveConflict(safe_workspace_id)
+                restored = self.get_workspace(safe_workspace_id)
         except sqlite3.IntegrityError as exc:
             raise WorkspaceRegistryServiceError(
                 f"A workspace named {safe_name} already exists. Choose Restore as with another name."
@@ -934,10 +1119,38 @@ class LocalWorkspaceRegistryService:
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         self._bump_mutation_generation()
-        restored = self.get_workspace(safe_workspace_id)
         if restored is None:
             raise WorkspaceRegistryServiceError("Workspace unarchive failed.")
         return restored
+
+    @staticmethod
+    def _archive_lifecycle_record(
+        conn: sqlite3.Connection,
+        workspace_id: str,
+        *,
+        archived: bool,
+        expected_archive_revision: int | None,
+        expected_name: str | None = None,
+    ) -> WorkspaceRecord:
+        """Capture and validate lifecycle state inside the reserved write transaction."""
+        row = conn.execute(
+            "SELECT * FROM workspace_records WHERE workspace_id = ?", (workspace_id,)
+        ).fetchone()
+        record = _workspace_from_row(row) if row is not None else None
+        captured = expected_archive_revision is not None or expected_name is not None
+        if record is None or record.archived != archived:
+            if captured:
+                raise WorkspaceArchiveConflict(workspace_id)
+            raise WorkspaceNotFound(workspace_id)
+        if (
+            expected_archive_revision is not None
+            and (
+                type(expected_archive_revision) is not int
+                or record.archive_revision != expected_archive_revision
+            )
+        ) or (expected_name is not None and record.name != expected_name):
+            raise WorkspaceArchiveConflict(workspace_id)
+        return record
 
     def set_assistant_defaults(
         self,
@@ -2483,6 +2696,120 @@ class LocalWorkspaceRegistryService:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         return tuple(_membership_from_row(row) for row in rows)
 
+    def subscribe_project_index_changes(
+        self, listener: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Subscribe to post-commit hints; durable fences remain authoritative."""
+        self._project_index_listeners.add(listener)
+        return lambda: self._project_index_listeners.discard(listener)
+
+    def _notify_project_index_change(self, binding_id: str) -> None:
+        for listener in tuple(self._project_index_listeners):
+            try:
+                listener(binding_id)
+            except Exception:  # noqa: BLE001 - observers cannot roll back a committed mutation.
+                logger.debug("Project index invalidation observer failed")
+
+    def project_index_authority_adapters(
+        self, current_data_authority: Callable[[], str]
+    ) -> tuple[IndexAuthorityReader, IndexAuthorityFence]:
+        """Bind code-owned profile authority to exact-key readers and short fences.
+
+        Composition supplies a live admitted data/restore generation reader.
+        User input and the process-global selected workspace are never consulted.
+        """
+        from tldw_chatbook.Tools.remote_root_types import LocalRoot
+        from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
+        from tldw_chatbook.Utils.sensitive_paths import (
+            SensitiveExclusion,
+            sensitive_exclusions_under,
+        )
+        from .project_index.models import ProjectIndexAuthority, ProjectIndexKey
+
+        @contextmanager
+        def fence(key: ProjectIndexKey):
+            if type(key) is not ProjectIndexKey:
+                raise TypeError("index_key_required")
+            with self.binding_authority_fence(key.binding_id) as row:
+                authority = None
+                try:
+                    if (
+                        row is not None
+                        and row["workspace_id"] == key.workspace_id
+                        and row["binding_kind"] == RuntimeBindingKind.LOCAL_FILESYSTEM.value
+                        and current_data_authority() == key.data_authority_id
+                    ):
+                        binding = _runtime_binding_from_row(row)
+                        root = Path(binding.locator)
+                        chain = capture_directory_chain(root)
+                        if root.absolute() == chain.canonical_root:
+                            exclusions = sensitive_exclusions_under(root) + tuple(
+                                SensitiveExclusion(
+                                    "subtree" if e.kind == "directory" else "file", e.path
+                                )
+                                for e in binding_exclusion_entries(binding)
+                            )
+                            authority = ProjectIndexAuthority(
+                                key,
+                                LocalRoot(root),
+                                chain,
+                                exclusions,
+                                int(row["revision"]),
+                            )
+                except (OSError, ValueError, RuntimeError):
+                    authority = None
+                yield authority
+
+        def reader(key: ProjectIndexKey):
+            with fence(key) as authority:
+                return authority
+
+        return reader, fence
+
+    @contextmanager
+    def project_index_detached_fence(self, workspace_id: str, binding_id: str, revision: int):
+        """Accept cleanup-only ownership after a later detach/archive witness.
+
+        No locator is read and this does not grant source or query authority.
+        Caller already holds every native generation capability for the group.
+        """
+        with self.db.transaction(immediate=True) as conn:
+            witness = conn.execute(
+                "SELECT revision FROM workspace_binding_authority WHERE binding_id=?",
+                (binding_id,),
+            ).fetchone()
+            row = conn.execute(
+                "SELECT b.workspace_id,w.archived FROM workspace_runtime_bindings b "
+                "JOIN workspace_records w USING(workspace_id) WHERE b.binding_id=?",
+                (binding_id,),
+            ).fetchone()
+            yield bool(witness and witness[0] > revision and (
+                row is None or (row[0] == workspace_id and row[1])
+            ))
+
+    def binding_authority_revision(self, binding_id: str) -> int:
+        """Read the durable witness, including a detached binding's tombstone."""
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT revision FROM workspace_binding_authority WHERE binding_id=?",
+                (binding_id,),
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+    @contextmanager
+    def binding_authority_fence(self, binding_id: str):
+        """Serialize bounded index acceptance against other processes' mutations.
+
+        Acquire this registry lock before an index-store transaction. Never hold
+        it for chunking, scanning, worker joins, network calls or cleanup.
+        """
+        with self.db.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT b.*,a.revision FROM workspace_runtime_bindings b JOIN workspace_binding_authority a USING(binding_id) JOIN workspace_records w ON w.workspace_id=b.workspace_id WHERE b.binding_id=? AND w.archived=0",
+                (binding_id,),
+            ).fetchone()
+            yield row
+
     def save_runtime_binding(
         self,
         binding: WorkspaceRuntimeBinding,
@@ -2547,6 +2874,7 @@ class LocalWorkspaceRegistryService:
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         self._bump_mutation_generation()
+        self._notify_project_index_change(safe_binding.binding_id)
         stored = self.get_runtime_binding(safe_binding.binding_id)
         if stored is None:
             raise WorkspaceRegistryServiceError("Runtime binding save failed.")
@@ -2595,6 +2923,106 @@ class LocalWorkspaceRegistryService:
             )
         return binding_result
 
+    def add_ssh_binding(
+        self,
+        workspace_id: str,
+        raw_locator: str,
+        *,
+        allow_write: bool = False,
+        python_interpreter: str = "python3",
+        ssh_bin: str = "ssh",
+    ) -> WorkspaceRuntimeBinding:
+        """Bind an SSH remote directory as a file-tool access root.
+
+        Mirrors ``add_folder_binding`` for remote roots (spec
+        2026-09-24 "Binding model & data layer"): the locator is parsed
+        and component-validated, then canonicalized via ``ssh -G`` (a
+        local config dump — no connection, no DNS, no remote command —
+        run only here at add time, never in the send path). Duplicate
+        and nesting checks run between SSH bindings on the same
+        canonical identity only — never across hosts, and never against
+        local-filesystem bindings. Default-workspace and
+        unknown-workspace rejection is delegated to
+        ``save_runtime_binding``.
+
+        The stored ``status`` is ``READY`` and stays informational:
+        admission reads the in-memory status cache (Task 13), never this
+        column. Metadata carries the access flag, the remote interpreter,
+        and the canonical identity/fingerprint for retarget detection —
+        never credentials (the model-level
+        ``scrub_secret_metadata`` discipline applies on construction).
+
+        Args:
+            workspace_id: Owning (non-Default) workspace id.
+            raw_locator: ``ssh://[user@]host[:port]/absolute/path`` as
+                typed by the user; the host may be an ssh_config alias.
+            allow_write: Bind read-write instead of read-only.
+            python_interpreter: Remote python command (charset
+                ``[A-Za-z0-9_./-]``, no leading ``-``, no spaces).
+            ssh_bin: ssh binary used for the one ``ssh -G`` resolution
+                (injected by tests).
+
+        Returns:
+            The stored binding, kind ``ssh-filesystem``.
+
+        Raises:
+            WorkspaceRegistryServiceError: If the locator is malformed,
+                the interpreter is invalid, ``ssh -G`` cannot resolve the
+                destination, or the root duplicates/nests an existing SSH
+                binding on the same canonical identity.
+            WorkspaceNotFound: If the workspace does not exist.
+        """
+        from tldw_chatbook.Tools.remote_binding_locator import (
+            RemoteLocatorError,
+            canonical_fingerprint,
+            canonicalize_locator,
+            locator_string,
+            parse_remote_locator,
+        )
+
+        try:
+            loc = parse_remote_locator(raw_locator)
+        except RemoteLocatorError as exc:
+            raise WorkspaceRegistryServiceError(f"Invalid SSH locator: {exc}") from exc
+        _validate_ssh_python_interpreter(python_interpreter)
+        try:
+            target = canonicalize_locator(loc, ssh_bin=ssh_bin)
+        except RemoteLocatorError as exc:
+            raise WorkspaceRegistryServiceError(f"Invalid SSH locator: {exc}") from exc
+        _validate_ssh_overlap(
+            (target.hostname, target.port, target.user),
+            loc.path,
+            self.list_ssh_bindings(workspace_id),
+        )
+        binding = WorkspaceRuntimeBinding(
+            workspace_id=workspace_id,
+            binding_id=f"ssh-{uuid4().hex[:12]}",
+            binding_kind=RuntimeBindingKind.SSH_FILESYSTEM,
+            label=loc.path.name or locator_string(loc),
+            locator=locator_string(loc),
+            status=RuntimeBindingStatus.READY,
+            metadata={
+                "access": "rw" if allow_write else "ro",
+                "python": python_interpreter,
+                "canonical_fingerprint": canonical_fingerprint(target, loc.path),
+                "canonical_host": target.hostname,
+                "canonical_port": target.port,
+                "canonical_user": target.user,
+            },
+        )
+        binding_result = self.save_runtime_binding(binding)
+        try:
+            if self._change_review_binding_owner is not None:
+                self._change_review_binding_owner.binding_added(
+                    workspace_id,
+                    binding_result,
+                )
+        except Exception:  # noqa: BLE001 -- persistence must never fail on observer
+            logger.opt(exception=True).debug(
+                "change_review: binding observer failed after registration"
+            )
+        return binding_result
+
     def add_binding_exclusion(
         self, workspace_id: str, binding_id: str, path: str
     ) -> WorkspaceRuntimeBinding:
@@ -2602,8 +3030,19 @@ class LocalWorkspaceRegistryService:
 
         Spec §1: validates the path stays inside the binding root, infers
         file/directory from disk (nonexistent paths read as directories for
-        pre-excluding build output), rejects case-insensitive duplicates,
+        pre-excluding build output), rejects case/Unicode-insensitive duplicates,
         and persists via binding metadata so the live run is untouched.
+
+        Task 17 (Phase 3c): SSH-filesystem bindings learn exclusions too.
+        The laptop resolve/stat is structurally impossible for a remote
+        root, so validation is LEXICAL and the entry stores the RAW
+        relative string with kind ``"directory"`` — the worker-side
+        matcher applies subtree semantics, which covers not-yet-existing
+        targets and files alike (a remote stat was considered to infer
+        file/dir and declined: it would make the edit depend on the
+        remote being reachable, and add-binding's own probe is advisory
+        for exactly that reason). Validation beyond the lexical rules is
+        worker-side at apply time.
 
         Args:
             workspace_id: Owning workspace of the folder binding.
@@ -2616,27 +3055,40 @@ class LocalWorkspaceRegistryService:
 
         Raises:
             WorkspaceRegistryServiceError: If the binding is unknown, not a
-                local-filesystem binding of this workspace, the path is
-                invalid (empty/absolute/home-relative/parent-escaping/root
-                itself/unresolvable or symlink-escaping), duplicates an
-                existing exclusion case-insensitively, or the per-binding
-                cap (200) is reached.
+                local-filesystem or ssh-filesystem binding of this
+                workspace, the path is invalid (empty/absolute/home-
+                relative/parent-escaping/root itself/unresolvable or
+                symlink-escaping), duplicates an existing exclusion
+                case/Unicode-insensitively, or the per-binding cap (200) is reached.
         """
         with _BINDING_EXCLUSION_EDIT_LOCK:
             binding = self._binding_for_exclusion_edit(workspace_id, binding_id)
-            relative = _validated_exclusion_relative(binding, path)
-            key = relative.as_posix().casefold()
+            if str(binding.binding_kind) in (
+                "ssh-filesystem",
+                str(RuntimeBindingKind.SSH_FILESYSTEM),
+            ):
+                relative = _validated_remote_exclusion_relative(binding, path)
+                kind = "directory"
+            else:
+                relative = _validated_exclusion_relative(binding, path)
+                absolute = Path(str(binding.locator)) / relative
+                kind = (
+                    "directory"
+                    if not absolute.exists() or absolute.is_dir()
+                    else "file"
+                )
+            key = fold_path_part(relative.as_posix())  # tools' fold (TASK-37655)
             entries = list(binding_exclusion_entries(binding))
-            if any(entry.path.casefold() == key for entry in entries):
+            if any(fold_path_part(entry.path) == key for entry in entries):
                 raise WorkspaceRegistryServiceError("Path is already excluded.")
             if len(entries) >= _MAX_BINDING_EXCLUSIONS:
                 raise WorkspaceRegistryServiceError(
                     f"Exclusion limit reached ({_MAX_BINDING_EXCLUSIONS})."
                 )
-            absolute = Path(str(binding.locator)) / relative
-            kind = "directory" if not absolute.exists() or absolute.is_dir() else "file"
             entries.append(
-                BindingExclusion(path=relative.as_posix(), kind=kind, added_at=self._now_factory())
+                BindingExclusion(
+                    path=relative.as_posix(), kind=kind, added_at=self._now_factory()
+                )
             )
             return self._save_binding_exclusions(binding, entries)
 
@@ -2649,7 +3101,7 @@ class LocalWorkspaceRegistryService:
             workspace_id: Owning workspace of the folder binding.
             binding_id: Folder binding whose metadata loses the exclusion.
             path: Binding-relative POSIX path whose exclusion is removed
-                (matched case-insensitively).
+                (matched case/Unicode-insensitively, as the tools match).
 
         Returns:
             The updated binding with the matching exclusion removed from
@@ -2663,8 +3115,12 @@ class LocalWorkspaceRegistryService:
         with _BINDING_EXCLUSION_EDIT_LOCK:
             binding = self._binding_for_exclusion_edit(workspace_id, binding_id)
             relative = PurePosixPath(str(path).strip())
-            key = relative.as_posix().casefold()
-            entries = [e for e in binding_exclusion_entries(binding) if e.path.casefold() != key]
+            key = fold_path_part(relative.as_posix())
+            entries = [
+                e
+                for e in binding_exclusion_entries(binding)
+                if fold_path_part(e.path) != key
+            ]
             return self._save_binding_exclusions(binding, entries)
 
     def list_binding_exclusions(self, binding_id: str) -> tuple[BindingExclusion, ...]:
@@ -2689,7 +3145,15 @@ class LocalWorkspaceRegistryService:
         if (
             binding is None
             or str(binding.workspace_id) != str(workspace_id)
-            or str(binding.binding_kind) != str(RuntimeBindingKind.LOCAL_FILESYSTEM)
+            or str(binding.binding_kind)
+            not in (
+                "local-filesystem",
+                str(RuntimeBindingKind.LOCAL_FILESYSTEM),
+                # Task 17: exclusions apply to SSH bindings as raw
+                # relative strings, validated worker-side at apply time.
+                "ssh-filesystem",
+                str(RuntimeBindingKind.SSH_FILESYSTEM),
+            )
         ):
             raise WorkspaceRegistryServiceError(
                 "Folder binding not found in this workspace."
@@ -2739,6 +3203,31 @@ class LocalWorkspaceRegistryService:
             )
         return tuple(refreshed)
 
+    def list_ssh_bindings(
+        self,
+        workspace_id: str,
+    ) -> tuple[WorkspaceRuntimeBinding, ...]:
+        """SSH-filesystem bindings with status returned as stored.
+
+        Unlike ``list_folder_bindings`` (which recomputes status from the
+        local disk), the SSH lister never probes the remote: live status
+        is owned by the in-memory status cache consulted at admission
+        (Task 13). The stored ``status`` column stays informational.
+
+        Args:
+            workspace_id: Workspace whose SSH bindings are listed.
+
+        Returns:
+            Stored ``ssh-filesystem`` bindings in registry order.
+        """
+        bindings = self.list_runtime_bindings(workspace_id)
+        return tuple(
+            b
+            for b in bindings
+            if str(b.binding_kind)
+            in ("ssh-filesystem", str(RuntimeBindingKind.SSH_FILESYSTEM))
+        )
+
     def remove_runtime_binding(self, binding_id: str) -> None:
         """Delete a runtime binding row (spec §2)."""
         safe_binding_id = _normalize_required_text(binding_id, "binding_id")
@@ -2753,6 +3242,7 @@ class LocalWorkspaceRegistryService:
         if cursor.rowcount == 0:
             raise BindingNotFound(safe_binding_id)
         self._bump_mutation_generation()
+        self._notify_project_index_change(safe_binding_id)
 
     def set_folder_binding_access(
         self, binding_id: str, *, allow_write: bool
@@ -2776,29 +3266,73 @@ class LocalWorkspaceRegistryService:
             )
         )
 
+    def set_ssh_binding_access(
+        self, binding_id: str, *, allow_write: bool
+    ) -> WorkspaceRuntimeBinding:
+        """Flip an SSH binding's ro/rw access flag (folder toggle mirror).
+
+        Kind-checked unlike the folder-era toggle: the ro/rw flag lives in
+        ``metadata["access"]`` either way, but a folder binding id must
+        not be silently flipped through the SSH surface.
+
+        Args:
+            binding_id: SSH binding whose access flag is flipped.
+            allow_write: True for read-write, False for read-only.
+
+        Returns:
+            The updated binding.
+
+        Raises:
+            BindingNotFound: If the binding id does not exist.
+            WorkspaceRegistryServiceError: If the binding exists but is
+                not an ``ssh-filesystem`` binding.
+        """
+        existing = self.get_runtime_binding(binding_id)
+        if existing is None:
+            raise BindingNotFound(binding_id)
+        if str(existing.binding_kind) not in (
+            "ssh-filesystem",
+            str(RuntimeBindingKind.SSH_FILESYSTEM),
+        ):
+            raise WorkspaceRegistryServiceError(f"SSH binding not found: {binding_id}")
+        metadata = dict(existing.metadata)
+        metadata["access"] = "rw" if allow_write else "ro"
+        return self.save_runtime_binding(
+            WorkspaceRuntimeBinding(
+                workspace_id=existing.workspace_id,
+                binding_id=existing.binding_id,
+                binding_kind=existing.binding_kind,
+                label=existing.label,
+                locator=existing.locator,
+                status=existing.status,
+                metadata=metadata,
+                created_at=existing.created_at,
+            )
+        )
+
     def get_runtime_binding(self, binding_id: str) -> WorkspaceRuntimeBinding | None:
         """Return one runtime binding if it exists."""
 
         safe_binding_id = _normalize_required_text(binding_id, "binding_id")
-        try:
-            with self.db.connection() as conn:
-                row = conn.execute(
-                    """
-                    SELECT *
-                    FROM workspace_runtime_bindings
-                    WHERE binding_id = ?
-                    """,
-                    (safe_binding_id,),
-                ).fetchone()
-        except sqlite3.Error as exc:
-            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
-        if row is None:
-            return None
-        if row["workspace_id"] == DEFAULT_WORKSPACE_ID:
-            self._delete_default_runtime_bindings()
-            return None
-        binding = _runtime_binding_from_row(row)
-        return binding
+        with operation_owned_connection(self.db):
+            try:
+                with self.db.connection() as conn:
+                    row = conn.execute(
+                        """
+                        SELECT *
+                        FROM workspace_runtime_bindings
+                        WHERE binding_id = ?
+                        """,
+                        (safe_binding_id,),
+                    ).fetchone()
+            except sqlite3.Error as exc:
+                raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
+            if row is None:
+                return None
+            if row["workspace_id"] == DEFAULT_WORKSPACE_ID:
+                self._delete_default_runtime_bindings()
+                return None
+            return _runtime_binding_from_row(row)
 
     def list_runtime_bindings(
         self,
@@ -3251,17 +3785,25 @@ class LocalWorkspaceRegistryService:
 
         now = self._now_factory()
         try:
-            with self.db.transaction() as conn:
-                conn.execute(
+            with self.db.transaction(immediate=True) as conn:
+                row = conn.execute(
+                    "SELECT * FROM workspace_records WHERE workspace_id = ?",
+                    (DEFAULT_WORKSPACE_ID,),
+                ).fetchone()
+                if row is None or not row["archived"]:
+                    return
+                record = _workspace_from_row(row)
+                cursor = conn.execute(
                     """
                     UPDATE workspace_records
                     SET name = ?,
                         description = ?,
                         authority = ?,
                         sync_status = ?,
-                        archived = 0,
+                        archived = 0, archived_at = NULL,
+                        archive_revision = archive_revision + 1,
                         updated_at = ?
-                    WHERE workspace_id = ?
+                    WHERE workspace_id = ? AND archived = 1 AND archive_revision = ?
                     """,
                     (
                         DEFAULT_WORKSPACE_NAME,
@@ -3270,8 +3812,11 @@ class LocalWorkspaceRegistryService:
                         WorkspaceSyncStatus.NOT_CONFIGURED.value,
                         now,
                         DEFAULT_WORKSPACE_ID,
+                        record.archive_revision,
                     ),
                 )
+                if cursor.rowcount != 1:
+                    raise WorkspaceArchiveConflict(DEFAULT_WORKSPACE_ID)
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         self._bump_mutation_generation()
@@ -3286,6 +3831,8 @@ def _workspace_from_row(row: sqlite3.Row) -> WorkspaceRecord:
         sync_status=WorkspaceSyncStatus(row["sync_status"]),
         active=bool(row["active"]),
         archived=bool(row["archived"]),
+        archived_at=row["archived_at"],
+        archive_revision=row["archive_revision"],
         assistant_defaults=_assistant_defaults_from_json(row["assistant_defaults"]),
         assistant_defaults_explicit_none=bool(row["assistant_defaults_explicit_none"]),
         created_at=row["created_at"],
@@ -3405,9 +3952,9 @@ def _assistant_defaults_from_json(value: Any) -> WorkspaceAssistantDefaults | No
             tool_policy_profile_id=payload.get("tool_policy_profile_id"),
         )
     except (json.JSONDecodeError, TypeError, ValueError) as exc:
-        logger.warning(
-            "Ignoring malformed workspace assistant_defaults; error_type={}",
-            type(exc).__name__,
+        # TASK-39060: constant message; the forwarder appends the class.
+        logger.bind(exception_type=type(exc).__name__).warning(
+            "Ignoring malformed workspace assistant_defaults"
         )
         return None
 
@@ -3447,3 +3994,301 @@ def next_local_workspace_identity(
         if workspace_id not in existing_ids and workspace_name not in existing_names:
             return workspace_id, workspace_name
         index += 1
+
+
+# Definition-time originals for the finite stock run-log availability read.
+_RUN_LOG_PROBE_SOURCE = (
+    globals(),
+    __file__,
+    __spec__,
+    getattr(__spec__, "origin", None),
+    (
+        (globals(), "LocalWorkspaceRegistryService", LocalWorkspaceRegistryService),
+        (globals(), "WorkspaceDB", WorkspaceDB),
+        *(
+            (
+                LocalWorkspaceRegistryService,
+                name,
+                vars(LocalWorkspaceRegistryService)[name],
+            )
+            for name in (
+                "__init__",
+                "get_active_workspace",
+                "list_folder_bindings",
+                "list_runtime_bindings",
+            )
+        ),
+        *(
+            (globals(), name, globals()[name])
+            for name in (
+                "_workspace_from_row",
+                "_runtime_binding_from_row",
+                "_filesystem_binding_missing",
+                "_assistant_defaults_from_json",
+                "_metadata_from_json",
+            )
+        ),
+    ),
+    tuple(
+        (
+            function,
+            function.__code__,
+            function.__globals__,
+            function.__defaults__,
+            function.__kwdefaults__,
+            tuple((function.__kwdefaults__ or {}).items()),
+            function.__closure__,
+            tuple((cell, cell.cell_contents) for cell in function.__closure__ or ()),
+            vars(function).get("__wrapped__"),
+        )
+        for _owner, _name, descriptor in (
+            (globals(), "LocalWorkspaceRegistryService", LocalWorkspaceRegistryService),
+            (globals(), "WorkspaceDB", WorkspaceDB),
+            *(
+                (
+                    LocalWorkspaceRegistryService,
+                    name,
+                    vars(LocalWorkspaceRegistryService)[name],
+                )
+                for name in (
+                    "__init__",
+                    "get_active_workspace",
+                    "list_folder_bindings",
+                    "list_runtime_bindings",
+                )
+            ),
+            *(
+                (globals(), name, globals()[name])
+                for name in (
+                    "_workspace_from_row",
+                    "_runtime_binding_from_row",
+                    "_filesystem_binding_missing",
+                    "_assistant_defaults_from_json",
+                    "_metadata_from_json",
+                )
+            ),
+        )
+        if callable(descriptor) or isinstance(descriptor, (staticmethod, classmethod))
+        for outer in (
+            descriptor.__func__
+            if isinstance(descriptor, (staticmethod, classmethod))
+            else descriptor,
+        )
+        if hasattr(outer, "__code__")
+        for function in (
+            outer,
+            *((outer.__wrapped__,) if hasattr(outer, "__wrapped__") else ()),
+            *(
+                (outer.__wrapped__.__wrapped__,)
+                if hasattr(outer, "__wrapped__")
+                and hasattr(outer.__wrapped__, "__wrapped__")
+                else ()
+            ),
+        )
+    ),
+)
+
+
+_HOOK_WORKSPACE_READERS = tuple(
+    (
+        LocalWorkspaceRegistryService,
+        name,
+        function,
+        function.__code__,
+        function.__defaults__,
+        function.__kwdefaults__,
+        function.__closure__,
+    )
+    for name in ('get_workspace', 'read_change_review_consent')
+    for function in (getattr(LocalWorkspaceRegistryService, name),)
+)
+
+
+_DEFAULT_BINDING_DISPLAY_MISSING = object()
+
+
+def _stock_default_bindings_are_empty(
+    service: object,
+    workspace_id: object,
+    source: tuple,
+) -> bool:
+    """Qualify only the immutable stock Default policy for disposable display."""
+    try:
+        if (
+            source is not _DEFAULT_BINDING_DISPLAY_SOURCE
+            or type(workspace_id) is not str
+        ):
+            return False
+        namespace, path, spec, origin, bindings, descriptors, functions = source
+        module = sys.modules.get(namespace.get("__name__"))
+        if (
+            type(module) is not ModuleType
+            or vars(module) is not namespace
+            or namespace.get("__file__") != path
+            or namespace.get("__spec__") is not spec
+            or getattr(spec, "origin", None) != origin
+            or any(namespace.get(name) is not value for name, value in bindings)
+        ):
+            return False
+        if (
+            type(service) is not LocalWorkspaceRegistryService
+            or workspace_id != DEFAULT_WORKSPACE_ID
+        ):
+            return False
+        if any(
+            inspect.getattr_static(owner, name, _DEFAULT_BINDING_DISPLAY_MISSING)
+            is not value
+            for owner, name, value in descriptors
+        ):
+            return False
+        for (
+            function,
+            code,
+            defining,
+            defaults,
+            keywords,
+            items,
+            closure,
+            cells,
+            wrapped,
+        ) in functions:
+            if (
+                function.__code__ is not code
+                or function.__globals__ is not defining
+                or function.__defaults__ is not defaults
+                or function.__kwdefaults__ is not keywords
+                or len(function.__kwdefaults__ or {}) != len(items)
+                or any(
+                    (function.__kwdefaults__ or {}).get(key) is not value
+                    for key, value in items
+                )
+                or function.__closure__ is not closure
+                or any(cell.cell_contents is not value for cell, value in cells)
+                or vars(function).get("__wrapped__") is not wrapped
+            ):
+                return False
+        fields = vars(service)
+        if type(fields) is not dict or any(
+            name in fields
+            for owner, name, _value in descriptors
+            if owner is LocalWorkspaceRegistryService and name != "db"
+        ):
+            return False
+        database = fields.get("db")
+        return (
+            type(database) is WorkspaceDB
+            and inspect.getattr_static(database, "is_memory_db", None) is False
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+# Producer-owned originals survive custom changes installed before UI import.
+_DEFAULT_BINDING_DISPLAY_SOURCE = (
+    globals(),
+    __file__,
+    __spec__,
+    getattr(__spec__, "origin", None),
+    tuple(
+        (name, globals()[name])
+        for name in (
+            "LocalWorkspaceRegistryService",
+            "WorkspaceDB",
+            "DEFAULT_WORKSPACE_ID",
+            "_normalize_required_text",
+            "_stock_default_bindings_are_empty",
+            "_DEFAULT_BINDING_DISPLAY_MISSING",
+        )
+    ),
+    tuple(
+        (
+            owner,
+            name,
+            inspect.getattr_static(owner, name, _DEFAULT_BINDING_DISPLAY_MISSING),
+        )
+        for owner, names in (
+            (
+                LocalWorkspaceRegistryService,
+                (
+                    "__getattribute__",
+                    "__getattr__",
+                    "__dict__",
+                    "db",
+                    "list_runtime_bindings",
+                    "list_folder_bindings",
+                    "_delete_default_runtime_bindings",
+                ),
+            ),
+            (
+                WorkspaceDB,
+                ("__getattribute__", "__getattr__", "__dict__", "is_memory_db"),
+            ),
+        )
+        for name in names
+    ),
+    tuple(
+        (
+            function,
+            function.__code__,
+            function.__globals__,
+            function.__defaults__,
+            function.__kwdefaults__,
+            tuple((function.__kwdefaults__ or {}).items()),
+            function.__closure__,
+            tuple((cell, cell.cell_contents) for cell in function.__closure__ or ()),
+            vars(function).get("__wrapped__"),
+        )
+        for outer in (
+            _normalize_required_text,
+            _stock_default_bindings_are_empty,
+            LocalWorkspaceRegistryService.list_runtime_bindings,
+            LocalWorkspaceRegistryService.list_folder_bindings,
+            LocalWorkspaceRegistryService._delete_default_runtime_bindings,
+        )
+        for function in (
+            outer,
+            *((outer.__wrapped__,) if hasattr(outer, "__wrapped__") else ()),
+            *(
+                (outer.__wrapped__.__wrapped__,)
+                if hasattr(outer, "__wrapped__")
+                and hasattr(outer.__wrapped__, "__wrapped__")
+                else ()
+            ),
+        )
+    ),
+)
+_DEFAULT_BINDING_DISPLAY_POLICY = (
+    _stock_default_bindings_are_empty,
+    _stock_default_bindings_are_empty.__code__,
+    _DEFAULT_BINDING_DISPLAY_SOURCE,
+)
+
+
+def _default_binding_display_current(
+    service: object,
+    workspace_id: object,
+    policy: tuple = _DEFAULT_BINDING_DISPLAY_POLICY,
+) -> bool:
+    """Retain the definition-owned policy even before a display module imports."""
+    if _DEFAULT_BINDING_DISPLAY_POLICY is not policy:
+        return False
+    checker, code, source = policy
+    return checker.__code__ is code and checker(service, workspace_id, source)
+
+
+_DEFAULT_BINDING_DISPLAY_CHECK = (
+    _default_binding_display_current,
+    _default_binding_display_current.__code__,
+    _default_binding_display_current.__defaults__,
+    _default_binding_display_current.__kwdefaults__,
+)
+
+
+_NATIVE_ORDINARY_REVIEW_READS = tuple(
+    (
+        name,
+        getattr(LocalWorkspaceRegistryService, name),
+        getattr(LocalWorkspaceRegistryService, name).__code__,
+    )
+    for name in ("read_change_review_consent", "list_folder_bindings")
+)

@@ -20,6 +20,7 @@ from tldw_chatbook.Widgets.compact_model_bar import CompactModelBar
 TOP_ACTION_IDS = {
     "new-tab",
     "settings",
+    "hooks",
     "attach-context",
     "run-library-rag",
     "help",
@@ -27,6 +28,7 @@ TOP_ACTION_IDS = {
 CONSOLE_CONTROL_ACTION_WIDGET_IDS = {
     "new-tab": "console-control-new-tab",
     "settings": "console-control-settings",
+    "hooks": "console-control-hooks",
     "attach-context": "console-control-attach-context",
     "run-library-rag": "console-control-run-library-rag",
     "help": "console-control-help",
@@ -37,6 +39,7 @@ FALLBACK_ACTIONS = (
         label="Settings",
         tooltip="Configure provider, model, tools, and generation",
     ),
+    WorkbenchAction(id="hooks", label="Hooks", tooltip="Review hook permissions"),
     WorkbenchAction(
         id="attach-context",
         # CN-03 (TASK-2154.13): byte-matches the live action in
@@ -123,9 +126,15 @@ class ConsoleControlBar(Vertical):
     def _set_recovery_height(self, visible: bool) -> None:
         """Set the exact bar height for its recovery-row visibility."""
         height = 2 if visible else 1
-        self.remove_class(*(name for name in self.classes if name.startswith("h-")))
-        self.set_styles(height=None)
-        self.add_class("h-2" if visible else "h-1")
+        classes = {name for name in self.classes if not name.startswith("h-")}
+        classes.add(f"h-{height}")
+        # Clearing a scalar style requests a whole-screen layout even when no
+        # inline rule is set, and this runs on every 0.2 s run tick through the
+        # auto-speak sync (TASK-33620.15.7): clear only a rule that exists.
+        if self.styles.inline.has_rule("height"):
+            self.set_styles(height=None)
+        # One atomic update; Textual skips restyling when classes are unchanged.
+        self.set_classes(classes)
         self.styles.min_height = height
         self.styles.max_height = height
 
@@ -184,7 +193,11 @@ class ConsoleControlBar(Vertical):
                 widget = self.query_one(selector, Static)
             except NoMatches:
                 continue
-            widget.update(label)
+            # TASK-33620.15.7: every label here is a hidden zero-size compat
+            # widget (`_compatibility_layout_widget`), so new copy never moves
+            # anything and unchanged copy is not written at all.
+            if widget.content != label:
+                widget.update(label, layout=False)
 
     @staticmethod
     def _action_widget_id(action: WorkbenchAction) -> str:
@@ -276,15 +289,17 @@ class ConsoleControlBar(Vertical):
         self._set_recovery_height(recovery_visible)
         try:
             row = self.query_one("#console-auto-speak-row", Horizontal)
+            # Teardown prunes the buttons before their row; a late sync
+            # (a hook refresh still in flight) must not fail its worker.
+            retry = self.query_one("#console-auto-speak-retry", Button)
+            resume = self.query_one("#console-auto-speak-resume", Button)
         except NoMatches:
             return
-        retry = self.query_one("#console-auto-speak-retry", Button)
         retry.display = (
             self.auto_speak_enabled
             and self.auto_speak_paused
             and self.auto_speak_retry_available
         )
-        resume = self.query_one("#console-auto-speak-resume", Button)
         resume.display = recovery_visible
         row.display = recovery_visible
 
@@ -295,7 +310,9 @@ class ConsoleControlBar(Vertical):
             for action in self._visible_actions():
                 yield self._action(action)
         with Horizontal(id="console-auto-speak-row") as speech_row:
-            speech_row.remove_class(*(name for name in speech_row.classes if name.startswith("h-")))
+            speech_row.remove_class(
+                *(name for name in speech_row.classes if name.startswith("h-"))
+            )
             speech_row.set_styles(height=None)
             speech_row.add_class("h-1")
             speech_row.styles.min_height = 1
@@ -317,11 +334,14 @@ class ConsoleControlBar(Vertical):
             resume.display = False
             yield resume
             speech_row.display = False
+        # TASK-33002.19: these labels carry user text (a provider id, an
+        # endpoint's name), so markup is off; `update` in `sync_state` follows.
         yield self._compatibility_layout_widget(
             Static(
                 _summary_line(self.state),
                 id="console-control-status-line",
                 classes="console-control-summary-line",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(
@@ -329,6 +349,7 @@ class ConsoleControlBar(Vertical):
                 self.state.provider_label,
                 id="console-provider-label",
                 classes="console-control-label console-hidden-control",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(
@@ -336,6 +357,7 @@ class ConsoleControlBar(Vertical):
                 self.state.model_label,
                 id="console-model-label",
                 classes="console-control-label console-hidden-control",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(
@@ -343,6 +365,7 @@ class ConsoleControlBar(Vertical):
                 self.state.assistant_label,
                 id="console-assistant-label",
                 classes="console-control-label console-hidden-control",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(
@@ -350,6 +373,7 @@ class ConsoleControlBar(Vertical):
                 self.state.rag_label,
                 id="console-rag-label",
                 classes="console-control-label console-hidden-control",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(
@@ -357,6 +381,7 @@ class ConsoleControlBar(Vertical):
                 self.state.sources_label,
                 id="console-sources-label",
                 classes="console-control-label console-hidden-control",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(
@@ -364,6 +389,7 @@ class ConsoleControlBar(Vertical):
                 self.state.tools_label,
                 id="console-tools-label",
                 classes="console-control-label console-hidden-control",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(
@@ -371,6 +397,7 @@ class ConsoleControlBar(Vertical):
                 self.state.approvals_label,
                 id="console-approvals-label",
                 classes="console-control-label console-hidden-control",
+                markup=False,
             )
         )
         yield self._compatibility_layout_widget(

@@ -2,34 +2,49 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from types import MethodType, SimpleNamespace
+from typing import ClassVar
 
 import pytest
-from textual.app import App, ComposeResult
-from textual.containers import VerticalScroll
+from textual.app import ComposeResult
+from textual.containers import Vertical, VerticalScroll
 from textual.events import Click, MouseDown, MouseScrollDown, MouseScrollUp, MouseUp
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.test_console_native_chat_flow import (
+    _configure_native_ready_console,
+    _sync_console_control_bar_now,
+)
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
+from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Chat.console_display_state import (
     ConsoleDisplayRow,
 )
 from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
 from tldw_chatbook.Chat.console_rail_state import ConsoleRailState
 from tldw_chatbook.Chat.console_session_settings import ConsoleSettingsSummaryState
+# The credential poll looks these up at call time (chat_screen.py), so the
+# pending-work pin test replaces them on the module.
+from tldw_chatbook.LLM_Calls import anthropic_subscription
 from tldw_chatbook.UI.Console_Modules.left_rail import ConsoleLeftRail
 from tldw_chatbook.UI.Console_Modules.rail_section_layout import outer_hint_required
 from tldw_chatbook.UI.Console_Modules.right_rail import ConsoleInspectorRail
-from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Widgets.Console.console_bounded_section import (
     ConsoleBoundedSection,
+)
+from tldw_chatbook.Widgets.Console.console_run_inspector import ConsoleRunInspector
+from tldw_chatbook.Widgets.Console.console_settings_summary import (
+    ConsoleSettingsSummary,
 )
 from tldw_chatbook.Widgets.Console.console_workspace_tree import (
     ConsoleWorkspaceTree,
@@ -37,13 +52,11 @@ from tldw_chatbook.Widgets.Console.console_workspace_tree import (
     WorkspaceTreeFocusRecoveryRequested,
     WorkspaceTreeStarRequested,
 )
-from tldw_chatbook.Widgets.Console.console_run_inspector import ConsoleRunInspector
-from tldw_chatbook.Widgets.Console.console_settings_summary import (
-    ConsoleSettingsSummary,
-)
+
 from tldw_chatbook.Widgets.Console.console_staged_context import (
     ConsoleStagedContextTray,
 )
+from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from tldw_chatbook.Workspaces.conversation_browser_state import (
     build_console_conversation_browser_state,
     console_rail_section_height_budget,
@@ -53,6 +66,8 @@ from tldw_chatbook.Workspaces.workspace_tree_state import (
     WorkspaceTreeConversation,
     WorkspaceTreeWorkspace,
 )
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 SECTION_IDS = (
@@ -147,7 +162,9 @@ def _all_open_rail_state() -> ConsoleRailState:
     )
 
 
-class _RailHarness(App[None]):
+class _RailHarness(ConsolidatedCSSApp):
+    CSS_PATH: ClassVar[list[str]] = [str(path) for path in APP_STYLESHEETS]
+
     CSS = """
     Screen {
         layout: vertical;
@@ -414,6 +431,68 @@ async def test_empty_native_tree_focuses_the_workspace_disclosure_control() -> N
 async def _settle(pilot, passes: int = 5) -> None:
     for _ in range(passes):
         await pilot.pause()
+
+
+async def _wait_for_inspector_quiet(
+    pilot,
+    screen,
+    rail: ConsoleInspectorRail,
+    *,
+    owner_passes_after: int | None,
+    until: Callable[[], bool] | None = None,
+) -> None:
+    """Wait until the open Inspect rail and the Console's own syncs are quiet.
+
+    TASK-42474. The Console's startup syncs (a console-sync worker, the
+    credential poll's first full pass, a config-rebuild retry) re-sync the
+    Inspector owners from the screen's builders. Under load one landed after
+    a five-pause settle and counted a second local-then-outer pair. Quiet
+    means, on two polls in a row: the rail open with nothing scheduled on it
+    or its sections, the owner-pass count unchanged and past
+    ``owner_passes_after`` (so the awaited pass has run), and the screen's
+    own pending startup work empty (``console_pending_startup_work``,
+    TASK-42475: attach, Console syncs, the credential read and poll pass,
+    config retries and the screen's workers).
+
+    TASK-42463: ``owner_passes_after=None`` requires no owner pass, for a
+    half that asserts none happens. ``until`` is the state the awaited action
+    produces, for an action that leaves the quiet state unchanged until its
+    deferred work starts (TASK-42415's trap).
+    """
+
+    def pending() -> list[str]:
+        passes = rail._outer_owner_reconcile_count
+        flags = (
+            ("rail closed", not rail.display),
+            ("outer reconcile scheduled", rail._outer_reconcile_scheduled),
+            (
+                "owner pass",
+                owner_passes_after is not None and passes <= owner_passes_after,
+            ),
+            ("awaited state", until is not None and not until()),
+        )
+        return (
+            [name for name, busy in flags if busy]
+            + [
+                f"section {section.section_id}"
+                for section in rail.query(ConsoleBoundedSection)
+                if section._reconcile_scheduled
+            ]
+            + list(screen.console_pending_startup_work())
+        )
+
+    deadline = time.monotonic() + 15.0
+    quiet_polls, previous = 0, rail._outer_owner_reconcile_count
+    while quiet_polls < 2:
+        passes = rail._outer_owner_reconcile_count
+        busy = pending()
+        if passes != previous:
+            busy.append(f"owner passes still changing ({previous}->{passes})")
+        if busy and time.monotonic() > deadline:
+            raise AssertionError(f"Inspector still busy: {busy}")
+        previous = passes
+        quiet_polls = 0 if busy else quiet_polls + 1
+        await pilot.pause(0.05)
 
 
 async def _wait_for_rail_condition(
@@ -1161,9 +1240,15 @@ async def _open_production_inspector(host, pilot) -> ConsoleInspectorRail:
 
     screen = host.screen_stack[-1]
     rail = screen.query_one("#console-right-rail", ConsoleInspectorRail)
+    # TASK-42463: wait for the open (laid out, its reconcile run) and for the
+    # Console's startup syncs, not a fixed settle, so callers that capture the
+    # scheduler or count owner passes start from a quiet rail. An open makes
+    # an owner pass only when it changes an owner, so none is required.
     if not rail.display:
         screen.query_one("#console-inspector-rail-open", Button).press()
-        await _settle(pilot, passes=8)
+    await _wait_for_inspector_quiet(
+        pilot, screen, rail, owner_passes_after=None, until=lambda: rail.region.width > 0
+    )
     assert rail.display
     return rail
 
@@ -1248,6 +1333,8 @@ async def test_bounded_rail_shell_regions_are_compositor_contained(
         assert not sources.hint.region.overlaps(outer_hint.region)
         assert inspector.region.contains_region(outer_hint.region)
 
+        sources.hint.scroll_visible(animate=False, force=True)
+        await pilot.pause()
         local_point = (
             sources.hint.region.x + 1,
             sources.hint.region.y,
@@ -1421,8 +1508,12 @@ async def test_inspector_geometry_only_generation_reconciles_without_owner_pass(
         content = Static("geometry-only content", id="geometry-only-outer-demand")
         content.styles.height = 10
         await outer.mount(content)
+        screen = host.screen_stack[-1]
+        requested = inspector._outer_owner_reconcile_count
         inspector.request_outer_reconcile()
-        await _settle(pilot, passes=8)
+        await _wait_for_inspector_quiet(
+            pilot, screen, inspector, owner_passes_after=requested
+        )
         assert hint.display is False
         assert inspector._outer_reconcile_scheduled is False
         fitting_signature = (
@@ -1438,7 +1529,10 @@ async def test_inspector_geometry_only_generation_reconciles_without_owner_pass(
 
         content.styles.height = fitting_signature[1] + 2
         content.refresh(layout=True)
-        await _settle(pilot, passes=8)
+        # No owner pass may run; the layout's own reconcile shows the hint.
+        await _wait_for_inspector_quiet(
+            pilot, screen, inspector, owner_passes_after=None, until=lambda: hint.display
+        )
 
         overflow_signature = (
             max(
@@ -1808,7 +1902,9 @@ async def test_mounted_context_activation_never_persists_but_toggle_writes_once(
 
 
 @pytest.mark.asyncio
-async def test_local_and_outer_hints_use_distinct_counterfactual_predicates() -> None:
+async def test_local_and_outer_hints_use_distinct_counterfactual_predicates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     app = _RailHarness()
 
     async with app.run_test(size=(60, 30)) as pilot:
@@ -1832,6 +1928,16 @@ async def test_local_and_outer_hints_use_distinct_counterfactual_predicates() ->
         assert str(local.renderable) == LOCAL_HINT
         assert cue.display is True
         assert _shows_outer_hint(cue.renderable)
+        cue_region = cue.region
+        assert cue_region.height == 1
+        cue_update = cue.update
+        layout_requests = []
+
+        def record_update(content, *, layout=True):
+            layout_requests.append(layout)
+            return cue_update(content, layout=layout)
+
+        monkeypatch.setattr(cue, "update", record_update)
         outer.scroll_end(animate=False)
         await pilot.pause()
         assert cue.display is True
@@ -1839,6 +1945,8 @@ async def test_local_and_outer_hints_use_distinct_counterfactual_predicates() ->
         outer.scroll_home(animate=False)
         await pilot.pause()
         assert _shows_outer_hint(cue.renderable)
+        assert cue.region == cue_region
+        assert layout_requests and not any(layout_requests)
 
         await pilot.resize_terminal(60, 200)
         await _settle(pilot, passes=8)
@@ -1930,11 +2038,13 @@ async def test_inspector_descendant_owners_reconcile_local_then_outer(
     async with host.run_test(size=(160, 45)) as pilot:
         screen = host.screen_stack[-1]
         await _wait_for_selector(screen, pilot, "#console-settings-summary")
-        screen.query_one("#console-inspector-rail-open", Button).press()
-        await _settle(pilot)
-        screen._stop_console_transcript_sync_timer()
-
         rail = screen.query_one("#console-right-rail", ConsoleInspectorRail)
+        closed_passes = rail._outer_owner_reconcile_count
+        screen.query_one("#console-inspector-rail-open", Button).press()
+        screen._stop_console_transcript_sync_timer()
+        await _wait_for_inspector_quiet(
+            pilot, screen, rail, owner_passes_after=closed_passes
+        )
         events: list[str] = []
         target_section = {
             "sources": "sources",
@@ -1974,26 +2084,38 @@ async def test_inspector_descendant_owners_reconcile_local_then_outer(
                 "#console-settings-summary", ConsoleSettingsSummary
             )
             owner._on_reconcile = observe_outer
-            owner.sync_state(replace(owner.state, model_row="Model: owner-path-probe"))
+            state = replace(owner.state, model_row="Model: owner-path-probe")
+            # TASK-42474: a later Console sync republishes the screen's own
+            # state; hand it the probe so that sync cannot undo it.
+            monkeypatch.setattr(
+                screen._context_spend,
+                "_build_console_settings_summary_state",
+                lambda: state,
+            )
+            owner.sync_state(state)
         else:
             owner = screen.query_one(
                 "#console-run-inspector-state", ConsoleRunInspector
             )
             owner._on_reconcile = observe_outer
-            owner.sync_state(
-                replace(
-                    owner.state,
-                    dictionary_rows=(
-                        ConsoleDisplayRow("Dictionary A", "attached"),
-                        ConsoleDisplayRow("Dictionary B", "attached"),
-                    ),
-                    world_book_rows=(
-                        ConsoleDisplayRow("World Book A", "attached"),
-                        ConsoleDisplayRow("World Book B", "attached"),
-                    ),
-                )
+            state = replace(
+                owner.state,
+                dictionary_rows=(
+                    ConsoleDisplayRow("Dictionary A", "attached"),
+                    ConsoleDisplayRow("Dictionary B", "attached"),
+                ),
+                world_book_rows=(
+                    ConsoleDisplayRow("World Book A", "attached"),
+                    ConsoleDisplayRow("World Book B", "attached"),
+                ),
             )
-        await _settle(pilot, passes=10)
+            monkeypatch.setattr(
+                screen, "_build_console_inspector_state", lambda _launch: state
+            )
+            owner.sync_state(state)
+        await _wait_for_inspector_quiet(
+            pilot, screen, rail, owner_passes_after=baseline
+        )
 
         assert "local" in events
         assert "outer" in events
@@ -2044,11 +2166,13 @@ async def test_chat_screen_inspector_mutation_paths_delegate_one_owner_request(
     async with host.run_test(size=(160, 45)) as pilot:
         screen = host.screen_stack[-1]
         await _wait_for_selector(screen, pilot, "#console-settings-summary")
-        screen.query_one("#console-inspector-rail-open", Button).press()
-        await _settle(pilot)
-        screen._stop_console_transcript_sync_timer()
-
         rail = screen.query_one("#console-right-rail", ConsoleInspectorRail)
+        closed_passes = rail._outer_owner_reconcile_count
+        screen.query_one("#console-inspector-rail-open", Button).press()
+        screen._stop_console_transcript_sync_timer()
+        await _wait_for_inspector_quiet(
+            pilot, screen, rail, owner_passes_after=closed_passes
+        )
         target_section = {
             "sources": "sources",
             "settings": "session-settings",
@@ -2076,6 +2200,9 @@ async def test_chat_screen_inspector_mutation_paths_delegate_one_owner_request(
                 "#console-staged-context-tray", ConsoleStagedContextTray
             )
             owner._on_reconcile = observe_outer
+            # TASK-42474: only the quiet wait protects this case; a Console sync
+            # after startup (a credential pass on a connection-evidence version
+            # bump) would still sync the other owners for this launch.
             screen._pending_console_launch_context = ConsoleLiveWorkLaunch.from_values(
                 source="owner-path", title="Sources ChatScreen probe"
             )
@@ -2086,8 +2213,12 @@ async def test_chat_screen_inspector_mutation_paths_delegate_one_owner_request(
             )
             owner._on_reconcile = observe_outer
             state = replace(owner.state, model_row="Model: screen-path-probe")
+            # 3e618d7119 moved the builder from the screen to its
+            # context-spend owner, which the summary refresh calls.
             monkeypatch.setattr(
-                screen, "_build_console_settings_summary_state", lambda: state
+                screen._context_spend,
+                "_build_console_settings_summary_state",
+                lambda: state,
             )
             screen._sync_console_settings_summary()
         else:
@@ -2111,8 +2242,10 @@ async def test_chat_screen_inspector_mutation_paths_delegate_one_owner_request(
                 "_build_console_inspector_state",
                 lambda _launch: state,
             )
-            screen._sync_console_control_bar(screen._current_console_rail_state())
-        await _settle(pilot, passes=10)
+            await _sync_console_control_bar_now(screen, screen._current_console_rail_state())
+        await _wait_for_inspector_quiet(
+            pilot, screen, rail, owner_passes_after=baseline
+        )
 
         assert "local" in events
         assert events.index("local") < events.index("outer")
@@ -2131,6 +2264,138 @@ async def test_chat_screen_inspector_mutation_paths_delegate_one_owner_request(
         assert section.viewport.content_region.height == min(
             section.desired_content_lines, 20
         )
+
+
+@pytest.mark.asyncio
+async def test_console_pending_startup_work_names_each_pending_producer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-42475: each producer, driven pending, is named; a quiet Console names none.
+
+    The checks run with no await in between, so no tick sees the patched
+    state. A producer renamed or dropped in the product leaves its name out.
+    """
+    from tldw_chatbook import config as tldw_config
+    from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
+    from tldw_chatbook.UI.Console_Modules.config_sync import replay_whole_console_sync
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = _ProductionConsoleHarness(app)
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        rail = await _open_production_inspector(host, pilot)
+        screen = host.screen_stack[-1]
+
+        def pending() -> tuple[str, ...]:
+            return screen.console_pending_startup_work()
+
+        async def quiet() -> None:
+            await _wait_for_inspector_quiet(pilot, screen, rail, owner_passes_after=None)
+            assert pending() == ()
+
+        await quiet()
+        for attribute, value, name in (
+            ("_console_attach_reconciled", False, "attach not reconciled"),
+            ("_console_sync_in_progress", True, "sync in progress"),
+            ("_console_sync_requested", True, "sync requested"),
+        ):
+            with monkeypatch.context() as patch:
+                patch.setattr(screen, attribute, value)
+                assert pending() == (name,)
+
+        screen._request_console_control_bar_sync(delayed=True)
+        assert pending() == ("control-bar sync scheduled",)
+        await quiet()
+        replay_whole_console_sync(screen)
+        assert "control-bar replay owed" in pending()
+        await quiet()
+
+        # A subscription chat: the accessor reads the gate the poll recorded,
+        # never the credential, so it starts no reader thread (review).
+        reads: list[bool] = []
+
+        def credential_status(*, background: bool = False) -> str:
+            reads.append(background)
+            return "pending"
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                anthropic_subscription, "subscription_credential_status", credential_status
+            )
+            patch.setattr(screen, "_console_subscription_selected", True)
+            names = pending()
+            assert reads == [], "the accessor read the credential"
+            assert names == ()
+            screen._poll_console_credential_readiness()
+            assert reads == [True]
+            assert "credential read" in pending()
+            assert reads == [True], "the accessor read the credential"
+        await quiet()
+        revision = anthropic_subscription.subscription_readiness_revision()
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                anthropic_subscription,
+                "subscription_readiness_revision",
+                lambda: revision + 1,
+            )
+            assert pending() == ("credential poll pass",)
+            await quiet()  # The real poll commits the gate it reads now.
+        await quiet()
+        # A gate the poll read but could not commit (here, config-lock
+        # contention): the revision matches what it read, the commit lags.
+        held, release = threading.Event(), threading.Event()
+
+        def hold_rebuild_lock() -> None:
+            with tldw_config._settings_rebuild_lock():
+                held.set()
+                release.wait(5)
+
+        owner = threading.Thread(target=hold_rebuild_lock)
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                anthropic_subscription,
+                "subscription_readiness_revision",
+                lambda: revision + 2,
+            )
+            owner.start()
+            try:
+                assert held.wait(3)
+                screen._poll_console_credential_readiness()
+                assert screen._console_credential_pre_gate_seen[1] == revision + 2
+                assert pending() == ("credential poll pass",)
+            finally:
+                release.set()
+                owner.join(3)
+            await quiet()
+        await quiet()
+        # Before the poll's first read nothing is recorded or committed.
+        with monkeypatch.context() as patch:
+            patch.setattr(screen, "_console_credential_pre_gate_seen", None)
+            patch.setattr(screen, "_console_credential_pre_gate", None)
+            assert pending() == ("credential poll pass",)
+        await quiet()
+
+        refreshed = []
+
+        @spend.retry_after_config_rebuild
+        def _probe_config_refresh(_screen) -> None:
+            refreshed.append(_screen)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(tldw_config, "config_read_would_wait", lambda: True)
+            _probe_config_refresh(screen)
+        assert pending() == ("config retry _probe_config_refresh",)
+        await quiet()
+        assert refreshed == [screen]
+
+        release = asyncio.Event()
+        screen.run_worker(release.wait(), name="console-probe")
+        app_worker = screen.app.run_worker(release.wait(), name="app-probe")
+        assert pending() == ("worker console-probe",)  # Not the app's own.
+        release.set()
+        await app_worker.wait()
+        await quiet()
 
 
 @pytest.mark.asyncio
@@ -2548,6 +2813,114 @@ async def test_context_focus_recovery_prefers_same_id_remount_over_ordinal(
         assert rail._pending_focus_recoveries == {}
 
 
+class _SlowUnmount(Static):
+    """A row whose teardown takes a while, like a large tray's rebuild."""
+
+    async def on_unmount(self) -> None:
+        await asyncio.sleep(0.3)
+
+
+class _RebuildingRows(RecomposeCaptureGuard, Vertical):
+    """A guarded container that rebuilds its rows in place, as the tray does."""
+
+    DEFAULT_CSS = "_RebuildingRows { height: auto; }"
+
+    def compose(self) -> ComposeResult:
+        yield Button("Neighbour", id="context-rebuild-neighbour", compact=True)
+        yield _SlowUnmount("slow teardown")
+        yield Button("Row", id="context-rebuild-row", compact=True)
+
+
+@pytest.mark.asyncio
+async def test_focus_recovery_waits_for_the_focused_rows_own_rebuild(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-33621.12: a container rebuilding the focused row keeps its focus.
+
+    Live, closing Console's Save .md… prompt re-synced the Conversations tray,
+    whose recompose removed the focused row control. The rail's focus recovery
+    then ran before the replacement row was mounted: nothing matched the row's
+    id yet (`controls` was `[]` or held only "New conversation"), so the index
+    fallback stranded focus there -- 2 of 6 Escape runs. Recovery must wait for
+    the rebuild and land on the replacement with the same id. The slow sibling
+    holds the rebuild's teardown open, the window the live tray left open.
+    """
+    demands = dict.fromkeys(SECTION_IDS, 0)
+    demands["model"] = 20
+    _install_demands(monkeypatch, demands)
+    app = _RailHarness()
+
+    async with app.run_test(size=(60, 30)) as pilot:
+        await _settle(pilot)
+        rail = app.query_one(ConsoleLeftRail)
+        body = rail.query_one("#console-rail-section-body-model")
+        configure = rail.query_one("#console-model-section-configure", Button)
+        rows = _RebuildingRows()
+        await body.mount(rows, before=configure)
+        await _settle(pilot)
+        original = rows.query_one("#context-rebuild-row", Button)
+        original.focus()
+        await pilot.pause()
+        assert app.focused is original
+
+        rows.refresh(recompose=True)
+        await pilot.pause(0.8)
+        await _settle(pilot)
+
+        focused = app.focused
+        assert focused is not original, "the rebuild did not replace the row"
+        assert focused is not None and focused.id == "context-rebuild-row", (
+            f"focus was stranded on {focused!r}"
+        )
+        assert focused.is_attached
+        assert rail._pending_focus_recoveries == {}
+
+
+@pytest.mark.asyncio
+async def test_focus_moved_while_recovery_waits_for_a_rebuild_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-33621.12 review: waiting for a rebuild must not undo a newer move.
+
+    While the incident waits (up to 2 s) for the rebuilding rows, the user
+    moves focus to another control in the SAME section -- Tab, Down, a click.
+    Only focus leaving the rail used to cancel the wait, so the recovery
+    later snapped focus back onto the rebuilt row.
+    """
+    demands = dict.fromkeys(SECTION_IDS, 0)
+    demands["model"] = 20
+    _install_demands(monkeypatch, demands)
+    app = _RailHarness()
+
+    async with app.run_test(size=(60, 30)) as pilot:
+        await _settle(pilot)
+        rail = app.query_one(ConsoleLeftRail)
+        body = rail.query_one("#console-rail-section-body-model")
+        configure = rail.query_one("#console-model-section-configure", Button)
+        rows = _RebuildingRows()
+        await body.mount(rows, before=configure)
+        await _settle(pilot)
+        rows.query_one("#context-rebuild-row", Button).focus()
+        await pilot.pause()
+
+        rows.refresh(recompose=True)
+        # Plain sleeps: `pilot.pause()` waits for the screen to go idle,
+        # which is only after the rebuild has finished.
+        for _ in range(200):
+            if rows.recompose_in_flight and "model" in rail._pending_focus_recoveries:
+                break
+            await asyncio.sleep(0.005)
+        else:
+            raise AssertionError("recovery never started waiting for the rebuild")
+        configure.focus()
+        await pilot.pause(0.8)
+        await _settle(pilot)
+
+        assert rows.recompose_in_flight is False
+        assert app.focused is configure, f"focus was moved to {app.focused!r}"
+        assert rail._pending_focus_recoveries == {}
+
+
 @pytest.mark.asyncio
 async def test_stale_context_focus_recovery_callback_cannot_consume_new_incident(
     monkeypatch: pytest.MonkeyPatch,
@@ -2926,8 +3299,12 @@ async def test_pure_inspector_scroll_never_relayouts_the_rail(
         content = Static("pure scroll content", id="pure-scroll-outer-demand")
         content.styles.height = outer.content_region.height + 8
         await outer.mount(content)
+        screen = host.screen_stack[-1]
+        requested = inspector._outer_owner_reconcile_count
         inspector.request_outer_reconcile()
-        await _settle(pilot, passes=8)
+        await _wait_for_inspector_quiet(
+            pilot, screen, inspector, owner_passes_after=requested
+        )
 
         assert hint.display is True
         assert _shows_outer_hint(hint.renderable)
@@ -2985,7 +3362,13 @@ async def test_pure_inspector_scroll_never_relayouts_the_rail(
         burst = list(observed)
         for _ in range(notches):
             _post_wheel(outer, down=True)
-        await _settle(pilot, passes=8)
+        await _wait_for_inspector_quiet(
+            pilot,
+            screen,
+            inspector,
+            owner_passes_after=None,
+            until=lambda: outer.scroll_y == outer.max_scroll_y,
+        )
         assert outer.scroll_y == outer.max_scroll_y
         assert str(hint.renderable) == ""
         assert observed == burst, (
@@ -3037,9 +3420,13 @@ async def test_inspector_section_collapse_still_runs_the_full_reconcile(
                 id="collapse-probe-content",
             )
         )
+        screen = host.screen_stack[-1]
+        requested = inspector._outer_owner_reconcile_count
         sources.request_reconcile()
         inspector.request_outer_reconcile()
-        await _settle(pilot, passes=10)
+        await _wait_for_inspector_quiet(
+            pilot, screen, inspector, owner_passes_after=requested
+        )
         assert sources.display is True
         assert hint.display is True
         assert inspector._outer_reconcile_scheduled is False
@@ -3050,13 +3437,21 @@ async def test_inspector_section_collapse_still_runs_the_full_reconcile(
         # reconcile request -- the collapse must reach the outer fold through
         # the body's own committed-geometry trigger, exactly as production does.
         sources.display = False
-        await _settle(pilot, passes=10)
+        await _wait_for_inspector_quiet(
+            pilot, screen, inspector, owner_passes_after=None, until=lambda: bool(observed)
+        )
         assert observed, "a section collapse must still take the full reconcile path"
         _assert_outer_fold_contract(inspector, outer, hint)
 
         collapsed_refreshes = len(observed)
         sources.display = True
-        await _settle(pilot, passes=10)
+        await _wait_for_inspector_quiet(
+            pilot,
+            screen,
+            inspector,
+            owner_passes_after=None,
+            until=lambda: len(observed) > collapsed_refreshes,
+        )
         assert len(observed) > collapsed_refreshes, (
             "re-expanding the section must reconcile the outer fold too"
         )
@@ -3115,8 +3510,11 @@ async def test_scroll_cost_probe_still_detects_pre_split_routing(
         content = Static("pre-split routing", id="pre-split-outer-demand")
         content.styles.height = outer.content_region.height + 8
         await outer.mount(content)
+        requested = inspector._outer_owner_reconcile_count
         inspector.request_outer_reconcile()
-        await _settle(pilot, passes=8)
+        await _wait_for_inspector_quiet(
+            pilot, host.screen_stack[-1], inspector, owner_passes_after=requested
+        )
         assert outer.max_scroll_y > 0
         assert inspector._outer_reconcile_scheduled is False
 

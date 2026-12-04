@@ -1,6 +1,8 @@
 """Restore preparation uses explicit local targets and private candidates."""
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 
 def test_replace_requires_independent_target_inventory(tmp_path):
@@ -14,30 +16,371 @@ def test_replace_requires_independent_target_inventory(tmp_path):
 
 import hashlib
 import json
+import os
 import zipfile
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
+from Tests.Backup_Recovery.path_aliases import create_directory_alias
 from tldw_chatbook.Backup_Recovery.archive_reader import acquire
 from tldw_chatbook.Backup_Recovery.limits import ArchiveLimits
 from tldw_chatbook.Backup_Recovery.models import Inventory, StorageItem
 
 
-def sealed(tmp_path, *, partial=False, unknown=False, mutate=None, data=b"durable"):
-    from Tests.Backup_Recovery.test_archive_reader import manifest
+@pytest.fixture
+def reviewed_instance_lock(tmp_path, monkeypatch):
+    from contextlib import contextmanager
 
-    doc = manifest(data)
-    doc["owners"][0]["owner_id"] = "unknown.newer" if unknown else "ui.state"
-    doc["files"][0]["owner_id"] = doc["owners"][0]["owner_id"]
-    doc["consistency"] = "partial" if partial else "coherent"
-    if mutate:
-        mutate(doc)
-    path = tmp_path / "fixture.zip"
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("manifest.json", json.dumps(doc))
-        for payload in doc["files"]:
-            archive.writestr(payload["payload"], data)
-    return acquire(path, tmp_path / "archive-work", ArchiveLimits(), None, Event())
+    from tldw_chatbook.Backup_Recovery import archive_reader, restore_plan
+    from tldw_chatbook.Backup_Recovery.models import (
+        DISCOVERY_CONTEXT_KEY,
+        DiscoveryContext,
+    )
+    from tldw_chatbook.Backup_Recovery.owner_registry import install_adapters
+
+    selector = tmp_path / "config.toml"
+    selector.write_text('[general]\nusers_name="Ada"\n')
+    selector.chmod(0o600)
+    data = tmp_path / "Ada"
+    data.mkdir(mode=0o700)
+    lock = data / ".instance.lock"
+    lock.write_bytes(b"test-only-exclusive-instance-body")
+    lock.chmod(0o600)
+    context = DiscoveryContext(
+        selector, hashlib.sha256(str(selector).encode()).hexdigest()[:24]
+    )
+    config = {
+        "paths": {"data_dir": str(tmp_path)},
+        "general": {"users_name": "Ada"},
+        DISCOVERY_CONTEXT_KEY: context,
+    }
+    owners = {row.owner_id: row for row in install_adapters()}
+    target = Inventory(
+        (
+            *owners["config"].discover(config),
+            *owners["runtime.instance_lock"].discover(config),
+        ),
+        True,
+        "local",
+        (),
+    )
+    regular = archive_reader._regular
+
+    @contextmanager
+    def locked_read(path):
+        with regular(path) as stream:
+            if path != lock:
+                yield stream
+            else:
+
+                def read(size):
+                    raise PermissionError(13, "test-only-instance-body", str(path))
+
+                yield SimpleNamespace(fileno=stream.fileno, read=read)
+
+    monkeypatch.setattr(archive_reader, "_regular", locked_read)
+    native = restore_plan.os
+    facade = SimpleNamespace(
+        name="nt",
+        **{
+            name: getattr(native, name)
+            for name in ("stat", "fstat", "listdir", "geteuid")
+        },
+    )
+    monkeypatch.setattr(restore_plan, "os", facade)
+    return SimpleNamespace(selector=selector, lock=lock, target=target, facade=facade)
+
+
+@pytest.mark.parametrize("platform_name", ("nt", "posix"))
+def test_only_windows_reviewed_instance_lock_is_observed_without_body_read(
+    tmp_path, reviewed_instance_lock, platform_name
+):
+    from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore, recheck_targets
+
+    case = reviewed_instance_lock
+    case.facade.name = platform_name
+    archive = sealed(tmp_path)
+    if platform_name == "posix":
+        with pytest.raises(PermissionError):
+            plan_restore(
+                archive,
+                mode="isolated",
+                destinations={"root": tmp_path / "new"},
+                target=case.target,
+            )
+    else:
+        plan = plan_restore(
+            archive,
+            mode="isolated",
+            destinations={"root": tmp_path / "new"},
+            target=case.target,
+        )
+        recheck_targets(plan)
+        assert (case.target.items[1].logical_id, case.lock) in plan.preserve
+        assert case.lock.read_bytes() == b"test-only-exclusive-instance-body"
+
+
+@pytest.mark.parametrize(
+    "change",
+    (
+        "owner",
+        "status",
+        "root",
+        "parent",
+        "relative",
+        "kind",
+        "policy",
+        "duplicate",
+        "same-id-moved",
+        "ordinary",
+        "config-owner",
+        "config-id",
+        "config-path",
+        "no-config",
+    ),
+)
+def test_malformed_instance_lock_declarations_keep_the_body_hash(
+    reviewed_instance_lock, change
+):
+    from dataclasses import replace
+
+    from tldw_chatbook.Backup_Recovery.restore_plan import _fingerprint
+
+    case = reviewed_instance_lock
+    config, lock = case.target.items
+    items = (config, lock)
+    if change in {"owner", "status"}:
+        lock = replace(
+            lock, **{change: "ui.state" if change == "owner" else "included"}
+        )
+    elif change in {"root", "parent", "relative", "kind", "policy"}:
+        field, value = {
+            "root": ("root_id", "foreign"),
+            "parent": ("parent_id", "foreign"),
+            "relative": ("relative_path", "foreign"),
+            "kind": ("kind", "directory"),
+            "policy": ("policy", "external"),
+        }[change]
+        lock = replace(lock, metadata=replace(lock.metadata, **{field: value}))
+    elif change == "duplicate":
+        items += (lock,)
+    elif change == "same-id-moved":
+        items += (replace(lock, path=lock.path.with_name("moved")),)
+    elif change == "ordinary":
+        items += (replace(lock, owner="ui.state", logical_id="ordinary"),)
+    elif change == "config-owner":
+        config = replace(config, owner="ui.state")
+    elif change == "config-id":
+        config = replace(config, logical_id="profile:foreign:config")
+        lock = replace(lock, dependencies=(config.logical_id,))
+    elif change == "config-path":
+        config = replace(config, path=config.path.with_name("other.toml"))
+    elif change == "no-config":
+        items = (lock,)
+    if len(items) == 2:
+        items = (config, lock)
+    with pytest.raises(PermissionError):
+        _fingerprint((case.lock,), replace(case.target, items=items))
+
+
+@pytest.mark.parametrize("owner", ("ui.state", "research.local", "wal", "shm"))
+def test_windows_ordinary_and_sqlite_files_keep_exact_byte_hashes(
+    tmp_path, monkeypatch, reviewed_instance_lock, owner
+):
+    from tldw_chatbook.Backup_Recovery import restore_plan
+
+    path = tmp_path / (
+        ".instance.lock"
+        if owner == "ui.state"
+        else "main.sqlite" + ("-" + owner if owner in {"wal", "shm"} else "")
+    )
+    path.write_bytes(b"first")
+    row = StorageItem(
+        "sqlite.transient" if owner in {"wal", "shm"} else owner,
+        "ordinary",
+        path,
+        "intentionally_excluded" if owner in {"wal", "shm"} else "included",
+        ("main",) if owner in {"wal", "shm"} else (),
+    )
+    items = (row,)
+    if owner in {"wal", "shm"}:
+        main_path = tmp_path / "main.sqlite"
+        main_path.write_bytes(b"main")
+        items += (StorageItem("research.local", "main", main_path, "included", ()),)
+    target = Inventory(items, True, "local", ())
+    first = restore_plan._fingerprint((path,), target)
+    original_stat = restore_plan.os.stat
+    info = original_stat(path, follow_symlinks=False)
+    path.write_bytes(b"other")
+    # Equal-length changes still refuse even when native metadata appears stable.
+    monkeypatch.setattr(
+        restore_plan.os,
+        "stat",
+        lambda source, **kwargs: (
+            info if source == path else original_stat(source, **kwargs)
+        ),
+    )
+    assert restore_plan._fingerprint((path,), target) != first
+
+
+@pytest.mark.parametrize(
+    "change",
+    ("identity", "type", "hardlink", "directory_alias", "mode", "mtime", "ancestor"),
+)
+def test_windows_instance_lock_keeps_native_drift_refusal(
+    tmp_path, monkeypatch, reviewed_instance_lock, change
+):
+    from tldw_chatbook.Backup_Recovery.restore_plan import (
+        _fingerprint,
+        _paths,
+        plan_restore,
+        recheck_targets,
+    )
+
+    case = reviewed_instance_lock
+    plan = plan_restore(
+        sealed(tmp_path),
+        mode="isolated",
+        destinations={"root": tmp_path / "new"},
+        target=case.target,
+    )
+    if change in {"identity", "type"}:
+        saved = case.lock.with_name("saved")
+        case.lock.rename(saved)
+        if change == "identity":
+            case.lock.write_bytes(saved.read_bytes())
+        else:
+            case.lock.mkdir()
+    elif change == "directory_alias":
+        alias_target = case.lock.with_name("alias-target")
+        alias_target.mkdir()
+        saved = alias_target / "saved"
+        case.lock.rename(saved)
+        original = saved.read_bytes()
+        create_directory_alias(case.lock, alias_target)
+    elif change == "hardlink":
+        os.link(case.lock, case.lock.with_name("alias"))
+    elif change == "mode":
+        original_stat = case.facade.stat
+        original_fstat = case.facade.fstat
+        info = original_stat(case.lock, follow_symlinks=False)
+
+        def changed_mode(value):
+            return os.stat_result(
+                (value.st_mode ^ 0o040, *value[1:]),
+                {
+                    name: getattr(value, name)
+                    for name in ("st_atime_ns", "st_mtime_ns", "st_ctime_ns")
+                },
+            )
+
+        def changed_stat(path, **kwargs):
+            value = original_stat(path, **kwargs)
+            return changed_mode(value) if Path(path) == case.lock else value
+
+        def changed_fstat(fd):
+            value = original_fstat(fd)
+            return (
+                changed_mode(value)
+                if (value.st_dev, value.st_ino) == (info.st_dev, info.st_ino)
+                else value
+            )
+
+        monkeypatch.setattr(case.facade, "stat", changed_stat)
+        monkeypatch.setattr(case.facade, "fstat", changed_fstat)
+    elif change == "mtime":
+        os.utime(case.lock, ns=(1_234_000_000, 1_234_000_000))
+    else:
+        original_stat = case.facade.stat
+
+        def changed_ancestor(path, **kwargs):
+            value = original_stat(path, **kwargs)
+            return (
+                SimpleNamespace(st_dev=value.st_dev, st_ino=value.st_ino + 1)
+                if Path(path) == case.lock.parent
+                else value
+            )
+
+        monkeypatch.setattr(case.facade, "stat", changed_ancestor)
+    if change == "mode":
+        assert _fingerprint(_paths(plan), plan.target) != plan.target_fingerprint
+    elif change == "directory_alias":
+        with pytest.raises(ValueError, match="^destination_alias$"):
+            _fingerprint(_paths(plan), plan.target)
+    with pytest.raises(ValueError, match="^target_changed$"):
+        recheck_targets(plan)
+    if change == "directory_alias":
+        assert saved.read_bytes() == original
+
+
+@pytest.mark.parametrize("change", ("named-identity", "after-metadata"))
+def test_windows_instance_lock_checks_pinned_before_named_and_after_state(
+    monkeypatch, reviewed_instance_lock, change
+):
+    from tldw_chatbook.Backup_Recovery.restore_plan import _fingerprint
+
+    case = reviewed_instance_lock
+    fstat = case.facade.fstat
+    calls = 0
+
+    def changed_state(fd):
+        nonlocal calls
+        calls += 1
+        if calls == 1 and change == "named-identity":
+            case.lock.rename(case.lock.with_name("saved"))
+            case.lock.write_bytes(b"test-only-exclusive-instance-body")
+        elif calls == 2 and change == "after-metadata":
+            os.utime(case.lock, ns=(1_234_000_000, 1_234_000_000))
+        return fstat(fd)
+
+    monkeypatch.setattr(case.facade, "fstat", changed_state)
+    with pytest.raises(ValueError, match="^target_changed$"):
+        _fingerprint((case.lock,), case.target)
+
+
+def test_windows_preserved_lock_uses_reviewed_config_after_publication(
+    reviewed_instance_lock,
+):
+    from tldw_chatbook.Backup_Recovery.preserved_groups import (
+        preserved_settings_fingerprint,
+    )
+    from tldw_chatbook.Backup_Recovery.restore_plan import RestorePlan
+    from tldw_chatbook.Backup_Recovery.storage_admission import _preview_reads
+
+    case = reviewed_instance_lock
+    plan = RestorePlan(
+        "archive",
+        "replace",
+        (),
+        (),
+        ((case.target.items[1].logical_id, case.lock),),
+        "reviewed",
+        target=case.target,
+    )
+    with _preview_reads():
+        before = preserved_settings_fingerprint(plan)
+        case.selector.write_bytes(b"replaced-config-does-not-parse-as-TOML")
+        assert preserved_settings_fingerprint(plan) == before
+    assert case.lock.read_bytes() == b"test-only-exclusive-instance-body"
+
+
+def test_windows_instance_observation_binds_mode_without_normalizing_it(
+    reviewed_instance_lock,
+):
+    from tldw_chatbook.Backup_Recovery.restore_plan import _fingerprint
+
+    case = reviewed_instance_lock
+    case.lock.chmod(0o644)
+    mode = case.facade.stat(case.lock, follow_symlinks=False).st_mode
+    assert _fingerprint((case.lock,), case.target)
+    assert case.facade.stat(case.lock, follow_symlinks=False).st_mode == mode
+
+
+# Defined beside manifest() in the hypothesis-free test_archive_reader, so a
+# child process that needs only this fixture (the UI lane installs no
+# hypothesis) can import it; re-exported here for its many importers.
+from Tests.Backup_Recovery.test_archive_reader import sealed
 
 
 def test_isolated_maps_explicit_new_root_without_loading_current_config(
@@ -58,24 +401,28 @@ def test_isolated_maps_explicit_new_root_without_loading_current_config(
     assert broken.read_text() == "not = [valid"
 
 
-@pytest.mark.parametrize("kind", ["relative", "existing", "symlink", "archive"])
+@pytest.mark.parametrize("kind", ["relative", "existing", "directory_alias", "archive"])
 def test_isolated_rejects_unsafe_destinations(tmp_path, kind):
     from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
 
     archive = sealed(tmp_path)
+    original = archive.path.read_bytes()
     destination = tmp_path / "new"
     if kind == "relative":
         destination = Path("relative")
     elif kind == "existing":
         destination.mkdir()
-    elif kind == "symlink":
-        destination.symlink_to(archive.path.parent, target_is_directory=True)
+    elif kind == "directory_alias":
+        create_directory_alias(destination, archive.path.parent)
     else:
         destination = archive.path.parent
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="^destination_alias$" if kind == "directory_alias" else None
+    ):
         plan_restore(
             archive, mode="isolated", destinations={"root": destination}, target=None
         )
+    assert archive.path.read_bytes() == original
 
 
 def test_rejects_unknown_installed_owner(tmp_path):
@@ -311,11 +658,18 @@ def test_config_remaps_explicit_local_selector_and_freezes_fresh_profile(tmp_pat
     assert config_data["general"]["users_name"] != "original"
 
 
-def test_shared_alias_cannot_be_split_by_forged_independent_groups(tmp_path):
-    from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+def _alias_archive(tmp_path, owner, *, synthetic=False):
+    """One file captured for two profiles: alias rows sharing one group.
+
+    ``synthetic`` gives each alias its own synthetic root, as capture writes a
+    single file's root.
+    """
 
     def aliases(doc):
         producer(doc)
+        for row in (*doc["producer_inventory"], *doc["owners"], *doc["files"]):
+            row["owner_id"] = owner
+        doc["directories"][0]["synthetic"] = synthetic
         doc["directories"].append(
             {
                 **doc["directories"][0],
@@ -337,14 +691,14 @@ def test_shared_alias_cannot_be_split_by_forged_independent_groups(tmp_path):
             [
                 {
                     "logical_id": "other-root",
-                    "owner_id": "ui.state",
+                    "owner_id": owner,
                     "status": "included_directory",
                     "dependencies": [],
                     "shared_group": None,
                 },
                 {
                     "logical_id": "alias",
-                    "owner_id": "ui.state",
+                    "owner_id": owner,
                     "status": "included",
                     "dependencies": ["other-root"],
                     "shared_group": "shared",
@@ -355,7 +709,21 @@ def test_shared_alias_cannot_be_split_by_forged_independent_groups(tmp_path):
             {"group_id": "alias-group", "members": ["alias"], "complete": True}
         )
 
-    archive = sealed(tmp_path, mutate=aliases)
+    return sealed(tmp_path, mutate=aliases)
+
+
+def _refusal(call):
+    try:
+        call()
+    except ValueError as error:
+        return str(error)
+    return None
+
+
+def test_shared_alias_cannot_be_split_by_forged_independent_groups(tmp_path):
+    from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+
+    archive = _alias_archive(tmp_path, "ui.state")
     with pytest.raises(ValueError, match="shared_scope_expansion_required"):
         plan_restore(
             archive,
@@ -363,6 +731,49 @@ def test_shared_alias_cannot_be_split_by_forged_independent_groups(tmp_path):
             destinations={"root": tmp_path / "new"},
             target=None,
         )
+
+
+@pytest.mark.parametrize("owner", ["tamagotchi.config", "ui.state"])
+@pytest.mark.parametrize("folders", ["differ", "shared", "one-selected"])
+def test_only_pet_aliases_restore_into_each_profiles_own_folder(
+    tmp_path, owner, folders
+):
+    """TASK-42000: a backup of several profiles holds their once-shared pet
+    files as aliases, each in its own synthetic root as capture writes them.
+    With every alias selected, each restores into its own profile's folder;
+    sent into one shared folder, they are accepted as one deduplicated file,
+    as any owner's aliases are (every co-foldered profile is selected and the
+    bytes are identical). Selecting only some of them still refuses, so a
+    restore never overwrites a pet file another profile in that folder reads."""
+    from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+
+    archive = _alias_archive(tmp_path, owner, synthetic=True)
+    destinations = {"root": tmp_path / "alpha"}
+    if folders != "one-selected":
+        destinations["other-root"] = tmp_path / (
+            "beta" if folders == "differ" else "alpha"
+        )
+    plans = []
+    refusal = _refusal(
+        lambda: plans.append(
+            plan_restore(
+                archive, mode="isolated", destinations=destinations, target=None
+            )
+        )
+    )
+    if folders == "one-selected":
+        assert refusal == "shared_scope_expansion_required"
+        return
+    if owner == "ui.state" and folders == "differ":
+        assert refusal == "shared_target_split"
+        return
+    assert refusal is None
+    restore = dict(plans[0].restore)
+    assert restore["file"] == tmp_path / "alpha" / "note.txt"
+    assert restore["alias"] == destinations["other-root"] / "note.txt"
+    if folders == "shared":
+        # Both aliases share the one deduplicated destination.
+        assert restore["alias"] == restore["file"]
 
 
 def test_empty_root_stages_supported_directory_metadata(tmp_path):
@@ -438,6 +849,83 @@ def test_real_older_sqlite_migrates_only_private_candidate(tmp_path):
             "SELECT query,lease_attempts FROM research_runs"
         ).fetchall() == [("nebula", 0)]
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("dictionary", [False, True])
+def test_shipped76_archive_stages_installed_schema_without_changing_source(
+    tmp_path, dictionary
+):
+    import sqlite3
+    from contextlib import closing
+
+    from Tests.Backup_Recovery.test_chachanotes_native76_compatibility import (
+        _assert_legacy_queue_quarantine,
+        _checkpoint_state,
+        _owner,
+        _shipped76,
+    )
+    from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
+    from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+    from tldw_chatbook.Backup_Recovery.staging import stage_restore
+
+    source = tmp_path / "shipped.sqlite"
+    before, messages, indexes = _shipped76(source, dictionary=dictionary)
+    original = source.read_bytes()
+    owner = _owner()
+    assert validation.validate_candidate(owner, source, Event(), migrate=False) == ()
+
+    def primary(doc):
+        producer(doc)
+        doc["directories"][0]["synthetic"] = True
+        doc["owners"][0].update(owner_id=owner.owner_id, schema_version=76)
+        doc["files"][0]["owner_id"] = owner.owner_id
+        logical_id = "profile:profile:" + owner.owner_id
+        doc["files"][0]["logical_id"] = logical_id
+        doc["dependency_groups"][0]["members"] = [logical_id]
+        for row in doc["producer_inventory"]:
+            row["owner_id"] = owner.owner_id
+            if row["logical_id"] == "file":
+                row["logical_id"] = logical_id
+
+    archive = sealed(tmp_path, mutate=primary, data=original)
+    archive_paths = (tmp_path / "fixture.zip", archive.path)
+    archive_bytes = tuple(path.read_bytes() for path in archive_paths)
+    destination = tmp_path / "new"
+    plan = plan_restore(
+        archive, mode="isolated", destinations={"root": destination}, target=None
+    )
+    assert plan.local_snapshot is None
+    candidate = stage_restore(archive, plan, tmp_path / "work", Event())
+    rows = json.loads((candidate / "candidate.json").read_bytes())["artifacts"]
+    path = Path(next(row for row in rows if row["kind"] == "file")["candidate"])
+    assert validation.validated_schema_version(owner, path, Event()) == max(
+        owner.schema_policy().versions
+    )
+    after, restored_messages, restored_indexes = _checkpoint_state(path)
+    # Columns later migrations add (agent_chat_start_attempt_id, then
+    # mixin_snapshot_schema_version in 7970fbcada) are NULL on old receipts.
+    added = set(after[0]) - set(before[0])
+    assert "agent_chat_start_attempt_id" in added
+    for row in after:
+        assert {row.pop(column) for column in added} == {None}, added
+    assert after == before
+    assert restored_messages == messages
+    assert all(index in restored_indexes for index in indexes)
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    db = CharactersRAGDB(path, client_id="restored-read")
+    try:
+        assert tuple(db.get_connection().execute("PRAGMA quick_check").fetchone()) == (
+            "ok",
+        )
+        _assert_legacy_queue_quarantine(db)
+    finally:
+        db.close_connection()
+    assert source.read_bytes() == original
+    assert tuple(path.read_bytes() for path in archive_paths) == archive_bytes
+    assert not destination.exists()
 
 
 def test_synthetic_container_does_not_authorize_sibling_retirement(tmp_path):
@@ -599,6 +1087,101 @@ def test_metadata_normalization_and_legacy_omission_are_explicit(tmp_path):
     assert row["desired_metadata"]["mode"] == 0o644
     assert row["applied_metadata"]["mode"] == 0o600
     assert Path(row["candidate"]).stat().st_mtime_ns == 1234000000
+
+
+@pytest.mark.parametrize("platform_name", ["nt", "posix"])
+@pytest.mark.parametrize(
+    "kind,mtime_ns",
+    [
+        ("file", 1_234_000_099),
+        ("directory", 1_234_000_099),
+        ("file", 1_234_000_000),
+        ("directory", 1_234_000_000),
+        ("file", None),
+    ],
+)
+def test_applied_metadata_matches_target_platform_without_changing_desired(
+    tmp_path, monkeypatch, platform_name, kind, mtime_ns
+):
+    from tldw_chatbook.Backup_Recovery import restore_plan
+
+    desired = {"version": 1, "mode": 0o700, "mtime_ns": mtime_ns}
+
+    def metadata(doc):
+        row = doc["files" if kind == "file" else "directories"][0]
+        row["metadata"] = None if mtime_ns is None else desired
+
+    archive = sealed(tmp_path, mutate=metadata)
+    manifest_bytes = archive.manifest_bytes
+    monkeypatch.setattr(
+        restore_plan,
+        "os",
+        SimpleNamespace(
+            name=platform_name,
+            stat=restore_plan.os.stat,
+            listdir=restore_plan.os.listdir,
+        ),
+    )
+    plan = restore_plan.plan_restore(
+        archive, mode="isolated", destinations={"root": tmp_path / "new"}, target=None
+    )
+    key = "file" if kind == "file" else "root"
+    original, applied = next(
+        (old, new) for item, old, new in plan.metadata if item == key
+    )
+    private_mode = 0o600 if kind == "file" else 0o700
+    if mtime_ns is None:
+        assert original is None
+        assert applied.model_dump() == {
+            "version": 1,
+            "mode": private_mode,
+            "mtime_ns": 0,
+        }
+        assert "metadata_unavailable:" + key in plan.issues
+    else:
+        assert original.model_dump() == desired
+        assert applied.mode == (private_mode if platform_name == "nt" else 0o700)
+        assert applied.mtime_ns == (
+            mtime_ns // 100 * 100 if platform_name == "nt" else mtime_ns
+        )
+        assert ("metadata_normalized:" + key in plan.issues) == (applied != original)
+    assert archive.manifest_bytes == manifest_bytes
+
+
+@settings(max_examples=20, deadline=None)
+@given(
+    mtime_ns=st.integers(min_value=0, max_value=2**63 - 1),
+    mode=st.integers(min_value=0, max_value=0o777),
+)
+def test_windows_applied_metadata_is_private_and_representable(
+    tmp_path_factory, mtime_ns, mode
+):
+    from tldw_chatbook.Backup_Recovery import restore_plan
+
+    root = tmp_path_factory.mktemp("windows-metadata")
+    desired = {"version": 1, "mode": mode, "mtime_ns": mtime_ns}
+
+    def metadata(doc):
+        for row in (*doc["directories"], *doc["files"]):
+            row["metadata"] = desired
+
+    archive = sealed(root, mutate=metadata)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            restore_plan,
+            "os",
+            SimpleNamespace(
+                name="nt", stat=restore_plan.os.stat, listdir=restore_plan.os.listdir
+            ),
+        )
+        plan = restore_plan.plan_restore(
+            archive, mode="isolated", destinations={"root": root / "new"}, target=None
+        )
+    for key, original, applied in plan.metadata:
+        assert original.model_dump() == desired
+        assert applied.mode == (0o700 if key == "root" else 0o600)
+        assert applied.mtime_ns % 100 == 0
+        assert 0 <= original.mtime_ns - applied.mtime_ns < 100
 
 
 def test_credential_material_is_validated_privately_without_profile_destination(
@@ -1080,7 +1663,9 @@ def test_work_directory_cannot_be_a_preserved_live_target(tmp_path):
 def test_real_persona_core_bundle_never_discovers_unpublished_target(
     tmp_path, mode, monkeypatch, forged_synthetic
 ):
-    from Tests.Persona_Visual.test_persona_visual_publication import _snapshot
+    from Tests.Backup_Recovery.test_created_persona_subtree_rollback import (
+        _seed_persona,
+    )
     from tldw_chatbook.Backup_Recovery.models import (
         DISCOVERY_CONTEXT_KEY,
         DiscoveryContext,
@@ -1088,9 +1673,7 @@ def test_real_persona_core_bundle_never_discovers_unpublished_target(
     from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
     from tldw_chatbook.Backup_Recovery.staging import stage_restore
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-    from tldw_chatbook.Persona_Visual.publication import publish_persona_visual
     from tldw_chatbook.Persona_Visual.recovery import _Assets, recovery_adapters
-    from tldw_chatbook.Persona_Visual.repository import PersonaVisualRepository
 
     data = tmp_path / "data" / "Ada"
     data.mkdir(parents=True)
@@ -1099,13 +1682,7 @@ def test_real_persona_core_bundle_never_discovers_unpublished_target(
     database = tmp_path / "core.db"
     db = CharactersRAGDB(database, "recovery")
     try:
-        publish_persona_visual(
-            PersonaVisualRepository(db),
-            _snapshot(source),
-            source_root=source,
-            profile_root=data,
-            authority_guard=lambda: True,
-        )
+        _seed_persona(db, source, data)
         asset_path = (
             data
             / db.get_connection()

@@ -1,10 +1,14 @@
 """Capture mode must preserve selected private provider history at dispatch."""
 
+import asyncio
+import sqlite3
+import warnings
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from Tests.Chat.conftest import _PENDING_DISPATCH_REFUSAL
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from tldw_chatbook.Chat import console_chat_controller as controller_module
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
@@ -19,16 +23,23 @@ from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
 from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
 from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRound,
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ThinkingEnvelope,
     parse_thinking_blocks_json,
 )
+
+# Every send passes `hook_admission_reason`, which reads `[hooks]` in-process
+# (`read_hooks_config_snapshot`); under the per-test config sandbox that read
+# raises RecoveryRequired(raw_source_selection_changed) and the send is
+# refused as "Hooks unavailable" (TASK-42513). The sidecar redaction and
+# proprietary settlement files reuse this harness and carry the same mark.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 @pytest.fixture
@@ -178,14 +189,55 @@ async def replay_harness(tmp_path, monkeypatch, request):
 
     monkeypatch.setattr(gateway, "prepare_chat_request", record_preparation)
     controller.provider_gateway = gateway
-    controller._chat_dictionary_applier = lambda _conversation, text: text.replace(
-        "alias", "expanded"
+    # The applier also takes the turn's frozen prompt-transform inputs
+    # (`_apply_chat_dictionaries`); a two-argument double raised, the send
+    # swallowed it and dispatched the untransformed text (TASK-42513).
+    controller._chat_dictionary_applier = (
+        lambda _conversation, text, _frozen_inputs=None: text.replace(
+            "alias", "expanded"
+        )
     )
     try:
         yield harness
     finally:
-        await gateway.aclose()
-        database.close()
+        try:
+            await controller.shutdown()
+        except ValueError as error:
+            # A refused capture leaves its accepted dispatch pending on
+            # purpose, and shutdown then refuses to delete the paused turn
+            # with exactly this text: the product's refusal (TASK-42155).
+            if str(error) != _PENDING_DISPATCH_REFUSAL:
+                raise
+            warnings.warn(f"Console controller shutdown refused: {error}", stacklevel=1)
+        finally:
+            try:
+                await gateway.aclose()
+            finally:
+                with database.quiesce_connections(timeout_seconds=2.0):
+                    pass
+
+
+@pytest.mark.asyncio
+async def test_replay_harness_retires_held_worker_native_connection(
+    tmp_path, monkeypatch
+):
+    fixture = replay_harness.__wrapped__(
+        tmp_path, monkeypatch, SimpleNamespace(param=(True, "thinking"))
+    )
+    harness = await anext(fixture)
+    try:
+        # Retain the worker handle so GC cannot stand in for native retirement.
+        worker_connection = await asyncio.to_thread(harness.database.get_connection)
+        assert worker_connection is not harness.database.get_connection()
+        await fixture.aclose()
+
+        assert harness.database.registered_connection_count() == 0
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            worker_connection.execute("SELECT 1")
+    finally:
+        await fixture.aclose()
+        with harness.database.quiesce_connections(timeout_seconds=2.0):
+            pass
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,7 @@ that a spawned process can run ``run_parse_job``.
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import hashlib
 import multiprocessing
@@ -42,6 +43,8 @@ import pytest
 from textual.app import App
 
 import tldw_chatbook.app as _app_module
+import tldw_chatbook.app_ingest_queue as _ingest_queue_module
+import tldw_chatbook.app_service_wiring as _service_wiring_module
 import tldw_chatbook.STT.parakeet_dispatch as _parakeet_dispatch_module
 import tldw_chatbook.STT.parakeet_external as _parakeet_external_module
 from tldw_chatbook.app import LibraryIngestQueueMixin
@@ -51,6 +54,7 @@ from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Library.library_ingest_jobs import (
     IngestJobState,
     LibraryIngestJob,
+    LibraryIngestJobRegistry,
 )
 from tldw_chatbook.Local_Ingestion.ingest_parse_worker import (
     initialize_ingest_parse_worker,
@@ -96,6 +100,12 @@ from tldw_chatbook.STT.executor import (
     WorkerPhase,
 )
 from tldw_chatbook.STT.parakeet_dispatch import ParakeetDispatch
+
+# TASK-38111: the ingest backend resolution, the parse-pool sizing and the
+# Parakeet source service read config (get_cli_setting), which the per-test
+# TLDW_CONFIG_PATH redirect refuses (RecoveryRequired
+# raw_source_selection_changed). Keep the collection-time sandbox profile.
+pytestmark = pytest.mark.bootstrap_profile
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -417,8 +427,42 @@ def _allow_test_external_root(app: _IngestRunnerHarness, root: Path) -> None:
     service._descriptor_for = descriptor
 
 
+#: The Media DBs ``_make_db`` opened in the running test of this module, or
+#: None outside one (another module that imports ``_make_db`` keeps none).
+_OPENED_MEDIA_DBS: list[MediaDatabase] | None = None
+
+
 def _make_db(tmp_path: Path, name: str = "library_ingest.db") -> MediaDatabase:
-    return MediaDatabase(tmp_path / name, client_id="f3-runner-test")
+    db = MediaDatabase(tmp_path / name, client_id="f3-runner-test")
+    if _OPENED_MEDIA_DBS is not None:
+        _OPENED_MEDIA_DBS.append(db)
+    return db
+
+
+@pytest.fixture(autouse=True)
+def _close_the_stores_each_test_opens(monkeypatch):
+    """Close the test's stores, so ``--storage-lease-guard`` sees no live lease.
+
+    TASK-39049: 128 tests left their ``_make_db`` handle open, and three left
+    a WorkspaceDB handle that a research retry opened on the loop's executor
+    thread. Both stores keep every thread's handle in their connection
+    registry, opened with ``check_same_thread=False`` (WorkspaceDB since
+    TASK-39117), so ``close_idle_connections()`` closes them all from here.
+    """
+    global _OPENED_MEDIA_DBS
+    _OPENED_MEDIA_DBS = []
+    workspaces = []
+    opened = WorkspaceDB._on_connection_opened
+
+    def record(self, conn):
+        workspaces.append(self)
+        opened(self, conn)
+
+    monkeypatch.setattr(WorkspaceDB, "_on_connection_opened", record)
+    yield
+    stores, _OPENED_MEDIA_DBS = _OPENED_MEDIA_DBS, None
+    for store in (*stores, *workspaces):
+        store.close_idle_connections()
 
 
 def _write_text_file(tmp_path: Path, name: str, content: str) -> Path:
@@ -439,11 +483,6 @@ class _RecordingAssociationScheduler:
 
     async def resume_startup(self) -> None:
         return None
-
-
-def _exit_ingest_worker_abruptly() -> None:
-    """Picklable spawn-pool target that simulates a hard worker crash."""
-    os._exit(17)
 
 
 async def _wait_for_job_state(
@@ -860,34 +899,122 @@ async def test_clearing_terminal_history_prunes_research_schedule_dedupe(
     assert app._research_source_terminal_jobs_scheduled == set()
 
 
-def test_real_app_wires_research_association_and_restores_before_startup_resume(
+async def _wait_until(predicate: Callable[[], Any], seconds: float = 10.0) -> None:
+    """Poll with ``asyncio.sleep``: the restore runs on a worker thread."""
+
+    deadline = time.monotonic() + seconds
+    while not predicate() and time.monotonic() < deadline:
+        await asyncio.sleep(_POLL_INTERVAL)
+
+
+async def _wait_for_dispatches(
+    executor, count: int = 1, *, pool=None, pool_count: int = 0, seconds: float = 10.0
+) -> None:
+    """Wait until ``count`` local STT dispatches have finished (TASK-41505).
+
+    A submit builds and sends its dispatch on its own
+    ``library-local-stt-dispatch-*`` thread, which then blocks in
+    ``call_from_thread`` until the job's submitted callback has bound it on
+    the app loop. One ``pilot.pause()`` after the submit can end first, so
+    wait for the executor's calls and for every such thread to have ended.
+    ``pool``/``pool_count`` also wait for that many parse submits.
+    """
+
+    def dispatching() -> list[str]:
+        return [
+            thread.name
+            for thread in threading.enumerate()
+            if thread.name.startswith("library-local-stt-dispatch-")
+        ]
+
+    def reached() -> bool:
+        return (
+            len(executor.calls) >= count
+            and not dispatching()
+            and (pool is None or len(pool.calls) >= pool_count)
+        )
+
+    await _wait_until(reached, seconds)
+    assert reached(), (
+        f"{len(executor.calls)} of {count} local STT dispatches, "
+        f"{len(pool.calls) if pool is not None else 0} of {pool_count} parse "
+        f"submits, still dispatching {dispatching()} after {seconds}s"
+    )
+
+
+def _persist_restore_history(path: Path, jobs: list[LibraryIngestJob]) -> None:
+    """Write the prior session's history where the startup restore reads it."""
+
+    store = LibraryIngestJobsDB(path)
+    try:
+        for job in jobs:
+            store.upsert_job(job)
+    finally:
+        store.close()
+
+
+def _run_restore_for_real(
+    app: _IngestRunnerHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    groups: list[str],
+) -> list[Any]:
+    """Keep the real threaded restore; record and close every other worker.
+
+    Returns the stores the restore attaches, for the test to close.
+    """
+
+    real_run_worker = app.run_worker
+    attached: list[Any] = []
+    registry = app.library_ingest_jobs
+    real_attach = registry.attach_store
+
+    def queue_worker(work, **kwargs):
+        if kwargs.get("group") == "ingest_restore":
+            return real_run_worker(work, **kwargs)
+        groups.append(kwargs["group"])
+        work.close()
+
+    def attach(store) -> None:
+        attached.append(store)
+        real_attach(store)
+
+    monkeypatch.setattr(app, "run_worker", queue_worker)
+    monkeypatch.setattr(registry, "attach_store", attach)
+    return attached
+
+
+@pytest.mark.asyncio
+async def test_real_app_wires_research_association_and_restores_before_startup_resume(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     request: pytest.FixtureRequest,
 ) -> None:
-    workspace_db = _app_module.WorkspaceDB(
+    # TASK-38954: moved onto the real threaded restore. The synchronous
+    # `_restore_ingest_jobs` stand-in seeded the registry inside the startup
+    # call, which production never does, and so hid that every startup
+    # worker was queued before the restore landed.
+    workspace_db = _service_wiring_module.WorkspaceDB(
         tmp_path / "app-workspaces.sqlite",
         client_id="app-wiring-test",
     )
     request.addfinalizer(workspace_db.close)
     provider = SimpleNamespace(get_active_context=lambda: None)
-    server_service = _app_module.ServerNotesWorkspaceService.from_server_context_provider(
-        provider
+    server_service = (
+        _app_module.ServerNotesWorkspaceService.from_server_context_provider(provider)
     )
-    app = _app_module.TldwCli.__new__(_app_module.TldwCli)
+    app = _IngestRunnerHarness(None)
     app.local_workspace_db = workspace_db
-    app.workspace_registry_service = _app_module.LocalWorkspaceRegistryService(
-        workspace_db
+    app.workspace_registry_service = (
+        _service_wiring_module.LocalWorkspaceRegistryService(workspace_db)
     )
     app.workspace_registry_service.create_workspace(
         workspace_id="restore-workspace",
         name="Restore workspace",
     )
-    app._init_library_ingest_runtime_state()
     app.server_context_provider = provider
     app.server_notes_workspace_service = server_service
 
-    app._wire_research_source_association()
+    _app_module.TldwCli._wire_research_source_association(app)
 
     scheduler = app.research_source_association_scheduler
     coordinator = app.research_source_association_coordinator
@@ -962,9 +1089,7 @@ def test_real_app_wires_research_association_and_restores_before_startup_resume(
                 job_id=job_id,
                 source_path=f"/restored/source-{index:03d}.txt",
                 state=(
-                    IngestJobState.FAILED
-                    if 55 <= index < 58
-                    else IngestJobState.DONE
+                    IngestJobState.FAILED if 55 <= index < 58 else IngestJobState.DONE
                 ),
                 media_id=None if 55 <= index < 58 else index + 1,
                 research_source_operation_id=operation_id,
@@ -976,79 +1101,160 @@ def test_real_app_wires_research_association_and_restores_before_startup_resume(
             limit=50
         )
     ] == ["research-op-restored-058", "research-op-restored-059"]
+    jobs_path = tmp_path / "restored-jobs.sqlite"
+    _persist_restore_history(jobs_path, restored_jobs)
+    monkeypatch.setattr(
+        _ingest_queue_module, "get_library_ingest_jobs_db_path", lambda: jobs_path
+    )
 
     groups: list[str] = []
     ui_observations: list[int] = []
     app.library_ingest_jobs.add_listener(
         lambda: ui_observations.append(len(app.library_ingest_jobs.jobs()))
     )
+    attached = _run_restore_for_real(app, monkeypatch, groups)
+    try:
+        async with app.run_test():
+            app._restore_ingest_jobs_and_schedule_research_sources()
+            assert groups == [], "startup work was queued before the restore landed"
+            await _wait_until(lambda: groups)
 
-    def queue_worker(awaitable, *, group: str):
-        groups.append(group)
-        awaitable.close()
+            assert len(app.library_ingest_jobs.jobs()) == 60
+            assert ui_observations == [60]
+            assert groups == [
+                "research_source_held_startup",
+                "research_source_association_startup",
+                "research_paste_staging_startup",
+            ]
+            # The 60 restored terminal jobs belong to the bounded resume_startup:
+            # neither the seeding nor a later mutation starts one worker each.
+            assert app._research_source_terminal_jobs_scheduled == {
+                job.job_id for job in restored_jobs
+            }
+            live = app.library_ingest_jobs.submit(
+                source_path="/live-after-restore.txt",
+                research_source_operation_id="research-op-live-after-restore",
+            )
+            app.library_ingest_jobs.mark_failed(live.job_id, error="live failure")
+            assert groups[3:] == ["research_source_association"]
+    finally:
+        for store in attached:
+            store.close()
 
-    def restore_real_registry() -> None:
-        app.library_ingest_jobs.restore(restored_jobs, next_id=61)
 
-    monkeypatch.setattr(app, "_restore_ingest_jobs", restore_real_registry)
-    monkeypatch.setattr(app, "run_worker", queue_worker)
-
-    app._restore_ingest_jobs_and_schedule_research_sources()
-
-    assert len(app.library_ingest_jobs.jobs()) == 60
-    assert ui_observations == [60]
-    assert groups == [
-        "research_source_association_startup",
-        "research_paste_staging_startup",
-    ]
-    assert app._research_source_terminal_jobs_scheduled == set()
-
-
-def test_restore_suppression_cleans_up_after_exception_and_empty_repeats(
+@pytest.mark.asyncio
+async def test_restore_suppression_cleans_up_after_exception_and_empty_repeats(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    app = _IngestRunnerHarness(_make_db(tmp_path))
+    # TASK-38954: moved onto the real threaded restore, for the reason given
+    # in the test above. The exception now comes from the seeding itself.
+    jobs_path = tmp_path / "jobs.sqlite"
+    monkeypatch.setattr(
+        _ingest_queue_module, "get_library_ingest_jobs_db_path", lambda: jobs_path
+    )
+    app = _IngestRunnerHarness(None)
     app.research_source_association_scheduler = _RecordingAssociationScheduler()
+    registry = app.library_ingest_jobs
     groups: list[str] = []
+    attached = _run_restore_for_real(app, monkeypatch, groups)
+    real_merge = registry.merge_restored
 
-    def queue_worker(awaitable, *, group: str) -> None:
-        groups.append(group)
-        awaitable.close()
-
-    def fail_restore() -> None:
+    def fail_merge(jobs, next_id) -> None:
         raise RuntimeError("restore failed")
 
-    monkeypatch.setattr(app, "run_worker", queue_worker)
-    monkeypatch.setattr(app, "_restore_ingest_jobs", fail_restore)
+    monkeypatch.setattr(registry, "merge_restored", fail_merge)
+    try:
+        async with app.run_test():
+            app._restore_ingest_jobs_and_schedule_research_sources()
+            assert groups == [], "startup work was queued before the restore landed"
+            await _wait_until(lambda: groups)
 
-    with pytest.raises(RuntimeError, match="restore failed"):
-        app._restore_ingest_jobs_and_schedule_research_sources()
+            assert groups == ["research_source_association_startup"]
+            assert app._research_source_restore_in_progress is False
+            live = registry.submit(
+                source_path="/live-after-restore.txt",
+                research_source_operation_id="research-op-live-after-restore",
+            )
+            registry.mark_failed(live.job_id, error="live failure")
+            assert groups[1:] == ["research_source_association"]
+            assert app._research_source_terminal_jobs_scheduled == {live.job_id}
 
-    assert app._research_source_restore_in_progress is False
-    live = app.library_ingest_jobs.submit(
-        source_path="/live-after-restore.txt",
-        research_source_operation_id="research-op-live-after-restore",
+            groups.clear()
+            monkeypatch.setattr(registry, "merge_restored", real_merge)
+            for repeat in (1, 2):
+                app._restore_ingest_jobs_and_schedule_research_sources()
+                await _wait_until(lambda repeat=repeat: len(groups) == repeat)
+
+            assert groups == [
+                "research_source_association_startup",
+                "research_source_association_startup",
+            ]
+            assert app._research_source_terminal_jobs_scheduled == {live.job_id}
+            assert app._research_source_restore_in_progress is False
+    finally:
+        for store in attached:
+            store.close()
+
+
+@pytest.mark.asyncio
+async def test_startup_restore_links_a_held_research_job_once_the_store_attaches(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """TASK-38954: the held reconcile needs the restored store, which the
+    restore worker attaches later, on the UI thread. It was checked for while
+    the worker was only starting, so it never ran."""
+
+    jobs_path = tmp_path / "jobs.sqlite"
+    seeding_store = LibraryIngestJobsDB(jobs_path)
+    seeding = LibraryIngestJobRegistry()
+    seeding.attach_store(seeding_store)
+    held = seeding.submit(
+        source_path=str(tmp_path / "managed.txt"),
+        origin="local",
+        research_source_operation_id="operation-held-at-restart",
+        dispatch_held=True,
+        require_persisted=True,
     )
-    app.library_ingest_jobs.mark_failed(live.job_id, error="live failure")
-    assert groups == ["research_source_association"]
-    assert app._research_source_terminal_jobs_scheduled == {live.job_id}
+    seeding_store.close()
+    workspace_db = WorkspaceDB(tmp_path / "workspace.sqlite")
+    operation_store = ResearchSourceOperationStore(workspace_db)
+    operation_store.create(
+        ResearchSourceOperation(
+            operation_id="operation-held-at-restart",
+            idempotency_key="idempotency-operation-held-at-restart",
+            data_source=WorkspaceDataSource.LOCAL,
+            workspace_id="workspace-local",
+            canonical_item_type=CanonicalItemType.LOCAL_LIBRARY,
+            desired_selected=True,
+            created_at="2026-08-24T10:00:00Z",
+            updated_at="2026-08-24T10:00:00Z",
+        )
+    )
+    monkeypatch.setattr(
+        _ingest_queue_module, "get_library_ingest_jobs_db_path", lambda: jobs_path
+    )
+    app = _IngestRunnerHarness(None)
+    app.research_source_operation_store = operation_store
+    dispatched: list[str] = []
+    monkeypatch.setattr(app, "_dispatch_research_source_catalog_job", dispatched.append)
+    try:
+        async with app.run_test():
+            app._restore_ingest_jobs_and_schedule_research_sources()
+            await _wait_until(lambda: dispatched)
 
-    groups.clear()
-
-    def restore_empty_registry() -> None:
-        app.library_ingest_jobs.restore([], next_id=1)
-
-    monkeypatch.setattr(app, "_restore_ingest_jobs", restore_empty_registry)
-    app._restore_ingest_jobs_and_schedule_research_sources()
-    app._restore_ingest_jobs_and_schedule_research_sources()
-
-    assert groups == [
-        "research_source_association_startup",
-        "research_source_association_startup",
-    ]
-    assert app._research_source_terminal_jobs_scheduled == set()
-    assert app._research_source_restore_in_progress is False
+            assert dispatched == [held.job_id]
+            assert app.library_ingest_jobs.get_job(held.job_id).dispatch_held is False
+        operation = operation_store.get("operation-held-at-restart")
+        assert operation is not None
+        assert operation.catalog_status is SourceOperationStatus.IN_PROGRESS
+        assert operation.ingest_job_id == held.job_id
+    finally:
+        store = getattr(app, "_library_ingest_jobs_store", None)
+        if store is not None:
+            store.close()
+        workspace_db.close()
 
 
 @pytest.mark.asyncio
@@ -1062,7 +1268,9 @@ async def test_writer_passes_claimed_generate_embeddings_snapshot_to_persistence
     app = _IngestRunnerHarness(db)
 
     with patch.object(
-        _app_module, "persist_parsed_media", return_value=(777, "media-777", "saved")
+        _ingest_queue_module,
+        "persist_parsed_media",
+        return_value=(777, "media-777", "saved"),
     ) as persist:
         async with app.run_test() as pilot:
             job = app.submit_library_ingest_job(
@@ -1095,9 +1303,11 @@ async def test_writer_missing_generic_snapshot_uses_capability_defaults(
         }.get(name, fallback)
 
     with (
-        patch.object(_app_module, "generic_option_default", side_effect=schema_default),
         patch.object(
-            _app_module,
+            _ingest_queue_module, "generic_option_default", side_effect=schema_default
+        ),
+        patch.object(
+            _ingest_queue_module,
             "persist_parsed_media",
             return_value=(778, "media-778", "saved"),
         ) as persist,
@@ -1196,7 +1406,7 @@ async def test_directory_submission_honours_scan_limit(tmp_path: Path) -> None:
             return 2
         return _real_get_cli_setting(*args, **kwargs)
 
-    with patch("tldw_chatbook.app.get_cli_setting", side_effect=_limited):
+    with patch("tldw_chatbook.app_ingest_queue.get_cli_setting", side_effect=_limited):
         async with app.run_test() as pilot:
             app.submit_library_ingest_job(source_path=str(folder))
             assert len(app.library_ingest_jobs.jobs()) == 2
@@ -1295,9 +1505,9 @@ async def test_retry_of_failed_job_succeeds_once_transient_error_clears(
     target = _write_text_file(tmp_path, "arrives-later.txt", "Arrived just in time.")
     app = _IngestRunnerHarness(db)
 
-    import tldw_chatbook.app as app_module
+    import tldw_chatbook.app_ingest_queue as ingest_queue_module
 
-    real_run_parse_job = app_module.run_parse_job
+    real_run_parse_job = ingest_queue_module.run_parse_job
     call_count = {"n": 0}
 
     def _flaky_run_parse_job(file_path, options, progress_context):
@@ -1306,7 +1516,7 @@ async def test_retry_of_failed_job_succeeds_once_transient_error_clears(
             return {"ok": False, "error": "transient parse hiccup", "permanent": False}
         return real_run_parse_job(file_path, options, progress_context)
 
-    monkeypatch.setattr(app_module, "run_parse_job", _flaky_run_parse_job)
+    monkeypatch.setattr(ingest_queue_module, "run_parse_job", _flaky_run_parse_job)
 
     async with app.run_test() as pilot:
         failing_job = app.submit_library_ingest_job(source_path=str(target))
@@ -1627,7 +1837,8 @@ async def test_real_pool_worker_exit_is_reported_for_owning_generation(
             pool = app._ensure_ingest_parse_pool()
             generation = app._ingest_parse_pool_generation
             app._ingest_parse_jobs_by_generation[generation].add(job.job_id)
-            pool.apply_async(_exit_ingest_worker_abruptly)
+            # A test-module target imports the entire app before it can crash.
+            pool.apply_async(os._exit, (17,))
 
             failed = await _wait_for_job_state(
                 app,
@@ -1900,7 +2111,9 @@ async def test_ebook_waits_for_existing_general_pool_to_retire(
 
         assert requested_processes == [3]
         assert len(pools[0].calls) == 1
-        assert app.library_ingest_jobs.get_job(ebook.job_id).state is IngestJobState.QUEUED
+        assert (
+            app.library_ingest_jobs.get_job(ebook.job_id).state is IngestJobState.QUEUED
+        )
 
         pools[0].trigger_success(0, {"ok": True, "payload": {}})
         for _ in range(_POLL_ATTEMPTS):
@@ -1916,7 +2129,10 @@ async def test_ebook_waits_for_existing_general_pool_to_retire(
             app.library_ingest_jobs.get_job(document.job_id).state
             is not IngestJobState.QUEUED
         )
-        assert app.library_ingest_jobs.get_job(ebook.job_id).state is IngestJobState.PARSING
+        assert (
+            app.library_ingest_jobs.get_job(ebook.job_id).state
+            is IngestJobState.PARSING
+        )
 
 
 @pytest.mark.asyncio
@@ -1943,23 +2159,30 @@ async def test_local_stt_does_not_consume_the_ebook_pool_slot(tmp_path: Path) ->
         audio_path.write_bytes(b"fixture")
         audio = app.submit_library_ingest_job(
             source_path=str(audio_path),
-            ingest_options={
-                "audio_video": {"transcription_provider": "parakeet-onnx"}
-            },
+            ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
         ebooks = []
         for name in ("book-1.epub", "book-2.epub"):
             path = tmp_path / name
             path.write_text("fixture", encoding="utf-8")
             ebooks.append(app.submit_library_ingest_job(source_path=str(path)))
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
 
-        assert app.library_ingest_jobs.get_job(audio.job_id).state is IngestJobState.PARSING
+        assert (
+            app.library_ingest_jobs.get_job(audio.job_id).state
+            is IngestJobState.PARSING
+        )
         assert len(executor.calls) == 1
         assert len(pools) == 1
         assert len(pools[0].calls) == 1
-        assert app.library_ingest_jobs.get_job(ebooks[0].job_id).state is IngestJobState.PARSING
-        assert app.library_ingest_jobs.get_job(ebooks[1].job_id).state is IngestJobState.QUEUED
+        assert (
+            app.library_ingest_jobs.get_job(ebooks[0].job_id).state
+            is IngestJobState.PARSING
+        )
+        assert (
+            app.library_ingest_jobs.get_job(ebooks[1].job_id).state
+            is IngestJobState.QUEUED
+        )
 
         pools[0].trigger_success(0, {"ok": True, "payload": {}})
         await _wait_for_job_state(
@@ -1970,7 +2193,10 @@ async def test_local_stt_does_not_consume_the_ebook_pool_slot(tmp_path: Path) ->
         )
 
         assert len(pools[0].calls) == 2
-        assert app.library_ingest_jobs.get_job(audio.job_id).state is IngestJobState.PARSING
+        assert (
+            app.library_ingest_jobs.get_job(audio.job_id).state
+            is IngestJobState.PARSING
+        )
 
 
 @pytest.mark.asyncio
@@ -2031,7 +2257,10 @@ async def test_broken_ebook_pool_gates_rebuild_until_teardown_completes(
             await pilot.pause()
             assert len(pools) == 1
             for job in (second, document, late):
-                assert app.library_ingest_jobs.get_job(job.job_id).state is IngestJobState.QUEUED
+                assert (
+                    app.library_ingest_jobs.get_job(job.job_id).state
+                    is IngestJobState.QUEUED
+                )
 
             teardown_release.set()
             await _wait_for_job_state(
@@ -2177,12 +2406,12 @@ async def test_eligible_local_stt_uses_executor_not_general_pool(
     source = tmp_path / "speech.wav"
     source.write_bytes(b"fixture")
 
-    async with app.run_test() as pilot:
+    async with app.run_test():
         job = app.submit_library_ingest_job(
             source_path=str(source),
             ingest_options={"audio_video": {"transcription_provider": provider}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
 
         assert len(executor.calls) == 1
         assert executor.calls[0]["job_id"] == job.job_id
@@ -2209,7 +2438,7 @@ async def test_library_retry_clears_executor_unhealthy_gate_explicitly(
             source_path=str(source),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         assert executor.calls[0]["explicit_retry"] is False
         executor.trigger_failure(
             0,
@@ -2263,7 +2492,7 @@ async def test_parakeet_retry_keeps_job_local_override_and_scope_path_private(
                 }
             },
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         first_options = executor.calls[0]["options"]
         assert first_options["transcription_model_dir"] == selected
         assert first_options["transcription_context"]["external_scope_id"] == scope_id
@@ -2319,7 +2548,7 @@ async def test_local_stt_cancel_and_force_stop_are_exact_attempt_scoped(
             source_path=str(source),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         attempt_id = executor.calls[0]["attempt_id"]
         executor.trigger_event(
             0,
@@ -2499,7 +2728,7 @@ async def test_explicit_parakeet_directory_is_snapshotted_before_dispatch(
         (model_dir / filename).write_bytes(filename.encode("utf-8"))
     _allow_test_external_root(app, model_dir)
 
-    async with app.run_test() as pilot:
+    async with app.run_test():
         app.submit_library_ingest_job(
             source_path=str(source),
             ingest_options={
@@ -2509,7 +2738,7 @@ async def test_explicit_parakeet_directory_is_snapshotted_before_dispatch(
                 }
             },
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
 
         assert len(executor.calls) == 1
         snapshot = executor.calls[0]["local_source"]
@@ -2546,7 +2775,7 @@ async def test_explicit_parakeet_directory_uses_central_validated_path(
         "validate_path_simple",
         return_value=validated_dir,
     ):
-        async with app.run_test() as pilot:
+        async with app.run_test():
             app.submit_library_ingest_job(
                 source_path=str(source),
                 ingest_options={
@@ -2558,7 +2787,7 @@ async def test_explicit_parakeet_directory_uses_central_validated_path(
                     }
                 },
             )
-            await pilot.pause()
+            await _wait_for_dispatches(executor)
 
     assert len(executor.calls) == 1
     assert executor.calls[0]["options"]["transcription_model_dir"] == str(validated_dir)
@@ -2782,13 +3011,15 @@ def test_unqualified_legacy_v2_folder_cannot_satisfy_a_v3_dispatch(
     ):
         (legacy_v2 / filename).write_bytes(filename.encode())
     monkeypatch.setattr(
-        _app_module,
+        _ingest_queue_module,
         "get_cli_setting",
-        lambda key, *args: str(legacy_v2)
-        if key == "transcription.parakeet_onnx_model_dir"
-        else args[0]
-        if args
-        else None,
+        lambda key, *args: (
+            str(legacy_v2)
+            if key == "transcription.parakeet_onnx_model_dir"
+            else args[0]
+            if args
+            else None
+        ),
     )
     monkeypatch.setattr(
         _parakeet_dispatch_module,
@@ -2860,14 +3091,14 @@ async def test_executor_heavy_job_leaves_remaining_pool_slots_for_documents(
         for index in range(3)
     ]
 
-    async with app.run_test() as pilot:
+    async with app.run_test():
         app.submit_library_ingest_job(
             source_path=str(audio),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
         for document in documents:
             app.submit_library_ingest_job(source_path=str(document))
-        await pilot.pause()
+        await _wait_for_dispatches(executor, pool=pool, pool_count=2)
 
         assert len(executor.calls) == 1
         assert len(pool.calls) == 2
@@ -3077,7 +3308,7 @@ async def test_library_terminal_hands_executor_to_pending_dictation_before_top_u
             source_path=str(first_path),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         coordinator = app._ensure_local_stt_dispatch_coordinator()
         handle = coordinator.begin_dictation(
             capture_generation=2,
@@ -3094,7 +3325,7 @@ async def test_library_terminal_hands_executor_to_pending_dictation_before_top_u
             source_path=str(second_path),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         first_attempt = executor.calls[0]["attempt_id"]
 
         executor.trigger_failure(
@@ -3166,7 +3397,7 @@ async def test_executor_admits_only_one_local_job_when_legacy_heavy_cap_is_highe
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
         document_job = app.submit_library_ingest_job(source_path=str(document))
-        await pilot.pause()
+        await _wait_for_dispatches(executor, pool=pool, pool_count=1)
 
         states = {job.job_id: job.state for job in app.library_ingest_jobs.jobs()}
         assert len(executor.calls) == 1
@@ -3214,7 +3445,7 @@ async def test_executor_callbacks_are_fenced_and_progress_has_no_percentage(
             source_path=str(source),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         call = executor.calls[0]
         attempt_id = call["attempt_id"]
         persisted_before_tick = tuple(store.upserts)
@@ -3278,7 +3509,7 @@ async def test_executor_cpu_retry_generation_is_accepted_after_preparing_event(
             source_path=str(source),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         attempt_id = executor.calls[0]["attempt_id"]
 
         executor.trigger_event(
@@ -3308,12 +3539,12 @@ async def test_executor_terminal_can_bind_before_submitted_callback(
     source = tmp_path / "speech.wav"
     source.write_bytes(b"fixture")
 
-    async with app.run_test() as pilot:
+    async with app.run_test():
         job = app.submit_library_ingest_job(
             source_path=str(source),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         attempt_id = executor.calls[0]["attempt_id"]
         app._ingest_local_stt_jobs[job.job_id] = (0, attempt_id)
 
@@ -3362,7 +3593,7 @@ async def test_executor_failure_uses_stable_job_terminal(
             source_path=str(source),
             ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         attempt_id = executor.calls[0]["attempt_id"]
         executor.trigger_failure(
             0,
@@ -3378,11 +3609,15 @@ async def test_executor_failure_uses_stable_job_terminal(
         assert terminal.error
         assert "fixture" not in terminal.error
         if code is not TranscriptionFailureCode.CANCELLED:
+            # df22692d70 added the two diagnostic keys. This fake failure
+            # carries no STTFailureDiagnostic, so both read "unknown".
             assert terminal.error_detail == {
                 "category": "stt_failure",
                 "code": code.value,
                 "message": terminal.error,
                 "actions": ["retry_faster_whisper"],
+                "failure_stage": "unknown",
+                "exception_category": "unknown",
             }
 
 
@@ -3432,11 +3667,9 @@ async def test_parakeet_failed_attempt_reaches_faster_whisper_retry_row(
     async with app.run_test() as pilot:
         original = app.submit_library_ingest_job(
             source_path=str(source),
-            ingest_options={
-                "audio_video": {"transcription_provider": "parakeet-onnx"}
-            },
+            ingest_options={"audio_video": {"transcription_provider": "parakeet-onnx"}},
         )
-        await pilot.pause()
+        await _wait_for_dispatches(executor)
         attempt_id = executor.calls[0]["attempt_id"]
         failed_attempt = {
             "attempt_id": attempt_id,
@@ -3696,7 +3929,7 @@ def test_local_stt_marshal_failure_logs_callback_context(tmp_path: Path) -> None
 
     with (
         patch.object(app, "call_from_thread", side_effect=RuntimeError("closed")),
-        patch("tldw_chatbook.app.logger") as logger,
+        patch("tldw_chatbook.app_ingest_queue.logger") as logger,
     ):
         app._marshal_local_stt_call(safe_callback)
 
@@ -4315,7 +4548,7 @@ def test_worker_shutdown_timeout_reports_failure_without_late_completion(
             join_finished.set()
 
     monkeypatch.setattr(
-        _app_module,
+        _ingest_queue_module,
         "_INGEST_WORKER_SHUTDOWN_TIMEOUT_SECONDS",
         0.01,
         raising=False,
@@ -4346,6 +4579,92 @@ def test_worker_shutdown_timeout_reports_failure_without_late_completion(
     assert completed == []
 
 
+def test_pool_teardown_kills_a_worker_that_outlives_sigterm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """TASK-42470: a parse-pool worker that survives ``Pool.terminate``'s
+    SIGTERM is killed, so the teardown completes instead of timing out.
+
+    The process here, like the app, has a Python SIGTERM handler, which a
+    spawn child keeps between fork and exec. A replacement worker the pool
+    had just forked lost the SIGTERM that way in a whole recovered-suites
+    run, and the 10 s timeout left the pool retiring. Here the worker
+    ignores SIGTERM and is busy, so it cannot take the pool's stop sentinel
+    either: the same state. The kill is logged with the worker's pid.
+    """
+    import signal
+
+    monkeypatch.setattr(
+        _ingest_queue_module,
+        "_INGEST_PARSE_POOL_KILL_AFTER_SECONDS",
+        0.2,
+        raising=False,
+    )
+    mixin = LibraryIngestQueueMixin()
+    mixin._ingest_parse_worker_count = lambda: 1
+    resources = mixin._create_ingest_parse_pool()
+    pool = resources.pool
+    completed: list[bool] = []
+    failure: list[BaseException] = []
+    teardown = None
+    from loguru import logger
+
+    warnings: list[str] = []
+    sink_id = logger.add(
+        lambda message: warnings.append(message.record["message"]), level="WARNING"
+    )
+    try:
+        # Ignore SIGTERM, say so, then stay busy. Teardown waits for the
+        # marker: an idle worker would take the stop sentinel and exit.
+        started = tmp_path / "worker-busy"
+        pool.apply_async(
+            exec,
+            (
+                "import signal, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                f"open({str(started)!r}, 'w').close()\n"
+                "time.sleep(60)\n",
+                {},
+            ),
+        )
+        for _ in range(600):
+            if started.exists():
+                break
+            time.sleep(0.05)
+        assert started.exists(), "the worker never started its busy task"
+        pid = pool._pool[0].pid
+        began = time.monotonic()
+        teardown = LibraryIngestQueueMixin._shutdown_ingest_workers_off_thread(
+            None,
+            None,
+            None,
+            pool,
+            resources.progress_queue,
+            None,
+            on_complete=lambda: completed.append(True),
+            on_failure=failure.append,
+        )
+        assert teardown is not None
+        teardown.join(timeout=8.0)
+        elapsed = time.monotonic() - began
+        assert not teardown.is_alive(), f"teardown still running after {elapsed:.1f} s"
+        assert failure == []
+        assert completed == [True]
+        assert all(worker.exitcode is not None for worker in pool._pool)
+        # The escalation is logged, naming the worker and nothing else.
+        assert [w for w in warnings if w.startswith("Killed ")] == [
+            "Killed 1 Library ingest parse worker(s) still running after the "
+            f"pool's terminate (pids=[{pid}])."
+        ]
+    finally:
+        logger.remove(sink_id)
+        for worker in pool._pool:
+            if worker.exitcode is None:
+                worker.kill()
+        if teardown is not None:
+            teardown.join(timeout=15.0)
+
+
 @pytest.mark.asyncio
 @pytest.mark.allow_network
 async def test_pool_submission_binds_generation_and_job_and_applies_transient_progress(
@@ -4364,7 +4683,9 @@ async def test_pool_submission_binds_generation_and_job_and_applies_transient_pr
         generation = app._ingest_parse_pool_generation
         persisted_before_tick = tuple(store.upserts)
         lifecycle_notifications: list[str] = []
-        progress_notifications: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = []
+        progress_notifications: list[
+            tuple[dict[str, Any] | None, dict[str, Any] | None]
+        ] = []
         app.library_ingest_jobs.add_listener(
             lambda: lifecycle_notifications.append("lifecycle")
         )
@@ -4517,13 +4838,15 @@ async def test_parse_progress_batch_rejects_stale_or_ineligible_events(
         elif fence == "non_parsing":
             assert app.library_ingest_jobs.mark_writing(job.job_id) is not None
         elif fence == "terminal":
-            assert app.library_ingest_jobs.mark_failed(
-                job.job_id, error="settled"
-            ) is not None
+            assert (
+                app.library_ingest_jobs.mark_failed(job.job_id, error="settled")
+                is not None
+            )
         elif fence == "hidden":
-            assert app.library_ingest_jobs.mark_failed(
-                job.job_id, error="hidden"
-            ) is not None
+            assert (
+                app.library_ingest_jobs.mark_failed(job.job_id, error="hidden")
+                is not None
+            )
             assert app.library_ingest_jobs.dismiss(job.job_id) is not None
         elif fence == "payload_ready":
             app._ingest_parsed_payloads[job.job_id] = {"content": "ready"}
@@ -4903,7 +5226,7 @@ def test_create_pool_redirects_to_real_stderr_when_fileno_invalid(
     ``sys.stderr.fileno()`` during construction). Pool construction itself
     is faked (recording, not spawning) so this stays fast and
     deterministic."""
-    import tldw_chatbook.app as app_module
+    import tldw_chatbook.app_ingest_queue as ingest_queue_module
 
     recorded: dict[str, Any] = {}
 
@@ -4938,7 +5261,9 @@ def test_create_pool_redirects_to_real_stderr_when_fileno_invalid(
             assert method == "spawn"
             return _RecordingContext()
 
-    monkeypatch.setattr(app_module, "multiprocessing", _RecordingMultiprocessing())
+    monkeypatch.setattr(
+        ingest_queue_module, "multiprocessing", _RecordingMultiprocessing()
+    )
     monkeypatch.setattr(sys, "stderr", _TextualLikeStderr())
 
     mixin = LibraryIngestQueueMixin()
@@ -4957,7 +5282,7 @@ def test_create_pool_leaves_stderr_alone_when_fileno_is_valid(
 ) -> None:
     """Control: with a valid ``sys.stderr`` fileno, no redirect happens --
     the stream object seen during construction is the ambient one."""
-    import tldw_chatbook.app as app_module
+    import tldw_chatbook.app_ingest_queue as ingest_queue_module
 
     recorded: dict[str, Any] = {}
 
@@ -4985,7 +5310,9 @@ def test_create_pool_leaves_stderr_alone_when_fileno_is_valid(
             assert method == "spawn"
             return _RecordingContext()
 
-    monkeypatch.setattr(app_module, "multiprocessing", _RecordingMultiprocessing())
+    monkeypatch.setattr(
+        ingest_queue_module, "multiprocessing", _RecordingMultiprocessing()
+    )
 
     ambient_stderr = sys.stderr
     assert ambient_stderr.fileno() >= 0  # pytest's capture stream is fd-backed
@@ -5372,7 +5699,9 @@ async def test_reingest_of_unchanged_file_still_resolves_media_id(
 # Windows Proactor event-loop setup owns an internal loopback socket pair.
 @pytest.mark.allow_network
 @pytest.mark.asyncio
-async def test_local_writer_uses_claimed_generic_overwrite_option(tmp_path: Path) -> None:
+async def test_local_writer_uses_claimed_generic_overwrite_option(
+    tmp_path: Path,
+) -> None:
     """A job's snapshot, rather than current form state, controls overwrite."""
     db = _make_db(tmp_path)
     source = _write_text_file(
@@ -5627,7 +5956,10 @@ async def test_cancel_remote_batch_asks_the_server_and_resumes_polling(
 
     class _CancellableService:
         async def cancel_media_ingest_jobs_batch(
-            self, *, batch_id: str | None = None, session_id: str | None = None,
+            self,
+            *,
+            batch_id: str | None = None,
+            session_id: str | None = None,
             reason: str | None = None,
         ):
             # Keyword-only, mirroring the real client/service signature --
@@ -5639,8 +5971,13 @@ async def test_cancel_remote_batch_asks_the_server_and_resumes_polling(
         async def list_media_ingest_jobs(self, batch_id: str, *, limit: int = 100):
             return {
                 "batch_id": batch_id,
-                "jobs": [{"id": 11, "status": "cancelled",
-                          "cancellation_reason": "user asked"}],
+                "jobs": [
+                    {
+                        "id": 11,
+                        "status": "cancelled",
+                        "cancellation_reason": "user asked",
+                    }
+                ],
             }
 
     app = _IngestRunnerHarness(_make_db(tmp_path))
@@ -5687,7 +6024,10 @@ async def test_cancel_remote_batch_ignores_an_empty_batch_id(tmp_path: Path) -> 
 
     class _Service:
         async def cancel_media_ingest_jobs_batch(
-            self, *, batch_id: str | None = None, session_id: str | None = None,
+            self,
+            *,
+            batch_id: str | None = None,
+            session_id: str | None = None,
             reason: str | None = None,
         ):
             calls.append(batch_id)
@@ -5737,14 +6077,14 @@ def _server_ingest_preference():
     runtime to be in server mode as well -- so tests that want a server route
     must ALSO call ``_use_server_runtime`` (see ``_resolve_ingest_backend``).
     """
-    real = _app_module.get_cli_setting
+    real = _ingest_queue_module.get_cli_setting
 
     def _fake(*args, **kwargs):
         if args[:2] == ("library.ingest", "backend"):
             return "server"
         return real(*args, **kwargs)
 
-    return patch("tldw_chatbook.app.get_cli_setting", side_effect=_fake)
+    return patch("tldw_chatbook.app_ingest_queue.get_cli_setting", side_effect=_fake)
 
 
 def _use_server_runtime(app) -> None:
@@ -5756,9 +6096,7 @@ def _use_server_runtime(app) -> None:
     """
     from types import SimpleNamespace
 
-    app.runtime_policy = SimpleNamespace(
-        state=SimpleNamespace(active_source="server")
-    )
+    app.runtime_policy = SimpleNamespace(state=SimpleNamespace(active_source="server"))
 
 
 @pytest.mark.asyncio
@@ -5793,17 +6131,19 @@ async def test_server_backend_submits_remotely_and_attaches_ids(
 
     _use_server_runtime(app)
     with _server_ingest_preference():
-      async with app.run_test() as pilot:
-        job = app.submit_library_ingest_job(source_path=str(source), title="A title")
-        assert job.origin == "server"
+        async with app.run_test() as pilot:
+            job = app.submit_library_ingest_job(
+                source_path=str(source), title="A title"
+            )
+            assert job.origin == "server"
 
-        for _ in range(_POLL_ATTEMPTS):
-            current = app.library_ingest_jobs.get_job(job.job_id)
-            if current is not None and current.batch_id:
-                break
-            await pilot.pause(_POLL_INTERVAL)
-        else:
-            raise AssertionError("the remote ids were never attached")
+            for _ in range(_POLL_ATTEMPTS):
+                current = app.library_ingest_jobs.get_job(job.job_id)
+                if current is not None and current.batch_id:
+                    break
+                await pilot.pause(_POLL_INTERVAL)
+            else:
+                raise AssertionError("the remote ids were never attached")
 
     assert len(service.submissions) == 1
     submitted = service.submissions[0]
@@ -5829,11 +6169,11 @@ async def test_server_backend_without_a_service_fails_the_job_clearly(
 
     _use_server_runtime(app)
     with _server_ingest_preference():
-      async with app.run_test() as pilot:
-        job = app.submit_library_ingest_job(source_path=str(source))
-        failed = await _wait_for_job_state(
-            app, pilot, job.job_id, IngestJobState.FAILED
-        )
+        async with app.run_test() as pilot:
+            job = app.submit_library_ingest_job(source_path=str(source))
+            failed = await _wait_for_job_state(
+                app, pilot, job.job_id, IngestJobState.FAILED
+            )
 
     assert "server" in failed.error.lower()
 
@@ -5846,11 +6186,13 @@ async def test_server_backend_refuses_a_source_it_cannot_send(tmp_path: Path) ->
 
     _use_server_runtime(app)
     with _server_ingest_preference():
-      async with app.run_test() as pilot:
-        job = app.submit_library_ingest_job(source_path="https://example.com/a-post")
-        failed = await _wait_for_job_state(
-            app, pilot, job.job_id, IngestJobState.FAILED
-        )
+        async with app.run_test() as pilot:
+            job = app.submit_library_ingest_job(
+                source_path="https://example.com/a-post"
+            )
+            failed = await _wait_for_job_state(
+                app, pilot, job.job_id, IngestJobState.FAILED
+            )
 
     assert "clip" in failed.error.lower()
 
@@ -5864,11 +6206,11 @@ async def test_server_submit_failure_marks_the_job_failed(tmp_path: Path) -> Non
 
     _use_server_runtime(app)
     with _server_ingest_preference():
-      async with app.run_test() as pilot:
-        job = app.submit_library_ingest_job(source_path=str(source))
-        failed = await _wait_for_job_state(
-            app, pilot, job.job_id, IngestJobState.FAILED
-        )
+        async with app.run_test() as pilot:
+            job = app.submit_library_ingest_job(source_path=str(source))
+            failed = await _wait_for_job_state(
+                app, pilot, job.job_id, IngestJobState.FAILED
+            )
 
     assert failed.error
 
@@ -5894,7 +6236,7 @@ async def test_an_unrecognised_backend_falls_back_to_local(tmp_path: Path) -> No
     async with app.run_test() as pilot:
         for value in ("", "  ", "remote", "Server-ish", "cloud", None):
             with patch(
-                "tldw_chatbook.app.get_cli_setting",
+                "tldw_chatbook.app_ingest_queue.get_cli_setting",
                 side_effect=lambda *a, v=value, **k: (
                     v if a[:2] == ("library.ingest", "backend") else None
                 ),
@@ -5918,7 +6260,7 @@ async def test_server_backend_is_matched_case_insensitively(tmp_path: Path) -> N
     async with app.run_test():
         for value in ("server", "Server", " SERVER "):
             with patch(
-                "tldw_chatbook.app.get_cli_setting",
+                "tldw_chatbook.app_ingest_queue.get_cli_setting",
                 side_effect=lambda *a, v=value, **k: (
                     v if a[:2] == ("library.ingest", "backend") else None
                 ),
@@ -5983,9 +6325,11 @@ async def test_an_explicit_server_preference_routes_remotely(tmp_path: Path) -> 
     source = _write_text_file(tmp_path, "note.txt", "Body.")
 
     with patch(
-        "tldw_chatbook.app.get_cli_setting",
+        "tldw_chatbook.app_ingest_queue.get_cli_setting",
         side_effect=lambda *a, **k: (
-            "server" if a and a[0] == "library.ingest" and a[1:2] == ("backend",) else None
+            "server"
+            if a and a[0] == "library.ingest" and a[1:2] == ("backend",)
+            else None
         ),
     ):
         async with app.run_test() as pilot:
@@ -6007,12 +6351,14 @@ async def test_remote_poll_follows_pagination(tmp_path: Path) -> None:
     keep fetching that batch forever, which is exactly what the stop condition
     exists to prevent.
     """
+
     class _PagedService:
         def __init__(self) -> None:
             self.offsets: list[int] = []
 
-        async def list_media_ingest_jobs(self, batch_id: str, *, limit: int = 100,
-                                         offset: int = 0):
+        async def list_media_ingest_jobs(
+            self, batch_id: str, *, limit: int = 100, offset: int = 0
+        ):
             self.offsets.append(offset)
             if offset == 0:
                 return {
@@ -6110,6 +6456,7 @@ async def test_a_service_without_offset_reads_one_page_instead_of_looping(
     way to advance would re-fetch the same page ``REMOTE_INGEST_MAX_PAGES``
     times per pass, every pass.
     """
+
     class _UnpagedService:
         def __init__(self) -> None:
             self.calls = 0
@@ -6200,7 +6547,9 @@ class _RecordingClipService:
         self.submissions.append(kwargs)
         return {"batch_id": "batch-9", "jobs": [{"id": 1}]}
 
-    async def list_media_ingest_jobs(self, batch_id: str, *, limit: int = 100, offset: int = 0):
+    async def list_media_ingest_jobs(
+        self, batch_id: str, *, limit: int = 100, offset: int = 0
+    ):
         return {"batch_id": batch_id, "jobs": []}
 
 
@@ -6299,7 +6648,9 @@ class _IdlessSubmitService:
     async def submit_ingest_jobs(self, **kwargs):
         return self.response
 
-    async def list_media_ingest_jobs(self, batch_id: str, *, limit: int = 100, offset: int = 0):
+    async def list_media_ingest_jobs(
+        self, batch_id: str, *, limit: int = 100, offset: int = 0
+    ):
         self.list_calls += 1
         return {"batch_id": batch_id, "jobs": []}
 
@@ -6345,9 +6696,7 @@ async def test_a_submission_we_cannot_track_fails_instead_of_queueing_forever(
                     break
                 await pilot.pause(_POLL_INTERVAL)
             else:
-                raise AssertionError(
-                    f"{why}: job was not failed; states={states}"
-                )
+                raise AssertionError(f"{why}: job was not failed; states={states}")
 
     job = app.library_ingest_jobs.jobs()[0]
     assert "track" in (job.error or "").lower(), job.error

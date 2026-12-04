@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.app_module_patches import set_app_global
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
 )
@@ -861,6 +862,8 @@ def _stub_other_app_lifecycles(app):
 
     app.audio_cpp_model_install_owner = Noop()
     app._meeting_session_owner = None
+    app._shutdown_actor_pack_recovery = no_op
+    app._shutdown_workflow_session = no_op
     app._shutdown_console_image_edits = no_op
     app._shutdown_console_runtime = no_op
     app._shutdown_file_notes_session_owner = no_op
@@ -939,7 +942,7 @@ async def test_app_shutdown_settles_lazy_snapshot_initialization(tmp_path, monke
         assert release.wait(5)
         return tmp_path
 
-    monkeypatch.setattr(app_module, "get_user_data_dir", root)
+    set_app_global(monkeypatch, "get_user_data_dir", root)
     app = SimpleNamespace(is_running=True)
     app_module.TldwCli._wire_llamacpp_snapshot_service(app)
     owner = app_module.TldwCli.llamacpp_snapshot_service.fget(app)

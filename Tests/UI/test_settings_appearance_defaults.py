@@ -1,5 +1,7 @@
 import inspect
 
+import pytest
+
 from tldw_chatbook.UI.Screens.settings_appearance_defaults import (
     SettingsAppearanceDefaults,
     build_appearance_save_sections,
@@ -8,12 +10,17 @@ from tldw_chatbook.UI.Screens.settings_appearance_defaults import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _disable_model_catalog_refresh():
+    """These pure helpers do not mount an app or start its catalog refresh."""
+
+
 def test_load_appearance_defaults_uses_safe_defaults():
     defaults = load_appearance_defaults({})
 
     assert defaults.default_theme == "textual-dark"
     assert defaults.palette_theme_limit == 1
-    assert defaults.font_size == 12
+    assert defaults.font_size == 16
     assert defaults.density == "normal"
     assert defaults.animations_enabled is True
     assert defaults.smooth_scrolling is True
@@ -110,7 +117,6 @@ def test_validate_appearance_defaults_accepts_web_runtime_minimum_font_size():
 
 def test_validate_appearance_defaults_rejects_invalid_values():
     invalid_values = (
-        ({"default_theme": ""}, "Theme"),
         ({"palette_theme_limit": -1}, "Palette theme limit"),
         ({"palette_theme_limit": 101}, "Palette theme limit"),
         ({"font_size": 5}, "Font size"),
@@ -151,11 +157,12 @@ def test_build_appearance_save_sections_preserves_unrelated_config():
         ),
     )
 
+    # TASK-32948: Appearance never writes the draft's default_theme; the
+    # config had none, so none appears (the picker's Use owns it).
     assert sections == {
         "general": {
             "default_tab": "settings",
             "log_level": "INFO",
-            "default_theme": "textual-light",
             "palette_theme_limit": 5,
         },
         "web_server": {

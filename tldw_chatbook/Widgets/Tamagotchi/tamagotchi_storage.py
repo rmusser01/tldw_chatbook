@@ -5,8 +5,11 @@ Provides multiple storage backends for saving tamagotchi state with recovery sup
 """
 
 from abc import ABC, abstractmethod
+import errno
 import json
+import os
 import sqlite3
+import stat
 from pathlib import Path
 from typing import Dict, Any, Optional
 import logging
@@ -16,12 +19,11 @@ from tldw_chatbook.Backup_Recovery import raw_participants as raw
 from tldw_chatbook.Backup_Recovery.settings_file_participants import pet_operation
 from tldw_chatbook.Utils.timestamps import utc_now_iso
 
-# Import validators for state recovery
-try:
-    from .validators import StateValidator
-except ImportError:
-    # Fallback if validators module not available
-    StateValidator = None
+# Own sibling module, always shipped: a real ImportError here means
+# validators.py is broken, and silently disabling state validation (which
+# load_with_recovery then skips) is worse than failing loudly.
+# Tier-2 review, slice S16.
+from .validators import StateValidator
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +108,7 @@ class StorageAdapter(ABC):
         Returns:
             Valid state dictionary or None
         """
-        if not self.enable_recovery or not StateValidator:
+        if not self.enable_recovery:
             return self.load(pet_id)
 
         try:
@@ -209,20 +211,22 @@ class JSONStorage(StorageAdapter):
         """
         super().__init__(enable_recovery)
         self.filepath = Path(filepath).expanduser()
-        with raw._scope(self, "pet", writing=True) as operation:
-            raw._mkdirs(operation)
+        with raw.scope(self, "pet", writing=True) as operation:
+            raw.mkdirs(operation)
             self.max_backups = max_backups
+            self._prepare(operation)
 
-            # Initialize file if it doesn't exist
-            if not self.filepath.exists():
-                self._write_data({})
+    def _prepare(self, operation) -> None:
+        """Create the store file when it is missing (inside the init scope)."""
+        if not self.filepath.exists():
+            self._write_data({})
 
     @pet_operation
     def _read_data(self) -> Dict[str, Dict[str, Any]]:
         """Read all data from JSON file."""
         try:
             if self.filepath.exists():
-                with raw._file(raw._local.operation, self.filepath, "r") as f:
+                with raw.file(raw._local.operation, self.filepath, "r") as f:
                     return json.load(f)
         except (json.JSONDecodeError, IOError) as e:
             logger.error("Error reading JSON storage: %s", e)
@@ -232,17 +236,17 @@ class JSONStorage(StorageAdapter):
     def _write_data(self, data: Dict[str, Dict[str, Any]]) -> bool:
         """Write all data to JSON file."""
         operation = raw._local.operation
-        temporary = raw._check(operation).temporary
+        temporary = raw.check(operation).temporary
         try:
-            with raw._file(operation, temporary, "w") as f:
+            with raw.file(operation, temporary, "w") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
-            raw._replace(operation, temporary, self.filepath)
+            raw.replace(operation, temporary, self.filepath)
             return True
         except IOError as e:
             logger.error("Error writing JSON storage: %s", e)
             return False
         finally:
-            raw._remove_temporary(operation, temporary)
+            raw.remove_temporary(operation, temporary)
 
     @pet_operation
     def load(self, pet_id: str) -> Optional[Dict[str, Any]]:
@@ -254,28 +258,28 @@ class JSONStorage(StorageAdapter):
     def _create_backup(self) -> None:
         """Create a backup of the current JSON file."""
         operation = raw._local.operation
-        state = raw._check(operation)
+        state = raw.check(operation)
         if not self.filepath.exists():
             return
         try:
-            with raw._file(operation, self.filepath, "r") as source:
-                with raw._file(operation, state.backup_temporary, "w") as destination:
+            with raw.file(operation, self.filepath, "r") as source:
+                with raw.file(operation, state.backup_temporary, "w") as destination:
                     while chunk := source.buffer.read(1024 * 1024):
                         destination.buffer.write(chunk)
             identity = state.created_files[state.backup_temporary]
-            raw._replace(operation, state.backup_temporary, state.backup)
+            raw.replace(operation, state.backup_temporary, state.backup)
             state.observed_files[state.backup] = identity
             self._cleanup_old_backups()
         except Exception as e:
             logger.warning(f"Failed to create backup: {e}")
         finally:
-            raw._remove_temporary(operation, state.backup_temporary)
+            raw.remove_temporary(operation, state.backup_temporary)
 
     @pet_operation
     def _cleanup_old_backups(self) -> None:
         """Prune only exact timestamp entries observed before mutation."""
         operation = raw._local.operation
-        state = raw._check(operation)
+        state = raw.check(operation)
         backups = sorted(state.observed_files)
         for oldest in backups[:max(0, len(backups) - max(0, self.max_backups))]:
             raw._unlink(operation, oldest)
@@ -291,7 +295,7 @@ class JSONStorage(StorageAdapter):
         data = self._read_data()
 
         # Validate state before saving if recovery is enabled
-        if self.enable_recovery and StateValidator:
+        if self.enable_recovery:
             is_valid, error = StateValidator.validate_state(state)
             if not is_valid:
                 logger.warning(f"Attempting to save invalid state: {error}")
@@ -581,29 +585,97 @@ class SQLiteStorage(StorageAdapter):
             return {}
 
 
+#: Owner limit of the pet files (``tamagotchi.config``); a larger old file is
+#: not copied.
+_SHARED_PETS_LIMIT = 16 * 1024**2
+
+
+def _shared_pets_path() -> Path:
+    """The one pet file every profile shared before TASK-42000. Read only."""
+    base = Path(os.environ.get("APPDATA", "~")) if os.name == "nt" else Path("~/.config")
+    return base.expanduser() / "tldw_chatbook" / "tamagotchi_pets.json"
+
+
+def _read_shared_pets() -> Dict[str, Any]:
+    """Return the old shared pets, or ``{}`` when there is nothing to copy.
+
+    A link is never followed and a FIFO never blocks; a link, a non-file (a
+    directory too), an oversized file or bytes that are not a JSON object count
+    as nothing to copy.
+
+    Raises:
+        OSError: The file exists but could not be read. Nothing has been
+            written, so the next start tries again.
+    """
+    path = _shared_pets_path()
+    try:
+        fd = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+        )
+    except FileNotFoundError:
+        return {}
+    except OSError as error:
+        # ELOOP is a link. Windows refuses to open a directory with
+        # PermissionError, as it does a locked file (TASK-42023).
+        if error.errno != errno.ELOOP and not os.path.isdir(path):
+            raise
+        fd = None
+    data = b""
+    if fd is not None:
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                with open(fd, "rb", closefd=False) as stream:
+                    data = stream.read(_SHARED_PETS_LIMIT + 1)
+        finally:
+            os.close(fd)
+    try:
+        pets = json.loads(data) if 0 < len(data) <= _SHARED_PETS_LIMIT else None
+    except ValueError:
+        pets = None
+    if not isinstance(pets, dict):
+        logger.warning("Old shared pet file not copied: not a readable pet file")
+        return {}
+    return pets
+
+
 class ConfigFileStorage(JSONStorage):
+    """The footer pet's store, in the profile's config folder (TASK-42000).
+
+    ``tamagotchi_pets.json`` and its dated copies sit beside the profile's
+    ``config.toml``, where the ``tamagotchi.config`` backup owner finds them.
+    The first time it runs in a profile, the store copies the old shared pet
+    file once, and only when the profile has no pet files of its own. The
+    ``tamagotchi_pets.seeded`` marker beside them records that this happened,
+    so pets a restore or the user removed later never come back from it.
     """
-    Storage adapter that uses the application's config directory.
 
-    Automatically determines the appropriate config location based on OS.
-    """
+    def __init__(self):
+        from tldw_chatbook import config
+        from tldw_chatbook.Utils.path_validation import validate_path
 
-    def __init__(self, app_name: str = "tldw_chatbook"):
-        """
-        Initialize config file storage.
-
-        Args:
-            app_name: Application name for config directory
-        """
-        import os
-
-        # Determine config directory based on OS
-        if os.name == "nt":  # Windows
-            config_dir = Path(os.environ.get("APPDATA", "~")) / app_name
-        else:  # Unix-like (Linux, macOS)
-            config_dir = Path("~/.config") / app_name
-
-        config_dir = config_dir.expanduser()
-        filepath = config_dir / "tamagotchi_pets.json"
-
+        folder = config._get_effective_config_path().parent
+        filepath = folder / "tamagotchi_pets.json"
+        # A link must not lead the pet file outside the profile's folder. The
+        # folder itself may be dot-named (TLDW_CONFIG_PATH=~/.tldw/config.toml).
+        validate_path(filepath, folder, allow_hidden=True)
         super().__init__(str(filepath))
+
+    def _prepare(self, operation) -> None:
+        """Copy the old shared pets once, then record that with the marker."""
+        marker = self.filepath.with_suffix(".seeded")
+        if marker.exists():
+            return super()._prepare(operation)
+        state = raw.check(operation)
+        if not self.filepath.exists():
+            # A dated copy is the profile's own: it already has pet files.
+            pets = {} if state.observed_files else _read_shared_pets()
+            if not self._write_data(pets):
+                raise OSError(errno.EIO, "pet file was not written")
+        temporary = state.temporary
+        try:
+            with raw.file(operation, temporary, "w") as stream:
+                stream.write("{}\n")
+            raw.replace(operation, temporary, marker)
+        finally:
+            raw.remove_temporary(operation, temporary)

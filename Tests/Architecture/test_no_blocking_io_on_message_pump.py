@@ -90,14 +90,17 @@ BASELINE: dict[tuple[str, str, str], str] = {
     # The ChatbookExportManagementWindow glob+stat scan that was baselined
     # here moved off the pump in task-15471 (`refresh_chatbook_list` now
     # runs `_scan_chatbook_files` via `asyncio.to_thread`).
-    # `glob("*.toml")` plus a `toml.load` per user-created theme, when the theme
-    # editor is shown. Bounded by how many themes the user has authored by hand,
-    # realistically single digits.
-    (
-        "Widgets/settings_theme_editor.py",
-        "on_show",
-        "self.custom_themes_path.glob",
-    ): "one toml parse per hand-authored user theme",
+    #
+    # The settings_theme_editor.py::on_show glob entry that used to live here
+    # (`self.custom_themes_path.glob`) went stale in TASK-32628
+    # (b5251e9a6e, "feat(backup): complete Python backup and selectable
+    # recovery", 2026-09-16): `_load_user_themes` no longer calls `.glob`
+    # directly, it reads through the backup-recovery gate
+    # (`raw.scope(...)` / `raw.check(operation).observed_files`, from
+    # `Backup_Recovery.raw_participants`). That call is opaque to this
+    # guard's per-file call graph, so the finding disappeared. Inherited
+    # stale from origin/dev, not introduced by this branch -- removed per
+    # this test's own policy.
 }
 
 
@@ -279,15 +282,19 @@ def test_no_new_blocking_io_is_reachable_from_a_message_handler():
     findings = _scan_package()
     unexpected = {key: chain for key, chain in findings.items() if key not in BASELINE}
 
-    assert not unexpected, "blocking I/O is reachable from a message handler:\n" + "\n".join(
-        f"  {path}::{handler}\n      {' -> '.join(chain)}"
-        for (path, handler, _call), chain in sorted(unexpected.items())
-    ) + (
-        "\n\nTextual runs handlers on a serialized pump, so this freezes the whole "
-        "app for the duration. Move the work off the pump (a thread for blocking "
-        "calls, a worker for awaited ones) -- and if you defer into a worker, pass "
-        "exit_on_error=False so a failure cannot exit the app. If the cost is "
-        "genuinely negligible, add it to BASELINE with the measurement."
+    assert not unexpected, (
+        "blocking I/O is reachable from a message handler:\n"
+        + "\n".join(
+            f"  {path}::{handler}\n      {' -> '.join(chain)}"
+            for (path, handler, _call), chain in sorted(unexpected.items())
+        )
+        + (
+            "\n\nTextual runs handlers on a serialized pump, so this freezes the whole "
+            "app for the duration. Move the work off the pump (a thread for blocking "
+            "calls, a worker for awaited ones) -- and if you defer into a worker, pass "
+            "exit_on_error=False so a failure cannot exit the app. If the cost is "
+            "genuinely negligible, add it to BASELINE with the measurement."
+        )
     )
 
 
@@ -350,7 +357,9 @@ class Thing:
                 pass
 """
     functions, _ = _analyse(source)
-    calls = {chain[-1].strip("<>") for chain in _paths_to_blocking(functions, "on_mount")}
+    calls = {
+        chain[-1].strip("<>") for chain in _paths_to_blocking(functions, "on_mount")
+    }
 
     assert calls == {"self._dir.glob", "ZipFile"}, (
         f"expected both blocking calls to be reported, got {sorted(calls)}: a new "

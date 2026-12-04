@@ -6,6 +6,7 @@ is intentionally ignored: honoring it here would silently select a different pro
 
 from __future__ import annotations
 
+import itertools
 import re
 from pathlib import Path
 from typing import Mapping
@@ -36,11 +37,121 @@ def default_base_data_dir() -> Path:
 
 
 DEFAULT_DATA_FALLBACK_DIRECTORY = ".tldw_cli-data"
+#: Lock file serializing default data-root selection, beside the conventional
+#: root's home-level parent. One name for the selector, the admission check and
+#: the PERF-07 memo stamp.
+DATA_ROOT_LOCK_NAME = ".tldw_cli-data-root.lock"
+
+
+#: Advanced by ``forget_windows``. A look that began before it is not kept
+#: afterwards: every kept look carries the generation read before it began
+#: and is used only while that is the current one. No lock joins a look's
+#: comparison with its store, so the stamp is what makes a late store
+#: harmless; the comparison only spares storing a look that is already dead.
+#: Two functions advance it, on any thread and with no lock, so each takes its
+#: value from a counter (``next`` is one step): every value is assigned once,
+#: and an old stamp can never become current again.
+_window_generations = itertools.count(1)
+_window_generation = 0
+
+
+def _window(seconds: float) -> float:
+    """``seconds``, or 0 where this thread must look now.
+
+    Asks the storage layer's one switch (``storage_admission._observation_window``:
+    no window inside ``fresh_observation()``, during a local pause, with the
+    storage window at 0 or with evidence reuse off). Read through
+    ``sys.modules``: the storage layer imports this module, and before it is
+    loaded there is nothing that could ask for a look now.
+    """
+    if not seconds:
+        return 0.0
+    import sys
+
+    storage = sys.modules.get("tldw_chatbook.Backup_Recovery.storage_admission")
+    current = getattr(storage, "_observation_window", None)
+    if current is not None and not current():
+        return 0.0
+    return seconds
+
+
+def forget_windows() -> None:
+    """Drop every kept look of this module (a local pause begins).
+
+    A backup or restore may replace the config file, the data folder or the
+    default data root: the next read of each looks at the disk.
+    """
+    global _selected_data_dir, _posture_held, _data_dir_held, _window_generation
+    _window_generation = next(_window_generations)
+    _selected_data_dir = _posture_held = _data_dir_held = None
+
+
+#: Windows (TASK-40608 D1): (conventional root, selected root, time.monotonic(),
+#: generation) of the last selection. Each one costs two file opens and one Console turn
+#: asked several thousand times; a root that appears or disappears is seen
+#: within a second. Two callers must not rest a refusal on it:
+#: ``config_participants.selection`` drops it and decides again before it
+#: refuses a changed selection, and
+#: ``config_participants.verified_user_data_directory`` reads with no window.
+#: One immutable tuple, replaced whole.
+_selected_data_dir = None
+_SELECTED_DATA_DIR_SECONDS = 1.0 if os.name == "nt" else 0.0
 
 
 def selected_default_base_data_dir() -> Path:
     """Observe ADR-127's durable fallback without creating or resolving paths."""
+    global _selected_data_dir
     conventional = default_base_data_dir()
+    # Read before the window: a pause that begins in between is then seen.
+    generation = _window_generation
+    window = _window(_SELECTED_DATA_DIR_SECONDS)
+    now = 0.0
+    if window:
+        import time
+
+        now = time.monotonic()
+        known = _selected_data_dir
+        if (
+            known is not None
+            and known[3] == generation
+            and known[0] == conventional
+            and now - known[2] < window
+        ):
+            return known[1]
+    try:
+        selected = _select_default_base_data_dir(conventional)
+    except BaseException:
+        # A look made now that fails ends the kept answer as well.
+        _selected_data_dir = None
+        raise
+    if window:
+        if generation == _window_generation:
+            _selected_data_dir = (conventional, selected, now, generation)
+        return selected
+    known = _selected_data_dir
+    if known is not None and known[:2] != (conventional, selected):
+        # A look made now that finds another root ends the kept answer.
+        _selected_data_dir = None
+    return selected
+
+
+def forget_selected_default_base_data_dir() -> bool:
+    """Drop the kept default-root selection.
+
+    Returns:
+        True when there was a kept selection, so the caller's next read
+        observes the disk and may decide differently.
+    """
+    global _selected_data_dir, _window_generation
+    # Advanced as well: a selection in flight would otherwise store its
+    # answer after this drop under the current stamp, and the caller's next
+    # read would not be of the disk.
+    _window_generation = next(_window_generations)
+    known, _selected_data_dir = _selected_data_dir, None
+    return known is not None
+
+
+def _select_default_base_data_dir(conventional: Path) -> Path:
     fallback = conventional.parents[2] / DEFAULT_DATA_FALLBACK_DIRECTORY
 
     def exists(path):
@@ -55,6 +166,119 @@ def selected_default_base_data_dir() -> Path:
     if exists(conventional):
         raise ValueError("ambiguous_default_data_roots")
     return fallback
+
+
+#: Windows (TASK-40608 D1, owner decision O3): (settings, posture, path,
+#: time.monotonic(), generation) of the last positive config posture check. One immutable
+#: tuple, replaced whole, so any thread may read it.
+_posture_held = None
+_POSTURE_HELD_SECONDS = 1.0 if os.name == "nt" else 0.0
+
+
+def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
+    """Whether the config path still has ``posture``.
+
+    Each check stats every component of the config path. Worker threads made
+    one per warm settings read, several thousand per Console turn, and the UI
+    loop one per batch of callbacks (the 0.2 s Console tick alone: 1.3 s of
+    UI-thread time across two turns). On Windows every component costs a file
+    open, so there one positive check covers all threads for a second; a
+    rebuild or a write installs a new settings object, which never matches.
+    Other platforms check every time, and so does Windows where there is no
+    window (``_window``).
+
+    Args:
+        config_path: The config path the warm hit is for.
+        settings: The installed settings object that hit.
+        posture: The identity stamped when ``settings`` was read.
+        observe: ``config._config_file_posture``.
+    """
+    global _posture_held
+    generation = _window_generation
+    window = _window(_POSTURE_HELD_SECONDS)
+    now = 0.0
+    if window:
+        import time
+
+        now = time.monotonic()
+        held = _posture_held
+        if (
+            held is not None
+            and held[4] == generation
+            and held[0] is settings
+            and held[1] is posture
+            and held[2] == config_path
+            and now - held[3] < window
+        ):
+            return True
+    try:
+        same = observe(config_path) == posture
+    except BaseException:
+        _posture_held = None
+        raise
+    if not same:
+        # A failed look made now ends an earlier confirmation too.
+        _posture_held = None
+        return False
+    if window and generation == _window_generation:
+        _posture_held = (settings, posture, config_path, now, generation)
+    return True
+
+
+#: Windows (TASK-40608, owner decisions O1 and O3): (data-directory resolution
+#: memo, time.monotonic() when the look that confirmed it began, generation). One immutable
+#: tuple, replaced whole, so any thread may read it.
+_data_dir_held = None
+_DATA_DIR_HELD_SECONDS = 1.0 if os.name == "nt" else 0.0
+
+
+def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
+    """Whether the data-directory resolution ``memo`` still describes ``paths``.
+
+    ``memo[1]`` is the posture of every path component, stamped around the
+    resolution that produced ``memo``. Looking again costs one native open
+    per component on Windows: 32 opens a call and 23 to 58 calls in one
+    Console turn, a fifth of all its native opens (counted 2026-11-27). So
+    there one positive look covers every thread for a second, as for the
+    config path above. A changed setting, environment or config generation
+    makes the caller compare another memo, which never matches. There is no
+    window where the storage layer has none (``_window``). Other platforms
+    look on every call.
+
+    Args:
+        memo: ``config._USER_DATA_DIR_MEMO``: (key, stamps, directory).
+        paths: The components the stamps were taken for.
+        observe: ``config._user_data_dir_stamps``.
+
+    Returns:
+        True while the components have the stamped posture.
+    """
+    global _data_dir_held
+    import time
+
+    generation = _window_generation
+    window = _window(_DATA_DIR_HELD_SECONDS)
+    began = time.monotonic()
+    held = _data_dir_held
+    if (
+        window
+        and held is not None
+        and held[2] == generation
+        and held[0] is memo
+        and began - held[1] < window
+    ):
+        return True
+    try:
+        same = memo[1] == observe(paths)
+    except BaseException:
+        _data_dir_held = None
+        raise
+    if not same:
+        _data_dir_held = None
+        return False
+    if window and generation == _window_generation:
+        _data_dir_held = (memo, began, generation)
+    return True
 
 
 def user_folder_name(user_name: str) -> str:
@@ -88,6 +312,8 @@ def user_data_dir(config: Mapping[str, object]) -> Path:
 
 # owner, setting, canonical profile leaf, legacy shipped sentinel (None = no sentinel).
 DATABASE_PATHS = (
+    ("db.dreams", "dreams_db_path", "dreams.sqlite", None),
+    ("db.guardian", "guardian_db_path", "guardian.sqlite", None),
     (
         "db.chachanotes.primary",
         "chachanotes_db_path",
@@ -193,6 +419,9 @@ def database_path(config: Mapping[str, object], setting_name: str) -> Path:
         return user_data_dir(config) / row[2]
     # Same lexical selection rejection as validate_path_simple(probe_existing=False).
     # Do not import that module here: its metrics dependency bootstraps configuration.
+    # TASK-38227: dev's mirror also refused the shell spellings `| ; && ` $( ${`,
+    # which are legal in a file name that only ever reaches SQLite; the validator
+    # dropped them from its default in the same PR, so the two keep agreeing.
     if any(
         value in str(selected)
         for value in (
@@ -201,12 +430,6 @@ def database_path(config: Mapping[str, object], setting_name: str) -> Path:
             "~/",
             "~\\",
             "\0",
-            "|",
-            ";",
-            "&&",
-            "`",
-            "$(",
-            "${",
         )
     ):
         raise ValueError("invalid_config_path")

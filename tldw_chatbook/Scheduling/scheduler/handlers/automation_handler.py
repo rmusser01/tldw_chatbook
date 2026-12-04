@@ -27,7 +27,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.Scheduling.automation_execution import ExecutionOutcome
     from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 
-#: One definition row in, one `ExecutionOutcome` out (see
+#: The Library RAG search service (or `None`) and one definition row in, one
+#: `ExecutionOutcome` out (see
 #: `automation_execution.ExecutionOutcome`, imported lazily below so this
 #: module's own top level never carries the Library seams the real
 #: implementation pulls in). `Any` here, not the real dataclass -- the
@@ -76,7 +77,9 @@ def _parse_next_run_at(value: Any) -> datetime | None:
     return parsed
 
 
-async def _execute_recurring_question(app: Any, definition_row: dict) -> "ExecutionOutcome":
+async def _execute_recurring_question(
+    search_service: Any, definition_row: dict
+) -> "ExecutionOutcome":
     """Default `recurring_question` executor: a lazy-import wrapper.
 
     `automation_execution` imports two Library RAG seams at its own top
@@ -89,7 +92,7 @@ async def _execute_recurring_question(app: Any, definition_row: dict) -> "Execut
     """
     from tldw_chatbook.Scheduling.automation_execution import execute_recurring_question
 
-    return await execute_recurring_question(app, definition_row)
+    return await execute_recurring_question(search_service, definition_row)
 
 
 class AutomationDefinitionHandler:
@@ -121,7 +124,8 @@ class AutomationDefinitionHandler:
     def __init__(
         self,
         db: "ScheduledTasksDB",
-        app_getter: Callable[[], Any] | None = None,
+        rag_search_service_getter: Callable[[], Any] | None = None,
+        notify: Callable[..., Any] | None = None,
         dispatch_service: "NotificationDispatchService | None" = None,
         handler_timeout_seconds: float | None = None,
         executors: dict[str, Executor] | None = None,
@@ -132,10 +136,11 @@ class AutomationDefinitionHandler:
         Args:
             db: The `ScheduledTasksDB` automation runs/results/definitions
                 are read from and written to.
-            app_getter: Zero-arg getter for the running app, resolved
-                fresh per execution (`ReminderHandler`/`BriefingJobHandler`
-                late-binding discipline) and passed both to the executor
-                and to `dispatch_service.dispatch`.
+            rag_search_service_getter: Zero-arg getter for the app's
+                Library RAG search service, resolved fresh per execution
+                and passed to the executor.
+            notify: The app's bound `notify`, passed to
+                `dispatch_service.dispatch` for its toast.
             dispatch_service: Notification seam. `None` (the default)
                 makes every notification a no-op -- headless/tests.
             handler_timeout_seconds: Per-handler execution timeout
@@ -160,7 +165,8 @@ class AutomationDefinitionHandler:
                 no-op.
         """
         self.db = db
-        self.app_getter = app_getter
+        self.rag_search_service_getter = rag_search_service_getter
+        self.notify = notify
         self.dispatch_service = dispatch_service
         self.on_queue_changed = on_queue_changed
         self.handler_timeout_seconds = coerce_positive_float(
@@ -444,15 +450,16 @@ class AutomationDefinitionHandler:
         broken thing.
         """
         try:
-            app = self.app_getter() if self.app_getter is not None else None
+            getter = self.rag_search_service_getter
+            search_service = getter() if getter is not None else None
             timeout = self.handler_timeout_seconds
             try:
                 if timeout is not None and timeout > 0:
                     outcome: "ExecutionOutcome" = await asyncio.wait_for(
-                        executor(app, task), timeout=timeout
+                        executor(search_service, task), timeout=timeout
                     )
                 else:
-                    outcome = await executor(app, task)
+                    outcome = await executor(search_service, task)
             except asyncio.TimeoutError:
                 await asyncio.to_thread(
                     self.db.update_automation_run,
@@ -635,9 +642,8 @@ class AutomationDefinitionHandler:
             return
         definition_id = task.get("id")
         try:
-            app = self.app_getter() if self.app_getter is not None else None
             self.dispatch_service.dispatch(
-                app=app,
+                notify=self.notify,
                 category="automation",
                 title=str(task.get("name") or "Automation"),
                 message=message,

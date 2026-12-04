@@ -52,7 +52,6 @@ PRODUCT_ROOT = REPO_ROOT / "tldw_chatbook"
 TERMINAL_ROOT = PRODUCT_ROOT / "Terminal"
 TERMINAL_IMPORTERS = frozenset(
     {
-        "tldw_chatbook/Utils/input_validation.py",
         "tldw_chatbook/Widgets/Console/console_terminal_session_modal.py",
         "tldw_chatbook/Widgets/Console/console_terminal_workspace.py",
         "tldw_chatbook/UI/Console_Modules/terminal.py",
@@ -60,6 +59,9 @@ TERMINAL_IMPORTERS = frozenset(
         "tldw_chatbook/UI/Screens/chat_screen.py",
         "tldw_chatbook/UI/Screens/settings_screen.py",
         "tldw_chatbook/app.py",
+        # TASK-33011: the lazy `terminal_session_manager` property moved to
+        # TldwCli's ServiceWiringMixin.
+        "tldw_chatbook/app_service_wiring.py",
     }
 )
 TERMINAL_RUNTIME_OWNERS = frozenset(
@@ -68,6 +70,12 @@ TERMINAL_RUNTIME_OWNERS = frozenset(
         "tldw_chatbook/UI/Screens/chat_screen.py",
         "tldw_chatbook/UI/Screens/settings_screen.py",
         "tldw_chatbook/app.py",
+        # TASK-33011: the lazy `terminal_session_manager` property moved to
+        # TldwCli's ServiceWiringMixin.
+        "tldw_chatbook/app_service_wiring.py",
+        # TASK-33011: the terminal-session-manager shutdown moved to TldwCli's
+        # LifecycleMixin.
+        "tldw_chatbook/app_lifecycle.py",
     }
 )
 FORBIDDEN_SINKS = (
@@ -531,7 +539,9 @@ def test_terminal_imports_and_runtime_ownership_stay_in_local_ui_layers() -> Non
 
     assert importers == TERMINAL_IMPORTERS
     assert _files_referencing_manager_owner() == TERMINAL_RUNTIME_OWNERS
-    assert _manager_construction_sites() == {"app.py": 1}
+    # TASK-33011: the one construction site is TldwCli's lazy property, which
+    # moved from app.py into its ServiceWiringMixin.
+    assert _manager_construction_sites() == {"app_service_wiring.py": 1}
 
 
 def test_manager_constructor_scan_detects_an_extra_owner(tmp_path: Path) -> None:
@@ -599,6 +609,10 @@ def test_model_tool_guard_rejects_a_realistic_terminal_registration() -> None:
         )
 
 
+# TASK-39141: `_build_test_app()` reads config, which the per-test
+# TLDW_CONFIG_PATH redirect refuses (RecoveryRequired
+# raw_source_selection_changed); the other nodes here are pure.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_app_owned_terminal_session_leaves_live_console_boundaries_free(
     tmp_path: Path,

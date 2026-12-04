@@ -3,19 +3,41 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional, Protocol
 
 from ..runtime_policy.bootstrap import build_runtime_api_client_provider_from_config
 from ..runtime_policy.types import PolicyDeniedError
 
-if TYPE_CHECKING:
-    from ..tldw_api import TLDWAPIClient
+
+def _quiz_payload(response: Any) -> Any:
+    """Convert typed API records and envelopes, including their nested models."""
+    if isinstance(response, list):
+        return [_quiz_payload(item) for item in response]
+    if hasattr(response, "model_dump"):
+        return response.model_dump(mode="json")
+    return response
+
+
+class ServerQuizClient(Protocol):
+    """Client methods ServerQuizService calls (TASK-36953.1)."""
+
+    async def create_quiz(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_quiz_question(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_quiz(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_quiz_question(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_quiz(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_quiz_attempt(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_quiz_attempts(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_quiz_questions(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_quizzes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def start_quiz_attempt(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def submit_quiz_attempt(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 class ServerQuizService:
     def __init__(
         self,
-        client: Optional[TLDWAPIClient],
+        client: Optional[ServerQuizClient],
         *,
         client_provider: Any | None = None,
         policy_enforcer: Any | None = None,
@@ -50,7 +72,7 @@ class ServerQuizService:
             policy_enforcer=policy_enforcer,
         )
 
-    def _require_client(self) -> TLDWAPIClient:
+    def _require_client(self) -> ServerQuizClient:
         if self.client is not None:
             return self.client
         if self.client_provider is not None:
@@ -108,13 +130,15 @@ class ServerQuizService:
         self, *, q: Optional[str] = None, limit: int = 100, offset: int = 0
     ) -> Any:
         self._enforce(self._quiz_action_id("list"))
-        return await self._require_client().list_quizzes(
+        response = await self._require_client().list_quizzes(
             q=q, limit=limit, offset=offset
         )
+        return _quiz_payload(response)
 
     async def get_quiz(self, quiz_id: str | int) -> Any:
         self._enforce(self._quiz_action_id("detail"))
-        return await self._require_client().get_quiz(self._coerce_quiz_id(quiz_id))
+        response = await self._require_client().get_quiz(self._coerce_quiz_id(quiz_id))
+        return _quiz_payload(response)
 
     async def create_quiz(
         self,
@@ -129,7 +153,7 @@ class ServerQuizService:
         from ..tldw_api import QuizCreateRequest
 
         self._enforce(self._quiz_action_id("create"))
-        return await self._require_client().create_quiz(
+        response = await self._require_client().create_quiz(
             QuizCreateRequest(
                 name=name,
                 description=description,
@@ -138,6 +162,7 @@ class ServerQuizService:
                 passing_score=passing_score,
             )
         )
+        return _quiz_payload(response)
 
     async def delete_quiz(
         self,
@@ -166,23 +191,25 @@ class ServerQuizService:
         offset: int = 0,
     ) -> Any:
         self._enforce(self._quiz_question_action_id("list"))
-        return await self._require_client().list_quiz_questions(
+        response = await self._require_client().list_quiz_questions(
             self._coerce_quiz_id(quiz_id),
             q=q,
             include_answers=include_answers,
             limit=limit,
             offset=offset,
         )
+        return _quiz_payload(response)
 
     async def create_question(self, quiz_id: str | int, **payload: Any) -> Any:
         # Deferred import: avoid module-scope tldw_api schema import (task-285 phase 2).
         from ..tldw_api import QuizQuestionCreateRequest
 
         self._enforce(self._quiz_question_action_id("detail"))
-        return await self._require_client().create_quiz_question(
+        response = await self._require_client().create_quiz_question(
             self._coerce_quiz_id(quiz_id),
             QuizQuestionCreateRequest(**payload),
         )
+        return _quiz_payload(response)
 
     async def delete_question(
         self,
@@ -207,9 +234,10 @@ class ServerQuizService:
 
     async def start_attempt(self, quiz_id: str | int) -> Any:
         self._enforce(self._quiz_attempt_action_id("create"))
-        return await self._require_client().start_quiz_attempt(
+        response = await self._require_client().start_quiz_attempt(
             self._coerce_quiz_id(quiz_id)
         )
+        return _quiz_payload(response)
 
     async def submit_attempt(
         self, attempt_id: str | int, *, answers: list[dict[str, Any]]
@@ -218,20 +246,22 @@ class ServerQuizService:
         from ..tldw_api import QuizAttemptSubmitRequest
 
         self._enforce(self._quiz_attempt_action_id("observe"))
-        return await self._require_client().submit_quiz_attempt(
+        response = await self._require_client().submit_quiz_attempt(
             self._coerce_attempt_id(attempt_id),
             QuizAttemptSubmitRequest(answers=answers),
         )
+        return _quiz_payload(response)
 
     async def list_attempts(
         self, *, quiz_id: Optional[str | int] = None, limit: int = 100, offset: int = 0
     ) -> Any:
         self._enforce(self._quiz_attempt_action_id("observe"))
-        return await self._require_client().list_quiz_attempts(
+        response = await self._require_client().list_quiz_attempts(
             quiz_id=self._coerce_quiz_id(quiz_id),
             limit=limit,
             offset=offset,
         )
+        return _quiz_payload(response)
 
     async def get_attempt(
         self,
@@ -241,8 +271,9 @@ class ServerQuizService:
         include_answers: bool = False,
     ) -> Any:
         self._enforce(self._quiz_attempt_action_id("observe"))
-        return await self._require_client().get_quiz_attempt(
+        response = await self._require_client().get_quiz_attempt(
             self._coerce_attempt_id(attempt_id),
             include_questions=include_questions,
             include_answers=include_answers,
         )
+        return _quiz_payload(response)

@@ -1,7 +1,7 @@
 ---
 id: TASK-32863
 title: TTS near-term convergence — dead isolated engine and voice-manager base adoption
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-09-19 08:24'
 labels:
@@ -41,7 +41,51 @@ Measured by the tier-2 review against `origin/dev d0face3ebe`; evidence in `qa/t
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `chatterbox_isolated.py` deleted with evidence of zero references recorded in the notes
-- [ ] #2 `HiggsVoiceProfileManager` adopts `VoiceManagerBase`; the parallel CRUD exists once; higgs voice suites pass
-- [ ] #3 No native-adapter migrations are forced by this task (ADR-023 staging untouched)
+- [x] #1 `chatterbox_isolated.py` deleted with evidence of zero references recorded in the notes
+- [x] #2 `HiggsVoiceProfileManager` adopts `VoiceManagerBase`; the parallel CRUD exists once; higgs voice suites pass
+- [x] #3 No native-adapter migrations are forced by this task (ADR-023 staging untouched)
 <!-- AC:END -->
+
+## Implementation Notes
+<!-- SECTION:NOTES:BEGIN -->
+Both quick wins already landed on `dev`; this task was stale as filed and is
+ticked here with the evidence, by the tier-2 code review (TASK-32901, slice
+S03/S04) rather than by new work.
+
+- **AC#1** — `ls tldw_chatbook/TTS/backends/ | grep -i isolated` → no match.
+  `chatterbox_isolated.py` is absent from the worktree; `grep -rn
+  chatterbox_isolated tldw_chatbook/ Tests/` → zero hits.
+- **AC#2** — `HiggsVoiceProfileManager(VoiceManagerBase)` at
+  `TTS/backends/higgs_voice_manager.py:52`, and its class docstring cites this
+  task. The parallel CRUD exists once: `load_profiles`, `save_profiles`,
+  `get_profile`, `update_profile` and `delete_profile` are defined only on
+  `VoiceManagerBase`; Higgs now defines only its engine-specific
+  `create_profile`/`list_profiles`/`export_profile`/`import_profile` plus its
+  own validator and backup hooks. The review found AC#1 satisfied and filed
+  AC#2 as outstanding — **that half of the finding was already stale too**.
+- **AC#3** — no adapter-registry or `legacy_bridge` route changed.
+
+**Correction to the review's S03/S04 delta note on AC#2.** It warned that
+adopting the base would *drop* Higgs's 300 s duration cap because the base had
+no bounds, and proposed `TTS/sample_audio_validation.py` as the adoption
+target. Higgs kept its own `_validate_audio_file` override, so no cap was
+lost. `sample_audio_validation` is the wrong target regardless: its
+`MAX_PLAYABLE_AUDIO_BYTES` is 8 MiB and it bounds audio this app *generated*,
+so pointing reference-audio validation at it would reject an ordinary
+few-minute user recording. The base instead gained a
+`max_reference_audio_bytes` bound (100 MB, matching Higgs's own) under
+TASK-32901, which is what `ChatterboxVoiceManager` was missing.
+<!-- SECTION:NOTES:END -->
+
+## Closeout audit 2026-10-11
+
+Board audit (branch `chore/board-prune-prune-d`, dev at a3c47c6c72): this task's work is
+landed on `origin/dev` but the status field was never flipped. Verdict: **Done**.
+
+Both quick wins were already on dev when the tier-2 review checked; the task file's own
+Implementation Notes (added by 6f457445e2, 2026-09-22) say "ticked here with the evidence" with
+all three ACs ticked. Verified in tree: `chatterbox_isolated.py` absent (zero grep hits across
+tldw_chatbook/ and Tests/); `class HiggsVoiceProfileManager(VoiceManagerBase)` at
+`tldw_chatbook/TTS/backends/higgs_voice_manager.py:51` with the shared CRUD on the base.
+
+AC checkboxes are left as found; this section is the audit's evidence record.

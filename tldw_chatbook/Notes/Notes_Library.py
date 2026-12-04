@@ -19,13 +19,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Union
 
-from tldw_chatbook.config import (
-    chachanotes_db as global_db_from_config,
-)
-from tldw_chatbook.config import (
-    load_console_library_migration_seed,
-)
-
 #
 # Third-Party Imports
 #
@@ -64,10 +57,14 @@ _RESEARCH_RECEIPT_PROOF_PREFIX = "research-receipt-proof:"
 
 
 def _is_internal_research_keyword(row: Any) -> bool:
-    return isinstance(row, dict) and re.fullmatch(
-        rf"{re.escape(_RESEARCH_RECEIPT_PROOF_PREFIX)}[0-9a-f]{{64}}",
-        str(row.get("keyword") or ""),
-    ) is not None
+    return (
+        isinstance(row, dict)
+        and re.fullmatch(
+            rf"{re.escape(_RESEARCH_RECEIPT_PROOF_PREFIX)}[0-9a-f]{{64}}",
+            str(row.get("keyword") or ""),
+        )
+        is not None
+    )
 
 
 class NotesInteropService:
@@ -111,11 +108,6 @@ class NotesInteropService:
             self.unified_db_template = global_db_to_use  # Store the template instance
             logger.info(
                 f"NotesInteropService initialized with unified DB template: {self.unified_db_template.db_path_str}"
-            )
-        elif global_db_from_config:
-            self.unified_db_template = global_db_from_config
-            logger.info(
-                f"NotesInteropService using imported global config DB template: {self.unified_db_template.db_path_str}"
             )
         else:
             self.unified_db_template = None
@@ -180,10 +172,13 @@ class NotesInteropService:
                     f"DB File: {unified_db_file_path}, Client ID for ops: '{user_id}'."
                 )
 
-                db_instance = CharactersRAGDB(
-                    db_path=unified_db_file_path,  # Use the path from the unified DB template
+                # The shared factory's opener (ADR-250 section 6, TASK-41045). The
+                # path stays a str: Path(":memory:") would name a real file.
+                from tldw_chatbook.app_services import open_chachanotes_db
+
+                db_instance = open_chachanotes_db(
+                    unified_db_file_path,  # Use the path from the unified DB template
                     client_id=user_id,  # Use the passed user_id as the client_id for this instance
-                    console_library_migration_seed=load_console_library_migration_seed(),
                 )
                 self._db_instances[user_id] = db_instance  # Cache it
                 logger.info(
@@ -411,9 +406,7 @@ class NotesInteropService:
                 "receipt_requested_keywords": (
                     tuple(
                         item
-                        for item in json.loads(
-                            str(receipt["requested_keywords_json"])
-                        )
+                        for item in json.loads(str(receipt["requested_keywords_json"]))
                         if isinstance(item, str)
                     )
                     if receipt
@@ -506,6 +499,32 @@ class NotesInteropService:
         """
         db = self._get_db(user_id)
         return db.get_notes_linking_to(note_id, limit=limit)
+
+    def list_note_link_candidates(
+        self,
+        user_id: str,
+        *,
+        query: str,
+        exclude_note_id: str,
+        limit: int = 8,
+    ) -> List[Dict[str, Any]]:
+        """List the notes the ``[[`` picker may link to (TASK-34000.11).
+
+        Args:
+            user_id: The user whose per-user database to read (resolves the
+                DB handle only; notes are not per-user-filtered).
+            query: The text typed after ``[[`` (may be empty).
+            exclude_note_id: The open note, never offered to itself.
+            limit: Maximum rows to return.
+
+        Returns:
+            ``{"id", "title"}`` rows, per ``CharactersRAGDB.
+            list_note_link_candidates``.
+        """
+        db = self._get_db(user_id)
+        return db.list_note_link_candidates(
+            query, exclude_note_id=exclude_note_id, limit=limit
+        )
 
     # --- Library read seams (task-1337) ---
 
@@ -829,7 +848,11 @@ class NotesInteropService:
             folder_sync_id = validate_resource_sync_id(folder_sync_id.strip())
         requested_keywords = self._normalize_ensured_keywords(ensure_keywords)
         organization_requested = bool(requested_keywords or folder or folder_sync_id)
-        if note_id is not None and organization_requested and not expected_organization_version:
+        if (
+            note_id is not None
+            and organization_requested
+            and not expected_organization_version
+        ):
             raise ValueError(
                 "expected_organization_version is required for organization-changing updates"
             )
@@ -861,9 +884,9 @@ class NotesInteropService:
                 )
                 if authority_note is not None:
                     authority_organization_version = str(
-                        db._library_organization_for_notes(cursor, [note_id])[
-                            note_id
-                        ]["organization_version"]
+                        db._library_organization_for_notes(cursor, [note_id])[note_id][
+                            "organization_version"
+                        ]
                     )
                 authority_receipt = cursor.execute(
                     "SELECT state, note_version, organization_version, "
@@ -899,8 +922,7 @@ class NotesInteropService:
                         type(_agent_lesson_context) is _AgentLessonMutationContext
                         and type(_agent_lesson_context.authority)
                         is _AgentLessonApprovalAuthority
-                        and type(_agent_lesson_context.issuer)
-                        is LibraryToolProvider
+                        and type(_agent_lesson_context.issuer) is LibraryToolProvider
                     )
                 except ImportError:
                     approved_attempt = False
@@ -978,16 +1000,12 @@ class NotesInteropService:
                     (note_id,),
                 ).fetchone()
             if unresolved_receipt is not None:
-                stored_keywords = self._receipt_requested_keywords(
-                    unresolved_receipt
-                )
+                stored_keywords = self._receipt_requested_keywords(unresolved_receipt)
                 requested_keywords = tuple(
                     dict.fromkeys((*stored_keywords, *requested_keywords))
                 )
                 if folder is None and folder_sync_id is None:
-                    stored_folder_name = unresolved_receipt[
-                        "requested_folder_name"
-                    ]
+                    stored_folder_name = unresolved_receipt["requested_folder_name"]
                     stored_folder_sync_id = unresolved_receipt[
                         "requested_folder_sync_id"
                     ]
@@ -1062,7 +1080,10 @@ class NotesInteropService:
                 current_note = cursor.execute(
                     "SELECT * FROM notes WHERE id = ? AND deleted = 0", (note_id,)
                 ).fetchone()
-                if current_note is None or int(current_note["version"]) != expected_version:
+                if (
+                    current_note is None
+                    or int(current_note["version"]) != expected_version
+                ):
                     raise ConflictError(
                         "Note content changed before the organization save.",
                         entity="notes",
@@ -1215,7 +1236,10 @@ class NotesInteropService:
                         dataset=dataset,
                         domain="notes.folder",
                         object_id=str(folder_row["sync_id"]),
-                        payload={"name": str(folder_row["name"]), "parent_sync_id": None},
+                        payload={
+                            "name": str(folder_row["name"]),
+                            "parent_sync_id": None,
+                        },
                         source_version=int(folder_row["version"]),
                     )
                 for row in created_keyword_rows:
@@ -1335,7 +1359,9 @@ class NotesInteropService:
         dataset_id: Optional[str],
     ) -> tuple[Optional[str], Optional[str], bool]:
         if (server_profile_id is None) != (dataset_id is None):
-            raise ValueError("server_profile_id and dataset_id must be supplied together")
+            raise ValueError(
+                "server_profile_id and dataset_id must be supplied together"
+            )
         if server_profile_id is None:
             rows = cursor.execute(
                 "SELECT * FROM notes_organization_sync_checkpoints"
@@ -1344,7 +1370,8 @@ class NotesInteropService:
                 return None, None, True
             if len(rows) != 1:
                 raise NotesOrganizationRepositoryError(
-                    "ambiguous_profile", "multiple Notes organization profiles require routing"
+                    "ambiguous_profile",
+                    "multiple Notes organization profiles require routing",
                 )
             row = rows[0]
             profile = str(row["server_profile_id"])
@@ -1765,9 +1792,7 @@ class NotesInteropService:
         return stored_binding == dict(request_binding)
 
     @staticmethod
-    def _validate_receipt_target(
-        cursor: sqlite3.Cursor, receipt: sqlite3.Row
-    ) -> None:
+    def _validate_receipt_target(cursor: sqlite3.Cursor, receipt: sqlite3.Row) -> None:
         note = cursor.execute(
             "SELECT version FROM notes WHERE id = ? AND deleted = 0",
             (str(receipt["note_id"]),),
@@ -1925,9 +1950,7 @@ class NotesInteropService:
             )
             raise
 
-    def restore_note(
-        self, user_id: str, note_id: str, expected_version: int
-    ) -> bool:
+    def restore_note(self, user_id: str, note_id: str, expected_version: int) -> bool:
         """Restore a soft-deleted note through the per-user database seam.
 
         Args:
@@ -1947,9 +1970,7 @@ class NotesInteropService:
 
         try:
             db = self._get_db(user_id)
-            result = db.restore_note(
-                note_id=note_id, expected_version=expected_version
-            )
+            result = db.restore_note(note_id=note_id, expected_version=expected_version)
             duration = time.time() - start_time
             log_histogram(
                 "notes_library_restore_note_duration",
@@ -1972,6 +1993,46 @@ class NotesInteropService:
                 labels={"error_type": type(e).__name__},
             )
             raise
+
+    def hard_delete_note(
+        self, user_id: str, note_id: str, expected_version: Optional[int] = None
+    ) -> bool:
+        """Delete one soft-deleted note for good (TASK-34000.29 N-29, 8b).
+
+        Args:
+            user_id: User identity used to select the unified DB client.
+            note_id: The deleted note to purge.
+            expected_version: The tombstone version the user confirmed.
+
+        Returns:
+            ``True`` when the note was purged; ``False`` when it was already
+            gone.
+
+        Raises:
+            NoteNotInTrashError: If the note is live.
+            ConflictError: If the tombstone changed since it was shown.
+            CharactersRAGDBError: If the database operation fails.
+        """
+        return bool(
+            self._get_db(user_id).hard_delete_note(
+                note_id, expected_version=expected_version
+            )
+        )
+
+    def live_note_ids(self, user_id: str, note_ids: Sequence[str]) -> set[str]:
+        """Return which of ``note_ids`` are live notes (TASK-34000.29, I-1).
+
+        Args:
+            user_id: User identity used to select the unified DB client.
+            note_ids: Candidate note ids from one search result page.
+
+        Returns:
+            The ids whose note exists and is not deleted.
+
+        Raises:
+            CharactersRAGDBError: If the database operation fails.
+        """
+        return set(self._get_db(user_id).live_note_ids(note_ids))
 
     def search_notes(
         self,
@@ -2352,3 +2413,37 @@ class NotesInteropService:
 #
 # End of Notes_Library.py
 #######################################################################################################################
+
+
+# Original Library read interfaces; unknown replacements require OPAQUE custody.
+from types import FunctionType as _LibraryFunction
+
+_NATIVE_ORDINARY_LIBRARY_CLASS = NotesInteropService
+_NATIVE_ORDINARY_LIBRARY_METHODS = tuple(
+    (name, value)
+    for name, value in vars(NotesInteropService).items()
+    if isinstance(value, (_LibraryFunction, staticmethod, classmethod, property))
+)
+_NATIVE_ORDINARY_LIBRARY_FUNCTIONS = tuple(
+    (
+        function,
+        function.__code__,
+        function.__defaults__,
+        function.__kwdefaults__,
+        tuple((function.__kwdefaults__ or {}).items()),
+        function.__closure__,
+        tuple((cell, cell.cell_contents) for cell in function.__closure__ or ()),
+    )
+    for function in (
+        *(
+            value
+            for value in tuple(globals().values())
+            if type(value) is _LibraryFunction and value.__module__ == __name__
+        ),
+        *(
+            value.__func__ if isinstance(value, (staticmethod, classmethod)) else value
+            for _name, value in _NATIVE_ORDINARY_LIBRARY_METHODS
+            if not isinstance(value, property)
+        ),
+    )
+)

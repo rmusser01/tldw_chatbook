@@ -13,10 +13,12 @@ positioned below the fold of a scrollable ancestor still has a non-empty
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
 from textual import on
+from textual.css.query import NoMatches
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -29,10 +31,12 @@ from Tests.UI.test_console_parallel_runs import (
     _assert_painted_at_own_region,
     _assert_widget_and_ancestors_displayed,
 )
-from tldw_chatbook.Widgets.Console.console_inspector_section import (
+from tldw_chatbook.Chat.console_inspector_state import (
     RAIL_CONTENT_WIDTH_MIN,
-    ROW_INDENT_COLUMNS,
     SINGLE_LINE_ROW_BUDGET,
+)
+from tldw_chatbook.Widgets.Console.console_inspector_section import (
+    ROW_INDENT_COLUMNS,
     ConsoleInspectorSection,
     ConsoleInspectorSectionRow,
     ConsoleInspectorSectionState,
@@ -86,7 +90,14 @@ class _SectionHarness(ConsolidatedCSSApp):
     """Minimal host mounting one Inspector section directly (no ChatScreen
     involved -- this is a standalone-component test, mirroring the
     `_HandleHarness`/`_SectionHeaderHarness` pattern in
-    `test_destination_rail.py`)."""
+    `test_destination_rail.py`).
+
+    The app bundle is loaded because the header's `h-1` (and the rows'
+    heights) are utility classes there since ae9093a714; without it the
+    header laid out 6 rows tall and its summary landed off the title's
+    edge (TASK-39120, as TASK-39044 found for the scrolled harness)."""
+
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
     def __init__(self, section: ConsoleInspectorSection) -> None:
         super().__init__()
@@ -123,9 +134,14 @@ class _SectionHarness(ConsolidatedCSSApp):
 class _ScrolledSectionHarness(ConsolidatedCSSApp):
     """Hosts a section inside a height-constrained `VerticalScroll`, the
     same shape as the real Console rail body (`#console-left-rail-body`) --
-    needed to create a genuine below-the-fold row for the hit-test guard."""
+    needed to create a genuine below-the-fold row for the hit-test guard.
+
+    The app bundle is loaded because the rows' heights are utility classes
+    there since ae9093a714; without it every row is one line and nothing
+    sits below the fold (TASK-39044)."""
 
     CSS = "#scroll { height: 8; }"
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
     def __init__(self, section: ConsoleInspectorSection) -> None:
         super().__init__()
@@ -242,9 +258,7 @@ async def test_collapsing_hides_the_body_but_keeps_the_header_painted():
         # painted" the same way the precedent always hit-tests a Static.
         title = app.query_one("#console-inspector-section-agents-title")
         body = app.query_one("#console-inspector-section-agents-body")
-        row0_primary = app.query_one(
-            "#console-inspector-section-agents-row-0-primary"
-        )
+        row0_primary = app.query_one("#console-inspector-section-agents-row-0-primary")
 
         _assert_painted_at_own_region(app, title)
         _assert_painted_at_own_region(app, row0_primary)
@@ -322,10 +336,7 @@ async def test_row_past_the_fold_is_caught_by_the_compositor_hit_test():
         # Within the scroll box's 8-row fold: really painted.
         _assert_painted_at_own_region(app, first_row_primary)
         # Below the fold: `region` is still non-empty (unclipped)...
-        assert (
-            last_row_primary.region.width > 0
-            and last_row_primary.region.height > 0
-        )
+        assert last_row_primary.region.width > 0 and last_row_primary.region.height > 0
         # ...but nothing is actually painted there.
         hit_widget, _hit_region = app.get_widget_at(
             last_row_primary.region.x + 1, last_row_primary.region.y
@@ -384,9 +395,7 @@ async def test_clicking_a_row_after_an_in_place_patch_still_routes_to_the_right_
                 clickable=True,
             ),
         )
-        section.sync_state(
-            ConsoleInspectorSectionState(rows=updated_rows, summary="")
-        )
+        section.sync_state(ConsoleInspectorSectionState(rows=updated_rows, summary=""))
         await pilot.pause()
 
         assert section.recompose_count == 0
@@ -517,9 +526,7 @@ async def test_sync_state_updating_only_the_summary_does_not_wipe_the_rows():
         await pilot.pause()
 
         section.sync_state(
-            ConsoleInspectorSectionState(
-                rows=section.rows, summary="3 working, 1 done"
-            )
+            ConsoleInspectorSectionState(rows=section.rows, summary="3 working, 1 done")
         )
         await pilot.pause()
 
@@ -571,9 +578,7 @@ async def test_row_becoming_clickable_via_sync_state_does_not_recompose():
                 row_id="alpha", primary_text="Agent alpha - running", clickable=True
             ),
         )
-        section.sync_state(
-            ConsoleInspectorSectionState(rows=updated_rows, summary="")
-        )
+        section.sync_state(ConsoleInspectorSectionState(rows=updated_rows, summary=""))
         await pilot.pause()
 
         # Same row_id sequence -> in-place, even though clickability flipped.
@@ -708,9 +713,7 @@ async def test_cancellable_re_syncs_on_an_in_place_patch():
                 cancellable=False,
             ),
         )
-        section.sync_state(
-            ConsoleInspectorSectionState(rows=updated_rows, summary="")
-        )
+        section.sync_state(ConsoleInspectorSectionState(rows=updated_rows, summary=""))
         await pilot.pause()
 
         # Same row_id sequence -> in-place, even though cancellability
@@ -1085,7 +1088,7 @@ def test_row_fits_one_line_measures_wide_glyphs_in_terminal_cells():
     ellipsized by the primary's own `text-overflow` at paint time. Backlog
     titles (read straight out of frontmatter since AC#2) and changed-file
     paths are both user data."""
-    wide = "映画生成基盤の実装"          # 9 chars, 18 cells
+    wide = "映画生成基盤の実装"  # 9 chars, 18 cells
     assert len(wide) == 9
     assert row_fits_one_line(wide, "x", budget=12) is False
     # The ASCII control of the same codepoint count still fits.
@@ -1146,6 +1149,21 @@ def test_row_shape_measures_the_glyph_RESOLVED_text_in_ascii_mode():
         set_ascii_glyph_mode(False)
 
 
+def test_inspect_row_user_text_keeps_frame_characters_in_ascii_mode():
+    """Owner decision 2026-10-09 (TASK-33910.2): B1's frame characters are
+    not rewritten inside Inspect row text; dev paints them unchanged."""
+    from tldw_chatbook.Widgets.glyph_fallback import set_ascii_glyph_mode
+
+    text = "a→b… · 2×3"
+    row = InspectorSectionRow(row_id="r", primary_text=text)
+    set_ascii_glyph_mode(True)
+    try:
+        widget = ConsoleInspectorSectionRow(row, section_id="fleet", index=0)
+        assert widget._primary_text == text
+    finally:
+        set_ascii_glyph_mode(False)
+
+
 def test_structural_key_tracks_the_ascii_mode_row_shape():
     """Q4, second half: the shape decision is also a RECOMPOSE key, so it has
     to be measured the same way in both places. A key computed from the
@@ -1186,11 +1204,13 @@ async def test_an_indented_row_paints_further_right_than_its_parent():
     async with app.run_test(size=(60, 20)) as pilot:
         await pilot.pause()
         parent = next(
-            row for row in section.query(ConsoleInspectorSectionRow)
+            row
+            for row in section.query(ConsoleInspectorSectionRow)
             if row.row_id == "parent"
         )
         child = next(
-            row for row in section.query(ConsoleInspectorSectionRow)
+            row
+            for row in section.query(ConsoleInspectorSectionRow)
             if row.row_id == "child"
         )
         assert child.content_region.x > parent.content_region.x, (
@@ -1219,7 +1239,9 @@ async def test_a_row_that_gains_an_indent_recomposes_rather_than_patching():
         ).content_region.x
         section.sync_state(
             ConsoleInspectorSectionState(
-                rows=(InspectorSectionRow(row_id="r", primary_text="M a.py", indent=1),),
+                rows=(
+                    InspectorSectionRow(row_id="r", primary_text="M a.py", indent=1),
+                ),
                 summary="",
             )
         )
@@ -1353,3 +1375,132 @@ async def test_row_tooltip_survives_in_place_patch_and_escapes_markup():
         # parsed as markup.
         assert r"\[/]" in tooltip
         assert r"\[bold]" in tooltip
+
+
+class _KeepAliveSectionHarness(_ScrolledSectionHarness):
+    """Keeps running after a widget pump's error, as TldwCli does in a terminal
+    (``app_lifecycle._handle_exception``); headless Textual would exit."""
+
+    def __init__(self, section: ConsoleInspectorSection) -> None:
+        super().__init__(section)
+        self.kept: list[Exception] = []
+
+    def _handle_exception(self, error: Exception) -> None:
+        self.kept.append(error)
+
+
+def _collapsed_fleet_section() -> ConsoleInspectorSection:
+    return ConsoleInspectorSection(
+        title="Agents",
+        section_id="agents",
+        rows=_rows(1),
+        summary="1 working",
+        max_visible_rows=4,
+        view_all_label="View all runs",
+        open=False,
+        scroll_on_expand=True,
+    )
+
+
+_FLEET_TAIL = "#console-inspector-section-agents-view-all"
+
+
+async def _open_into_a_held_rebuild(section, *, rebuild_fails: bool = False):
+    """Open the section in the same tick as its rows change shape.
+
+    Textual runs the queued reveal as soon as a rebuild batches updates, which
+    can be between its remove and its mount. Here the rebuild is held in that
+    gap and the reveal is handed back, so it runs there every time.
+
+    Returns:
+        ``(reveal, close_gap)``: the queued reveal, and the event that lets
+        the rebuild go on -- to mount, or to raise when ``rebuild_fails``.
+    """
+    mount_all = section.mount_all
+    in_gap, close_gap = asyncio.Event(), asyncio.Event()
+    queued: list = []
+
+    async def held_mount_all(nodes) -> None:
+        in_gap.set()
+        await close_gap.wait()
+        if rebuild_fails:
+            raise RuntimeError("the rebuild failed")
+        await mount_all(nodes)
+
+    section.mount_all = held_mount_all
+    section.call_after_refresh = lambda callback: bool(queued.append(callback))
+    section.set_open(True)
+    section.sync_state(
+        ConsoleInspectorSectionState(rows=_rows(12), summary="12 working")
+    )
+    del section.call_after_refresh
+    (reveal,) = queued
+    await asyncio.wait_for(in_gap.wait(), timeout=10)
+    assert not section.query(_FLEET_TAIL), "harness: the tail must be between mounts"
+    return reveal, close_gap
+
+
+@pytest.mark.asyncio
+async def test_opening_while_the_rows_change_shape_still_reveals_the_tail():
+    """TASK-41058: the reveal ran between a rebuild's remove and its mount.
+
+    Opening queues the reveal for after the next refresh; a row change in the
+    same tick queues a rebuild. The reveal then found no tail and raised
+    `NoMatches` outside any handler: in a terminal the app showed an error
+    toast and kept running, with the section opened below the fold; a headless
+    `run_test` ended. It now waits for the rebuild and reveals the section.
+    """
+    section = _collapsed_fleet_section()
+    app = _ScrolledSectionHarness(section)
+    async with app.run_test(size=(70, 20)) as pilot:
+        reveal, close_gap = await _open_into_a_held_rebuild(section)
+        try:
+            reveal()
+        except NoMatches as exc:
+            pytest.fail(f"the reveal read the tail mid-rebuild: {exc}")
+        finally:
+            close_gap.set()
+
+        scroll = app.query_one("#scroll")
+        for _ in range(200):
+            await pilot.pause(0.05)
+            tails = section.query(_FLEET_TAIL)
+            if tails and scroll.region.contains_region(tails.first().region):
+                break
+        assert scroll.scroll_y > 0, "the opened section was never scrolled into view"
+        _assert_painted_at_own_region(app, section.query_one(_FLEET_TAIL))
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_that_fails_after_its_remove_ends_the_waiting_reveal():
+    """Review I1: the reveal waits for a rebuild in flight, not for a tail.
+
+    A rebuild that raises after its remove leaves the section mounted, open and
+    without a tail for good, and the app running.
+    """
+    section = _collapsed_fleet_section()
+    app = _KeepAliveSectionHarness(section)
+    reveals: list[None] = []
+    original = section._reveal_expanded_section
+
+    def counted_reveal() -> None:
+        reveals.append(None)
+        original()
+
+    section._reveal_expanded_section = counted_reveal
+    async with app.run_test(size=(70, 20)) as pilot:
+        reveal, close_gap = await _open_into_a_held_rebuild(section, rebuild_fails=True)
+        try:
+            reveal()
+        finally:
+            close_gap.set()
+        for _ in range(200):
+            await pilot.pause(0.01)
+            if len(reveals) >= 2 and app.kept:
+                break
+        assert [str(error) for error in app.kept] == ["the rebuild failed"]
+        assert section.is_attached and section.open
+        assert not section.query(_FLEET_TAIL)
+        for _ in range(20):
+            await pilot.pause()
+        assert len(reveals) == 2, "the reveal is still retrying a rebuild that failed"

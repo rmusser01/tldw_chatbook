@@ -16,7 +16,7 @@ from Tests.Personal_Context.conftest import record_factory as _record_factory
 from Tests.Personal_Context.test_purge_bootstrap import commit_barrier
 from Tests.Personal_Context.test_purge_bootstrap import installation as _installation
 from Tests.Sync_Interop import test_personal_context_committed_purge_ack as ack
-from tldw_chatbook import app as app_module
+from tldw_chatbook import app_feature_glue
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Notifications import ClientNotificationsDB
 from tldw_chatbook.Personal_Context.interview_draft_repository import (
@@ -64,7 +64,7 @@ def startup_app(installation, monkeypatch):
     # Exercise the real app method without unrelated full-app construction.
     app = TldwCli.__new__(TldwCli)
     app.client_notifications_db = ClientNotificationsDB(":memory:")
-    monkeypatch.setattr(app_module, "get_user_data_dir", lambda: path.parent)
+    monkeypatch.setattr(app_feature_glue, "get_user_data_dir", lambda: path.parent)
     monkeypatch.setattr(
         "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path",
         lambda: path,
@@ -215,7 +215,7 @@ def test_app_memory_parity_fallback_clears_recovery_authority(
         raise OSError("disposable unrelated parity dependency unavailable")
 
     monkeypatch.setattr(
-        app_module, "build_server_parity_state_repositories", unavailable
+        app_feature_glue, "build_server_parity_state_repositories", unavailable
     )
     monkeypatch.setattr(purge_bootstrap, "build_purge_custodians", _forbidden)
 
@@ -251,7 +251,7 @@ def test_foreign_startup_refusal_vetoes_ordinary_app_admission(
     assert registry.lifecycle.committed_records(commit_owner(path)) == ()
     app = TldwCli.__new__(TldwCli)
     app.client_notifications_db = ClientNotificationsDB(":memory:")
-    monkeypatch.setattr(app_module, "get_user_data_dir", lambda: path.parent)
+    monkeypatch.setattr(app_feature_glue, "get_user_data_dir", lambda: path.parent)
     monkeypatch.setattr(
         "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path",
         lambda: path,
@@ -296,7 +296,7 @@ def test_verified_no_journal_does_not_veto_original_ordinary_bootstrap(
     path = canonical[0].db_path
     app = TldwCli.__new__(TldwCli)
     app.client_notifications_db = ClientNotificationsDB(":memory:")
-    monkeypatch.setattr(app_module, "get_user_data_dir", lambda: path.parent)
+    monkeypatch.setattr(app_feature_glue, "get_user_data_dir", lambda: path.parent)
     monkeypatch.setattr(
         "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path",
         lambda: path,
@@ -323,6 +323,7 @@ def test_verified_no_journal_does_not_veto_original_ordinary_bootstrap(
         app.client_notifications_db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("terminal", [False, True])
 def test_complete_constructor_discovers_before_real_sync_and_captures_automatically(
     installation, monkeypatch, terminal
@@ -474,7 +475,7 @@ async def factory_app(composition, transport, monkeypatch, request):
             monkeypatch.setattr(custodian, operation, _forbidden)
     app = TldwCli.__new__(TldwCli)
     app.client_notifications_db = ClientNotificationsDB(":memory:")
-    monkeypatch.setattr(app_module, "get_user_data_dir", lambda: path.parent)
+    monkeypatch.setattr(app_feature_glue, "get_user_data_dir", lambda: path.parent)
     monkeypatch.setattr(
         "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path",
         lambda: path,

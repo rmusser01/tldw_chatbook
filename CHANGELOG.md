@@ -5,6 +5,144 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to Some kind of Versioning
     
+## [Unreleased]
+
+### Changed
+- Plain Console chat now offers a light, safe tool set by default — date and
+  time, a calculator and ask-you-a-question — until you turn on **Full agent
+  tools** (Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates, or
+  `[tools] full_agent_tools_enabled`). Sub-agents, skills, web, Watchlists,
+  workspace, character, Canvas and chat-fork tools come with it. Profiles
+  that already use agent features keep them: the first time the Chatbook app
+  or `tldw-serve` opens a profile with no `full_agent_tools_enabled` setting
+  on this version, it checks once for a sub-agent definition, a workspace
+  folder or SSH binding, or an earlier Console or mobile-companion reply
+  that ran a tool outside the light set (a call that was refused does not
+  count, and neither does the agent's own housekeeping: searching for or
+  loading tools, or reading its own run log or messages). If it finds one,
+  it adds the one line `full_agent_tools_enabled = true` under `[tools]` in
+  config.toml and keeps the rest of the file byte for byte, comments and
+  layout included (a later settings save rewrites the file, as every
+  settings save does). New profiles and profiles that use none of these stay
+  on the light set with config.toml unchanged. The check runs once per
+  profile, as recorded in the profile's workspaces database (a profile whose
+  workspaces database is replaced, or restored without that record, is
+  checked again), and never overrides a value you set, so switching Full
+  agent tools off afterwards keeps it off. If it cannot read the profile's
+  data or save the line, it changes nothing and tries again at the next
+  launch or server start. Once the line is saved, Full agent tools is on,
+  even if a later step of the check fails; the next launch or server start
+  finishes the check without touching the file again. The app runs the
+  check in the background once it is open;
+  `tldw-serve` runs it as it starts, before it accepts connections, so a
+  profile used only from the mobile companion is checked before its next
+  phone send, and a new profile first used from the phone is recorded before
+  any phone use can count.
+- Console replies now stream by default for every provider, including
+  OpenAI, Anthropic and the Custom OpenAI-compatible slots: the shipped
+  `[chat_defaults] streaming = true` outranks each `[api_settings.<provider>]
+  streaming` value, and applies to an existing `config.toml` that does not
+  set `[chat_defaults] streaming` (or the older `enable_streaming`) itself.
+  A self-hosted server or Custom OpenAI-compatible endpoint (the Custom and
+  Custom 2 slots, or a named OpenAI-compatible custom endpoint) that cannot
+  stream (it refuses a streamed request with a client error such as HTTP
+  400, or sends no text) is asked once more without streaming, as llama.cpp
+  already was, and the reply arrives whole; a Custom endpoint pointed at a
+  paid service is asked again too. With trace capture on, the retry is
+  traced as its own call on the saved turn. To skip that extra request, turn
+  Streaming off for that model ("Save as model default" in Chat settings) or
+  provider (`[console.provider_defaults.<provider>] streaming = false`). A
+  cloud provider is never retried this way; when one refuses a streamed
+  request before any text, the failure now says how to turn Streaming off. OpenAI
+  is the exception for now: its refused streamed request is still sent up
+  to three times and fails as a general provider error (HTTP 502) without
+  OpenAI's message or that advice.
+- Hosted provider presets (Together, Fireworks, Databricks and the other
+  engine presets) now choose their API key the way the readiness check does.
+  When the configuration records no key source (for example, a key written
+  into config.toml by hand), the saved key now wins over the provider's
+  environment variable; previously the variable won. A recorded key source
+  is now honoured too: a provider whose key was cleared sends no key and
+  reports "API key is required" instead of quietly spending the variable, and
+  a provider set to its saved key no longer spends the variable instead. To
+  use the variable, remove the saved key in Settings ▸ Providers & Models and
+  name the variable in the Env var field.
+
+### Fixed
+- Legacy `[hooks]` commands work again while the Console agent runtime is on.
+  Every Stop and SubagentStop hook was silently skipped, and a PreToolUse hook
+  matching an agent tool call blocked that call with "hook: hooks engine
+  error; failing closed" instead of running. A hook still does not run when
+  the profile's configuration, workspace database or tool sandbox changes
+  between the event and the hook's launch.
+
+## [0.2.3] - 2026-10-02
+
+Includes committed development changes since 0.2.2 and retains the evaluation
+case-sensitivity fix from `main`.
+
+### Added
+- Console Resend reruns eligible broken last turns in place, without creating
+  another user message or a new branch.
+- Local workflow authoring and session runs with file inputs, prompts,
+  llama.cpp inference, editable human review, and saved Library notes.
+- Managed plugin installation, trust review, recovery, and removal, with
+  native filesystem and credential capabilities.
+- Opt-in Dreams research discovery and daily digests, disabled by default.
+- OmniVoice ONNX TTS support and setup-wizard installation and playback checks.
+- Provider presets, expanded model settings, and a component pattern library.
+- Explicit cloud-key checks through supported, non-generating model listings,
+  plus local-server probes when opening the model switcher.
+- SSH remote workspace bindings (ADR-181): a named workspace can bind a folder
+  on a remote host over SSH. Agent `fs_*` tools run there through a transient
+  worker; nothing is installed on the host.
+- SSH workspace tool calls reuse a per-run session (about one round trip
+  each instead of a new ssh exchange per call); the worker is cached in the
+  host's `$XDG_RUNTIME_DIR`. `[console_ssh] session_worker = false` turns
+  it off.
+
+### Changed
+- Expanded local backup and recovery workflows, including native credential
+  handling and clearer restore boundaries.
+- Revised theme picker, provider settings, Library Notes, file pickers, and
+  Obsidian synchronization controls.
+- Console hook configuration and consent review, character-card tools,
+  conversation creation, and subagent workflows.
+- Shared connection-readiness evidence across Console, Settings, and model
+  selectors, with consistent verified, untested, and refused states.
+- Reduced synchronous startup, logging, configuration, and screen lifecycle work,
+  including repeated data-directory and sensitive-path input discovery.
+- Continues the app-only release scope: ordinary speech recording remains
+  available; experimental duplex voice stays disabled pending qualification.
+- Agent `fs_read`, `fs_write`, `fs_edit` and `fs_patch` results now end with
+  `sha256:` and `size:` lines for the file content -- for local workspace
+  folders too, not only SSH ones. They carry the read-before-write stamps;
+  anything that parses these results should ignore the two trailing lines.
+- SSH workspaces: fast remote tool calls return a few milliseconds sooner (3–5 ms measured on a LAN host).
+
+### Fixed
+- Console provider/model defaults, conversation forks, prompt queue state,
+  compaction, tool schemas, approvals, and stop handling.
+- Draft preservation and discard handling when quitting or closing dialogs.
+- Library imports, note backlinks, RAG recovery, and collection capture.
+- Local llama.cpp management, TTS lifecycle handling, and speech diagnostics.
+- Evaluation request fields retain case-sensitive values such as dataset paths,
+  task names, and metric identifiers.
+- `fs_list` of a workspace folder containing a symlink loop failed outright;
+  the looping entry is now skipped.
+- SSH workspaces: several tool calls against a host that just went down now fail together within one connect timeout instead of one after another, and a session start never outlives the call's time budget.
+- SSH workspaces: the first call after the laptop wakes from sleep (stale ControlMaster socket) no longer turns the fast session path off for the rest of the run; only that one call runs the slower way.
+- SSH workspaces: a host at its process limit fails only the one request it could not start; the binding is not marked unreachable.
+- SSH workspaces: quitting with several remote bindings closes their sessions in parallel within 5 s, and no ControlMaster is left running after exit.
+- SSH workspaces: a session start that stalls after the host has answered no longer marks the binding unreachable; the run falls back to the slower path instead (and when a call's own time budget runs out first, only that call times out).
+- SSH workspaces: a tool call whose session was closed (idle, run end or app exit) just before it was sent now gets a fresh session (or the slower path after run end or app exit) instead of an error.
+
+### Known issues
+- Periodic Console trace maintenance can exceed its storage-work budget
+  (TASK-33621.44).
+- Dispatch-recovery actions after a full app relaunch can remain unavailable
+  (TASK-33662); Resend does not bypass an unresolved recovery card.
+
 ## [0.2.2] - 2026-09-14
 
 ### Changed
@@ -235,7 +373,7 @@ First minor release cut from eight weeks of dev work since 0.1.8.x. Highlights:
 - Rejected, unreachable dictation-history implementations removed:
   `Audio/transcription_history.py`, `Widgets/transcription_history_viewer.py`,
   and `UI/Dictation_Window.py`.
-- Legacy navigation chrome retired (ADR-014, as amended on rebase): the permanently
+- Legacy navigation chrome retired (ADR-290, as amended on rebase): the permanently
   occluded `TitleBar` and the `TabBar`/`TabLinks`/`TabDropdown` legacy nav widgets are
   deleted, along with the dead `general.use_dropdown_navigation` /
   `general.use_link_navigation` config switches. Users who set those options lose nothing
@@ -299,7 +437,7 @@ First minor release cut from eight weeks of dev work since 0.1.8.x. Highlights:
   create/update validates the template body (stored-invalid rows stay listed
   with a flag and editable, but are refused at apply with a named error).
   **Once a media DB has been migrated to v7, downgrade is impossible** — v7
-  voids ADR-073's revert net for the chunking store. Back up the media DB
+  voids ADR-318's revert net for the chunking store. Back up the media DB
   before updating if you may need to return to an older build.
 - **Chunking templates govern local ingestion (chunking-template-parity).**
   A resolved template's chunk-stage options now take precedence over the

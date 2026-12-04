@@ -104,6 +104,40 @@ def test_ensure_helper_prefers_bundled_then_dev_then_compiles(tmp_path, monkeypa
     ) is None
 
 
+def test_ensure_helper_bounds_the_swiftc_compile_and_survives_a_stall(tmp_path):
+    """A wedged swiftc must not hold the exclusive `meetings-prepare` worker.
+
+    Tier-2 review S07: `ensure_helper`'s swiftc `run` passed no `timeout=`,
+    while the sibling `pactl` call in the same module's `probe()` passes
+    `timeout=5`. The compile runs inside
+    `meetings_screen.py`'s `@work(exclusive=True, group="meetings-prepare")`,
+    so a swiftc stalling on a code-signing/licence prompt leaves the Meetings
+    screen in "preparing" and blocks every later prepare for the process
+    lifetime. A timeout must be passed, and hitting it must take the same
+    "helper unavailable" exit the non-zero-returncode branch takes.
+    """
+    seen: list[dict] = []
+
+    def fake_run(args, **kwargs):
+        seen.append(kwargs)
+        Path(args[args.index("-o") + 1]).write_text("")
+        return subprocess.CompletedProcess(args, 0)
+
+    sat.ensure_helper(
+        tmp_path / "data", run=fake_run, which=lambda name: "/usr/bin/swiftc",
+        executable=str(tmp_path / "nowhere"),
+    )
+    assert seen and seen[0].get("timeout"), "swiftc compile ran with no timeout"
+
+    def stalling_run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 1))
+
+    assert sat.ensure_helper(
+        tmp_path / "other", run=stalling_run, which=lambda name: "/usr/bin/swiftc",
+        executable=str(tmp_path / "nowhere"),
+    ) is None
+
+
 def test_ensure_helper_returns_none_when_source_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(sat, "helper_source_path", lambda: tmp_path / "absent.swift")
     assert sat.ensure_helper(
@@ -290,3 +324,116 @@ def test_build_tap_by_kind():
         sat.build_tap(sat.TapMode("native_wasapi", "x", device_index=1), recorder_factory=_Recorder),
         sat.DeviceTap,
     )
+
+
+def test_a_timed_out_compile_does_not_poison_the_next_attempt(tmp_path):
+    """Qodo review on PR #2811: a partial output must not be accepted forever.
+
+    `ensure_helper` short-circuits on `target.exists()`, and a swiftc that
+    timed out may already have begun writing its `-o` target. Without
+    discarding it, every later preparation returns that truncated file and
+    Meetings relaunches it instead of recompiling.
+    """
+    data = tmp_path / "data"
+
+    def stalling_run_that_started_writing(args, **kwargs):
+        Path(args[args.index("-o") + 1]).write_bytes(b"\x00partial")
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 1))
+
+    assert sat.ensure_helper(
+        data, run=stalling_run_that_started_writing,
+        which=lambda name: "/usr/bin/swiftc",
+        executable=str(tmp_path / "nowhere"),
+    ) is None
+
+    recompiles: list[list[str]] = []
+
+    def good_run(args, **kwargs):
+        recompiles.append(args)
+        Path(args[args.index("-o") + 1]).write_text("")
+        return subprocess.CompletedProcess(args, 0)
+
+    assert sat.ensure_helper(
+        data, run=good_run, which=lambda name: "/usr/bin/swiftc",
+        executable=str(tmp_path / "nowhere"),
+    ) is not None
+    assert recompiles, "the partial target was accepted instead of recompiled"
+
+
+def test_a_failed_compile_that_produced_output_is_also_discarded(tmp_path):
+    """The non-zero-returncode branch has the same partial-output problem."""
+    data = tmp_path / "data"
+
+    def failing_run(args, **kwargs):
+        Path(args[args.index("-o") + 1]).write_bytes(b"\x00partial")
+        return subprocess.CompletedProcess(args, 1, stderr="boom")
+
+    assert sat.ensure_helper(
+        data, run=failing_run, which=lambda name: "/usr/bin/swiftc",
+        executable=str(tmp_path / "nowhere"),
+    ) is None
+
+    recompiles: list[list[str]] = []
+
+    def good_run(args, **kwargs):
+        recompiles.append(args)
+        Path(args[args.index("-o") + 1]).write_text("")
+        return subprocess.CompletedProcess(args, 0)
+
+    assert sat.ensure_helper(
+        data, run=good_run, which=lambda name: "/usr/bin/swiftc",
+        executable=str(tmp_path / "nowhere"),
+    ) is not None
+    assert recompiles, "the partial target was accepted instead of recompiled"
+
+def test_another_preparation_cannot_observe_an_incomplete_compile(tmp_path):
+    """A second process sees no reusable helper until the first compiler exits."""
+    import json
+
+    data = tmp_path / "data"
+    final = sat.dev_helper_path(data)
+    observed = []
+
+    def compile_slowly(args, **kwargs):
+        output = Path(args[args.index("-o") + 1])
+        output.write_bytes(b"partial")
+        # Use a fresh interpreter: its executable has no bundled helper and no compiler.
+        probe = """
+import json
+import sys
+from pathlib import Path
+from tldw_chatbook.Audio.system_audio_tap import ensure_helper
+
+result = ensure_helper(Path(sys.argv[1]), which=lambda _: None, executable=sys.argv[2])
+print(json.dumps(None if result is None else result.read_bytes().decode()))
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", probe, str(data), str(tmp_path / "launcher")],
+            capture_output=True, check=True, text=True, timeout=15,
+        )
+        observed.append(json.loads(result.stdout))
+        output.write_bytes(b"complete")
+        return subprocess.CompletedProcess(args, 0)
+
+    result = sat.ensure_helper(data, run=compile_slowly, which=lambda _: "swiftc", executable=str(tmp_path / "launcher"))
+    assert observed == [None]
+    assert result == final and result.read_bytes() == b"complete"
+    assert sat.ensure_helper(data, which=lambda _: None, executable=str(tmp_path / "launcher")) == final
+
+
+def test_abrupt_compiler_exit_never_publishes_its_partial_output(tmp_path):
+    probe = """
+import os
+import sys
+from pathlib import Path
+from tldw_chatbook.Audio.system_audio_tap import ensure_helper
+
+def interrupted(args, **kwargs):
+    Path(args[args.index("-o") + 1]).write_bytes(b"partial")
+    os._exit(41)
+
+ensure_helper(Path(sys.argv[1]), run=interrupted, which=lambda _: "swiftc", executable=sys.argv[2])
+"""
+    code = subprocess.run([sys.executable, "-c", probe, str(tmp_path), str(tmp_path / "launcher")], timeout=15).returncode
+    assert code == 41
+    assert sat.ensure_helper(tmp_path, which=lambda _: None, executable=str(tmp_path / "launcher")) is None

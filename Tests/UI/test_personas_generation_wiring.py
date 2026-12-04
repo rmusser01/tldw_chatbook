@@ -17,7 +17,6 @@ from contextlib import asynccontextmanager
 import pytest
 from textual.widgets import Button, Input
 
-import tldw_chatbook.config as config_module
 from tldw_chatbook.Character_Chat.character_generation import (
     CharacterGenerationError,
 )
@@ -27,8 +26,9 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_character_editor_widget impo
 
 from Tests.UI.test_personas_dictionaries import PersonasTestApp
 from Tests.UI.test_personas_library_scale import scaled_db  # noqa: F401  (fixture)
+from Tests.UI.roleplay_frame_harness import start_new
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 def _press(screen, selector: str) -> None:
@@ -65,7 +65,7 @@ class _FakeController:
 
 @asynccontextmanager
 async def _editor(mock_app_instance, db, monkeypatch, controller):
-    monkeypatch.setattr(config_module, "get_chachanotes_db_lazy", lambda: db)
+    mock_app_instance.services.storage.chachanotes = db
     mock_app_instance.chachanotes_db = db
     mock_app_instance.chat_dictionary_scope_service = None
     app = PersonasTestApp(mock_app_instance)
@@ -76,7 +76,7 @@ async def _editor(mock_app_instance, db, monkeypatch, controller):
         screen._generation_controller_override = controller
         # Open the editor the way a user does, so the wiring under test is the
         # real one rather than a hand-built widget.
-        await pilot.click("#personas-library-new")
+        await start_new(pilot)
         await pilot.pause()
         await pilot.app.workers.wait_for_complete()
         await pilot.pause()
@@ -228,6 +228,41 @@ async def test_whole_character_button_reveals_a_concept_input(
         await pilot.pause()
 
         assert row.display is True
+        assert controller.whole_calls == []
+
+
+async def test_blank_after_generate_whole_character_closes_the_concept_row(
+    mock_app_instance, scaled_db, monkeypatch
+):
+    """TASK-33910.50 on dev's own path: "Generate whole character…", then Blank.
+
+    On dev 8a55555798 New › Character · Blank leaves the row this
+    button opened showing, with its text; this PR fixes it.
+    """
+    controller = _FakeController(result={})
+    async with _editor(mock_app_instance, scaled_db, monkeypatch, controller) as (
+        pilot,
+        screen,
+        editor,
+    ):
+        row = editor.query_one("#personas-char-editor-concept-row")
+        concept = editor.query_one("#personas-char-editor-concept", Input)
+        _press(screen, "#personas-char-editor-generate-whole")
+        await pilot.pause()
+        concept.value = "a map trader"
+        await pilot.pause()
+        assert row.display is True
+
+        # Already in create mode: wait for the chooser's worker to end.
+        await start_new(
+            pilot, "character:blank", until=lambda: not screen._new_chooser_open
+        )
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert screen._edit_mode == "create"
+        assert row.display is False
+        assert concept.value == ""
         assert controller.whole_calls == []
 
 

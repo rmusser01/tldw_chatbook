@@ -45,8 +45,12 @@ echo "Building committed tldw_chatbook source in $SCRATCH"
 "$PYTHON" -m twine check "$SCRATCH/dist"/*
 "$PYTHON" Packaging/check_manifest.py "$SCRATCH/dist"
 
-rm -rf "$DIST_DIR_REAL"
-mkdir -p "$DIST_DIR_REAL"
-cp "$SCRATCH/dist"/* "$DIST_DIR_REAL/"
-echo "Distribution files created in $DIST_DIR_REAL"
-ls -la "$DIST_DIR_REAL"
+cd "$REPO_ROOT"
+"$PYTHON" - "$SCRATCH/dist" "$DIST_DIR_REAL" "$REPO_ROOT" <<'PUBLISH'
+from pathlib import Path
+import sys
+from Packaging.common.dist_path import publish_verified_dist
+
+for path in publish_verified_dist(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])):
+    print(f"Created {path}")
+PUBLISH

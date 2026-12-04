@@ -11,23 +11,60 @@ from tldw_chatbook.Chat.console_onboarding_state import (
     coerce_console_first_send_completed,
     console_setup_is_blocking,
 )
-from tldw_chatbook.Chat.console_session_settings import ConsoleSettingsReadiness
+from tldw_chatbook.Chat.console_session_settings import (
+    ConsoleSessionSettings,
+    ConsoleSettingsReadiness,
+    build_console_settings_readiness,
+    readiness_words,
+)
 from tldw_chatbook.Chat.local_server_discovery import DiscoveredLocalServer
 
 
-def _readiness(
-    label: str, *, ready: bool = False, detail: str = ""
-) -> ConsoleSettingsReadiness:
+def _ready() -> ConsoleSettingsReadiness:
+    """A ready readiness, built the legacy (label-only) way.
+
+    A blocked one comes only from ``_blocked``: built this way it would carry
+    ``blocker="readiness_unknown"`` whatever its label, so step one would read
+    "Finish provider setup" (TASK-42139).
+    """
     return ConsoleSettingsReadiness(
-        label=label,
-        detail=detail,
-        native_send_supported=ready,
+        label="Ready",
+        detail="",
+        native_send_supported=True,
+    )
+
+
+#: Settings and config that production reads as each blocked setup.
+_BLOCKED_SETUPS = {
+    "missing_key": ("openai", None, {"openai": {}}),
+    "invalid_endpoint": ("llama_cpp", None, {"llama_cpp": {"api_url": "not a url"}}),
+    "unsaved_endpoint": (
+        "vllm",
+        "http://127.0.0.1:9001/v1",
+        {"vllm": {"api_url": "http://127.0.0.1:9000/v1"}},
+    ),
+    "no_provider": ("", None, {}),
+    "unsupported_provider": ("not_a_provider", None, {}),
+}
+
+
+def _blocked(setup: str) -> ConsoleSettingsReadiness:
+    """The readiness production builds for one blocked setup (TASK-42139).
+
+    Step one's label is keyed by ``readiness.blocker`` (since #2365), so a
+    test of it must carry the blocker production derives, not just a label.
+    """
+    provider, base_url, api_settings = _BLOCKED_SETUPS[setup]
+    return build_console_settings_readiness(
+        ConsoleSessionSettings(provider=provider, model="model-a", base_url=base_url),
+        app_config={"api_settings": api_settings},
+        environ={},
     )
 
 
 def _build(**overrides) -> ConsoleSetupCardState:
     defaults = dict(
-        readiness=_readiness("Missing key"),
+        readiness=_blocked("missing_key"),
         provider_label="OpenAI",
         has_model=True,
         first_send_completed=False,
@@ -61,48 +98,144 @@ def test_template_default_model_does_not_precheck_step_two():
     assert blocked_with_default_model.steps[1].state == "pending"
 
     ready_without_model = _build(
-        readiness=_readiness("Ready", ready=True), has_model=False
+        readiness=_ready(), has_model=False
     )
     assert ready_without_model.steps[1].state == "active"
 
 
 def test_endpoint_problems_relabel_step_one():
     assert (
-        _build(readiness=_readiness("Invalid URL")).steps[0].label
+        _build(readiness=_blocked("invalid_endpoint")).steps[0].label
         == "Save the provider's server address (endpoint)"
     )
     assert (
-        _build(readiness=_readiness("Endpoint not saved")).steps[0].label
+        _build(readiness=_blocked("unsaved_endpoint")).steps[0].label
         == "Save the provider's server address (endpoint)"
     )
     assert (
-        _build(readiness=_readiness("Unknown")).steps[0].label
+        _build(readiness=_blocked("no_provider")).steps[0].label
         == "Choose a supported provider"
     )
     assert (
-        _build(readiness=_readiness("Pending")).steps[0].label
+        _build(readiness=_blocked("unsupported_provider")).steps[0].label
         == "Choose a provider that works in the Console"
     )
 
 
 def test_provider_ready_without_model_activates_model_step():
-    state = _build(readiness=_readiness("Ready", ready=True), has_model=False)
+    state = _build(readiness=_ready(), has_model=False)
     assert state.mode == "card"
     assert [step.state for step in state.steps] == ["done", "active", "pending"]
     assert state.steps[0].glyph == "✓"
-    assert state.steps[0].detail == "OpenAI ready"
+    # TASK-33005.3 (rewritten on purpose): was "OpenAI ready", a readiness
+    # claim outside the one vocabulary; the done step now names the provider.
+    assert state.steps[0].detail == "OpenAI"
+
+
+def test_the_active_step_carries_the_one_readiness_word():
+    """TASK-33005.3 (AC#8): the card shows the word every other surface shows."""
+    refused = ConsoleSettingsReadiness(
+        "Not ready",
+        "",
+        False,
+        operability="not_ready",
+        blocker="endpoint_unreachable",
+        recovery_action="retry_connection",
+        configuration="configured",
+        credential="not_required",
+        endpoint="unreachable",
+        endpoint_category="connection_refused",
+        model="unconfirmed",
+    )
+    no_model = ConsoleSettingsReadiness(
+        "Missing model",
+        "",
+        False,
+        operability="not_ready",
+        blocker="model_missing",
+        recovery_action="select_model",
+        configuration="configured",
+        credential="not_required",
+        model="missing",
+    )
+
+    blocked = _build(readiness=refused)
+    assert blocked.steps[0].label == "Reconnect the provider server"
+    # Rewritten on purpose (capture finding 12, 02a): the word is this chat's
+    # provider's, so the step names it. With "Use detected llama.cpp" beside
+    # it, an unnamed "Not ready · no key" read as the detected server's.
+    assert blocked.steps[0].detail == f"OpenAI: {readiness_words(refused)}"
+    assert blocked.steps[0].detail == "OpenAI: Not ready · refused"
+    # No provider to name: the fallback label is not one.
+    unnamed = _build(readiness=refused, provider_label="Provider")
+    assert unnamed.steps[0].detail == "Not ready · refused"
+    pick = _build(readiness=no_model, has_model=False)
+    assert [step.detail for step in pick.steps[:2]] == [
+        "OpenAI",
+        "Not ready · no model",
+    ]
 
 
 def test_setup_complete_collapses_to_ready_line():
-    state = _build(readiness=_readiness("Ready", ready=True), has_model=True)
+    state = _build(readiness=_ready(), has_model=True)
     assert state.mode == "ready_line"
-    assert state.body_copy == CONSOLE_READY_EMPTY_COPY
+    # TASK-33005.7 (rewritten on purpose): the line leads with the word.
+    assert state.body_copy == CONSOLE_READY_EMPTY_COPY.replace(
+        "Ready", "Ready · not tested", 1
+    )
     assert state.steps == ()
+
+
+def test_the_ready_line_leads_with_the_readiness_word_every_surface_shows():
+    """TASK-33005.7 AC#4/#5: 'Ready — type a message to begin.' was the one
+    unqualified Ready left; it now reads readiness_words for the same
+    readiness, so after a probe it says what was observed and when."""
+    from datetime import datetime
+
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSessionSettings,
+        build_console_settings_readiness,
+        console_send_connection,
+    )
+    from tldw_chatbook.Chat.provider_test_evidence import (
+        ProviderConnectionEvidence,
+        ProviderTestEvidence,
+    )
+
+    config = {"api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:9099"}}}
+    settings = ConsoleSessionSettings(provider="llama_cpp", model="model-a")
+    owner = ProviderConnectionEvidence()
+    owner.publish(
+        ProviderTestEvidence(
+            console_send_connection(settings, app_config=config),
+            "reachable",
+            ("model-a",),
+            observed_at=datetime(2026, 10, 1, 9, 7).astimezone(),
+        ),
+        order=1,
+    )
+    reachable = build_console_settings_readiness(
+        settings, app_config=config, environ={}, connection_evidence=owner
+    )
+    untested = _ready()
+
+    for readiness, word in (
+        (untested, "Ready · not tested"),
+        (reachable, "Ready · reachable 09:07"),
+    ):
+        assert readiness_words(readiness) == word
+        assert _build(readiness=readiness, has_model=True).body_copy == (
+            f"{word} — type a message to begin."
+        )
+        named = _build(readiness=readiness, model="model-a", provider_label="llama.cpp")
+        assert named.body_copy == (
+            f"Setup complete — llama.cpp · model-a. {word} — type a message to begin."
+        )
 
 
 def test_first_send_completed_is_quiet_forever():
     state = _build(
-        readiness=_readiness("Ready", ready=True),
+        readiness=_ready(),
         first_send_completed=True,
     )
     assert state.mode == "quiet"
@@ -117,7 +250,7 @@ def test_messages_present_is_quiet():
 
 def test_dismissal_hides_ready_line_but_not_setup_card():
     ready = _build(
-        readiness=_readiness("Ready", ready=True),
+        readiness=_ready(),
         guidance_dismissed=True,
     )
     assert ready.mode == "quiet"
@@ -135,6 +268,8 @@ def test_coerce_first_send_completed():
 
 
 def test_detected_server_action_offers_labeled_affordance_with_model():
+    """Rewritten on purpose (TASK-33008.3): the action opens Switch model, so
+    its tooltip no longer promises the server's first model."""
     action = build_console_detected_server_action(
         DiscoveredLocalServer(
             provider_key="llama_cpp",
@@ -146,16 +281,19 @@ def test_detected_server_action_offers_labeled_affordance_with_model():
 
     assert action is not None
     assert action.label == "Use detected llama.cpp (127.0.0.1:8080)"
-    assert (
-        action.tooltip
-        == "Sets provider to llama.cpp at 127.0.0.1:8080 and model to qwen-3."
+    assert action.tooltip == (
+        "Opens Switch model on llama.cpp at 127.0.0.1:8080. "
+        "The model you pick becomes the default for new chats."
     )
+    assert "qwen-3" not in action.tooltip
     assert action.provider_key == "llama_cpp"
     assert action.base_url == "http://127.0.0.1:8080"
     assert action.model_id == "qwen-3"
 
 
 def test_detected_server_action_without_models_asks_for_model_next():
+    """Rewritten on purpose (TASK-33008.3): one tooltip, with or without a
+    model listing; Switch model's typed-id row covers a server that lists none."""
     action = build_console_detected_server_action(
         DiscoveredLocalServer(
             provider_key="ollama",
@@ -167,9 +305,9 @@ def test_detected_server_action_without_models_asks_for_model_next():
 
     assert action is not None
     assert action.label == "Use detected Ollama (localhost:11434)"
-    assert (
-        action.tooltip
-        == "Sets provider to Ollama at localhost:11434. Pick a model next."
+    assert action.tooltip == (
+        "Opens Switch model on Ollama at localhost:11434. "
+        "The model you pick becomes the default for new chats."
     )
     assert action.model_id is None
 
@@ -210,7 +348,7 @@ def test_detected_server_action_drops_non_loopback_and_malformed_servers():
 def test_setup_is_blocking_when_provider_missing():
     assert (
         console_setup_is_blocking(
-            readiness=_readiness("Missing key"),
+            readiness=_blocked("missing_key"),
             has_model=True,
             first_send_completed=False,
         )
@@ -221,7 +359,7 @@ def test_setup_is_blocking_when_provider_missing():
 def test_setup_is_blocking_when_ready_but_no_model():
     assert (
         console_setup_is_blocking(
-            readiness=_readiness("Ready", ready=True),
+            readiness=_ready(),
             has_model=False,
             first_send_completed=False,
         )
@@ -232,7 +370,7 @@ def test_setup_is_blocking_when_ready_but_no_model():
 def test_setup_not_blocking_once_provider_and_model_ready():
     assert (
         console_setup_is_blocking(
-            readiness=_readiness("Ready", ready=True),
+            readiness=_ready(),
             has_model=True,
             first_send_completed=False,
         )
@@ -248,7 +386,7 @@ def test_setup_not_blocking_once_first_send_completed():
     session must agree."""
     assert (
         console_setup_is_blocking(
-            readiness=_readiness("Missing key"),
+            readiness=_blocked("missing_key"),
             has_model=False,
             first_send_completed=True,
         )

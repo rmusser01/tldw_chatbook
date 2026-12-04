@@ -68,6 +68,13 @@ from tldw_chatbook.Chat.conversation_local_marks_service import (
     ConversationLocalMarksService,
 )
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.Chat.console_controller_factory import bind_app, bind_fleet_marks, bind_runtime_app
+
+# TASK-42157: the wake rig reads config in-process (storage and hook
+# admission). Under the per-test profile redirect those reads refused with
+# RecoveryRequired("raw_source_selection_changed") and no wake delivered, so
+# this file keeps the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 async def _leave_console(rig) -> ConsoleRuntime:
@@ -346,7 +353,8 @@ async def test_exactly_once_across_a_refusal_a_retry_and_a_restart_headless(
             agent_runtime_enabled=False,
         )
         restart_wake = restart_controller.fleet_wake
-        restart_wake.wire(app=app)
+        bind_fleet_marks(restart_controller, app)
+        restart_wake.wire()
         assert marks.has_mark(session.id, ConversationLocalMarksService.FLEET_UNSEEN), (
             "harness precondition: the mark outlives the delivery (off-view)"
         )
@@ -427,7 +435,8 @@ async def test_legacy_crash_result_is_visible_but_cannot_borrow_a_new_chain(
             agent_runtime_enabled=False,
         )
         restart_wake = restart_controller.fleet_wake
-        restart_wake.wire(app=app)
+        bind_fleet_marks(restart_controller, app)
+        restart_wake.wire()
 
         assert restart_wake.seed_from_marks() == 1
         assert restart_wake.has_pending(session.id)
@@ -796,13 +805,15 @@ async def test_a_headless_wake_takes_the_same_agent_dispatch_and_budget(tmp_path
             agent_bridge=bridge,
             agent_runtime_enabled=True,
         )
-        controller.app = SimpleNamespace(
+        bind_app(controller, SimpleNamespace(
             call_from_thread=lambda fn, *a, **kw: fn(*a, **kw)
-        )
-        controller.fleet_wake.wire(app=app)
+        ))
+        bind_fleet_marks(controller, app)
+        controller.fleet_wake.wire()
 
         runtime = ConsoleRuntime(app=app)
         runtime.set_chat_store(store)
+        bind_runtime_app(controller, runtime)
         runtime.set_chat_controller(controller)
         view = _mounted_view()
         generation = runtime.attach_view(view)
@@ -839,13 +850,18 @@ async def test_a_headless_wake_takes_the_same_agent_dispatch_and_budget(tmp_path
 
         # Admission freezes one run budget for every caller. A wake carries
         # the same per-run ceiling while ADR-134 adds its automatic-chain cap.
+        # d24c4c04b2 added a native parent's wall deadline and the settled-
+        # budget callback; a wake passes the same deadline as a manual send.
         parameters = set(inspect.signature(ConsoleAgentBridge.run_reply).parameters)
         assert {
             name
             for name in parameters
             if "budget" in name or "wall" in name or "max_tokens" in name
-        } == {"run_budget"}
+        } == {"run_budget", "parent_budget_deadline", "on_primary_budget_settled"}
         assert wake_call["run_budget"] == manual_call["run_budget"]
+        assert (
+            wake_call["parent_budget_deadline"] == manual_call["parent_budget_deadline"]
+        )
         assert set(wake_call) == set(manual_call), (
             "the wake dispatch passes a different set of arguments than a "
             f"manual send: {sorted(set(wake_call) ^ set(manual_call))}"

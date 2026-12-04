@@ -8,7 +8,7 @@ from loguru import logger
 import tldw_chatbook.Agents.virtual_cli_provider as virtual_cli_provider
 from tldw_chatbook.Agents.agent_models import ToolCall
 from tldw_chatbook.Agents.local_tool_provider import (
-    LOCAL_AUTHORITY_UNAVAILABLE_REFUSAL,
+    LOCAL_WORKER_FAILED_REFUSAL,
     LOCAL_DENY_REFUSAL,
     LOCAL_GATE_ERROR_REFUSAL,
     LOCAL_KILL_SWITCH_REFUSAL,
@@ -33,7 +33,8 @@ from tldw_chatbook.Tools.workspace_tool_executor import (
     WorkspaceToolExecutor,
 )
 from tldw_chatbook.Tools.workspace_tool_protocol import WorkspaceToolResponse
-from tldw_chatbook.Tools.workspace_tool_worker import run_workspace_worker
+from Tests.workspace_worker_test_support import run_in_process_workspace_worker
+from Tests.Chat.console_controller_factory import bind_app
 
 ALLOW = EffectiveToolState(state="allow", origin="tool_override")
 ASK = EffectiveToolState(state="ask", origin="global_default")
@@ -66,7 +67,7 @@ class InProcessWorkspaceExecutor:
     def execute(self, operation: str, arguments: dict, *, intent: str) -> str:
         request = self._executor._build_request(operation, arguments, intent=intent)
         stdout = BytesIO()
-        run_workspace_worker(BytesIO(request.to_bytes()), stdout, BytesIO())
+        run_in_process_workspace_worker(BytesIO(request.to_bytes()), stdout, BytesIO())
         response = WorkspaceToolResponse.from_bytes(
             stdout.getvalue().splitlines()[-1],
             expected_operation_id=request.operation_id,
@@ -391,16 +392,16 @@ def test_provider_constructs_and_injects_real_executor_by_default(
 
 
 @pytest.mark.parametrize(
-    ("code", "expected"),
+    ("code", "expected", "outcome"),
     (
-        ("root_pin_failed", LOCAL_ROOT_CHANGED_REFUSAL),
-        ("containment_unavailable", LOCAL_AUTHORITY_UNAVAILABLE_REFUSAL),
-        ("protocol_failure", LOCAL_AUTHORITY_UNAVAILABLE_REFUSAL),
-        ("spawn_failed", LOCAL_AUTHORITY_UNAVAILABLE_REFUSAL),
+        ("root_pin_failed", LOCAL_ROOT_CHANGED_REFUSAL, "blocked"),
+        ("containment_unavailable", LOCAL_WORKER_FAILED_REFUSAL, None),
+        ("protocol_failure", LOCAL_WORKER_FAILED_REFUSAL, None),
+        ("spawn_failed", LOCAL_WORKER_FAILED_REFUSAL, None),
     ),
 )
 def test_virtual_cli_executor_boundary_failures_map_to_pinned_refusals(
-    tmp_path, code, expected
+    tmp_path, code, expected, outcome
 ):
     executor = RecordingWorkspaceExecutor(error=code)
     provider = make_provider(
@@ -414,7 +415,7 @@ def test_virtual_cli_executor_boundary_failures_map_to_pinned_refusals(
         {"command": "ls", "argv": ["."]},
     )
 
-    assert not result.ok and result.outcome == "blocked"
+    assert not result.ok and result.outcome == outcome
     assert result.error == expected
     assert executor.calls == [("fs_list", {"path": "."}, "read")]
 
@@ -831,7 +832,7 @@ def test_console_virtual_cli_callbacks_capture_the_exact_named_profile(tmp_path)
 
     service = RecordingService()
     controller = object.__new__(ConsoleChatController)
-    controller.app = SimpleNamespace(unified_mcp_service=service)
+    bind_app(controller, SimpleNamespace(unified_mcp_service=service))
     context = SimpleNamespace(
         tool_configuration={"local_tools_enabled": True},
         tool_policy_profile_id="research",
@@ -988,7 +989,7 @@ def test_virtual_direct_callback_answer_authority(tmp_path, raw, unanswered, exp
     [
         ("tool_failure", "approved"),
         ("root_pin_failed", None),
-        ("authority_unavailable", None),
+        ("protocol_failure", "approved"),
     ],
 )
 def test_virtual_approved_execution_failure_is_distinct_from_authority_loss(
@@ -1004,3 +1005,144 @@ def test_virtual_approved_execution_failure_is_distinct_from_authority_loss(
         result = provider.invoke("virtual_cli", args)
     assert not result.ok
     assert result.approval_decision == expected
+
+
+# -- Phase 3a (task 15, review fix): the virtual-CLI alias-loop boundary ----
+#
+# Same shape as local_tool_provider's alias loop: the fallback executor
+# construction is laptop-disk work, and the loop's broad ``except
+# Exception: continue`` would swallow a remote-root failure into a
+# silently revoked alias (missing from the schema, no log).
+
+
+def _remote_cli_authority(
+    executor: RecordingWorkspaceExecutor | None,
+) -> RunAdmittedWorkspaceRoot:
+    from tldw_chatbook.Tools.remote_root_types import RemoteRoot
+
+    return RunAdmittedWorkspaceRoot(
+        workspace_id="workspace-1",
+        binding_id="binding-remote",
+        alias="binding-remote",
+        root=RemoteRoot(
+            alias="binding-remote",
+            canonical_locator="ssh://devbox/srv/www",
+            root="/srv/www",
+            binding_id="binding-remote",
+        ),
+        locator_fingerprint="fingerprint-remote",
+        root_identity=(("/srv/www", 99, 7, 0o40755),),
+        allow_write=False,
+        guard=lambda _write: True,
+        workspace_executor=executor,
+    )
+
+
+def test_remote_root_authority_without_executor_fails_loud_in_virtual_cli(
+    tmp_path, monkeypatch
+):
+    import tldw_chatbook.Tools.workspace_tool_executor as wte
+
+    def blow_up(*_args, **_kwargs):
+        raise AssertionError(
+            "virtual-CLI composition must not capture any root locally here"
+        )
+
+    monkeypatch.setattr(wte, "capture_directory_chain", blow_up)
+    authority = _remote_cli_authority(executor=None)
+
+    with pytest.raises(TypeError, match="remote root reached laptop-disk path"):
+        VirtualCliProvider(
+            workspace_root=tmp_path,
+            resolve_state=lambda _hub: ALLOW,
+            local_tools_enabled=lambda: True,
+            kill_switch=lambda: False,
+            workspace_executor=RecordingWorkspaceExecutor(),
+            admitted_roots=(authority,),
+        )
+
+
+def test_virtual_cli_remote_authority_with_executor_is_executor_routed(
+    tmp_path, monkeypatch
+):
+    """With an executor in the slot the registry never resolves the root.
+
+    Task 15's conclusion, recorded and pinned (Task 17, Phase 3c): the
+    virtual CLI is executor-routed -- the per-alias registry stores the
+    RemoteRoot descriptor unresolved (no laptop ``Path.resolve()``) and
+    dispatch projects onto the executor's closed protocol -- so result
+    redaction is pure LEXICAL stripping against the descriptor's locator
+    forms, never laptop-disk work. The pre-Task-17 loud refusal is gone:
+    remote dispatch completes and the locator never reaches the model.
+    """
+    import builtins
+
+    executor = RecordingWorkspaceExecutor(
+        result="1\tsee ssh://devbox/srv/www/app.conf"
+    )
+    provider = VirtualCliProvider(
+        workspace_root=tmp_path,
+        resolve_state=lambda _hub: ALLOW,
+        local_tools_enabled=lambda: True,
+        kill_switch=lambda: False,
+        workspace_executor=RecordingWorkspaceExecutor(),
+        admitted_roots=(_remote_cli_authority(executor),),
+    )
+
+    schema = provider.load_schema("virtual_cli").parameters
+    assert schema["properties"]["root_alias"]["enum"] == ["binding-remote"]
+
+    real_open, real_lstat = builtins.open, os.lstat
+
+    def tripwire_open(file, *args, **kwargs):
+        if isinstance(file, (str, Path)) and str(file).startswith("/srv"):
+            raise AssertionError(f"laptop open() on remote path: {file}")
+        return real_open(file, *args, **kwargs)
+
+    def tripwire_lstat(path, *args, **kwargs):
+        if str(path).startswith("/srv"):
+            raise AssertionError(f"laptop lstat() on remote path: {path}")
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", tripwire_open)
+    monkeypatch.setattr(os, "lstat", tripwire_lstat)
+
+    result = provider.invoke(
+        "virtual_cli",
+        {"command": "ls", "argv": ["."], "root_alias": "binding-remote"},
+    )
+
+    # Dispatch DID route through the remote-slot executor...
+    assert executor.calls == [("fs_list", {"path": "."}, "read")]
+    # ...and Task 17's lexical redaction completes the flow: success with
+    # every locator spelling stripped (canonical locator / remote path /
+    # display URI), never the loud pre-migration refusal.
+    assert result.ok, result.error
+    assert "ssh://devbox/srv/www" not in (result.content or "")
+    assert "/srv/www" not in (result.content or "")
+
+
+def test_virtual_cli_remote_error_path_redacts_locator_lexically(tmp_path):
+    """The error-path sibling: a failing remote virtual-CLI call redacts
+    lexically too (the pre-Task-17 error path returned None = no
+    stripping, which was safe but inconsistent with local roots)."""
+    executor = RecordingWorkspaceExecutor(
+        error="tool_failure",
+        error_message="boom at ssh://devbox/srv/www/app.conf",
+    )
+    provider = VirtualCliProvider(
+        workspace_root=tmp_path,
+        resolve_state=lambda _hub: ALLOW,
+        local_tools_enabled=lambda: True,
+        kill_switch=lambda: False,
+        workspace_executor=RecordingWorkspaceExecutor(),
+        admitted_roots=(_remote_cli_authority(executor),),
+    )
+
+    result = provider.invoke(
+        "virtual_cli",
+        {"command": "ls", "argv": ["."], "root_alias": "binding-remote"},
+    )
+
+    assert not result.ok
+    assert "ssh://devbox/srv/www" not in (result.error or "")

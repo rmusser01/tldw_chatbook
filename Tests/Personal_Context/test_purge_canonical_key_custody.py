@@ -16,6 +16,7 @@ from Tests.Personal_Context.test_purge_bootstrap import (
     installation as _installation_fixture,
 )
 from Tests.Personal_Context.test_purge_journal import binding, journal, receipt
+from tldw_chatbook.Personal_Context import repository as repository_module
 from tldw_chatbook.Personal_Context.interview_draft_repository import (
     InterviewDraftRepository,
 )
@@ -32,7 +33,12 @@ from tldw_chatbook.Personal_Context.lifecycle import (
 )
 from tldw_chatbook.Personal_Context.purge_inventory import complete_purge_inventory
 from tldw_chatbook.Personal_Context.purge_journal import PurgeJournalVerifier
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from tldw_chatbook.Personal_Context.recovery import recovery_adapters
+from tldw_chatbook.Personal_Context.repository import (
+    SCHEMA_VERSION,
+    PersonalContextRepository,
+    RepositorySchemaError,
+)
 from tldw_chatbook.Personal_Context.service import PersonalContextService
 
 installation = _installation_fixture
@@ -114,13 +120,17 @@ def test_fresh_lexical_alias_uses_the_canonical_custody_address(installation):
     manifest = PersonalContextService(original).create_profile()
     reopened = PersonalContextRepository(path, key_protector=keys)
     assert reopened.get_manifest() == manifest
-    assert original._profile_ref == reopened._profile_ref == _metadata(path)[0]
+    address = _metadata(path)[0]
+    for owner in (original, reopened):
+        with owner._operation():
+            assert owner._checked_key_account(owner._require_keys()) == address
 
 
 def test_canonical_custody_is_recorded_without_key_material(source):
     repository, _service, _registry, keys, _manifest = source
     reference, protector_id = _metadata(repository.db_path)
-    assert reference == repository._profile_ref
+    with repository._operation():
+        assert reference == repository._checked_key_account(repository._require_keys())
     assert protector_id.startswith("profile-key-memory-v1:")
     stored = (reference + protector_id).encode()
     material = keys.load(reference)
@@ -129,18 +139,202 @@ def test_canonical_custody_is_recorded_without_key_material(source):
     )
 
 
+def test_purge_cannot_erase_an_account_substituted_for_recorded_custody(source):
+    repository, _service, _registry, keys, _manifest = source
+    barrier, _journal, recovery, _purge_service = _pending(source, complete=False)
+    original_custody = recovery.canonical_purge_custody_target(barrier)
+    named_account = "personal-context:profile_unsafe_transition"
+    named_key = keys.create(named_account)
+    original_key = keys.load(original_custody.key_reference)
+    with closing(sqlite3.connect(repository.db_path)) as connection, connection:
+        connection.execute(
+            "UPDATE profile_meta SET key_account = ? WHERE singleton = 1",
+            (named_account,),
+        )
+
+    with pytest.raises(ProfileLockedError, match="canonical_key_custody_unproven"):
+        recovery.canonical_purge_custody_target(barrier)
+    assert keys.load(named_account) == named_key
+    assert keys.load(original_custody.key_reference) == original_key
+    with closing(sqlite3.connect(repository.db_path)) as connection:
+        assert connection.execute("SELECT destroyed FROM profile_meta").fetchone() == (0,)
+        assert connection.execute("SELECT 1 FROM encrypted_objects LIMIT 1").fetchone()
+        assert not connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone()
+
+
+def _project_incoming_catalog(path, *, version, named, fence, custody):
+    with closing(sqlite3.connect(path)) as connection, connection:
+        if not custody:
+            connection.execute("DROP TABLE canonical_key_custody")
+        if not fence:
+            for name in repository_module._canonical_purge_triggers():
+                connection.execute(f"DROP TRIGGER {name}")  # fixed internal names
+            connection.execute("DROP TABLE canonical_purge_fence")
+        if not named:
+            # DROP COLUMN rewrites the closing whitespace; reproduce the release DDL.
+            saved = connection.execute(
+                "SELECT singleton, profile_id, purge_generation, destroyed, "
+                "current_manifest_version, created_at FROM profile_meta"
+            ).fetchone()
+            triggers = repository_module._canonical_purge_triggers() if fence else {}
+            for name in triggers:
+                connection.execute(f"DROP TRIGGER {name}")  # fixed internal names
+            connection.execute("DROP TABLE profile_meta")
+            connection.execute("""
+                CREATE TABLE profile_meta (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        profile_id TEXT NOT NULL,
+        purge_generation INTEGER NOT NULL,
+        destroyed INTEGER NOT NULL DEFAULT 0,
+        current_manifest_version TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+                """)
+            connection.execute("INSERT INTO profile_meta VALUES (1, ?, ?, ?, ?, ?)", saved[1:])
+            for sql in triggers.values():
+                connection.execute(sql)
+        connection.execute(
+            "UPDATE personal_context_schema SET version = ?", (version,)
+        )
+
+
+@pytest.mark.parametrize(
+    ("version", "named", "fence", "custody"),
+    [
+        (8, False, False, False),
+        (9, True, False, False),
+        (9, False, True, False),
+        (10, False, True, True),
+    ],
+    ids=["v8", "dev-v9", "purge-v9", "purge-v10"],
+)
+def test_canonical_forward_migration_preserves_the_original_key(
+    installation, version, named, fence, custody
+):
+    path, _registry, memory = installation
+    protector = memory if named else PassphraseProfileKeyProtector(
+        path.with_suffix(".keys"), lambda: "disposable-canonical-key"
+    )
+    source = PersonalContextRepository(path, key_protector=protector)
+    manifest = source.create_provisional_profile()
+    address, descriptor = _metadata(path)
+    material = protector.load(address)
+    _project_incoming_catalog(
+        path, version=version, named=named, fence=fence, custody=custody
+    )
+
+    reopened = PersonalContextRepository(path, key_protector=protector)
+    assert reopened.get_manifest() == manifest
+    assert _version(path) == SCHEMA_VERSION
+    assert _metadata(path) == (address, descriptor)
+    assert protector.load(address) == material
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT key_account FROM profile_meta").fetchone() == (address,)
+        with pytest.raises(sqlite3.IntegrityError, match="canonical_key_custody_invalid"):
+            connection.execute("DELETE FROM canonical_key_custody")
+
+
+def test_existing_purge_v10_fence_recovers_without_ordinary_migration(installation):
+    path, registry, _ = installation
+    protector = PassphraseProfileKeyProtector(
+        path.with_suffix(".keys"), lambda: "disposable-canonical-key"
+    )
+    original = PersonalContextRepository(path, key_protector=protector)
+    manifest = original.create_provisional_profile()
+    address, _ = _metadata(path)
+    _project_incoming_catalog(path, version=10, named=False, fence=True, custody=True)
+    barrier, committed, recovery, service = _pending(
+        (original, None, registry, protector, manifest)
+    )
+    recovery.fence_server_purge(journal=committed)
+
+    with pytest.raises(ProfileLockedError, match="personal_context_purge_fenced"):
+        PersonalContextRepository(path, key_protector=protector)
+    recovery.verify_server_purge_key_custody(journal=committed, key_protector=protector)
+    service.apply_confirmed_server_purge(barrier)
+    service.delete_confirmed_server_purge_key(barrier, key_protector=protector)
+
+    assert _version(path) == 10
+    assert not protector.exists(address)
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute(
+            "SELECT profile_id, target_generation FROM canonical_purge_fence"
+        ).fetchone() == (manifest.profile_id, barrier.purge_generation)
+
+
+def test_ambiguous_v9_catalog_refuses_before_accessing_protected_keys(source):
+    repository, _service, _registry, keys, _manifest = source
+    path = repository.db_path
+    _v9(path)  # Dev key_account plus the P fence is neither released v9.
+    before = path.read_bytes()
+    keys.calls.clear()
+    with pytest.raises(RepositorySchemaError, match="storage catalog"):
+        PersonalContextRepository(path, key_protector=keys)
+    assert keys.calls == []
+    assert path.read_bytes() == before
+
+
+def test_backup_catalog_accepts_combined_storage_without_discarding_a_fence(source):
+    repository, _service, _registry, _keys, _manifest = source
+    adapter, = recovery_adapters()
+    assert adapter.validate(repository.db_path) == ()
+    _barrier, committed, recovery, _service = _pending(source)
+    recovery.fence_server_purge(journal=committed)
+    assert adapter.validate(repository.db_path) == ("personal_context_purge_fenced",)
+
+
+def test_exact_named_custody_is_verified_and_deleted_without_key_load(source, monkeypatch):
+    repository, _service, _registry, keys, _manifest = source
+    address, _ = _metadata(repository.db_path)
+    assert address != repository._profile_ref
+    foreign = keys.create("personal-context:profile_other_fixture")
+    barrier, committed, recovery, service = _pending(source)
+    target = next(item for item in committed.custody_targets if item.owner_kind == "canonical")
+    assert target.key_reference == address
+
+    with monkeypatch.context() as patch:
+        patch.setattr(keys, "load", lambda ref: pytest.fail(f"Unexpected key read: {ref}"))
+        recovery.verify_server_purge_key_custody(journal=committed, key_protector=keys)
+        service.apply_confirmed_server_purge(barrier)
+        service.delete_confirmed_server_purge_key(barrier, key_protector=keys)
+
+    assert not keys.exists(address)
+    assert keys.load("personal-context:profile_other_fixture") == foreign
+
+
+def _make_fixed_legacy_source(repository, keys, *, version=9):
+    path = repository.db_path
+    current, descriptor = _metadata(path)
+    address = repository._profile_ref
+    if current != address:
+        keys.replace(address, keys.load(current))
+        keys.delete(current)
+    _project_incoming_catalog(
+        path, version=version, named=False, fence=True, custody=False
+    )
+    if version == 10:
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(repository_module._CANONICAL_KEY_CUSTODY_SCHEMA)
+            for sql in repository_module._canonical_key_custody_triggers().values():
+                connection.execute(sql)
+            connection.execute(
+                "INSERT INTO canonical_key_custody VALUES (1, ?, ?)",
+                (address, descriptor),
+            )
+
+
 def test_v9_upgrade_authenticates_existing_keys_before_binding(source):
     repository, _service, _registry, keys, manifest = source
-    _v9(repository.db_path)
+    _make_fixed_legacy_source(repository, keys)
     reopened = PersonalContextRepository(repository.db_path, key_protector=keys)
     assert reopened.get_manifest() == manifest
-    assert _version(repository.db_path) == 10
+    assert _version(repository.db_path) == SCHEMA_VERSION
     assert _metadata(repository.db_path)[0] == repository._profile_ref
 
 
 def test_v9_wrong_material_does_not_create_provenance(source):
     repository, _service, _registry, keys, _manifest = source
-    _v9(repository.db_path)
+    _make_fixed_legacy_source(repository, keys)
     keys.replace(repository._profile_ref, ProfileKeyMaterial(b"a" * 32, b"b" * 32))
     with pytest.raises(ProfileLockedError):
         PersonalContextRepository(repository.db_path, key_protector=keys)
@@ -153,7 +347,7 @@ def test_v9_wrong_material_does_not_create_provenance(source):
 
 def test_legacy_alias_custody_is_not_silently_readdressed(source):
     repository, _service, _registry, keys, _manifest = source
-    _v9(repository.db_path)
+    _make_fixed_legacy_source(repository, keys)
     (repository.db_path.parent / "alias").mkdir(mode=0o700)
     alias = repository.db_path.parent / "alias" / ".." / repository.db_path.name
     old_reference = (
@@ -171,7 +365,9 @@ def test_legacy_alias_custody_is_not_silently_readdressed(source):
 def test_legacy_removed_owner_cannot_guess_former_backend(source):
     repository, _service, _registry, keys, _manifest = source
     repository.destroy_profile_content()
-    _v9(repository.db_path)
+    _project_incoming_catalog(
+        repository.db_path, version=9, named=False, fence=True, custody=False
+    )
     with pytest.raises(ProfileLockedError):
         PersonalContextRepository(repository.db_path, key_protector=keys)
     assert _version(repository.db_path) == 9
@@ -242,7 +438,8 @@ def test_keyless_cleanup_deletes_only_recorded_custody(
     barrier, value, recovery, service = _pending(
         (repository, original, registry, keys, manifest)
     )
-    material = keys.load(repository._profile_ref)
+    target = next(t for t in value.custody_targets if t.owner_kind == "canonical")
+    material = keys.load(target.key_reference)
     if backend != "passphrase":
         keys.replace("keep-unrelated", material)
     for method in ("load", "load_or_create", "replace"):
@@ -250,7 +447,7 @@ def test_keyless_cleanup_deletes_only_recorded_custody(
     service.apply_confirmed_server_purge(barrier)
     service.delete_confirmed_server_purge_key(barrier, key_protector=keys)
     service.delete_confirmed_server_purge_key(barrier, key_protector=keys)
-    assert recovery._keys is None and _metadata(path)[0] == repository._profile_ref
+    assert recovery._keys is None and _metadata(path)[0] == target.key_reference
     assert (
         registry.receipt_protector.open(
             registry.state_repository.get_personal_context_purge_journal(
@@ -262,7 +459,7 @@ def test_keyless_cleanup_deletes_only_recorded_custody(
     )
     monkeypatch.undo()
     with pytest.raises(ProfileLockedError):
-        keys.load(repository._profile_ref)
+        keys.load(target.key_reference)
     if backend != "passphrase":
         assert keys.load("keep-unrelated") == material
     else:
@@ -436,7 +633,10 @@ def test_unproved_keyring_store_refuses_before_source_loss(
     repository = PersonalContextRepository(path, key_protector=keys)
     original = PersonalContextService(repository)
     manifest = original.create_profile()
-    material = keys.load(repository._profile_ref)
+    if boundary == "sweep":
+        _make_fixed_legacy_source(repository, keys, version=10)
+    address = _metadata(path)[0]
+    material = keys.load(address)
     values = store.values
     source = repository, original, registry, keys, manifest
     barrier, _value, recovery, service = _pending(source, complete=False)
@@ -470,7 +670,7 @@ def test_unproved_keyring_store_refuses_before_source_loss(
         )
         assert not connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone()
     store.values = values
-    assert KeyringProfileKeyProtector(store).load(repository._profile_ref) == material
+    assert KeyringProfileKeyProtector(store).load(address) == material
 
 
 @pytest.mark.parametrize("schema", ["fresh", "legacy", "current"])
@@ -479,11 +679,11 @@ def test_bootstrap_route_drift_does_not_bind_custody(installation, monkeypatch, 
     store = SecureKeyring()
     store.keychain = "before-load"
     keys = KeyringProfileKeyProtector(store)
+    repository = PersonalContextRepository(path, key_protector=keys)
     if schema != "fresh":
-        repository = PersonalContextRepository(path, key_protector=keys)
         PersonalContextService(repository).create_profile()
         if schema == "legacy":
-            _v9(path)
+            _make_fixed_legacy_source(repository, keys)
     get_password = store.get_password
 
     def changing_store(service, reference):
@@ -493,14 +693,19 @@ def test_bootstrap_route_drift_does_not_bind_custody(installation, monkeypatch, 
 
     monkeypatch.setattr(store, "get_password", changing_store)
     with pytest.raises(ProfileLockedError):
-        PersonalContextRepository(path, key_protector=keys)
-    if schema != "fresh":
-        assert _version(path) == (9 if schema == "legacy" else 10)
-    if schema != "current":
-        with closing(sqlite3.connect(path)) as connection:
+        if schema == "fresh":
+            repository.create_provisional_profile()
+        else:
+            PersonalContextRepository(path, key_protector=keys)
+    assert _version(path) == (9 if schema == "legacy" else SCHEMA_VERSION)
+    with closing(sqlite3.connect(path)) as connection:
+        if schema == "legacy":
             assert not connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE name = 'canonical_key_custody'"
             ).fetchone()
+        elif schema == "fresh":
+            assert not connection.execute("SELECT 1 FROM canonical_key_custody").fetchone()
+            assert not connection.execute("SELECT 1 FROM profile_meta").fetchone()
 
 
 def test_custody_upgrade_commit_failure_rolls_back_without_losing_keys(
@@ -508,8 +713,8 @@ def test_custody_upgrade_commit_failure_rolls_back_without_losing_keys(
 ):
     repository, _service, _registry, keys, _manifest = source
     path = repository.db_path
+    _make_fixed_legacy_source(repository, keys)
     material = keys.load(repository._profile_ref)
-    _v9(path)
     connect = PersonalContextRepository._connect
 
     class FailedBindingCommit:

@@ -38,9 +38,17 @@ Rig notes:
 
 from __future__ import annotations
 
+import asyncio
+import gc
 import time
+import weakref
+from types import SimpleNamespace
 
 import pytest
+from Tests.Chat.console_controller_factory import bound_app
+
+# These owners exercise native config participants selected at collection.
+pytestmark = pytest.mark.bootstrap_profile
 
 from Tests.Chat.test_console_fleet_wake import _terminal_subagent_run
 from Tests.UI.app_factory import _build_test_app
@@ -89,7 +97,7 @@ async def _quiet(pilot, predicate, seconds: float = 2.0) -> bool:
 
 
 def _launch_app(
-    tmp_path, *, tree=None, gateway_reply=LAUNCH_REPLY, real_service=False
+    tmp_path, *, tree=None, gateway_reply=LAUNCH_REPLY, real_service=False, tab="library"
 ):
     """A SECOND process over the same durable state, Console never opened.
 
@@ -103,13 +111,13 @@ def _launch_app(
             `_wire_chat_conversation_services()` instead, so the tree comes
             from the PRODUCTION `ChatConversationService` reading the real
             on-disk rows. `_build_test_app` patches
-            `get_chachanotes_db_lazy` to `None`, so that wiring ran at
+            `_open_profile_chachanotes` to `None`, so that wiring ran at
             `__init__` with no DB and left the local service `None` — which
             is why every resume test in this suite otherwise injects a
             double. Used by the headline e2e so its "the payload carried
             real prior history" claim is not a claim about a fixture.
     """
-    app = _build_test_app("library")
+    app = _build_test_app(tab)
     marks = _attach_real_dbs(app, tmp_path)
     _configure_native_ready_console(app)
     app.app_config.setdefault("console", {})["agent_runtime"] = False
@@ -243,7 +251,9 @@ async def test_a_launch_delivers_a_wake_owed_from_a_previous_process(tmp_path):
             "the child's result never reached the supervisor"
         )
         seeded_user = rows[0][2]
-        assert any(seeded_user in str(entry.get("content") or "") for entry in payload), (
+        assert any(
+            seeded_user in str(entry.get("content") or "") for entry in payload
+        ), (
             "the launch-hydrated session carried NO prior history -- the "
             "supervisor was woken with no idea what it had been doing: "
             f"{[(e.get('role'), str(e.get('content'))[:32]) for e in payload]}"
@@ -271,7 +281,9 @@ async def test_a_launch_delivers_a_wake_owed_from_a_previous_process(tmp_path):
             for m in store.messages_for_session(session.id)
             if getattr(m.metadata, "origin", "") == "agent_wake"
         ]
-        assert len(notices) == 1, f"expected one machine-origin notice, got {len(notices)}"
+        assert len(notices) == 1, (
+            f"expected one machine-origin notice, got {len(notices)}"
+        )
         assert notices[0].role is ConsoleMessageRole.SYSTEM
 
         assert await _settle(
@@ -296,7 +308,9 @@ async def test_a_launch_delivers_a_wake_owed_from_a_previous_process(tmp_path):
         )
 
         # (4) no USER row was added.
-        assert senders.count("user") == 1, f"the launch wake persisted a USER row: {senders}"
+        assert senders.count("user") == 1, (
+            f"the launch wake persisted a USER row: {senders}"
+        )
         store_user_rows = [
             m
             for m in store.messages_for_session(session.id)
@@ -319,10 +333,158 @@ async def test_a_launch_delivers_a_wake_owed_from_a_previous_process(tmp_path):
         # `call_from_thread` bridge (the headless-approval landing). A
         # wiring assertion, labelled as one -- the consequence itself is
         # owned by `Tests/UI/test_console_headless_approval.py`.
-        assert app.console_runtime.chat_controller.app is app, (
+        assert bound_app(app.console_runtime.chat_controller) is app, (
             "the launch-built controller has no app handle, so a headless "
             "approval round in a launch wake could surface nothing"
         )
+
+
+def _deny_local_skill_listing(monkeypatch):
+    """Deny ``skills.context.list.local`` alone, as a server runtime source does."""
+    from tldw_chatbook.runtime_policy import enforcement
+    from tldw_chatbook.runtime_policy.types import PolicyDeniedError
+
+    original = enforcement.ServicePolicyEnforcer.require_allowed
+
+    def require_allowed(self, *, action_id, **kwargs):
+        if action_id == "skills.context.list.local":
+            raise PolicyDeniedError(
+                action_id=action_id,
+                reason_code="wrong_source",
+                user_message="Local skill listing requires local mode.",
+                effective_source="server",
+                authority_owner="local",
+            )
+        return original(self, action_id=action_id, **kwargs)
+
+    monkeypatch.setattr(enforcement.ServicePolicyEnforcer, "require_allowed", require_allowed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listing_denied", [False, True])
+async def test_a_launch_into_home_builds_the_skill_trust_its_wake_captures(
+    tmp_path, monkeypatch, listing_denied
+):
+    """TASK-41507: Library builds the skill trust service as it starts, which
+    hid that a launch wake captures its configuration before anything else
+    does. Home builds none, so the capture found the slot empty and refused
+    with ``console_capture_source_not_ready``; nothing reached the provider.
+
+    ``listing_denied``: a server runtime source denies the local skill
+    listing, which the capture never asks. A gate on it before the build
+    refused this wake in a loop (r16co-rev1); it is still delivered.
+    """
+    from tldw_chatbook.runtime_policy.types import PolicyDeniedError
+
+    conversation_id, run_id, _rows = await _seed_a_finished_background_job(tmp_path)
+    if listing_denied:
+        _deny_local_skill_listing(monkeypatch)
+    app, _marks, gateway = _launch_app(tmp_path, real_service=True, tab="home")
+    assert vars(app)["_local_skill_trust_service"] is None, "precondition: cold"
+    if listing_denied:  # the denial is live for this app's own scope
+        with pytest.raises(PolicyDeniedError):
+            app.skills_scope_service._enforce_policy("skills.context.list.local")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        delivered = await _settle(pilot, lambda: bool(gateway.payloads))
+        _assert_console_never_mounted(app)
+        assert delivered, "the cold launch delivered no wake turn"
+        assert CHILD_RESULT in str(gateway.payloads[-1][-1]["content"])
+        runs_db = app.console_runtime.agent_bridge.runs_db
+        assert await _settle(
+            pilot, lambda: (runs_db.get_run(run_id) or {}).get("wake_delivered_at")
+        ), f"the wake for {conversation_id} was never stamped delivered"
+
+
+@pytest.mark.asyncio
+async def test_a_wake_that_fails_before_its_claim_retries_after_the_delay(
+    tmp_path, monkeypatch
+):
+    """Review r16co-rev1: a delivery that raised before choosing a chain was
+    "paused" with no chain, which saved nothing, blocked nothing and cleared
+    its retry deadline, so ``retry_soon`` ran it again at once (5,239
+    deliveries in 22 s). It now waits ``RETRY_DELAY_SECONDS`` each time."""
+    from tldw_chatbook.Chat import console_configuration_preparation as preparation
+    from tldw_chatbook.Chat.console_fleet_wake import ConsoleFleetWakeCoordinator
+
+    await _seed_a_finished_background_job(tmp_path)
+    tries = []
+
+    async def fail_before_the_claim(_app):
+        tries.append(time.monotonic())
+        raise RuntimeError("forced before the claim")
+
+    monkeypatch.setattr(preparation, "publish_cold_skill_trust", fail_before_the_claim)
+    app, _marks, gateway = _launch_app(tmp_path, real_service=True, tab="home")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        assert await _settle(pilot, lambda: bool(tries)), "no delivery was tried"
+        window = 2.5
+        await _quiet(pilot, lambda: False, seconds=window)
+        delay = ConsoleFleetWakeCoordinator.RETRY_DELAY_SECONDS
+        gaps = [later - earlier for earlier, later in zip(tries, tries[1:], strict=False)]
+        assert 2 <= len(tries) <= window / delay + 2, f"{len(tries)} tries in {window} s"
+        assert all(gap >= 0.9 * delay for gap in gaps), gaps
+        assert not gateway.payloads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("slot", "factory", "deny", "events", "built"),
+    [
+        ("ready", True, False, [], "ready"),
+        (None, False, False, [], None),
+        (None, True, False, ["build"], "built"),
+        (None, True, True, ["build"], "built"),
+    ],
+)
+async def test_the_cold_trust_build_runs_only_where_capture_refuses(
+    slot, factory, deny, events, built
+):
+    """TASK-41507: the shared build mirrors ``_ready_attribute`` (an empty slot
+    with a factory) and any other app is left alone. A denied local skill
+    listing (a server runtime source) still builds: the capture never asks
+    that policy (r16co-rev1)."""
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        publish_cold_skill_trust,
+    )
+
+    seen = []
+
+    class Local:
+        def __init__(self):
+            self._trust_service = slot
+            self._trust_service_factory = object() if factory else None
+
+        @property
+        def trust_service(self):
+            return self._trust_service
+
+        @trust_service.setter
+        def trust_service(self, value):
+            self._trust_service = value
+
+    class Scope:
+        local_service = Local()
+
+        def _enforce_policy(self, action_id):
+            seen.append(action_id)
+            if deny:
+                raise PermissionError(action_id)
+
+    class App:
+        def __init__(self):
+            self._skills_scope_service = Scope()  # the helper reads vars(app)
+
+        async def ensure_local_skill_trust_service(self):
+            seen.append("build")
+            return "built"
+
+    app = App()
+    await publish_cold_skill_trust(app)
+    assert seen == events
+    assert app._skills_scope_service.local_service._trust_service == built
+    await publish_cold_skill_trust(None)  # no app: nothing to build
 
 
 @pytest.mark.asyncio
@@ -343,10 +505,16 @@ async def test_a_second_launch_does_not_re_announce_a_delivered_wake(tmp_path):
         assert await _settle(pilot, lambda: bool(gateway1.payloads)), (
             "precondition: the first launch must deliver"
         )
-    assert marks1.has_mark(conversation_id, FLEET_UNSEEN), (
-        "precondition: the unwatched delivery must KEEP the mark, which is "
-        "exactly what makes the second launch a real test"
-    )
+        assert await _settle(
+            pilot,
+            lambda: (
+                not app1.console_runtime.chat_controller.fleet_wake.delivering_conversation_ids()
+            ),
+        )
+        assert marks1.has_mark(conversation_id, FLEET_UNSEEN)
+    # Shutdown may clear the view mark; seed it again to prove that attention
+    # alone cannot replay a result whose exact delivery receipt already exists.
+    marks1.set_mark(conversation_id, FLEET_UNSEEN)
 
     app2, _marks2, gateway2 = _launch_app(tmp_path, real_service=True)
     async with app2.run_test(size=(120, 40)) as pilot:
@@ -378,7 +546,8 @@ async def test_a_second_launch_does_not_re_announce_a_delivered_wake(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_launch_into_console_delivers_without_stealing_the_active_tab(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
     """The OTHER launch shape, and the shipped default: `default_tab` is
     Console, so the startup screen IS a `ChatScreen` with its own fresh
@@ -424,6 +593,12 @@ async def test_a_launch_into_console_delivers_without_stealing_the_active_tab(
         assert store.active_session_id == landed_on, (
             "the launch wake moved the user off the tab they landed on: "
             f"{landed_on} -> {store.active_session_id}"
+        )
+        assert await _settle(
+            pilot,
+            lambda: (
+                not app.console_runtime.chat_controller.fleet_wake.delivering_conversation_ids()
+            ),
         )
         assert marks.has_mark(conversation_id, FLEET_UNSEEN), (
             "the wake landed in a tab the user was not viewing, so the ◈ mark "
@@ -537,9 +712,8 @@ async def test_a_launch_with_no_marks_constructs_nothing_and_reads_once(tmp_path
             )
             await pilot.pause(0.2)
             _assert_console_never_mounted(app)
-            assert calls == [ConversationLocalMarksService.FLEET_UNSEEN], (
-                "a launch with no marks must cost exactly one indexed mark "
-                f"listing; got {calls}"
+            assert calls == [], (
+                "durable wake discovery must not treat attention marks as authority"
             )
             runtime = app.console_runtime
             assert runtime.chat_store is None, "a launch with no marks built a store"
@@ -594,6 +768,213 @@ async def test_the_startup_cost_pin_is_not_vacuous(tmp_path):
         type(app)._create_deferred_startup_task = real_create
 
 
+@pytest.mark.asyncio
+async def test_quit_settles_an_in_flight_launch_wake_before_retiring_agent_runs(
+    tmp_path, monkeypatch
+):
+    """TASK-42028: a quit cancels the launch wake's delivery mid-turn, and the
+    delivery's `finally` still settles its attempt in AgentRuns. Disposal
+    used to drop that task and retire the file under it, so the retirement
+    refused (`sqlite_retirement_incomplete:AgentRuns`) or beat the
+    settlement. The settlement is held 0.5 s so the race cannot be won by
+    luck; the quit must wait for it and then retire cleanly."""
+    from tldw_chatbook.Chat import console_activity_receipts
+    from tldw_chatbook.Chat.console_fleet_wake import ConsoleFleetWakeCoordinator
+
+    conversation_id, _run_id, rows = await _seed_a_finished_background_job(tmp_path)
+    app, _marks, gateway = _launch_app(
+        tmp_path, tree=_fixture_tree(conversation_id, rows)
+    )
+    gateway.stall_stream = True
+    settle = ConsoleFleetWakeCoordinator._finish_attempt
+
+    async def held_settle(self, authorization, returned):
+        await asyncio.sleep(0.5)
+        await settle(self, authorization, returned)
+
+    monkeypatch.setattr(ConsoleFleetWakeCoordinator, "_finish_attempt", held_settle)
+    retire = console_activity_receipts.retire_agent_runs_db
+    deliveries: tuple = ()
+    unsettled_at_retire: list = []
+
+    async def recording_retire(database):
+        unsettled_at_retire.append([task for task in deliveries if not task.done()])
+        return await retire(database)
+
+    monkeypatch.setattr(
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        assert await _settle(pilot, gateway.entered_stream.is_set)
+        deliveries = tuple(
+            app.console_runtime.chat_controller.fleet_wake._delivery_tasks
+        )
+        assert deliveries, "precondition: the wake's turn is in flight at quit"
+    assert unsettled_at_retire and unsettled_at_retire[0] == [], (
+        "the quit retired AgentRuns while the cancelled wake delivery was "
+        f"still settling its attempt: {unsettled_at_retire!r}"
+    )
+    app._console_runtime_shutdown_task.result()
+
+
+@pytest.mark.asyncio
+async def test_quit_settles_a_wake_delivery_a_session_close_cancelled_before_retiring_agent_runs(
+    tmp_path, monkeypatch
+):
+    """TASK-42074: closing the session fences and cancels the launch wake's
+    delivery, and `fence_conversation` drops it from `_delivery_tasks`, so
+    the quit's drain (TASK-42028) never saw it and retired AgentRuns under
+    its settlement. The settlement is held until the quit starts, plus
+    0.5 s; the quit must wait for it."""
+    from tldw_chatbook.Chat import console_activity_receipts
+    from tldw_chatbook.Chat.console_fleet_wake import ConsoleFleetWakeCoordinator
+
+    conversation_id, _run_id, rows = await _seed_a_finished_background_job(tmp_path)
+    app, _marks, gateway = _launch_app(
+        tmp_path, tree=_fixture_tree(conversation_id, rows)
+    )
+    gateway.stall_stream = True
+    quit_started = asyncio.Event()
+    dispose = ConsoleFleetWakeCoordinator.dispose
+    settle = ConsoleFleetWakeCoordinator._finish_attempt
+
+    def recording_dispose(self):
+        quit_started.set()
+        dispose(self)
+
+    async def held_settle(self, authorization, returned):
+        await quit_started.wait()
+        await asyncio.sleep(0.5)
+        await settle(self, authorization, returned)
+
+    monkeypatch.setattr(ConsoleFleetWakeCoordinator, "dispose", recording_dispose)
+    monkeypatch.setattr(ConsoleFleetWakeCoordinator, "_finish_attempt", held_settle)
+    retire = console_activity_receipts.retire_agent_runs_db
+    deliveries: tuple = ()
+    unsettled_at_retire: list = []
+
+    async def recording_retire(database):
+        unsettled_at_retire.append([task for task in deliveries if not task.done()])
+        return await retire(database)
+
+    monkeypatch.setattr(
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        assert await _settle(pilot, gateway.entered_stream.is_set)
+        runtime = app.console_runtime
+        controller = runtime.chat_controller
+        wake = controller.fleet_wake
+        deliveries = tuple(wake._delivery_tasks)
+        (session_id,) = wake.delivering_session_ids()
+        await runtime.close_session(
+            session_id,
+            expected_revision=controller.lifecycle_impact(
+                session_id=session_id
+            ).revision,
+        )
+        assert deliveries and not wake._delivery_tasks, (
+            "precondition: the close fenced the delivery and dropped it"
+        )
+        assert not any(task.done() for task in deliveries), (
+            "precondition: the cancelled delivery is still settling at quit"
+        )
+    assert unsettled_at_retire and unsettled_at_retire[0] == [], (
+        "the quit retired AgentRuns while the wake delivery a session close "
+        f"cancelled was still settling its attempt: {unsettled_at_retire!r}"
+    )
+    app._console_runtime_shutdown_task.result()
+
+
+@pytest.mark.asyncio
+async def test_session_fence_keeps_only_a_weak_handle_on_a_cancelled_delivery():
+    """TASK-42074: quit can still join a delivery a session close cancelled,
+    but the fence never keeps that delivery alive (see
+    `test_session_fence_releases_uncooperative_delivery_task_reference`)."""
+    from tldw_chatbook.Chat.console_fleet_wake import ConsoleFleetWakeCoordinator
+
+    coordinator = ConsoleFleetWakeCoordinator(SimpleNamespace())
+    task = asyncio.create_task(asyncio.Event().wait())
+    coordinator._delivery_tasks[task] = "closing"
+
+    coordinator.fence_conversation("closing", generation=1)
+
+    assert set(coordinator._fenced_delivery_tasks) == {task}
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    handle = weakref.ref(task)
+    del task
+    await asyncio.sleep(0)  # drop the loop handle that resumed this await
+    gc.collect()
+    assert handle() is None, "the fence kept a strong reference to its delivery"
+
+
+@pytest.mark.asyncio
+async def test_maintenance_drain_waits_for_a_delivery_a_session_close_cancelled():
+    """TASK-42152: the session fence drops the delivery it cancels from
+    `_delivery_tasks`, and the delivery still settles its attempt from its
+    `finally`. A backup's maintenance drain must wait for that before it
+    reports drained. One that never settles still ends the drain False at its
+    deadline, and the drain keeps no reference to it."""
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    release = asyncio.Event()
+    stop = []
+
+    async def settles_when_released():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await release.wait()
+
+    async def never_settles():
+        while not stop:  # the test's teardown ends it after a failure
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                continue
+
+    controller = ConsoleChatController(store=ConsoleChatStore(), provider_gateway=None)
+    wake = controller.fleet_wake
+    try:
+        controller.maintenance_close_admission()
+        settling = asyncio.create_task(settles_when_released())
+        await asyncio.sleep(0)
+        wake._delivery_tasks[settling] = "closing"
+        wake.fence_conversation("closing", generation=1)
+        await asyncio.sleep(0)
+        assert not wake._delivery_tasks and not settling.done(), (
+            "precondition: the fence dropped the delivery, which is still settling"
+        )
+        drain = asyncio.create_task(
+            controller.maintenance_drain(time.monotonic() + 5)
+        )
+        await asyncio.sleep(0.2)
+        assert not drain.done(), (
+            "the drain reported drained while the delivery a session close "
+            "cancelled was still settling its attempt"
+        )
+        release.set()
+        assert await drain is True
+        assert settling.done()
+
+        stuck = asyncio.create_task(never_settles())
+        await asyncio.sleep(0)
+        wake._delivery_tasks[stuck] = "stuck"
+        wake.fence_conversation("stuck", generation=1)
+        assert await controller.maintenance_drain(time.monotonic() + 0.1) is False
+        handle = weakref.ref(stuck)
+        del stuck
+        await asyncio.sleep(0)  # drop the loop handle that resumed this await
+        gc.collect()
+        assert handle() is None, "the drain kept a strong reference to the delivery"
+    finally:
+        stop.append(True)
+        release.set()
+        await controller.shutdown()
+
+
 # ---------------------------------------------------------------------------
 # AC#3's phantom-wake case, at the launch fire point.
 # ---------------------------------------------------------------------------
@@ -606,11 +987,13 @@ async def test_a_crash_killed_child_swept_to_error_wakes_nobody_at_launch(tmp_pa
     therefore OWED by the ledger's own definition -- and it carries no
     mark, because nothing ever settled it through the fan-out.
 
-    Seeding from the ledger alone would manufacture a wake here. The claim
-    is marks-indexed, so nothing fires. The assertion that stops this
-    passing for the wrong reason: `undelivered_wake_runs` genuinely DOES
-    report the orphan, so the silence is the mark gate's doing, not an
-    empty ledger.
+    Since 827b622638 launch discovery reads the ledger, not the marks ("a
+    missing badge never hides a pending result"), so the orphan is found and
+    the Console runtime is built for it. Its result has no work chain, so it
+    is paused for manual review (`legacy_lineage`) and nothing fires. The
+    assertion that stops this passing for the wrong reason:
+    `undelivered_wake_runs` genuinely DOES report the orphan, so the silence
+    is the review pause's doing, not an empty ledger (TASK-39044).
     """
     app0 = _build_test_app("library")
     _attach_real_dbs(app0, tmp_path)
@@ -652,9 +1035,9 @@ async def test_a_crash_killed_child_swept_to_error_wakes_nobody_at_launch(tmp_pa
             f"launch -- a phantom wake: {gateway.payloads!r}"
         )
         _assert_console_never_mounted(app)
-        assert app.console_runtime.chat_controller is None, (
-            "an unmarked owed row still built the whole Console runtime at "
-            "launch"
+        wake = app.console_runtime.chat_controller.fleet_wake
+        assert wake.pause_reason("conv-crashed") == "legacy_lineage", (
+            "a chainless crash-killed result must wait for manual review"
         )
 
 
@@ -762,7 +1145,9 @@ async def test_a_mark_with_nothing_owed_is_left_alone_at_launch(tmp_path):
     clear it -- the user has still not seen that result."""
     app0 = _build_test_app("library")
     marks0 = _attach_real_dbs(app0, tmp_path)
-    app0.chachanotes_db.add_conversation({"id": "conv-seen-later", "title": "Delivered"})
+    app0.chachanotes_db.add_conversation(
+        {"id": "conv-seen-later", "title": "Delivered"}
+    )
     marks0.set_mark("conv-seen-later", FLEET_UNSEEN)
 
     app, marks, gateway = _launch_app(
@@ -785,9 +1170,11 @@ async def test_a_mark_with_nothing_owed_is_left_alone_at_launch(tmp_path):
             "loses the only pointer they had to a result they never saw"
         )
         store = app.console_runtime.chat_store
-        opened = [] if store is None else [
-            s.persisted_conversation_id for s in store.sessions()
-        ]
+        opened = (
+            []
+            if store is None
+            else [s.persisted_conversation_id for s in store.sessions()]
+        )
         assert "conv-seen-later" not in opened, (
             "the launch hydrated a session for a conversation owing nothing -- "
             "the user opens Console to an unexplained tab, and the work was "

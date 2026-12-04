@@ -82,7 +82,8 @@ class TestConvertedSitesStillLogUnderDebug:
         assert total == 1
         assert len(results) == 1
         captured = loguru_output.getvalue() + stdlib_output.getvalue()
-        assert "Media search completed" in captured
+        # TASK-41714: loguru formats with {}, so a %s template dropped these.
+        assert "Media search completed (mode=fts, limit=20, offset=0, sort=" in captured
         for private_value in (
             query_sentinel,
             title_sentinel,
@@ -112,7 +113,7 @@ class TestConvertedSitesStillLogUnderDebug:
             root_logger.removeHandler(stdlib_handler)
             root_logger.setLevel(previous_level)
         captured = loguru_output.getvalue() + stdlib_output.getvalue()
-        assert "Media search failed" in captured
+        assert "Media search failed (error_type=OperationalError)." in captured
         for private_value in (
             query_sentinel,
             raw_error_sentinel,
@@ -179,8 +180,11 @@ class TestConvertedSitesStillLogUnderDebug:
 
         assert rows == []
         assert total == 0
+        assert db.get_connection() is not connection
         captured = loguru_output.getvalue() + stdlib_output.getvalue()
-        assert "Media database connection was closed; reopening." in captured
+        # TASK-42026: b5251e9a6e dropped the "was closed; reopening" warning;
+        # the reopen's diagnostic is now the open line it logs.
+        assert "Media database connection opened." in captured
         assert database_path not in captured
         assert "test-client" not in captured
 
@@ -197,9 +201,7 @@ class TestConvertedSitesStillLogUnderDebug:
                 f"{error_sentinel} path={database_path} credential=PRIVATE_TOKEN"
             )
 
-        monkeypatch.setattr(
-            media_db_module, "connect_private_sqlite", fail_connection
-        )
+        monkeypatch.setattr(media_db_module, "connect_private_sqlite", fail_connection)
         loguru_output = io.StringIO()
         stdlib_output = io.StringIO()
         stdlib_handler = logging.StreamHandler(stdlib_output)

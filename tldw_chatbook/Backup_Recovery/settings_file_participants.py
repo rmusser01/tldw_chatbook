@@ -1,13 +1,16 @@
 """Exact settings/definition source selectors; no caller-supplied owner authority."""
 
+import errno
 import sys
 from datetime import datetime
-from pathlib import Path
 
 from tldw_chatbook.Utils.platform_files import os
 
 from . import bootstrap
 from .profile_paths import lexical_path
+
+#: The listing's reason for a theme file the directory scan refuses to observe.
+NOT_REGULAR = "not a regular file"
 
 ROUTES = {
     "eval_config",
@@ -18,6 +21,7 @@ ROUTES = {
     "pet",
     "runtime_state",
     "runtime_read",
+    "citation_records_choice",
 }
 
 
@@ -29,13 +33,13 @@ def binding(source):
     """Return a source's actual selected durable root and installation posture."""
     cls = _class("Evals.config_loader", "EvalConfigLoader")
     if cls is not None and isinstance(source, cls):
-        from ..Evals import _default_config_path
+        from ..Evals import _override_config_path
 
         selected = lexical_path(source.config_path)
         return (
             "eval.definitions",
             selected,
-            type(source) is cls and selected == lexical_path(_default_config_path()),
+            type(source) is cls and selected == _override_config_path(),
         )
     module = sys.modules.get("tldw_chatbook.Notes.template_store")
     if module is not None and source is module:
@@ -44,6 +48,18 @@ def binding(source):
         return (
             "notes.templates",
             lexical_path(_get_effective_config_path().parent / "note_templates.json"),
+            True,
+        )
+    module = sys.modules.get("tldw_chatbook.Chat.citation_records_choice")
+    if module is not None and source is module:
+        from ..config import _get_effective_config_path
+
+        # TASK-33620.8.3: the one-time citation-records answer, beside config.
+        return (
+            "citations.records_choice",
+            lexical_path(
+                _get_effective_config_path().parent / "citation_records_choice.json"
+            ),
             True,
         )
     cls = _class("Widgets.settings_theme_editor", "SettingsThemeEditor")
@@ -60,21 +76,19 @@ def binding(source):
         )
     cls = _class("Widgets.Tamagotchi.tamagotchi_storage", "JSONStorage")
     if cls is not None and isinstance(source, cls):
+        from ..config import _get_effective_config_path
+
         installed_cls = _class(
             "Widgets.Tamagotchi.tamagotchi_storage", "ConfigFileStorage"
         )
-        root = (
-            Path(os.environ.get("APPDATA", "~"))
-            if os.name == "nt"
-            else Path("~/.config")
-        )
         selected = lexical_path(source.filepath)
+        # TASK-42000: the profile's own pet file, beside its config.
         return (
             "tamagotchi.config",
             selected,
             type(source) is installed_cls
             and selected
-            == lexical_path(root / "tldw_chatbook" / "tamagotchi_pets.json"),
+            == lexical_path(_get_effective_config_path().parent / "tamagotchi_pets.json"),
         )
     cls = _class("runtime_policy.source_state", "RuntimeSourceStateStore")
     if cls is not None and isinstance(source, cls):
@@ -114,6 +128,7 @@ def selection(source, route, target):
         "pet": "tamagotchi.config",
         "runtime_state": "runtime.source_state",
         "runtime_read": "runtime.source_state",
+        "citation_records_choice": "citations.records_choice",
     }
     if expected.get(route) != owner:
         raise bootstrap.RecoveryRequired("raw_source_not_supported")
@@ -162,7 +177,14 @@ def preflight(state, route, attempt):
             import stat
 
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise bootstrap.RecoveryRequired("raw_not_regular")
+                if route != "theme_directory":
+                    raise bootstrap.RecoveryRequired("raw_not_regular")
+                # A symlinked/hard-linked theme is still never observed,
+                # leased or opened (raw.file refuses it too); it is recorded
+                # so the listing shows it as one unreadable entry instead of
+                # the whole folder reading as unavailable.
+                state.rejected_files[path] = NOT_REGULAR
+                continue
             state.observed_files[path] = (info.st_dev, info.st_ino)
     members = tuple(state.observed_files)
     if route == "pet" and state.writing:
@@ -172,12 +194,54 @@ def preflight(state, route, attempt):
         if state.backup not in members:
             members += (state.backup,)
         members += (state.backup_temporary,)
-    for path in members:
+    leased = members
+    if state.companion_guard is not None:
+        # TASK-42115: a bound profile's dated copies are config companions,
+        # checked under the guard; only a copy another namespace claims (one a
+        # backup registered before TASK-42114) still takes its own lease.
+        from . import config_participants
+
+        leased = config_participants.foreign_companion_members(state, members)
+    for path in leased:
         attempt.check()
         state.leases.append(storage.acquire_storage(path))
         state.holds.append(storage._holds.get(state.leases[-1]._key))
         attempt.check()
     state.paths += members
+
+
+def check_export_parent(state):
+    """Refuse a theme export whose actual parent is the themes folder.
+
+    The editor refuses that folder when the path is typed, but the folder the
+    write lands in is the one this scope pinned, which a swapped link or
+    rename can make a different one (Qodo 4118068772). The pin (or, unpinned,
+    the admitted identity) is what ``replace`` publishes into, so this is
+    checked against it, not a path spelling.
+
+    Args:
+        state: The ``theme_export`` scope's state, after its parent is pinned.
+
+    Raises:
+        PermissionError: The pinned parent is the themes folder.
+    """
+    parent = state.selected.parent
+    fd = state.pins.get(parent)
+    if fd is not None:
+        info = os.fstat(fd)
+        pinned = (info.st_dev, info.st_ino)
+    else:
+        pinned = state.identities.get(parent)
+    if pinned is None:
+        return  # parent not created yet: a new folder is never the themes folder
+    try:
+        themes = os.stat(binding(state.source)[1])
+    except FileNotFoundError:
+        return
+    if (themes.st_dev, themes.st_ino) == pinned:
+        raise PermissionError(
+            errno.EACCES, "Export to a folder other than the themes folder (Save as adds a theme)"
+        )
 
 
 def check_members(state):
@@ -212,7 +276,7 @@ def pet_operation(function):
         ):
             raise bootstrap.RecoveryRequired("raw_source_not_supported")
         writing = function.__name__ not in {"_read_data", "load", "list_pets"}
-        with raw._scope(source, "pet", writing=writing):
+        with raw.scope(source, "pet", writing=writing):
             return function(source, *args, **kwargs)
 
     return wrapped

@@ -8,9 +8,10 @@ Context tray, retrieval-Scope row, run inspector, and live-work card. task-9
 prepended two more scrollable-body sections ahead of the tray: Environment
 (``#console-environment-section``) and Tasks (``#console-tasks-section``).
 task-10 then moved the Agent rail's fleet mini-section
-(``#console-agent-section-subagents``) here from the left rail, directly
-below Tasks -- the left rail's Agent section keeps its status/steps/
-drilldown controls; only the sub-agent list moved.
+(``#console-agent-section-subagents``) here from the left rail; TASK-41959
+placed it after the Scope row, ahead of the run inspector -- the left rail's
+Agent section keeps its status/steps/drilldown controls; only the sub-agent
+list moved.
 
 **Naming**: shell ids use the ``console-inspector-rail-*`` family
 (``console-inspector-rail-collapse``, ``console-inspector-rail-body``) plus
@@ -64,9 +65,10 @@ import os
 
 from textual import on
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, ScrollableContainer, Vertical, VerticalScroll
 from textual.css.query import NoMatches, QueryError
-from textual.events import DescendantBlur, DescendantFocus, Key, Resize
+from textual.dom import NoScreen
+from textual.events import DescendantBlur, DescendantFocus, Key, MouseDown, Resize
 from textual.geometry import Size
 from textual.message import Message
 from textual.widget import Widget
@@ -200,9 +202,7 @@ class ConsoleSelectedTurnActivity(Vertical):
         if record.occurred_at is None:
             return "time unavailable"
         try:
-            occurred_at = datetime.fromtimestamp(
-                record.occurred_at, tz=timezone.utc
-            )
+            occurred_at = datetime.fromtimestamp(record.occurred_at, tz=timezone.utc)
         except (OSError, OverflowError, ValueError):
             return "time unavailable"
         return occurred_at.strftime("%H:%M:%S UTC")
@@ -329,6 +329,7 @@ class _InspectorOuterBody(VerticalScroll):
         *,
         on_geometry_changed: Callable[[], None],
         on_scrolled: Callable[[], None],
+        layout_settling: Callable[[], bool],
     ) -> None:
         super().__init__(
             id="console-inspector-rail-body",
@@ -337,6 +338,49 @@ class _InspectorOuterBody(VerticalScroll):
         )
         self._on_geometry_changed = on_geometry_changed
         self._on_scrolled = on_scrolled
+        self._layout_settling = layout_settling
+        #: TASK-41959: counts the user's gestures inside the body -- focus
+        #: moving in, a mouse press, a section collapse toggle. The fleet
+        #: reveal stands down for good once it moves. Scrolls of the scroll
+        #: areas inside the body post none of these, so the reveal also
+        #: compares their offsets (`inner_scroll_state`). A rebuild replaces
+        #: an area with a new widget; the old one keeps its last offset.
+        self.user_gestures = 0
+
+    def inner_scroll_state(self) -> tuple[tuple[Widget, float], ...]:
+        """Each scroll area inside the body, with its current offset."""
+        return tuple((area, area.scroll_y) for area in self.query(ScrollableContainer))
+
+    def layout_settling(self) -> bool:
+        """Whether the rail is still re-fitting its sections' caps.
+
+        An opening's first layouts shrink a long Sources list to its cap;
+        until that settles, any position measured below it moves (TASK-41959).
+        """
+        return self._layout_settling()
+
+    def inner_scrolled_since(self, state: tuple[tuple[Widget, float], ...]) -> bool:
+        """Whether a scroll area from ``state`` has moved since (a wheel or a
+        scrollbar drag).
+
+        An area a rebuild replaced is no longer in the DOM and keeps the
+        offset it had (Textual 8.2.8 never clears ``is_mounted`` on removal),
+        so it compares unchanged -- or as moved, if the user scrolled it first.
+        """
+        return any(area.scroll_y != y for area, y in state)
+
+    def on_descendant_focus(self, _event: DescendantFocus) -> None:
+        self.user_gestures += 1
+
+    def on_mouse_down(self, _event: MouseDown) -> None:
+        self.user_gestures += 1
+
+    def on_console_inspector_section_collapse_toggled(
+        self, event: ConsoleInspectorSection.CollapseToggled
+    ) -> None:
+        # The fleet section's own one-shot open is the product's, not a user's.
+        if not (event.open and event.section_id == CONSOLE_AGENT_FLEET_SECTION_ID):
+            self.user_gestures += 1
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
         super().watch_scroll_y(old_value, new_value)
@@ -549,9 +593,7 @@ class ConsoleInspectorRail(Vertical):
             selected_turn_id=None,
             actions=(),
         )
-        self._library_activity_citation_count = max(
-            0, library_activity_citation_count
-        )
+        self._library_activity_citation_count = max(0, library_activity_citation_count)
         self._library_activity_flush_result = library_activity_flush_result
         self._library_activity_retry = library_activity_retry
         self._ownership_policy = (
@@ -575,6 +617,10 @@ class ConsoleInspectorRail(Vertical):
         self._outer_reconcile_owner_demand = False
         self._outer_owner_reconcile_count = 0
         self._library_activity_focus_pending = False
+        #: (P1-C final fix round, M2) ``screen.focused`` when the activity
+        #: focus was requested; a retry that finds focus moved to another
+        #: live widget since then is a user's keystroke or click, not ours.
+        self._library_activity_focus_anchor: Widget | None = None
         self._inspector_focus_active = False
         self._navigation_generation = 0
         #: TASK-24704: the boundary `n`/`p` last moved to, kept ONLY while the
@@ -654,6 +700,13 @@ class ConsoleInspectorRail(Vertical):
         """Focus activity after the selected-turn and outer rail settle."""
 
         self._library_activity_focus_pending = True
+        # (P1-C final fix round, M2) Remember where focus was when the user
+        # asked; ``_focus_library_activity`` compares against it on every
+        # retry so a click or keystroke made inside the settle window wins.
+        try:
+            self._library_activity_focus_anchor = self.screen.focused
+        except NoScreen:
+            self._library_activity_focus_anchor = None
         self.request_outer_reconcile()
 
     @on(ConsoleSelectedTurnActivity.RetryRequested)
@@ -687,6 +740,15 @@ class ConsoleInspectorRail(Vertical):
         """Coalesce Inspector owner invalidation behind local section demand."""
 
         self._request_outer_reconcile(owner_demand=True)
+
+    def _outer_layout_settling(self) -> bool:
+        """Whether a cap re-fit is still scheduled (TASK-41959's fleet reveal).
+
+        One flag covers the bounded sections too: the outer reconcile stays
+        scheduled while any of them reconciles (`_run_scheduled_outer_reconcile`
+        re-queues itself).
+        """
+        return self._outer_reconcile_scheduled
 
     def _request_outer_geometry_reconcile(self) -> None:
         """Reconcile geometry without creating a second logical owner pass."""
@@ -750,7 +812,11 @@ class ConsoleInspectorRail(Vertical):
         # A local pass may have changed a fixed-height owner in this refresh.
         # Let Textual commit that physical geometry before measuring the outer
         # body; descendant Resize is not guaranteed for such changes.
-        self.refresh(layout=True)
+        # TASK-36012: a collapsed (display: none) rail has no geometry to
+        # commit, and the measure below reads an empty viewport and stops.
+        # Opening the rail resizes it, which requests this reconcile again.
+        if self.display:
+            self.refresh(layout=True)
         self.call_after_refresh(self._finish_scheduled_outer_reconcile)
 
     def _finish_scheduled_outer_reconcile(self) -> None:
@@ -783,13 +849,85 @@ class ConsoleInspectorRail(Vertical):
             self._library_activity_focus_pending = False
             self._focus_library_activity()
 
-    def _focus_library_activity(self) -> None:
-        """Focus and reveal the settled selected-turn activity heading."""
+    #: Refresh passes the activity-heading focus waits for a LIVE heading.
+    #: Each pass is one frame; twenty covers a rail whose selected-turn
+    #: section recomposes several times while the inspector settles.
+    _LIBRARY_ACTIVITY_FOCUS_ATTEMPTS = 20
 
+    #: Widget ids the screen's reveal-inspector path may focus when it opens
+    #: this rail (``chat_screen.CONSOLE_FOCUS_REGISTRY``'s entry targets for
+    #: ``console-right-rail``, plus the body scroller). Focus landing on one
+    #: of these inside the activity-focus settle window is the rail opening,
+    #: not the user moving focus (P1-C final fix round, M2).
+    _RAIL_ENTRY_CHROME_IDS = frozenset(
+        {
+            "console-inspector-rail-body",
+            "console-inspector-rail-collapse",
+            CONSOLE_AUTHORITY_SUMMARY_ID,
+        }
+    )
+
+    def _is_rail_entry_chrome(self, widget: Widget) -> bool:
+        """True for the rail root or one of its entry-chrome widgets."""
+
+        return widget is self or (widget.id or "") in self._RAIL_ENTRY_CHROME_IDS
+
+    def _focus_library_activity(
+        self, attempts: int = _LIBRARY_ACTIVITY_FOCUS_ATTEMPTS
+    ) -> None:
+        """Focus and reveal the settled selected-turn activity heading.
+
+        TASK-34000.26 fix round 1: the heading this runs after is often the
+        one a selected-turn recompose is still replacing -- it answers the
+        query while ``_pruning``. Textual 8.2.8 used to accept the focus
+        write and leave the keyboard dead on the detached heading (review
+        S-10, in Console); ``BaseAppScreen.set_focus`` now refuses it, which
+        left focus on the rail instead of the heading. So only an attached,
+        non-pruning heading is a target, and when every match is being
+        removed the focus is re-attempted after the next refresh, bounded by
+        ``attempts``, never against a rail or screen that has itself gone.
+
+        (P1-C final fix round, M2) Each pass also compares ``screen.focused``
+        with the anchor ``request_library_activity_focus`` captured: focus on
+        a DIFFERENT live widget means the user clicked or typed inside the
+        settle window, and the request yields to them. Two moves are not the
+        user's and the pass goes ahead: focus on nothing (the anchor itself
+        may have been pruned by the same recompose), and focus on the rail's
+        own entry chrome -- the rail root, its body scroller, the authority
+        summary or the collapse button -- which is where the screen's
+        reveal-inspector path parks focus when it opens the rail for this
+        very request (``CONSOLE_FOCUS_REGISTRY``'s ``console-right-rail``
+        entry targets).
+
+        Args:
+            attempts: Refresh passes left to find a live heading.
+        """
+
+        if not self.is_attached or self._pruning:
+            return
         try:
-            heading = self.query_one(
-                "#console-selected-turn-library-activity-heading", Static
-            )
+            current = self.screen.focused
+        except NoScreen:
+            return
+        if (
+            current is not None
+            and current is not self._library_activity_focus_anchor
+            and not self._is_rail_entry_chrome(current)
+        ):
+            return
+        headings = [
+            heading
+            for heading in self.query(
+                "#console-selected-turn-library-activity-heading"
+            ).results(Static)
+            if heading.is_attached and not getattr(heading, "_pruning", False)
+        ]
+        if not headings:
+            if attempts > 0:
+                self.call_after_refresh(self._focus_library_activity, attempts - 1)
+            return
+        heading = headings[0]
+        try:
             body = self.query_one("#console-inspector-rail-body", VerticalScroll)
         except (NoMatches, QueryError):
             return
@@ -1050,9 +1188,8 @@ class ConsoleInspectorRail(Vertical):
             # Continue from where navigation actually was instead. Only for
             # the outer body, and only when navigation has run: entering the
             # rail cold still starts at boundary 0.
-            if (
-                self._last_boundary_index is not None
-                and focused is self.query_one("#console-inspector-rail-body")
+            if self._last_boundary_index is not None and focused is self.query_one(
+                "#console-inspector-rail-body"
             ):
                 target_index = self._last_boundary_index + direction
                 if target_index < 0 or target_index >= len(boundaries):
@@ -1109,10 +1246,14 @@ class ConsoleInspectorRail(Vertical):
         # this call returns -- a flag set around `focus()` is already reset by
         # the time the handler reads it.
         self._last_boundary_index = index if target is outer else None
-        target.focus()
-        # Focusing a descendant may make Textual reveal that control and push
-        # its external heading off the top edge. Header visibility is the
-        # navigation contract, so apply it after the focus target is settled.
+        # TASK-42462: no focus scroll. Textual applies `focus()` later and then
+        # scrolled the target's top into view, which for an overflowing
+        # viewport pushed the header revealed below out by a row; the delayed
+        # reveal stops when it runs before focus lands, so nothing put the
+        # header back. Header visibility is the navigation contract: reveal the
+        # header now; the after-refresh passes below repeat it once focus has
+        # landed.
+        target.focus(scroll_visible=False)
         outer.scroll_to_widget(
             header,
             animate=False,
@@ -1593,6 +1734,7 @@ class ConsoleInspectorRail(Vertical):
         with _InspectorOuterBody(
             on_geometry_changed=self._request_outer_geometry_reconcile,
             on_scrolled=self._handle_outer_scrolled,
+            layout_settling=self._outer_layout_settling,
         ):
             # task-9: Environment and Tasks sections -- mounted FIRST, ahead
             # of the staged-context tray, per the redesign spec's rail
@@ -1642,33 +1784,6 @@ class ConsoleInspectorRail(Vertical):
                 "block" if self._tasks_section_state.rows else "none"
             )
             yield tasks_section
-
-            # task-10: the Agent rail's fleet mini-section, moved here from
-            # the left rail's Agent section (it stays ordinary content --
-            # its own `ConsoleInspectorSection` header/body handle its own
-            # collapse; no bounded viewport wraps it). Same unconditional-
-            # mount-hide-when-empty pattern as Environment/Tasks above; the
-            # widget id, section id, and default-collapsed `open=False`
-            # are all unchanged from the left rail so the sync path
-            # (`ChatScreen._sync_console_agent_section`) and existing tests
-            # keep querying by the same id without change.
-            fleet_section = ConsoleInspectorSection(
-                title="Agents",
-                section_id=CONSOLE_AGENT_FLEET_SECTION_ID,
-                rows=self._agent_fleet_section_state.rows,
-                summary=self._agent_fleet_section_state.summary,
-                notice=self._agent_fleet_section_state.notice,
-                max_visible_rows=4,
-                scroll_on_expand=True,
-                view_all_label="View all runs",
-                collapsible=True,
-                open=False,
-                id="console-agent-section-subagents",
-            )
-            fleet_section.styles.display = (
-                "block" if self._agent_fleet_section_state.rows or self._agent_fleet_section_state.summary else "none"
-            )
-            yield fleet_section
 
             # Context (staged sources) section -- moved here from the left
             # rail (task-400). Pinned to the TOP of the Inspector body so it
@@ -1720,6 +1835,41 @@ class ConsoleInspectorRail(Vertical):
             retrieval_scope_row.styles.min_width = 0
             retrieval_scope_row.add_class("h-auto")
             yield frame_console_region(retrieval_scope_row, variant="quiet")
+
+            # task-10: the Agent rail's fleet mini-section, moved here from
+            # the left rail's Agent section (it stays ordinary content --
+            # its own `ConsoleInspectorSection` header/body handle its own
+            # collapse; no bounded viewport wraps it). Same unconditional-
+            # mount-hide-when-empty pattern as Environment/Tasks above; the
+            # widget id, section id, and default-collapsed `open=False`
+            # are all unchanged from the left rail so the sync path
+            # (`ChatScreen._sync_console_agent_section`) and existing tests
+            # keep querying by the same id without change.
+            #
+            # TASK-41959 (owner ruling, 2026-11-25): it sits below the
+            # Sources tray, its Library search and the Scope row, not
+            # directly below Tasks. The tray is what the user acts on
+            # before sending; this section is status.
+            fleet_section = ConsoleInspectorSection(
+                title="Agents",
+                section_id=CONSOLE_AGENT_FLEET_SECTION_ID,
+                rows=self._agent_fleet_section_state.rows,
+                summary=self._agent_fleet_section_state.summary,
+                notice=self._agent_fleet_section_state.notice,
+                max_visible_rows=4,
+                scroll_on_expand=True,
+                view_all_label="View all runs",
+                collapsible=True,
+                open=False,
+                id="console-agent-section-subagents",
+            )
+            fleet_section.styles.display = (
+                "block"
+                if self._agent_fleet_section_state.rows
+                or self._agent_fleet_section_state.summary
+                else "none"
+            )
+            yield fleet_section
 
             with Vertical(id="console-run-inspector"):
                 yield ConsoleRunInspector(

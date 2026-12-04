@@ -1,18 +1,19 @@
 # Tests/UI/test_mcp_servers_mode.py
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from textual.app import ComposeResult
-
-# Harness apps load the consolidated widget CSS the real app loads
-# (TASK-15450); without it the widgets under test mount unstyled.
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from textual.widgets import Button, Checkbox, DataTable, Static
 
 import tldw_chatbook
 
+# Harness apps load the consolidated widget CSS the real app loads
+# (TASK-15450); without it the widgets under test mount unstyled.
+from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from tldw_chatbook.MCP.readiness import (
     STATE_CSS_CLASSES,
     STATE_GLYPHS,
@@ -423,6 +424,103 @@ async def test_second_update_overview_leaves_only_latest_callouts():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["builtin", "recovery"])
+async def test_overlapping_overview_refreshes_render_only_latest_callout(
+    monkeypatch, kind
+):
+    app = CanvasApp()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        canvas = app.query_one(MCPServersMode)
+        snapshot = (
+            builtin_readiness(enabled=False)
+            if kind == "builtin"
+            else _snap("local:old", "old", state=ReadinessState.NEEDS_SETUP)
+        )
+        latest = replace(snapshot, label="latest", message="latest status")
+        callouts = app.query_one("#mcp-overview-callouts")
+        remove_children = callouts.remove_children
+        removal_started = asyncio.Event()
+        release_removal = asyncio.Event()
+        second_started = asyncio.Event()
+
+        async def hold_first_removal():
+            await remove_children()
+            if not removal_started.is_set():
+                removal_started.set()
+                await release_removal.wait()
+
+        async def refresh_latest():
+            second_started.set()
+            await canvas.update_overview([latest])
+
+        monkeypatch.setattr(callouts, "remove_children", hold_first_removal)
+        first = asyncio.create_task(canvas.update_overview([snapshot]))
+        await removal_started.wait()
+        second = asyncio.create_task(refresh_latest())
+        try:
+            await second_started.wait()
+            await pilot.pause()
+        finally:
+            release_removal.set()
+            results = await asyncio.gather(first, second, return_exceptions=True)
+
+        assert results == [None, None]
+        rendered = list(app.query(".mcp-callout"))
+        assert len(rendered) == 1
+        assert "latest" in str(rendered[0].label)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", ["active", "queued"])
+async def test_cancelled_overview_refresh_does_not_block_next_refresh(
+    monkeypatch, cancelled
+):
+    app = CanvasApp()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        canvas = app.query_one(MCPServersMode)
+        snapshot = builtin_readiness(enabled=False)
+        callouts = app.query_one("#mcp-overview-callouts")
+        remove_children = callouts.remove_children
+        removal_started = asyncio.Event()
+        release_removal = asyncio.Event()
+        second_started = asyncio.Event()
+
+        async def hold_first_removal():
+            await remove_children()
+            if not removal_started.is_set():
+                removal_started.set()
+                await release_removal.wait()
+
+        async def refresh_second():
+            second_started.set()
+            await canvas.update_overview([snapshot])
+
+        monkeypatch.setattr(callouts, "remove_children", hold_first_removal)
+        first = asyncio.create_task(canvas.update_overview([snapshot]))
+        await removal_started.wait()
+        second = asyncio.create_task(refresh_second())
+        try:
+            await second_started.wait()
+            await pilot.pause()
+            target = first if cancelled == "active" else second
+            target.cancel()
+            await asyncio.gather(target, return_exceptions=True)
+        finally:
+            release_removal.set()
+            await asyncio.gather(first, second, return_exceptions=True)
+
+        assert target.cancelled()
+        await canvas.update_overview([replace(snapshot, label="after cancellation")])
+        rendered = list(app.query(".mcp-callout"))
+        assert len(rendered) == 1
+        assert "after cancellation" in str(rendered[0].label)
+
+
+@pytest.mark.asyncio
 async def test_update_overview_dedupes_colliding_row_keys_without_crashing():
     """I1 regression: two malformed records can both fall back to the same
     server_key (e.g. two local profiles missing `profile_id` both become
@@ -732,9 +830,11 @@ async def test_builtin_toggles_container_does_not_expand_past_content():
         assert toggles.size.height < 12
         # One row per `all_tool_gates()` entry + a title + two subheadings +
         # the includes line + two apply notes (task-32284 added the
-        # external-MCP one) -- still a content-sized handful of rows, not an
-        # expanding 1fr container, which measured in the hundreds.
-        assert tool_gates.size.height < 26
+        # external-MCP one) + TASK-34100.5.3's light-surface line (wraps to
+        # two rows at this width) above the Full agent tools row -- still a
+        # content-sized handful of rows, not an expanding 1fr container,
+        # which measured in the hundreds.
+        assert tool_gates.size.height < 29
 
         # The tool-gates container sits directly under the [mcp] toggles.
         gap_between = tool_gates.region.y - (toggles.region.y + toggles.region.height)
@@ -798,21 +898,30 @@ async def test_tool_gate_buttons_render_under_builtin_detail_with_subheadings_an
     ("Read file: on ▸"), not Checkboxes -- Textual's ToggleButton draws the
     same `X` glyph in both states, so the old rows carried their state in
     colour alone.
+
+    task-35153: every row also carries its effect-scope suffix, read from
+    the shared field (see test_tool_gate_buttons_carry_the_shared_effect_
+    scope_suffix). Config patched at the loader seam
+    (`load_cli_config_and_ensure_existence`) -- task-32804.7 made
+    `all_tool_gates()` read both sections from one config load, so a
+    `get_cli_setting` patch never reaches it (same migration the workbench
+    gate tests got in 68dc7d0e14).
     """
     import tldw_chatbook.config as config_module
+    from tldw_chatbook.Agents.builtin_tool_gate import LOCAL_TOOLS_MASTER_KEY
     from tldw_chatbook.Agents.local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
     from tldw_chatbook.Agents.tool_catalog import _GATEABLE_BUILTINS
 
     first_builtin_key = _GATEABLE_BUILTINS[0].gate_key
-
-    def fake_get_cli_setting(section, key=None, default=None):
-        if key == first_builtin_key:
-            return True
-        if key == "local_tools_enabled":
-            return True
-        return default
-
-    monkeypatch.setattr(config_module, "get_cli_setting", fake_get_cli_setting)
+    loader_config = {
+        "tools": {first_builtin_key: True},
+        "console": {LOCAL_TOOLS_MASTER_KEY: True},
+    }
+    monkeypatch.setattr(
+        config_module,
+        "load_cli_config_and_ensure_existence",
+        lambda *a, **k: loader_config,
+    )
 
     app = CanvasApp()
     async with app.run_test() as pilot:
@@ -835,7 +944,7 @@ async def test_tool_gate_buttons_render_under_builtin_detail_with_subheadings_an
 
         first_entry = _GATEABLE_BUILTINS[0]
         first_button = app.query_one(f"#mcp-gate-{first_builtin_key}", Button)
-        assert str(first_button.label) == f"{first_entry.title}: on ▸"
+        assert str(first_button.label) == f"{first_entry.title} (next chat): on ▸"
         assert str(first_button.tooltip) == first_entry.blurb
 
         master_button = app.query_one("#mcp-gate-local_tools_enabled", Button)
@@ -843,12 +952,14 @@ async def test_tool_gate_buttons_render_under_builtin_detail_with_subheadings_an
         assert "Local workspace, web, and Watchlists tools (master switch)" in str(
             master_button.label
         )
+        assert "(next chat)" in str(master_button.label)
 
         web_deep_search_button = app.query_one(
             f"#mcp-gate-{WEB_DEEP_SEARCH_GATE_KEY}", Button
         )
         # not overridden -> default off, and the label says so in text
         assert str(web_deep_search_button.label).endswith(": off ▸")
+        assert "(restart to apply)" in str(web_deep_search_button.label)
 
         note = str(app.query_one("#mcp-gate-toggles-note", Static).renderable)
         assert "next Console agent run" in note
@@ -867,24 +978,88 @@ async def test_tool_gate_buttons_render_under_builtin_detail_with_subheadings_an
 
 
 @pytest.mark.asyncio
+async def test_tool_gate_buttons_carry_the_shared_effect_scope_suffix(monkeypatch):
+    """task-35153: each gate Button's label names WHEN the gate takes
+    effect, read from the row's `effect_scope` field -- the same field the
+    first-run wizard renders -- never from per-surface copy. The optimistic
+    repaint after a press must keep the suffix too."""
+    import tldw_chatbook.config as config_module
+    from tldw_chatbook.Agents.builtin_tool_gate import (
+        EFFECT_SCOPE_NEXT_CHAT,
+        EFFECT_SCOPE_RESTART,
+        LOCAL_TOOLS_MASTER_KEY,
+        all_tool_gates,
+        tool_gate_effect_suffix,
+    )
+    from tldw_chatbook.Agents.local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
+
+    loader_config = {"tools": {}, "console": {LOCAL_TOOLS_MASTER_KEY: True}}
+    monkeypatch.setattr(
+        config_module,
+        "load_cli_config_and_ensure_existence",
+        lambda *a, **k: loader_config,
+    )
+
+    app = CanvasApp()
+    async with app.run_test(size=(150, 50)) as pilot:
+        canvas = app.query_one(MCPServersMode)
+        await canvas.show_detail(builtin_readiness(enabled=True))
+        await pilot.pause()
+
+        gates = {gate.key: gate for gate in all_tool_gates()}
+        buttons = {
+            str(button.id or "").removeprefix("mcp-gate-"): button
+            for button in app.query("#mcp-detail-tool-gates Button")
+        }
+        assert set(buttons) == set(gates)
+        for key, button in buttons.items():
+            expected = tool_gate_effect_suffix(gates[key].effect_scope)
+            assert expected in str(button.label), (key, str(button.label))
+
+        # One of each scope, spelled from the shared label table.
+        assert (
+            tool_gate_effect_suffix(EFFECT_SCOPE_NEXT_CHAT)
+            in str(buttons["read_file_enabled"].label)
+        )
+        assert (
+            tool_gate_effect_suffix(EFFECT_SCOPE_RESTART)
+            in str(buttons[WEB_DEEP_SEARCH_GATE_KEY].label)
+        )
+
+        # The optimistic repaint on press keeps the suffix (Qodo #2600 #15's
+        # label helper is the single rendering, scope included).
+        deep = buttons[WEB_DEEP_SEARCH_GATE_KEY]
+        await pilot.click(f"#mcp-gate-{WEB_DEEP_SEARCH_GATE_KEY}")
+        await pilot.pause()
+        assert "(restart to apply)" in str(deep.label)
+        assert str(deep.label).endswith(": on ▸")
+
+
+@pytest.mark.asyncio
 async def test_local_group_dependents_are_disabled_while_master_is_off(monkeypatch):
     """Fix round 1 (Important 1). With the master switch off, every OTHER
     local-group gate renders `disabled=True` and a dependency note
-    explains why -- without this, an enabled web_deep_search with the
+    explains why -- without it, an enabled web_deep_search with the
     master off LOOKS live (two apparently-independent checkboxes) but
-    stays unreachable until the master is also on."""
+    stays unreachable until the master is also on.
+
+    task-35153 seam fix: patched at the loader seam -- task-32804.7 made
+    `all_tool_gates()` read both sections from one config load, so the
+    former `get_cli_setting` patch never reached it.
+    """
     import tldw_chatbook.config as config_module
     from tldw_chatbook.Agents.builtin_tool_gate import LOCAL_TOOLS_MASTER_KEY
     from tldw_chatbook.Agents.local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
 
-    def fake_get_cli_setting(section, key=None, default=None):
-        if key == LOCAL_TOOLS_MASTER_KEY:
-            return False
-        if key == WEB_DEEP_SEARCH_GATE_KEY:
-            return True  # its OWN gate is on -- master off still blocks it
-        return default
-
-    monkeypatch.setattr(config_module, "get_cli_setting", fake_get_cli_setting)
+    loader_config = {
+        "tools": {WEB_DEEP_SEARCH_GATE_KEY: True},  # its OWN gate is on...
+        "console": {LOCAL_TOOLS_MASTER_KEY: False},  # ...master off blocks it
+    }
+    monkeypatch.setattr(
+        config_module,
+        "load_cli_config_and_ensure_existence",
+        lambda *a, **k: loader_config,
+    )
 
     app = CanvasApp()
     async with app.run_test() as pilot:
@@ -922,17 +1097,31 @@ async def test_local_group_dependents_are_disabled_while_master_is_off(monkeypat
 @pytest.mark.asyncio
 async def test_local_group_dependents_are_enabled_while_master_is_on(monkeypatch):
     """Mirror of the test above: master ON -> no dependency note, and every
-    local-group dependent renders enabled (not `disabled`)."""
+    local-group dependent renders enabled (not `disabled`).
+
+    task-35154 (carryover B, review Minor 1 from 35153): gate rows read
+    config through the live loader (`_gate_config_snapshot()` ->
+    `load_cli_config_and_ensure_existence`, task-32804.7), NOT through
+    `get_cli_setting` -- this test used to patch only `get_cli_setting`,
+    a dead seam that passed by coincidence against this host's real
+    config. Declared setup now rides the loader the rows actually read
+    (saved-dict pattern, mirroring
+    `test_gate_row_state_is_spelled_out_and_follows_the_saved_value`)."""
     import tldw_chatbook.config as config_module
     from tldw_chatbook.Agents.builtin_tool_gate import LOCAL_TOOLS_MASTER_KEY
     from tldw_chatbook.Agents.local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
 
-    def fake_get_cli_setting(section, key=None, default=None):
-        if key == LOCAL_TOOLS_MASTER_KEY:
-            return True
-        return default
+    saved: dict[str, dict[str, object]] = {
+        "tools": {},
+        "console": {LOCAL_TOOLS_MASTER_KEY: True},
+    }
 
-    monkeypatch.setattr(config_module, "get_cli_setting", fake_get_cli_setting)
+    def fake_load_cli_config(*_args, **_kwargs):
+        return {section: dict(values) for section, values in saved.items()}
+
+    monkeypatch.setattr(
+        config_module, "load_cli_config_and_ensure_existence", fake_load_cli_config
+    )
 
     app = CanvasApp()
     async with app.run_test() as pilot:
@@ -999,17 +1188,31 @@ async def test_toggling_tool_gate_button_posts_tool_gate_changed_with_section_an
     master ON specifically to exercise web_deep_search's own click/toggle
     -- `test_local_group_dependents_are_disabled_while_master_is_off`
     covers the disabled state itself.
+
+    task-35154 (carryover B, review Minor 1 from 35153): the declared
+    starting states ride the live loader seam the gate rows actually read
+    (`_gate_config_snapshot()` -> `load_cli_config_and_ensure_existence`,
+    task-32804.7) -- the previous `get_cli_setting`-only patch was dead
+    for these rows, so "declared, not accidental" held only by
+    coincidence with this host's real config.
     """
     import tldw_chatbook.config as config_module
     from tldw_chatbook.Agents.builtin_tool_gate import LOCAL_TOOLS_MASTER_KEY
     from tldw_chatbook.Agents.local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
 
-    def fake_get_cli_setting(section, key=None, default=None):
-        if key == LOCAL_TOOLS_MASTER_KEY:
-            return True  # master ON -> web_deep_search is not disabled
-        return False
+    saved: dict[str, dict[str, object]] = {
+        # master ON -> web_deep_search is not disabled; web_deep_search
+        # itself absent -> `tools_cfg.get(..., False)` reads it OFF.
+        "tools": {},
+        "console": {LOCAL_TOOLS_MASTER_KEY: True},
+    }
 
-    monkeypatch.setattr(config_module, "get_cli_setting", fake_get_cli_setting)
+    def fake_load_cli_config(*_args, **_kwargs):
+        return {section: dict(values) for section, values in saved.items()}
+
+    monkeypatch.setattr(
+        config_module, "load_cli_config_and_ensure_existence", fake_load_cli_config
+    )
 
     app = CanvasApp()
     async with app.run_test(size=(100, 30)) as pilot:
@@ -1056,17 +1259,29 @@ async def test_gate_row_state_is_spelled_out_and_follows_the_saved_value(monkeyp
     only the colour differs), so a click that really did flip the config
     left the row looking identical. Here the saved value round-trips
     through the same rebuild the workbench's resync performs.
+
+    task-35153: the label carries the effect-scope suffix from the shared
+    field; the seam is the loader (`load_cli_config_and_ensure_existence`)
+    since task-32804.7 -- the former `get_cli_setting` patch never reached
+    `all_tool_gates()`.
     """
     import tldw_chatbook.config as config_module
+    from tldw_chatbook.Agents.builtin_tool_gate import (
+        EFFECT_SCOPE_NEXT_CHAT,
+        tool_gate_effect_suffix,
+    )
     from tldw_chatbook.Agents.tool_catalog import _GATEABLE_BUILTINS
 
     entry = next(e for e in _GATEABLE_BUILTINS if e.tool_name == "read_file")
     saved: dict[str, object] = {}
 
-    def fake_get_cli_setting(section, key=None, default=None):
-        return saved.get(key, default)
+    def fake_loader(*_args, **_kwargs):
+        return {"tools": dict(saved), "console": {}}
 
-    monkeypatch.setattr(config_module, "get_cli_setting", fake_get_cli_setting)
+    monkeypatch.setattr(
+        config_module, "load_cli_config_and_ensure_existence", fake_loader
+    )
+    suffix = tool_gate_effect_suffix(EFFECT_SCOPE_NEXT_CHAT)
 
     app = CanvasApp()
     async with app.run_test(size=(100, 30)) as pilot:
@@ -1075,7 +1290,7 @@ async def test_gate_row_state_is_spelled_out_and_follows_the_saved_value(monkeyp
         await pilot.pause()
 
         row = app.query_one(f"#mcp-gate-{entry.gate_key}", Button)
-        assert str(row.label) == f"{entry.title}: off ▸"
+        assert str(row.label) == f"{entry.title}{suffix}: off ▸"
 
         await pilot.click(f"#mcp-gate-{entry.gate_key}")
         await pilot.pause()
@@ -1089,7 +1304,7 @@ async def test_gate_row_state_is_spelled_out_and_follows_the_saved_value(monkeyp
         await pilot.pause()
 
         row = app.query_one(f"#mcp-gate-{entry.gate_key}", Button)
-        assert str(row.label) == f"{entry.title}: on ▸"
+        assert str(row.label) == f"{entry.title}{suffix}: on ▸"
 
 
 @pytest.mark.asyncio
@@ -1862,16 +2077,25 @@ async def test_two_gate_presses_before_a_resync_request_opposite_values(monkeypa
     The cached gate AND the Button label are now updated optimistically;
     `MCPWorkbench._save_tool_gate()` resyncs on failure too, so a rejected
     write still repaints the persisted truth.
+
+    task-35153: labels carry the effect-scope suffix; config patched at the
+    loader seam (`load_cli_config_and_ensure_existence`) because
+    task-32804.7 routed `all_tool_gates()` through one config load.
     """
     import tldw_chatbook.config as config_module
+    from tldw_chatbook.Agents.builtin_tool_gate import (
+        EFFECT_SCOPE_NEXT_CHAT,
+        tool_gate_effect_suffix,
+    )
     from tldw_chatbook.Agents.tool_catalog import _GATEABLE_BUILTINS
 
     entry = next(e for e in _GATEABLE_BUILTINS if e.tool_name == "read_file")
     monkeypatch.setattr(
         config_module,
-        "get_cli_setting",
-        lambda section, key=None, default=None: False,
+        "load_cli_config_and_ensure_existence",
+        lambda *a, **k: {"tools": {}, "console": {}},
     )
+    suffix = tool_gate_effect_suffix(EFFECT_SCOPE_NEXT_CHAT)
 
     app = CanvasApp()
     async with app.run_test(size=(100, 30)) as pilot:
@@ -1880,12 +2104,12 @@ async def test_two_gate_presses_before_a_resync_request_opposite_values(monkeypa
         await pilot.pause()
 
         row = app.query_one(f"#mcp-gate-{entry.gate_key}", Button)
-        assert str(row.label) == f"{entry.title}: off ▸"
+        assert str(row.label) == f"{entry.title}{suffix}: off ▸"
 
         # No `show_detail()` rebuild in between: the save is still in flight.
         row.press()
         await pilot.pause()
-        assert str(row.label) == f"{entry.title}: on ▸"
+        assert str(row.label) == f"{entry.title}{suffix}: on ▸"
         row.press()
         await pilot.pause()
 
@@ -1893,7 +2117,7 @@ async def test_two_gate_presses_before_a_resync_request_opposite_values(monkeypa
             (entry.gate_key, True),
             (entry.gate_key, False),
         ]
-        assert str(row.label) == f"{entry.title}: off ▸"
+        assert str(row.label) == f"{entry.title}{suffix}: off ▸"
 
 
 @pytest.mark.asyncio
@@ -1903,16 +2127,26 @@ async def test_a_gate_rebuild_repaints_an_optimistic_flip_the_save_rejected(
     """The optimistic flip above is only safe because the rebuild
     (`show_detail()` -> `_rebuild_tool_gate_buttons()` -> `all_tool_gates()`)
     reads persisted config -- which is what `MCPWorkbench._save_tool_gate()`
-    now runs on its FAILURE paths too, not just on success."""
+    now runs on its FAILURE paths too, not just on success.
+
+    task-35153: labels carry the effect-scope suffix; config patched at the
+    loader seam (`load_cli_config_and_ensure_existence`) because
+    task-32804.7 routed `all_tool_gates()` through one config load.
+    """
     import tldw_chatbook.config as config_module
+    from tldw_chatbook.Agents.builtin_tool_gate import (
+        EFFECT_SCOPE_NEXT_CHAT,
+        tool_gate_effect_suffix,
+    )
     from tldw_chatbook.Agents.tool_catalog import _GATEABLE_BUILTINS
 
     entry = next(e for e in _GATEABLE_BUILTINS if e.tool_name == "read_file")
     monkeypatch.setattr(
         config_module,
-        "get_cli_setting",
-        lambda section, key=None, default=None: False,
+        "load_cli_config_and_ensure_existence",
+        lambda *a, **k: {"tools": {}, "console": {}},
     )
+    suffix = tool_gate_effect_suffix(EFFECT_SCOPE_NEXT_CHAT)
 
     app = CanvasApp()
     async with app.run_test(size=(100, 30)) as pilot:
@@ -1924,7 +2158,7 @@ async def test_a_gate_rebuild_repaints_an_optimistic_flip_the_save_rejected(
         await pilot.pause()
         assert (
             str(app.query_one(f"#mcp-gate-{entry.gate_key}", Button).label)
-            == f"{entry.title}: on ▸"
+            == f"{entry.title}{suffix}: on ▸"
         )
 
         # The save failed -- nothing was persisted, so the resync rebuild
@@ -1934,7 +2168,7 @@ async def test_a_gate_rebuild_repaints_an_optimistic_flip_the_save_rejected(
 
         assert (
             str(app.query_one(f"#mcp-gate-{entry.gate_key}", Button).label)
-            == f"{entry.title}: off ▸"
+            == f"{entry.title}{suffix}: off ▸"
         )
 
 

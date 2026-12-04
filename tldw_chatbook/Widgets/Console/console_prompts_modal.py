@@ -7,7 +7,7 @@ import inspect
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from textual import on
 from textual.app import ComposeResult
@@ -16,7 +16,8 @@ from textual.css.query import NoMatches
 from textual.events import DescendantFocus
 from textual.screen import ModalScreen
 from textual.timer import Timer
-from textual.widgets import Button, Checkbox, Static, TextArea
+from textual.widgets import Button, Checkbox, Input, Select, Static, TextArea
+from textual.worker import Worker, WorkerState
 
 from tldw_chatbook.Prompt_Management.prompt_artifact_codec import (
     decode_prompt_artifact,
@@ -31,6 +32,7 @@ from tldw_chatbook.Prompt_Management.prompt_artifact_models import (
 from tldw_chatbook.Prompt_Management.prompt_legacy_decomposer import (
     decompose_legacy_lanes,
 )
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.Widgets.Prompts.prompt_block_editor import (
     RECIPE_MAPPED_CONTEXT_BLOCKED_COPY,
     PromptBlockEditor,
@@ -39,19 +41,19 @@ from tldw_chatbook.Widgets.Prompts.prompt_block_editor_state import (
     PromptBlockEditorState,
     set_artifact_type,
 )
-from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
-from .console_prompts_browse import ConsolePromptsBrowse
+from .console_composer_bar import ComposerDraftSnapshot
 from .console_prompt_improve_view import (
-    ConsolePromptImprovementContext,
-    ConsolePromptImproveView,
     SYSTEM_ANALYSIS_ABSENT_DISCLOSURE,
     SYSTEM_ANALYSIS_ABSENT_TOOLTIP,
     SYSTEM_ANALYSIS_DISCLOSURE,
     SYSTEM_ANALYSIS_LABEL,
+    ConsolePromptImprovementContext,
+    ConsolePromptImproveView,
     improvement_provider_summary,
 )
-from .console_composer_bar import ComposerDraftSnapshot
+from .console_prompt_mixins_view import ConsolePromptMixinsView
+from .console_prompts_browse import ConsolePromptsBrowse
 from .console_prompts_state import (
     ConsolePromptsState,
     PromptBrowseResult,
@@ -59,6 +61,8 @@ from .console_prompts_state import (
     PromptSource,
 )
 
+if TYPE_CHECKING:
+    from .console_prompt_draft_editor import ConsolePromptDraftEditor
 
 _PER_PAGE = 10
 _OUTCOME_FIRST_OPTIONAL_BLOCK_IDS = frozenset(
@@ -193,7 +197,7 @@ class ConsolePromptsModal(
 ):
     """One responsive modal shell with internal prompt-workbench modes."""
 
-    MODES = ("browse", "edit", "improve", "recipe")
+    MODES = ("browse", "edit", "improve", "recipe", "draft_edit", "mixins")
 
     DEFAULT_CSS = """
     ConsolePromptsModal { align: center middle; }
@@ -230,7 +234,8 @@ class ConsolePromptsModal(
         improve_unavailable_reason: str = "",
         configure_provider: Callable[[], Any] | None = None,
         improvement_context: ConsolePromptImprovementContext | Any | None = None,
-        initial_mode: Literal["browse", "improve"] = "browse",
+        initial_mode: Literal["browse", "improve", "mixins"] = "browse",
+        mixin_flow: Any | None = None,
         activate_improvement_context: Callable[[], Any] | None = None,
         capture_manual_resolution: Callable[[], Any] | None = None,
         build_improvement_snapshot: Callable[..., Any] | None = None,
@@ -241,9 +246,20 @@ class ConsolePromptsModal(
         retry_improvement_persistence: Callable[[ConsolePromptsResult], Any]
         | None = None,
         open_library_prompt: Callable[[PromptSource, str], Any] | None = None,
+        update_draft: Callable[..., Any] | None = None,
+        delete_draft: Callable[..., Any] | None = None,
+        insert_draft: Callable[[str], Any] | None = None,
+        list_draft_collections: Callable[[], Any] | None = None,
+        assign_draft_collection: Callable[..., Any] | None = None,
+        initial_source: PromptSource = "local",
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self._mixin_generation = 0
+        self._mixin_flow = mixin_flow
+        self._mixin_save_worker = None
+        # A leave held for an in-flight save, with the editor draft it saw.
+        self._mixin_leave_after_save: tuple[Callable[[], Any], Any] | None = None
         self._capabilities = capabilities
         self._list_page = list_page
         self._search = search
@@ -260,16 +276,26 @@ class ConsolePromptsModal(
         self._apply_improvement_result = apply_improvement_result
         self._retry_improvement_persistence = retry_improvement_persistence
         self._open_library_prompt = open_library_prompt
-        if initial_mode not in {"browse", "improve"}:
+        self._update_draft = update_draft
+        self._delete_draft = delete_draft
+        self._insert_draft = insert_draft
+        self._list_draft_collections = list_draft_collections
+        self._assign_draft_collection = assign_draft_collection
+        if initial_mode not in {"browse", "improve", "mixins"}:
             raise ValueError(f"Unsupported initial Prompt mode: {initial_mode}")
-        self.state = ConsolePromptsState(mode_stack=(initial_mode,))
+        if initial_source not in {"local", "server", "draft_shelf"}:
+            raise ValueError(f"Unsupported initial Prompt source: {initial_source}")
+        self.state = ConsolePromptsState(
+            mode_stack=(initial_mode,), source=initial_source
+        )
         self.browse_result = PromptBrowseResult(
-            source="local", items=(), page=1, total_pages=1, total_items=0
+            source=initial_source, items=(), page=1, total_pages=1, total_items=0
         )
         self._capabilities_by_source: dict[str, object] = {}
         self._debounce_timer: Timer | None = None
         self._editor_state: PromptBlockEditorState | None = None
         self._selected_record: Mapping[str, Any] | None = None
+        self._draft_collection_options: tuple[tuple[str, int], ...] = ()
         self._decoded: DecodedPromptArtifact | None = None
         self._compatibility_state = ""
         self._request_counter = 0
@@ -318,11 +344,13 @@ class ConsolePromptsModal(
                 yield (
                     self._improve_widget()
                     if self.state.mode == "improve"
+                    else Static("Loading mix-ins…")
+                    if self.state.mode == "mixins"
                     else self._browse_widget()
                 )
             with Vertical(id="console-prompts-dirty-guard"):
                 yield Static(
-                    "Unsaved block changes would be lost. Keep editing, or discard them and go back.",
+                    "Unsaved changes would be lost. Keep editing, or discard them and go back.",
                     markup=False,
                 )
                 with Horizontal():
@@ -332,6 +360,340 @@ class ConsolePromptsModal(
                 yield Button("Back", id="console-prompts-back")
                 yield Button("Close", id="console-prompts-close")
 
+    def _mixin_enabled_count(self) -> int | None:
+        if self._mixin_flow is None:
+            return None
+        try:
+            return sum(
+                row.enabled
+                for row in self._mixin_flow.service.preferences(
+                    self._mixin_flow.session_id
+                ).entries
+            )
+        except Exception:  # noqa: BLE001 - unavailable choices must not masquerade as empty.
+            return None
+
+    def _mixin_ui_current(self, generation: int, view=None) -> bool:
+        if (
+            not self.is_mounted
+            or self.state.mode != "mixins"
+            or self._mixin_generation != generation
+        ):
+            return False
+        views = self.query(ConsolePromptMixinsView)
+        return view is None or bool(views and views.first() is view)
+
+    @staticmethod
+    def _mixin_editor_snapshot(view):
+        editors = view.query("PromptMixinEditor") if view is not None else ()
+        editor = editors.first() if editors else None
+        return editor, editor.read_draft() if editor is not None else None
+
+    async def _refresh_mixins(self, *, query=None, page=None):
+        if self.state.mode != "mixins" or not self.is_mounted:
+            return None
+        views = self.query(ConsolePromptMixinsView)
+        prior_view = views.first() if views else None
+        if prior_view is not None and prior_view.dirty:
+            return None
+        self._mixin_generation += 1
+        generation = self._mixin_generation
+        editor_snapshot = self._mixin_editor_snapshot(prior_view)
+        body = self.query_one("#console-prompts-body", Vertical)
+        try:
+            projection = await self._mixin_flow.project(query=query, page=page)
+        except Exception:  # noqa: BLE001 - stale ownership cannot mutate another chat.
+            if (
+                not self._mixin_ui_current(generation, prior_view)
+                or self._mixin_editor_snapshot(prior_view) != editor_snapshot
+            ):
+                return None
+            await body.remove_children()
+            if self._mixin_ui_current(generation):
+                await body.mount(
+                    Static(
+                        "Mix-ins unavailable or chat changed. Close and reopen Prompts.",
+                        markup=False,
+                    )
+                )
+            return None
+        if (
+            not self._mixin_ui_current(generation, prior_view)
+            or self._mixin_editor_snapshot(prior_view) != editor_snapshot
+        ):
+            return None
+        await body.remove_children()
+        if not self._mixin_ui_current(generation):
+            return None
+        view = ConsolePromptMixinsView(projection)
+        await body.mount(view)
+        return view if self._mixin_ui_current(generation, view) else None
+
+    @on(ConsolePromptsBrowse.MixinsRequested)
+    def _open_mixins(self) -> None:
+        self.run_worker(
+            self.enter_mode("mixins"), exclusive=True, group="console-mixins"
+        )
+
+    @on(ConsolePromptMixinsView.BrowseRequested)
+    async def _mixins_browse(self) -> None:
+        if self._holds_dirty_edit():
+            self._show_dirty_guard()
+            return
+        if self._defer_mixin_leave(self._mixins_browse):
+            return
+        await self.enter_mode("browse")
+        await self.reload_browse()
+
+    @on(ConsolePromptMixinsView.RefreshRequested)
+    def _mixins_refresh(self, event) -> None:
+        if self._holds_dirty_edit():
+            self._show_dirty_guard()
+            return
+        if self._mixin_save_in_flight():
+            self._show_mixin_saving()
+            return
+        self.run_worker(
+            self._refresh_mixins(query=event.query, page=event.page),
+            exclusive=True,
+            group="console-mixins",
+        )
+
+    @on(ConsolePromptMixinsView.IntentRequested)
+    def _mixins_intent(self, event) -> None:
+        dirty = self._holds_dirty_edit()
+        if dirty or self._mixin_save_in_flight():
+            views = self.query(ConsolePromptMixinsView)
+            if views:
+                self._restore_mixin_enabled(views.first())
+            if dirty:
+                self._show_dirty_guard()
+            else:
+                self._show_mixin_saving()
+            return
+        self.run_worker(
+            self._apply_mixin_intent(event.intent),
+            exclusive=True,
+            group="console-mixins",
+        )
+
+    async def _apply_mixin_intent(self, intent) -> None:
+        views = self.query(ConsolePromptMixinsView)
+        if not self._mixin_ui_current(self._mixin_generation) or not views:
+            return
+        view = views.first()
+        generation = self._mixin_generation
+        editor_snapshot = self._mixin_editor_snapshot(view)
+        try:
+            if intent.action == "inspect":
+                record, definition = await self._mixin_flow.inspect(intent)
+                if (
+                    not self._mixin_ui_current(generation, view)
+                    or self._mixin_editor_snapshot(view) != editor_snapshot
+                ):
+                    return
+                self._mixin_editor_intent = intent
+                await view.show_editor(
+                    record,
+                    definition,
+                    is_current=lambda: self._mixin_ui_current(generation, view),
+                )
+                return
+            await self._mixin_flow.apply(intent)
+            if not self._mixin_ui_current(generation, view):
+                return
+            self._restore_mixin_enabled(view)
+            refreshed = await self._refresh_mixins()
+            if refreshed is None:
+                return
+            projection = refreshed.projection
+            index = next(
+                (
+                    i
+                    for i, row in enumerate(projection.preferences.entries)
+                    if row.source == intent.source
+                ),
+                None,
+            )
+            if index is not None:
+                self._focus_widget(f"console-mixin-enabled-{index}")
+            else:
+                self._focus_widget("console-mixins-library")
+        except Exception:  # noqa: BLE001 - show bounded recovery without source text.
+            if not self._mixin_ui_current(generation, view):
+                return
+            self._restore_mixin_enabled(view)
+            view.show_status(
+                "Mix-in unavailable or choices changed. Close and reopen Prompts to retry."
+            )
+
+    def _restore_mixin_enabled(self, view) -> None:
+        session = self._mixin_flow.service.store._sessions.get(
+            view.projection.session_id
+        )
+        if (
+            session is not None
+            and session.incarnation_id == view.projection.incarnation_id
+        ):
+            preferences = session.prompt_mixin_preferences.preferences
+            if preferences is not None:
+                view.restore_enabled(preferences)
+
+    def _mixin_save_in_flight(self) -> bool:
+        """Whether a mix-in Save is still running (TASK-38686).
+
+        Its write runs in a thread. Save, Preview, Refresh and every mix-in
+        intent (add, toggle, move, remove, inspect) start exclusive
+        "console-mixins" workers, which would cancel it after the write lands
+        and skip the preference reconcile and the editor's saved state.
+        """
+        worker = self._mixin_save_worker
+        return worker is not None and not worker.is_finished
+
+    def _show_mixin_saving(self) -> None:
+        views = self.query(ConsolePromptMixinsView)
+        if views:
+            views.first().show_status("Saving Library changes…")
+
+    def _defer_mixin_leave(self, leave: Callable[[], Any]) -> bool:
+        """Hold a leave from Mix-ins until its save finishes (TASK-38748).
+
+        Dismissing the modal cancels its workers, and reopening Mix-ins from
+        Browse starts an exclusive one; either would cancel the save after
+        its write lands.
+        """
+        if not self._mixin_save_in_flight():
+            return False
+        self._mixin_leave_after_save = (leave, self._mixin_draft())
+        self._show_mixin_saving()
+        return True
+
+    def _mixin_draft(self) -> Any:
+        views = self.query(ConsolePromptMixinsView)
+        return self._mixin_editor_snapshot(views.first() if views else None)[1]
+
+    async def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        if event.worker is self._mixin_save_worker and event.worker.is_finished:
+            from tldw_chatbook.Widgets.quit_while_working import forget_quit_refusal
+
+            forget_quit_refusal(self)
+            await self._finish_mixin_leave()
+
+    def on_screen_resume(self) -> None:
+        if self._mixin_leave_after_save is not None:
+            self.call_next(self._finish_mixin_leave)
+
+    async def _finish_mixin_leave(self) -> None:
+        """Run a held leave once its save succeeded; StateChanged and resume both call it."""
+        worker = self._mixin_save_worker
+        if worker is None or not worker.is_finished:
+            return
+        if worker.state is not WorkerState.SUCCESS or worker.result is not True:
+            # A failed save keeps the edit and its failure copy on screen.
+            self._mixin_leave_after_save = None
+            return
+        # Covered (Ctrl+Q's question): keep the leave for on_screen_resume.
+        if self.app.screen is not self:
+            return
+        pending, self._mixin_leave_after_save = self._mixin_leave_after_save, None
+        if pending is None:
+            return
+        leave, draft = pending
+        current = self._mixin_draft()
+        if current is not None and current != draft:
+            return  # typed after the leave: the newer text wins
+        await _maybe_await(leave())
+
+    @on(ConsolePromptMixinsView.SaveRequested)
+    def _mixins_save(self) -> None:
+        if not self._mixin_save_in_flight():
+            self._mixin_save_worker = self.run_worker(
+                self._save_mixin_editor(), exclusive=True, group="console-mixins"
+            )
+        self._show_mixin_saving()
+
+    async def _save_mixin_editor(self) -> bool:
+        """Save the open mix-in editor; True once the editor holds the saved record."""
+        from ..Prompts.prompt_mixin_editor import PromptMixinEditor
+
+        views = self.query(ConsolePromptMixinsView)
+        if not self._mixin_ui_current(self._mixin_generation) or not views:
+            return False
+        view = views.first()
+        generation = self._mixin_generation
+        editor = view.query_one(PromptMixinEditor)
+        submitted = editor.read_draft()
+        intent = self._mixin_editor_intent
+        try:
+            saved = await self._mixin_flow.save(
+                intent, view.editor_record, editor.read_name(), editor.read_definition()
+            )
+            if (
+                not self._mixin_ui_current(generation, view)
+                or self._mixin_editor_snapshot(view)[0] is not editor
+            ):
+                return False
+            view.editor_record = saved
+            view.editor_initial = submitted
+            preferences = self._mixin_flow.service.preferences(intent.session_id)
+            self._mixin_editor_intent = replace(intent, revision=preferences.revision)
+            if editor.read_draft() != submitted:
+                view.show_status(
+                    "Earlier Library edit saved. Newer changes are kept and unsaved; Save Library changes to keep them."
+                )
+                return True
+            await self._refresh_mixins()
+            return True
+        except Exception:  # noqa: BLE001 - validation/conflict keeps the dirty draft.
+            if (
+                not self._mixin_ui_current(generation, view)
+                or self._mixin_editor_snapshot(view)[0] is not editor
+            ):
+                return False
+            view.show_status(
+                "Library changes were not saved. Check Name and Instructions, or reopen after a source/version change. Your edit is kept."
+            )
+            return False
+
+    @on(ConsolePromptMixinsView.PreviewRequested)
+    def _mixins_preview(self) -> None:
+        if self._mixin_save_in_flight():
+            self._show_mixin_saving()
+            return
+        self.run_worker(self._preview_mixins(), exclusive=True, group="console-mixins")
+
+    async def _preview_mixins(self) -> None:
+        views = self.query(ConsolePromptMixinsView)
+        if not self._mixin_ui_current(self._mixin_generation) or not views:
+            return
+        view = views.first()
+        generation = self._mixin_generation
+        try:
+            snapshot, payload = await self._mixin_flow.preview(view.intent("inspect"))
+            if not self._mixin_ui_current(generation, view):
+                return
+            text = "\n\n".join(
+                f"{item.definition.placement.title()} · {item.name} · v{item.record_version}\n{item.definition.body}"
+                for item in (snapshot.items if snapshot is not None else ())
+            )
+            if payload is not None:
+                import json
+
+                text += "\n\nExact next-send preview\n" + json.dumps(
+                    payload.next_send_payload, ensure_ascii=False, indent=2
+                )
+            previews = view.query("#console-mixins-preview-content")
+            if previews:
+                previews.first(Static).update(
+                    text or "No mix-ins. The original payload is unchanged."
+                )
+        except Exception:  # noqa: BLE001 - preview never publishes selection facts.
+            if not self._mixin_ui_current(generation, view):
+                return
+            view.show_status(
+                "Next send mix-ins unavailable. Disable or remove unavailable selections, then preview again."
+            )
+
     def _browse_widget(self) -> ConsolePromptsBrowse:
         return ConsolePromptsBrowse(
             source=self.state.source,
@@ -340,18 +702,24 @@ class ConsolePromptsModal(
             improve_unavailable_reason=self._improve_unavailable_reason,
             can_configure_provider=self._can_offer_provider_recovery(),
             manual_improve_available=self._improvement_context is not None,
+            mixin_count=self._mixin_enabled_count(),
             id="console-prompts-browse",
         )
 
     def on_mount(self) -> None:
         self._apply_in_progress = False
         self._set_responsive(self.app.size.width, self.app.size.height)
-        if self.state.mode == "browse":
+        if self.state.mode == "mixins":
+            self.run_worker(
+                self._refresh_mixins(), exclusive=True, group="console-mixins"
+            )
+        elif self.state.mode == "browse":
             self.run_worker(
                 self.reload_browse(),
                 exclusive=False,
                 group=f"console-prompts-load-{id(self)}",
             )
+            self.call_after_refresh(self._browse_widget_focus_search)
         else:
             self._sync_improve_gates()
             if self._improve_unavailable_reason:
@@ -365,6 +733,7 @@ class ConsolePromptsModal(
         self._set_responsive(event.size.width, event.size.height)
 
     def on_unmount(self) -> None:
+        self._mixin_generation += 1
         if self._debounce_timer is not None:
             self._debounce_timer.stop()
         self._recipe_selecting = False
@@ -398,6 +767,11 @@ class ConsolePromptsModal(
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:
         widget_id = event.widget.id
+        if (
+            self.state.mode == "draft_edit"
+            and widget_id != "console-prompt-draft-delete"
+        ):
+            self._reset_draft_delete_confirmation()
         if not widget_id:
             return
         try:
@@ -419,19 +793,23 @@ class ConsolePromptsModal(
 
     async def enter_mode(
         self, mode: PromptModalMode, *, focus_id: str | None = None
-    ) -> None:
+    ) -> bool:
         if mode not in self.MODES:
             raise ValueError(f"Unsupported prompt modal mode: {mode}")
         if self._recipe_selecting and self.state.mode == "browse" and mode != "browse":
             self._recipe_selecting = False
         self._remember_current_focus()
         self.state = self.state.enter_mode(mode)
+        entered_state = self.state
         await self._mount_mode(mode)
+        if not self.is_mounted or self.state is not entered_state:
+            return False
         self._reset_persistence_retry()
         self.call_after_refresh(
             self._focus_widget,
             focus_id or self.state.focus_for(mode),
         )
+        return True
 
     async def _back_internal(self, *, discard: bool = False) -> None:
         if self._apply_in_progress:
@@ -443,8 +821,10 @@ class ConsolePromptsModal(
             return
         if self._recipe_selecting and self.state.mode == "browse":
             self._recipe_selecting = False
-        if self.state.mode in {"edit", "recipe"} and self.state.dirty and not discard:
+        if self._holds_dirty_edit() and not discard:
             self._show_dirty_guard()
+            return
+        if self._defer_mixin_leave(lambda: self._back_internal(discard=discard)):
             return
         if len(self.state.mode_stack) == 1:
             self.dismiss(None)
@@ -457,12 +837,15 @@ class ConsolePromptsModal(
         self.call_after_refresh(self._focus_widget, focus_id)
 
     async def _mount_mode(self, mode: PromptModalMode) -> None:
+        self._mixin_generation += 1
         body = self.query_one("#console-prompts-body", Vertical)
         await body.remove_children()
         self.query_one("#console-prompts-location", Static).update(
             self._location_copy(mode)
         )
-        if mode == "browse":
+        if mode == "mixins":
+            await self._refresh_mixins()
+        elif mode == "browse":
             browse = self._browse_widget()
             await body.mount(browse)
             await browse.show_result(self.browse_result, query=self.state.query)
@@ -493,6 +876,17 @@ class ConsolePromptsModal(
                 self._sync_editor_host_gates(editor)
             else:
                 await self._mount_compatibility(body)
+        elif mode == "draft_edit":
+            from .console_prompt_draft_editor import ConsolePromptDraftEditor
+
+            record = self._selected_record or {}
+            await body.mount(
+                ConsolePromptDraftEditor(
+                    content=str(record.get("content") or ""),
+                    collection_options=self._draft_collection_options,
+                    id="console-prompt-draft-editor",
+                )
+            )
         elif mode == "improve":
             await body.mount(self._improve_widget())
             self._sync_improve_gates()
@@ -500,7 +894,14 @@ class ConsolePromptsModal(
             await self._mount_recipe_choices(body)
 
     def _location_copy(self, mode: PromptModalMode) -> str:
-        parts = ["Prompts", mode.title()]
+        mode_label = (
+            "Draft Shelf"
+            if mode == "draft_edit"
+            else "Mix-ins"
+            if mode == "mixins"
+            else mode.title()
+        )
+        parts = ["Prompts", mode_label]
         if mode == "edit" and self.state.selected_source:
             parts.append(self.state.selected_source.title())
             selected_name = str((self._selected_record or {}).get("name") or "").strip()
@@ -511,6 +912,12 @@ class ConsolePromptsModal(
             if self.state.working_copy_unsaved:
                 parts.append("Unsaved working copy")
         return " / ".join(parts)
+
+    def _browse_widget_focus_search(self) -> None:
+        try:
+            self.query_one(ConsolePromptsBrowse).focus_search()
+        except NoMatches:
+            return
 
     def _can_offer_provider_recovery(self) -> bool:
         """Return whether the current blocker is repairable in provider settings."""
@@ -611,8 +1018,8 @@ class ConsolePromptsModal(
 
     def _supports_structured_save(self, artifact_type: str) -> bool:
         source = self.state.selected_source or self.state.source
-        capabilities = self.state.selected_capabilities or self._capabilities_by_source.get(
-            source
+        capabilities = (
+            self.state.selected_capabilities or self._capabilities_by_source.get(source)
         )
         if capabilities is None:
             return False
@@ -657,7 +1064,7 @@ class ConsolePromptsModal(
             and self.state.selected_source
             and self._decoded is not None
             and self._decoded.artifact_type == "prompt"
-            and self._decoded.definition is not None
+            and isinstance(self._decoded.definition, BlockArtifactDefinition)
         )
         if can_apply_saved_prompt:
             return
@@ -711,6 +1118,7 @@ class ConsolePromptsModal(
         self.state = self.state.with_source(source)
         await self._clear_cross_source_results(source)
         await self.reload_browse(token_already_started=True)
+        self._browse_widget_focus_search()
 
     async def _clear_cross_source_results(self, source: PromptSource) -> None:
         if self.browse_result.source == source:
@@ -745,6 +1153,13 @@ class ConsolePromptsModal(
             if not query:
                 raw = await _maybe_await(self._list_page(source, self.state.page))
                 result = self._normalize_list_result(raw, source, self.state.page)
+                if result.total_items > 0 and result.page > result.total_pages:
+                    if not self.state.accepts(token, source):
+                        return
+                    fallback_page = result.total_pages
+                    self.state = self.state.with_page(fallback_page)
+                    raw = await _maybe_await(self._list_page(source, fallback_page))
+                    result = self._normalize_list_result(raw, source, fallback_page)
             else:
                 raw = await _maybe_await(self._search(source, query))
                 result = self._normalize_search_result(raw, source)
@@ -791,45 +1206,63 @@ class ConsolePromptsModal(
             return raw
         if isinstance(raw, Mapping):
             items_value = raw.get("items", ())
+            raw_total = raw.get("total_items", len(items_value))
         else:
             items_value = raw or ()
+            raw_total = len(items_value)
         items = tuple(item for item in items_value if isinstance(item, Mapping))
+        total_items = (
+            raw_total
+            if type(raw_total) is int and raw_total >= len(items)
+            else len(items)
+        )
         return PromptBrowseResult(
             source=source,
             items=items,
             page=1,
             total_pages=1,
-            total_items=len(items),
+            total_items=total_items,
         )
 
     def _show_browse_error(
         self, exc: Exception, *, source: PromptSource, query: str
     ) -> None:
         browse = self.query_one(ConsolePromptsBrowse)
+        source_label = "Draft Shelf" if source == "draft_shelf" else source.title()
         if query:
             message = (
-                f"Search failed for {source.title()} — results were not changed. "
+                f"Search failed for {source_label} — results were not changed. "
                 "Retry, change the query, or switch source."
             )
         elif "unavailable" in str(exc).lower() or isinstance(exc, ValueError):
             message = (
-                f"{source.title()} Prompt source is unavailable — its Library cannot be shown. "
+                f"{source_label} is unavailable — its items cannot be shown. "
                 "Retry or switch source."
             )
         else:
             message = (
-                f"{source.title()} Prompt Library failed to load — no items were replaced. "
+                f"{source_label} failed to load — no items were replaced. "
                 "Retry or switch source."
             )
         browse.show_status(message, retry=True)
 
     async def open_artifact(self, identifier: str) -> None:
         source = self.state.source
+        source_label = "Draft Shelf" if source == "draft_shelf" else source.title()
         self.state = self.state.begin_detail(identifier)
         detail_token = self.state.detail_token
+        generation = self._mixin_generation
+
+        def current() -> bool:
+            return (
+                self.is_mounted
+                and self._mixin_generation == generation
+                and self.state.accepts_detail(detail_token, source, identifier)
+            )
+
         browse = self.query_one(ConsolePromptsBrowse)
         browse.show_status(
-            f"Loading latest {source.title()} detail before editing…",
+            f"Loading latest {source_label} detail before editing…",
             retry=False,
         )
         try:
@@ -842,7 +1275,7 @@ class ConsolePromptsModal(
             if capabilities is None:
                 capabilities = await _maybe_await(self._capabilities(source))
         except Exception:
-            if not self.state.accepts_detail(detail_token, source, identifier):
+            if not current():
                 return
             browse.show_status(
                 "The selected artifact was changed or deleted before its latest detail could be loaded — Retry the Library or choose another item.",
@@ -850,7 +1283,28 @@ class ConsolePromptsModal(
             )
             return
 
-        if not self.state.accepts_detail(detail_token, source, identifier):
+        if not current():
+            return
+
+        if source == "draft_shelf":
+            collection_options = await self._load_draft_collections()
+            if not current():
+                return
+            self._selected_record = record
+            self._decoded = None
+            self._editor_state = None
+            self._draft_collection_options = collection_options
+            self.state = (
+                self.state.select(
+                    identity=identity,
+                    version=_record_version(record),
+                    source=source,
+                    capabilities=capabilities,
+                )
+                .as_unsaved_copy(False)
+                .with_dirty(False)
+            )
+            await self.enter_mode("draft_edit", focus_id="console-prompt-draft-content")
             return
 
         try:
@@ -866,18 +1320,68 @@ class ConsolePromptsModal(
                 compatibility_stale=False,
             )
 
+        if (
+            decoded.state == "supported_v3"
+            and self._mixin_flow is not None
+            and not self._recipe_selecting
+        ):
+            from ...Chat.console_prompt_mixins import MixinSourceRef
+            from ...Prompt_Management.prompt_scope_service import PromptCapabilityError
+            from .console_prompt_mixins_view import MixinWorkbenchIntent
+
+            try:
+                source_identity = self._mixin_flow.scope.mixin_source_identity(
+                    mode=source
+                )
+            except PromptCapabilityError:
+                browse.show_status(
+                    f"{source_label} cannot capture Mix-ins for chat. Keep browsing, or choose a source with snapshot reads.",
+                    retry=False,
+                )
+                return
+            if not await self.enter_mode("mixins"):
+                return
+            views = list(self.query(ConsolePromptMixinsView))
+            if not views or views[0].projection is None:
+                return
+            view = views[0]
+            try:
+                current_identity = self._mixin_flow.scope.mixin_source_identity(
+                    mode=source
+                )
+            except PromptCapabilityError:
+                view.show_status("Mix-in source changed. Return to Browse and retry.")
+                return
+            if source_identity[0] != current_identity[0] or any(
+                old is not new
+                for old, new in zip(source_identity[1:], current_identity[1:])
+            ):
+                view.show_status("Mix-in source changed. Return to Browse and retry.")
+                return
+            authority = source_identity[0]
+            intent = MixinWorkbenchIntent(
+                view.projection.session_id,
+                view.projection.incarnation_id,
+                view.projection.preferences.revision,
+                "inspect",
+                MixinSourceRef(authority, source, record["uuid"]),
+            )
+            await self._apply_mixin_intent(intent)
+            return
+
         if self._recipe_selecting:
             if (
                 decoded.state != "supported_v2"
                 or decoded.artifact_type != "recipe"
-                or decoded.definition is None
+                or not isinstance(decoded.definition, BlockArtifactDefinition)
             ):
                 browse.show_status(
                     "Choose a supported schema-v2 Recipe for this structured flow.",
                     retry=False,
                 )
                 return
-            await self._capture_manual_apply_target()
+            if not await self._capture_manual_apply_target(is_current=current):
+                return
             self._recipe_selecting = False
             self._recipe_source = source
             self._recipe_source_id = identity
@@ -890,6 +1394,12 @@ class ConsolePromptsModal(
             await self._mount_recipe_editor(decoded.definition)
             return
 
+        if (
+            decoded.state == "supported_v2"
+            and decoded.artifact_type == "prompt"
+            and not await self._capture_manual_apply_target(is_current=current)
+        ):
+            return
         self._selected_record = record
         self._decoded = decoded
         self.state = self.state.select(
@@ -898,13 +1408,13 @@ class ConsolePromptsModal(
             source=source,
             capabilities=capabilities,
         )
-        if decoded.state == "supported_v2" and decoded.definition is not None:
+        if decoded.state == "supported_v2" and isinstance(
+            decoded.definition, BlockArtifactDefinition
+        ):
             definition = decoded.definition
             unsaved = decoded.artifact_type == "recipe"
             if unsaved:
                 definition = replace(definition, kind="block_prompt")
-            else:
-                await self._capture_manual_apply_target()
             self._editor_state = PromptBlockEditorState.from_definition(
                 artifact_type="prompt", definition=definition
             )
@@ -929,18 +1439,54 @@ class ConsolePromptsModal(
         self._compatibility_state = decoded.state.replace("_", " ")
         await self.enter_mode("edit")
 
-    async def _capture_manual_apply_target(self) -> None:
-        """Pin the provider resolution used to guard a later manual Apply."""
+    async def _load_draft_collections(self) -> tuple[tuple[str, int], ...]:
+        """Return optional local collection choices for draft promotion."""
 
-        self._manual_apply_resolution = None
-        if self._capture_manual_resolution is None:
-            return
+        if self._list_draft_collections is None:
+            return ()
         try:
-            self._manual_apply_resolution = await _maybe_await(
-                self._capture_manual_resolution()
+            raw = await _maybe_await(self._list_draft_collections())
+        except Exception:  # noqa: BLE001 - collection choices are optional recovery
+            return ()
+        if isinstance(raw, Mapping):
+            values = raw.get("collections", raw.get("items", ()))
+        else:
+            values = raw or ()
+        options: list[tuple[str, int]] = []
+        for item in values:
+            if not isinstance(item, Mapping):
+                continue
+            collection_id = item.get("collection_id", item.get("id"))
+            if type(collection_id) is not int or collection_id < 1:
+                continue
+            name = str(item.get("display_name") or item.get("name") or "").strip()
+            if name:
+                options.append((name, collection_id))
+        return tuple(options)
+
+    async def _capture_manual_apply_target(
+        self, *, is_current: Callable[[], bool] | None = None
+    ) -> bool:
+        """Publish a manual target only while the requesting navigation owns it."""
+
+        generation, source = self._mixin_generation, self.state.source
+        current = is_current or (
+            lambda: (
+                self.is_mounted
+                and self._mixin_generation == generation
+                and self.state.source == source
             )
+        )
+        resolution = None
+        try:
+            if self._capture_manual_resolution is not None:
+                resolution = await _maybe_await(self._capture_manual_resolution())
         except Exception:
-            self._manual_apply_resolution = None
+            resolution = None
+        if not current():
+            return False
+        self._manual_apply_resolution = resolution
+        return True
 
     def mark_dirty(self) -> None:
         self.state = self.state.with_dirty(True)
@@ -1390,7 +1936,10 @@ class ConsolePromptsModal(
                 return
             kind = str(getattr(outcome, "kind", "applied"))
             if kind == "applied":
-                if not self.dismiss_safe_once(result):
+                # Covered (Ctrl+Q's quit-anyway question, say), the close is
+                # kept and finished once this modal is on top again; until
+                # then it says the apply landed (TASK-33622.15).
+                if not self.dismiss_safe_once_when_on_top(result):
                     self._set_improvement_status("Applied to the Console.")
                 return
             if kind == "persistence_failed":
@@ -1624,12 +2173,11 @@ class ConsolePromptsModal(
                 "#console-prompts-recipe-save-confirmation-panel", Vertical
             )
             confirmation.display = False
-            open_library = self.query_one(
-                "#console-prompts-open-saved-recipe", Button
-            )
+            open_library = self.query_one("#console-prompts-open-saved-recipe", Button)
             open_library.can_focus = False
 
     def _show_dirty_guard(self) -> None:
+        self._mixin_leave_after_save = None  # asking again replaces a waiting leave
         guard = self.query_one("#console-prompts-dirty-guard", Vertical)
         if guard.display:
             return
@@ -1643,6 +2191,7 @@ class ConsolePromptsModal(
         guard.display = False
 
     def _keep_editing(self) -> None:
+        self._mixin_leave_after_save = None
         self._hide_dirty_guard()
         self.call_after_refresh(
             self._focus_widget,
@@ -1663,16 +2212,69 @@ class ConsolePromptsModal(
             return
         if self._improvement_is_cancelling():
             return
-        if self.state.mode in {"edit", "recipe"} and self.state.dirty:
+        if self._holds_dirty_edit():
             self._show_dirty_guard()
             return
+        if self._defer_mixin_leave(self._request_close):
+            return
         self.dismiss_safe_once(None)
+
+    def _holds_dirty_edit(self) -> bool:
+        """Whether closing now would discard edits -- the dirty guard's test."""
+        if self.state.mode == "mixins":
+            views = self.query(ConsolePromptMixinsView)
+            return bool(views and views.first().dirty)
+        return self.state.mode in {"edit", "recipe", "draft_edit"} and bool(
+            self.state.dirty
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Ask before Ctrl+Q discards an unsaved edit (TASK-33622.10).
+
+        Asks exactly where the close guard would: the quit flow consults the
+        open modal first, and quitting must not skip what Escape honours.
+        An apply in flight refuses, as Close does: quitting under it would
+        drop the reviewed prompt before it reaches the Console (a repeated
+        Ctrl+Q asks instead, ``refuse_quit_while_working``). A mix-in Library
+        save in flight refuses the same way, since a leave waits for it. An
+        improvement request needs no stop -- Close cancels it unasked, which
+        is what quitting does.
+
+        Returns:
+            True to let the quit proceed; False to keep editing.
+        """
+        if self._apply_in_progress:
+            from tldw_chatbook.Widgets.quit_while_working import (
+                refuse_quit_while_working,
+            )
+
+            return await refuse_quit_while_working(
+                self, "Still applying changes to the Console."
+            )
+        if self._mixin_save_in_flight():
+            from tldw_chatbook.Widgets.quit_while_working import (
+                refuse_quit_while_working,
+            )
+
+            return await refuse_quit_while_working(self, "Still saving Library changes.")
+        if not self._holds_dirty_edit():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Your prompt edits are not saved."
+        )
 
     async def _perform_safe_cancel(self, *, source: str) -> None:
         guard = self.query_one("#console-prompts-dirty-guard", Vertical)
         if guard.display:
             if source == "escape":
                 self._keep_editing()
+            return
+        if source == "escape" and self.state.mode == "draft_edit":
+            await self._back_internal()
             return
         self._request_close()
 
@@ -1738,11 +2340,32 @@ class ConsolePromptsModal(
         await self.reload_browse()
 
     @on(ConsolePromptsBrowse.ArtifactSelected)
-    async def _artifact_requested(
-        self, event: ConsolePromptsBrowse.ArtifactSelected
-    ) -> None:
+    def _artifact_requested(self, event: ConsolePromptsBrowse.ArtifactSelected) -> None:
         event.stop()
-        await self.open_artifact(event.identifier)
+        self.run_worker(
+            self.open_artifact(event.identifier),
+            exclusive=True,
+            group="console-prompts-artifact",
+        )
+
+    @on(TextArea.Changed, "#console-prompt-draft-content")
+    def _draft_content_changed(self, event: TextArea.Changed) -> None:
+        event.stop()
+        self.mark_dirty()
+        try:
+            self._draft_editor().reset_delete_confirmation()
+        except NoMatches:
+            pass
+
+    @on(Input.Changed, "#console-prompt-draft-library-name")
+    def _draft_library_name_changed(self, event: Input.Changed) -> None:
+        del event
+        self._reset_draft_delete_confirmation()
+
+    @on(Select.Changed, "#console-prompt-draft-library-collection")
+    def _draft_library_collection_changed(self, event: Select.Changed) -> None:
+        del event
+        self._reset_draft_delete_confirmation()
 
     @on(PromptBlockEditor.BlockFieldChanged)
     def _block_changed(self, event: PromptBlockEditor.BlockFieldChanged) -> None:
@@ -1806,7 +2429,7 @@ class ConsolePromptsModal(
                 self.state.working_copy_unsaved
                 or decoded is None
                 or decoded.artifact_type != "prompt"
-                or decoded.definition is None
+                or not isinstance(decoded.definition, BlockArtifactDefinition)
                 or source is None
                 or identity is None
             ):
@@ -2021,6 +2644,205 @@ class ConsolePromptsModal(
         self._sync_editor_host_gates()
         self.notify("Prompt saved.")
 
+    def _selected_draft_target(self) -> tuple[int, int]:
+        """Return the selected draft's local ID and reviewed version."""
+
+        record = self._selected_record or {}
+        draft_id = record.get("draft_id")
+        version = self.state.selected_version
+        if type(draft_id) is not int or draft_id < 1 or type(version) is not int:
+            raise ValueError("The selected draft is no longer available.")
+        return draft_id, version
+
+    def _reset_draft_delete_confirmation(self) -> None:
+        """Disarm hard deletion after any non-delete editor interaction."""
+
+        try:
+            self._draft_editor().reset_delete_confirmation()
+        except NoMatches:
+            pass
+
+    def _draft_editor(self) -> ConsolePromptDraftEditor:
+        """Return the first-use Draft Shelf editor mounted for edit mode."""
+        from .console_prompt_draft_editor import ConsolePromptDraftEditor
+
+        return self.query_one(ConsolePromptDraftEditor)
+
+    def _replace_cached_draft_row(self, updated: Mapping[str, Any]) -> None:
+        """Keep the shelf row truthful when returning after an in-place update."""
+
+        selected_identity = self.state.selected_identity
+        if not selected_identity or self.browse_result.source != "draft_shelf":
+            return
+        replaced = False
+        items: list[Mapping[str, Any]] = []
+        for item in self.browse_result.items:
+            try:
+                matches = _record_identifier(item) == selected_identity
+            except ValueError:
+                matches = False
+            if matches:
+                items.append(updated)
+                replaced = True
+            else:
+                items.append(item)
+        if replaced:
+            self.browse_result = replace(self.browse_result, items=tuple(items))
+
+    async def _update_selected_draft(self) -> None:
+        editor = self._draft_editor()
+        editor.reset_delete_confirmation()
+        if self._update_draft is None:
+            editor.show_status("Draft update is unavailable.", error=True)
+            return
+        content = editor.content
+        if not content.strip():
+            editor.show_status("A saved draft cannot be empty.", error=True)
+            return
+        try:
+            draft_id, version = self._selected_draft_target()
+            raw = await _maybe_await(
+                self._update_draft(
+                    draft_id=draft_id,
+                    content=content,
+                    expected_version=version,
+                )
+            )
+            if not isinstance(raw, Mapping):
+                raise TypeError("Draft update did not return the saved revision.")
+            updated = dict(raw)
+            updated_version = _record_version(updated)
+            if updated_version is None:
+                raise ValueError("Draft update did not return a version.")
+        except Exception as exc:  # noqa: BLE001 - surface backend refusal in-place
+            editor.show_status(
+                str(exc).strip()
+                or "Draft update failed. Reload the shelf and try again.",
+                error=True,
+            )
+            return
+        self._replace_cached_draft_row(updated)
+        self._selected_record = updated
+        self.state = self.state.select(
+            identity=_record_identifier(updated),
+            version=updated_version,
+            source="draft_shelf",
+            capabilities=self.state.selected_capabilities,
+        ).with_dirty(False)
+        editor.show_status("Draft updated.")
+
+    async def _insert_selected_draft(self) -> None:
+        editor = self._draft_editor()
+        editor.reset_delete_confirmation()
+        if self._insert_draft is None:
+            editor.show_status("Insert is unavailable.", error=True)
+            return
+        try:
+            inserted = await _maybe_await(self._insert_draft(editor.content))
+        except Exception:  # noqa: BLE001 - keep editor and composer intact on refusal
+            editor.show_status(
+                "The draft could not be inserted. The composer was unchanged.",
+                error=True,
+            )
+            return
+        if not inserted:
+            editor.show_status(
+                "The active Console changed. Reopen the shelf and try again.",
+                error=True,
+            )
+            return
+        self.state = self.state.with_dirty(False)
+        self.dismiss_safe_once(None)
+
+    async def _delete_selected_draft(self) -> None:
+        editor = self._draft_editor()
+        if not editor.delete_armed:
+            editor.arm_delete()
+            return
+        if self._delete_draft is None:
+            editor.reset_delete_confirmation()
+            editor.show_status("Draft deletion is unavailable.", error=True)
+            return
+        try:
+            draft_id, version = self._selected_draft_target()
+            deleted = await _maybe_await(
+                self._delete_draft(
+                    draft_id=draft_id,
+                    expected_version=version,
+                )
+            )
+            if deleted is not True:
+                raise ValueError("Draft deletion was not confirmed.")
+        except Exception as exc:  # noqa: BLE001 - surface backend refusal in-place
+            editor.reset_delete_confirmation()
+            editor.show_status(
+                str(exc).strip()
+                or "Draft deletion failed. Reload the shelf and try again.",
+                error=True,
+            )
+            return
+        self.state = self.state.with_dirty(False).go_back().begin_search()
+        await self._mount_mode("browse")
+        await self.reload_browse(token_already_started=True)
+        self.call_after_refresh(self._browse_widget_focus_search)
+
+    async def _promote_selected_draft(self) -> None:
+        editor = self._draft_editor()
+        editor.reset_delete_confirmation()
+        name = editor.library_name
+        if not name:
+            editor.show_status(
+                "Add a Prompt name before saving to Library.", error=True
+            )
+            return
+        if not editor.content.strip():
+            editor.show_status(
+                "Draft content must contain non-whitespace text before saving to Library.",
+                error=True,
+            )
+            return
+        try:
+            saved = await _maybe_await(
+                self._save(
+                    source="local",
+                    name=name,
+                    system_prompt="",
+                    user_prompt=editor.content,
+                    artifact_type="prompt",
+                    prompt_format="legacy",
+                )
+            )
+            if not isinstance(saved, Mapping):
+                raise TypeError("Library save did not return the new Prompt.")
+            prompt_id = saved.get("local_id")
+            if type(prompt_id) is not int:
+                raw_id = saved.get("id")
+                prompt_id = int(raw_id) if str(raw_id or "").isdecimal() else None
+            if type(prompt_id) is not int or prompt_id < 1:
+                raise ValueError("Library save did not return a local Prompt ID.")
+        except Exception as exc:  # noqa: BLE001 - preserve draft on Library failure
+            editor.show_status(
+                str(exc).strip() or "The Prompt could not be saved to Library.",
+                error=True,
+            )
+            return
+        collection_id = editor.selected_collection_id
+        if collection_id is not None and self._assign_draft_collection is not None:
+            try:
+                await _maybe_await(
+                    self._assign_draft_collection(
+                        prompt_id=prompt_id,
+                        collection_ids=(collection_id,),
+                    )
+                )
+            except Exception:  # noqa: BLE001 - Prompt save already committed
+                editor.show_status(
+                    "Prompt saved to Library, but collection assignment failed.",
+                    error=True,
+                )
+                return
+        editor.show_status("Prompt saved to Library. The Draft Shelf copy was kept.")
+
     def _show_recipe_saved_confirmation(self, saved: Any) -> None:
         """Expose the Library destination when a saved Recipe has an identity."""
 
@@ -2031,9 +2853,7 @@ class ConsolePromptsModal(
             confirmation = self.query_one(
                 "#console-prompts-recipe-save-confirmation", Static
             )
-            open_library = self.query_one(
-                "#console-prompts-open-saved-recipe", Button
-            )
+            open_library = self.query_one("#console-prompts-open-saved-recipe", Button)
         except NoMatches:
             return
         record = dict(saved) if isinstance(saved, Mapping) else {}
@@ -2078,7 +2898,19 @@ class ConsolePromptsModal(
     @on(Button.Pressed)
     async def _shell_button(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
-        if button_id == "console-prompts-back":
+        if button_id == "console-prompt-draft-update":
+            event.stop()
+            await self._update_selected_draft()
+        elif button_id == "console-prompt-draft-insert":
+            event.stop()
+            await self._insert_selected_draft()
+        elif button_id == "console-prompt-draft-delete":
+            event.stop()
+            await self._delete_selected_draft()
+        elif button_id == "console-prompt-draft-promote":
+            event.stop()
+            await self._promote_selected_draft()
+        elif button_id == "console-prompts-back":
             event.stop()
             await self._back_internal()
         elif button_id == "console-prompts-close":

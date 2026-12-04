@@ -108,7 +108,11 @@ class _ConnectSession:
     server_info: dict[str, Any] = {}
     server_capabilities: dict[str, Any] = {}
 
-    def __init__(self, process: _Process, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+    def __init__(self, process: _Process, *,
+        client_name: str,
+        request_timeout_seconds: float = 10.0,
+        server_request_dispatcher: object | None = None,
+    ) -> None:
         self.process = process
         self._on_transport_failure: Callable[[], Any] | None = None
 
@@ -123,9 +127,13 @@ class _ConnectSession:
 def _bare_connection(
     process: object | None = None,
 ) -> client_module._StdioJSONRPCConnection:
+    from tldw_chatbook.MCP.protocol_profiles import protocol_profile
+
     connection = client_module._StdioJSONRPCConnection.__new__(
         client_module._StdioJSONRPCConnection
     )
+    connection.profile = protocol_profile(client_module._MCP_PROTOCOL_VERSION)
+    connection._producer_lifetime = client_module.ProducerLifetime()
     connection.process = process or _Process()
     connection._request_ids = count(1)
     connection._pending_requests = {}
@@ -160,9 +168,7 @@ def _item(item_key: str, value: str) -> dict[str, Any]:
 def _scripted_connection(
     responder: Callable[[int, str, dict[str, Any]], dict[str, Any]],
 ) -> tuple[client_module._StdioJSONRPCConnection, list[tuple[str, dict[str, Any]]]]:
-    connection = client_module._StdioJSONRPCConnection.__new__(
-        client_module._StdioJSONRPCConnection
-    )
+    connection = _bare_connection()
     requests: list[tuple[str, dict[str, Any]]] = []
 
     async def request(
@@ -209,9 +215,7 @@ def _assert_client_error(error: BaseException, expected_message: str) -> None:
 async def test_initialize_rejects_unexpected_protocol_version_without_payload_leakage(
     protocol_version: object,
 ) -> None:
-    connection = client_module._StdioJSONRPCConnection.__new__(
-        client_module._StdioJSONRPCConnection
-    )
+    connection = _bare_connection()
     connection.client_name = "test-client"
 
     async def request(_method: str, _params: dict[str, Any]) -> dict[str, Any]:
@@ -238,7 +242,11 @@ async def test_init_failure_retains_private_owner_until_retry_reaps_child(
     created_session: object | None = None
 
     class Session:
-        def __init__(self, created_process: object, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, created_process: object, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             nonlocal created_session
             assert created_process is process
             assert client_name == "pending-init-client"
@@ -298,7 +306,11 @@ async def test_discovery_does_not_publish_half_initialized_session(
         server_info: dict[str, Any] = {}
         server_capabilities: dict[str, Any] = {}
 
-        def __init__(self, created_process: object, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, created_process: object, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             assert created_process is process
             self.process = created_process
 
@@ -451,7 +463,11 @@ async def test_pending_transport_failure_reaps_without_publication(
         server_info: dict[str, Any] = {}
         server_capabilities: dict[str, Any] = {}
 
-        def __init__(self, created_process: object, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, created_process: object, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             assert created_process is process
             self.process = created_process
             self._on_transport_failure: Callable[[], Any] | None = None
@@ -557,7 +573,11 @@ async def test_same_id_collision_during_failed_init_retains_retryable_owner(
         return process
 
     class Session:
-        def __init__(self, process: _Process, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, process: _Process, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             self.process = process
 
         async def initialize(self) -> None:
@@ -780,7 +800,11 @@ async def test_connect_cancellation_closes_child_and_removes_partial_session(
         server_info: dict[str, Any] = {}
         server_capabilities: dict[str, Any] = {}
 
-        def __init__(self, created_process: object, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, created_process: object, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             assert created_process is process
             assert client_name == "cancel-client"
             self.process = created_process
@@ -851,7 +875,11 @@ async def test_connect_cancellation_forces_hung_cleanup_and_removes_state(
         server_info: dict[str, Any] = {}
         server_capabilities: dict[str, Any] = {}
 
-        def __init__(self, created_process: object, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, created_process: object, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             assert created_process is process
             self.process = created_process
 
@@ -1533,7 +1561,11 @@ async def test_connect_uses_one_deadline_and_cleans_near_timeout_child(
         server_info: dict[str, Any] = {}
         server_capabilities: dict[str, Any] = {}
 
-        def __init__(self, created_process: object, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, created_process: object, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             assert created_process is process
             self.process = created_process
 
@@ -2419,7 +2451,11 @@ async def test_connect_cancellation_retains_pending_owner_when_reap_fails(
     logged: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
     class Session:
-        def __init__(self, created_process: object, *, client_name: str, server_request_dispatcher: object | None = None) -> None:
+        def __init__(self, created_process: object, *,
+            client_name: str,
+            request_timeout_seconds: float = 10.0,
+            server_request_dispatcher: object | None = None,
+        ) -> None:
             assert created_process is process
             self.process = created_process
 
@@ -3104,7 +3140,7 @@ async def test_high_level_resource_read_preserves_exact_metadata_key_and_copies_
                 _meta=metadata,
             )
 
-    client = client_module.MCPClient.__new__(client_module.MCPClient)
+    client = client_module.MCPClient()
     client.sessions = {"server": Session()}  # type: ignore[dict-item]
 
     result = await client.read_resource("server", "note://1")
@@ -3131,7 +3167,7 @@ async def test_high_level_resource_read_rejects_invalid_metadata_without_payload
             assert resource_uri == "note://1"
             return SimpleNamespace(contents=[], _meta="private-metadata")
 
-    client = client_module.MCPClient.__new__(client_module.MCPClient)
+    client = client_module.MCPClient()
     client.sessions = {"server": Session()}  # type: ignore[dict-item]
 
     result = await client.read_resource("server", "note://1")

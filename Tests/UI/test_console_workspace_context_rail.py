@@ -20,7 +20,9 @@ from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from Tests.UI.test_console_workspace_action_row_geometry import (
     StyledConsoleHarness,
 )
-from Tests.UI.test_destination_shells import _wait_for_selector
+from Tests.UI.test_destination_shells import (
+    _wait_for_selector as _wait_for_mounted_selector,
+)
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
@@ -117,6 +119,49 @@ async def _wait_for_condition(pilot, predicate, *, timeout: float = 1.0) -> None
             return
         await pilot.pause(0.05)
     assert predicate()
+
+
+async def _wait_for_console_startup_settled(console, pilot) -> None:
+    """Wait until the Console's startup work has run, so a test's state stays put.
+
+    TASK-42148. The Console's startup work (its first native sync, the
+    persisted-row and workspace-files refresh workers) ends by pushing the
+    screen's own workspace state into the rail. A state a test pushes before
+    that lands is replaced. Under load that took the marker off the Chats
+    header, the test's workspace out of the tree, and pointed the first row's
+    action menu at the screen's own row. The signal is the screen's own
+    (``console_pending_startup_work``, TASK-42475), empty on two checks in a
+    row (a finishing worker can start another).
+    """
+
+    deadline = time.monotonic() + 15.0
+    quiet_checks = 0
+    while quiet_checks < 2:
+        pending = console.console_pending_startup_work()
+        if pending and time.monotonic() > deadline:
+            raise AssertionError(f"Console startup work still pending: {pending}")
+        quiet_checks = 0 if pending else quiet_checks + 1
+        await pilot.pause(0.05)
+
+
+def _hold_workspace_state(console, state):
+    """Make the screen's own workspace syncs publish ``state``, and return it.
+
+    TASK-42148. Startup is not the only producer. The workspace-files
+    availability refresh starts whenever a state build finds its 1 s cache
+    expired, and its completion syncs the screen's state into the rail: in
+    a loaded run one landed about 20 ms after startup had settled and
+    replaced the test's rows. No ready signal rules that out, so a test
+    that pushes a hand-built state hands it to the screen's builder too.
+    """
+    console._workspace._build_console_workspace_context_state = lambda: state
+    return state
+
+
+async def _wait_for_selector(console, pilot, selector: str) -> None:
+    """Wait for ``selector`` on the Console, then for its startup work to settle."""
+    await _wait_for_mounted_selector(console, pilot, selector)
+    await _wait_for_console_startup_settled(console, pilot)
 
 
 async def _wait_for_production_chat_screen(
@@ -403,7 +448,9 @@ async def test_flat_conversations_has_no_cross_owner_starred_aggregate(request) 
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
 
         # The old cross-owner Starred aggregate is retired. The flat row does
@@ -457,7 +504,9 @@ async def test_console_workspace_context_mounts_native_tree_without_legacy_group
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
 
         assert len(console.query("#console-workspace-tree")) == 1
@@ -478,10 +527,6 @@ async def test_console_f1_exposes_full_selected_tree_label_and_complete_grammar(
     async with host.run_test(size=(160, 44)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-workspace-tree")
-        # Let initial reminder/persisted-row refreshes finish before installing
-        # this test's synthetic projection for the help-panel assertion.
-        await console.workers.wait_for_complete()
-        await pilot.pause()
         rail = console.query_one("#console-left-rail")
         state = replace(
             _base_grouped_workspace_state(),
@@ -494,7 +539,9 @@ async def test_console_f1_exposes_full_selected_tree_label_and_complete_grammar(
                 ),
             ),
         )
-        rail.sync_workspace_context(state)
+        rail.sync_workspace_context(
+            _hold_workspace_state(console, state)
+        )
         await pilot.pause()
         tree = console.query_one(ConsoleWorkspaceTree)
         tree.move_cursor(tree.workspace_nodes["workspace-1"])
@@ -534,14 +581,17 @@ async def test_console_f1_renders_markup_looking_selected_label_literally(
         await _wait_for_selector(console, pilot, "#console-workspace-tree")
         rail = console.query_one("#console-left-rail")
         rail.sync_workspace_context(
-            replace(
-                _base_grouped_workspace_state(),
-                workspace_tree=(
-                    WorkspaceTreeWorkspace(
-                        workspace_id="workspace-1",
-                        label=raw,
-                        conversations=(),
-                        next_cursor=None,
+            _hold_workspace_state(
+                console,
+                replace(
+                    _base_grouped_workspace_state(),
+                    workspace_tree=(
+                        WorkspaceTreeWorkspace(
+                            workspace_id="workspace-1",
+                            label=raw,
+                            conversations=(),
+                            next_cursor=None,
+                        ),
                     ),
                 ),
             )
@@ -573,14 +623,17 @@ async def test_console_f1_tolerates_missing_tree_context_snapshot(request) -> No
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-workspace-tree")
         console.query_one("#console-left-rail").sync_workspace_context(
-            replace(
-                _base_grouped_workspace_state(),
-                workspace_tree=(
-                    WorkspaceTreeWorkspace(
-                        workspace_id="workspace-1",
-                        label="Workspace 1",
-                        conversations=(),
-                        next_cursor=None,
+            _hold_workspace_state(
+                console,
+                replace(
+                    _base_grouped_workspace_state(),
+                    workspace_tree=(
+                        WorkspaceTreeWorkspace(
+                            workspace_id="workspace-1",
+                            label="Workspace 1",
+                            conversations=(),
+                            next_cursor=None,
+                        ),
                     ),
                 ),
             )
@@ -627,7 +680,9 @@ async def test_zero_result_workspace_search_stays_editable_and_initializes_witho
             workspace_query="older",
         )
 
-        console.query_one("#console-left-rail").sync_workspace_context(state)
+        console.query_one("#console-left-rail").sync_workspace_context(
+            _hold_workspace_state(console, state)
+        )
         await pilot.pause()
 
         search = console.query_one("#console-workspace-search", Input)
@@ -715,11 +770,14 @@ async def test_expanded_chats_section_capped_row_marker_surfaces_on_header(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
         tray.sync_state(
-            _base_grouped_workspace_state(
-                rows=_chat_rows_with_marker_at(
-                    marked_index,
-                    "●",
-                    count=CONSOLE_CONVERSATION_BROWSER_GROUP_ROW_LIMIT + 3,
+            _hold_workspace_state(
+                console,
+                _base_grouped_workspace_state(
+                    rows=_chat_rows_with_marker_at(
+                        marked_index,
+                        "●",
+                        count=CONSOLE_CONVERSATION_BROWSER_GROUP_ROW_LIMIT + 3,
+                    ),
                 ),
             )
         )
@@ -753,11 +811,14 @@ async def test_expanded_chats_section_visible_row_marker_has_no_header_echo(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
         tray.sync_state(
-            _base_grouped_workspace_state(
-                rows=_chat_rows_with_marker_at(
-                    2,  # well within the cap
-                    "●",
-                    count=CONSOLE_CONVERSATION_BROWSER_GROUP_ROW_LIMIT + 3,
+            _hold_workspace_state(
+                console,
+                _base_grouped_workspace_state(
+                    rows=_chat_rows_with_marker_at(
+                        2,  # well within the cap
+                        "●",
+                        count=CONSOLE_CONVERSATION_BROWSER_GROUP_ROW_LIMIT + 3,
+                    ),
                 ),
             )
         )
@@ -788,13 +849,16 @@ async def test_collapsed_chats_section_header_shows_aggregate_unchanged(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
         tray.sync_state(
-            _base_grouped_workspace_state(
-                rows=_chat_rows_with_marker_at(
-                    marked_index,
-                    "●",
-                    count=CONSOLE_CONVERSATION_BROWSER_GROUP_ROW_LIMIT + 3,
+            _hold_workspace_state(
+                console,
+                _base_grouped_workspace_state(
+                    rows=_chat_rows_with_marker_at(
+                        marked_index,
+                        "●",
+                        count=CONSOLE_CONVERSATION_BROWSER_GROUP_ROW_LIMIT + 3,
+                    ),
+                    group_collapse_preferences={"section:chats": True},
                 ),
-                group_collapse_preferences={"section:chats": True},
             )
         )
         await pilot.pause()
@@ -825,13 +889,17 @@ async def test_rail_title_budget_scales_with_terminal_width(request) -> None:
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
         narrow_budget = tray._browser_title_budget()
 
         await pilot.resize_terminal(260, 60)
         await pilot.pause()
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
         wide_budget = tray._browser_title_budget()
 
@@ -875,7 +943,9 @@ async def test_on_resize_alone_regrows_wrap_budget_within_one_pause(request) -> 
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
 
         narrow_row_width = tray._row_content_width
@@ -973,7 +1043,9 @@ async def test_sync_state_schedules_exactly_one_deferred_fit_pass(
         monkeypatch.setattr(tray, "call_later", _call_later_spy)
         monkeypatch.setattr(tray, "set_timer", _set_timer_spy)
 
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
 
         # No call_later fan-out and no set_timer scroll-restore hop -- the
         # old two-hop-plus-timer shape this pins against regressing to.
@@ -1011,7 +1083,9 @@ async def test_console_conversation_star_uses_recognizable_star_glyphs(request):
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
 
         for star in console.query(".console-conversation-star"):
@@ -1037,7 +1111,9 @@ async def test_console_conversation_star_press_confirms_the_toggle(request):
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
 
         # TASK-23200 replaced the per-row star button with an asterisk that
@@ -1098,7 +1174,9 @@ async def test_console_conversation_star_confirms_an_untitled_conversation(reque
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state())
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state())
+        )
         await pilot.pause()
 
         # See the sibling test: the star button became the row action menu's
@@ -1163,7 +1241,11 @@ async def test_row_actions_stay_reachable_when_local_marks_are_unavailable(
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state(marks_available=False))
+        tray.sync_state(
+            _hold_workspace_state(
+                console, _base_grouped_workspace_state(marks_available=False)
+            )
+        )
         await pilot.pause()
 
         openers = list(console.query(".console-conversation-actions"))
@@ -1196,7 +1278,11 @@ async def test_console_workspace_context_search_controls_keep_stable_ids(
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state(query="planning"))
+        tray.sync_state(
+            _hold_workspace_state(
+                console, _base_grouped_workspace_state(query="planning")
+            )
+        )
         await pilot.pause()
 
         search = console.query_one("#console-workspace-conversation-search", Input)
@@ -1589,7 +1675,11 @@ async def test_console_workspace_selector_is_compact_plain_status_row(request) -
         if not console._current_console_rail_state().workspace_open:
             console._toggle_console_rail_section("workspace")
         for _ in range(100):
-            if console.query_one("#console-active-workspace").region.height:
+            # TASK-42148: the toggle's state build can start a files-
+            # availability refresh, whose sync recomposes this tray; mid-
+            # recompose the row is briefly absent, which query_one raised on.
+            rows = console.query("#console-active-workspace")
+            if any(row.region.height for row in rows):
                 break
             await pilot.pause(0.01)
 
@@ -1673,7 +1763,9 @@ async def test_conversation_row_shows_placeholder_when_no_active_conversation(
         # active conversation.
         state = _base_grouped_workspace_state()
         assert state.scope_label == ""
-        tray.sync_state(state)
+        tray.sync_state(
+            _hold_workspace_state(console, state)
+        )
         await pilot.pause()
 
         assert not console.query("#console-active-scope"), (
@@ -2225,7 +2317,11 @@ async def test_conversation_row_renders_custom_icon_in_right_action_slot(request
         # open it so the row geometry is actually laid out.
         console._set_console_rail_preference(left_open=True)
         await pilot.pause()
-        tray.sync_state(_base_grouped_workspace_state(rows=(decorated, plain)))
+        tray.sync_state(
+            _hold_workspace_state(
+                console, _base_grouped_workspace_state(rows=(decorated, plain))
+            )
+        )
         await pilot.pause()
 
         controls = list(console.query(".console-conversation-actions"))
@@ -2290,7 +2386,9 @@ async def test_conversation_right_action_geometry_stays_contained(request):
         # open it so the row geometry is actually laid out.
         console._set_console_rail_preference(left_open=True)
         await pilot.pause()
-        tray.sync_state(_base_grouped_workspace_state(rows=(row,)))
+        tray.sync_state(
+            _hold_workspace_state(console, _base_grouped_workspace_state(rows=(row,)))
+        )
         await pilot.pause()
 
         screen_width = console.size.width
@@ -2348,7 +2446,11 @@ async def test_conversation_action_ascii_mode_substitutes(request):
             tray = console.query_one(
                 "#console-workspace-context", ConsoleWorkspaceContextTray
             )
-            tray.sync_state(_base_grouped_workspace_state(rows=(decorated, plain)))
+            tray.sync_state(
+                _hold_workspace_state(
+                    console, _base_grouped_workspace_state(rows=(decorated, plain))
+                )
+            )
             await pilot.pause()
 
             labels = {
@@ -2385,7 +2487,11 @@ async def test_unpersisted_native_row_keeps_combined_menu_available(request):
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state(rows=(native,)))
+        tray.sync_state(
+            _hold_workspace_state(
+                console, _base_grouped_workspace_state(rows=(native,))
+            )
+        )
         await pilot.pause()
 
         control = console.query_one("#console-conversation-actions-0", Button)
@@ -2418,7 +2524,11 @@ async def test_combined_menu_change_appearance_opens_picker_with_saved_identity(
         tray = console.query_one(
             "#console-workspace-context", ConsoleWorkspaceContextTray
         )
-        tray.sync_state(_base_grouped_workspace_state(rows=(decorated,)))
+        tray.sync_state(
+            _hold_workspace_state(
+                console, _base_grouped_workspace_state(rows=(decorated,))
+            )
+        )
         await pilot.pause()
 
         control = console.query_one("#console-conversation-actions-0", Button)
@@ -2445,3 +2555,101 @@ async def test_combined_menu_change_appearance_opens_picker_with_saved_identity(
                 "color": "#a78bfa",
             }
         ]
+
+
+# ---------------------------------------------------------------------------
+# TASK-18924: Chats date dividers
+# ---------------------------------------------------------------------------
+
+from datetime import datetime, timedelta, timezone as _timezone_utc
+
+from tldw_chatbook.Widgets.Console.console_workspace_context import (
+    _CONVERSATION_BROWSER_HEADER_HEIGHT,
+)
+
+
+def _divider_browser_state():
+    """Two rows: one touched minutes ago, one 30 days old."""
+    now = datetime.now(_timezone_utc.utc)
+    return _base_grouped_workspace_state(
+        rows=(
+            _browser_row(
+                "conv-today",
+                "Fresh chat",
+                scope_type="global",
+                workspace_id=None,
+                workspace_label="Chats",
+                updated_sort=now.isoformat(),
+            ),
+            _browser_row(
+                "conv-old",
+                "Ancient chat",
+                scope_type="global",
+                workspace_id=None,
+                workspace_label="Chats",
+                updated_sort=(now - timedelta(days=30)).isoformat(),
+            ),
+        )
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_conversation_browser_renders_date_dividers(request) -> None:
+    app = _build_test_app()
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(200, 50)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-workspace-context")
+        tray = console.query_one(
+            "#console-workspace-context", ConsoleWorkspaceContextTray
+        )
+        tray.sync_state(
+            _hold_workspace_state(console, _divider_browser_state())
+        )
+        await pilot.pause()
+
+        assert _static_plain(
+            console, "#console-conversation-browser-divider-chats-0"
+        ) == "Today"
+        assert _static_plain(
+            console, "#console-conversation-browser-divider-chats-1"
+        ) == "Older"
+
+        # The divider carries the dim-copy styling plus its marker class.
+        today_divider = console.query_one(
+            "#console-conversation-browser-divider-chats-0", Static
+        )
+        assert "console-conversation-browser-date-divider" in today_divider.classes
+        assert "console-workspace-empty-copy" in today_divider.classes
+
+        # Both conversation rows still render (dividers add, never replace).
+        row_keys = {
+            button.id for button in console.query(".console-workspace-conversation-row")
+        }
+        assert row_keys == {
+            "console-workspace-conversation-0",
+            "console-workspace-conversation-1",
+        }
+
+
+def test_conversation_browser_list_height_accounts_for_dividers() -> None:
+    browser = _divider_browser_state().conversation_browser
+    section = browser.sections[0]
+    assert [index for index, _ in section.date_dividers] == [0, 1]
+    rows_height = ConsoleWorkspaceContextTray._conversation_browser_rows_height(
+        section.rows, 40
+    )
+    total = ConsoleWorkspaceContextTray._conversation_browser_list_height(
+        browser, 40, 60
+    )
+    # header + rows + one line per divider.
+    assert total == (
+        _CONVERSATION_BROWSER_HEADER_HEIGHT + rows_height + len(section.date_dividers)
+    )
+
+
+def test_conversation_browser_date_divider_styles_are_declared() -> None:
+    css = Path("tldw_chatbook/css/features/_console.tcss").read_text(encoding="utf-8")
+    assert ".console-conversation-browser-date-divider {" in css

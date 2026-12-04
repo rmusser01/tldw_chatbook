@@ -15,11 +15,16 @@ into `ScreenStateStore`, and `_restore_native_console_state` rebuilds the
 store from THAT payload and never re-reads ChaChaNotes -- so a headless
 (DB-only) writer is invisible and divergent at remount.
 
+The snapshot is gone since: the app-owned runtime's store carries the history,
+and leaving Console detaches its view without shutting the controller down
+(TASK-41059). The regression tests are in `test_console_store_continuity.py`.
+
 Everything here runs through the REAL navigation API
 (`app.handle_screen_navigation(NavigateToScreen(...))`), the real
 `ChatScreen`, a real on-disk ChaChaNotes DB, and the production
 `ChatPersistenceService` for the out-of-band appends.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -33,6 +38,9 @@ from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
 from Tests.Chat.test_console_fleet_wake import _RecordingWakeGateway
+
+# The app factory reads the config that collection bound (TASK-32908).
+pytestmark = pytest.mark.bootstrap_profile
 
 HEADLESS_SYSTEM = "HEADLESS-SYSTEM-ROW-P1"
 HEADLESS_ASSISTANT = "HEADLESS-ASSISTANT-ROW-P1"
@@ -97,8 +105,12 @@ async def test_probe_p1_db_rows_written_while_console_is_unmounted(tmp_path):
         await pilot.pause()
         findings.append(f"after nav-away screen={type(app.screen).__name__}")
         assert chat not in app.screen_stack, "Console must actually unmount"
-        assert controller._shutdown_requested.is_set(), (
-            "leaving Console must shut the controller down"
+        # Since b7dd8e53f2 (2026-09-08) leaving Console only detaches its view.
+        assert controller is app.console_runtime.chat_controller, (
+            "the app-owned controller must outlive the Console screen"
+        )
+        assert not controller._shutdown_requested.is_set(), (
+            "leaving Console must not shut the controller down"
         )
 
         # ---- append rows to the conversation with NO Console mounted ----
@@ -130,7 +142,7 @@ async def test_probe_p1_db_rows_written_while_console_is_unmounted(tmp_path):
         await pilot.pause()
         chat2 = app.screen
         assert isinstance(chat2, ChatScreen), type(chat2).__name__
-        assert chat2 is not chat, "screens are never cached"
+        assert chat2 is not chat, "the probe's own screen was never installed"
         await _wait_for_selector(chat2, pilot, "#console-native-composer")
 
         store2 = chat2._console_chat_store
@@ -149,8 +161,7 @@ async def test_probe_p1_db_rows_written_while_console_is_unmounted(tmp_path):
 
         # ...and in the actual rendered DOM?
         dom_text = " ".join(
-            str(getattr(node, "renderable", ""))
-            for node in chat2.query("*")
+            str(getattr(node, "renderable", "")) for node in chat2.query("*")
         )
         findings.append(
             "(a-dom) headless rows in rendered widgets: "
@@ -160,9 +171,7 @@ async def test_probe_p1_db_rows_written_while_console_is_unmounted(tmp_path):
 
         # (b) are they in the next send's provider payload?
         controller2 = chat2._ensure_console_chat_controller()
-        session2 = next(
-            s for s in store2.sessions() if s.id == session_id
-        )
+        session2 = next(s for s in store2.sessions() if s.id == session_id)
         findings.append(
             "post-return session persisted_conversation_id="
             f"{session2.persisted_conversation_id}"
@@ -286,9 +295,7 @@ async def test_probe_p1_variant_headless_writer_also_moves_the_active_leaf(tmp_p
         chat2 = app.screen
         await _wait_for_selector(chat2, pilot, "#console-native-composer")
         store2 = chat2._console_chat_store
-        restored = "\n".join(
-            m.content for m in store2.messages_for_session(session_id)
-        )
+        restored = "\n".join(m.content for m in store2.messages_for_session(session_id))
         findings.append(
             "headless rows in the restored transcript (leaf maintained): "
             f"system={HEADLESS_SYSTEM in restored} "
@@ -369,9 +376,7 @@ async def test_probe_p1_control_rows_written_while_console_is_mounted(tmp_path):
         )
         gateway.payloads.clear()
         await controller.submit_draft("second user message", session_id=session_id)
-        payload_text = "\n".join(
-            str(m["content"]) for m in gateway.payloads[-1]
-        )
+        payload_text = "\n".join(str(m["content"]) for m in gateway.payloads[-1])
         findings.append(
             "mounted-Console DB append visible in the next payload: "
             f"{HEADLESS_ASSISTANT in payload_text}"

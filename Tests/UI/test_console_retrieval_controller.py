@@ -10,7 +10,9 @@ from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.rag_scope import RagScope, ScopeItem
+from tldw_chatbook.DB.Client_Media_DB_v2 import fetch_keywords_for_media_batch
 from tldw_chatbook.UI.Console_Modules.retrieval import ConsoleRetrievalController
+from Tests.app_services_doubles import with_alias_services
 
 
 def _controller() -> tuple[ConsoleRetrievalController, SimpleNamespace]:
@@ -29,7 +31,7 @@ def _controller() -> tuple[ConsoleRetrievalController, SimpleNamespace]:
         return state.sync_result
 
     controller = ConsoleRetrievalController(
-        app_instance=SimpleNamespace(),
+        app_instance=with_alias_services(SimpleNamespace()),
         active_native_session=lambda: None,
         current_conversation_id=lambda: None,
         clear_evidence_sent_notice=lambda: None,
@@ -83,7 +85,7 @@ def test_retrieval_status_vocabulary_is_controller_owned() -> None:
     assert controller._console_rag_source_status(None) == "not staged"
     assert (
         controller._console_rag_source_status(None, sent_source_count=2)
-        == "sent with the last message · 2 sources"
+        == "attached to the last message · 2 sources"
     )
     assert (
         controller._console_rag_source_status(searching)
@@ -121,6 +123,51 @@ def test_retrieval_controller_owns_no_automatic_placeholder_cleanup() -> None:
     controller, _state = _controller()
 
     assert not hasattr(controller, "_clear_console_auto_rag_placeholder")
+
+
+class _MediaVocabulary:
+    def get_keyword_usage_stats(self):
+        return [{"keyword": "from-media", "usage_count": 1}]
+
+
+class _NotesVocabulary:
+    def list_keywords(self, *, limit):
+        return [{"id": 1, "keyword": "from-notes"}]
+
+    def get_notes_for_keyword(self, keyword_id, *, limit):
+        return [{"id": "note-1"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("media_db", [_MediaVocabulary(), None])
+async def test_scope_picker_listers_get_the_bundles_services_and_databases(
+    media_db,
+) -> None:
+    """A wrong or missing object would only empty the picker (TASK-38726)."""
+    controller, _state = _controller()
+    notes_db, media_scope, notes_scope = _NotesVocabulary(), object(), object()
+    controller.app_instance = SimpleNamespace(
+        notes_user_id="notes-user",
+        services=SimpleNamespace(
+            storage=SimpleNamespace(media=media_db, chachanotes=notes_db),
+            media=SimpleNamespace(scope=media_scope),
+            notes=SimpleNamespace(scope=notes_scope),
+        ),
+    )
+
+    media, notes, tags = controller._console_scope_picker_listers()
+
+    assert media._service is media_scope
+    fetch = media._fetch_keywords
+    assert (fetch and (fetch.func, fetch.args)) == (
+        media_db and (fetch_keywords_for_media_batch, (media_db,))
+    )
+    assert notes._db is notes_db
+    assert notes._service is notes_scope
+    assert notes._user_id == "notes-user"
+    assert {tag.tag for tag in await tags("")} == (
+        {"from-notes"} if media_db is None else {"from-media", "from-notes"}
+    )
 
 
 @pytest.mark.asyncio

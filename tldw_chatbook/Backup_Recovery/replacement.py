@@ -10,7 +10,7 @@ import hashlib
 import json
 import stat
 import zipfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace as _replace
 from pathlib import Path
 from threading import Event
@@ -48,6 +48,11 @@ from .publication import (
     _recorded_config_scopes,
     _rollback_sources,
     _safety_source_matches,
+)
+from .purge_preservation import (
+    guard_replacement,
+    verify_incoming_proof,
+    verify_rollback_proof,
 )
 from .restore_plan import RestorePlan, recheck_targets
 from .sqlite_validation import validated_schema_version
@@ -218,9 +223,10 @@ def _checked_originals(plan, journal, session):
         entries = normalized_originals(
             Inventory(tuple(entries), True, plan.target_fingerprint, ())
         ).items
-        directories = {
-            item.path: item for item in entries if item.status == "included_directory"
-        }
+        directories = {}
+        for item in entries:
+            if item.status == "included_directory":
+                directories.setdefault(item.path, []).append(item)
         normalized = []
         for item in entries:
             info = os.stat(item.path, follow_symlinks=False)
@@ -238,13 +244,44 @@ def _checked_originals(plan, journal, session):
                 )
             elif ancestors:
                 root = min(ancestors, key=lambda path: len(path.parts))
+                roots = directories[root]
+                if item.status == "included_directory" and item.path == root:
+                    roots = [item]
+                elif len(roots) > 1:
+                    roots = [
+                        row
+                        for row in roots
+                        if item.metadata is not None
+                        and item.metadata.root_id
+                        in {
+                            row.logical_id,
+                            row.metadata.root_id if row.metadata else None,
+                        }
+                    ]
+                if len(roots) != 1:
+                    raise ValueError("rollback_inventory_incomplete")
+                root_item = roots[0]
+                parents = directories.get(item.path.parent, [])
+                if len(parents) > 1:
+                    parents = [
+                        row
+                        for row in parents
+                        if item.metadata is not None
+                        and item.metadata.parent_id == row.logical_id
+                        and row.metadata is not None
+                        and row.metadata.root_id
+                        in {
+                            root_item.logical_id,
+                            root_item.metadata.root_id if root_item.metadata else None,
+                        }
+                    ]
+                    if len(parents) != 1:
+                        raise ValueError("rollback_inventory_incomplete")
                 meta = FileMetadata(
                     1,
-                    directories[root].logical_id,
+                    root_item.logical_id,
                     item.path.relative_to(root).as_posix() if item.path != root else "",
-                    directories[item.path.parent].logical_id
-                    if item.path.parent in directories
-                    else None,
+                    parents[0].logical_id if parents else None,
                     "directory" if stat.S_ISDIR(info.st_mode) else "file",
                     stat.S_IMODE(info.st_mode),
                     info.st_mtime_ns,
@@ -338,6 +375,7 @@ def capture_verify_rollback(
     create_private_directory(stage / "payload")
     owners = {owner.owner_id: owner for owner in install_adapters()}
     staged, aliases, versions, physical = [], {}, {}, {}
+    total = 0
     captured = {}
     raw_originals = {}
     entries = [item for item in inventory.items if item.status == "included"]
@@ -392,11 +430,9 @@ def capture_verify_rollback(
             staged.append((item, path))
             if item.shared_group:
                 aliases.setdefault(item.shared_group, []).append(item.logical_id)
-            total = sum(os.stat(path).st_size for _, path in staged)
-            if (
-                total > limits.expanded_bytes
-                or os.stat(path).st_size > limits.member_bytes
-            ):
+            size = os.stat(path).st_size
+            total += size
+            if total > limits.expanded_bytes or size > limits.member_bytes:
                 raise ValueError("rollback_capture_limit")
             require_capacity({stage: total, destination.parent: total * 5})
         from .rag_projection_validation import validate_groups
@@ -409,7 +445,15 @@ def capture_verify_rollback(
         rebound = _replace(
             inventory, items=tuple(_replace(item, path=path) for item, path in staged)
         )
-        issues = process_credentials(stage, rebound, mode="rollback", encrypted=True)
+        from .credentials import profile_credential_scopes
+
+        issues = process_credentials(
+            stage,
+            rebound,
+            mode="rollback",
+            encrypted=True,
+            profile_scopes=profile_credential_scopes(plan.target),
+        )
         if set(issues) != set(acknowledged_credential_issues):
             raise RollbackCredentialReviewRequired(issues)
         material = stage / "credential-recovery.json"
@@ -729,14 +773,27 @@ def _first_binding_scope_available(inventory):
 
 
 def _first_binding_inventory(plan, selector):
-    """Rediscover one actual current profile, never an imported source locator."""
-    from .inventory import discover
+    """Prove the reviewed local census before binding one current profile."""
+    from .inventory import classify_entries, discover
     from .storage_admission import _preview_reads
 
     recheck_targets(plan)
     install_adapters()
+    selectors = tuple(
+        sorted(
+            {
+                item.path
+                for item in plan.target.items
+                if item.owner == "config"
+                and item.status == "included"
+                and item.path is not None
+            }
+        )
+    )
+    if selector not in selectors:
+        raise ValueError("replacement_current_scope_changed")
     with _preview_reads():
-        current = discover((selector,))
+        current = discover(selectors)
     if not _first_binding_scope_available(current):
         raise ValueError("replacement_current_scope_unavailable")
     approved = {item.logical_id: item for item in plan.target.items}
@@ -753,7 +810,64 @@ def _first_binding_inventory(plan, selector):
         ) != (previous.owner, previous.path, previous.status, previous.dependencies):
             raise ValueError("replacement_current_scope_changed")
     recheck_targets(plan)
-    return current
+    configs = [
+        item
+        for item in current.items
+        if item.owner == "config" and item.path == selector
+    ]
+    if len(configs) != 1 or (
+        len(configs[0].logical_id.split(":")) != 3
+        or not configs[0].logical_id.startswith("profile:")
+        or not configs[0].logical_id.endswith(":config")
+    ):
+        raise ValueError("replacement_current_scope_changed")
+    prefix = configs[0].logical_id.removesuffix("config")
+    selected = classify_entries(
+        tuple(
+            item
+            for item in current.items
+            if item.logical_id.startswith(prefix)
+            or item.owner == "recovery.control"
+            and item.status == "intentionally_excluded"
+        )
+    )
+    if not _first_binding_scope_available(selected):
+        raise ValueError("replacement_current_scope_unavailable")
+    return selected
+
+
+def _untouched_service_work(path, parent, plan):
+    """TASK-42151: service work beside a config folder this plan leaves alone.
+
+    Without the Settings group nothing maps into the default config folder, so
+    it is no synthetic destination. Its fixed service store and the work under
+    it are still the excluded siblings ``is_preserved_service_container``
+    recognizes, provided nothing the plan places or retires overlaps it.
+    """
+    from .bootstrap import _overlap
+    from .service_storage import is_private_service_work
+
+    return (
+        plan.mode == "replace"
+        and any(
+            item.path is not None
+            and parent in item.path.parents
+            and (item.logical_id, item.path) in plan.preserve
+            and is_private_service_work(path, item)
+            for item in plan.target.items
+        )
+        and parent.is_dir()
+        and not parent.is_symlink()
+        and not any(
+            _overlap(parent, target)
+            for _, target in (
+                *plan.destinations,
+                *plan.restore,
+                *plan.retire,
+                *plan.containers,
+            )
+        )
+    )
 
 
 def _preserved_default_controls(plan, document, parent, protected):
@@ -770,6 +884,7 @@ def _preserved_default_controls(plan, document, parent, protected):
     )
     if not any(
         is_preserved_service_container(path, parent, plan, synthetic=synthetic)
+        or _untouched_service_work(path, parent, plan)
         for path in protected
     ):
         return ()
@@ -837,6 +952,7 @@ def _first_profile_container(
             or path == default_bootstrap_root()
             and path in controls
             or is_preserved_service_container(path, parent, plan, synthetic=True)
+            or _untouched_service_work(path, parent, plan)
         )
 
     configs = [item for item in inventory.items if item.owner == "config"]
@@ -963,9 +1079,12 @@ def _first_profile_container(
             raise ValueError("replacement_config_container_unverified")
         state.append((item.path, item.metadata, info.st_dev, info.st_ino, info.st_mode))
     if user_data:
-        tokens = {f"inode:{dev}:{ino}" for _, _, dev, ino, _ in state}
+        from .bootstrap import identity_view, inode_token_for
+
+        tokens = {inode_token_for(ino) for _, _, _dev, ino, _ in state}
+
         if any(
-            tokens.intersection(entry["historical"])
+            tokens.intersection(identity_view(entry["historical"]))
             for name, entry in registry.items()
             if name not in names or any(name in row["namespaces"] for row in profiles)
         ):
@@ -1239,9 +1358,8 @@ def _ensure_first_bindings(
                 not any(_contains_owned_path(root, item.path) for root in roots)
                 for item in inventories[selector].items
                 if item.path is not None
-                and item.status in {
-                    "included", "included_directory", "missing_required"
-                }
+                and item.status
+                in {"included", "included_directory", "missing_required"}
             ):
                 raise ValueError("replacement_current_scope_changed")
             reader._check(cancel)
@@ -1416,6 +1534,10 @@ def replace(
     if not set(descriptor.get("credential_issues", ())) <= set(
         plan.acknowledged_credential_issues
     ):
+        if descriptor["credential_issues"] == [
+            "credential_isolated_retention_required"
+        ]:
+            raise CaptureReviewRequired(("credential_isolated_retention_required",))
         raise ValueError("credential_omission_acknowledgement_required")
     recheck_targets(plan)
     control_root = lexical_path(control_root)
@@ -1541,7 +1663,10 @@ def replace(
     journal.record_candidate(candidate, plan, archive)
     register_pending(root, operation, names, control_root, selectors)
     authority = admission_authority(root)
-    with authority.maintenance((*names, UNBOUND_NAMESPACE), 30) as session:
+    with (
+        authority.maintenance((*names, UNBOUND_NAMESPACE), 30) as session,
+        ExitStack() as guards,
+    ):
         reader._check(cancel)
         reader.verify_sealed(archive, cancel)
         recheck_targets(plan)
@@ -1559,6 +1684,15 @@ def replace(
             replacement_profiles=identities,
             incoming_credentials=incoming,
         )
+        with journal._locked(exclusive=False) as parent:
+            prepared = _Prepared.model_validate(
+                next(
+                    row.evidence for row in journal._records(parent)
+                    if row.event == "prepared"
+                )
+            )
+        guards.enter_context(guard_replacement(plan, prepared, session))
+        verify_incoming_proof(prepared, cancel)
         rollback = capture_verify_rollback(
             candidate,
             plan,
@@ -1572,6 +1706,8 @@ def replace(
                 issue
                 for issue in plan.acknowledged_credential_issues
                 if issue != "credential_isolated_retention_required"
+                # TASK-40136: locked-restore cases are not safety-copy omissions.
+                and not issue.startswith("credential_personal_context_restore_locked:")
             ),
         )
         reader._check(cancel)
@@ -1579,6 +1715,7 @@ def replace(
             candidate, journal, session=session, cancel=cancel
         )
         reader._check(cancel)
+        _install_personal_context_keys(archive, plan, candidate, cancel)
         publish_candidate(candidate, plan, journal, rollback, session=session)
         try:
             # This held session has now performed the same durable moves that
@@ -1619,8 +1756,26 @@ def replace(
                 _rollback_replacement(
                     journal, prepared, session, check_credentials, recovery_cancel
                 )
+            _forget_personal_context_keys(plan, candidate)
             raise ValueError("replacement_rolled_back") from None
     return operation
+
+
+def _forget_personal_context_keys(plan, candidate):
+    """TASK-40135: after a rollback, delete only the accounts this restore created."""
+    from tldw_chatbook.Personal_Context.recovery import forget_restored_keys
+
+    forget_restored_keys(plan, candidate)
+
+
+def _install_personal_context_keys(archive, plan, candidate, cancel):
+    """TASK-40135: the restored keys' fresh accounts, written before publication."""
+    if any(issue.startswith("personal_context_restore_readable:") for issue in plan.issues):
+        from tldw_chatbook.Personal_Context.recovery import install_restored_keys
+
+        install_restored_keys(
+            archive, reader.verify_sealed(archive, cancel), plan, candidate
+        )
 
 
 def _verify_applied_credentials(candidate, journal, *, session, records):
@@ -2079,8 +2234,13 @@ def _recovery_admission_record(journal, admission_root):
     return names, prepared, records
 
 
-def _recovery_admission_aliases(journal, admission_root, names, roots):
-    """Resolve only missing registered roots inside a checked native move gap."""
+def _recovery_admission_aliases(journal, admission_root, names, roots, *, deleted=()):
+    """Resolve only missing registered roots inside a checked native move gap.
+
+    TASK-42115: a root in ``deleted`` (a deleted file root) that this journal
+    never moved is passed over, not refused; the caller treats it as holding
+    nothing. A root the journal moved keeps the journal's proof.
+    """
     from .journal import _absent, _MoveIntent, _RollbackCredentialPlan
     from .publication import _check_parents, _directory_state, _move_position
 
@@ -2117,6 +2277,11 @@ def _recovery_admission_aliases(journal, admission_root, names, roots):
             for item in prepared.artifacts
             if resolved == Path(item.target) or Path(item.target) in resolved.parents
         ]
+        # Any candidate this journal moved keeps the journal's proof, so
+        # several candidates still refuse below.
+        unmoved = not any(item.logical_id in latest for item in candidates)
+        if unmoved and root in deleted:
+            continue
         if len(candidates) != 1:
             raise ValueError("recovery_root_unverified")
         item = candidates[0]
@@ -2214,16 +2379,25 @@ def _recovery_admission_aliases(journal, admission_root, names, roots):
 
 def _recovery_staging_roots(journal, admission_root, names, roots):
     """Freeze original canonical source names for private-staging overlap checks."""
+    from .effective_roots import registered_deleted_file_roots
+
     canonical, missing = set(), []
     for root in roots:
         try:
             canonical.add(root.resolve(strict=True))
         except FileNotFoundError:
             missing.append(root)
+    deleted = registered_deleted_file_roots(admission_root.parent) if missing else ()
     aliases = _recovery_admission_aliases(
-        journal, admission_root, names, tuple(missing)
+        journal, admission_root, names, tuple(missing), deleted=deleted
     )
     canonical.update(resolved for resolved, _ in aliases.values())
+    # TASK-42115: a deleted file root this journal never moved keeps its name.
+    canonical.update(
+        root.parent.resolve(strict=True) / root.name
+        for root in missing
+        if root not in aliases
+    )
     return tuple(sorted(canonical))
 
 
@@ -2274,7 +2448,7 @@ def recover_replacement(
     candidate = Path(records[0].evidence["stage"]["path"])
     with _existing_admission_authority(root)._replacement_recovery(
         journal, 30, cancel=cancel
-    ) as session:
+    ) as session, guard_replacement(plan, prepared, session, recovering=True):
         with journal._locked(exclusive=False) as parent:
             config_scopes = _recorded_config_scopes(
                 journal, journal._records(parent), plan=plan
@@ -2285,11 +2459,15 @@ def recover_replacement(
         with _unlock_recovery(
             journal, prepared, rollback_password, session, cancel
         ) as check_credentials:
+            verify_rollback_proof(check_credentials, cancel)
+            if action == "finish":
+                verify_incoming_proof(prepared, cancel)
             _recover_activation_pairs(journal, prepared, session)
             if action == "rollback":
                 _rollback_replacement(
                     journal, prepared, session, check_credentials, cancel
                 )
+                _forget_personal_context_keys(plan, candidate)
                 return "rolled_back"
             if any(
                 row.event in {"rollback_started", "rollback_credentials_planned"}
@@ -2299,6 +2477,14 @@ def recover_replacement(
             _apply_replacement_credentials(
                 candidate, journal, session=session, cancel=cancel
             )
+            # TASK-42154: here and in replace() the keys were installed before
+            # publication_started was journaled. Once it is, the staged files
+            # may have moved, so the stage cannot prove the archive again (the
+            # same gate publish_candidate uses for its own _descriptor check).
+            if not any(row.event == "publication_started" for row in records):
+                _install_personal_context_keys(
+                    _acquired_source(candidate, plan, cancel), plan, candidate, cancel
+                )
             rollback = next(
                 row.evidence["ciphertext"]["path"]
                 for row in records
@@ -2319,6 +2505,7 @@ def recover_replacement(
                 _rollback_replacement(
                     journal, prepared, session, check_credentials, Event()
                 )
+                _forget_personal_context_keys(plan, candidate)
                 raise ValueError("replacement_rolled_back") from None
             return "committed"
 

@@ -6,6 +6,7 @@ Imported history stays inert; activation consumers must allocate fresh live clai
 """
 
 from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 import sqlite3
 from threading import Event
@@ -45,8 +46,68 @@ _SYNC_SCHEMA = (
     ),
 )
 
+PURGE_PROOF_PRESENT = "personal_context_purge_proof_present"
+_PURGE_TABLES = (
+    """CREATE TABLE personal_context_purge_journals (
+                binding_id TEXT PRIMARY KEY NOT NULL,
+                canonical_db_path TEXT NOT NULL, profile_id TEXT NOT NULL,
+                binding_json TEXT NOT NULL, receipt_hash TEXT NOT NULL,
+                purge_generation INTEGER NOT NULL CHECK(purge_generation > 0),
+                applied_at TEXT NOT NULL, phase TEXT NOT NULL,
+                inventory_complete INTEGER NOT NULL CHECK(inventory_complete IN (0,1)),
+                sealed_journal BLOB NOT NULL
+            )""",
+    """CREATE TABLE personal_context_purge_owner_fences (
+                canonical_db_path TEXT NOT NULL, profile_id TEXT NOT NULL,
+                purge_generation INTEGER NOT NULL CHECK(purge_generation > 0),
+                PRIMARY KEY(canonical_db_path, profile_id)
+            )""",
+    """CREATE TABLE personal_context_purge_bound_scopes (
+                canonical_db_path TEXT NOT NULL, profile_id TEXT NOT NULL,
+                server_profile_id TEXT NOT NULL, authenticated_principal_id TEXT NOT NULL,
+                dataset_id TEXT NOT NULL, scope_prefix TEXT NOT NULL,
+                PRIMARY KEY(canonical_db_path, profile_id, server_profile_id, authenticated_principal_id, dataset_id)
+            )""",
+)
+
+
+@lru_cache(maxsize=1)
+def _sync_schemas():
+    from .sync_state_repository import (
+        _LINK_CUSTODY_TABLE,
+        _link_custody_triggers,
+        _purge_fence_triggers,
+    )
+
+    v10 = tuple(
+        sql.replace(
+            "updated_at TEXT NOT NULL,",
+            "updated_at TEXT NOT NULL, server_profile_id TEXT, authenticated_principal_id TEXT,",
+        )
+        if sql.startswith("CREATE TABLE sync_v2_remote_heads ")
+        else sql
+        for sql in _SYNC_SCHEMA[0][1]
+    ) + (*_PURGE_TABLES, *_purge_fence_triggers().values())
+    return (
+        *_SYNC_SCHEMA,
+        (10, tuple(sorted(v10))),
+        (11, tuple(sorted((*v10, _LINK_CUSTODY_TABLE, *_link_custody_triggers().values())))),
+    )
+
 
 class _SyncAdapter(_SQLiteDeclaration):
+    def _validate_connection(self, connection: sqlite3.Connection) -> tuple[str, ...]:
+        versions = connection.execute("SELECT version FROM schema_version LIMIT 2").fetchall()
+        if len(versions) != 1 or versions[0][0] not in self.versions:
+            return ("unsupported_schema_version",)
+        if versions[0][0] >= 10 and connection.execute(
+            "SELECT 1 FROM personal_context_purge_journals "
+            "UNION ALL SELECT 1 FROM personal_context_purge_owner_fences "
+            "UNION ALL SELECT 1 FROM personal_context_purge_bound_scopes LIMIT 1"
+        ).fetchone():
+            return (PURGE_PROOF_PRESENT,)
+        return ()
+
     def validate(self, candidate: Path) -> tuple[str, ...]:
         from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 
@@ -56,12 +117,13 @@ class _SyncAdapter(_SQLiteDeclaration):
                     "recovery.operations.sync", candidate, read_only=True
                 )
             ) as connection:
-                return _validate_sqlite(
+                issues = _validate_sqlite(
                     connection,
                     self.versions,
                     self.schemas,
                     version_query="SELECT MAX(version) FROM schema_version",
                 )
+                return issues or self._validate_connection(connection)
         except (OSError, ValueError, sqlite3.Error):
             return ("operational_validation_unavailable",)
 
@@ -82,9 +144,90 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "runtime.sync_state",
             None,
             "tldw_chatbook_sync_state.db",
-            (9,),
-            _SYNC_SCHEMA,
+            (9, 10, 11),
+            _sync_schemas(),
             (),
             optional_default=True,
         ),
     )
+
+
+# TASK-40139, owner ruling on TASK-40137 (2026-11-12): one reviewed step
+# approves `config` and `runtime.sync_state` together and, in the same step,
+# clears the restored server identity, so no sync acts as the old device. It is
+# the only approver of `runtime.sync_state` (TASK-40711 may approve `config`
+# alone). The counts the user confirmed must still hold when it runs.
+SYNC_IDENTITY_OWNERS = ("config", "runtime.sync_state")
+SYNC_IDENTITY_CHANGED = "sync_identity_counts_changed"
+
+
+def _sync_identity_generations(state_path: Path):
+    """Unapproved restored generations binding a sync-identity owner."""
+    from tldw_chatbook.Backup_Recovery.activation import ActivationStore
+    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses_now as _witnesses
+    from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
+
+    pending = {}
+    for path in (None, state_path):
+        with acquire_storage(path) as lease:
+            for witness in _witnesses(path, lease):
+                store = ActivationStore(Path(witness["store_root"]))
+                owners = tuple(
+                    owner
+                    for owner in SYNC_IDENTITY_OWNERS
+                    if owner in witness["owners"]
+                    and not store.allowed(witness["generation"], owner)
+                )
+                if owners:
+                    pending[(witness["store_root"], witness["generation"])] = owners
+    return pending
+
+
+def _identity_counts(state_path: Path) -> dict[str, int]:
+    from .sync_state_repository import SyncStateRepository
+
+    if not Path(state_path).exists():
+        return {name: 0 for name, _ in SyncStateRepository._RESTORED_IDENTITY_COUNTS}
+    repository = SyncStateRepository(state_path)
+    try:
+        return repository.restored_identity_counts()
+    finally:
+        repository.close()
+
+
+def sync_identity_review(state_path: Path) -> dict[str, int] | None:
+    """The counts the review shows, or None when no restore awaits it."""
+    if not _sync_identity_generations(Path(state_path)):
+        return None
+    return _identity_counts(Path(state_path))
+
+
+def approve_sync_identity(state_path: Path, *, shown: dict[str, int]) -> None:
+    """Clear the restored identity the user saw counted, then approve both owners.
+
+    The whole step holds the sync state's storage; the counts are compared and
+    the identity cleared inside one write transaction.
+    """
+    from tldw_chatbook.Backup_Recovery.activation import ActivationStore
+    from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
+
+    from .sync_state_repository import SyncStateRepository
+
+    state_path = Path(state_path)
+    with acquire_storage(state_path):
+        pending = _sync_identity_generations(state_path)
+        if not pending:
+            return
+        if state_path.exists():
+            repository = SyncStateRepository(state_path)
+            try:
+                repository.clear_restored_identity(expected=shown)
+            finally:
+                repository.close()
+        elif dict(shown) != _identity_counts(state_path):
+            raise ValueError(SYNC_IDENTITY_CHANGED)
+        for (store_root, generation), owners in pending.items():
+            store = ActivationStore(Path(store_root))
+            for owner in owners:
+                store.approve(generation, owner)
+

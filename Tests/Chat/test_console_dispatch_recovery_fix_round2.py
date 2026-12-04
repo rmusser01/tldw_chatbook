@@ -26,6 +26,7 @@ from tldw_chatbook.Chat.console_chat_controller import (
     ConsoleSubmitResult,
 )
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_NOT_HELD_REASON,
     ConsoleRunState,
     ConsoleRunStatus,
     ConsoleSubmissionOrigin,
@@ -245,7 +246,7 @@ async def test_replacement_controller_cannot_bypass_live_postcommit_continuation
     refused = await replacement.retry_dispatch_recovery("session-1")
 
     assert refused.accepted is False
-    assert "continuation is unavailable" in refused.visible_copy.lower()
+    assert refused.visible_copy == CONSOLE_DISPATCH_NOT_HELD_REASON
     assert gateway.calls == 0
     assert counts == {"attempts": 1, "successes": 0}
     _assert_exact_postcommit_recovery(
@@ -256,6 +257,10 @@ async def test_replacement_controller_cannot_bypass_live_postcommit_continuation
         db.get_connection().execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 2
     )
 
+    # The app builds one controller per store; make this one the store's again.
+    store.holds_accepted_request = (
+        controller._durable_postcommit_continuations.__contains__
+    )
     recovered = await controller.retry_dispatch_recovery("session-1")
     assert recovered.accepted is True
     assert gateway.calls == 1
@@ -445,7 +450,9 @@ async def test_retry_exception_after_checkpoint_cas_restores_runtime_truth(
         .fetchone()
     )
     assert checkpoint_row is not None
-    assert checkpoint_row["state"] == "dispatch_started"
+    # A Retry response's press only rotates its attempt (ADR-079 amendment
+    # 2026-11-30, TASK-33621.209): nothing went out, so it stays accepted.
+    assert checkpoint_row["state"] == "accepted"
     recovery = store.dispatch_recovery_for_session(session_id)
     assert recovery is not None
     assert recovery.checkpoint is not None

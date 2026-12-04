@@ -4,7 +4,7 @@
 Ingestion-time RAG indexing.
 
 This module is the bridge between content ingestion and the local semantic
-RAG stack (ADR-005): whenever media is added or updated through
+RAG stack (ADR-288): whenever media is added or updated through
 ``MediaDatabase.add_media_with_keywords``, a post-commit hook enqueues the
 item for chunking -> embedding -> vector-store upsert on a background worker
 thread, so semantic/hybrid search finally has something to search.
@@ -38,6 +38,8 @@ Design notes:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import queue
 import threading
 import time
@@ -56,7 +58,6 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
-    Tuple,
 )
 
 from loguru import logger
@@ -210,6 +211,20 @@ def _maybe_run_first_run_import() -> None:
         logger.debug(f"First-run import skipped: {e}")
 
 
+def run_first_run_import_once() -> None:
+    """Run the once-per-process first-run settings import, if not yet attempted.
+
+    TASK-33620.15.41: a keyword-only Library search reads the active profile
+    without building the shared service, so it must run the import that
+    ``get_shared_rag_service`` runs first -- otherwise a user upgrading from
+    before RAG profiles never gets "Imported settings" while searching that
+    way. The same guarded call (see ``_maybe_run_first_run_import``): it can
+    switch the active profile, which resets the shared service, so it must be
+    called with no lock held and, since it writes config, off the event loop.
+    """
+    _maybe_run_first_run_import()
+
+
 def _configured_profile() -> str:
     """Resolve the RAG service profile from config ([rag.service].profile)."""
     try:
@@ -354,6 +369,7 @@ def _get_shared_rag_service(profile_name: str | None = None) -> Any | None:
 
     try:
         from .simplified import create_rag_service
+
         # Function-level import: active_config is consumed by
         # ingestion_indexing (Task 4 wires the reverse edge), so a
         # module-top import here would risk a circular import.
@@ -518,6 +534,26 @@ class IndexEntry:
     last_modified: datetime
     document: Dict[str, Any]
     source_path: Path | None = None
+    transcript_revision: str | None = None
+
+
+@dataclass(frozen=True)
+class _CommittedMedia:
+    """A durable media row to read on the indexing worker's own connection."""
+
+    owner: Any
+    item_id: str
+    source_path: Path
+    item_type = ITEM_TYPE_MEDIA
+
+    def read(self) -> IndexEntry | IndexRemoval:
+        entry = media_index_entry(self.owner.get_media_by_id(int(self.item_id)))
+        if entry is None:
+            # A delete, trash or empty replacement can overtake the queued read.
+            return IndexRemoval(
+                self.item_id, self.item_type, f"media_{self.item_id}", self.source_path
+            )
+        return replace(entry, source_path=self.source_path)
 
 
 @dataclass(frozen=True)
@@ -633,7 +669,7 @@ def note_index_entry(note: Optional[Mapping[str, Any]]) -> Optional[IndexEntry]:
 
 def conversation_document(
     conversation: Optional[Mapping[str, Any]],
-    messages: Optional[Sequence[Mapping[str, Any]]],
+    messages: Optional[Iterable[Mapping[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
     """Build an indexable transcript document from a conversation and its messages."""
     if not conversation:
@@ -665,7 +701,7 @@ def conversation_document(
 
 def conversation_index_entry(
     conversation: Optional[Mapping[str, Any]],
-    messages: Optional[Sequence[Mapping[str, Any]]],
+    messages: Optional[Iterable[Mapping[str, Any]]],
 ) -> Optional[IndexEntry]:
     """Build an IndexEntry from a conversation and its messages (None when empty)."""
     document = conversation_document(conversation, messages)
@@ -709,6 +745,50 @@ def _open_indexing_db(path: Path) -> Optional[Any]:
             return None
 
 
+def _retire_indexing_db(indexing_db: Any | None) -> None:
+    """Close every thread's idle handle of an installed indexing DB (TASK-39117).
+
+    The embedding cache can open handles on executor threads; this owner's
+    close used to reach only its own thread's. A handle in use stays open.
+    """
+    from ..DB.RAG_Indexing_DB import RAGIndexingDB
+
+    if type(indexing_db) is RAGIndexingDB:
+        RAGIndexingDB.close_idle_connections(indexing_db)
+        RAGIndexingDB.close(indexing_db)
+
+
+def _collection_progress_id(service: Any) -> str | None:
+    """Identify the actual destination when the vector store supports persistent progress."""
+    store = getattr(service, "vector_store", None)
+    value = getattr(store, "indexing_collection_id", None)
+    return value if isinstance(value, str) else None
+
+
+def _attach_embedding_cache_store(service: Any, indexing_db: Optional[Any]) -> None:
+    """Expose the caller's indexing DB as the wrapper's embedding cache.
+
+    ADR-223 / TASK-34420. Best-effort and duck-typed: this seam is the one
+    place that already owns a ``RAGIndexingDB`` handle (both the ingest
+    worker and the backfill route through ``index_entries``), and the
+    wrapper deliberately never default-opens the user-data-dir DB itself.
+    Re-attaching on every batch keeps a shared service in step with the
+    caller's handle; attaching is an atomic attribute assignment.
+    """
+    if indexing_db is None or not hasattr(indexing_db, "get_cached_embeddings"):
+        return
+    wrapper = getattr(service, "embeddings", None)
+    attach = getattr(wrapper, "set_embedding_cache_store", None)
+    if callable(attach):
+        try:
+            attach(indexing_db)
+        except Exception as e:
+            logger.debug(
+                "Could not attach persistent embedding cache "
+                f"(error_type={type(e).__name__})"
+            )
+
+
 @projection_lifetime.async_operation
 @activation_async_guarded
 async def index_entries(
@@ -731,45 +811,125 @@ async def index_entries(
         entries: Batch of IndexEntry items.
 
     Returns:
-        Summary dict: {'indexed', 'skipped', 'failed', 'errors'}.
+        Summary dict: {'indexed', 'skipped', 'failed', 'errors'}. A
+        partially-stored document (``IndexingResult`` with
+        ``success=True`` AND a non-None ``error`` -- some chunks failed
+        embedding generation, TASK-38591) counts under ``failed`` with the
+        loss in ``errors``, and is NOT marked indexed, so the next pass
+        re-indexes it instead of silently keeping the missing chunks.
     """
     summary: Dict[str, Any] = {"indexed": 0, "skipped": 0, "failed": 0, "errors": []}
 
     from .generation import record_source_paths
 
     record_source_paths(service, (entry.source_path for entry in entries))
-    to_index: List[IndexEntry] = []
+
+    # Before any embedding can happen: hand the caller's indexing DB to the
+    # service's embedding wrapper as its persistent cache (ADR-223). Even a
+    # fully-skipped batch attaches, so the next run's queries/chunks hit it.
+    _attach_embedding_cache_store(service, indexing_db)
+
+    # One chunk ID namespace per source. If two committed revisions arrive in
+    # one batch, Chroma may retain the first payload for their shared chunk
+    # IDs. A later arrival wins a timestamp tie. The worker splits batches at
+    # removals so an explicit delete/restore remains an ordered barrier.
+    latest: dict[tuple[str, str], IndexEntry] = {}
     for entry in entries:
-        if indexing_db is not None:
+        key = (entry.item_type, entry.item_id)
+        previous = latest.get(key)
+        if previous is None or _coerce_timestamp(entry.last_modified) >= _coerce_timestamp(
+            previous.last_modified
+        ):
+            latest[key] = entry
+    summary["skipped"] += len(entries) - len(latest)
+    entries = list(latest.values())
+
+    collection_id = _collection_progress_id(service) if indexing_db is not None else None
+    to_index: List[IndexEntry] = []
+    if indexing_db is None:
+        to_index.extend(entries)
+    else:
+        # ADR-223 / TASK-34420: bounded batched tracking-table reads per distinct
+        # item type replace the per-entry ``needs_reindexing`` PK lookup
+        # (an N+1 -- one SELECT plus its metric logging per entry). Skip
+        # semantics are identical to that method: unknown item -> index;
+        # strictly newer ``last_modified`` -> index; anything else -> skip;
+        # a naive caller timestamp is stamped UTC before comparing; any
+        # read/comparison failure indexes anyway (fail open to re-indexing,
+        # exactly as the per-entry except did -- indexing is idempotent).
+        ids_by_type: Dict[str, List[str]] = {}
+        for entry in entries:
+            if entry.transcript_revision is None:
+                ids_by_type.setdefault(entry.item_type, []).append(entry.item_id)
+        last_modified_by_type: Dict[str, Optional[Dict[str, datetime]]] = {}
+        for item_type, item_ids in ids_by_type.items():
             try:
-                if not indexing_db.needs_reindexing(
-                    entry.item_id, entry.item_type, entry.last_modified
-                ):
-                    summary["skipped"] += 1
-                    continue
+                if collection_id is None:
+                    last_modified_by_type[item_type] = (
+                        indexing_db.get_indexed_items_by_ids(item_type, item_ids)
+                    )
+                else:
+                    receipts = indexing_db.projection_receipts(
+                        item_type, item_ids, collection_id
+                    )
+                    last_modified_by_type[item_type] = {
+                        key: modified for key, (modified, _) in receipts.items()
+                    }
             except Exception as e:
                 logger.warning(
-                    f"Indexing-state lookup failed for {entry.item_type} {entry.item_id}; indexing anyway: {e}"
+                    "Indexing-state batch read failed; indexing batch "
+                    f"(error_type={type(e).__name__})"
                 )
-        to_index.append(entry)
+                last_modified_by_type[item_type] = None
+        for entry in entries:
+            tracked = last_modified_by_type.get(entry.item_type)
+            if tracked is not None:
+                stored_modified = tracked.get(entry.item_id)
+                if stored_modified is not None:
+                    try:
+                        current_modified = entry.last_modified
+                        if current_modified.tzinfo is None:
+                            current_modified = current_modified.replace(
+                                tzinfo=timezone.utc
+                            )
+                        if not current_modified > stored_modified:
+                            summary["skipped"] += 1
+                            continue
+                    except Exception as e:
+                        logger.warning(
+                            "Indexing-state comparison failed; indexing item "
+                            f"(error_type={type(e).__name__})"
+                        )
+            to_index.append(entry)
 
     if not to_index:
         return summary
 
     # Best-effort removal of stale chunks: ChromaDB `add` keeps existing IDs,
     # so re-indexed documents would otherwise retain chunks from their
-    # previous version.
-    delete_document = getattr(
-        getattr(service, "vector_store", None), "delete_document", None
-    )
-    if callable(delete_document):
-        for entry in to_index:
-            try:
-                delete_document(entry.document["id"])
-            except Exception as e:
-                logger.debug(
-                    f"Stale-chunk delete failed for {entry.document['id']}: {e}"
-                )
+    # previous version. One batched delete per ingestion batch (task 18):
+    # ChromaVectorStore.delete_documents chunks the ids into $in where-
+    # deletes itself; stores without the batch API (e.g. the in-memory
+    # store) keep the per-document loop.
+    vector_store = getattr(service, "vector_store", None)
+    delete_documents = getattr(vector_store, "delete_documents", None)
+    if callable(delete_documents):
+        try:
+            delete_documents([entry.document["id"] for entry in to_index])
+        except Exception as e:
+            logger.debug(
+                f"Batched stale-chunk delete failed (error_type={type(e).__name__})"
+            )
+    else:
+        delete_document = getattr(vector_store, "delete_document", None)
+        if callable(delete_document):
+            for entry in to_index:
+                try:
+                    delete_document(entry.document["id"])
+                except Exception as e:
+                    logger.debug(
+                        f"Stale-chunk delete failed (error_type={type(e).__name__})"
+                    )
 
     try:
         results = await service.index_batch_optimized(
@@ -806,20 +966,44 @@ async def index_entries(
 
     # Indexing-state rows for the whole batch, written in ONE transaction
     # below rather than one open+commit per item (task-15466).
-    indexed_records: List[Tuple[str, str, Any, int]] = []
+    indexed_records = []
     for entry in to_index:
         result = results_by_doc.get(entry.document["id"])
         if result is not None and result.success:
+            partial_error = getattr(result, "error", None)
+            if partial_error:
+                # TASK-38591(b): success=True with a non-None error is the
+                # batch path's PARTIAL verdict -- some chunks failed
+                # embedding generation and were never stored. Recording the
+                # item as indexed at its CURRENT last_modified would make
+                # every later pass skip it, silently losing those chunks
+                # forever, so leave its indexing-state row untouched: an
+                # absent or older timestamp re-indexes the item on the next
+                # pass (the unchanged-timestamp retry; re-indexing is
+                # idempotent and the stale-chunk delete above keeps it from
+                # duplicating). Surface the loss so reporting notices.
+                summary["failed"] += 1
+                summary["errors"].append(
+                    f"{entry.item_type} {entry.item_id}: stored with partial "
+                    f"chunk loss ({partial_error}); left for re-indexing"
+                )
+                logger.warning(
+                    f"RAG indexing partially failed for {entry.item_type} "
+                    f"{entry.item_id}: {partial_error} (item left for "
+                    f"re-indexing)"
+                )
+                continue
             summary["indexed"] += 1
             if indexing_db is not None:
-                indexed_records.append(
-                    (
-                        entry.item_id,
-                        entry.item_type,
-                        entry.last_modified,
-                        result.chunks_created,
-                    )
+                record = (
+                    entry.item_id,
+                    entry.item_type,
+                    entry.last_modified,
+                    result.chunks_created,
                 )
+                if entry.transcript_revision is not None:
+                    record += ({"transcript_revision": entry.transcript_revision},)
+                indexed_records.append(record)
         else:
             error = getattr(result, "error", None) or "no indexing result returned"
             summary["failed"] += 1
@@ -830,7 +1014,10 @@ async def index_entries(
 
     if indexed_records:
         try:
-            indexing_db.mark_items_indexed(indexed_records)
+            if collection_id is None:
+                indexing_db.mark_items_indexed(indexed_records)
+            else:
+                indexing_db.mark_items_indexed(indexed_records, collection_id=collection_id)
         except Exception as e:
             # Tracking stays best-effort, exactly as the per-item form was:
             # the documents ARE indexed, so `indexed` is not decremented; an
@@ -883,9 +1070,7 @@ async def remove_entries(
         try:
             delete_document(removal.document_id)
         except Exception as e:
-            message = (
-                f"{removal.item_type} {removal.item_id} removal failed: {e}"
-            )
+            message = f"{removal.item_type} {removal.item_id} removal failed: {e}"
             logger.warning(message)
             summary["failed"] += 1
             summary["errors"].append(message)
@@ -905,9 +1090,11 @@ async def remove_entries(
     for removal in deleted:
         if indexing_db is not None:
             try:
-                indexing_db.remove_indexed_item(
-                    removal.item_id, removal.item_type
-                )
+                collection_id = _collection_progress_id(service)
+                if collection_id is None:
+                    indexing_db.remove_indexed_item(removal.item_id, removal.item_type)
+                else:
+                    indexing_db.remove_indexed_item(removal.item_id, removal.item_type, collection_id=collection_id)
             except Exception as e:
                 message = (
                     f"{removal.item_type} {removal.item_id} tracking cleanup "
@@ -986,7 +1173,7 @@ class IngestionIndexer:
 
     # --- public API ---
 
-    def submit(self, entry: Optional[IndexEntry]) -> bool:
+    def submit(self, entry: IndexEntry | _CommittedMedia | None) -> bool:
         """Enqueue an entry for background indexing. Never blocks, never raises.
 
         Returns:
@@ -1076,9 +1263,7 @@ class IngestionIndexer:
             snapshot["pending"] = self._pending
             return snapshot
 
-    def set_guidance_notifier(
-        self, notifier: Optional[Callable[[str], None]]
-    ) -> None:
+    def set_guidance_notifier(self, notifier: Optional[Callable[[str], None]]) -> None:
         """Set the sink for setup-gap messages, which are not failures.
 
         Args:
@@ -1171,11 +1356,8 @@ class IngestionIndexer:
                     )
                 finally:
                     try:
-                        # Retire only this worker's exact installed SQLite cache.
-                        from ..DB.RAG_Indexing_DB import RAGIndexingDB
-
-                        if type(self._indexing_db) is RAGIndexingDB:
-                            RAGIndexingDB.close(self._indexing_db)
+                        # Retire this worker's exact installed SQLite cache.
+                        _retire_indexing_db(self._indexing_db)
                     finally:
                         with self._state_lock:
                             self._pending -= len(batch)
@@ -1201,6 +1383,26 @@ class IngestionIndexer:
             return
         indexing_db = self._get_indexing_db()
 
+        # Only this batch can hold hydrated source bodies. The post-commit
+        # writer enqueues row identities even while embedding work is stalled.
+        resolved: list[IndexEntry | IndexRemoval] = []
+        owners = {}
+        try:
+            for work in batch:
+                if isinstance(work, _CommittedMedia):
+                    owners[id(work.owner)] = work.owner
+                    try:
+                        work = work.read()
+                    except Exception as exc:
+                        self._record_batch_failure(
+                            [work], f"reading committed media failed: {type(exc).__name__}"
+                        )
+                        continue
+                resolved.append(work)
+        finally:
+            for owner in owners.values():
+                owner.close_connection()
+        batch = resolved
         position = 0
         while position < len(batch):
             is_removal = isinstance(batch[position], IndexRemoval)
@@ -1230,7 +1432,6 @@ class IngestionIndexer:
             if summary["errors"]:
                 self._report_index_summary(summary)
             position = end
-
 
     #: The error every item reports when embedding generation produced nothing.
     #: On a fresh install that means no model has been downloaded yet, which is
@@ -1288,7 +1489,6 @@ class IngestionIndexer:
         self._notify_failure(
             f"RAG indexing failed for {summary['failed']} item(s): {errors[-1]}"
         )
-
 
     def _any_previously_indexed(self) -> bool:
         """Report whether anything has ever been indexed on this install.
@@ -1400,14 +1600,19 @@ def suppress_ingestion_indexing() -> Iterator[None]:
 def _media_post_ingest_hook(db: Any, media_id: int, media_uuid: Optional[str]) -> None:
     """Post-commit callback wired into MediaDatabase.add_media_with_keywords.
 
-    Runs on the ingesting thread: cheap availability check, one row read
-    (thread-local sqlite connection), then a non-blocking queue submit. Any
+    File-backed sources enqueue a lightweight row reference. Thread-private
+    in-memory databases need a snapshot on their owning thread. Any
     error is swallowed -- ingestion must never be affected (AC #4/#5).
     """
     try:
         if _ingestion_indexing_suppressed.get():
             return
         if not semantic_indexing_available():
+            return
+        if not db.is_memory_db:
+            get_ingestion_indexer().submit(
+                _CommittedMedia(db, str(media_id), db.db_path)
+            )
             return
         media = db.get_media_by_id(media_id)
         entry = media_index_entry(media)
@@ -1436,6 +1641,91 @@ def _media_post_delete_hook(db: Any, media_id: int, media_uuid: Optional[str]) -
         )
     except Exception as e:
         logger.warning(f"RAG post-delete hook failed for media_id={media_id}: {e}")
+
+
+def remove_purged_note_projection(note_id: str) -> int:
+    """Remove a note deleted for good from every semantic index on this device.
+
+    TASK-34000.29 (8b; review R0, I-1). A backfill indexes a note as a
+    ``note_<id>`` document carrying its text and title, which semantic search
+    returns as snippets; Delete forever takes them too. Unlike Media's
+    post-delete hook this ignores ``[AppRAGSearchConfig.rag.indexing].enabled``:
+    that switch stops NEW indexing, but Library semantic search still reads
+    whatever an earlier backfill wrote, and no backfill ever reconciles a
+    note orphan. Nothing here builds the RAG service or loads a model:
+
+    1. A runtime already built in this process drops the document from its own
+       store (in-memory or Chroma) and its cached answers.
+    2. With the embeddings deps installed and the active profile's Chroma
+       store on disk, the document is deleted from EVERY collection there.
+    3. The indexing-state row goes too, when that database exists.
+
+    When no store exists there is nothing to remove: an in-memory store dies
+    with its runtime, and a persist directory without ``chroma.sqlite3``
+    holds no vectors. Runs in the purge's worker thread, never on the event
+    loop, and never raises -- the purge has already committed, and Library
+    search drops any note hit whose note is gone (the liveness check in
+    ``library_local_rag_search_service``), so a removal that fails, or never
+    runs because the app quit, cannot bring the note back.
+
+    Args:
+        note_id: The note just deleted for good.
+
+    Returns:
+        How many stores the delete ran in (0 when there were none).
+    """
+    document_id = f"note_{note_id}"
+    removed = 0
+    service = peek_shared_rag_service()
+    if service is not None:
+        try:
+            service.vector_store.delete_document(document_id)
+            removed += 1
+            clear = getattr(getattr(service, "cache", None), "clear", None)
+            if callable(clear):
+                clear()
+        except Exception as e:
+            logger.warning(
+                "Removing a purged note from the running index failed: "
+                f"{type(e).__name__}"
+            )
+    try:
+        if embeddings_rag_deps_installed():
+            # Loaded here, in the purge's worker, only for a device that has
+            # the deps: the purge itself never needs the RAG stack.
+            from .simplified.active_config import resolve_active_rag_config
+            from .simplified.collection_indexes import (
+                delete_document_from_every_index,
+            )
+
+            config = resolve_active_rag_config()
+            persist = config.persist_directory
+            if str(config.vector_store_type) == "chroma" and persist is not None:
+                removed += delete_document_from_every_index(persist, document_id)
+    except Exception as e:
+        logger.warning(
+            "Removing a purged note from the stored index failed: "
+            f"{type(e).__name__}"
+        )
+    try:
+        from ..config import get_rag_indexing_db_path
+
+        tracking_path = Path(get_rag_indexing_db_path())
+        if tracking_path.is_file():
+            tracking = _open_indexing_db(tracking_path)
+            if tracking is not None:
+                from ..DB.RAG_Indexing_DB import RAGIndexingDB
+
+                try:
+                    tracking.remove_indexed_item(str(note_id), ITEM_TYPE_NOTE)
+                finally:
+                    if type(tracking) is RAGIndexingDB:
+                        RAGIndexingDB.close(tracking)
+    except Exception as e:
+        logger.warning(
+            f"Removing a purged note's indexing record failed: {type(e).__name__}"
+        )
+    return removed
 
 
 def install_media_ingest_hook(
@@ -1545,7 +1835,11 @@ async def reconcile_media_index(
     """Remove tracked media projections whose authoritative source is inactive."""
     if indexing_db is None:
         return {"removed": 0, "failed": 0, "errors": []}
-    tracked = indexing_db.get_indexed_items_by_type(ITEM_TYPE_MEDIA)
+    collection_id = _collection_progress_id(service)
+    if collection_id is None:
+        tracked = indexing_db.get_indexed_items_by_type(ITEM_TYPE_MEDIA)
+    else:
+        tracked = indexing_db.projection_receipts(ITEM_TYPE_MEDIA, None, collection_id)
     active_ids = _active_media_ids(media_db, page_size)
     removals = [
         IndexRemoval(
@@ -1576,54 +1870,62 @@ def _iter_note_entries(chachanotes_db: Any, page_size: int) -> Iterator[IndexEnt
 def _iter_conversation_entries(
     chachanotes_db: Any,
     page_size: int,
-    messages_per_conversation: int | None = 500,
-) -> Iterator[IndexEntry]:
-    """Yield IndexEntry items for all active conversations (as transcripts), paginated."""
+    *,
+    indexing_db: Any | None = None,
+    collection_id: str | None = None,
+) -> Iterator[IndexEntry | None]:
+    """Yield each complete transcript, or None for a verified unchanged source."""
     offset = 0
     while True:
         conversations = (
             chachanotes_db.list_all_active_conversations(limit=page_size, offset=offset)
             or []
         )
-        for conversation in conversations:
+        ids = [str(row["id"]) for row in conversations]
+        markers = (
+            chachanotes_db.rag_transcript_revisions(ids)
+            if indexing_db is not None
+            else {}
+        )
+        receipts = {}
+        if indexing_db is not None:
             try:
-                if messages_per_conversation is None:
-                    messages = []
-                    while True:
-                        page = chachanotes_db.get_messages_for_conversation(
-                            conversation["id"],
-                            limit=500,
-                            offset=len(messages),
-                            include_image_data=False,
-                        )
-                        messages.extend(page)
-                        if len(messages) > 100_000:
-                            raise ValueError("projection_source_limit")
-                        if len(page) < 500:
-                            break
-                else:
-                    messages = chachanotes_db.get_messages_for_conversation(
-                        conversation["id"], limit=messages_per_conversation
-                    )
-            except Exception as e:
-                if messages_per_conversation is None:
-                    raise
-                logger.warning(
-                    f"Backfill: could not load messages for conversation {conversation.get('id')}: {e}"
+                receipts = indexing_db.projection_receipts(
+                    ITEM_TYPE_CONVERSATION, ids, collection_id
                 )
-                continue
+            except Exception as exc:
+                logger.warning(
+                    f"Reading transcript progress failed (error_type={type(exc).__name__})"
+                )
+        for conversation in conversations:
+            chat_id = str(conversation["id"])
+            revision = None
+            if indexing_db is not None:
+                source = (
+                    conversation.get("title"),
+                    conversation.get("last_modified"),
+                    markers.get(chat_id),
+                )
+                revision = hashlib.sha256(
+                    json.dumps(source, default=str).encode()
+                ).hexdigest()
+                previous = receipts.get(chat_id)
+                if previous is not None and previous[1] == revision:
+                    yield None
+                    continue
+            messages = chachanotes_db.iter_rag_transcript_messages(chat_id)
             entry = conversation_index_entry(conversation, messages)
             if entry is not None:
-                yield entry
+                yield replace(entry, transcript_revision=revision)
         if len(conversations) < page_size:
             return
         offset += page_size
 
 
 def _batched(
-    iterable: Iterable[IndexEntry], batch_size: int
-) -> Iterator[List[IndexEntry]]:
-    batch: List[IndexEntry] = []
+    iterable: Iterable[IndexEntry | None], batch_size: int
+) -> Iterator[List[IndexEntry | None]]:
+    batch: List[IndexEntry | None] = []
     for item in iterable:
         batch.append(item)
         if len(batch) >= batch_size:
@@ -1676,6 +1978,9 @@ async def backfill_semantic_index(
         Summary dict: {'status', 'indexed', 'skipped', 'failed', 'errors',
         'by_type'}.
     """
+    if page_size <= 0:
+        raise ValueError("page_size must be a positive integer")
+
     summary: Dict[str, Any] = {
         "status": "ok",
         "indexed": 0,
@@ -1704,9 +2009,40 @@ async def backfill_semantic_index(
     record_source_paths(
         service, (getattr(db, "db_path", None) for db in (media_db, chachanotes_db))
     )
+    owned_db = None
     if indexing_db is None:
-        indexing_db = _default_indexing_db()
+        indexing_db = owned_db = _default_indexing_db()
+    try:
+        return await _backfill_with(
+            service,
+            indexing_db,
+            summary,
+            media_db=media_db,
+            chachanotes_db=chachanotes_db,
+            item_types=item_types,
+            page_size=page_size,
+            batch_size=batch_size,
+            progress_callback=progress_callback,
+            reconcile_for_recovery=reconcile_for_recovery,
+        )
+    finally:
+        # TASK-39117: the DB this call opened is retired on every thread.
+        _retire_indexing_db(owned_db)
 
+
+async def _backfill_with(
+    service: Any,
+    indexing_db: Any | None,
+    summary: dict[str, Any],
+    *,
+    media_db: Any | None,
+    chachanotes_db: Any | None,
+    item_types: Sequence[str],
+    page_size: int,
+    batch_size: int,
+    progress_callback: Callable[[dict[str, Any]], None] | None,
+    reconcile_for_recovery: bool,
+) -> dict[str, Any]:
     if reconcile_for_recovery:
         from .recovery import rebuild_projection
 
@@ -1747,7 +2083,14 @@ async def backfill_semantic_index(
         sources.append(
             (
                 ITEM_TYPE_CONVERSATION,
-                _iter_conversation_entries(chachanotes_db, page_size),
+                _iter_conversation_entries(
+                    chachanotes_db,
+                    page_size,
+                    indexing_db=indexing_db,
+                    collection_id=_collection_progress_id(service)
+                    if indexing_db is not None
+                    else None,
+                ),
             )
         )
 
@@ -1755,7 +2098,9 @@ async def backfill_semantic_index(
         type_summary = {"indexed": 0, "skipped": 0, "failed": 0}
         try:
             for batch in _batched(entry_iter, batch_size):
-                batch_summary = await index_entries(service, indexing_db, batch)
+                changed = [entry for entry in batch if entry is not None]
+                batch_summary = await index_entries(service, indexing_db, changed)
+                batch_summary["skipped"] += len(batch) - len(changed)
                 for key in ("indexed", "skipped", "failed"):
                     summary[key] += batch_summary[key]
                     type_summary[key] += batch_summary[key]

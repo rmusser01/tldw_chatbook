@@ -61,12 +61,12 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
     ConsoleTurnPreparationState,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRound,
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ProprietaryThinkingBlock,
     ThinkingEnvelope,
@@ -88,6 +88,8 @@ from tldw_chatbook.Widgets.Console.console_assistant_turn import (
     ConsoleActivityDisclosure,
 )
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
+from tldw_chatbook.Sync_Interop.chat_sync_source import CharactersRAGDBChatSyncSource
+from Tests.Chat.console_controller_factory import bind_app
 
 VISIBLE_ANSWER = "VISIBLE-ANSWER-CANARY"
 DISPLAYABLE_THINKING = "DISPLAYABLE-THINKING-CANARY"
@@ -598,7 +600,7 @@ async def test_resumed_preparation_thinking_refusal_preserves_exact_owner(
     gateway = _DispositionGateway("displayable")
     service = _RagService(error=RuntimeError("pause before commit"))
     controller = ConsoleChatController(store=store, provider_gateway=gateway)
-    controller.app = SimpleNamespace(library_rag_search_service=service)
+    bind_app(controller, SimpleNamespace(library_rag_search_service=service))
 
     try:
         first = await controller.submit_draft(
@@ -1103,7 +1105,7 @@ def test_sync_v2_applies_one_complete_generation_then_hydrates(tmp_path) -> None
         result = ChatSyncV2OutboxProducer(
             state_repository=state,
             dataset_keys={"dataset-1": dataset_key},
-            source=source,
+            source=CharactersRAGDBChatSyncSource(source),
         ).reconcile_chat_message_intent(
             server_profile_id="server-a",
             authenticated_principal_id="user-a",

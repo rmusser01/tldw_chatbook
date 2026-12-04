@@ -181,22 +181,6 @@ class FakeLocalStudyService:
         self.calls.append(("delete_flashcard", card_id, expected_version, hard_delete))
         return True
 
-    def reset_flashcard_scheduling(self, card_id, *, expected_version):
-        self.calls.append(("reset_flashcard_scheduling", card_id, expected_version))
-        return {
-            "id": card_id,
-            "deck_id": "deck-local-1",
-            "front": "Question",
-            "back": "Answer",
-            "tags": "science biology",
-            "type": "basic",
-            "version": expected_version + 1,
-        }
-
-    def list_flashcard_tag_suggestions(self, *, q=None, limit=50):
-        self.calls.append(("list_flashcard_tag_suggestions", q, limit))
-        return {"items": [{"tag": "biology", "count": 3}], "count": 1}
-
     def preview_structured_qa_import(
         self, content, *, max_lines=None, max_line_length=None, max_field_length=None
     ):
@@ -1902,7 +1886,6 @@ async def test_scope_service_filters_global_and_workspace_decks_without_mixing()
     assert server.calls == [
         ("list_decks", 2, 0),
         ("list_decks", 2, 2),
-        ("list_decks", 2, 4),
         ("list_decks", 2, 0),
         ("list_decks", 2, 2),
         ("list_decks", 2, 4),
@@ -2257,20 +2240,12 @@ async def test_scope_service_routes_local_flashcard_management_actions():
             }
         ],
     )
-    reset = await scope.reset_flashcard_scheduling(
-        mode="local",
-        card_id="card-local-1",
-        expected_version=2,
-    )
     tagged = await scope.set_flashcard_tags(
         mode="local",
         card_id="card-local-1",
         tags=["biology", "cell"],
     )
     tags = await scope.get_flashcard_tags(mode="local", card_id="card-local-1")
-    suggestions = await scope.list_flashcard_tag_suggestions(
-        mode="local", q="bio", limit=10
-    )
 
     assert deck["record_id"] == "local:study_deck:deck-local-1"
     assert created["source"] == "local"
@@ -2279,15 +2254,8 @@ async def test_scope_service_routes_local_flashcard_management_actions():
         updated["results"][0]["flashcard"]["record_id"]
         == "local:study_flashcard:card-local-1"
     )
-    assert reset["record_id"] == "local:study_flashcard:card-local-1"
     assert tagged["tags"] == ["biology", "cell"]
     assert tags == {"items": ["science", "biology"], "count": 2}
-    assert suggestions == {
-        "source": "local",
-        "entity_kind": "flashcard_tag_suggestions",
-        "items": [{"tag": "biology", "count": 3}],
-        "count": 1,
-    }
     assert local.calls == [
         (
             "update_deck",
@@ -2324,10 +2292,8 @@ async def test_scope_service_routes_local_flashcard_management_actions():
                 }
             ],
         ),
-        ("reset_flashcard_scheduling", "card-local-1", 2),
         ("set_flashcard_tags", "card-local-1", ["biology", "cell"]),
         ("get_flashcard_tags", "card-local-1"),
-        ("list_flashcard_tag_suggestions", "bio", 10),
     ]
 
 
@@ -3215,7 +3181,7 @@ def test_scope_service_reports_study_pack_and_suggestion_unsupported_capabilitie
             "source": "local",
             "supported": False,
             "reason_code": "remote_only_surface",
-            "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, tag suggestions, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
+            "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
             "affected_action_ids": [
                 "study.flashcard.analytics.observe.local",
                 "study.flashcard.assistant.detail.local",
@@ -3233,6 +3199,22 @@ def test_scope_service_reports_study_pack_and_suggestion_unsupported_capabilitie
                 "study.flashcard.templates.list.local",
                 "study.flashcard.templates.update.local",
             ],
+        },
+        {
+            "operation_id": "study.flashcard_scheduling_reset.local",
+            "source": "local",
+            "supported": False,
+            "reason_code": "remote_only_surface",
+            "user_message": "Resetting a flashcard's review schedule is server-only; local cards keep their schedule until reviewed.",
+            "affected_action_ids": [],
+        },
+        {
+            "operation_id": "study.flashcard_tag_suggestions.local",
+            "source": "local",
+            "supported": False,
+            "reason_code": "remote_only_surface",
+            "user_message": "Flashcard tag suggestions are server-only; local cards can still be tagged by hand.",
+            "affected_action_ids": [],
         },
     ]
     assert server_report == []

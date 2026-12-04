@@ -2,14 +2,15 @@
 
 Real file-backed ``MediaDatabase``/``CharactersRAGDB`` (the same fixture
 recipe ``Tests/Library/test_library_rag_scope.py`` uses for its real-seam
-coverage), driven through the exact app-level seams
-(``media_reading_scope_service``, ``notes_scope_service``, ``media_db``,
-``chachanotes_db``) ``scope_picker_listers.py`` reads -- never a hand-rolled
-fake of the listers themselves.
+coverage), driven through the exact services (``MediaReadingScopeService``,
+``NotesScopeService`` and the two databases) the Console passes to
+``scope_picker_listers.py`` -- never a hand-rolled fake of the listers
+themselves.
 """
 
 from __future__ import annotations
 
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -20,19 +21,42 @@ from tldw_chatbook.Chat.scope_picker_listers import (
     build_notes_source_lister,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+from tldw_chatbook.DB.Client_Media_DB_v2 import (
+    MediaDatabase,
+    fetch_keywords_for_media_batch,
+)
 from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
 from tldw_chatbook.Media.media_reading_scope_service import MediaReadingScopeService
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
 
 _NOTES_USER = "scope-lister-user"
+_APP_NAMES = {"app", "app_instance", "tldw_app", "_app", "_app_instance"}
+
+
+def _media_lister(app):
+    return build_media_source_lister(
+        service=app.media_reading_scope_service,
+        fetch_keywords=partial(fetch_keywords_for_media_batch, app.media_db),
+    )
+
+
+def _notes_lister(app):
+    return build_notes_source_lister(
+        db=app.chachanotes_db, service=app.notes_scope_service, user_id=_NOTES_USER
+    )
+
+
+def _tag_lister(app):
+    return build_keyword_tag_lister(
+        media_db=app.media_db, notes_db=app.chachanotes_db
+    )
 
 
 @pytest.fixture
 def lister_stack(tmp_path):
-    """Real notes/media DBs wired through the same app-level seams the
-    Console screen uses, with NO workspace/visibility-filtering wrapper of
+    """Real notes/media DBs wired through the same services the Console
+    screen passes, with NO workspace/visibility-filtering wrapper of
     any kind on the ``app`` namespace -- the listers must still see
     everything (plan-time verification #6 / V6)."""
     chachanotes_db = CharactersRAGDB(tmp_path / "chacha.db", client_id="scope-lister")
@@ -75,7 +99,7 @@ async def test_media_lister_list_page_and_list_ids_real_seam(lister_stack):
     other_id, _uuid2, _msg2 = media_db.add_media_with_keywords(
         title="Unrelated report", media_type="document", content="other content"
     )
-    lister = build_media_source_lister(app)
+    lister = _media_lister(app)
 
     ids = await lister.list_ids(text="roadmap", tags=())
     assert ids == (str(media_id),)
@@ -97,7 +121,7 @@ async def test_media_lister_paginates_and_sorts_by_title(lister_stack):
             title=title, media_type="document", content=f"{title} body"
         )
         ids.append(media_id)
-    lister = build_media_source_lister(app)
+    lister = _media_lister(app)
 
     page1 = await lister.list_page(text="", tags=(), sort="title", offset=0, limit=2)
     page2 = await lister.list_page(text="", tags=(), sort="title", offset=2, limit=2)
@@ -139,7 +163,7 @@ async def test_media_lister_multi_tag_selection_is_or_not_and(lister_stack):
         media_type="document",
         content="unrelated body",
     )
-    lister = build_media_source_lister(app)
+    lister = _media_lister(app)
 
     ids = await lister.list_ids(text="", tags=("sales", "q3"))
 
@@ -165,7 +189,7 @@ async def test_media_lister_single_tag_semantics_unchanged(lister_stack):
         content="q3 body",
         keywords=["q3"],
     )
-    lister = build_media_source_lister(app)
+    lister = _media_lister(app)
 
     ids = await lister.list_ids(text="", tags=("sales",))
 
@@ -189,7 +213,7 @@ async def test_media_lister_multi_tag_still_ands_against_text_query(lister_stack
         content="unrelated q3 content",
         keywords=["q3"],
     )
-    lister = build_media_source_lister(app)
+    lister = _media_lister(app)
 
     ids = await lister.list_ids(text="roadmap", tags=("sales", "q3"))
 
@@ -198,8 +222,7 @@ async def test_media_lister_multi_tag_still_ands_against_text_query(lister_stack
 
 @pytest.mark.asyncio
 async def test_media_lister_missing_seam_degrades_to_empty():
-    app = SimpleNamespace(media_reading_scope_service=None)
-    lister = build_media_source_lister(app)
+    lister = build_media_source_lister(service=None, fetch_keywords=None)
 
     page = await lister.list_page(text="", tags=(), sort="recent", offset=0, limit=20)
     ids = await lister.list_ids(text="", tags=())
@@ -220,7 +243,7 @@ async def test_notes_lister_list_page_and_list_ids_real_seam(lister_stack):
     note_b = notes_interop.add_note(
         user_id=_NOTES_USER, title="Unrelated notes", content="other details"
     )
-    lister = build_notes_source_lister(app, user_id=_NOTES_USER)
+    lister = _notes_lister(app)
 
     ids = await lister.list_ids(text="roadmap", tags=())
     assert ids == (note_a,)
@@ -238,7 +261,7 @@ async def test_notes_lister_paginates_client_side_over_fetch_window(lister_stack
         notes_interop.add_note(
             user_id=_NOTES_USER, title=title, content=f"{title} body"
         )
-    lister = build_notes_source_lister(app, user_id=_NOTES_USER)
+    lister = _notes_lister(app)
 
     page1 = await lister.list_page(text="", tags=(), sort="title", offset=0, limit=2)
     page2 = await lister.list_page(text="", tags=(), sort="title", offset=2, limit=2)
@@ -257,7 +280,7 @@ async def test_notes_lister_tag_filter_restricts_to_tagged_notes(lister_stack):
     notes_interop.add_note(user_id=_NOTES_USER, title="Untagged note", content="body")
     keyword_id = chachanotes_db.add_keyword("sales")
     chachanotes_db.link_note_to_keyword(tagged, keyword_id)
-    lister = build_notes_source_lister(app, user_id=_NOTES_USER)
+    lister = _notes_lister(app)
 
     ids = await lister.list_ids(text="", tags=("sales",))
 
@@ -312,7 +335,7 @@ async def test_notes_lister_tag_filter_issues_one_batched_keyword_lookup(
 
     monkeypatch.setattr(chachanotes_db, "get_keywords_for_note", _spy_single)
 
-    lister = build_notes_source_lister(app, user_id=_NOTES_USER)
+    lister = _notes_lister(app)
 
     # Multi-tag OR: any note carrying at least one of the selected tags.
     ids = await lister.list_ids(text="", tags=("sales", "q3"))
@@ -338,7 +361,7 @@ async def test_notes_lister_tag_filter_still_ands_against_text_query(
     )
     sales_kw = chachanotes_db.add_keyword("sales")
     chachanotes_db.link_note_to_keyword(matching, sales_kw)
-    lister = build_notes_source_lister(app, user_id=_NOTES_USER)
+    lister = _notes_lister(app)
 
     ids = await lister.list_ids(text="roadmap", tags=("sales", "q3"))
 
@@ -347,8 +370,7 @@ async def test_notes_lister_tag_filter_still_ands_against_text_query(
 
 @pytest.mark.asyncio
 async def test_notes_lister_missing_seam_degrades_to_empty():
-    app = SimpleNamespace(chachanotes_db=None)
-    lister = build_notes_source_lister(app, user_id=_NOTES_USER)
+    lister = build_notes_source_lister(db=None, service=None, user_id=_NOTES_USER)
 
     page = await lister.list_page(text="", tags=(), sort="recent", offset=0, limit=20)
     ids = await lister.list_ids(text="", tags=())
@@ -375,7 +397,7 @@ async def test_keyword_tag_lister_unions_media_and_notes_vocabularies(lister_sta
     note_id = notes_interop.add_note(user_id=_NOTES_USER, title="N1", content="c")
     keyword_id = chachanotes_db.add_keyword("beta")
     chachanotes_db.link_note_to_keyword(note_id, keyword_id)
-    tag_lister = build_keyword_tag_lister(app)
+    tag_lister = _tag_lister(app)
 
     top = await tag_lister("")
 
@@ -393,7 +415,7 @@ async def test_keyword_tag_lister_query_filters_case_insensitive(lister_stack):
     media_db.add_media_with_keywords(
         title="M1", media_type="document", content="c", keywords=["Sales Report"]
     )
-    tag_lister = build_keyword_tag_lister(app)
+    tag_lister = _tag_lister(app)
 
     suggestions = await tag_lister("SALES")
 
@@ -402,8 +424,7 @@ async def test_keyword_tag_lister_query_filters_case_insensitive(lister_stack):
 
 @pytest.mark.asyncio
 async def test_keyword_tag_lister_missing_seams_returns_empty():
-    app = SimpleNamespace(media_db=None, chachanotes_db=None)
-    tag_lister = build_keyword_tag_lister(app)
+    tag_lister = build_keyword_tag_lister(media_db=None, notes_db=None)
 
     result = await tag_lister("")
 
@@ -438,8 +459,8 @@ async def test_v6_listers_return_full_universe_with_no_visibility_wrapper(
         )
         for i in range(5)
     }
-    media_lister = build_media_source_lister(app)
-    notes_lister = build_notes_source_lister(app, user_id=_NOTES_USER)
+    media_lister = _media_lister(app)
+    notes_lister = _notes_lister(app)
 
     media_seen = set(await media_lister.list_ids(text="", tags=()))
     notes_seen = set(await notes_lister.list_ids(text="", tags=()))
@@ -463,12 +484,6 @@ class _CountingMediaDB:
         return self._stats
 
 
-class _FakeTagApp:
-    def __init__(self, media_db=None, chachanotes_db=None):
-        self.media_db = media_db
-        self.chachanotes_db = chachanotes_db
-
-
 @pytest.mark.asyncio
 async def test_keyword_tag_lister_builds_usage_counts_once_per_modal():
     """The query-independent usage vocabulary must be scanned once, then reused
@@ -480,7 +495,7 @@ async def test_keyword_tag_lister_builds_usage_counts_once_per_modal():
             {"keyword": "alpine", "usage_count": 1},
         ]
     )
-    lister = build_keyword_tag_lister(_FakeTagApp(media_db=media))
+    lister = build_keyword_tag_lister(media_db=media, notes_db=None)
 
     first = await lister("alp")  # builds the vocabulary, filters to alp*
     second = await lister("be")  # must REUSE the vocabulary
@@ -490,3 +505,40 @@ async def test_keyword_tag_lister_builds_usage_counts_once_per_modal():
     assert [t.tag for t in first] == ["alpha", "alpine"]  # usage desc, then name
     assert [t.tag for t in second] == ["beta"]
     assert {t.tag for t in third} == {"alpha", "beta", "alpine"}
+
+
+def test_scope_picker_contract_has_no_widgets_or_textual_import() -> None:
+    """The lister and the contract it implements stay below Widgets (TASK-36944.5).
+
+    They import no DB module either, and nothing in them is named after the app
+    or looks a member up by string: whoever builds a lister passes its services
+    (TASK-38726). Static imports only, at any level; an ``importlib`` call would
+    not be seen.
+    """
+    import ast
+    from pathlib import Path
+
+    import tldw_chatbook.Chat as chat_pkg
+
+    for name in ("scope_picker_listers.py", "rag_scope.py"):
+        tree = ast.parse((Path(chat_pkg.__file__).parent / name).read_text())
+        mods = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                mods += [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = ("." * node.level) + (node.module or "")
+                mods += [f"{base}.{a.name}" for a in node.names]
+        bad = [
+            m
+            for m in mods
+            if "Widgets" in m or "DB" in m.split(".") or m.split(".")[0] == "textual"
+        ]
+        assert not bad, f"{name} imports {bad}"
+        names = {
+            getattr(node, "arg", None) or getattr(node, "id", None) or node.attr
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.arg, ast.Name, ast.Attribute))
+        }
+        bad = sorted(names & {*_APP_NAMES, "getattr"})
+        assert not bad, f"{name} reaches the app through {bad}"

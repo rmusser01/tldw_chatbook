@@ -18,15 +18,31 @@ class _FakeResponse:
         # searx's response is inspected for Content-Type before .json()/.text
         # is chosen -- every OTHER engine's fake response never reads this,
         # so a JSON-flavored default is a safe, additive default for them.
-        self.headers = headers if headers is not None else {"Content-Type": "application/json"}
+        self.headers = (
+            headers if headers is not None else {"Content-Type": "application/json"}
+        )
         self.text = ""
 
     def json(self):
         return self._payload
 
+    #: TASK-32894: credentialed backends now go through
+    #: `_credentialed_search_request`, which refuses a redirect and reads the
+    #: body in capped chunks. A fake that only offers `.json()` would model a
+    #: transport the shipped path no longer uses.
+    is_redirect = False
+
+    def iter_content(self, chunk_size=65536):
+        yield json.dumps(self._payload).encode()
+
+    def close(self):
+        return None
+
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise WebSearch_APIs.requests.exceptions.HTTPError(f"status {self.status_code}", response=self)
+            raise WebSearch_APIs.requests.exceptions.HTTPError(
+                f"status {self.status_code}", response=self
+            )
 
 
 class _FakeRequests:
@@ -56,7 +72,9 @@ def _patch_requests(monkeypatch, payload, status_code=200):
 
 
 def _set_key(monkeypatch, key, value):
-    monkeypatch.setitem(config.load_cli_config_and_ensure_existence()["SearchEngines"], key, value)
+    monkeypatch.setitem(
+        config.load_cli_config_and_ensure_existence()["SearchEngines"], key, value
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -71,7 +89,11 @@ def _set_key(monkeypatch, key, value):
 # Google
 # ---------------------------------------------------------------------------
 
-_GOOGLE_PAYLOAD = {"items": [{"title": "G Title", "link": "https://g.example/", "snippet": "g snippet"}]}
+_GOOGLE_PAYLOAD = {
+    "items": [
+        {"title": "G Title", "link": "https://g.example/", "snippet": "g snippet"}
+    ]
+}
 
 
 def test_google_request_carries_timeout(monkeypatch):
@@ -109,8 +131,17 @@ def test_google_timeout_raises_existing_error_contract(monkeypatch):
 # Brave
 # ---------------------------------------------------------------------------
 
-_BRAVE_PAYLOAD = {"web": {"results": [{"title": "Br Title", "url": "https://br.example/",
-                                        "description": "br snippet"}]}}
+_BRAVE_PAYLOAD = {
+    "web": {
+        "results": [
+            {
+                "title": "Br Title",
+                "url": "https://br.example/",
+                "description": "br snippet",
+            }
+        ]
+    }
+}
 
 
 def test_brave_request_carries_timeout(monkeypatch):
@@ -209,7 +240,16 @@ def test_duckduckgo_results_and_confirmed_empty_are_distinct(monkeypatch):
 # Kagi
 # ---------------------------------------------------------------------------
 
-_KAGI_PAYLOAD = {"data": [{"t": 0, "title": "K Title", "url": "https://k.example/", "snippet": "k snippet"}]}
+_KAGI_PAYLOAD = {
+    "data": [
+        {
+            "t": 0,
+            "title": "K Title",
+            "url": "https://k.example/",
+            "snippet": "k snippet",
+        }
+    ]
+}
 
 
 def test_kagi_request_carries_timeout(monkeypatch):
@@ -227,10 +267,19 @@ def test_kagi_request_carries_timeout(monkeypatch):
 
 _SERPER_PAYLOAD = {
     "organic": [
-        {"title": "Result One", "link": "https://one.example/", "snippet": "first snippet",
-         "position": 1, "date": "2026-01-01"},
-        {"title": "Result Two", "link": "https://two.example/", "snippet": "second snippet",
-         "position": 2},
+        {
+            "title": "Result One",
+            "link": "https://one.example/",
+            "snippet": "first snippet",
+            "position": 1,
+            "date": "2026-01-01",
+        },
+        {
+            "title": "Result Two",
+            "link": "https://two.example/",
+            "snippet": "second snippet",
+            "position": 2,
+        },
     ]
 }
 
@@ -287,7 +336,10 @@ def test_serper_end_to_end_through_process(monkeypatch):
     raw = WebSearch_APIs.search_web_serper("q", "US", "en", 5)
     result = WebSearch_APIs.process_web_search_results(raw, "serper")
     assert result["processing_error"] is None
-    assert [r["url"] for r in result["results"]] == ["https://one.example/", "https://two.example/"]
+    assert [r["url"] for r in result["results"]] == [
+        "https://one.example/",
+        "https://two.example/",
+    ]
 
 
 def test_serper_http_error_raises(monkeypatch):
@@ -317,9 +369,19 @@ def test_serper_http_error_via_perform_websearch(monkeypatch):
 
 _EXA_PAYLOAD = {
     "results": [
-        {"title": "Exa One", "url": "https://exa-one.example/", "publishedDate": "2026-02-02",
-         "author": "Ada", "highlights": ["highlight text one", "second highlight"]},
-        {"title": "Exa Two", "url": "https://exa-two.example/", "author": None, "highlights": []},
+        {
+            "title": "Exa One",
+            "url": "https://exa-one.example/",
+            "publishedDate": "2026-02-02",
+            "author": "Ada",
+            "highlights": ["highlight text one", "second highlight"],
+        },
+        {
+            "title": "Exa Two",
+            "url": "https://exa-two.example/",
+            "author": None,
+            "highlights": [],
+        },
     ]
 }
 
@@ -333,8 +395,12 @@ def test_exa_request_shape(monkeypatch):
     assert call["headers"]["x-api-key"] == "test-exa-key"
     assert call["timeout"] == 30
     body = call.get("json") or json.loads(call["data"])
-    assert body == {"query": "cherry cake", "numResults": 5, "type": "auto",
-                    "contents": {"highlights": True}}
+    assert body == {
+        "query": "cherry cake",
+        "numResults": 5,
+        "type": "auto",
+        "contents": {"highlights": True},
+    }
 
 
 def test_exa_missing_key_raises(monkeypatch):
@@ -449,16 +515,18 @@ def test_yandex_parser_flattens_hlwords_and_passages():
     assert len(out["results"]) == 2
     first, second = out["results"]
     assert first["url"] == "https://ya-one.example/"
-    assert first["title"] == "Ya One Title"                # hlword flattened
+    assert first["title"] == "Ya One Title"  # hlword flattened
     assert first["content"] == "First passage text. Second passage."
     assert first["metadata"]["snippet"] == "First passage text. Second passage."
-    assert second["content"] == ""                          # passage-less doc tolerated
+    assert second["content"] == ""  # passage-less doc tolerated
 
 
 def test_yandex_error_through_process_sets_processing_error():
     """In-XML <error> (quota/auth inside HTTP 200) must surface via the
     processing_error seam — never a silent empty result list."""
-    result = WebSearch_APIs.process_web_search_results(_yandex_payload(_YANDEX_ERROR_XML), "yandex")
+    result = WebSearch_APIs.process_web_search_results(
+        _yandex_payload(_YANDEX_ERROR_XML), "yandex"
+    )
     assert result["processing_error"] is not None
     assert result["processing_error"] == "Search provider returned an invalid response."
     assert result["results"] == []
@@ -504,7 +572,10 @@ def test_yandex_end_to_end_through_process(monkeypatch):
     raw = WebSearch_APIs.search_web_yandex("q", 5)
     result = WebSearch_APIs.process_web_search_results(raw, "yandex")
     assert result["processing_error"] is None
-    assert [r["url"] for r in result["results"]] == ["https://ya-one.example/", "https://ya-two.example/"]
+    assert [r["url"] for r in result["results"]] == [
+        "https://ya-one.example/",
+        "https://ya-two.example/",
+    ]
 
 
 def test_yandex_http_error_raises(monkeypatch):
@@ -524,10 +595,19 @@ def test_yandex_http_error_raises(monkeypatch):
 _TAVILY_PAYLOAD = {
     "query": "cherry cake",
     "results": [
-        {"title": "Tavily One", "url": "https://tavily-one.example/", "content": "first content",
-         "score": 0.87, "published_date": "2026-03-03"},
-        {"title": "Tavily Two", "url": "https://tavily-two.example/", "content": "second content",
-         "score": 0.42},
+        {
+            "title": "Tavily One",
+            "url": "https://tavily-one.example/",
+            "content": "first content",
+            "score": 0.87,
+            "published_date": "2026-03-03",
+        },
+        {
+            "title": "Tavily Two",
+            "url": "https://tavily-two.example/",
+            "content": "second content",
+            "score": 0.42,
+        },
     ],
 }
 
@@ -579,7 +659,8 @@ def test_tavily_end_to_end_through_process(monkeypatch):
     result = WebSearch_APIs.process_web_search_results(raw, "tavily")
     assert result["processing_error"] is None
     assert [r["url"] for r in result["results"]] == [
-        "https://tavily-one.example/", "https://tavily-two.example/",
+        "https://tavily-one.example/",
+        "https://tavily-two.example/",
     ]
 
 
@@ -628,12 +709,22 @@ def test_tavily_non_dict_item_surfaces_as_processing_error():
 # always returns a JSON-encoded STRING (not a dict), of either a hit list
 # or an error dict -- unlike every other backend in this file.
 _SEARX_HITS = [
-    {"title": "Searx One", "link": "https://searx-one.example/", "snippet": "first snippet",
-     "publishedDate": "2026-04-04"},
-    {"title": "Searx Two", "link": "https://searx-two.example/", "snippet": "second snippet"},
+    {
+        "title": "Searx One",
+        "link": "https://searx-one.example/",
+        "snippet": "first snippet",
+        "publishedDate": "2026-04-04",
+    },
+    {
+        "title": "Searx Two",
+        "link": "https://searx-two.example/",
+        "snippet": "second snippet",
+    },
 ]
 _SEARX_PAYLOAD = json.dumps(_SEARX_HITS)
-_SEARX_ERROR_PAYLOAD = json.dumps({"error": "No information was found online for the search query."})
+_SEARX_ERROR_PAYLOAD = json.dumps(
+    {"error": "No information was found online for the search query."}
+)
 
 
 class _FakeSearxSession:
@@ -733,7 +824,13 @@ def test_searx_parser_falls_back_to_raw_searxng_shape_keys():
     fallback pair)."""
     out = {}
     WebSearch_APIs.parse_searx_results(
-        [{"title": "Raw SearXNG Hit", "url": "https://raw.example/", "content": "raw content"}],
+        [
+            {
+                "title": "Raw SearXNG Hit",
+                "url": "https://raw.example/",
+                "content": "raw content",
+            }
+        ],
         out,
     )
     assert out["results"][0]["url"] == "https://raw.example/"
@@ -794,9 +891,11 @@ def test_searx_parser_non_dict_item_raises_value_error():
 
 def test_searx_non_dict_item_surfaces_as_processing_error():
     """Non-dict items in searx results must surface as processing_error via the seam."""
-    bad_payload = json.dumps([
-        "not a dict",  # Bad: string at index 0
-    ])
+    bad_payload = json.dumps(
+        [
+            "not a dict",  # Bad: string at index 0
+        ]
+    )
     result = WebSearch_APIs.process_web_search_results(bad_payload, "searx")
     assert result["processing_error"] is not None
     assert result["processing_error"] == "Search provider returned an invalid response."
@@ -806,6 +905,7 @@ def test_searx_non_dict_item_surfaces_as_processing_error():
 # ---------------------------------------------------------------------------
 # process_web_search_results type-guard scoping (task-2990 review round)
 # ---------------------------------------------------------------------------
+
 
 def test_type_guard_rejects_string_payload_for_non_string_engines():
     """The (dict, str-for-tavily/searx) type guard in
@@ -846,19 +946,42 @@ _KNOWN_BROKEN_PARSERS = set()  # see task-2990
 # the payload constants already defined above for their dedicated tests.
 _ENGINE_SAMPLE_PAYLOADS = {
     "google": {
-        "items": [{"title": "G Title", "link": "https://g.example/", "snippet": "g snippet"}]
+        "items": [
+            {"title": "G Title", "link": "https://g.example/", "snippet": "g snippet"}
+        ]
     },
     "bing": {
-        "webPages": {"value": [{"name": "B Title", "url": "https://b.example/", "snippet": "b snippet"}]}
+        "webPages": {
+            "value": [
+                {"name": "B Title", "url": "https://b.example/", "snippet": "b snippet"}
+            ]
+        }
     },
     "duckduckgo": {
-        "results": [{"title": "D Title", "href": "https://d.example/", "body": "d snippet"}]
+        "results": [
+            {"title": "D Title", "href": "https://d.example/", "body": "d snippet"}
+        ]
     },
     "brave": {
-        "web": {"results": [{"title": "Br Title", "url": "https://br.example/", "description": "br snippet"}]}
+        "web": {
+            "results": [
+                {
+                    "title": "Br Title",
+                    "url": "https://br.example/",
+                    "description": "br snippet",
+                }
+            ]
+        }
     },
     "kagi": {
-        "data": [{"t": 0, "title": "K Title", "url": "https://k.example/", "snippet": "k snippet"}]
+        "data": [
+            {
+                "t": 0,
+                "title": "K Title",
+                "url": "https://k.example/",
+                "snippet": "k snippet",
+            }
+        ]
     },
     "exa": _EXA_PAYLOAD,
     "serper": _SERPER_PAYLOAD,
@@ -878,9 +1001,12 @@ def test_agent_enum_engines_all_dispatchable():
     """
     assert _KNOWN_BROKEN_PARSERS == set(), "task-2990 allowlist should stay empty"
     from tldw_chatbook.Tools.web_tool_impls import SEARCH_ENGINES
+
     for engine in SEARCH_ENGINES:
         payload = _ENGINE_SAMPLE_PAYLOADS.get(engine)
-        assert payload is not None, f"no sample payload registered for advertised engine {engine!r}"
+        assert payload is not None, (
+            f"no sample payload registered for advertised engine {engine!r}"
+        )
         result = WebSearch_APIs.process_web_search_results(payload, engine)
         assert result["processing_error"] is None, (
             f"{engine}: unexpected processing_error parsing a minimal {engine} payload: "
@@ -919,6 +1045,7 @@ def _key_file(name):
 # in-test env-flag monkeypatch can't retrigger it -- unit-test the predicate
 # directly instead of the decorator machinery, and never touch a real key.)
 # ---------------------------------------------------------------------------
+
 
 def test_usable_key_missing_file_is_unusable(tmp_path, monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "_REPO_ROOT", tmp_path)
@@ -977,7 +1104,9 @@ def _live_gate(*key_names):
         return pytest.mark.skip(reason="TLDW_LIVE_SEARCH_TESTS != 1")
     missing = [n for n in key_names if not _usable_key(n)]
     if missing:
-        return pytest.mark.skip(reason=f"missing/unusable key file(s): {', '.join(missing)}")
+        return pytest.mark.skip(
+            reason=f"missing/unusable key file(s): {', '.join(missing)}"
+        )
     return pytest.mark.live
 
 
@@ -985,7 +1114,8 @@ def _live_gate(*key_names):
 def test_live_serper(monkeypatch):
     _set_key(monkeypatch, "serper_search_api_key", _key_file("serper-api-key.txt"))
     result = WebSearch_APIs.process_web_search_results(
-        WebSearch_APIs.search_web_serper("python programming language", "US", "en", 3), "serper"
+        WebSearch_APIs.search_web_serper("python programming language", "US", "en", 3),
+        "serper",
     )
     assert result["processing_error"] is None
     assert result["results"] and result["results"][0]["url"]
@@ -1010,3 +1140,31 @@ def test_live_yandex(monkeypatch):
     )
     assert result["processing_error"] is None
     assert result["results"] and result["results"][0]["url"]
+
+
+# --- task-32902 (tier-2 review, slice S14 P3) --------------------------------
+
+
+def test_extract_domain_strips_only_a_leading_www():
+    """`domain.replace("www.", "")` cut `www.` anywhere in the netloc, so
+    `newww.example.com` came back as `neexample.com` (tier-2 S14)."""
+    assert WebSearch_APIs.extract_domain("https://www.example.com/a") == "example.com"
+    assert (
+        WebSearch_APIs.extract_domain("https://newww.example.com/a")
+        == "newww.example.com"
+    )
+    # Only an exact leading "www." label goes; "wwww." is a different host.
+    assert (
+        WebSearch_APIs.extract_domain("https://wwww.example.com/a")
+        == "wwww.example.com"
+    )
+    # A malformed URL has no netloc; urlparse does not raise for it.
+    assert WebSearch_APIs.extract_domain("not a url at all") == ""
+    # A bracketed-IPv6 parse failure still falls back to the raw input.
+    assert WebSearch_APIs.extract_domain("http://[oops") == "http://[oops"
+
+
+def test_duckduckgo_tag_stripper_is_compiled_once():
+    """The pattern was re-compiled inside a nested function called per result
+    inside a five-iteration page loop (tier-2 S14)."""
+    assert WebSearch_APIs._STRIP_TAGS_RE.sub("", "<b>hi</b> there") == "hi there"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from dataclasses import fields, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,7 +47,7 @@ from tldw_chatbook.Chat.console_project_instructions import (
     fingerprint_canonical_locator,
 )
 from tldw_chatbook.Chat.console_roleplay_identity import ConsolePresentationContext
-from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+from tldw_chatbook.Chat.console_runtime import ConsoleRuntime, ensure_console_runtime
 from tldw_chatbook.Chat.console_scratch_space import (
     ConsoleScratchSnapshot,
     ConsoleScratchSpaceManager,
@@ -62,6 +63,16 @@ from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationSt
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
 from tldw_chatbook.Workspaces import SkippedReviewRoot
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
+from Tests.Chat.console_controller_factory import (
+    bind_app,
+    bind_runtime_app,
+    bound_app,
+    update_app,
+)
+
+
+# Runtime/config authority must retain the profile selected during collection.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 class ConsoleChatStore(_ConsoleChatStore):
@@ -131,6 +142,10 @@ class _PausedGateway:
 class _CustodyController:
     def __init__(self, *, fail_before_acceptance: bool = False) -> None:
         self.fail_before_acceptance = fail_before_acceptance
+        # This custody double has no prompt chain for the request to update.
+        self.prompt_queue_coordinator = SimpleNamespace(
+            bind_turn_request=lambda *_args, **_kwargs: None
+        )
         self.calls: list[dict[str, object]] = []
 
     async def run_prompt_chain(self, *, session_id, initial_turn):
@@ -244,6 +259,7 @@ async def test_runtime_custody_transfers_exact_attachments_and_frozen_inputs():
     controller = _CustodyController()
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     request = ConsoleTurnCustodyRequest(
         turn_id="turn-custody",
@@ -261,7 +277,14 @@ async def test_runtime_custody_transfers_exact_attachments_and_frozen_inputs():
     assert store.pending_attachments(session.id) == []
     await runtime.wait_for_turn(turn_id)
     call = controller.calls[0]
-    assert call["configuration"] is configuration
+    assert call["configuration"] == replace(
+        configuration,
+        skill_context_maximum={
+            **configuration.skill_context_maximum,
+            "plugin_turn_id": request.turn_id,
+        },
+    )
+    assert request.configuration is configuration
     assert call["accepted_attachments"] == (first, second)
     assert call["accepted_attachments"][0] is first
     assert call["staged_evidence_launch"] is launch
@@ -290,6 +313,7 @@ async def test_manual_custody_uses_captured_one_shot_and_preserves_newer_revisio
     )
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     request = ConsoleTurnCustodyRequest(
         turn_id="manual-prefill-old",
@@ -338,7 +362,7 @@ async def test_manual_custody_uses_captured_one_shot_and_preserves_newer_revisio
     assert store.session_one_shot_prefill(session.id) is None
 
 
-def test_queued_custody_freezes_prefill_at_enqueue_and_later_entry_gets_new_value():
+async def test_queued_custody_freezes_prefill_at_enqueue_and_later_entry_gets_new_value():
     store = ConsoleChatStore()
     session = store.create_session(title="Queued prefill", workspace_id="global")
     controller = ConsoleChatController(store=store, provider_gateway=SimpleNamespace())
@@ -351,7 +375,7 @@ def test_queued_custody_freezes_prefill_at_enqueue_and_later_entry_gets_new_valu
     store.set_session_one_shot_prefill(session.id, "queued-old")
     old_revision = store.session_one_shot_prefill_snapshot(session.id)[1]
 
-    first = controller.queue_prompt(
+    first = await controller.queue_prompt(
         session.id,
         text="first queued turn",
         expected_revision=armed.snapshot.revision,
@@ -366,7 +390,7 @@ def test_queued_custody_freezes_prefill_at_enqueue_and_later_entry_gets_new_valu
 
     store.set_session_one_shot_prefill(session.id, "queued-new")
     new_revision = store.session_one_shot_prefill_snapshot(session.id)[1]
-    second = controller.queue_prompt(
+    second = await controller.queue_prompt(
         session.id,
         text="second queued turn",
         expected_revision=first.snapshot.revision,
@@ -480,7 +504,7 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
                 context_epoch=store.conversation_context_epoch(owner.id),
                 expected_revision=initial.revision,
             )
-            queued = controller.queue_prompt(
+            queued = await controller.queue_prompt(
                 owner.id, text="queued", expected_revision=armed.snapshot.revision
             )
             assert queued.applied
@@ -600,7 +624,7 @@ def test_project_instruction_byte_caps_freeze_per_later_turn(monkeypatch):
         provider_gateway=_PausedGateway(),
         agent_runtime_enabled=True,
     )
-    controller.app = SimpleNamespace(workspace_registry_service=None)
+    bind_app(controller, SimpleNamespace(workspace_registry_service=None))
 
     old = controller.resolve_runtime_turn_configuration_snapshot(session.id)
     values.update(
@@ -680,8 +704,10 @@ async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp
             )
 
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
-    controller.app = SimpleNamespace(workspace_registry_service=Registry())
+    # The runtime's app is the controller's (TASK-36947.4.1, plan section 1.8).
+    update_app(controller, workspace_registry_service=Registry())
     configuration = controller.resolve_runtime_turn_configuration_snapshot(
         session.id
     )
@@ -842,9 +868,10 @@ async def test_accepted_writable_selection_forwards_exact_live_worktree_authorit
         workspace_registry_service=Registry(),
         unified_mcp_service=tool_service,
     )
-    controller.app = app
+    bind_app(controller, app)
     runtime = ConsoleRuntime(app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     configuration = controller.resolve_runtime_turn_configuration_snapshot(session.id)
     configuration = ConsoleTurnConfigurationSnapshot.capture(
@@ -859,7 +886,7 @@ async def test_accepted_writable_selection_forwards_exact_live_worktree_authorit
             "local_tools_enabled": True,
         },
         project_authority=capture_project_instruction_authority(
-            session, controller.app.workspace_registry_service
+            session, bound_app(controller).workspace_registry_service
         ),
     )
     assert configuration.project_authority.selected.binding_id == selected.binding_id
@@ -907,6 +934,7 @@ async def test_durable_acceptance_survives_cancellation_for_terminal_callback():
     controller = _DurablyAcceptedBlockingController()
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     request = ConsoleTurnCustodyRequest(
         turn_id="durably-accepted-cancelled",
@@ -949,6 +977,7 @@ async def test_runtime_custody_releases_only_its_exact_durable_staged_evidence(
     controller = _EvidenceCustodyController()
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     revision = runtime.stage_console_staged_evidence(launch)
 
@@ -1033,6 +1062,7 @@ async def test_runtime_custody_does_not_release_newer_evidence_staged_during_cap
     controller = _EvidenceCustodyController()
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.stage_console_staged_evidence(launch_a)
     capture_started = asyncio.Event()
@@ -1074,6 +1104,7 @@ async def test_pre_durable_custody_failures_keep_ordered_turn_keyed_recoveries()
     controller = _CustodyController(fail_before_acceptance=True)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     attachments = [
         PendingAttachment(f"/{name}", name, "image", "attachment", data=name.encode())
@@ -1116,6 +1147,7 @@ async def test_recovery_refuses_to_merge_an_ambiguous_live_draft_and_keeps_suffi
     controller = _CustodyController(fail_before_acceptance=True)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     request = ConsoleTurnCustodyRequest(
         turn_id="turn-recovery",
@@ -1142,20 +1174,22 @@ async def test_recovery_refuses_to_merge_an_ambiguous_live_draft_and_keeps_suffi
 
 
 @pytest.mark.asyncio
-async def test_recovery_restores_exact_objects_before_later_attachment_suffix():
+@pytest.mark.parametrize("live_draft", ("", "captured draft"))
+async def test_recovery_restores_exact_objects_before_later_attachment_suffix(
+    live_draft,
+):
     """A compatible recovery restores its original attachment objects in order."""
     store = ConsoleChatStore()
     session = store.create_session(title="Recovery", workspace_id="global")
     transferred = PendingAttachment(
         "/old", "old.png", "image", "attachment", data=b"old"
     )
-    newer = PendingAttachment(
-        "/new", "new.png", "image", "attachment", data=b"new"
-    )
+    newer = PendingAttachment("/new", "new.png", "image", "attachment", data=b"new")
     store.add_pending_attachment(session.id, transferred)
     controller = _CustodyController(fail_before_acceptance=True)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     request = ConsoleTurnCustodyRequest(
         turn_id="turn-recovery",
@@ -1170,6 +1204,7 @@ async def test_recovery_restores_exact_objects_before_later_attachment_suffix():
         await runtime.wait_for_turn(turn_id)
     await asyncio.sleep(0)
     store.add_pending_attachment(session.id, newer)
+    store.set_session_draft(session.id, live_draft)
 
     restored = runtime.restore_turn_recovery(turn_id)
 
@@ -1178,6 +1213,158 @@ async def test_recovery_restores_exact_objects_before_later_attachment_suffix():
     assert store.pending_attachments(session.id) == [transferred, newer]
     assert store.pending_attachments(session.id)[0] is transferred
     assert runtime.recoveries_for_session(session.id) == ()
+
+
+async def _runtime_failed_retrieval():
+    """Retain a real controller's refused preparation through runtime custody."""
+    from Tests.Chat.test_console_automatic_library_preparation import (
+        ConsoleChatStore as AutomaticStore,
+        _PolicyCoordinator,
+        _RagService,
+        _StreamingFence,
+    )
+
+    store = AutomaticStore()
+    store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.AUTOMATIC)
+    session = store.create_session(title="Retrieval recovery")
+    gateway = _StreamingFence()
+    service = _RagService(error=RuntimeError("retrieval unavailable"))
+    app = SimpleNamespace(library_rag_search_service=service)
+    controller = ConsoleChatController(store=store, provider_gateway=gateway)
+    runtime = ensure_console_runtime(app)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    request = ConsoleTurnCustodyRequest(
+        turn_id="retrieval-owner",
+        session_id=session.id,
+        draft="exact retrieval text",
+        configuration=controller.resolve_runtime_turn_configuration_snapshot(
+            session.id
+        ),
+    )
+    runtime.accept_turn(request)
+    with pytest.raises(RuntimeError, match="refused before durable acceptance"):
+        await runtime.wait_for_turn(request.turn_id)
+    await asyncio.sleep(0)
+    preparation = store.preparation_for_session(session.id)
+    assert preparation.state is ConsoleTurnPreparationState.PAUSED
+    assert preparation.pause_kind.value == "retrieval"
+    assert gateway.provider_calls == 0
+    return runtime, controller, store, session, request, preparation, gateway, service
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ("restore", "discard"))
+async def test_recovery_action_releases_its_real_retrieval_pause(action):
+    (
+        runtime,
+        controller,
+        store,
+        session,
+        request,
+        preparation,
+        gateway,
+        service,
+    ) = await _runtime_failed_retrieval()
+    newer = PendingAttachment(
+        "/new", "new.txt", "text", "attachment", text_content="new text"
+    )
+    store.add_pending_attachment(session.id, newer)
+    try:
+        if action == "restore":
+            store.set_session_draft(session.id, request.draft)
+            runtime.restore_turn_recovery(request.turn_id)
+            assert store.session_draft(session.id) == request.draft
+        else:
+            store.set_session_draft(session.id, "newer draft")
+            assert runtime.discard_turn_recovery(request.turn_id)
+            assert store.session_draft(session.id) == "newer draft"
+        assert store.pending_attachments(session.id) == [newer]
+        assert store.pending_attachments(session.id)[0] is newer
+        assert store.preparation_for_session(session.id) is None
+        assert runtime.recoveries_for_session(session.id) == ()
+        service.error = None
+        result = await controller.submit_draft("following send")
+        assert result.accepted
+        assert gateway.provider_calls == 1
+    finally:
+        await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_failed_retrieval_release_keeps_recovery_for_retry(monkeypatch):
+    runtime, controller, store, session, request, preparation, _, _ = (
+        await _runtime_failed_retrieval()
+    )
+    entry = runtime.recoveries_for_session(session.id)[0]
+
+    def refuse_cancel(_preparation_id):
+        raise RuntimeError("cancellation unavailable")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(controller, "cancel_library_preparation", refuse_cancel)
+            with pytest.raises(RuntimeError, match="cancellation unavailable"):
+                runtime.discard_turn_recovery(request.turn_id)
+            assert runtime.recoveries_for_session(session.id) == (entry,)
+            assert store.preparation_for_session(session.id) is preparation
+        assert runtime.discard_turn_recovery(request.turn_id)
+        assert store.preparation_for_session(session.id) is None
+    finally:
+        await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_older_recovery_does_not_cancel_newer_same_text_retrieval_pause():
+    (
+        runtime,
+        controller,
+        store,
+        session,
+        request,
+        old_preparation,
+        _,
+        _,
+    ) = await _runtime_failed_retrieval()
+    try:
+        controller.cancel_library_preparation(old_preparation.preparation_id)
+        result = await controller.submit_draft(request.draft)
+        assert not result.accepted
+        newer = store.preparation_for_session(session.id)
+        assert newer.preparation_id != old_preparation.preparation_id
+        assert runtime.discard_turn_recovery(request.turn_id)
+        assert store.preparation_for_session(session.id) is newer
+    finally:
+        await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_retrieval_recovery_preserves_later_draft_and_attachment_on_refused_restore():
+    (
+        runtime,
+        _,
+        store,
+        session,
+        request,
+        preparation,
+        _,
+        _,
+    ) = await _runtime_failed_retrieval()
+    later = PendingAttachment(
+        "/later", "later.png", "image", "attachment", data=b"later"
+    )
+    try:
+        store.set_session_draft(session.id, "later edit")
+        store.add_pending_attachment(session.id, later)
+        with pytest.raises(RuntimeError, match="live draft changed"):
+            runtime.restore_turn_recovery(request.turn_id)
+        assert store.session_draft(session.id) == "later edit"
+        assert store.pending_attachments(session.id) == [later]
+        assert store.preparation_for_session(session.id) is preparation
+        assert len(runtime.recoveries_for_session(session.id)) == 1
+    finally:
+        await runtime.dispose()
 
 
 def _settings(
@@ -1678,11 +1865,10 @@ def test_frozen_workspace_binding_maximum_excludes_later_roots(
         ) == (sandbox,)
         initial_note = roots_module.workspace_context_note(
             "workspace-a",
-            launch_cwd=tmp_path,
             registry=registry,
             binding_authority=frozen_authority,
         )
-        assert "  - a (read-only)" in initial_note
+        assert "  - binding-a → a [read-only]" in initial_note
         assert roots_module.frozen_workspace_roots(
             "workspace-a", frozen_authority, registry=registry
         ) == (root_a,)
@@ -1702,9 +1888,8 @@ def test_frozen_workspace_binding_maximum_excludes_later_roots(
             write=True,
             sandbox_root=sandbox,
         ) == (sandbox,)
-        assert "  - b" not in roots_module.workspace_context_note(
+        assert "binding-b" not in roots_module.workspace_context_note(
             "workspace-a",
-            launch_cwd=tmp_path,
             registry=registry,
             binding_authority=frozen_authority,
         )
@@ -2232,7 +2417,7 @@ async def test_automatic_library_preparation_uses_frozen_rag_defaults():
     )
     assert store.begin_preparation(preparation) is preparation
     controller = ConsoleChatController(store=store, provider_gateway=_PausedGateway())
-    controller.app = SimpleNamespace(library_rag_search_service=Rag())
+    bind_app(controller, SimpleNamespace(library_rag_search_service=Rag()))
 
     outcome = await controller.prepare_library_for_turn(preparation.preparation_id)
 
@@ -2260,7 +2445,7 @@ def test_live_tool_kill_switch_is_not_frozen_into_turn_context():
         store=store,
         provider_gateway=_PausedGateway(),
     )
-    controller.app = SimpleNamespace(unified_mcp_service=service)
+    bind_app(controller, SimpleNamespace(unified_mcp_service=service))
 
     provider, review_hook = controller._compose_local_provider(
         session_id=session.id,
@@ -3230,3 +3415,149 @@ def test_screen_selection_re_expands_character_template_parity():
     )
 
     assert selection.system_prompt == "You are Kestrel. Help Rowan."
+
+
+def _send_fields(selection):
+    return (
+        selection.provider,
+        selection.explicit_model or selection.configured_model,
+        selection.base_url,
+        selection.temperature,
+        selection.max_tokens,
+        selection.streaming,
+        selection.system_prompt,
+        selection.endpoint_provenance,
+        selection.configured_endpoint_fallback_allowed,
+        selection.workspace_context.active_workspace_id,
+    )
+
+
+def test_a_viewless_send_builds_the_mounted_sends_selection():
+    """TASK-33004.2 review round 1: a fleet wake and every viewless send
+    build their selection in ``_provider_selection_for_session``; the mounted
+    send builds it in ChatScreen. Both now call the one builder, so they send
+    the same fields for a settings session. The old controller copy refilled
+    a blank Max tokens from the provider default and gave a template-less
+    character the viewed tab's prompt."""
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    config = {
+        "api_settings": {"openai": {"model": "configured", "max_tokens": 4096}},
+        "console": {},
+    }
+    store = ConsoleChatStore()
+    blank = store.create_session(
+        title="Blank max tokens",
+        workspace_id="workspace-a",
+        settings=replace(_settings("openai", "model", "Blank prompt."), max_tokens=None),
+    )
+    character = store.create_session(
+        title="Chat with Kestrel",
+        workspace_id="workspace-a",
+        settings=_settings("openai", "model", "Kestrel settings prompt."),
+        assistant_kind="character",
+        assistant_id="7",
+        character_id=7,
+        character_name="Kestrel",
+    )
+    fake_screen = _identity_selection_screen(store)
+    fake_screen._provider_readiness_app_config = lambda: config
+    controller = ConsoleChatController(
+        store=store, provider_gateway=SimpleNamespace(), provider_config=lambda: config
+    )
+    controller.system_prompt = "the viewed tab's prompt"
+
+    for session in (blank, character):
+        mounted = ChatScreen._build_console_provider_selection(fake_screen, session.id)
+        viewless = controller._provider_selection_for_session(session.id)
+        assert _send_fields(viewless) == _send_fields(mounted)
+    assert mounted.system_prompt == "Kestrel settings prompt."
+    assert controller._provider_selection_for_session(blank.id).max_tokens is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ("restore", "discard"))
+async def test_saved_recovery_cleanup_can_retry_after_sqlite_failure(tmp_path, action):
+    from Tests.Chat.test_console_automatic_library_preparation import (
+        _PolicyCoordinator,
+        _RagService,
+        _StreamingFence,
+    )
+    from Tests.console_provider_doubles import persisted_console_store
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.console_library_policy import ConsoleLibraryPolicyDefaults
+
+    store = persisted_console_store(
+        db_path=tmp_path / "chat.db",
+        library_policy_defaults=ConsoleLibraryPolicyDefaults(
+            auto_retrieve=ConsoleAutoRetrieve.AUTOMATIC,
+            assistant_access=ConsoleAssistantLibraryAccess.BLOCKED,
+        ),
+    )
+    store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.AUTOMATIC)
+    session = store.create_session(title="Saved recovery")
+    gateway, service = _StreamingFence(), _RagService()
+    app = SimpleNamespace(
+        library_rag_search_service=service,
+        local_chat_conversation_service=ChatConversationService(store.persistence.db),
+    )
+    controller = ConsoleChatController(store=store, provider_gateway=gateway)
+    runtime = ensure_console_runtime(app)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    connection = store.persistence.db.get_connection()
+    try:
+        first = await controller.submit_draft("initial saved turn")
+        assert first.accepted and session.persisted_conversation_id
+        service.error = RuntimeError("retrieval unavailable")
+        request = ConsoleTurnCustodyRequest(
+            turn_id="saved-recovery",
+            session_id=session.id,
+            draft="held second turn",
+            configuration=controller.resolve_runtime_turn_configuration_snapshot(
+                session.id
+            ),
+        )
+        runtime.accept_turn(request)
+        with pytest.raises(RuntimeError, match="refused before durable acceptance"):
+            await runtime.wait_for_turn(request.turn_id)
+        await asyncio.sleep(0)
+        preparation = store.preparation_for_session(session.id)
+        entry = runtime.recoveries_for_session(session.id)[0]
+        recover = getattr(runtime, f"{action}_turn_recovery")
+
+        connection.execute("PRAGMA query_only=ON")
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                recover(request.turn_id)
+        finally:
+            connection.execute("PRAGMA query_only=OFF")
+
+        assert store.preparation_for_session(session.id) is preparation
+        assert preparation.state is ConsoleTurnPreparationState.PAUSED
+        assert runtime.recoveries_for_session(session.id) == (entry,)
+        assert preparation.transient_user_message_id in {
+            message.id for message in store.messages_for_session(session.id)
+        }
+        assert preparation.preparation_id in controller._prepared_send_continuations
+        assert store.session_draft(session.id) == ""
+
+        recover(request.turn_id)
+        assert runtime.recoveries_for_session(session.id) == ()
+        assert store.preparation_for_session(session.id) is None
+        assert preparation.preparation_id not in controller._prepared_send_continuations
+        assert preparation.transient_user_message_id not in {
+            message.id for message in store.messages_for_session(session.id)
+        }
+        assert store.session_draft(session.id) == (
+            request.draft if action == "restore" else ""
+        )
+        service.error = None
+        following = await controller.submit_draft("following send")
+        assert following.accepted
+        assert "held second turn" not in repr(gateway.messages)
+    finally:
+        connection.execute("PRAGMA query_only=OFF")
+        await runtime.dispose()
+        store.persistence.db.close_connection()

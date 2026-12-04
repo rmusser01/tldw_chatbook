@@ -63,6 +63,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     tool_state_kind,
 )
 from tldw_chatbook.UI.MCP_Modules.mcp_schema_form import MCPSchemaForm, parse_schema
+from tldw_chatbook.Widgets.detach_safe_text_area import DetachSafeTextArea
 
 _TOOL_TEST_TEXT_LIMIT = 480
 _TOOL_TEST_SECRET_ASSIGNMENT = re.compile(
@@ -272,7 +273,7 @@ _ACTION_LABELS: dict[HubAction, str] = {
     HubAction.VALIDATE: "Check readiness",
     HubAction.VIEW_DETAILS: "View details",
     HubAction.OPEN_TOOL_CATALOG: "Open tool catalog",
-    HubAction.OPEN_AUDIT: "Open audit",
+    HubAction.OPEN_AUDIT: "Open history",
 }
 
 # Tooltips for the actions that have first-class UI (see _wired_actions()).
@@ -281,7 +282,7 @@ _ACTION_LABELS: dict[HubAction, str] = {
 _WIRED_ACTION_TOOLTIPS: dict[HubAction, str] = {
     HubAction.VIEW_DETAILS: "Show this server's detail view in Servers mode.",
     HubAction.OPEN_TOOL_CATALOG: "Switch to Tools mode.",
-    HubAction.OPEN_AUDIT: "Switch to Audit mode.",
+    HubAction.OPEN_AUDIT: "Switch to History mode.",
     HubAction.CONNECT: "Connect to this server and discover its tools.",
     HubAction.VALIDATE: "Test the connection without changing the cached catalog.",
     HubAction.REFRESH_DISCOVERY: "Reconnect and refresh the tool/resource/prompt catalog.",
@@ -336,7 +337,18 @@ _CONFIG_CHANGED_NOTICE = "Definition changed since you allowed it."
 _RISK_FLOORED_NOTICE = (
     "High-risk tool — asks even though the inherited default is Allow."
 )
+_ALWAYS_ASK_NOTICE = "Asks on every call, even when set to Allow."
 _REALLOW_TOOLTIP = "Store the new definition hash and allow again."
+
+
+def _risk_floored_notice(effective: EffectiveToolState) -> str:
+    """Floor notice copy: a floored explicit Allow (TASK-32956's
+    ``ALWAYS_ASK_TOOLS``) is not an inherited default."""
+    if effective.origin == "tool_override":
+        return _ALWAYS_ASK_NOTICE
+    return _RISK_FLOORED_NOTICE
+
+
 # task-32281: cap on one exact-input allow rule row's displayed argument
 # summary -- long enough to be legible, short enough that a row with a big
 # argument payload doesn't dominate the permission block.
@@ -1611,7 +1623,7 @@ class MCPInspector(VerticalScroll):
                     "", id="mcp-adv-empty-hint", classes="ds-field-row", markup=False
                 ),
                 Label("Payload (JSON)", classes="form-label"),
-                TextArea("{}", id="mcp-adv-payload"),
+                DetachSafeTextArea("{}", id="mcp-adv-payload"),
                 Button(
                     "Run Action",
                     id="mcp-adv-run",
@@ -2277,7 +2289,9 @@ class MCPInspector(VerticalScroll):
         """
         # Capture before yielding; cached refreshes retain the original review.
         if tool is not None and reviewed_definition_hash is None:
-            reviewed_definition_hash = definition_hash(tool.description, tool.input_schema)
+            reviewed_definition_hash = definition_hash(
+                tool.description, tool.input_schema
+            )
         self._current_permission_definition_hash = reviewed_definition_hash
         container = self.query_one("#mcp-inspector-permission", Vertical)
         self._retire_permission_navigation("mcp-inspector-goto-permission")
@@ -2390,7 +2404,7 @@ class MCPInspector(VerticalScroll):
         elif effective.risk_floored:
             widgets.append(
                 Static(
-                    _RISK_FLOORED_NOTICE,
+                    _risk_floored_notice(effective),
                     id="mcp-inspector-permission-notice",
                     classes="ds-field-row",
                     markup=False,
@@ -2430,8 +2444,7 @@ class MCPInspector(VerticalScroll):
             )
             widgets.append(
                 Static(
-                    f"{rule_prefix} · {_arg_rule_summary(args_json)}"
-                    f"{inherited_suffix}",
+                    f"{rule_prefix} · {_arg_rule_summary(args_json)}{inherited_suffix}",
                     id=f"mcp-inspector-arg-rule-{index}",
                     classes="ds-field-row",
                     markup=False,
@@ -2487,7 +2500,9 @@ class MCPInspector(VerticalScroll):
                 tooltip=_SESSION_APPROVAL_REVOKE_TOOLTIP,
             )
             self._session_approval_actions[button] = (
-                server_key, tool_name, self._current_permission_profile_context
+                server_key,
+                tool_name,
+                self._current_permission_profile_context,
             )
             widgets.append(button)
         if show_goto_button:
@@ -2567,7 +2582,8 @@ class MCPInspector(VerticalScroll):
                 session_approvals=session_approvals,
                 reviewed_definition_hash=(
                     self._current_permission_definition_hash
-                    if expected_view is not None else None
+                    if expected_view is not None
+                    else None
                 ),
             )
 
@@ -3033,7 +3049,7 @@ class MCPInspector(VerticalScroll):
         """The `HubTool` `#mcp-inspector-tool` currently describes, or `None`.
 
         Read-only accessor for `MCPWorkbench.open_test_for_selected_tool()`
-        (the `t` keybinding's entry point, mcp_screen.py) to check whether
+        (the `t` keybinding's entry point, the Tools & MCP pane) to check whether
         there's anything to test before dispatching -- mirrors how every
         other cross-widget read here goes through a public method rather
         than reaching into `_current_tool` directly.
@@ -3234,7 +3250,7 @@ class MCPInspector(VerticalScroll):
             return
         try:
             form = self.query_one("#mcp-inspector-test-form", MCPSchemaForm)
-            result_widget = self.query_one("#mcp-inspector-test-result", Static)
+            self.query_one("#mcp-inspector-test-result", Static)
             run_button = self.query_one("#mcp-inspector-test-run", Button)
         except NoMatches:
             self.app.notify(
@@ -3256,7 +3272,14 @@ class MCPInspector(VerticalScroll):
             # write here leads with "OK"/"Failed"/"Blocked · not run"; a
             # bare exception message read as if the whole panel were
             # broken rather than "fix your input and press Run again".
-            result_widget.update(f"Failed\n{_safe_tool_test_text(exc)}")
+            # A new attempt replaces the full outcome, including old raw output.
+            self.show_tool_result(
+                server_key=tool.server_key,
+                tool_name=tool.name,
+                ok=False,
+                text=str(exc),
+                profile_context=self._current_tool_profile_context,
+            )
             return
         run_button.disabled = True
         intent = "approve_once" if preview.rendered_gate == "ask" else "run"
@@ -3630,6 +3653,14 @@ class MCPInspector(VerticalScroll):
             run_button.disabled = False
             payload.text = self._action_templates.get(selected, "{}")
             hint.display = False
+
+    def has_unsaved_payload(self) -> bool:
+        """Whether Advanced holds payload text its action's template did not put
+        there (TASK-41049)."""
+        for payload in self.query("#mcp-adv-payload").results(TextArea):
+            action = self.query_one("#mcp-adv-action-select", Select).value
+            return payload.text != self._action_templates.get(str(action), "{}")
+        return False
 
     def _action_allowed(self, descriptor: dict[str, Any]) -> bool:
         """Mirror the legacy panel's policy gate; permissive only when seams absent.

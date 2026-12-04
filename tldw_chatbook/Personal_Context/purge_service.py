@@ -53,7 +53,7 @@ from .purge_models import (
     PersonalContextPurgeJournal,
     PersonalContextPurgeReceipt,
     PersonalContextPurgeResult,
-    canonical_profile_key_reference,
+    canonical_key_reference_matches,
 )
 from .repository import PersonalContextRepository
 from .service import PersonalContextService
@@ -602,14 +602,18 @@ def cleanup_committed_purge(
             canonical_id = canonical_key_protector_id(
                 canonical_key_protector, canonical_db_path=repository.db_path
             )
+            repository.verify_server_purge_key_custody(
+                journal=journal, key_protector=canonical_key_protector
+            )
             custodians = {
                 link_key_custodian_id(value): value for value in link_key_custodians
             }
             for target in journal.custody_targets:
                 if target.owner_kind == "canonical":
                     if (
-                        target.key_reference
-                        != canonical_profile_key_reference(receipt.binding.owner)
+                        not canonical_key_reference_matches(
+                            receipt.binding.owner, target.key_reference, canonical_id
+                        )
                         or target.key_protector_id != canonical_id
                     ):
                         raise PurgeJournalError()

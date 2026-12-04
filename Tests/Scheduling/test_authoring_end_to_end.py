@@ -87,7 +87,10 @@ class _FakeApp:
         self.notify_calls = []
         self.library_rag_search_service = object()
 
-    def notify(self, message, severity="information", timeout=None):
+    def notify(self, message, severity="information", timeout=None,
+               markup=True):
+        # ``markup`` mirrors Textual's ``App.notify``; the notification
+        # helper passes False for runtime text (TASK-34803).
         self.notify_calls.append(
             {"message": message, "severity": severity, "timeout": timeout}
         )
@@ -171,7 +174,10 @@ async def test_local_authoring_saved_row_is_picked_up_by_a_scheduler_tick(
     dispatch_service = NotificationDispatchService(store=store)
     app = _FakeApp()
     handler = AutomationDefinitionHandler(
-        db=db, app_getter=lambda: app, dispatch_service=dispatch_service
+        db=db,
+        rag_search_service_getter=lambda: app.library_rag_search_service,
+        notify=app.notify,
+        dispatch_service=dispatch_service,
     )
     loop = SchedulerLoop(
         db, handlers={"automation_definition": handler}, clock=lambda: due_at

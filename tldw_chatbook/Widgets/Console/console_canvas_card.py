@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.message import Message
 from textual.widgets import Button, Input, Static
+
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_chat_models import ConsoleChatMessage
 
 
 async def open_canvas_with_textual(gateway: Any, scope: Any, app: Any) -> Any:
@@ -36,6 +41,27 @@ class ConsoleCanvasCardPresentation:
     digest: str
     reopenable: bool
     error_code: str | None
+
+
+def canvas_card_presentations(
+    message: ConsoleChatMessage,
+) -> tuple[ConsoleCanvasCardPresentation, ...]:
+    """Project validated Canvas metadata without ever accepting source bytes."""
+
+    metadata = message.metadata
+    if metadata is None:
+        return ()
+    return tuple(
+        ConsoleCanvasCardPresentation(
+            canvas_id=card.canvas_id,
+            revision_id=card.revision_id,
+            label=f"{card.title} · revision {card.sequence} · {card.status}",
+            digest=card.digest,
+            reopenable=card.reopenable,
+            error_code=card.error_code,
+        )
+        for card in metadata.canvas_cards
+    )
 
 
 def canvas_card_signature(card: ConsoleCanvasCardPresentation) -> tuple:
@@ -166,15 +192,28 @@ class ConsoleCanvasCard(Vertical):
         card_index: int,
     ) -> None:
         super().__init__(
-            id=f"console-canvas-card-{message_id}-{card_index}",
+            id=f"console-canvas-card-{message_dom_token(message_id)}-{card_index}",
             classes="console-transcript-canvas-card",
         )
         self.presentation = presentation
         self.session_id = session_id
-        self._id_suffix = f"{message_id}-{card_index}"
+        self._id_suffix = f"{message_dom_token(message_id)}-{card_index}"
 
     def compose(self) -> ComposeResult:
-        yield Static(self.presentation.label, classes="console-canvas-card-label")
+        # TASK-38585: the label embeds the model-authored canvas title
+        # (length-validated only). Rendered through the markup parser a title
+        # containing "[/]" raised MarkupError on every transcript render of
+        # the persisted message, and bracketed text like "[draft]" was
+        # silently swallowed. `markup=False` renders the raw string
+        # literally: no bracket sequence can open a tag or crash. (Escaping
+        # instead — `escape_markup` + `markup=False` — would PAINT the
+        # backslash escapes on screen; the escape seams elsewhere in
+        # Widgets/Console/ pair with markup parsing left ON.)
+        yield Static(
+            self.presentation.label,
+            markup=False,
+            classes="console-canvas-card-label",
+        )
         if self.presentation.error_code:
             yield Static(
                 f"Revision unavailable · {self.presentation.error_code}",

@@ -10,6 +10,7 @@ import tomllib
 import pytest
 import toml
 
+from Tests.Backup_Recovery.config_test_support import install_config_source
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Chat.console_settings_apply import (
     FULL_MODEL_DEFAULT_FIELDS,
@@ -66,6 +67,25 @@ def _ready_openai_config(*, section: str = "OpenAI") -> dict[str, object]:
 
 
 @pytest.fixture(autouse=True)
+def _select_scratch_config_source(tmp_path: Path, monkeypatch) -> None:
+    """Select each test's scratch ``config.toml`` as a fresh config source.
+
+    The tests re-point ``TLDW_CONFIG_PATH`` at ``tmp_path / "config.toml"``;
+    against the session-bound config module the ADR-126 admission refuses
+    that as ``raw_source_selection_changed`` (TASK-33004.1 review: every
+    ``apply_console_default_intent`` test here was red locally, and no PR
+    lane collected this file; since TASK-33641.5 the PR Fast Lane runs it
+    whole). Selecting the
+    same path first, through the repo's ``install_config_source``, keeps the
+    gate and satisfies it.
+    """
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "config.toml"))
+    fresh = install_config_source(monkeypatch)
+    monkeypatch.setattr(defaults_module, "config_module", fresh)
+    monkeypatch.setitem(globals(), "config_module", fresh)
+
+
+@pytest.fixture(autouse=True)
 def _reset_default_generation(monkeypatch):
     monkeypatch.setattr(defaults_module, "_LATEST_INTENT_GENERATION", None)
     monkeypatch.setattr(defaults_module, "_LATEST_INTENT_FINGERPRINT", None)
@@ -104,22 +124,34 @@ def _intent(
         literal_model_id=LITERAL_MODEL,
         field_mask=field_mask,
         values=(
-            {"temperature": 0.25, "streaming": False} if values is None else values
+            # TASK-33004.1: every quick field is a required key. 1234 matches
+            # the seeded profile, so tests about other things see no change.
+            {"temperature": 0.25, "max_tokens": 1234, "streaming": False}
+            if values is None
+            else values
         ),
         endpoint_patch=endpoint_patch,
     )
 
 
-def test_quick_save_patches_only_temperature_and_streaming(
+def test_quick_save_patches_only_temperature_max_tokens_and_streaming(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
+    """TASK-33004.1 (D3): the quick mask now writes Max tokens too."""
     config_path = tmp_path / "config.toml"
     _write_config(config_path, _ready_openai_config())
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
 
     outcome = apply_console_default_intent(
-        _intent(values={"temperature": 0.25, "streaming": False, "top_p": 0.1})
+        _intent(
+            values={
+                "temperature": 0.25,
+                "max_tokens": 8192,
+                "streaming": False,
+                "top_p": 0.1,
+            }
+        )
     )
 
     assert outcome.file_replaced is True
@@ -127,18 +159,148 @@ def test_quick_save_patches_only_temperature_and_streaming(
     assert outcome.settings_view is not None
     assert outcome.failure_phase is None
     saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    profile = saved["api_settings"]["OpenAI"]["model_defaults"][LITERAL_MODEL]
-    assert profile == {
+    profiles = saved["api_settings"]["OpenAI"]["model_defaults"]
+    assert profiles[LITERAL_MODEL] == {
         "temperature": 0.25,
         "streaming": False,
         "top_p": 0.9,
-        "max_tokens": 1234,
+        "max_tokens": 8192,
         "unexposed": "preserved",
     }
+    assert profiles["sibling/model"] == {"temperature": 0.4}
     assert saved["chat_defaults"] == {
         "provider": "anthropic",
         "model": "old-model",
     }
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        ConsoleSettingsAction.SAVE_MODEL_DEFAULT,
+        ConsoleSettingsAction.MAKE_NEW_CHAT_DEFAULT,
+    ],
+)
+def test_quick_blank_max_tokens_deletes_the_exact_profile_override(
+    tmp_path: Path,
+    monkeypatch,
+    action: ConsoleSettingsAction,
+) -> None:
+    """TASK-33004.1 AC#4: blank Max tokens passes validation and deletes.
+
+    Drives the real owner, ``apply_console_default_intent``, against the
+    scratch config the autouse fixture selects (a missing key is the
+    ``quick-missing-max-tokens`` reject row).
+    """
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, _ready_openai_config(section="openai"))
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+
+    outcome = apply_console_default_intent(
+        _intent(
+            action=action,
+            values={"temperature": 0.25, "max_tokens": None, "streaming": False},
+        )
+    )
+
+    assert outcome.failure_phase is None
+    assert outcome.file_replaced is True
+    saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    profiles = saved["api_settings"]["openai"]["model_defaults"]
+    assert profiles[LITERAL_MODEL] == {
+        "temperature": 0.25,
+        "streaming": False,
+        "top_p": 0.9,
+        "unexposed": "preserved",
+    }
+    assert profiles["sibling/model"] == {"temperature": 0.4}
+    assert saved["unrelated"] == {"concurrent": "preserved"}
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        ConsoleSettingsAction.SAVE_MODEL_DEFAULT,
+        ConsoleSettingsAction.MAKE_NEW_CHAT_DEFAULT,
+    ],
+)
+@pytest.mark.parametrize(
+    "source_model",
+    [LITERAL_MODEL, "sibling/model"],
+    ids=["live-commit-rebase", "carried-to-another-row"],
+)
+def test_quick_blank_max_tokens_rebased_to_a_model_still_deletes_its_override(
+    tmp_path: Path,
+    monkeypatch,
+    action: ConsoleSettingsAction,
+    source_model: str,
+) -> None:
+    """Qodo #2947: a blank Max tokens stays "inherit" through a rebase.
+
+    Both the live commit's same-pair rebase (whose accepted draft the default
+    intent is built from) and a highlight carrying the blank to another row
+    give the live chat the lower-precedence cap, but the draft and the quick
+    Save must still delete the exact override (ADR-095 D3), not write that
+    cap into ``model_defaults``. Drives the real rebase, intent builder and
+    owner, ``apply_console_default_intent``.
+    """
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_context_policy import (
+        ConsoleContextPolicyOverrides,
+    )
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+    from tldw_chatbook.Chat.console_settings_apply import ConsoleSettingsDraftState
+
+    config = _ready_openai_config(section="openai")
+    config["chat_defaults"]["max_tokens"] = 2048
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, config)
+    blank = ConsoleSettingsFieldDraft(
+        name="max_tokens",
+        effective_value=None,
+        profile_override=None,
+        provenance=ConsoleSettingsFieldProvenance.EXPLICIT,
+        dirty=True,
+    )
+    source = ConsoleSettingsDraftState(
+        settings=ConsoleSessionSettings(
+            provider="openai", model=source_model, max_tokens=None
+        ),
+        context_policy_overrides=ConsoleContextPolicyOverrides(),
+        field_drafts=(blank,),
+        model_drafts=(),
+        endpoint_draft=None,
+    )
+
+    rebased = ConsoleChatController.rebase_console_settings_draft(
+        object(),
+        source,
+        provider="openai",
+        model=LITERAL_MODEL,
+        app_config=config,
+        exposed_fields=QUICK_MODEL_DEFAULT_FIELDS,
+    )
+    fields = {field.name: field for field in rebased.field_drafts}
+    assert rebased.settings.max_tokens == 2048  # the live chat's fallback
+    assert fields["max_tokens"].effective_value == 2048
+    assert fields["max_tokens"].profile_override is None  # inherit
+    outcome = apply_console_default_intent(
+        defaults_module.build_console_default_intent(
+            generation=1,
+            action=action,
+            provider_config_key="openai",
+            literal_model_id=LITERAL_MODEL,
+            field_drafts=rebased.field_drafts,
+            field_mask=QUICK_MODEL_DEFAULT_FIELDS,
+            endpoint=None,
+        )
+    )
+
+    assert outcome.failure_phase is None
+    saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    profile = saved["api_settings"]["openai"]["model_defaults"][LITERAL_MODEL]
+    assert "max_tokens" not in profile
+    assert profile["unexposed"] == "preserved"
 
 
 def test_full_save_deletes_exact_inherited_fields_and_preserves_siblings(
@@ -185,12 +347,20 @@ def test_full_save_deletes_exact_inherited_fields_and_preserves_siblings(
             id="partial-non-surface-mask",
         ),
         pytest.param(
-            _intent(values={"temperature": None, "streaming": True}),
+            _intent(values={"temperature": None, "max_tokens": 64, "streaming": True}),
             id="quick-inherit-temperature",
         ),
         pytest.param(
-            _intent(values={"temperature": 0.2}),
+            _intent(values={"temperature": 0.2, "max_tokens": 64, "streaming": None}),
+            id="quick-inherit-streaming",
+        ),
+        pytest.param(
+            _intent(values={"temperature": 0.2, "max_tokens": 64}),
             id="quick-missing-streaming",
+        ),
+        pytest.param(
+            _intent(values={"temperature": 0.2, "streaming": True}),
+            id="quick-missing-max-tokens",
         ),
         pytest.param(
             _intent(
@@ -234,8 +404,11 @@ def test_make_default_atomically_patches_profile_globals_and_checked_endpoint(
         return real_write(*args, **kwargs)
 
     monkeypatch.setattr(config_module, "atomic_private_write_text", counted_write)
+    # TASK-38964 review r10e-rev4, rewritten on purpose: the write follows
+    # the endpoint contract, which refuses a query ("?ignored=yes" was
+    # written as is); Tests/Chat/test_local_server_discovery.py pins that.
     endpoint = ConsoleEndpointPatch(
-        value="https://new.example.test:8443/v1?ignored=yes",
+        value="https://new.example.test:8443/v1",
         bound_provider_config_key="openai",
         dirty=True,
         checked=True,
@@ -344,7 +517,11 @@ def test_before_replace_failure_retains_immutable_retry_intent(
     config_path = tmp_path / "config.toml"
     _write_config(config_path, _ready_openai_config())
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    values: dict[str, object | None] = {"temperature": 0.31, "streaming": True}
+    values: dict[str, object | None] = {
+        "temperature": 0.31,
+        "max_tokens": 1234,
+        "streaming": True,
+    }
     intent = _intent(values=values)
     real_write = config_module.atomic_private_write_text
     monkeypatch.setattr(
@@ -433,7 +610,9 @@ def test_retry_rebases_when_only_sibling_and_unrelated_fields_changed(
     config_path = tmp_path / "config.toml"
     _write_config(config_path, _ready_openai_config())
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    intent = _intent(values={"temperature": 0.31, "streaming": True})
+    intent = _intent(
+        values={"temperature": 0.31, "max_tokens": 1234, "streaming": True}
+    )
     real_write = config_module.atomic_private_write_text
     monkeypatch.setattr(
         config_module,
@@ -477,15 +656,19 @@ def test_externally_reserved_newer_generation_invalidates_inflight_precondition(
     release_generation_a = threading.Event()
     generation_b_reserved = threading.Event()
     reservation_errors: list[BaseException] = []
-    real_read = config_module._read_raw_cli_config_unlocked
+    # TASK-33641.5, rewritten on purpose: A pauses at its commit fence, which
+    # the transaction calls after the read with the config lock held. It used
+    # to pause in a wrapper over _read_raw_cli_config_unlocked, but that is a
+    # guarded config body: replacing it makes the guard refuse the real read
+    # (RecoveryRequired config_source_not_installed), so A never paused.
+    real_fence = defaults_module._acquire_current_intent_commit_fence
 
-    def paused_read(config_path):
-        raw = real_read(config_path)
+    def paused_fence(*args):
         if threading.current_thread().name == "generation-a":
             generation_a_paused.set()
             if not release_generation_a.wait(timeout=5):
                 raise AssertionError("generation A was not released")
-        return raw
+        return real_fence(*args)
 
     def reserve_generation_b() -> None:
         try:
@@ -494,15 +677,17 @@ def test_externally_reserved_newer_generation_invalidates_inflight_precondition(
         except BaseException as error:
             reservation_errors.append(error)
 
-    monkeypatch.setattr(config_module, "_read_raw_cli_config_unlocked", paused_read)
+    monkeypatch.setattr(
+        defaults_module, "_acquire_current_intent_commit_fence", paused_fence
+    )
     outcomes = {}
     intent_a = _intent(
         generation=1,
-        values={"temperature": 0.1, "streaming": True},
+        values={"temperature": 0.1, "max_tokens": 1234, "streaming": True},
     )
     intent_b = _intent(
         generation=2,
-        values={"temperature": 0.6, "streaming": False},
+        values={"temperature": 0.6, "max_tokens": 1234, "streaming": False},
     )
 
     worker_a = threading.Thread(
@@ -566,11 +751,11 @@ def test_newer_generation_cannot_reserve_between_precondition_and_replacement(
 
     intent_a = _intent(
         generation=1,
-        values={"temperature": 0.1, "streaming": True},
+        values={"temperature": 0.1, "max_tokens": 1234, "streaming": True},
     )
     intent_b = _intent(
         generation=2,
-        values={"temperature": 0.6, "streaming": False},
+        values={"temperature": 0.6, "max_tokens": 1234, "streaming": False},
     )
     outcomes = {}
 
@@ -635,11 +820,11 @@ def test_newer_reservation_publishes_prior_success_before_its_failed_write(
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     intent_a = _intent(
         generation=1,
-        values={"temperature": 0.1, "streaming": True},
+        values={"temperature": 0.1, "max_tokens": 1234, "streaming": True},
     )
     intent_b = _intent(
         generation=2,
-        values={"temperature": 0.6, "streaming": False},
+        values={"temperature": 0.6, "max_tokens": 1234, "streaming": False},
     )
     live_app_config = _ready_openai_config()
     published_generations: list[int] = []
@@ -718,11 +903,11 @@ def test_newer_reservation_refreshes_cache_failed_prior_before_its_failed_write(
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     intent_a = _intent(
         generation=1,
-        values={"temperature": 0.1, "streaming": True},
+        values={"temperature": 0.1, "max_tokens": 1234, "streaming": True},
     )
     intent_b = _intent(
         generation=2,
-        values={"temperature": 0.6, "streaming": False},
+        values={"temperature": 0.6, "max_tokens": 1234, "streaming": False},
     )
     live_app_config = _ready_openai_config()
     recovery_state = ConsoleDefaultDurabilityState(
@@ -1129,7 +1314,10 @@ def test_newer_intent_supersedes_older_retry_generation(
     config_path = tmp_path / "config.toml"
     _write_config(config_path, _ready_openai_config())
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    old = _intent(generation=10, values={"temperature": 0.1, "streaming": True})
+    old = _intent(
+        generation=10,
+        values={"temperature": 0.1, "max_tokens": 1234, "streaming": True},
+    )
     real_write = config_module.atomic_private_write_text
     monkeypatch.setattr(
         config_module,
@@ -1143,7 +1331,7 @@ def test_newer_intent_supersedes_older_retry_generation(
     monkeypatch.setattr(config_module, "atomic_private_write_text", real_write)
     newer = _intent(
         generation=11,
-        values={"temperature": 0.6, "streaming": False},
+        values={"temperature": 0.6, "max_tokens": 1234, "streaming": False},
     )
     assert apply_console_default_intent(newer).runtime_published is True
 
@@ -1391,6 +1579,13 @@ def test_build_default_intent_quick_materializes_displayed_effective_values() ->
             dirty=False,
         ),
         ConsoleSettingsFieldDraft(
+            name="max_tokens",
+            effective_value=None,
+            profile_override=None,
+            provenance=ConsoleSettingsFieldProvenance.INHERITED,
+            dirty=False,
+        ),
+        ConsoleSettingsFieldDraft(
             name="top_p",
             effective_value=0.91,
             profile_override=0.42,
@@ -1409,7 +1604,12 @@ def test_build_default_intent_quick_materializes_displayed_effective_values() ->
         endpoint=None,
     )
 
-    assert dict(intent.values) == {"temperature": 0.73, "streaming": False}
+    # A blank Max tokens (no cap) stays a materialized None: it deletes.
+    assert dict(intent.values) == {
+        "temperature": 0.73,
+        "max_tokens": None,
+        "streaming": False,
+    }
 
 
 @pytest.mark.parametrize(
@@ -1435,7 +1635,13 @@ def test_build_default_intent_quick_materializes_displayed_effective_values() ->
             "Remote",
         ),
         ("host.example:443/path", "host.example:443", "Remote/unknown"),
-        ("printer.local/api", "printer.local", "LAN"),
+        # TASK-39042, rewritten on purpose: a remote value typed without a
+        # scheme needs a port (Console display's rule); "printer.local/api"
+        # is refused below.
+        ("printer.local:631/api", "printer.local:631", "LAN"),
+        # TASK-36517 review: a Docker Compose name; the modal dropped it.
+        ("http://kobold_cpp:5001/v1", "kobold_cpp:5001", "Remote/unknown"),
+        ("https://My_Proxy.corp/v1", "my_proxy.corp", "Remote/unknown"),
     ],
 )
 def test_endpoint_preview_exposes_only_authority_and_network_class(
@@ -1463,11 +1669,14 @@ def test_endpoint_preview_exposes_only_authority_and_network_class(
         "https://example..com/v1",
         "https://-bad.example/v1",
         "https://bad-.example/v1",
-        "https://bad_host.example/v1",
+        # TASK-36517 review, rewritten on purpose: "_" alone no longer
+        # refuses a host (the endpoint contract's label rule); "-" first does.
+        "https://-bad_host.example/v1",
         "https://example.com|evil/v1",
         "https://example.com;evil/v1",
         "https://ex\x00ample.com/v1",
         "https://café.example/v1",
+        "printer.local/api",
         "",
     ],
 )
@@ -1695,7 +1904,7 @@ def test_make_default_for_registry_entry_writes_only_chat_defaults(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """ADR-146: a custom-ep provider id persists via chat_defaults only.
+    """ADR-343: a custom-ep provider id persists via chat_defaults only.
 
     The registry entry under ``[custom_endpoints.<slug>]`` is the endpoint
     and model carrier, so a Save-as-default for ``custom-ep:<slug>`` must not
@@ -1826,3 +2035,158 @@ def test_registry_entry_save_model_default_fails_closed(tmp_path, monkeypatch) -
     assert outcome.runtime_published is False
     assert outcome.failure_phase is ConsoleDefaultSavePhase.BEFORE_REPLACE
     assert tomllib.loads(config_path.read_text(encoding="utf-8")) == before
+
+
+_ANTHROPIC_MODEL = "claude-sonnet-4-5"
+
+
+@pytest.mark.asyncio
+async def test_saved_value_for_a_field_the_request_drops_stays_and_is_never_sent() -> (
+    None
+):
+    """TASK-33001.2 AC#9: Anthropic's request never carries Min P or Seed.
+
+    A model default saved for them earlier stays in config untouched by a full
+    save through the real writer (the locked mutation builder plus the literal
+    merge ``apply_console_default_intent`` runs under its lock), and the real
+    send path (session defaults -> selection -> ``resolve_for_send`` ->
+    ``_chat_api_kwargs_from_prepared`` -> ``chat_api_call`` projection) never
+    delivers it to the provider.
+    """
+    import copy
+
+    from Tests.Chat.test_console_provider_support import production_send_kwargs
+    from tldw_chatbook.Chat.Chat_Functions import project_chat_handler_kwargs
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_console_provider_selection_from_settings,
+    )
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_session_settings import (
+        build_default_console_session_settings,
+    )
+
+    config = {
+        "api_settings": {
+            "anthropic": {
+                "api_key": "test-key",
+                "model": _ANTHROPIC_MODEL,
+                "model_defaults": {
+                    _ANTHROPIC_MODEL: {"temperature": 0.8, "min_p": 0.05, "seed": 7}
+                },
+            }
+        },
+        "chat_defaults": {"provider": "anthropic", "model": _ANTHROPIC_MODEL},
+    }
+    intent = ConsoleDefaultMutationIntent(
+        generation=1,
+        action=ConsoleSettingsAction.SAVE_MODEL_DEFAULT,
+        provider_config_key="anthropic",
+        literal_model_id=_ANTHROPIC_MODEL,
+        field_mask=FULL_MODEL_DEFAULT_FIELDS,
+        values={"temperature": 0.3, "top_k": 20, "min_p": 0.2, "seed": None},
+        endpoint_patch=None,
+    )
+
+    mutation = defaults_module._build_locked_default_mutation(
+        intent,
+        "anthropic",
+        _ANTHROPIC_MODEL,
+        config_module.AtomicLiteralMutationSnapshot(
+            generation=1, raw_values=config, effective_values=config
+        ),
+    )
+    saved = copy.deepcopy(config)
+    config_module._apply_literal_mutation_unlocked(saved, mutation)
+
+    assert saved["api_settings"]["anthropic"]["model_defaults"][_ANTHROPIC_MODEL] == {
+        "temperature": 0.3,
+        "top_k": 20,
+        "min_p": 0.05,
+        "seed": 7,
+    }
+
+    settings = build_default_console_session_settings(
+        saved, "anthropic", _ANTHROPIC_MODEL
+    )
+    assert (settings.min_p, settings.seed) == (0.05, 7)
+    gateway = ConsoleProviderGateway(config_provider=lambda: saved, environ={})
+    resolution = await gateway.resolve_for_send(
+        build_console_provider_selection_from_settings(
+            settings, app_config=saved, workspace_context=None
+        )
+    )
+    assert resolution.ready is True
+    assert (resolution.min_p, resolution.seed) == (0.05, 7)
+    kwargs = production_send_kwargs(resolution)
+    projected = project_chat_handler_kwargs(kwargs.pop("api_endpoint"), kwargs)
+
+    assert (projected["temp"], projected["topk"]) == (0.3, 20)
+    assert 0.05 not in projected.values()
+    assert 7 not in projected.values()
+
+
+def _anthropic_make_default_mutation(
+    chat_defaults_temperature: float,
+    profile: dict[str, object],
+    temperature: float | None,
+    field_mask: frozenset[str] = QUICK_MODEL_DEFAULT_FIELDS,
+) -> object:
+    config = {
+        "api_settings": {
+            "anthropic": {
+                "api_key": "test-key",
+                "model": _ANTHROPIC_MODEL,
+                "model_defaults": {_ANTHROPIC_MODEL: profile},
+            }
+        },
+        "chat_defaults": {
+            "provider": "anthropic",
+            "model": _ANTHROPIC_MODEL,
+            "temperature": chat_defaults_temperature,
+        },
+    }
+    intent = ConsoleDefaultMutationIntent(
+        generation=1,
+        action=ConsoleSettingsAction.MAKE_NEW_CHAT_DEFAULT,
+        provider_config_key="anthropic",
+        literal_model_id=_ANTHROPIC_MODEL,
+        field_mask=field_mask,
+        values={"temperature": temperature, "max_tokens": None, "streaming": True},
+        endpoint_patch=None,
+    )
+    # apply_console_default_intent validates the intent before the gate; do the
+    # same so the gate is only ever pinned on an intent production can send.
+    provider, model = defaults_module._validate_intent(intent)
+    return defaults_module._build_locked_default_mutation(
+        intent,
+        provider,
+        model,
+        config_module.AtomicLiteralMutationSnapshot(
+            generation=1, raw_values=config, effective_values=config
+        ),
+    )
+
+
+def test_make_default_gate_validates_the_temperature_the_write_saves() -> None:
+    """[chat_defaults] at 1.2 (valid there) is out of Anthropic's 0-1 range.
+
+    The 0.7 the intent writes into the model profile outranks it, so the
+    default the write produces is valid and the write goes ahead.
+    """
+    mutation = _anthropic_make_default_mutation(1.2, {}, 0.7)
+
+    profile_path = ("api_settings", "anthropic", "model_defaults", _ANTHROPIC_MODEL)
+    assert mutation.section_values[profile_path]["temperature"] == 0.7
+
+
+def test_make_default_gate_refuses_a_cleared_value_that_leaves_an_invalid_one() -> None:
+    """Clearing the profile's 0.5 leaves [chat_defaults]' 1.2: not a valid default.
+
+    Only Chat settings' Make default for new chats can clear Temperature (an
+    inherited field is sent as None under the full mask); Alt+M's quick mask
+    must always carry a Temperature.
+    """
+    with pytest.raises(ValueError, match="not ready for new chats"):
+        _anthropic_make_default_mutation(
+            1.2, {"temperature": 0.5}, None, FULL_MODEL_DEFAULT_FIELDS
+        )

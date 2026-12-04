@@ -10,6 +10,11 @@ import time
 import pytest
 from loguru import logger as _loguru_logger
 
+from Tests.Agents.hook_test_utils import (
+    trusted_hook_engine,
+    trusted_launch_guard,
+    trusted_target,
+)
 from tldw_chatbook.Agents import run_hooks
 from tldw_chatbook.Agents.agent_models import ToolCall
 from tldw_chatbook.Agents.run_hooks import (
@@ -189,6 +194,218 @@ class TestLoadHooksConfig:
         )
         assert result.hooks == ()
 
+    def test_v2_required_state_survives_master_disable(self):
+        result = load_hooks_config(
+            {
+                "hooks": {
+                    "enabled": False,
+                    "handler": [
+                        {
+                            "id": "guard",
+                            "event": "PreToolUse",
+                            "type": "command",
+                            "argv": ["guard"],
+                            "effects": ["deny"],
+                            "required": True,
+                        }
+                    ],
+                }
+            }
+        )
+        assert len(result.v2_handlers) == 1
+        assert result.v2_requirements_unsatisfied
+        assert not result.v2_invalid
+
+    def test_invalid_required_v2_batch_is_not_silently_omitted(self):
+        result = load_hooks_config(
+            {
+                "hooks": {
+                    "enabled": False,
+                    "handler": [
+                        {
+                            "id": "guard",
+                            "event": "PreToolUse",
+                            "type": "command",
+                            "argv": [],
+                            "effects": ["deny"],
+                            "required": True,
+                        }
+                    ],
+                }
+            }
+        )
+        assert result.v2_handlers == ()
+        assert result.v2_invalid_required
+        assert result.v2_requirements_unsatisfied
+
+    def test_invalid_optional_v2_batch_does_not_invent_requirement(self):
+        result = load_hooks_config(
+            {
+                "hooks": {
+                    "handler": [
+                        {
+                            "id": "observer",
+                            "event": "Stop",
+                            "type": "command",
+                            "argv": [],
+                            "effects": [],
+                        }
+                    ]
+                }
+            }
+        )
+        assert result.v2_invalid
+        assert not result.v2_invalid_required
+        assert not result.v2_requirements_unsatisfied
+
+    def test_invalid_optional_context_does_not_become_required(self):
+        valid = {
+            "id": "context",
+            "event": "PostToolUse",
+            "type": "command",
+            "argv": ["context"],
+            "effects": ["context"],
+            "require_context": True,
+        }
+        assert not load_hooks_config(
+            {"hooks": {"handler": [valid]}}
+        ).v2_requirements_unsatisfied
+        invalid = {**valid, "argv": []}
+        result = load_hooks_config({"hooks": {"handler": [invalid]}})
+        assert result.v2_invalid
+        assert not result.v2_invalid_required
+        assert not result.v2_requirements_unsatisfied
+        assert [(item.event, item.policy) for item in result.v2_invalid_admissions] == [
+            ("PostToolUse", "optional")
+        ]
+
+    def test_invalid_event_policy_controls_keep_their_owning_event(self):
+        candidates = [
+            ("PreToolUse", ["updated_input"]),
+            ("PreToolUse", ["deny"]),
+            ("SubagentStart", ["child_limits"]),
+        ]
+        for event, effects in candidates:
+            result = load_hooks_config(
+                {
+                    "hooks": {
+                        "handler": [
+                            {
+                                "id": "guard",
+                                "event": event,
+                                "type": "command",
+                                "argv": [],
+                                "effects": effects,
+                            }
+                        ]
+                    }
+                }
+            )
+            assert result.v2_invalid
+            assert not result.v2_invalid_required
+            assert [
+                (item.event, item.policy) for item in result.v2_invalid_admissions
+            ] == [(event, "event_control")]
+
+    @pytest.mark.parametrize(
+        ("effects", "expected_policy"),
+        [
+            ([], "optional"),
+            (["context"], "optional"),
+            ([None], "unresolved"),
+            (["typo"], "unresolved"),
+            ([{"deny": True}], "unresolved"),
+            (["context", "context"], "unresolved"),
+            (["child_limits"], "unresolved"),
+            (["deny", "typo"], "event_control"),
+            (["deny", "deny"], "event_control"),
+        ],
+    )
+    def test_rejected_effect_array_keeps_supported_scope(
+        self, effects, expected_policy
+    ):
+        base = {
+            "id": "review",
+            "event": "PreToolUse",
+            "type": "command",
+            "effects": effects,
+        }
+        valid = load_hooks_config(
+            {"hooks": {"handler": [{**base, "argv": ["review"], "effects": []}]}}
+        )
+        assert len(valid.v2_handlers) == 1
+        result = load_hooks_config({"hooks": {"handler": [{**base, "argv": []}]}})
+        assert result.v2_invalid
+        assert result.v2_invalid_admissions == (
+            run_hooks.V2InvalidAdmission(0, "PreToolUse", expected_policy),
+        )
+
+    def test_invalid_optional_entry_retains_another_required_entry(self):
+        result = load_hooks_config(
+            {
+                "hooks": {
+                    "handler": [
+                        {
+                            "id": "required",
+                            "event": "PreToolUse",
+                            "type": "command",
+                            "argv": ["guard"],
+                            "effects": ["deny"],
+                            "required": True,
+                        },
+                        {
+                            "id": "optional",
+                            "event": "Stop",
+                            "type": "command",
+                            "argv": [],
+                            "effects": [],
+                        },
+                    ]
+                }
+            }
+        )
+        assert result.v2_handlers == ()
+        assert result.v2_invalid_required
+        assert result.v2_requirements_unsatisfied
+        assert [(item.event, item.policy) for item in result.v2_invalid_admissions] == [
+            ("PreToolUse", "explicit_required"),
+            ("Stop", "optional"),
+        ]
+
+    def test_integer_overflow_is_retained_as_invalid_v2_state(self):
+        valid = {
+            "id": "guard",
+            "event": "PreToolUse",
+            "type": "command",
+            "argv": ["guard"],
+            "effects": ["deny"],
+            "required": True,
+        }
+        assert len(load_hooks_config({"hooks": {"handler": [valid]}}).v2_handlers) == 1
+        result = load_hooks_config(
+            {"hooks": {"handler": [{**valid, "timeout_seconds": 10**1000}]}}
+        )
+        assert result.v2_invalid
+        assert result.v2_invalid_required
+        assert result.v2_invalid_admissions[0].event == "PreToolUse"
+
+    def test_rejected_metadata_is_bounded_and_marks_uninspected_tail(self):
+        handlers = [
+            {
+                "id": f"observer{index}",
+                "event": "Stop",
+                "type": "command",
+                "argv": ["ok"],
+                "effects": [],
+            }
+            for index in range(257)
+        ]
+        result = load_hooks_config({"hooks": {"handler": handlers}})
+        assert result.v2_invalid
+        assert len(result.v2_invalid_admissions) == 257
+        assert result.v2_invalid_admissions[-1].index is None
+        assert result.v2_invalid_admissions[-1].policy == "unresolved"
+
 
 # ---------------------------------------------------------------------------
 # Task 2: engine execution core
@@ -197,7 +414,7 @@ class TestLoadHooksConfig:
 
 def _engine(*hooks, enabled=True):
     cfg = RunHooksConfig(enabled=enabled, hooks=tuple(hooks))
-    return RunHooksEngine(lambda: cfg, lambda: os.getcwd())
+    return trusted_hook_engine(lambda: cfg, lambda: os.getcwd())
 
 
 class TestFire:
@@ -622,13 +839,14 @@ class TestCwdOverride:
         # process with cwd=payload["cwd"], and Popen ENOENTs on a fake path.
         payload_file = tmp_path / "hook_payload.json"
         code = (
-            "import json, sys; p = json.load(sys.stdin); "
-            f"open({str(payload_file)!r}, 'w').write(json.dumps(p))"
+            "import json, sys; from pathlib import Path; p = json.load(sys.stdin); "
+            f"target = Path({str(payload_file)!r}); staging = target.with_suffix('.tmp'); "
+            "staging.write_text(json.dumps(p)); staging.replace(target)"
         )
         cfg = RunHooksConfig(
             enabled=True, hooks=(HookSpec("Stop", (sys.executable, "-c", code)),)
         )
-        eng = RunHooksEngine(lambda: cfg, lambda: provider_cwd)
+        eng = trusted_hook_engine(lambda: cfg, lambda: provider_cwd)
         return eng, payload_file
 
     def test_fire_with_cwd_override_carries_it_in_the_payload(self, tmp_path):
@@ -705,7 +923,7 @@ class TestPoolIsolation:
 class TestWrapReview:
     def _engine_with(self, spec):
         cfg = RunHooksConfig(enabled=True, hooks=(spec,))
-        return RunHooksEngine(lambda: cfg, lambda: os.getcwd())
+        return trusted_hook_engine(lambda: cfg, lambda: os.getcwd())
 
     def test_deny_short_circuits_before_inner(self):
         eng = self._engine_with(
@@ -864,7 +1082,7 @@ class TestEngineHardening:
 
     def test_new_guard_is_seen_by_existing_wrapper(self):
         cfg = [RunHooksConfig()]
-        eng = RunHooksEngine(lambda: cfg[0], lambda: os.getcwd())
+        eng = trusted_hook_engine(lambda: cfg[0], lambda: os.getcwd())
         wrapped = eng.wrap_review(lambda cs, r: {}, session_id="s")
         cfg[0] = RunHooksConfig(
             hooks=(HookSpec("PreToolUse", (sys.executable, "-c", "exit(2)")),)
@@ -910,12 +1128,26 @@ class TestEngineHardening:
     def test_close_stops_live_process_and_refuses_new_guards(self, tmp_path):
         from concurrent.futures import ThreadPoolExecutor
 
+        import psutil
+
         marker = tmp_path / "pid"
         code = f"import pathlib,os,time;pathlib.Path({str(marker)!r}).write_text(str(os.getpid()));time.sleep(30)"
-        eng = _engine(HookSpec("PreToolUse", (sys.executable, "-c", code), timeout_s=2))
+        # The hook's own timeout is far above the allowance below, so only
+        # close() can end the fire inside it.
+        eng = _engine(HookSpec("PreToolUse", (sys.executable, "-c", code), timeout_s=30))
+        # What the engine promises after close(): the owner sees it within
+        # 50 ms, kills the process tree (on Windows through taskkill, which
+        # `_kill_process_group` itself gives 1 s) and reaps within
+        # HOOK_POST_KILL_REAP_TIMEOUT_S. One second for all of that was less
+        # than the kill's own bound: with this test starved of processor time
+        # the fire returned over a second after close() (up to 2.1 s), on dev
+        # as on the branch that measured it, and Windows CI failed here
+        # (TASK-40608).
+        allowance_s = 0.05 + 1.0 + run_hooks.HOOK_POST_KILL_REAP_TIMEOUT_S + 1.0
         with ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(eng.fire, "PreToolUse", session_id="s")
-            deadline = time.monotonic() + 2
+            # Starting the hook's process took up to 2.1 s in those runs.
+            deadline = time.monotonic() + 10
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert marker.exists()
@@ -924,23 +1156,22 @@ class TestEngineHardening:
             start = time.monotonic()
             close()
             assert time.monotonic() - start < 0.2
-            assert future.result(timeout=1).blocked
+            assert future.result(timeout=allowance_s).blocked
             assert eng.fire("PreToolUse", session_id="s").blocked
             close()
-        with pytest.raises(ProcessLookupError):
-            os.kill(int(marker.read_text()), 0)
+        assert not psutil.pid_exists(int(marker.read_text()))
 
     def test_notify_queue_admission_is_bounded(self, monkeypatch, caplog):
         import threading
 
         release, started = threading.Event(), threading.Event()
-        eng = _engine()
+        eng = _engine(HookSpec("Stop", (sys.executable, "-c", "pass")))
 
         def blocked(*args, **kwargs):
             started.set()
             release.wait(2)
 
-        monkeypatch.setattr(eng, "fire", blocked)
+        monkeypatch.setattr(eng, "_fire", blocked)
         eng.notify("Stop", session_id="s")
         assert started.wait(1)
         try:
@@ -1064,7 +1295,9 @@ class TestEngineHardening:
             ),
         )
         code, captured, timed_out = asyncio.run(
-            run_hooks._capture_hook(spec, {"cwd": os.getcwd()}, None)
+            run_hooks._capture_hook(
+                trusted_target(spec), {"cwd": os.getcwd()}, None, trusted_launch_guard
+            )
         )
         assert code == 0 and not timed_out
         for stream in (1, 2):
@@ -1109,7 +1342,7 @@ class TestEngineHardening:
     def test_config_and_failure_diagnostics_omit_private_values(self, caplog):
         canary = "private-content-zqmarker"
         load_hooks_config({"hooks": {"hook": [canary, {"event": canary}]}})
-        eng = RunHooksEngine(
+        eng = trusted_hook_engine(
             lambda: (_ for _ in ()).throw(ValueError(canary)), lambda: os.getcwd()
         )
         assert eng.fire("PreToolUse", session_id="s").blocked
@@ -1148,4 +1381,59 @@ class TestEngineHardening:
             "session_id=closed-session" in r.getMessage()
             and "run_id=closed-run" in r.getMessage()
             for r in caplog.records
+        )
+
+
+class TestV2ConfigProjection:
+    def test_required_v2_definition_survives_master_disable(self):
+        loaded = load_hooks_config(
+            {
+                "hooks": {
+                    "enabled": False,
+                    "handler": [
+                        {
+                            "id": "initialize",
+                            "event": "SessionStart",
+                            "type": "command",
+                            "argv": ["/bin/true"],
+                            "effects": ["context"],
+                            "required": True,
+                        }
+                    ],
+                }
+            }
+        )
+        assert loaded.enabled is False
+        handlers = getattr(loaded, "v2_handlers", ())
+        assert len(handlers) == 1
+        assert handlers[0].id == "initialize" and handlers[0].required
+        assert loaded.v2_requirements_unsatisfied
+
+    def test_malformed_required_v2_batch_retains_requirement(self):
+        loaded = load_hooks_config(
+            {
+                "hooks": {
+                    "handler": [
+                        {
+                            "id": "guard",
+                            "event": "PreToolUse",
+                            "type": "command",
+                            "argv": [],
+                            "effects": ["deny"],
+                            "required": True,
+                        }
+                    ]
+                }
+            }
+        )
+        assert getattr(loaded, "v2_invalid", False)
+        assert loaded.v2_requirements_unsatisfied
+        assert loaded.v2_invalid_admissions[0].policy == "explicit_required"
+
+    def test_v2_definition_does_not_enable_disabled_legacy_row(self):
+        legacy = {"event": "Stop", "command": ["/bin/true"], "enabled": False}
+        loaded = load_hooks_config({"hooks": {"hook": [legacy], "handler": []}})
+        assert loaded.hooks == ()
+        assert (
+            run_hooks.inspect_hooks_config({"hooks": {"hook": [legacy]}}).rows[0].spec
         )

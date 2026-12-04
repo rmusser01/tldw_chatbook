@@ -7,7 +7,7 @@ from enum import Enum
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
-from typing import Any, Hashable, Optional
+from typing import Any, Hashable, NamedTuple, Optional
 
 from loguru import logger
 
@@ -33,6 +33,7 @@ from tldw_chatbook.Library.library_rag_state import (
     LIBRARY_RAG_ROUTE_NOTES_KEY,
     LIBRARY_RAG_SERVICE_ERROR_SELECTOR,
 )
+
 # TASK-21731: read the mode vocabulary from the stdlib-only `search_modes`
 # module, NOT from `simplified.active_config` -- this module is on the app's
 # import path, and active_config drags the whole simplified service tree
@@ -95,8 +96,10 @@ from tldw_chatbook.RAG_Search.fusion import interleave_rankings
 # indexing writes to.
 from tldw_chatbook.RAG_Search.ingestion_indexing import (
     get_shared_rag_service,
+    run_first_run_import_once,
     shared_rag_service_generation,
 )
+
 # One staleness rule for the `app._rag_service` cache, shared with the chat/
 # Search resolver (`resolve_semantic_rag_service`): a profile switch resets
 # the shared singleton, and both app-level caches must notice.
@@ -145,6 +148,14 @@ ROUTE_NOTE_HYBRID_NO_KEYWORD_SOURCES = (
     "no keyword leg for the selected sources — semantic only"
 )
 ROUTE_NOTE_SEMANTIC_LEG_EMPTY = "semantic leg empty — keyword-only results"
+# TASK-34000.29 final review (m-1): the liveness check could not ask the
+# notes database, so every note hit on the page was withheld rather than
+# shown on a guess -- the outcome must say so, never read as a plain "no
+# results". Rendered as "Note results hidden: the notes database did not
+# answer." by ``library_rag_state._route_note_sentence``.
+ROUTE_NOTE_NOTE_HITS_UNVERIFIED = (
+    "note results hidden: the notes database did not answer"
+)
 # (TASK-18903) A seam that RAN AND THREW contributed nothing, and its silence
 # must not read as "that source has nothing". This is the same principle the
 # routing disclosures already encode -- and, as their own docstring says, zero
@@ -198,9 +209,7 @@ _SEMANTICALLY_COVERABLE_SOURCE_TYPES = frozenset({"media", "notes", "conversatio
 # and has no vector index at all, so a prompt reaches hybrid results through
 # this leg alone (rescued by the fusion weighting) and must never appear in
 # a semantic-coverage claim.
-_FTS_SERVABLE_SOURCE_TYPES = frozenset(
-    {"media", "notes", "conversations", "prompts"}
-)
+_FTS_SERVABLE_SOURCE_TYPES = frozenset({"media", "notes", "conversations", "prompts"})
 # Library scope identifier -> the ENGINE's keyword-leg vocabulary
 # (`rag_service.SOURCE_TYPE_*`, singular). The Library speaks plurals
 # (`notes`, `conversations`); the engine's FTS sub-legs are selected -- and
@@ -259,6 +268,131 @@ class LibraryLocalRagSearchService:
 
     def __init__(self, app_instance: Any) -> None:
         self._app = app_instance
+        #: TASK-33621.20 review: the one shared-runtime build in flight, which
+        #: every caller joins (see `_shared_runtime_build`), with the shared
+        #: service generation it was started under.
+        self._runtime_build: tuple[int, asyncio.Future[tuple[Any, Any]]] | None = None
+        #: TASK-33620.15.41: the active-profile route read (see
+        #: `_shared_route_read`), with the generation it was started under.
+        self._route_read: tuple[int, asyncio.Future[_ProfileRoute]] | None = None
+        #: The generation whose failed route read was last warned about.
+        self._route_read_warned: int | None = None
+
+    async def prewarm(self) -> bool:
+        """Build the shared RAG runtime now, ahead of a time-boxed search.
+
+        TASK-33621.20 / TASK-35992: `rag` mode builds the runtime inside its
+        first `search` call (embedding model, vector store: 4-5 s cached,
+        18 s uncached). The Console's automatic Library preparation awaits
+        this first, under its own bound, so that build no longer spends the
+        turn's short search budget. Cheap once the runtime is cached.
+
+        TASK-33620.15.41: a keyword-only ("plain", e.g. BM25 Only) profile
+        searches the Library's FTS seams and needs no runtime, so nothing is
+        built for it. The build it used to wait for (7.7 s of a first
+        Automatic Console send's 10.1 s live, 26-29 s on a loaded host) was
+        mostly importing sentence-transformers, torch, transformers and
+        chromadb, only so `_search_rag` could read the profile's mode.
+
+        Returns:
+            True when the active profile can search: it is keyword-only, or a
+            usable runtime is available. False when it needs a runtime that
+            is not available (missing deps or a failed build), which the next
+            `search` reports through its usual recovery state.
+        """
+        route = await self._runtime_free_route()
+        if route is not None and route[0] == "plain":
+            return True
+        return await self._resolve_rag_runtime() is not None
+
+    async def _runtime_free_route(self) -> tuple[str, str] | None:
+        """Read the active profile's route without building a RAG runtime.
+
+        TASK-33620.15.41 / TASK-3601. A runtime already cached on the app is
+        cheap and stays authoritative (it is what `_search_rag` searches), so
+        this answers only when there is none. The answer is trusted only for
+        the keyword-only route: any other mode needs the runtime anyway, and
+        the runtime built for it then decides (it reads the same active
+        profile, after the first-run settings import that may re-point it).
+
+        TASK-33620.15.41 review: a read answers only for the shared-service
+        generation it read under. A profile switch or save resets the shared
+        service, which bumps the generation, so a read that finishes after
+        one (it looked up BM25 Only, the user then picked Hybrid) is stale:
+        it is read again, and if the profile keeps changing the runtime
+        decides. The read also runs the first-run settings import first,
+        which building the runtime used to do (see `_active_profile_route`).
+
+        Returns:
+            ``(mode, disclosure label)`` read from the active profile, or
+            ``None`` when a runtime is cached, the profile could not be read,
+            or it kept changing under the read -- the caller then resolves
+            the runtime as before, so an unreadable profile never turns into
+            a guessed keyword search.
+        """
+        if current_app_rag_service(self._app) is not None:
+            return None
+        try:
+            for _attempt in range(_ROUTE_READ_ATTEMPTS):
+                route = await asyncio.shield(self._shared_route_read())
+                if route.generation == shared_rag_service_generation():
+                    return route.mode, route.label
+            return None
+        except Exception as exc:  # noqa: BLE001 -- fall back to the runtime
+            # Retried on every search, but warned once per generation: a
+            # profile that stays unreadable would otherwise log per search.
+            generation = shared_rag_service_generation()
+            if getattr(self, "_route_read_warned", None) == generation:
+                return None
+            self._route_read_warned = generation
+            # Named placeholder, not `{}` + a positional argument: ruff's
+            # PLE1205 reads this module's re-bound `logger` as stdlib logging
+            # and counts a positional argument as one too many (the ruff
+            # ratchet, Tests/lint/ruff_gate.py, failed on it).
+            logger.warning(
+                "Library RAG: active profile route unreadable; resolving the "
+                "runtime instead | exception_type={exception_type}",
+                exception_type=type(exc).__name__,
+            )
+            return None
+
+    def _shared_route_read(self) -> asyncio.Future[_ProfileRoute]:
+        """Return the active-profile route read, starting one if needed.
+
+        One read per shared-service generation, joined by every caller and
+        kept once it succeeds: the same staleness rule as the cached runtime
+        (`current_app_rag_service`), since a profile switch or an in-place
+        profile save resets the shared service and so bumps the generation.
+        Joined, not repeated, for the reason `_shared_runtime_build` is: a
+        Console prewarm that gives up (timeout, Stop) must not leave one more
+        executor thread behind for each retry. A failed read is not kept.
+
+        A pending read is joined only under the generation it started in; a
+        finished one is kept only for the generation it READ under (its
+        result's), which the first-run import may have moved past the start.
+
+        Returns:
+            A future resolving to the read's `_ProfileRoute`.
+        """
+        generation = shared_rag_service_generation()
+        started, read = getattr(self, "_route_read", None) or (None, None)
+        if read is None or read.get_loop() is not asyncio.get_running_loop():
+            reusable = False
+        elif not read.done():
+            reusable = started == generation
+        else:
+            reusable = (
+                not read.cancelled()
+                and read.exception() is None
+                and read.result().generation == generation
+            )
+        if not reusable:
+            # Off the event loop: the first read imports the RAG profile tree
+            # (never torch -- see `_active_profile_route`).
+            read = asyncio.ensure_future(asyncio.to_thread(_active_profile_route))
+            read.add_done_callback(lambda done: done.cancelled() or done.exception())
+            self._route_read = (generation, read)
+        return read
 
     async def search(
         self,
@@ -289,8 +423,9 @@ class LibraryLocalRagSearchService:
                 keyword search to the scope's media/note id allowlists and
                 excludes the conversations and prompts seams entirely
                 (neither is part of the scope vocabulary, spec D5), and
-                restricts semantic search via one store query per
-                allowlisted source type, merged by score.
+                restricts semantic search via ONE engine search carrying the
+                union of per-source-type allowlists, merged by score inside
+                the engine (review-B B2).
             **kwargs: Backend options. `top_k` caps the result count per
                 source (default 5). `include_citations` is used in `rag`
                 mode only.
@@ -375,6 +510,15 @@ class LibraryLocalRagSearchService:
             `LibraryRagSearchOutcome`), with any routing disclosure attached
             under `diagnostics[LIBRARY_RAG_ROUTE_NOTES_KEY]`.
         """
+        # TASK-33620.15.41 / TASK-3601: the keyword-only route needs no
+        # runtime, so read the profile first and build nothing for it -- not
+        # the embedding stack, and not the `embeddings_rag` extras gate.
+        route = await self._runtime_free_route()
+        if route is not None and route[0] == "plain":
+            return await self._search_plain_profile(
+                query, source_types, top_k, scope=scope, profile_label=route[1]
+            )
+
         rag_service = await self._resolve_rag_runtime()
         if rag_service is None:
             return LibraryRagSearchOutcome(
@@ -384,16 +528,12 @@ class LibraryLocalRagSearchService:
         profile_mode = _resolve_profile_search_mode(rag_service)
 
         if profile_mode == "plain":
-            result = await self._search_keyword(
-                query, source_types, top_k, scope=scope
-            )
-            return _with_route_notes(
-                result,
-                (
-                    ROUTE_NOTE_PLAIN_PROFILE_TEMPLATE.format(
-                        profile=_profile_disclosure_label(rag_service)
-                    ),
-                ),
+            return await self._search_plain_profile(
+                query,
+                source_types,
+                top_k,
+                scope=scope,
+                profile_label=_profile_disclosure_label(rag_service),
             )
 
         if profile_mode == "hybrid":
@@ -418,6 +558,22 @@ class LibraryLocalRagSearchService:
 
         return await self._search_semantic(
             query, source_types, top_k, kwargs, scope=scope, rag_service=rag_service
+        )
+
+    async def _search_plain_profile(
+        self,
+        query: str,
+        source_types: tuple[str, ...],
+        top_k: int,
+        *,
+        scope: Optional[EffectiveScope],
+        profile_label: str,
+    ) -> Any:
+        """Run a keyword-only profile's search: the four seams, disclosed."""
+        result = await self._search_keyword(query, source_types, top_k, scope=scope)
+        return _with_route_notes(
+            result,
+            (ROUTE_NOTE_PLAIN_PROFILE_TEMPLATE.format(profile=profile_label),),
         )
 
     async def _search_keyword(
@@ -500,7 +656,8 @@ class LibraryLocalRagSearchService:
         # for the same reason the scope slot is (task-9 review finding): two
         # seams can fail in one call and neither may overwrite the other.
         failed_seams = sorted(
-            name for name, (state, _rows) in outcomes.items()
+            name
+            for name, (state, _rows) in outcomes.items()
             if state is SeamState.FAILED
         )
         for name in failed_seams:
@@ -517,9 +674,7 @@ class LibraryLocalRagSearchService:
             # eval harness, which until TASK-18255 could not tell an unwired
             # seam from an empty one); this sentence is what the user reads.
             diagnostics.setdefault(LIBRARY_RAG_ROUTE_NOTES_KEY, []).append(
-                ROUTE_NOTE_SEAMS_FAILED_TEMPLATE.format(
-                    seams=", ".join(failed_seams)
-                )
+                ROUTE_NOTE_SEAMS_FAILED_TEMPLATE.format(seams=", ".join(failed_seams))
             )
 
         if not any(state is SeamState.AVAILABLE for state, _rows in outcomes.values()):
@@ -695,7 +850,9 @@ class LibraryLocalRagSearchService:
             ]
 
         try:
-            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(query, run_match)
+            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(
+                query, run_match
+            )
         except Exception:
             logger.opt(exception=True).warning(
                 "Library keyword search: notes seam failed."
@@ -732,7 +889,9 @@ class LibraryLocalRagSearchService:
             return [_media_row(item) for item in items if isinstance(item, Mapping)]
 
         try:
-            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(query, run_match)
+            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(
+                query, run_match
+            )
         except Exception:
             logger.opt(exception=True).warning(
                 "Library keyword search: media seam failed."
@@ -779,7 +938,9 @@ class LibraryLocalRagSearchService:
             ]
 
         try:
-            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(query, run_match)
+            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(
+                query, run_match
+            )
         except Exception:
             logger.opt(exception=True).warning(
                 "Library keyword search: conversations seam failed."
@@ -813,7 +974,9 @@ class LibraryLocalRagSearchService:
             ]
 
         try:
-            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(query, run_match)
+            return SeamState.AVAILABLE, await _rows_with_prefix_fallback(
+                query, run_match
+            )
         except Exception:
             logger.opt(exception=True).warning(
                 "Library keyword search: prompts seam failed."
@@ -856,13 +1019,15 @@ class LibraryLocalRagSearchService:
             scope: Optional resolved RAG retrieval scope (rag-scope
                 narrowing, task-6). `None` or an unscoped scope performs
                 today's single unrestricted store query (no
-                `metadata_allowlist` at all). A scoped value runs one store
-                query per source_type present in the scope's allowlist --
-                a flat `metadata_allowlist` cannot express an OR across
-                source types, see `rag_scope.build_semantic_allowlists` --
-                and merges the per-type results by score, descending,
-                before trimming to `top_k` (mirrors
-                `pipeline_functions_simple.search_semantic`'s merge).
+                `metadata_allowlist` at all). A scoped value passes the
+                WHOLE union of per-source-type AND-groups
+                (`rag_scope.build_semantic_allowlists`) to ONE engine
+                search -- a flat `metadata_allowlist` cannot express an OR
+                across source types, and the engine's
+                `_semantic_search_scoped` runs the per-entry store queries
+                and merges by score, descending, before trimming to
+                `top_k` (review-B B2; the caller used to loop one search
+                per entry itself).
             rag_service: Already-resolved runtime, passed by `_search_rag`
                 so profile resolution and the search share one instance.
                 `None` resolves it here, keeping this method self-contained.
@@ -889,21 +1054,21 @@ class LibraryLocalRagSearchService:
                 include_citations=include_citations,
             )
         else:
-            per_type_results: list[Any] = []
-            for allowlist in allowlists:
-                per_type_results.extend(
-                    await rag_service.search(
-                        query=query,
-                        top_k=top_k,
-                        search_type="semantic",
-                        include_citations=include_citations,
-                        metadata_allowlist=allowlist,
-                    )
-                )
-            per_type_results.sort(key=_raw_semantic_score, reverse=True)
-            raw_results = per_type_results[:top_k]
+            # Review-B B2: ONE search call carrying the WHOLE union -- the
+            # engine's `_semantic_search_scoped` runs the per-entry store
+            # queries and merges by score itself, exactly as `_search_hybrid`
+            # already hands it the union. The old caller-side loop issued one
+            # search (one query embedding, one full search round) per entry.
+            raw_results = await rag_service.search(
+                query=query,
+                top_k=top_k,
+                search_type="semantic",
+                include_citations=include_citations,
+                metadata_allowlist=allowlists,
+            )
 
-        rows = _filtered_semantic_rows(raw_results, source_types)
+        rows, liveness_notes = await self._live_semantic_rows(raw_results, source_types)
+        route_notes = (*route_notes, *liveness_notes)
         if not raw_results and await self._semantic_index_is_empty(rag_service):
             return _with_route_notes(
                 LibraryRagSearchOutcome(
@@ -983,9 +1148,8 @@ class LibraryLocalRagSearchService:
                 translated by `build_semantic_allowlists` into the union of
                 per-source-type AND-groups the engine expects (a flat dict
                 cannot express "media in A OR note in B") and passed as ONE
-                `metadata_allowlist` -- unlike `_search_semantic`, which
-                predates the engine's multi-entry support and still issues
-                one store query per entry itself. Both legs honor it.
+                `metadata_allowlist` -- `_search_semantic` does the same
+                since review-B B2. Both legs honor it.
             rag_service: The resolved runtime.
 
         Returns:
@@ -1015,12 +1179,15 @@ class LibraryLocalRagSearchService:
             keyword_source_types=keyword_source_types,
             **allowlist_kwargs,
         )
-        rows = _filtered_semantic_rows(raw_results, source_types)
+        rows, liveness_notes = await self._live_semantic_rows(raw_results, source_types)
         if not raw_results and await self._semantic_index_is_empty(rag_service):
-            return LibraryRagSearchOutcome(
-                status="empty",
-                recovery_state=_rag_index_empty_recovery_state(),
-                runtime_backend=_RAG_HYBRID_RUNTIME_BACKEND,
+            return _with_route_notes(
+                LibraryRagSearchOutcome(
+                    status="empty",
+                    recovery_state=_rag_index_empty_recovery_state(),
+                    runtime_backend=_RAG_HYBRID_RUNTIME_BACKEND,
+                ),
+                liveness_notes,
             )
         if scope is not None and scope.state == "scoped" and not rows:
             # The same distinction the scoped semantic path draws (task-6):
@@ -1028,14 +1195,17 @@ class LibraryLocalRagSearchService:
             # scope-shaped dead end with a scope-shaped next action, and
             # routing scoped queries to hybrid must not quietly demote it to
             # the generic no-match state.
-            return LibraryRagSearchOutcome(
-                status="empty",
-                recovery_state=_scope_zero_results_recovery_state(
-                    _scope_item_count(scope, source_types)
+            return _with_route_notes(
+                LibraryRagSearchOutcome(
+                    status="empty",
+                    recovery_state=_scope_zero_results_recovery_state(
+                        _scope_item_count(scope, source_types)
+                    ),
+                    runtime_backend=_RAG_HYBRID_RUNTIME_BACKEND,
                 ),
-                runtime_backend=_RAG_HYBRID_RUNTIME_BACKEND,
+                liveness_notes,
             )
-        route_notes: list[str] = []
+        route_notes: list[str] = list(liveness_notes)
         if _rows_are_keyword_only(rows) and await self._semantic_index_is_empty(
             rag_service
         ):
@@ -1086,10 +1256,8 @@ class LibraryLocalRagSearchService:
             return cached
         if not embeddings_rag_deps_installed():
             return None
-        # Captured BEFORE the build -- see `cache_app_rag_service`.
-        generation = shared_rag_service_generation()
         try:
-            service = await asyncio.to_thread(get_shared_rag_service)
+            service, generation = await asyncio.shield(self._shared_runtime_build())
         except Exception:
             logger.opt(exception=True).error(
                 "Library RAG: shared RAG service initialization raised; "
@@ -1103,6 +1271,102 @@ class LibraryLocalRagSearchService:
         # later profile switch invalidates it.
         cache_app_rag_service(self._app, service, generation)
         return service
+
+    def _shared_runtime_build(self) -> asyncio.Future[tuple[Any, Any]]:
+        """Return the shared-runtime build in flight, starting one if none is.
+
+        TASK-33621.20 review: the Console's automatic preparation gives up on
+        a slow build (timeout, Stop) and may retry. A fresh
+        ``asyncio.to_thread`` per attempt left one more default-executor
+        thread blocked on the factory's build lock behind a hung build, so
+        repeated retries could exhaust the shared executor. Callers now
+        await this one build through ``asyncio.shield``: a caller that gives
+        up leaves it running, and the next caller joins it -- unless the
+        shared service generation has moved since it started (a RAG profile
+        switch): that build is discarded when it lands, so a new one starts.
+
+        Returns:
+            A future resolving to ``(service, generation)``; the generation is
+            captured when the build starts (see `cache_app_rag_service`).
+        """
+        # Captured BEFORE the build -- see `cache_app_rag_service`.
+        generation = shared_rag_service_generation()
+        started, build = getattr(self, "_runtime_build", None) or (None, None)
+        if (
+            build is None
+            or started != generation
+            or build.done()
+            or build.get_loop() is not (asyncio.get_running_loop())
+        ):
+            build = asyncio.ensure_future(self._build_shared_runtime(generation))
+            # Nobody may be waiting when it fails: retrieve the error here so
+            # it is not reported as "never retrieved".
+            build.add_done_callback(lambda done: done.cancelled() or done.exception())
+            self._runtime_build = (generation, build)
+        return build
+
+    @staticmethod
+    async def _build_shared_runtime(generation: int) -> tuple[Any, Any]:
+        return await asyncio.to_thread(get_shared_rag_service), generation
+
+    async def _live_semantic_rows(
+        self, raw_results: Any, source_types: tuple[str, ...]
+    ) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
+        """`_filtered_semantic_rows`, minus note hits whose note is gone.
+
+        TASK-34000.29 (review R0, I-1). The vector store is a projection: it
+        keeps a note's chunks until something removes them, and a removal can
+        fail or never run (the app quit first). So the read checks the source
+        of truth, with ONE batched lookup per result page: a note hit whose
+        note was deleted for good, or sits in Recently deleted, is dropped.
+        The second case closes the older leak where a soft-deleted note's
+        vectors stayed searchable.
+
+        An app with no local Notes seam able to answer (test doubles, a
+        build without the scope service) keeps its rows: it holds no notes
+        this device could have deleted. A lookup that fails drops every note
+        hit on the page instead -- a deleted note is never shown on a guess
+        -- and says so (final review m-1): the second value carries
+        ``ROUTE_NOTE_NOTE_HITS_UNVERIFIED`` for the outcome's route notes, so
+        the user is never told there was nothing.
+
+        Returns:
+            ``(rows, route_notes)``: the rows to show and the disclosures
+            the liveness check adds (empty when it answered).
+        """
+        rows = _filtered_semantic_rows(raw_results, source_types)
+        candidates = {
+            note_id for row in rows if (note_id := _semantic_note_id(row)) is not None
+        }
+        if not candidates:
+            return rows, ()
+        app = self._app
+        try:
+            service = app.notes_scope_service
+        except AttributeError:
+            service = None
+        lookup = getattr(service, "live_local_note_ids", None)
+        if not callable(lookup):
+            return rows, ()
+        try:
+            user_id = app.notes_user_id or "default_user"
+        except AttributeError:
+            user_id = "default_user"
+        route_notes: tuple[str, ...] = ()
+        try:
+            live = set(await lookup(sorted(candidates), user_id=user_id))
+        except Exception as error:
+            logger.warning(
+                "Library semantic search could not check its note hits: "
+                f"{type(error).__name__}"
+            )
+            live = set()
+            route_notes = (ROUTE_NOTE_NOTE_HITS_UNVERIFIED,)
+        return [
+            row
+            for row in rows
+            if (note_id := _semantic_note_id(row)) is None or note_id in live
+        ], route_notes
 
     async def _semantic_index_is_empty(self, rag_service: Any) -> bool:
         """True only when the runtime's vector store verifiably has 0 documents.
@@ -1176,10 +1440,66 @@ def _profile_disclosure_label(rag_service: Any) -> str:
         `"Profile '<name>'"`, or `"Active RAG profile"` when the runtime
         exposes no usable profile name.
     """
-    name = getattr(getattr(rag_service, "profile", None), "name", None)
+    return _profile_label(getattr(getattr(rag_service, "profile", None), "name", None))
+
+
+def _profile_label(name: Any) -> str:
+    """`"Profile '<name>'"`, or `"Active RAG profile"` for no usable name."""
     if isinstance(name, str) and name.strip():
         return f"Profile '{name.strip()}'"
     return "Active RAG profile"
+
+
+#: How many times `_runtime_free_route` reads the profile before leaving the
+#: decision to the runtime: once, and once more if a switch landed mid-read.
+_ROUTE_READ_ATTEMPTS = 2
+
+
+class _ProfileRoute(NamedTuple):
+    """One read of the active profile's route, and the generation it read under."""
+
+    generation: int
+    mode: str
+    label: str
+
+
+def _active_profile_route() -> _ProfileRoute:
+    """The active profile's search mode and disclosure label, runtime-free.
+
+    TASK-33620.15.41 / TASK-3601. Reads the same active profile the shared
+    runtime would be built from (pointer, builtin fallback, ``RAG_SEARCH_MODE``
+    override), without building a config or a runtime. Imported lazily: the
+    ``simplified`` package executes its whole service tree on import
+    (TASK-21731), which must stay off the app's import path, and this runs
+    on a worker thread. It never imports torch
+    (``Tests/RAG/test_active_config_resolution.py`` pins that for the mode
+    read; ``resolve_active_rag_config``'s ``device == "auto"`` probe is
+    exactly what this avoids).
+
+    TASK-33620.15.41 review, in this order:
+
+    1. The first-run settings import runs first. Building the shared runtime
+       used to be what ran it; a keyword-only search builds none, so a user
+       upgrading from before RAG profiles would never get "Imported
+       settings". It is attempted once per process (a no-op after that), and
+       only a genuine upgrader's one import resolves a full config.
+    2. The generation is taken next, so a switch -- including the one that
+       import makes -- that lands after it marks this read stale.
+    3. Mode and name come from one profile read, never from two that could
+       straddle a switch.
+
+    Returns:
+        The read's generation, normalized search mode (``plain``,
+        ``semantic`` or ``hybrid``) and disclosure label.
+    """
+    from tldw_chatbook.RAG_Search.simplified.active_config import (
+        resolve_active_rag_route,
+    )
+
+    run_first_run_import_once()
+    generation = shared_rag_service_generation()
+    mode, name = resolve_active_rag_route()
+    return _ProfileRoute(generation, mode, _profile_label(name))
 
 
 def _with_route_notes(result: Any, notes: Sequence[str]) -> Any:
@@ -1238,6 +1558,23 @@ def _filtered_semantic_rows(
     if not source_types:
         return rows
     return [row for row in rows if _semantic_row_matches_scope(row, source_types)]
+
+
+def _semantic_note_id(row: Mapping[str, Any]) -> Optional[str]:
+    """The note a semantic row comes from, or ``None`` for any other source.
+
+    Both legs stamp the BARE note id as ``source_id`` (the indexer's
+    ``note_document`` and the keyword leg's ``_keyword_row_metadata``).
+    """
+    provenance = row.get("provenance")
+    raw_source_type = (
+        provenance.get("source_type") if isinstance(provenance, Mapping) else None
+    )
+    if _SEMANTIC_SOURCE_TYPE_MAP.get(str(raw_source_type or "").strip().lower()) != (
+        "notes"
+    ):
+        return None
+    return str(row.get("source_id") or "") or None
 
 
 def _row_is_keyword_only(row: Mapping[str, Any]) -> bool:
@@ -1641,17 +1978,6 @@ def _coerce_score(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
-
-
-def _raw_semantic_score(item: Any) -> float:
-    """Sortable score for a raw (pre-``_semantic_row``) semantic result item.
-
-    Mirrors ``_coerce_score``'s dual Mapping/attribute handling so the
-    per-type merge (``_search_semantic``) can sort mixed-shape results from
-    ``rag_service.search`` without first normalizing every item.
-    """
-    value = item.get("score") if isinstance(item, Mapping) else getattr(item, "score", None)
-    return _coerce_score(value) or float("-inf")
 
 
 async def _empty_scoped_seam() -> tuple[SeamState, list[dict[str, Any]]]:

@@ -158,10 +158,11 @@ async def test_happy_path_writes_running_then_completed_plus_finding_and_notifie
     db = _make_db(tmp_path)
     row = _make_definition(db)
     spy = _DispatchSpy()
-    app_marker = object()
+    search_marker = object()
+    notify_marker = object()
 
-    async def fake_executor(app, definition_row):
-        assert app is app_marker
+    async def fake_executor(search_service, definition_row):
+        assert search_service is search_marker
         assert definition_row["id"] == row["id"]
         return _FakeOutcome(
             outcome="finding",
@@ -172,7 +173,8 @@ async def test_happy_path_writes_running_then_completed_plus_finding_and_notifie
 
     handler = AutomationDefinitionHandler(
         db=db,
-        app_getter=lambda: app_marker,
+        rag_search_service_getter=lambda: search_marker,
+        notify=notify_marker,
         dispatch_service=spy,
         executors={"recurring_question": fake_executor},
     )
@@ -200,7 +202,7 @@ async def test_happy_path_writes_running_then_completed_plus_finding_and_notifie
     assert len(spy.calls) == 1
     call = spy.calls[0]
     assert call["payload"]["kind"] == "automation_run_succeeded"
-    assert call["app"] is app_marker
+    assert call["notify"] is notify_marker
     assert call["severity"] == "information"
 
 

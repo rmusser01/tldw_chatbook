@@ -6,12 +6,13 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 from rich.text import Text
 from textual.widgets import Button, Static
 
+from Tests.app_module_patches import patch_app_global
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import (
     StaticLibraryConversationScopeService,
@@ -86,8 +87,8 @@ async def _run_library_app(app: TldwCli):
         return real_get_cli_setting(section, key, default)
 
     try:
-        with patch(
-            "tldw_chatbook.app.get_cli_setting",
+        with patch_app_global(
+            "get_cli_setting",
             side_effect=get_cli_setting_without_splash,
         ):
             async with app.run_test(size=(180, 50)) as pilot:
@@ -276,7 +277,10 @@ async def test_library_study_related_modes_explain_handoff_context_and_wip(
         # task-32069: the ownership line now also carries the carry-over
         # promise the rail rows used to repeat three times.
         assert "generation and review run in Study." in visible
-        assert "Source snapshot is ready." in visible
+        # TASK-34000.6 (S-05): local mode says what needs a server instead of
+        # promising a generation it cannot run.
+        assert "Generating a pack from sources needs a tldw server" in visible
+        assert "Source snapshot is ready." not in visible
 
         open_button = screen.query_one(
             f"#{row_id.replace('create-', 'library-open-')}", Button
@@ -423,8 +427,8 @@ async def test_study_displays_library_material_context_without_changing_service_
         return real_get_cli_setting(section, key, default)
 
     try:
-        with patch(
-            "tldw_chatbook.app.get_cli_setting",
+        with patch_app_global(
+            "get_cli_setting",
             side_effect=get_cli_setting_without_splash,
         ):
             async with app.run_test() as pilot:

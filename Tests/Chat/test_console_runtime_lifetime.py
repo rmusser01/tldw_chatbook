@@ -40,6 +40,41 @@ from tldw_chatbook.Chat.console_turn_context import (
     ConsoleTurnCustodyRequest,
 )
 from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
+
+
+def test_view_hook_slot_keeps_canonical_model_and_historical_runtime_identity() -> None:
+    from dataclasses import FrozenInstanceError, fields
+    import pickle
+
+    from tldw_chatbook.Chat import console_chat_models as models
+    from tldw_chatbook.Chat import console_runtime as runtime
+
+    canonical = models.ConsoleViewHookSlot
+    assert runtime.ConsoleViewHookSlot is canonical
+    assert [field.name for field in fields(canonical)] == [
+        "name",
+        "target",
+        "viewless_default",
+        "why",
+    ]
+    slot = runtime.ConsoleViewHookSlot("qa_hook", "controller")
+    assert (slot.name, slot.target, slot.viewless_default, slot.why) == (
+        "qa_hook",
+        "controller",
+        None,
+        "",
+    )
+    assert all(
+        isinstance(value, canonical) for value in runtime.CONSOLE_VIEW_HOOK_SLOTS
+    )
+    assert (
+        pickle.loads(b"ctldw_chatbook.Chat.console_runtime\nConsoleViewHookSlot\n.")
+        is canonical
+    )
+    assert pickle.loads(pickle.dumps(slot)) == slot
+    with pytest.raises(FrozenInstanceError):
+        slot.name = "changed"
 
 
 def test_runtime_composes_one_shared_canvas_owner_into_real_store(tmp_path) -> None:
@@ -188,7 +223,7 @@ class _StalledGateway:
 class _ThreadApp:
     """The app surface `request_mcp_approvals` needs to reach its poll loop.
 
-    **Not decoration.** ADR-067 added a no-`app` guard to
+    **Not decoration.** ADR-314 added a no-`app` guard to
     `request_mcp_approvals` that denies every name on the spot when
     `controller.app is None` -- so the two approval-round tests below,
     written before that guard existed, stopped exercising the poll loop
@@ -218,10 +253,13 @@ class _View:
         return dict(self._hooks)
 
 
-def _runtime_with(controller: ConsoleChatController, view: _View) -> ConsoleRuntime:
-    """A runtime holding `controller`, attached to `view`."""
-    runtime = ConsoleRuntime(app=None)
+def _runtime_with(
+    controller: ConsoleChatController, view: _View, app: object | None = None
+) -> ConsoleRuntime:
+    """A runtime over `app` holding `controller`, attached to `view`."""
+    runtime = ConsoleRuntime(app=app)
     runtime.set_chat_store(controller.store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     view.attachment_generation = runtime.attach_view(view)
     runtime.finish_view_reconciliation(view, view.attachment_generation)
@@ -339,11 +377,101 @@ async def test_archive_reservation_and_recovery_follow_actual_custody(
         assert runtime._app._conversation_send_inflight == {}
         recovery = runtime._turn_recoveries[turn_id]
         assert recovery.draft == request.draft
-        assert recovery.attachments == attachments
+        assert recovery.attachments == ()
+        assert tuple(store.pending_attachments(session.id)) == attachments
+        assert all(
+            actual is original
+            for actual, original in zip(
+                store.pending_attachments(session.id), attachments, strict=True
+            )
+        )
     finally:
         release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_native_post_transfer_cancellation_recovers_same_attachment():
+    from dataclasses import replace
+
+    from Tests.Chat.test_console_prompt_queue_coordinator import SequencedGateway
+    from Tests.Chat.test_console_received_custody import _case
+
+    runtime, store, session, request = _case()
+    attachment = PendingAttachment(
+        "/received-image",
+        "image.png",
+        "image",
+        "attachment",
+        data=b"image",
+        mime_type="image/png",
+    )
+    assert store.add_pending_attachment(session.id, attachment)
+    request = replace(
+        request,
+        attachment_ids=(attachment.attachment_id,),
+        configuration=ConsoleTurnConfigurationSnapshot.capture(
+            session_id=session.id,
+            provider_selection=ConsoleProviderSelection(
+                provider="llama_cpp", explicit_model="test-model"
+            ),
+            capabilities={"vision": True, "max_history_images": 1},
+        ),
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    owners, drains = [], []
+
+    class HeldResolution(SequencedGateway):
+        async def resolve_for_send(self, selection):
+            record = runtime._turn_custody[request.turn_id]
+            assert record.received_claim is store.received_turn_for_session(session.id)
+            assert record.inputs.attachments_transferred
+            assert record.inputs.attachments == (attachment,)
+            assert record.inputs.attachments[0] is attachment
+            assert store.pending_attachments(session.id) == []
+            with runtime.execution_capacity._lock:
+                owners.extend(runtime.execution_capacity._owners.values())
+            assert owners
+            for owner in owners:
+                owner.on_drained(
+                    lambda positive, owner=owner: drains.append((owner, positive))
+                )
+            entered.set()
+            await release.wait()
+            return await super().resolve_for_send(selection)
+
+    gateway = HeldResolution()
+    controller = ConsoleChatController(store=store, provider_gateway=gateway)
+    runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    task = None
+    try:
+        turn = runtime.accept_turn(request)
+        task = runtime._turn_custody[turn].task
+        await asyncio.wait_for(entered.wait(), 5)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0)
+        recovery = runtime._turn_recoveries[turn]
+        assert recovery.attachments == (attachment,)
+        assert recovery.attachments[0] is attachment
+        assert store.pending_attachments(session.id) == []
+        assert gateway.user_turns == []
+    finally:
+        release.set()
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await runtime.dispose()
+    assert len(drains) == len(owners) and all(positive for _, positive in drains)
+    assert all(not owner.is_admitted for owner in owners)
+    assert runtime.execution_capacity.snapshot().executions == ()
 
 
 @pytest.mark.asyncio
@@ -569,13 +697,14 @@ async def test_custody_task_creation_failure_releases_registration(monkeypatch):
     def fail_create_task(coroutine):
         raise RuntimeError("scheduler unavailable")
 
-    monkeypatch.setattr(
-        "tldw_chatbook.Chat.console_runtime.asyncio.create_task",
-        fail_create_task,
-    )
-
-    with pytest.raises(RuntimeError, match="scheduler unavailable"):
-        runtime.accept_turn(request)
+    with monkeypatch.context() as scheduling:
+        scheduling.setattr(
+            runtime,
+            "_create_custody_task",
+            fail_create_task,
+        )
+        with pytest.raises(RuntimeError, match="scheduler unavailable"):
+            runtime.accept_turn(request)
 
     assert runtime._turn_custody == {}
     restored = store.pending_attachments(request.session_id)
@@ -590,12 +719,14 @@ async def test_custody_task_creation_failure_releases_registration(monkeypatch):
     assert request.staged_evidence_launch.payload == {
         "evidence": "sensitive recovery payload"
     }
+    await runtime.dispose()
 
 
 # -- Navigation is a pure view detach ---------------------------------------
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_leaving_console_preserves_stream_queue_and_controller_state():
     """Navigation clears the view without mutating app-owned work."""
     gateway = _StalledGateway()
@@ -653,10 +784,11 @@ async def test_leaving_console_does_not_resolve_a_pending_approval_round():
     controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
     controller.mcp_approval_timeout_seconds = lambda: 60.0
     # Without an app the round never reaches the poll loop -- see `_ThreadApp`.
-    controller.app = _ThreadApp()
+    bind_app(controller, _ThreadApp())
     mounted = threading.Event()
     view = _View({"set_pending_approval": lambda payload: mounted.set()})
-    runtime = _runtime_with(controller, view)
+    # The runtime's app is the controller's (TASK-36947.4.1, plan section 1.8).
+    runtime = _runtime_with(controller, view, app=bound_app(controller))
 
     decisions: dict[str, str] = {}
 
@@ -686,6 +818,173 @@ async def test_leaving_console_does_not_resolve_a_pending_approval_round():
         worker.join(timeout=10)
 
     assert decisions == {"write_file": "deny"}
+
+
+# -- TASK-41637: no running app means no one can answer ---------------------
+
+
+def _request_round_in_thread(controller, session_id):
+    """Start one approval round on a worker thread; return (thread, result box)."""
+    box: dict = {}
+
+    def _run_round() -> None:
+        box["decisions"] = controller.request_mcp_approvals(
+            [_pending_call()], session_id=session_id
+        )
+
+    worker = threading.Thread(target=_run_round, daemon=True)
+    worker.start()
+    return worker, box
+
+
+def _assert_refused_unanswered(worker, box, controller) -> None:
+    """The round settled, failed closed, and says nobody answered it."""
+    try:
+        assert not worker.is_alive(), "the approval round is still waiting"
+    finally:
+        # Free a red run's worker instead of leaking a forever-waiting round.
+        for round_id in list(controller._pending_approval_rounds):
+            controller.resolve_pending_approval({"write_file": "deny"}, round_id=round_id)
+    assert box["decisions"] == {"write_file": "deny"}
+    assert box["decisions"].unresolved_keys == frozenset({"write_file"})
+    assert not controller._pending_approval_rounds
+
+
+@pytest.mark.asyncio
+async def test_approval_round_with_an_app_that_never_ran_is_refused_promptly():
+    """A constructed but never-started App can show no card and take no answer.
+
+    TASK-41314 saw a private-App planning child hang here: the round
+    waited with no deadline for a decision no one could give.
+    """
+    from textual.app import App
+
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
+    controller.mcp_approval_timeout_seconds = lambda: 0.0  # ADR-314: no deadline
+    bind_app(controller, App())
+    assert not bound_app(controller).is_running
+
+    worker, box = _request_round_in_thread(controller, session.id)
+    await asyncio.to_thread(worker.join, 10)
+
+    _assert_refused_unanswered(worker, box, controller)
+
+
+@pytest.mark.asyncio
+async def test_approval_round_requested_after_the_app_exited_is_refused_promptly():
+    """An App that has already exited cannot answer a new round either."""
+    from textual.app import App
+
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
+    controller.mcp_approval_timeout_seconds = lambda: 0.0  # ADR-314: no deadline
+    app = App()
+    async with app.run_test():
+        pass
+    bind_app(controller, app)
+    assert not app.is_running
+
+    worker, box = _request_round_in_thread(controller, session.id)
+    await asyncio.to_thread(worker.join, 10)
+
+    _assert_refused_unanswered(worker, box, controller)
+
+
+def _runtime_owned_controller(app, view: _View | None = None):
+    """The private-child shape: the runtime hands the controller its App."""
+    store = ConsoleChatStore()
+    viewed = store.ensure_session()
+    controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
+    controller.mcp_approval_timeout_seconds = lambda: 0.0  # ADR-314: no deadline
+    runtime = ConsoleRuntime(app=app)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    assert bound_app(controller) is app
+    if view is not None:
+        view.attachment_generation = runtime.attach_view(view)
+        runtime.finish_view_reconciliation(view, view.attachment_generation)
+    return controller, store, viewed
+
+
+@pytest.mark.asyncio
+async def test_runtime_round_with_a_never_run_app_and_no_view_is_refused_promptly():
+    """The runtime router (no answerable view) is what the planning child had."""
+    from textual.app import App
+
+    controller, _store, viewed = _runtime_owned_controller(App())
+
+    worker, box = _request_round_in_thread(controller, viewed.id)
+    await asyncio.to_thread(worker.join, 10)
+
+    _assert_refused_unanswered(worker, box, controller)
+
+
+@pytest.mark.asyncio
+async def test_never_run_app_round_is_refused_even_while_a_view_can_answer():
+    """A never-run App fails the round closed whatever the view says.
+
+    TASK-41948: harnesses now run controller.app on their host, so the guard
+    no longer asks the view; an answerable view beside a never-run App
+    cannot deliver an answer either.
+    """
+    from textual.app import App
+
+    controller, store, _viewed = _runtime_owned_controller(App(), _View())
+    assert not controller._approval_view_is_detached()
+    background = store.create_session(title="Background", activate=False)
+
+    worker, box = _request_round_in_thread(controller, background.id)
+    await asyncio.to_thread(worker.join, 10)
+
+    _assert_refused_unanswered(worker, box, controller)
+
+
+@pytest.mark.asyncio
+async def test_running_app_round_stays_pending_while_no_view_can_answer():
+    """A running App's round waits even while another screen covers Console.
+
+    TASK-42424: a round armed while the Close dialog covers the view must not
+    fail closed, or closing one tab would settle the viewed tab's decision.
+    Only a never-run or exited App means nobody is left to answer (TASK-41948:
+    the view is not read).
+    """
+    from textual.app import App
+
+    app = App()
+    async with app.run_test():
+        view = _View()
+        view.app = app  # the App's own screen is on top, not this view
+        controller, _store, viewed = _runtime_owned_controller(app, view)
+        assert controller._approval_view_is_detached()
+
+        worker, box = _request_round_in_thread(controller, viewed.id)
+        try:
+            assert await _wait_until(lambda: controller._pending_approval_rounds)
+            await asyncio.sleep(2.5 * controller._interrupt_host.POLL_SECONDS)
+            assert worker.is_alive(), "a running App's round settled unanswered"
+        finally:
+            for pending in list(controller._pending_approval_rounds):
+                controller.resolve_pending_approval(
+                    {"write_file": "deny"}, round_id=pending
+                )
+            await asyncio.to_thread(worker.join, 10)
+
+    assert not worker.is_alive()
+    assert box["decisions"] == {"write_file": "deny"}
+    assert box["decisions"].unresolved_keys == frozenset()
+
+
+async def _wait_until(condition, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        await asyncio.sleep(0.05)
+    return bool(condition())
 
 
 # -- the owner ruling: a wake turn is NOT a user turn ----------------------
@@ -727,17 +1026,26 @@ async def test_leaving_console_does_not_cancel_an_in_flight_wake_turn():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_wake_exemption_never_outlives_its_turn():
     """A wake turn that finishes leaves nothing exempt behind."""
     store = ConsoleChatStore()
     controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
-    with pytest.raises(PermissionError):
-        # No coordinator-issued token -> refused before anything runs, which
-        # is enough to prove the registry is not populated by the attempt.
-        await controller.submit_draft(
-            "notice", origin=ConsoleSubmissionOrigin.AGENT_WAKE
-        )
-    assert controller._agent_wake_turn_sessions == set()
+    runtime = ConsoleRuntime(app=None)
+    runtime.set_chat_store(store)
+    runtime.set_provider_gateway(controller.provider_gateway)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    try:
+        with pytest.raises(PermissionError):
+            # No coordinator-issued token -> refused before anything runs, which
+            # is enough to prove the registry is not populated by the attempt.
+            await controller.submit_draft(
+                "notice", origin=ConsoleSubmissionOrigin.AGENT_WAKE
+            )
+        assert controller._agent_wake_turn_sessions == set()
+    finally:
+        await runtime.dispose()
 
 
 # -- the per-visit Event, captured at ARM time -----------------------------
@@ -776,7 +1084,7 @@ async def test_a_round_from_the_previous_visit_is_not_resurrected():
     controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
     controller.mcp_approval_timeout_seconds = lambda: 60.0
     # Without an app the round never reaches the poll loop -- see `_ThreadApp`.
-    controller.app = _ThreadApp()
+    bind_app(controller, _ThreadApp())
     runtime = _runtime_with(controller, _View())
 
     decisions: dict[str, str] = {}
@@ -848,6 +1156,7 @@ async def test_the_prompt_queue_admits_again_on_the_next_visit():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_runtime_closes_its_thread_local_db_after_coordinator_disposal(tmp_path):
     app = SimpleNamespace(
         chachanotes_db=SimpleNamespace(db_path=tmp_path / "chatbook.db")
@@ -976,6 +1285,7 @@ async def test_dispose_shuts_the_controller_down_and_closes_the_gateway():
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.attach_view(_View())
 
@@ -1004,6 +1314,7 @@ async def test_dispose_does_not_let_a_late_ensure_rebuild_the_runtime():
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.attach_view(_View())
 
@@ -1057,6 +1368,7 @@ async def test_leaving_console_does_not_close_the_provider_gateway():
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.attach_view(_View())
 

@@ -7,7 +7,7 @@ state changes in a modular, extensible way.
 
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Optional, List
-from textual.worker import Worker
+from textual.worker import Worker, WorkerState
 from loguru import logger
 
 if TYPE_CHECKING:
@@ -99,36 +99,6 @@ class BaseWorkerHandler(ABC):
         msg += f": {error}"
         self.logger.opt(exception=True).error(msg)
 
-    async def update_button_state(self, button_id: str, disabled: bool) -> None:
-        """
-        Safely update a button's disabled state.
-
-        Args:
-            button_id: The ID of the button to update
-            disabled: Whether to disable (True) or enable (False) the button
-        """
-        try:
-            from textual.widgets import Button
-
-            button = self.app.query_one(f"#{button_id}", Button)
-            button.disabled = disabled
-        except Exception as e:
-            self.logger.warning(f"Could not update button '{button_id}': {e}")
-
-    async def update_ui_element(self, element_id: str, update_func: callable) -> None:
-        """
-        Safely update a UI element with error handling.
-
-        Args:
-            element_id: The ID of the element to update
-            update_func: Function to call with the element as argument
-        """
-        try:
-            element = self.app.query_one(f"#{element_id}")
-            update_func(element)
-        except Exception as e:
-            self.logger.warning(f"Could not update element '{element_id}': {e}")
-
 
 class WorkerHandlerRegistry:
     """Registry for managing worker handlers."""
@@ -178,4 +148,22 @@ class WorkerHandlerRegistry:
                     )
                     # Continue to next handler if one fails
 
+        # Every event here is an App-owned worker's (StateChanged does not
+        # bubble), and most consume their own results, so an unhandled
+        # transition is routine: warning on each one flooded the Logs
+        # Warnings+ filter (TASK-31806, PERF-03). A failure nobody handles is
+        # the unexpected case, and stays a warning.
+        if event.state is WorkerState.ERROR:
+            self.logger.warning(
+                "No handler found for worker '{}' (Group: {}) that failed",
+                worker_name,
+                worker_group,
+            )
+        else:
+            self.logger.debug(
+                "No handler found for worker '{}' (Group: {}, State: {})",
+                worker_name,
+                worker_group,
+                event.state,
+            )
         return False

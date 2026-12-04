@@ -8,9 +8,9 @@ ran a SECOND full ``find_content_matches`` and rebuilt the whole Rich
 ``Text`` (up to three appends per line of the document) purely to move one
 line's highlight from ``reverse`` to ``reverse bold``.
 
-The probes below count the document passes at their two shared seams --
-``find_content_matches`` (imported by both the screen and the content
-widget) and the content widget's renderable/plan builders -- and pin the
+The probes below count the document passes at ``find_content_matches``
+(in its three importers: the media controller, the content widget and the
+viewer) and pin the
 mounted ``Static``'s renderable OBJECT IDENTITY across clicks, which is
 what "patched, not rebuilt" actually means. No wall-clock thresholds are
 asserted (the 15457 probe rule); the multi-megabyte probe prints its
@@ -25,10 +25,11 @@ from time import perf_counter
 
 import pytest
 from textual.selection import Selection
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, Markdown, Static
 
-import tldw_chatbook.UI.Screens.library_screen as library_screen_module
+import tldw_chatbook.UI.Library_Modules.library_media_controller as library_media_controller_module
 import tldw_chatbook.Widgets.Library.library_media_content as media_content_module
+import tldw_chatbook.Widgets.Library.library_media_viewer as media_viewer_module
 from Tests.UI.test_library_media_reader_flow import (
     _flow_app,
     _row_identity,
@@ -39,8 +40,18 @@ from Tests.UI.test_library_media_side_by_side import (
     _open_media_list,
 )
 from Tests.UI.test_library_shell import (
+    LIBRARY_TEST_SIZE,
+    LibraryHarness,
     LibraryProductionCSSHarness,
+    _active_library_screen,
+    _build_test_app,
+    _large_markdown_media_item,
+    _open_media_viewer,
+    _seed_conversations,
+    _submit_content_search_query,
+    _two_conversations,
     _wait_for_condition,
+    _wait_for_library_shell,
 )
 from tldw_chatbook.Widgets.Library.library_media_content import (
     LibraryMediaContentBody,
@@ -77,23 +88,25 @@ def _count_document_passes():
     """Count every O(document) pass the match-navigation path can take.
 
     Three seams, all module globals (never ``@on`` handlers, so class-free
-    monkeypatching is dispatch-safe):
+    monkeypatching is dispatch-safe), counted apart so a caller can show
+    each wrap is live (``_assert_wraps_live``):
 
-    * ``find_content_matches`` as the screen imported it,
+    * ``find_content_matches`` as the media controller imported it,
     * ``find_content_matches`` as the content widget imported it,
-    * the content widget's renderable builder and -- once TASK-22209 adds
-      it -- its highlight-plan builder, each of which walks every line.
+    * ``find_content_matches`` as the viewer imported it (the Find bar's own
+      scan when it mounts, and a Reader recompose).
 
-    The plan builder is looked up defensively so this probe still runs (and
-    reds honestly) against the pre-task tree, where it does not exist.
+    The content widget's renderable and highlight-plan builders were deleted
+    by TASK-22500 (the virtualized view styles per row instead of rebuilding
+    a whole-document Text). A name missing from its module raises
+    ``AttributeError`` (TASK-41765): a wrap that silently wrapped nothing
+    would read like coverage.
     """
-    counts = {"matches": 0, "renderable": 0, "plan": 0}
+    counts = {"controller": 0, "widget": 0, "viewer": 0}
     originals: list[tuple[object, str, object]] = []
 
     def _wrap(module: object, name: str, key: str) -> None:
-        original = getattr(module, name, None)
-        if original is None:
-            return
+        original = getattr(module, name)
 
         def counting(*args, **kwargs):
             counts[key] += 1
@@ -102,14 +115,10 @@ def _count_document_passes():
         originals.append((module, name, original))
         setattr(module, name, counting)
 
-    _wrap(library_screen_module, "find_content_matches", "matches")
-    _wrap(media_content_module, "find_content_matches", "matches")
-    # `build_raw_content_renderable` / `build_raw_content_highlight_plan`
-    # were deleted by TASK-22500 (the virtualized view styles per row instead
-    # of rebuilding a whole-document Text). `_wrap` returns early on a
-    # missing attribute, so naming them here would be a silent no-op that
-    # reads like coverage; the gate now rides on `find_content_matches`.
     try:
+        _wrap(library_media_controller_module, "find_content_matches", "controller")
+        _wrap(media_content_module, "find_content_matches", "widget")
+        _wrap(media_viewer_module, "find_content_matches", "viewer")
         yield counts
     finally:
         for module, name, original in originals:
@@ -117,7 +126,16 @@ def _count_document_passes():
 
 
 def _total(counts: dict[str, int]) -> int:
-    return counts["matches"] + counts["renderable"] + counts["plan"]
+    return sum(counts.values())
+
+
+def _assert_wraps_live(counts: dict[str, int]) -> None:
+    """Fail when opening Find and submitting a query left a wrapped scan unrun.
+
+    The zero-per-click assertions below mean nothing over a wrap the product
+    never calls (TASK-41765).
+    """
+    assert all(counts.values()), f"A wrapped scan never ran: {counts}."
 
 
 def _seed_row_document(screen, service, index: int, content: str):
@@ -133,7 +151,9 @@ def _seed_row_document(screen, service, index: int, content: str):
 
 async def _load_row_with_document(screen, pilot, service, index: int, content: str):
     """Seed row ``index`` with ``content`` and open it from the Items list."""
-    canonical_id, backing_id, title = _seed_row_document(screen, service, index, content)
+    canonical_id, backing_id, title = _seed_row_document(
+        screen, service, index, content
+    )
     screen.query_one(f"#library-media-row-{index}", Button).press()
     await _wait_for_detail_call(service, backing_id)
     service.release(backing_id)
@@ -201,9 +221,7 @@ def _raw_static(screen) -> VirtualizedRawContent:
     through ``render_line`` instead (see ``_highlighted_words_in_raw``).
     """
     body = screen.query_one("#library-media-viewer-content", LibraryMediaContentBody)
-    return body.query_one(
-        "#library-media-viewer-content-text", VirtualizedRawContent
-    )
+    return body.query_one("#library-media-viewer-content-text", VirtualizedRawContent)
 
 
 def _status_text(screen) -> str:
@@ -239,6 +257,7 @@ def _highlighted_words_in_raw(raw: VirtualizedRawContent) -> set[str]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_match_navigation_takes_no_document_pass_per_click():
     """Six Prev/Next clicks after a submitted query re-read nothing."""
     app, service = _flow_app(count=12)
@@ -247,12 +266,13 @@ async def test_match_navigation_takes_no_document_pass_per_click():
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
         await _load_row_with_document(screen, pilot, service, 0, _document())
-        await _submit_query(screen, pilot, NEEDLE)
 
-        next_button = screen.query_one("#library-media-content-search-next", Button)
-        prev_button = screen.query_one("#library-media-content-search-prev", Button)
         per_click: list[int] = []
         with _count_document_passes() as counts:
+            await _submit_query(screen, pilot, NEEDLE)
+            _assert_wraps_live(counts)
+            next_button = screen.query_one("#library-media-content-search-next", Button)
+            prev_button = screen.query_one("#library-media-content-search-prev", Button)
             for step, button in enumerate((next_button,) * 4 + (prev_button,) * 2):
                 before = _total(counts)
                 button.press()
@@ -295,8 +315,7 @@ async def test_match_navigation_patches_the_highlight_instead_of_rebuilding_it()
 
         second = _raw_static(screen)
         assert second is raw, (
-            "A match click rebuilt the Raw view instead of patching its "
-            "search state."
+            "A match click rebuilt the Raw view instead of patching its search state."
         )
         assert second._match_index == 1
         assert _highlighted_words_in_raw(second) == {NEEDLE}
@@ -396,7 +415,7 @@ async def test_clearing_the_search_mid_navigation_drops_every_highlight():
         assert selected == content
 
         # A stray advance after the clear is a no-op, not a crash.
-        screen._advance_library_media_content_match(1)
+        screen._media_controller._advance_library_media_content_match(1)
         await pilot.pause()
         assert _highlighted_words_in_raw(_raw_static(screen)) == set()
 
@@ -423,12 +442,13 @@ async def test_a_cleared_detail_releases_the_cached_match_list():
         assert screen._library_media_content_matches() == ()
         assert screen._media_state.content_match_memo is None
         # And a stray navigation against no open item is a no-op, not a crash.
-        screen._advance_library_media_content_match(1)
+        screen._media_controller._advance_library_media_content_match(1)
         await pilot.pause()
 
 
 @pytest.mark.asyncio
 @pytest.mark.timeout(600)
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_multi_megabyte_document_match_navigation_timings():
     """Record per-click wall on a multi-MB document; pin the pass count."""
     app, service = _flow_app(count=12)
@@ -447,15 +467,17 @@ async def test_multi_megabyte_document_match_navigation_timings():
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
         await _load_row_with_document(screen, pilot, service, 0, big_document)
-        await _submit_query(screen, pilot, NEEDLE)
 
         per_click_ms: list[float] = []
         with _count_document_passes() as counts:
+            await _submit_query(screen, pilot, NEEDLE)
+            _assert_wraps_live(counts)
+            before = _total(counts)
             for _ in range(6):
                 started = perf_counter()
-                screen._advance_library_media_content_match(1)
+                screen._media_controller._advance_library_media_content_match(1)
                 per_click_ms.append((perf_counter() - started) * 1000.0)
-            passes = _total(counts)
+            passes = _total(counts) - before
 
         print(
             f"TASK-22209 {len(big_document) / 1_000_000:.1f}MB per-click: "
@@ -465,3 +487,100 @@ async def test_multi_megabyte_document_match_navigation_timings():
         assert passes == 0, (
             f"Six clicks on a multi-MB document took {passes} document pass(es)."
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # the Library harness's profile (TASK-39141)
+async def test_find_toggle_keeps_body_parse_and_focus(monkeypatch):
+    """TASK-40327: a Find open/close patches the bar in place.
+
+    It used to recompose the whole Reader: every child rebuilt, the 2,000-line
+    document re-parsed, and focus rescued afterwards. Counts parses and checks
+    identities instead of timing the toggle.
+    """
+    markdown_updates: list[int] = []
+    original_update = Markdown.update
+
+    def recording_update(markdown_widget: Markdown, source: str):
+        markdown_updates.append(id(markdown_widget))
+        return original_update(markdown_widget, source)
+
+    monkeypatch.setattr(Markdown, "update", recording_update)
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), media=_large_markdown_media_item())
+    host = LibraryHarness(app)
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_media_viewer(screen, pilot)
+        assert len(markdown_updates) == 1, markdown_updates
+        body = screen.query_one("#library-media-viewer-content", LibraryMediaContentBody)
+        markdown = screen.query_one("#library-media-viewer-content-markdown", Markdown)
+        find = screen.query_one("#library-media-reader-find", Button)
+
+        def unchanged() -> None:
+            assert screen.query_one("#library-media-viewer-content") is body
+            assert screen.query_one("#library-media-viewer-content-markdown") is markdown
+            assert screen.query_one("#library-media-reader-find") is find
+            assert len(markdown_updates) == 1, markdown_updates
+
+        # Open, search, then close with the toggle: focus stays on Find.
+        await _submit_content_search_query(screen, pilot, "budget")
+        unchanged()
+        assert body._query == "budget"
+        find.focus()
+        find.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen.query("#library-media-content-search-controls"),
+            message="Find did not close",
+        )
+        await pilot.pause()
+        unchanged()
+        assert screen.focused is find
+        assert body._query == "" and screen._media_state.content_query == ""
+
+        # Reopen (the gesture focuses the input), then Escape lands on Find.
+        find.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == "library-media-content-search",
+            message="Find did not focus its input",
+        )
+        unchanged()
+        await pilot.press("escape")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.focused is find
+            and not screen.query("#library-media-content-search-controls"),
+            message=lambda: f"Escape left focus on {screen.focused!r}",
+        )
+        unchanged()
+
+        # Review r14ls-rev1: a close and a reopen handled in one loop turn,
+        # before the close's removal has run, still end with Find open and a
+        # live bar mounted (the reopen must not adopt the doomed bar).
+        find.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(screen.query("#library-media-content-search")),
+            message="Find did not open",
+        )
+
+        def bar_matches_state() -> bool:
+            bars = [
+                bar
+                for bar in screen.query("#library-media-content-search-controls")
+                if not bar._pruning
+            ]
+            return screen._media_state.find_open and len(bars) == 1
+
+        screen._media_controller._toggle_library_media_find()
+        screen._media_controller._toggle_library_media_find()
+        await _wait_for_condition(
+            pilot, bar_matches_state, message="Reopened Find has no live bar"
+        )
+        for _ in range(10):
+            await pilot.pause()
+        assert bar_matches_state()

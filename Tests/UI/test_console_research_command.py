@@ -84,6 +84,10 @@ def test_oversized_args_rejected_by_shared_validator():
 class _RecordingScreen:
     """Duck-typed stand-in for the ChatScreen surface the handler touches."""
 
+    #: TASK-33620.1.12: the handler refuses during an emergency stop; this
+    #: screen's cached view says no stop holds (ChatScreen's own default).
+    _console_emergency_stop_copy = ""
+
     def __init__(self, app) -> None:
         self.app = app
         self.system_messages: list[str] = []
@@ -168,7 +172,7 @@ async def test_invalid_saved_backend_is_shown_before_console_research_launch(
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
     from tldw_chatbook.Chat.console_command_grammar import CommandParse
     from tldw_chatbook.Research_Interop.local_research_engine import LocalResearchEngine
-    from tldw_chatbook.UI.Screens.settings_config_adapter import SettingsConfigAdapter
+    from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
 
     app = _build_test_app()
     host = ConsoleHarness(app)

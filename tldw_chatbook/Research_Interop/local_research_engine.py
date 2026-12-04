@@ -1,4 +1,4 @@
-"""Local research execution engine (task-16322, ADR-068).
+"""Local research execution engine (task-16322, ADR-315).
 
 Drives an existing local research run through ``planning -> collecting ->
 synthesizing -> packaging -> completed`` by REUSING the deep-search pipeline
@@ -9,7 +9,7 @@ progress + events via ``update_run_progress``, artifacts via
 ``save_artifact``, terminal states via the service's own dedicated
 ``complete_run``/``fail_run``/``cancel_run`` transitions.
 
-Control semantics (ADR-068): pause and cancel are honored BETWEEN phases by
+Control semantics (ADR-315): pause and cancel are honored BETWEEN phases by
 polling ``control_state`` — a paused run is left non-terminal (an
 ``engine_paused`` event records where it stopped; a resumed run restarts
 from the top), a cancel request resolves through ``cancel_run`` exactly
@@ -113,6 +113,23 @@ class _RunCancelled(Exception):
     """Internal control-flow signal: the run was cancelled between phases."""
 
 
+class _RunHeldByEmergencyStop(Exception):
+    """The emergency stop held the run at a step boundary (TASK-33620.1.12)."""
+
+
+#: TASK-33620.1.12 (owner ruling 2026-11-24): a running /research stops at its
+#: next step while the emergency stop is active. The run ends like a
+#: cancelled one, keeping what earlier steps saved, with this message.
+EMERGENCY_STOP_MESSAGE = (
+    "Stopped by the emergency stop. Clear it (/emergency-stop clear) and "
+    "start the research again."
+)
+EMERGENCY_STOP_UNREADABLE_MESSAGE = (
+    "Stopped: the emergency stop's state couldn't be read, so research is "
+    "held. Start it again once Chatbook can read its data folder."
+)
+
+
 class _RunAwaitingReview(Exception):
     """Internal control-flow signal: a checkpointed run paused at a review
     boundary (task-16482); the engine exits non-terminally and the run
@@ -121,6 +138,7 @@ class _RunAwaitingReview(Exception):
     def __init__(self, run: dict[str, Any]) -> None:
         super().__init__("run awaiting checkpoint review")
         self.run = run
+
     """Internal control-flow signal: the run was cancelled between phases."""
 
 
@@ -426,7 +444,7 @@ class LocalResearchEngine:
         return self._get_run(run_id)
 
     def _check_control(self, run_id: str, next_phase: str) -> dict[str, Any]:
-        """Honor pause/cancel BEFORE entering ``next_phase`` (ADR-068).
+        """Honor pause/cancel BEFORE entering ``next_phase`` (ADR-315).
 
         Both resolutions are run-state writes and are fenced the same way
         artifact writes are (task-3 review finding 2): a displaced executor
@@ -438,7 +456,10 @@ class LocalResearchEngine:
         run = self._get_run(run_id)
         control = str(run.get("control_state") or "")
         status = str(run.get("status") or "")
-        if control in {"paused", "pause_requested"} and status not in TERMINAL_RUN_STATUSES:
+        if (
+            control in {"paused", "pause_requested"}
+            and status not in TERMINAL_RUN_STATUSES
+        ):
             self._require_lease()
             self.service.update_run_progress(
                 run_id,
@@ -454,15 +475,63 @@ class LocalResearchEngine:
             raise _RunCancelled(run)
         return run
 
+    async def _check_emergency_stop(self, run_id: str, next_step: str) -> None:
+        """Stop at this step boundary while the emergency stop is active.
+
+        TASK-33620.1.12. The stop is read on a worker thread: this coroutine
+        runs in a Console or Research-screen worker on the app's event loop.
+        Doubt holds, as for every other stop reader. The run resolves the way
+        a cancellation does (``cancel_run``), fenced like it, after recording
+        why.
+
+        Raises:
+            _RunHeldByEmergencyStop: The stop is active (or unreadable).
+        """
+        # ADR-097 boot ratchet: deferred off the boot path (loads on first use).
+        from tldw_chatbook import emergency_stop
+
+        state = await asyncio.to_thread(emergency_stop.current_emergency_stop)
+        if not state.active:
+            return
+        unreadable = state.reason == emergency_stop.STATE_UNAVAILABLE_REASON
+        logger.info(
+            "research: run {} held by the emergency stop before {} (unreadable={})",
+            run_id,
+            next_step,
+            unreadable,
+        )
+        self._require_lease()
+        self.service.update_run_progress(
+            run_id,
+            progress_message=(
+                EMERGENCY_STOP_UNREADABLE_MESSAGE
+                if unreadable
+                else EMERGENCY_STOP_MESSAGE
+            ),
+            event="emergency_stop",
+            data={"step": next_step},
+        )
+        self._require_lease()
+        raise _RunHeldByEmergencyStop(self.service.cancel_run(run_id))
+
     @staticmethod
     def _normalize_source_policy(raw: Any) -> str:
         """Normalize a run's source_policy (task-16791) to one of
         web_only / academic_only / web_first / academic_first / balanced
         (default balanced: both lanes, web evidence first)."""
         value = str(raw or "").strip().lower()
-        return value if value in {
-            "web_only", "academic_only", "web_first", "academic_first", "balanced",
-        } else "balanced"
+        return (
+            value
+            if value
+            in {
+                "web_only",
+                "academic_only",
+                "web_first",
+                "academic_first",
+                "balanced",
+            }
+            else "balanced"
+        )
 
     def _paper_fn_accepts_providers(self) -> bool:
         """Whether the injected paper callable takes a ``providers`` kwarg
@@ -475,8 +544,7 @@ class LocalResearchEngine:
         try:
             parameters = inspect.signature(self.paper_search_fn).parameters
             accepts = any(
-                param.kind is inspect.Parameter.VAR_KEYWORD
-                or param.name == "providers"
+                param.kind is inspect.Parameter.VAR_KEYWORD or param.name == "providers"
                 for param in parameters.values()
             )
         except (TypeError, ValueError):
@@ -514,7 +582,10 @@ class LocalResearchEngine:
             control_state=f"awaiting_{checkpoint_type}",
             progress_message=f"Awaiting {checkpoint_type} ({checkpoint['id']})",
             event="awaiting_review",
-            data={"checkpoint_id": checkpoint["id"], "checkpoint_type": checkpoint_type},
+            data={
+                "checkpoint_id": checkpoint["id"],
+                "checkpoint_type": checkpoint_type,
+            },
         )
         raise _RunAwaitingReview(updated)
 
@@ -622,6 +693,8 @@ class LocalResearchEngine:
         except _RunCancelled as cancelled:
             logger.info(f"Research run {run_id} cancelled between phases")
             return cancelled.args[0]
+        except _RunHeldByEmergencyStop as held:
+            return held.args[0]
         except ResearchLimitExceeded as exceeded:
             # Budget exhaustion is a clean stop at the phase boundary where
             # the check fired (task-16323): persist the ledger verdict, then
@@ -700,6 +773,8 @@ class LocalResearchEngine:
         sub_questions: list[str] = []
         warnings: list[str] = []
         for query in queries if source_policy != "academic_only" else []:
+            if self._run_id is not None:
+                await self._check_emergency_stop(self._run_id, "search")
             params = dict(base_params)
             if ledger.max_runtime_seconds is not None:
                 params["phase1_time_budget_s"] = max(
@@ -709,8 +784,10 @@ class LocalResearchEngine:
             reserved_for_call = 0
             if remaining is not None:
                 cap = min(
-                    int(params.get("search_default_max_queries", DEFAULT_MAX_QUERIES)
-                or DEFAULT_MAX_QUERIES),
+                    int(
+                        params.get("search_default_max_queries", DEFAULT_MAX_QUERIES)
+                        or DEFAULT_MAX_QUERIES
+                    ),
                     max(1, remaining),
                 )
                 params["search_default_max_queries"] = cap
@@ -934,9 +1011,10 @@ class LocalResearchEngine:
         # Both branches are run-state writes, fenced the same way artifact
         # writes are (task-3 review finding 2).
         self._require_lease()
-        if str(run.get("status") or "") != "running" or str(
-            run.get("control_state") or ""
-        ) != "running":
+        if (
+            str(run.get("status") or "") != "running"
+            or str(run.get("control_state") or "") != "running"
+        ):
             run = self.service.update_run_progress(
                 run_id,
                 status="running",
@@ -981,7 +1059,9 @@ class LocalResearchEngine:
         # (the baseline recorder does) still gets exactly one.
         default_iterations = _configured_max_iterations()
         try:
-            max_iterations = int(limits.get("max_iterations", default_iterations) or default_iterations)
+            max_iterations = int(
+                limits.get("max_iterations", default_iterations) or default_iterations
+            )
         except (TypeError, ValueError):
             max_iterations = default_iterations
         max_iterations = max(1, max_iterations)
@@ -1011,7 +1091,11 @@ class LocalResearchEngine:
             )
             self._check_control(run_id, "collecting")
             ledger.check_runtime()
-            round_results, round_sub_questions, round_warnings = await self._collect_round(
+            (
+                round_results,
+                round_sub_questions,
+                round_warnings,
+            ) = await self._collect_round(
                 round_queries,
                 self._active_run_params or search_params,
                 ledger,
@@ -1045,6 +1129,7 @@ class LocalResearchEngine:
                 )
                 attempted_extras = 0
                 for position, query in enumerate(academic_queries):
+                    await self._check_emergency_stop(run_id, "paper_search")
                     if position >= base_count:
                         # An attempted provider call has spent, whether or not
                         # it returned -- settled here, not at planning time.
@@ -1169,11 +1254,13 @@ class LocalResearchEngine:
                     dropped = set(sources_patch.get("dropped_source_ids") or [])
                     if dropped:
                         merged_results = [
-                            r for r in merged_results
+                            r
+                            for r in merged_results
                             if str(r.get("url") or "") not in dropped
                         ]
 
             self._check_control(run_id, "synthesizing")
+            await self._check_emergency_stop(run_id, "synthesizing")
             ledger.check_runtime()
             self._require_lease()
             run = self.service.update_run_progress(
@@ -1235,6 +1322,7 @@ class LocalResearchEngine:
 
         # -- packaging -----------------------------------------------------
         self._check_control(run_id, "packaging")
+        await self._check_emergency_stop(run_id, "packaging")
         ledger.check_runtime()
         # Persist the ledger AFTER the last settlement of the run (synthesis
         # + gap analysis) so the artifact reflects final usage.
@@ -1394,7 +1482,9 @@ class LocalResearchEngine:
         from."""
         run_id = run["id"]
         claims_artifact = self.service.get_artifact(run_id, "claims.json")
-        claims_payload = getattr(claims_artifact, "get", lambda *_: None)("content") or {}
+        claims_payload = (
+            getattr(claims_artifact, "get", lambda *_: None)("content") or {}
+        )
         claims = [c for c in claims_payload.get("claims") or [] if isinstance(c, dict)]
         if not claims:
             return None
@@ -1404,9 +1494,7 @@ class LocalResearchEngine:
         bundle = getattr(bundle_artifact, "get", lambda *_: None)("content") or {}
 
         supported_claims = [c for c in claims if c.get("status") == "supported"]
-        key_claims = (supported_claims or claims)[
-            : self._FOLLOW_UP_SEED_KEY_CLAIMS_MAX
-        ]
+        key_claims = (supported_claims or claims)[: self._FOLLOW_UP_SEED_KEY_CLAIMS_MAX]
         outline_titles = list(plan.get("sub_questions") or [])[
             : self._FOLLOW_UP_SEED_OUTLINE_MAX
         ]
@@ -1440,7 +1528,11 @@ class LocalResearchEngine:
         insufficient, never a guess."""
         llm = str(self.search_params.get("final_answer_llm") or "").strip()
         if not llm:
-            return {"sufficient": False, "answer": None, "reason": "no synthesis LLM configured"}
+            return {
+                "sufficient": False,
+                "answer": None,
+                "reason": "no synthesis LLM configured",
+            }
         from ..Chat.Chat_Functions import chat_api_call
 
         prompt = (
@@ -1504,7 +1596,11 @@ class LocalResearchEngine:
         result = await self._llm_bounded_call(lambda: answerer(seed, question))
         if not isinstance(result, dict):
             result = {"sufficient": True, "answer": str(result)}
-        event = "follow_up_answered" if result.get("sufficient") else "follow_up_insufficient"
+        event = (
+            "follow_up_answered"
+            if result.get("sufficient")
+            else "follow_up_insufficient"
+        )
         self.service.update_run_progress(
             run_id, event=event, data={"question": question}
         )
@@ -1519,7 +1615,7 @@ class LocalResearchEngine:
             "status": "insufficient_evidence",
             "question": question,
             "answer": None,
-            "reason": result.get("reason") or "stored evidence does not support the question",
+            "reason": result.get("reason")
+            or "stored evidence does not support the question",
             "suggestion": "Launch a new research run (or a fresh search) for this question.",
         }
-

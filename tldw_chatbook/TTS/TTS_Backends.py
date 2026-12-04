@@ -198,42 +198,69 @@ class TTSBackendManager:
             config.update(self.app_config["app_tts"])
 
         # Special handling for specific backends - set defaults first
-        if backend_id.startswith("openai_official"):
-            # Add OpenAI API key from various sources
-            import os
+        #
+        # TASK-32894 (Qodo review of #2800): these blocks resolve the
+        # credential from the CONFIG this manager was handed, and
+        # deliberately no longer consult `os.getenv`.
+        #
+        # Each backend's `__init__` treats `config["<PROVIDER>_API_KEY"]` as
+        # the caller's EXPLICIT per-instance override, ranked above
+        # `config.get_api_key`. Reading the environment here therefore put
+        # the env var above the shared accessor -- inverting ADR-012's
+        # 2026-09-19 rule that a stored `api_settings.<provider>.api_key`
+        # outranks the env var it names, for every manager-created backend,
+        # i.e. every real one. The rule held only for hand-constructed
+        # backends, which is the path the fix was tested on.
+        #
+        # The config lookups stay: they carry the projected/unsaved settings
+        # the legacy bridge supplies, which `load_settings()` alone does not
+        # see. They are config-sourced, same trust level as the accessor's
+        # own sources, so they cannot invert the rule. The env var is not
+        # lost -- `get_api_key` still reads it, as the fallback.
+        #
+        # TASK-34100.4 AC #10: each source goes through `without_ciphertext`,
+        # so a value still `enc:` (a stranded key, or a locked session) reads
+        # as absent and the next source is tried -- ciphertext is never
+        # handed to a backend as its key.
+        from tldw_chatbook.config import without_ciphertext
 
+        if backend_id.startswith("openai_official"):
             openai_key = None
 
-            # Check environment variable
-            openai_key = os.getenv("OPENAI_API_KEY")
-
             # Check api_settings.openai section
-            if not openai_key and "api_settings.openai" in self.app_config:
-                openai_key = self.app_config["api_settings.openai"].get("api_key")
+            if "api_settings.openai" in self.app_config:
+                openai_key = without_ciphertext(
+                    self.app_config["api_settings.openai"].get("api_key")
+                )
 
             # Check openai_api section (legacy)
             if not openai_key and "openai_api" in self.app_config:
-                openai_key = self.app_config["openai_api"].get("api_key")
+                openai_key = without_ciphertext(
+                    self.app_config["openai_api"].get("api_key")
+                )
 
             # Check API section
             if not openai_key and "API" in self.app_config:
-                openai_key = self.app_config["API"].get("openai_api_key")
+                openai_key = without_ciphertext(
+                    self.app_config["API"].get("openai_api_key")
+                )
 
             if openai_key:
                 config["OPENAI_API_KEY"] = openai_key
 
         elif backend_id.startswith("elevenlabs"):
-            import os
-
-            elevenlabs_key = os.getenv("ELEVENLABS_API_KEY")
-            if not elevenlabs_key:
-                api_settings = self.app_config.get("API", {})
-                if isinstance(api_settings, dict):
-                    elevenlabs_key = api_settings.get("elevenlabs_api_key")
+            elevenlabs_key = None
+            api_settings = self.app_config.get("API", {})
+            if isinstance(api_settings, dict):
+                elevenlabs_key = without_ciphertext(
+                    api_settings.get("elevenlabs_api_key")
+                )
             if not elevenlabs_key:
                 normalized_settings = self.app_config.get("elevenlabs_api", {})
                 if isinstance(normalized_settings, dict):
-                    elevenlabs_key = normalized_settings.get("api_key")
+                    elevenlabs_key = without_ciphertext(
+                        normalized_settings.get("api_key")
+                    )
             if elevenlabs_key:
                 config["ELEVENLABS_API_KEY"] = elevenlabs_key
 

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.events import Click
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -68,6 +69,10 @@ from tldw_chatbook.Widgets.Console.console_transcript import (
     ConsoleTranscript,
     ConsoleTranscriptMessage,
 )
+
+# TASK-41633: mounted Console tests here read the collection-time config;
+# the per-test sandbox refused it (RecoveryRequired: raw_source_selection_changed).
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def test_unit_span_grouping_is_built_once_per_message_ingest(monkeypatch) -> None:
@@ -2704,9 +2709,9 @@ async def test_console_transcript_click_action_row_background_preserves_selectio
         # Route a container-background click without stale screen coordinates.
         action_row = app.query_one("#console-message-actions-m2")
         transcript = app.query_one(ConsoleTranscript)
-        await transcript.on_click(
-            SimpleNamespace(control=action_row, stop=lambda: None)
-        )
+        # 95ca4bf47b: the transcript's input fence reads the event's sender
+        # and time, so this is a real Click rather than a stand-in.
+        await transcript.on_click(Click(action_row, 0, 0, 0, 0, 1, False, False, False))
         await pilot.pause()
 
         assert "More…" in _visible_text(app)
@@ -3025,7 +3030,9 @@ async def test_console_mounts_native_transcript_region():
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_mounted_console_sync_replaces_effective_memory_banner_without_stacking(
+    request,
     monkeypatch,
 ):
     app = _build_test_app()
@@ -3034,6 +3041,17 @@ async def test_mounted_console_sync_replaces_effective_memory_banner_without_sta
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-transcript")
+
+        async def sync_console():
+            for _ in range(400):
+                completed = await console._sync_native_console_chat_ui()
+                if completed is True:
+                    # The fixture changes presentation without a store revision.
+                    await console._sync_native_console_transcript(force=True)
+                    return
+                await pilot.pause(0.01)
+            assert completed is True, "Console transcript sync did not complete"
+
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         messages = [
@@ -3093,10 +3111,13 @@ async def test_mounted_console_sync_replaces_effective_memory_banner_without_sta
         current_effective = [range_effective]
         controller = console._ensure_console_chat_controller()
         empty_overrides = ConsoleContextPolicyOverrides()
-        assert transcript_module.derive_console_memory_banner_presentation(
-            range_effective,
-            console._message._native_console_messages(),
-        ) is not None
+        assert (
+            transcript_module.derive_console_memory_banner_presentation(
+                range_effective,
+                console._message._native_console_messages(),
+            )
+            is not None
+        )
         monkeypatch.setattr(
             type(controller),
             "context_control_inputs",
@@ -3107,7 +3128,7 @@ async def test_mounted_console_sync_replaces_effective_memory_banner_without_sta
             ),
         )
 
-        await console._sync_native_console_chat_ui()
+        await sync_console()
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
         assert transcript.memory_banner_presentation is not None
         await _wait_for_selector(
@@ -3128,7 +3149,7 @@ async def test_mounted_console_sync_replaces_effective_memory_banner_without_sta
         )
 
         current_effective[0] = EffectiveMemoryResult(EffectiveMemoryKind.RAW)
-        await console._sync_native_console_chat_ui()
+        await sync_console()
         assert len(transcript.query(".console-transcript-summary-banner")) == 0
         assert transcript.selected_message_id == messages[-1].id
         assert transcript.to_plain_text(width=80) == plain_before
@@ -3139,18 +3160,18 @@ async def test_mounted_console_sync_replaces_effective_memory_banner_without_sta
         )
 
         current_effective[0] = range_effective
-        await console._sync_native_console_chat_ui()
+        await sync_console()
         assert len(transcript.query(".console-transcript-summary-banner")) == 1
 
         second_session = store.create_session(title="Second branch")
         current_effective[0] = EffectiveMemoryResult(EffectiveMemoryKind.RAW)
-        await console._sync_native_console_chat_ui()
+        await sync_console()
         assert store.active_session_id == second_session.id
         assert len(transcript.query(".console-transcript-summary-banner")) == 0
 
         store.switch_session(session.id)
         current_effective[0] = range_effective
-        await console._sync_native_console_chat_ui()
+        await sync_console()
         assert len(transcript.query(".console-transcript-summary-banner")) == 1
 
 
@@ -4186,7 +4207,9 @@ def test_console_transcript_plans_one_banner_above_exact_anchor(
     anchor_index = next(
         index
         for index, row in enumerate(rows)
-        if row.kind == "message" and row.message is not None and row.message.id == anchor
+        if row.kind == "message"
+        and row.message is not None
+        and row.message.id == anchor
     )
 
     assert len(banner_rows) == 1
@@ -4215,12 +4238,15 @@ def test_console_transcript_missing_or_duplicate_anchor_plans_no_banner(anchor: 
         )
     )
 
-    assert [row for row in transcript._flat_transcript_rows() if row.kind == "banner"] == []
+    assert [
+        row for row in transcript._flat_transcript_rows() if row.kind == "banner"
+    ] == []
     assert "Earlier turns summarized" not in transcript.to_plain_text(width=80)
 
 
 @pytest.mark.asyncio
-async def test_console_transcript_summary_banner_mounts_and_clears():
+@private_profile_test
+async def test_console_transcript_summary_banner_mounts_and_clears(request):
     app = MutableTranscriptHarness()
     async with app.run_test(size=(100, 32)):
         transcript = app.query_one("#console-native-transcript", ConsoleTranscript)
@@ -4234,7 +4260,9 @@ async def test_console_transcript_summary_banner_mounts_and_clears():
             for message_id in message_ids_before
         }
 
-        copy = "Context uses a summary of turns #2-#2 - full transcript remains visible."
+        copy = (
+            "Context uses a summary of turns #2-#2 - full transcript remains visible."
+        )
         transcript.set_memory_banner_presentation(
             _banner_presentation(kind="range", anchor="m3", copy=copy)
         )
@@ -4242,7 +4270,9 @@ async def test_console_transcript_summary_banner_mounts_and_clears():
         banners = transcript.query(".console-transcript-summary-banner")
         assert len(banners) == 1
         assert copy == str(list(banners)[0].renderable)
-        assert tuple(message.id for message in transcript._messages) == message_ids_before
+        assert (
+            tuple(message.id for message in transcript._messages) == message_ids_before
+        )
         assert transcript.selected_message_id == "m4"
         assert transcript.to_plain_text(width=80) == plain_before
         assert all(
@@ -4255,7 +4285,9 @@ async def test_console_transcript_summary_banner_mounts_and_clears():
         transcript.set_memory_banner_presentation(None)
         await transcript.refresh_messages()
         assert len(transcript.query(".console-transcript-summary-banner")) == 0
-        assert tuple(message.id for message in transcript._messages) == message_ids_before
+        assert (
+            tuple(message.id for message in transcript._messages) == message_ids_before
+        )
         assert transcript.selected_message_id == "m4"
         assert transcript.to_plain_text(width=80) == plain_before
         assert all(
@@ -4275,8 +4307,10 @@ def test_console_transcript_empty_state_is_centered_in_stylesheets():
     """
     from pathlib import Path
 
+    # 2aab79b0fd (TASK-24451) moved the Console rules out of
+    # _agentic_terminal.tcss into the Console feature sheet.
     for css_path in (
-        Path("tldw_chatbook/css/components/_agentic_terminal.tcss"),
+        Path("tldw_chatbook/css/features/_console.tcss"),
         Path("tldw_chatbook/css/tldw_cli_modular.tcss"),
     ):
         css = css_path.read_text(encoding="utf-8")
@@ -4316,3 +4350,100 @@ def test_console_thinking_row_edit_action_gated_by_displayability():
 
     assert "edit" in displayable_ids
     assert "edit" not in proprietary_ids
+
+
+def test_chat_screen_fingerprint_tracks_tool_lifecycle_without_body_changes():
+    """Status-only updates must cross the production refresh gate after a preamble."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.console_chat_models import ConsoleActivityPresentation
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    screen = SimpleNamespace(
+        _ensure_console_chat_store=lambda: SimpleNamespace(
+            active_session_id="session-1"
+        ),
+        _console_presentation_context=lambda: _roleplay_context(revision=1),
+    )
+    assistant = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content="I will inspect that.", id="answer"
+    )
+    tool = ConsoleChatMessage(
+        role=ConsoleMessageRole.TOOL,
+        content="⚙ fs_read",
+        id="call",
+        activity_presentation=ConsoleActivityPresentation(
+            "tool", "fs_read", "queued", call_id="one"
+        ),
+    )
+    previous = ChatScreen._native_console_transcript_fingerprint(
+        screen, [assistant, tool]
+    )
+    for state in ("awaiting_approval", "running", "failed"):
+        tool = replace(
+            tool,
+            activity_presentation=replace(tool.activity_presentation, status=state),
+        )
+        current = ChatScreen._native_console_transcript_fingerprint(
+            screen, [assistant, tool]
+        )
+        assert current != previous, f"{state} must request a transcript repaint"
+        previous = current
+
+
+@pytest.mark.asyncio
+async def test_mounted_console_refreshes_tool_status_after_assistant_preamble():
+    from tldw_chatbook.Agents.agent_models import AgentStep
+    from tldw_chatbook.Chat.console_tool_activity import ConsoleToolActivity
+
+    host = ConsoleHarness(_build_test_app())
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = host.screen_stack[-1]
+        await _wait_for_selector(screen, pilot, "#console-native-transcript")
+        store = screen._ensure_console_chat_store()
+        session = store.ensure_session()
+        store.append_message(
+            session.id, role=ConsoleMessageRole.USER, content="Read the file."
+        )
+        store.append_message(
+            session.id, role=ConsoleMessageRole.ASSISTANT, content="I will inspect it."
+        )
+        activity = ConsoleToolActivity(store, session.id)
+        activity.observe(
+            AgentStep(
+                index=1, kind="tool_proposed", tool_name="fs_read", call_id="read"
+            ),
+            1,
+        )
+        await screen._sync_native_console_transcript()
+        await pilot.pause()
+        row = store.messages_for_session(session.id)[-1]
+        disclosure = screen.query_one(f"#console-activity-disclosure-{row.id}")
+        assert "Queued" in disclosure.header.status_widget.content.plain
+        await pilot.click(disclosure.header)
+        await pilot.pause()
+        assert disclosure.expanded
+        assert (
+            "Arguments"
+            in disclosure.query_one(".console-tool-detail", Static).content.plain
+        )
+        await pilot.press("enter")
+        await pilot.pause()
+        assert not disclosure.expanded
+        activity.approval(["read"], True)
+        await screen._sync_native_console_transcript()
+        await pilot.pause()
+        assert "Awaiting approval" in disclosure.header.status_widget.content.plain
+        assert disclosure.approval_button.display
+        activity.observe(
+            AgentStep(index=2, kind="tool_execution_started", call_id="read"), 1
+        )
+        await screen._sync_native_console_transcript()
+        await pilot.pause()
+        assert "Running" in disclosure.header.status_widget.content.plain
+        assert not disclosure.approval_button.display
+        activity.finish(True)
+        await screen._sync_native_console_transcript()
+        await pilot.pause()
+        assert "Stopped" in disclosure.header.status_widget.content.plain
+        assert screen.query_one(f"#console-activity-disclosure-{row.id}") is disclosure

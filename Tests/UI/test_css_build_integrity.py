@@ -35,6 +35,7 @@ _GENERATED_SHEETS = (
     _CSS_ROOT / "screen_feature_evals.tcss",
     _CSS_ROOT / "screen_feature_scheduling.tcss",
     _CSS_ROOT / "screen_feature_watchlists.tcss",
+    _CSS_ROOT / "screen_feature_roleplay.tcss",
 )
 
 
@@ -444,9 +445,13 @@ def test_library_notes_compact_source_module_is_exactly_bundled(request) -> None
     """
     bundle = _BUNDLED_STYLESHEET.read_text(encoding="utf-8")
 
+    # TASK-40326: since a2fcbe61bc the build fills the module's
+    # `/* @console-approvals */` slot, so compare with the source as built.
     assert _css_tokens(
         _bundled_module(bundle, "components/_agentic_terminal.tcss")
-    ) == _css_tokens(_AGENTIC_SOURCE.read_text(encoding="utf-8"))
+    ) == _css_tokens(
+        css_builder.module_text_as_built(_CSS_ROOT, "components/_agentic_terminal.tcss")
+    )
 
     import tempfile
 
@@ -537,10 +542,21 @@ def test_file_notes_error_ink_and_disabled_opacity_are_app_tier(request) -> None
     for css in stylesheets:
         git_error = _declarations(css, ".file-notes-git-commit-error")
         save_error = _declarations(css, "#file-notes-save-status.-error")
-        assert git_error["color"] == "$ds-status-error-readable"
-        assert save_error["color"] == "$ds-status-error-readable"
-        assert git_error["background"] == "$error-darken-3"
-        assert save_error["background"] == "$error-darken-3"
+        # TASK-36528: plain ink on an error tint (Conflict's pair); the old
+        # $text-error on $error-darken-3 painted 3.89:1 in textual-dark.
+        # TASK-38715: the tint sits on an opaque $surface, not on whatever the
+        # host paints; over litestep's mid-tone $background it read 3.54:1.
+        # ANSI palette entries take no tint, so the ANSI themes paint $error.
+        assert git_error["color"] == "$text"
+        assert save_error["color"] == "$text"
+        for declarations in (git_error, save_error):
+            assert declarations["background"] == "$surface"
+            assert declarations["background-tint"] == "$error 14%"
+        for selector in (
+            "App:ansi .file-notes-git-commit-error",
+            "App:ansi #file-notes-save-status.-error",
+        ):
+            assert _declarations(css, selector)["background"] == "$error"
         disabled = _declarations(css, "LibraryFileNotesWorkspace Button:disabled")
         assert disabled["opacity"] == "100%"
         assert disabled["text-opacity"] == "100%"
@@ -603,12 +619,16 @@ def test_settings_splash_theme_rules_have_source_and_bundle_integrity(request) -
     bundle = _generated_css_text()
     # The live, feature-scoped theme-editor + splash-viewer selectors remain.
     required_selectors = (
-        "#settings-theme-tree",
+        # TASK-32948 PR 2: the editor tree moved to the picker; its header replaces the pin.
+        "#settings-theme-editor-header",
         ".settings-theme-preview",
         ".settings-splash-gallery",
         "#settings-splash-card-list",
         "#settings-splash-preview-scroll",
         ".settings-splash-preview #splash-display",
+        # TASK-32948 Task 7: picker layout.
+        "#settings-theme-picker-columns",
+        "#settings-theme-list",
     )
 
     for selector in required_selectors:
@@ -992,7 +1012,12 @@ def _split_spec(module: str) -> "css_builder.ScreenOwnedSplit":
 
 @pytest.mark.parametrize(
     "module",
-    ["features/_evals.tcss", "features/_scheduling.tcss", "features/_workflows.tcss"],
+    [
+        "features/_evals.tcss",
+        "features/_scheduling.tcss",
+        "features/_workflows.tcss",
+        "features/_roleplay.tcss",
+    ],
 )
 @private_profile_test
 def test_screen_owned_module_is_exactly_partitioned(request, module: str) -> None:
@@ -1132,6 +1157,8 @@ def test_screen_owned_sheets_are_wired_to_app_routes(request) -> None:
             assert (_CSS_ROOT / sheet_name).is_file(), (
                 f"{sheet_name} missing from css/"
             )
+            if sheet_name in css_builder.MODAL_OWNED_SPLIT_SHEETS:
+                continue  # its modal's CSS_PATH loads it (test below)
             assert sheet_name in app_loaded, (
                 f"{sheet_name} is split off the bundle but no route in "
                 "TldwCli._SCREEN_OWNED_ROUTE_CSS loads it -- the moved "
@@ -1153,6 +1180,47 @@ def test_screen_owned_sheets_are_wired_to_app_routes(request) -> None:
 
 
 @private_profile_test
+def test_modal_owned_sheets_are_loaded_by_their_modal(request) -> None:
+    """Each modal-owned split sheet is emitted, and its modal loads it.
+
+    TASK-33628.2 / ADR-097: a rarely opened modal's rules can leave the boot
+    bundle for a split sheet the modal's own ``CSS_PATH`` parses on first
+    open. If that modal stopped loading the sheet, the moved rules would
+    never parse and the modal would open unstyled -- the same dead-CSS
+    failure the route-wiring test above guards for route sheets. A route
+    must not load a modal's sheet either: that would parse it on a visit
+    whether or not the modal ever opens.
+    """
+    import importlib
+
+    from tldw_chatbook.app import TldwCli
+
+    emitted = {
+        filename
+        for split in css_builder.SCREEN_OWNED_SPLITS
+        for filename in split.sheets.values()
+    }
+    route_loaded = {
+        name for names in TldwCli._SCREEN_OWNED_ROUTE_CSS.values() for name in names
+    }
+    assert css_builder.MODAL_OWNED_SPLIT_SHEETS, "registry unexpectedly empty"
+    for sheet_name, (module, class_name) in (
+        css_builder.MODAL_OWNED_SPLIT_SHEETS.items()
+    ):
+        assert sheet_name in emitted, f"{sheet_name}: no split emits it"
+        assert sheet_name not in route_loaded, (
+            f"{sheet_name} is modal-owned but a route loads it"
+        )
+        modal = getattr(importlib.import_module(module), class_name)
+        css_path = modal.CSS_PATH
+        entries = [css_path] if isinstance(css_path, (str, Path)) else list(css_path)
+        assert _CSS_ROOT / sheet_name in {Path(entry) for entry in entries}, (
+            f"{class_name}.CSS_PATH does not load {sheet_name}; its moved "
+            "rules would never parse"
+        )
+
+
+@private_profile_test
 def test_screens_do_not_take_owned_sheets_onto_css_path(request) -> None:
     """The harness-tier regression cannot quietly come back via CSS_PATH."""
     import importlib
@@ -1165,13 +1233,17 @@ def test_screens_do_not_take_owned_sheets_onto_css_path(request) -> None:
             "tldw_chatbook.UI.Screens.watchlists_collections_screen",
             "WatchlistsCollectionsScreen",
         ),
+        ("tldw_chatbook.UI.Screens.personas_screen", "PersonasScreen"),
     ]:
         try:
             screen_cls = getattr(importlib.import_module(screen_module), screen_name)
         except ImportError as exc:  # optional-deps environments
             pytest.skip(f"{screen_module} unavailable here: {exc}")
         css_path = getattr(screen_cls, "CSS_PATH", None) or []
-        for entry in css_path:
+        # A bare str would be walked one character at a time and never match
+        # (Roleplay frame B1 review): normalise like the modal check above.
+        entries = [css_path] if isinstance(css_path, (str, Path)) else list(css_path)
+        for entry in entries:
             assert "screen_feature_" not in str(entry), (
                 f"{screen_name}.CSS_PATH loads {entry}: harnesses would "
                 "style themselves with the moved half of the module (the "

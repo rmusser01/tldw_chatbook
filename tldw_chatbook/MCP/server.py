@@ -32,6 +32,17 @@ Console path. The standalone server supplies no Console `SessionTodoStore`, so
 `todo_create`, `todo_update`, `todo_get`, and `todo_list` are not registered;
 the retired `todo_write` tool is also absent.
 
+## Exposed character reads (opt-in, TASK-32955)
+
+`[mcp] expose_character_tools = true` (default false, independent of
+`expose_local_tools` and of the Console's `[tools] character_tools_enabled`)
+publishes `character_search` and `character_get` through the same permission
+gate. `character_save` stays Console-only; external writes are ADR-183's
+`create_character`/`update_character`, which refuse in server runtime mode.
+Once the reads are published, `update_character` shares their per-process read
+guard and cannot replace a long field that `character_get` has not returned in
+full at the current version; with the switch off it behaves as ADR-183 shipped.
+
 ## Exposed local Library tools (task-1337)
 
 The 21 descriptor-backed `library_*` tools (media/notes/prompts/skills/
@@ -120,8 +131,50 @@ def _first_doc_line(value: str | None) -> str:
     return value.strip().splitlines()[0].strip()
 
 
+#: ``(identity, tree)`` of the last parse of this file (TASK-33620.15.5).
+_SERVER_MODULE_AST: tuple[tuple, ast.Module] | None = None
+
+
+def _server_source_identity(path: Path) -> tuple:
+    info = path.stat()
+    return (
+        str(path),
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
 def _load_server_module_ast() -> ast.Module:
-    return ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    """Parse this module's source, reusing the tree while the file is unchanged.
+
+    TASK-33620.15.5: every Console send's configuration capture reads the
+    built-in manifest on the UI loop, and each read parsed this file again
+    (about 3 ms; more on a loaded machine). The tree is kept only when the
+    file's identity is the same before and after the read. Callers only read
+    the tree; the manifest is still built fresh from it on every call.
+    """
+    global _SERVER_MODULE_AST
+    path = Path(__file__)
+    identity = _server_source_identity(path)
+    kept = _SERVER_MODULE_AST
+    if kept is not None and kept[0] == identity:
+        return kept[1]
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    if _server_source_identity(path) == identity:
+        _SERVER_MODULE_AST = (identity, tree)
+    return tree
+
+
+def prime_local_manifest_source() -> None:
+    """Parse and keep this module's source ahead of the first manifest read.
+
+    Called from the app's idle pre-import pass (TASK-33620.15.5), so a
+    Console's first send does not parse it on the UI loop.
+    """
+    _load_server_module_ast()
 
 
 _AST_SIMPLE_TYPES = {
@@ -156,6 +209,8 @@ def _annotation_to_property(node: ast.expr | None) -> dict:
             items = _annotation_to_property(inner)
             if items:
                 return {"type": "array", "items": items}
+        if node.value.id in ("Dict", "dict"):
+            return {"type": "object"}
     return {}
 
 
@@ -163,7 +218,7 @@ def _signature_to_input_schema(fn: ast.AsyncFunctionDef | ast.FunctionDef) -> di
     """Synthesize a JSON-schema ``inputSchema`` fragment from a tool function's AST signature.
 
     Keyword-only args (``fn.args.kwonlyargs``/``kw_defaults``) are
-    intentionally unhandled: none of the nine built-in ``@self.mcp.tool()``
+    intentionally unhandled: none of the built-in ``@self.mcp.tool()``
     registrations in this module use them (verified by reading
     ``server.py``'s ``_register_tools`` body), so there is nothing to map
     yet -- add support here if a future tool introduces one.
@@ -215,9 +270,10 @@ def _signature_to_prompt_arguments(
 
 
 def _extract_registered_entries(
-    method_name: str, decorator_name: str
+    method_name: str, decorator_name: str, *, module_node: ast.Module | None = None
 ) -> list[dict[str, Any]]:
-    module_node = _load_server_module_ast()
+    if module_node is None:
+        module_node = _load_server_module_ast()
     for node in module_node.body:
         if not isinstance(node, ast.ClassDef) or node.name != "TldwMCPServer":
             continue
@@ -262,16 +318,28 @@ def _extract_registered_entries(
     return []
 
 
-def _describe_local_resources() -> list[dict[str, Any]]:
-    return _extract_registered_entries("_register_resources", "resource")
+def _describe_local_resources(
+    *, module_node: ast.Module | None = None
+) -> list[dict[str, Any]]:
+    return _extract_registered_entries(
+        "_register_resources", "resource", module_node=module_node
+    )
 
 
-def _describe_local_prompts() -> list[dict[str, Any]]:
-    return _extract_registered_entries("_register_prompts", "prompt")
+def _describe_local_prompts(
+    *, module_node: ast.Module | None = None
+) -> list[dict[str, Any]]:
+    return _extract_registered_entries(
+        "_register_prompts", "prompt", module_node=module_node
+    )
 
 
-def _describe_local_tools() -> list[dict[str, Any]]:
-    return _extract_registered_entries("_register_tools", "tool")
+def _describe_local_tools(
+    *, module_node: ast.Module | None = None
+) -> list[dict[str, Any]]:
+    return _extract_registered_entries(
+        "_register_tools", "tool", module_node=module_node
+    )
 
 
 def _describe_local_library_tools() -> list[dict[str, Any]]:
@@ -293,14 +361,34 @@ def _describe_local_library_tools() -> list[dict[str, Any]]:
 
 
 def describe_local_mcp_capabilities() -> dict[str, Any]:
-    """Return a stable local MCP capability manifest without opening a loopback connection."""
+    """Return a fresh local manifest without opening a loopback connection."""
+    module_node = _load_server_module_ast()
     return {
         "server_id": "local:tldw_chatbook",
         "server_label": "tldw_chatbook local MCP",
-        "tools": _describe_local_tools() + _describe_local_library_tools(),
-        "resources": _describe_local_resources(),
-        "prompts": _describe_local_prompts(),
+        "tools": _describe_local_tools(module_node=module_node)
+        + _describe_local_library_tools(),
+        "resources": _describe_local_resources(module_node=module_node),
+        "prompts": _describe_local_prompts(module_node=module_node),
     }
+
+
+_CONSOLE_ORDINARY_MANIFEST_SOURCE = tuple(
+    (name, globals()[name], globals()[name].__code__)
+    for name in (
+        "_first_doc_line",
+        "_load_server_module_ast",
+        "_annotation_to_property",
+        "_signature_to_input_schema",
+        "_signature_to_prompt_arguments",
+        "_extract_registered_entries",
+        "_describe_local_resources",
+        "_describe_local_prompts",
+        "_describe_local_tools",
+        "_describe_local_library_tools",
+        "describe_local_mcp_capabilities",
+    )
+)
 
 
 def build_local_library_tool_service(
@@ -494,54 +582,55 @@ class TldwMCPServer:
 
         # Initialize databases
         self._init_databases()
+        try:
+            # Initialize MCP components
+            from .tools import MCPTools
+            from .resources import MCPResources
+            from .prompts import MCPPrompts
 
-        # Initialize MCP components
-        from .tools import MCPTools
-        from .resources import MCPResources
-        from .prompts import MCPPrompts
+            from ..Tools.character_tool_service import load_runtime_source
 
-        self.tools = MCPTools(self.chachanotes_db, self.media_db)
-        self.resources = MCPResources(self.chachanotes_db, self.media_db)
-        self.prompts = MCPPrompts(self.chachanotes_db, self.media_db)
+            self.tools = MCPTools(self.chachanotes_db, self.media_db)
+            # No Console session here: the default profile's source decides.
+            self.tools.runtime_source_loader = load_runtime_source
+            self.resources = MCPResources(self.chachanotes_db, self.media_db)
+            self.prompts = MCPPrompts(self.chachanotes_db, self.media_db)
 
-        # Register tools, resources, and prompts
-        self._register_tools()
-        self._register_resources()
-        self._register_prompts()
-        self._register_local_agent_tools()
-        self.mcp.finalize()
+            # Register tools, resources, and prompts
+            self._register_tools()
+            self._register_resources()
+            self._register_prompts()
+            self._register_local_agent_tools()
+            self.mcp.finalize()
+        except BaseException:
+            self.storage.close()  # main() never gets a server to close
+            raise
 
         logger.info(f"MCP Server '{name}' initialized")
 
     def _init_databases(self):
         """Initialize database connections."""
+        storage = None
         try:
+            from ..app_services import open_profile_storage
             from ..config import (
                 get_chachanotes_db_path,
                 get_media_db_path,
                 CLI_APP_CLIENT_ID,
-                load_console_library_migration_seed,
             )
-            from ..DB.ChaChaNotes_DB import CharactersRAGDB
-            from ..DB.Client_Media_DB_v2 import MediaDatabase
             from ..Notes.Notes_Library import NotesInteropService
 
-            # Initialize character/chat/notes database
-            self.chachanotes_db = CharactersRAGDB(
-                db_path=get_chachanotes_db_path(),
+            # The shared factory (ADR-250 section 6); main() closes it. The
+            # media DB uses the same resolver the rest of the app opens it
+            # through -- ``get_cli_setting("database", "media_db", ...)`` used
+            # to read a config key that was never declared (TASK-854).
+            storage = self.storage = open_profile_storage(
                 client_id=CLI_APP_CLIENT_ID,
-                console_library_migration_seed=load_console_library_migration_seed(),
+                chachanotes=get_chachanotes_db_path(),
+                media=get_media_db_path(),
             )
-
-            # Initialize media database. Uses the same resolver the rest of
-            # the app opens the media DB through -- ``get_cli_setting("database",
-            # "media_db", ...)`` used to read a config key ("media_db") that
-            # was never declared anywhere; the real key is "media_db_path"
-            # and get_media_db_path() is its accessor (see TASK-854).
-            media_db_path = get_media_db_path()
-            self.media_db = MediaDatabase(
-                db_path=media_db_path, client_id=CLI_APP_CLIENT_ID
-            )
+            self.chachanotes_db = self.storage.chachanotes
+            self.media_db = self.storage.media
 
             # Initialize services. There is deliberately no
             # ``self.character_service`` here: this used to construct a
@@ -577,7 +666,9 @@ class TldwMCPServer:
             )
 
             logger.info("Databases initialized successfully")
-        except Exception:
+        except BaseException:  # as the other two post-factory guards: Ctrl-C closes too
+            if storage is not None:
+                storage.close()  # opened before a later step failed
             logger.bind(operation="initialize_standalone_mcp_databases").error(
                 "Standalone MCP database initialization failed."
             )
@@ -778,6 +869,64 @@ class TldwMCPServer:
             """List all available characters."""
             return await self.tools.list_available_characters()
 
+        @self.mcp.tool()
+        async def create_character(
+            name: str,
+            fields: Optional[dict[str, Any]] = None,  # noqa: UP045 -- AST schema parser
+        ) -> dict[str, Any]:
+            """Create a character card; fields: description, personality, scenario, system_prompt, post_history_instructions, first_message, message_example, creator_notes, alternate_greetings, tags, creator, character_version, extensions. No images. Requires operator permission.
+
+            Args:
+                name: Non-empty, unique character name.
+                fields: Optional mapping of the supported text/JSON fields above.
+                    Images, unknown fields, and null values are rejected.
+
+            Returns:
+                A receipt containing id, name, and version, or a mapping with
+                error_code and error for permission, validation, or storage failure.
+
+            Raises:
+                asyncio.CancelledError: If the caller cancels the request.
+            """
+            from .builtin_tool_policy import standalone_character_write_refusal
+
+            refusal = await asyncio.to_thread(
+                standalone_character_write_refusal, "create_character"
+            )
+            if refusal:
+                return refusal
+            return await self.tools.create_character(name, fields)
+
+        @self.mcp.tool()
+        async def update_character(
+            character_id: int, expected_version: int, fields: dict[str, Any]
+        ) -> dict[str, Any]:
+            """Update character fields using expected_version from list_characters; fields accepts name and the fields supported by create_character. No images or nulls. Requires operator permission.
+
+            Args:
+                character_id: Strict positive integer identifying the card.
+                expected_version: Strict positive version last read by the caller.
+                fields: Non-empty mapping of supported fields to replace.
+
+            Returns:
+                A receipt containing id, name, and the new version, or a mapping
+                with error_code and error for permission, validation, missing-card,
+                conflict, or storage failure. Stale versions leave the card intact.
+
+            Raises:
+                asyncio.CancelledError: If the caller cancels the request.
+            """
+            from .builtin_tool_policy import standalone_character_write_refusal
+
+            refusal = await asyncio.to_thread(
+                standalone_character_write_refusal, "update_character"
+            )
+            if refusal:
+                return refusal
+            return await self.tools.update_character(
+                character_id, expected_version, fields
+            )
+
         # Get conversation history tool
         @self.mcp.tool()
         async def get_conversation_history(
@@ -952,10 +1101,12 @@ class TldwMCPServer:
             )
 
     def _register_local_agent_tools(self):
-        """Register workspace, web, and Watchlists agent tools when enabled.
+        """Register workspace, web, Watchlists, and character reads when enabled.
 
-        Gated behind ``[mcp] expose_local_tools`` (default false); a no-op
-        when the flag is off. Called from ``__init__`` -- deliberately NOT
+        Gated behind ``[mcp] expose_local_tools`` and, for
+        ``character_search``/``character_get``, the independent
+        ``[mcp] expose_character_tools`` (both default false); a no-op when
+        both are off. Called from ``__init__`` -- deliberately NOT
         part of ``_register_tools`` so the AST-walking
         ``_extract_registered_entries`` capability catalog stays unaffected.
 
@@ -970,17 +1121,22 @@ class TldwMCPServer:
         staged together and published only after the full set validates.
         """
         from ..config import get_user_data_dir
+        from ..Tools.character_tool_service import CharacterReadGuard
         from .local_server_tools import (
             _local_agent_tool_registrations,
             build_server_local_provider,
+            character_tools_exposure_enabled,
             local_tools_exposure_enabled,
             resolve_server_workspace_root,
+            server_character_service,
         )
         from .permission_store import MCPPermissionStore
 
-        # The gate lives in local_server_tools (server.py never calls
+        # The gates live in local_server_tools (server.py never calls
         # get_cli_setting directly — an AST test pins that).
-        if not local_tools_exposure_enabled():
+        local_tools = local_tools_exposure_enabled()
+        character_tools = character_tools_exposure_enabled()
+        if not (local_tools or character_tools):
             return
 
         # Guard the whole flag-on body: a failure here must never cost the
@@ -988,10 +1144,22 @@ class TldwMCPServer:
         try:
             workspace_root = resolve_server_workspace_root()
             store = MCPPermissionStore(get_user_data_dir() / "mcp_permissions.json")
-            provider = build_server_local_provider(workspace_root, store)
+            # One per process = one per stdio client session (TASK-32955).
+            guard = CharacterReadGuard() if character_tools else None
+            provider = build_server_local_provider(
+                workspace_root,
+                store,
+                local_tools=local_tools,
+                character_service=(
+                    server_character_service(self.tools, guard) if guard else None
+                ),
+            )
 
             registrations = _local_agent_tool_registrations(provider)
             self.mcp.register_local_tools(registrations)
+            # Only once character_get is published can the guard be satisfied;
+            # otherwise update_character stays exactly as ADR-183 shipped it.
+            self.tools.character_read_guard = guard
         except Exception:  # noqa: BLE001 — never sink the whole server for this
             import sys
 
@@ -1012,10 +1180,58 @@ class TldwMCPServer:
             raise RuntimeError("MCP stdio runtime is unavailable")
         return await serve_stdio(self.mcp)
 
+    def close(self) -> None:
+        """Close the server's databases; ``main()`` calls this on the way out.
+
+        ``storage.close()`` comes first: it checkpoints the WAL on the way, which
+        the quiesce does not, and SQLite's own last close checkpoints only when
+        no other process has the file open. It closes only this thread's handles,
+        and the note tools open per-user ones on worker threads, so quiescing the
+        file then closes every handle left on it, on every thread (TASK-41045).
+        """
+        self.storage.close()  # logs, never raises
+        try:
+            with self.storage.chachanotes.quiesce_connections(timeout_seconds=5):
+                pass
+        except Exception as exc:  # noqa: BLE001 - teardown must finish regardless
+            logger.bind(operation="close_standalone_mcp_databases").warning(
+                "Standalone MCP ChaChaNotes handles did not quiesce: {}",
+                type(exc).__name__,
+            )
+
 
 async def main() -> int:
     """Main entry point for running the MCP server."""
-    return await TldwMCPServer().run("stdio")
+    from ..Utils.optional_deps import apply_config_eager_flags
+
+    from ..Chat.console_semantic_revision import install_semantic_coordination
+    from ..Sync_Interop.chat_sync_source import install_chat_sync_hashing
+    from ..DB.transaction_observer import install_safe_capture_trimmer
+
+    def _trim_safe_capture(blob: bytes) -> bytes | None:
+        # Lazy: the capture codec (~150 modules) loads only when a v52->v53
+        # upgrade meets a stored Safe capture (TASK-36949.6).
+        from ..Chat.console_exchange_capture import trim_safe_capture_blob
+
+        return trim_safe_capture_blob(blob)
+
+    apply_config_eager_flags()
+    install_semantic_coordination()  # DB-layer port; composition root
+    install_chat_sync_hashing()  # DB-layer port; composition root
+    install_safe_capture_trimmer(_trim_safe_capture)  # DB-layer port; composition root
+    server = TldwMCPServer()
+    try:
+        return await server.run("stdio")
+    finally:
+        try:
+            # A tool call still on a worker thread (asyncio cannot cancel one)
+            # would reopen a handle after the close, so let it finish first.
+            # ponytail: 300 s, what asyncio.run itself waits for the executor on
+            # the way out, so shutdown takes no longer than without this. A call
+            # that outlasts it is refused its next statement and loses its write.
+            await asyncio.get_running_loop().shutdown_default_executor(timeout=300)
+        finally:
+            server.close()
 
 
 if __name__ == "__main__":

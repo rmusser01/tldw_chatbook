@@ -5,12 +5,14 @@ from collections.abc import Mapping
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
-
-try:
-    from pydantic import model_validator
-except Exception:  # pragma: no cover - pydantic v1 fallback
-    from pydantic import root_validator as model_validator  # type: ignore
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 DeckSchedulerType = Literal["sm2_plus", "fsrs"]
@@ -154,14 +156,6 @@ class FlashcardResponse(BaseModel):
         return data
 
 
-
-
-
-
-
-
-
-
 class FlashcardListResponse(BaseModel):
     items: list[FlashcardResponse]
     count: int
@@ -215,8 +209,6 @@ class FlashcardReviewSessionEndRequest(BaseModel):
     review_session_id: int
 
 
-
-
 class FlashcardTagsUpdateRequest(BaseModel):
     tags: list[str]
 
@@ -224,20 +216,6 @@ class FlashcardTagsUpdateRequest(BaseModel):
 class FlashcardTagsResponse(BaseModel):
     items: list[str] = Field(default_factory=list)
     count: int = 0
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 class FlashcardsImportItem(BaseModel):
@@ -260,20 +238,6 @@ class FlashcardsImportResponse(BaseModel):
 StudyAssistantAction = Literal[
     "explain", "mnemonic", "follow_up", "fact_check", "freeform"
 ]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 class FlashcardNextReviewResponse(BaseModel):

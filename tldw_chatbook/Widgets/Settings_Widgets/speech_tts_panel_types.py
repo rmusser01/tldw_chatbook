@@ -21,7 +21,7 @@ remains the SAME class object -- the identity checks above and the panel's own
 tests keep working unchanged.
 
 Nothing here performs widget, filesystem, config, or provider I/O; the only
-non-stdlib dependency is ``UI/Screens/settings_speech_tts``, the pure
+non-stdlib dependency is ``UI/Speech/settings_speech_tts``, the pure
 Speech/TTS settings model, which is already on the app import path through
 ``Event_Handlers/STTS_Events/stts_events``.
 """
@@ -32,7 +32,7 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import cast
 
-from tldw_chatbook.UI.Screens.settings_speech_tts import (
+from tldw_chatbook.UI.Speech.settings_speech_tts import (
     BUILT_IN_TTS_PROVIDER_ORDER,
     GLOBAL_TTS_PROVIDER_FIELD_IDS,
     GlobalSpeechTTSCredentialState,
@@ -41,6 +41,8 @@ from tldw_chatbook.UI.Screens.settings_speech_tts import (
     GlobalSpeechTTSState,
     GlobalSpeechTTSValidationError,
     build_global_speech_tts_save_proposal,
+    count_global_speech_tts_unsaved_fields,
+    global_speech_tts_has_unsaved_fields,
 )
 
 
@@ -416,6 +418,27 @@ class SpeechTTSPanelDraftSnapshot:
             "pipeline_voice_original",
             _validated_pipeline_voice_draft_copy(self.pipeline_voice_original),
         )
+
+    def has_unsaved_fields(self) -> bool:
+        """Whether a field, or a given plaintext consent, is not saved."""
+        return self.unsaved_field_count() > 0 or global_speech_tts_has_unsaved_fields(
+            self.original_state, self.state
+        )
+
+    def unsaved_field_count(self) -> int:
+        """Count this draft's fields that differ from saved (TASK-33002.4).
+
+        Returns:
+            The number of global and realtime/pipeline-voice fields whose
+            draft value differs from the saved one.
+        """
+        siblings = zip(
+            self.realtime_draft.snapshot() + self.pipeline_voice_draft.snapshot(),
+            self.realtime_original.snapshot() + self.pipeline_voice_original.snapshot(),
+        )
+        return count_global_speech_tts_unsaved_fields(
+            self.original_state, self.state
+        ) + sum(draft != saved for draft, saved in siblings)
 
     def __repr__(self) -> str:
         """Expose only bounded navigation metadata, never draft values."""

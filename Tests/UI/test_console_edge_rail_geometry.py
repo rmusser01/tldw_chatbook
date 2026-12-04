@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from textual.widget import Widget
 
-from Tests.UI.test_console_shell_regions import make_console_pilot
+from Tests.UI.test_console_shell_regions import (
+    click_inspect_rail_open,
+    make_console_pilot,
+)
+
+# The real ChatScreen goes through config-participant admission, which the
+# per-test sandbox refuses (RecoveryRequired); keep the collection-time
+# profile, as the other mounted Console tests do (TASK-42416).
+pytestmark = pytest.mark.bootstrap_profile
 
 
 _LEFT_OWNERS = ("#console-left-rail", "#console-context-rail-handle")
@@ -131,8 +141,7 @@ async def test_production_workspace_regions_touch_application_edges(
 async def test_expanded_and_collapsed_rail_owners_keep_one_divider() -> None:
     async with make_console_pilot(size=(160, 45)) as pilot:
         screen = pilot.app.screen
-        assert await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
         _assert_edge_owned_workbench(screen)
 
     async with make_console_pilot(size=(160, 45)) as pilot:
@@ -157,8 +166,7 @@ async def test_focus_repaints_only_owned_divider_without_moving_geometry(
 ) -> None:
     async with make_console_pilot(size=(160, 45)) as pilot:
         screen = pilot.app.screen
-        assert await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
         before = _geometry_snapshot(screen)
         control = screen.query_one(focus_selector)
         control.focus()
@@ -227,8 +235,7 @@ async def test_live_resize_reasserts_edge_ownership_and_preserves_rail_intent() 
     """One mounted Console retains physical ownership through every band."""
     async with make_console_pilot(size=(150, 30)) as pilot:
         screen = pilot.app.screen
-        assert await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
         initial_state = screen._last_console_rail_state
         assert initial_state is not None
         assert initial_state.preferred_left_open
@@ -447,3 +454,53 @@ async def test_rapid_focus_transfer_keeps_only_the_current_edge_painted() -> Non
         assert _geometry_snapshot(screen) == geometry
         assert _hit_snapshot(screen) == hits
         _assert_edge_owned_workbench(screen)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size",
+    [
+        pytest.param((100, 24), id="100x24"),
+        pytest.param((160, 24), id="160x24"),
+        pytest.param((100, 28), id="100x28"),
+        pytest.param((100, 29), id="100x29"),
+        pytest.param((100, 30), id="100x30"),
+        pytest.param((100, 31), id="100x31"),
+    ],
+)
+async def test_collapsed_context_handle_fits_the_workspace_grid(
+    size: tuple[int, int],
+) -> None:
+    """The collapsed Context handle stays inside the grid's content rows.
+
+    TASK-42461: below 30 rows the grid gives its content fewer than 20 rows
+    (14 at 24), and the handle's old 20-row floor let the grid cut off its
+    lower rows. At 30 rows and above the handle already filled the grid
+    exactly, and still does. The stacked-label handle is already capped by
+    its ``max-height: 100%``.
+    """
+    async with make_console_pilot(size=size) as pilot:
+        screen = pilot.app.screen
+        handle = screen.query_one("#console-context-rail-handle")
+        assert await pilot.click("#console-context-rail-collapse")
+        deadline = time.monotonic() + 15.0
+        while not (handle.display and handle.region.area):
+            assert time.monotonic() < deadline, (
+                f"Context handle never displayed: region={handle.region}"
+            )
+            await pilot.pause(0.01)
+        await pilot.pause()
+
+        grid = screen.query_one("#console-workspace-grid")
+        button = screen.query_one("#console-context-rail-open")
+        assert grid.content_region.contains_region(handle.region), (
+            f"console-context-rail-handle escapes workspace content: "
+            f"child={handle.region}, grid={grid.content_region}"
+        )
+        assert handle.region.height == grid.content_region.height
+        assert handle.region.contains_region(button.region)
+        center = (
+            button.region.x + button.region.width // 2,
+            button.region.y + (button.region.height - 1) // 2,
+        )
+        assert screen.get_widget_at(*center)[0] is button

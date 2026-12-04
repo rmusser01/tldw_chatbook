@@ -95,6 +95,51 @@ def _rows(path):
         }
 
 
+def _prior_canonical_layout(repository, keys, *, version: int):
+    """Build the old physical catalog and its historical fixed test key."""
+
+    from tldw_chatbook.Personal_Context.recovery import _REBASELINE, canonical_storage_catalogs
+
+    def recreate(connection, table, statement):
+        connection.execute(f"ALTER TABLE {table} RENAME TO fixture_current_table")
+        connection.execute(statement)
+        columns = ", ".join(
+            column[1] for column in connection.execute(f"PRAGMA table_info({table})")
+        )
+        connection.execute(
+            f"INSERT INTO {table} ({columns}) SELECT {columns} FROM fixture_current_table"
+        )
+        connection.execute("DROP TABLE fixture_current_table")
+
+    reference, _protector_id = repository._key_custody
+    if reference != repository._profile_ref:
+        keys.install(repository._profile_ref, keys.load(reference))
+        keys.delete(reference)
+    with closing(sqlite3.connect(repository.db_path)) as connection, connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE canonical_key_custody")
+        profile_meta, = {
+            sql
+            for catalog_version, catalog in canonical_storage_catalogs()
+            if catalog_version == 8
+            for sql in catalog
+            if sql.startswith("CREATE TABLE profile_meta ")
+        }
+        recreate(connection, "profile_meta", profile_meta)
+        if version == 7:
+            recreate(
+                connection,
+                "first_link_rebaseline_commit",
+                _REBASELINE.replace("        target_key_record_id TEXT NOT NULL,\n", ""),
+            )
+        connection.execute("UPDATE personal_context_schema SET version = ?", (version,))
+
+
 def _seed_all_owners(path, value):
     """Seed opaque retained rows; recovery must not need their decrypting keys."""
     with sqlite3.connect(path) as connection:
@@ -148,13 +193,14 @@ def test_canonical_sweep_removes_every_retained_owner_and_preserves_keys(cleanup
     with sqlite3.connect(sentinel) as connection:
         connection.execute("CREATE TABLE notes(body TEXT)")
         connection.execute("INSERT INTO notes VALUES ('KEEP-NOTES-CANARY')")
-    protected = keys.load(repository._profile_ref)
+    reference, _protector_id = repository._key_custody
+    protected = keys.load(reference)
     _commit(cleanup)
     keys.calls.clear()
     _recovery(cleanup).apply_confirmed_server_purge(value.receipt)
     assert all(not _rows(repository.db_path)[name] for name in CONTENT_TABLES)
     assert keys.calls == []
-    assert keys.load(repository._profile_ref) == protected
+    assert keys.load(reference) == protected
     with closing(sqlite3.connect(sentinel)) as connection:
         assert connection.execute("SELECT body FROM notes").fetchone() == (
             "KEEP-NOTES-CANARY",
@@ -181,7 +227,8 @@ def test_crash_after_fence_restarts_without_loading_or_recreating_keys(cleanup):
     before = _rows(repository.db_path)
     owner.fence_server_purge(journal=value)
     assert _rows(repository.db_path) == before
-    keys.delete(repository._profile_ref)
+    reference, _protector_id = repository._key_custody
+    keys.delete(reference)
     keys.calls.clear()
     _recovery(cleanup).apply_confirmed_server_purge(value.receipt)
     _recovery(cleanup).apply_confirmed_server_purge(value.receipt)
@@ -287,7 +334,8 @@ def test_committed_later_phase_replay_remains_keyless(cleanup, phase):
         )
         if next_phase == phase:
             break
-    keys.delete(repository._profile_ref)
+    reference, _protector_id = repository._key_custody
+    keys.delete(reference)
     keys.calls.clear()
     _recovery(cleanup).apply_confirmed_server_purge(value.receipt)
     assert keys.calls == []
@@ -297,19 +345,15 @@ def test_committed_later_phase_replay_remains_keyless(cleanup, phase):
 def test_forward_schema8_migration_retains_ordinary_content(cleanup):
     repository, _service, _registry, keys, _record, _value, _verifier = cleanup
     before = _rows(repository.db_path)
-    with sqlite3.connect(repository.db_path) as connection:
-        triggers = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='trigger' "
-            "AND name GLOB 'canonical_purge_*'"
-        ).fetchall()
-        for (name,) in triggers:
-            connection.execute(f"DROP TRIGGER {name}")
-        connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
-        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
-        connection.execute("UPDATE personal_context_schema SET version = 8")
-    reopened = PersonalContextRepository(repository.db_path, key_protector=keys)
-    assert reopened.get_manifest().profile_id == repository.get_manifest().profile_id
-    assert _rows(repository.db_path) == before
+    manifest = repository.get_manifest()
+    _prior_canonical_layout(repository, keys, version=8)
+    with closing(PersonalContextRepository(repository.db_path, key_protector=keys)) as reopened:
+        assert reopened.get_manifest() == manifest
+        assert reopened._key_custody[0] == repository._profile_ref
+    after = _rows(repository.db_path)
+    assert {name: after[name] for name in CONTENT_TABLES} == {
+        name: before[name] for name in CONTENT_TABLES
+    }
     with closing(sqlite3.connect(repository.db_path)) as connection:
         assert connection.execute(
             "SELECT version FROM personal_context_schema"
@@ -462,15 +506,7 @@ def test_actual_schema8_owner_rejects_migration_and_held_sql_cannot_restore(clea
     )
     baseline = repository.db_path.parent / "baseline_repository.py"
     baseline.write_text(source)
-    with sqlite3.connect(repository.db_path) as connection:
-        for (name,) in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='trigger' "
-            "AND name GLOB 'canonical_purge_*'"
-        ).fetchall():
-            connection.execute(f"DROP TRIGGER {name}")
-        connection.execute("DROP TABLE canonical_purge_fence")
-        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
-        connection.execute("UPDATE personal_context_schema SET version = 8")
+    _prior_canonical_layout(repository, keys, version=8)
     script = r"""
 import sqlite3, sys
 from pathlib import Path
@@ -511,8 +547,9 @@ print("fenced", flush=True)
             assert selector.select(timeout=30), "baseline SQL startup timed out"
         assert process.stdout.readline().strip() == "ready"
         # Ordinary admission authenticates custody before destructive recovery.
-        PersonalContextRepository(repository.db_path, key_protector=keys)
-        _commit(cleanup)
+        with closing(PersonalContextRepository(repository.db_path, key_protector=keys)) as reopened:
+            value = journal(value.receipt, complete=True, canonical_custody=reopened._key_custody)
+        _commit((*cleanup[:5], value, verifier))
         owner = PersonalContextRepository.for_server_purge(
             owner=value.receipt.binding.owner,
             lifecycle=registry.lifecycle,
@@ -571,26 +608,17 @@ def test_complete_inventory_must_cover_canonical_recovery_key_references(
 ):
     repository, _service, _registry, keys, _record, value, _verifier = cleanup
     _seed_all_owners(repository.db_path, value)
-    with sqlite3.connect(repository.db_path) as connection:
-        if changed is None:
-            for (name,) in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='trigger' "
-                "AND name GLOB 'canonical_purge_*'"
-            ).fetchall():
-                connection.execute(f"DROP TRIGGER {name}")
-            connection.execute("DROP TABLE canonical_purge_fence")
-            connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
-            connection.execute(
-                "ALTER TABLE first_link_rebaseline_commit DROP COLUMN target_key_record_id"
-            )
-            connection.execute("UPDATE personal_context_schema SET version = 7")
-        else:
+    if changed is None:
+        _prior_canonical_layout(repository, keys, version=7)
+        # Real v7->8 migration adds the historically nullable recovery reference.
+        with closing(PersonalContextRepository(repository.db_path, key_protector=keys)) as reopened:
+            value = journal(value.receipt, complete=True, canonical_custody=reopened._key_custody)
+        cleanup = (*cleanup[:5], value, cleanup[6])
+    else:
+        with closing(sqlite3.connect(repository.db_path)) as connection, connection:
             connection.execute(
                 f"UPDATE first_link_rebaseline_commit SET {column} = ?", (changed,)
             )
-    if changed is None:
-        # Real v7->8 migration adds the historically nullable recovery reference.
-        PersonalContextRepository(repository.db_path, key_protector=keys)
     before = _rows(repository.db_path)
     _commit(cleanup)
     keys.calls.clear()

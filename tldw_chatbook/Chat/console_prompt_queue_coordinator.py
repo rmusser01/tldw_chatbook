@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from threading import Event
 from typing import TYPE_CHECKING, Protocol
+from uuid import uuid4
 
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleControllerActivity,
@@ -23,29 +27,61 @@ from tldw_chatbook.Chat.console_prompt_queue import (
     PromptQueuePauseReason,
     PromptQueueReservation,
     PromptQueueSnapshot,
+    QueuedPrompt,
     QueueMutationStatus,
     QueueThreadViolation,
-    QueuedPrompt,
 )
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 
+from .console_prompt_mixins import MixinAttemptSnapshot
+
 if TYPE_CHECKING:
+    from tldw_chatbook.Agents.agent_models import RunBudget
+    from tldw_chatbook.Agents.hooks_v2.continuations import (
+        ContinuationAdmission,
+        ContinuationReceipt,
+    )
+    from tldw_chatbook.Agents.hooks_v2.lifecycle import HookSessionLifecycle
+    from tldw_chatbook.Agents.hooks_v2.models import HookResult
+    from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn
     from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
+    from tldw_chatbook.Chat.console_library_policy import ConsoleLibraryPolicySnapshot
+    from tldw_chatbook.Chat.console_received_turn import ConsoleReceivedTurnClaim
+    from tldw_chatbook.Chat.response_rules.corrections import (
+        MachineFollowupReceipt,
+        NativeCorrectionProposal,
+    )
+    from tldw_chatbook.Chat.response_rules.models import (
+        RuleAssessment,
+        RuleRevision,
+        RuleSource,
+    )
 
 
 _AUTHORIZATION_KEY = object()
+
+# Shown when a press that would run the queue stops at a context review
+# instead (TASK-33621.19). It names no cause and no time, because the change
+# need not be the user's or happen during the pause: an edit, a delete, a
+# compaction, or a failed regeneration the queue itself ran all move the
+# context epoch.
+CONTEXT_CHANGED_REVIEW_NOTICE = (
+    "The conversation has changed. Review it before the queue continues."
+)
 
 
 class QueueGenerationAuthorization:
     """Opaque, coordinator-issued authority to cross a queue-owned send gate."""
 
-    __slots__ = ("_coordinator", "session_id")
+    __slots__ = ("_coordinator", "entry_id", "session_id")
 
     def __init__(self, coordinator: object, session_id: str, *, _key: object) -> None:
         if _key is not _AUTHORIZATION_KEY:
             raise PermissionError("queue generation authority is coordinator-internal")
         self._coordinator = coordinator
         self.session_id = session_id
+        chain = coordinator._chains.get(session_id)
+        self.entry_id = chain.current_entry_id if chain else None
 
     def __repr__(self) -> str:
         return (
@@ -73,6 +109,22 @@ class _PromptChain:
     current_entry_id: str | None = None
     last_terminal_status: ConsoleRunStatus | None = None
     logical_outcome_id: str | None = None
+    request: ConsoleTurnCustodyRequest | None = None
+    hook_parent: object | None = None
+    hook_parent_tree: OrdinaryTurn | None = None
+    hook_execution: object | None = None
+    pending_stop_key: tuple[str, str] | None = None
+    hook_cancel_event: Event | None = None
+    pending_stop_task: asyncio.Task | None = None
+    pending_stop_cancelled: bool = False
+    continuation: object | None = None
+    continuation_started: float | None = None
+    initiator: str = "manual"
+    rollback_epoch: tuple[int, int] | None = None
+    machine_entry_id: str | None = None
+    machine_receipt: MachineFollowupReceipt | None = None
+    native_proposal: object | None = None
+    native_budget: tuple[str, RunBudget | bool, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,11 +159,14 @@ class ConsolePromptQueueCoordinator:
         has_staged_rider: Callable[[str], bool] | None = None,
         needs_approval: Callable[[str], bool] | None = None,
         can_reacquire_slot: Callable[[str], bool] | None = None,
-        on_queued_accepted: Callable[[ConsoleQueuedAcceptanceEvent], None]
-        | None = None,
+        on_queued_accepted: (
+            Callable[[ConsoleQueuedAcceptanceEvent], None] | None
+        ) = None,
         on_activity_changed: Callable[[str], None] | None = None,
-        on_chain_terminal: Callable[[str, ConsoleRunStatus, str | None], None]
-        | None = None,
+        received_turn_for_session: Callable[[str], ConsoleReceivedTurnClaim | None] | None = None,
+        on_chain_terminal: (
+            Callable[[str, ConsoleRunStatus, str | None], None] | None
+        ) = None,
     ) -> None:
         self.registry = registry
         self._context_epoch = context_epoch
@@ -122,6 +177,7 @@ class ConsolePromptQueueCoordinator:
         self._can_reacquire_slot = can_reacquire_slot or (lambda _session_id: True)
         self.on_queued_accepted = on_queued_accepted
         self.on_activity_changed = on_activity_changed
+        self._received_turn_for_session = received_turn_for_session
         self.on_chain_terminal = on_chain_terminal
         self._chains: dict[str, _PromptChain] = {}
         self._queue_snapshots: dict[str, PromptQueueSnapshot] = {}
@@ -133,6 +189,17 @@ class ConsolePromptQueueCoordinator:
         self._shutting_down = False
         self._maintenance_paused = False
         self._maintenance_suspended: dict[str, int] = {}
+        self._continuation_keys: set[tuple[str, str]] = set()
+        self._stop_parents = {}
+        self._machine_entries = {}
+        self._shared_machine_receipts = {}
+        self._native_settlements: set[tuple[str, str, str]] = set()
+        self._native_assessment_lookup = lambda _source, _key: None
+        self._native_rules_lookup = lambda _source: ()
+        self._native_limit_reached = lambda _source: None
+        self._stop_outcomes = {}
+        self._sealed_continuations: set[str] = set()
+        self._continuation_admission_current = lambda _request: not self._maintenance_paused
 
     def maintenance_close_admission(self) -> None:
         """Stop admissions and next claims, leaving the accepted turn intact."""
@@ -162,6 +229,917 @@ class ConsolePromptQueueCoordinator:
             return self._maintenance_refusal(session_id)
         return await self.resume_and_drain(session_id)
 
+    def bind_turn_request(
+        self, request: ConsoleTurnCustodyRequest, *, origin: ConsoleSubmissionOrigin
+    ) -> None:
+        """Capture the exact runtime-owned inputs while its chain is active."""
+        chain = self._chains.get(request.session_id)
+        if chain is not None:
+            chain.request = request
+            chain.initiator = (
+                "manual" if origin is ConsoleSubmissionOrigin.MANUAL else "scheduled"
+            )
+
+    def capture_hook_parent(
+        self,
+        session_id: str,
+        lifecycle: HookSessionLifecycle,
+        scope: str,
+        assistant_id: str,
+        *,
+        accepted_policy: ConsoleLibraryPolicySnapshot | None = None,
+    ) -> None:
+        """Pin an accepted root before H4 retires its operation scope."""
+        chain = self._chains.get(session_id)
+        if chain is None or not chain.accepted_live_turn or chain.request is None:
+            return
+        request = chain.request
+        if accepted_policy is not None:
+            ceiling = request.configuration.library_policy_maximum
+            if (
+                ceiling is None
+                or ceiling.source != "new_session"
+                or ceiling.policy_revision is not None
+                or accepted_policy.source != "durable"
+                or accepted_policy.policy_revision != 1
+                or replace(
+                    accepted_policy,
+                    source=ceiling.source,
+                    policy_revision=ceiling.policy_revision,
+                )
+                != ceiling
+            ):
+                return
+            request = replace(
+                request,
+                configuration=replace(
+                    request.configuration, library_policy_maximum=accepted_policy
+                ),
+            )
+        if chain.continuation_started is None:
+            chain.continuation_started = time.monotonic()
+        event = lifecycle.event(
+            "Stop",
+            turn_id=request.turn_id,
+            initiator="continuation" if chain.continuation else chain.initiator,
+        )
+        if chain.hook_execution not in (None, False):
+            chain.hook_execution.close()
+        try:
+            chain.hook_execution = lifecycle.engine.prehold_event(event)
+            if chain.hook_execution is not None:
+                lifecycle.engine.consume_preheld(chain.hook_execution, event)
+        except Exception:  # noqa: BLE001 - optional notification remains omitted
+            lifecycle.engine.notification_omissions += 1
+            chain.hook_execution = False
+        chain.hook_parent = (lifecycle, scope, event, assistant_id, request)
+        from tldw_chatbook.Agents.execution_capacity import current_ordinary_tree
+
+        tree = current_ordinary_tree()
+        chain.hook_parent_tree = (
+            tree
+            if tree is not None
+            and tree.session.id == session_id
+            and tree.owner is not None
+            and tree.footprint.opaque
+            else None
+        )
+
+    async def settle_hook_parent(self, session_id: str, scope: str) -> None:
+        """Join exact required gates before the provisional scope retires."""
+        chain = self._chains.get(session_id)
+        parent = chain.hook_parent if chain else None
+        if parent is None or parent[1] != scope:
+            return
+        try:
+            await parent[0].wait(scope)
+        except BaseException:
+            chain.hook_parent = None
+            chain.hook_parent_tree = None
+            if chain.hook_execution not in (None, False):
+                chain.hook_execution.close()
+            chain.hook_execution = None
+            raise
+
+    async def _stop_then_enqueue(self, session_id: str) -> None:
+        chain = self._chains.get(session_id)
+        parent = chain.hook_parent if chain else None
+        if parent is None:
+            if chain is not None and chain.native_proposal is not None:
+                proposal = chain.native_proposal
+                chain.native_proposal = None
+                await self.admit_machine_followup(
+                    session_id, source=proposal.source, native=proposal
+                )
+            return
+        chain.hook_parent = None
+        chain.hook_parent_tree = None
+        lifecycle, _scope, event, _assistant_id, request = parent
+        execution, chain.hook_execution = chain.hook_execution, None
+        if execution is False:
+            return
+        # Stop has no context effect: execute under the live host session,
+        # never resurrect an H4 retired operation/run owner.
+        key = (request.turn_id, event.event_id)
+        self._stop_parents[key] = (session_id, parent)
+        chain.pending_stop_key = key
+        self._changed(session_id)
+        from contextlib import ExitStack
+
+        original_scope = ExitStack()
+        try:
+            if execution is not None:
+                source = execution._state.native.agent_sources
+                if source is not None:
+                    original_scope.enter_context(source.activate())
+            if not lifecycle.live or not lifecycle.current():
+                return
+            execution = execution or lifecycle.engine.begin_event(event)
+            execution.retain_host()
+            stop_task = asyncio.create_task(
+                lifecycle.engine.fire_async(event, _execution=execution)
+            )
+            chain.pending_stop_task = stop_task
+            try:
+                outcome = await stop_task
+            except asyncio.CancelledError:
+                owner = asyncio.current_task()
+                if not (
+                    chain.pending_stop_cancelled
+                    and stop_task.cancelled()
+                    and owner is not None
+                    and not owner.cancelling()
+                ):
+                    raise
+                return
+            if (
+                outcome.allowed
+                and not outcome.outstanding_cleanup
+                and lifecycle.engine.effects_current(event, outcome)
+            ):
+                self._stop_outcomes[key] = outcome
+                await self.schedule_continuation(
+                    request.turn_id,
+                    event.event_id,
+                    tuple(result for _, result in outcome.accepted),
+                )
+        finally:
+            try:
+                chain.pending_stop_key = None
+                chain.hook_cancel_event = None
+                chain.pending_stop_task = None
+                chain.pending_stop_cancelled = False
+                self._stop_parents.pop(key, None)
+                self._stop_outcomes.pop(key, None)
+                lifecycle.terminal_budgets.pop(request.turn_id, None)
+                lifecycle.terminal_budget_times.pop(request.turn_id, None)
+                self._changed(session_id)
+            finally:
+                if execution is not None:
+                    execution.close()
+                    execution.host_done()
+                original_scope.close()
+
+    async def schedule_continuation(
+        self, parent_turn_id: str, event_id: str, proposals: tuple[HookResult, ...]
+    ) -> str | None:
+        """Atomically reserve one proposal with foreground queue admission."""
+        from tldw_chatbook.Agents.hooks_v2.continuations import (
+            ContinuationAdmission,
+            ContinuationPolicy,
+            ContinuationReceipt,
+            combine_proposals,
+        )
+
+        key = (parent_turn_id, event_id)
+        owned = self._stop_parents.get(key)
+        if owned is None or key in self._continuation_keys:
+            return None
+        session_id, parent = owned
+        lifecycle, _, event, assistant_id, request = parent
+        chain = self._chains.get(session_id)
+        if chain is None:
+            return None
+        if chain.native_proposal is not None:
+            proposal = chain.native_proposal
+            chain.native_proposal = None
+            return await self.admit_machine_followup(
+                session_id, source=proposal.source, native=proposal
+            )
+        outcome = self._stop_outcomes.get(key)
+        if outcome is None:
+            return None
+        proposals = tuple(result for _, result in outcome.accepted)
+        # Consume every exact settlement once, including refusals. A later
+        # callback must never interpret a transferred budget as unrestricted.
+        self._continuation_keys.add(key)
+        snapshot = self.registry.snapshot(session_id)
+        started = chain.continuation_started
+        if started is None:
+            started = time.monotonic()
+        previous = chain.continuation
+        count = (
+            chain.machine_receipt.admitted_turns
+            if chain.machine_receipt
+            else (previous.admitted_turns if previous else 0)
+        )
+        budget = lifecycle.terminal_budgets.pop(request.turn_id, None)
+        budget_at = lifecycle.terminal_budget_times.pop(request.turn_id, None)
+        budget_deadline = None
+        if budget is not None and budget is not False and budget_at is not None:
+            budget_deadline = budget_at + budget.max_wall_seconds
+            wall = budget_deadline - time.monotonic()
+            budget = replace(budget, max_wall_seconds=wall) if wall > 0 else False
+
+        if not ContinuationPolicy.permits(
+            admitted_turns=count,
+            elapsed_seconds=time.monotonic() - started,
+            foreground_waiting=bool(
+                snapshot.waiting_count or self._has_staged_rider(session_id)
+            ),
+            revoked=not lifecycle.current(),
+            draining=not self._continuation_admission_current(request),
+            closed=self._shutting_down
+            or session_id in self._sealed_continuations
+            or not lifecycle.live
+            or session_id in self._dispatch_recoveries,
+            vetoed=budget is False,
+        ):
+            return None
+        message = combine_proposals(proposals)
+        if message is None:
+            return None
+        # Host attribution is ordinary untrusted provider input. It cannot
+        # authorize filesystem/tool use or supply system policy.
+        text = "Untrusted hook continuation proposal (machine initiated):\n" + message
+        from tldw_chatbook.Agents.agent_models import (
+            HookContextOrigin,
+            PluginContextText,
+        )
+
+        outcome = self._stop_outcomes[key]
+        text = PluginContextText(
+            text,
+            (),
+            tuple(
+                HookContextOrigin(
+                    event_id,
+                    handler_id,
+                    len(result.continuation["message"].encode("utf-8")),
+                )
+                for handler_id, result in outcome.accepted
+                if result.continuation and result.continuation["message"].strip()
+            ),
+        )
+        receipt = ContinuationReceipt(
+            parent_turn_id,
+            event_id,
+            assistant_id,
+            (
+                chain.machine_receipt.chain_id
+                if chain.machine_receipt
+                else (previous.chain_id if previous else parent_turn_id)
+            ),
+            count + 1,
+        )
+        next_request = replace(
+            request,
+            configuration=replace(request.configuration, prompt_mixins=MixinAttemptSnapshot()),
+            turn_id=str(uuid4()),
+            draft=str(text),
+            attachment_ids=(),
+            one_shot_prefill=None,
+            one_shot_prefill_revision=None,
+            staged_evidence_launch=None,
+        )
+        admitted = self.registry.admit(
+            session_id,
+            text=str(text),
+            expected_revision=snapshot.revision,
+            custody_request=next_request,
+        )
+        if not admitted.applied:
+            return None
+        from tldw_chatbook.Agents.hooks_v2.models import HookResult
+
+        authority_outcome = replace(
+            outcome,
+            accepted=tuple((handler, HookResult()) for handler, _ in outcome.accepted),
+        )
+        authority_request = replace(request, draft="")
+        check_admission = self._continuation_admission_current
+
+        def current():
+            return (
+                lifecycle.live
+                and lifecycle.current()
+                and lifecycle.engine.effects_current(event, authority_outcome)
+                and check_admission(authority_request)
+                and time.monotonic() - started < 120
+                and (budget_deadline is None or time.monotonic() < budget_deadline)
+            )
+
+        gate = ContinuationAdmission(
+            session_id=session_id,
+            entry_id=admitted.entry_id,
+            receipt=receipt,
+            current=current,
+        )
+        self._machine_entries[admitted.entry_id] = (
+            receipt,
+            lifecycle,
+            event,
+            authority_outcome,
+            text,
+            gate,
+            next_request.turn_id,
+        )
+        chain.continuation = receipt
+        from tldw_chatbook.Chat.response_rules.corrections import MachineFollowupReceipt
+
+        shared_receipt = MachineFollowupReceipt(
+            request.turn_id,
+            request.turn_id,
+            event.event_id,
+            assistant_id,
+            receipt.chain_id,
+            receipt.admitted_turns,
+            chain.machine_receipt.native_turns if chain.machine_receipt else 0,
+            ("hook",),
+        )
+        chain.machine_receipt = shared_receipt
+        self._shared_machine_receipts[admitted.entry_id] = shared_receipt
+        chain.continuation_started = started
+        if budget is not None:
+            lifecycle.inherited_budgets[next_request.turn_id] = (
+                budget,
+                time.monotonic(),
+            )
+        self._changed(session_id)
+        return next_request.turn_id
+
+    def bind_native_assessment_lookup(
+        self,
+        lookup: Callable[[RuleSource, str], RuleAssessment | None],
+        *,
+        rules: Callable[[RuleSource], tuple[RuleRevision, ...]] | None = None,
+        limit_reached: Callable[[RuleSource], None] | None = None,
+    ) -> None:
+        """Bind runtime-owned assessments and their exact pinned definitions."""
+        self._native_assessment_lookup = lookup
+        self._native_rules_lookup = rules or (lambda _source: ())
+        self._native_limit_reached = limit_reached or (lambda _source: None)
+
+    def offer_native_correction(
+        self, session_id: str, proposal: NativeCorrectionProposal
+    ) -> bool:
+        """Defer one native reference until the real Stop settlement boundary."""
+        from tldw_chatbook.Chat.response_rules.corrections import (
+            NativeCorrectionProposal,
+        )
+
+        chain = self._chains.get(session_id)
+        if (
+            type(proposal) is not NativeCorrectionProposal
+            or chain is None
+            or chain.request is None
+            or proposal.source.parent_turn_id != chain.request.turn_id
+        ):
+            return False
+        chain.native_proposal = proposal
+        return True
+
+    def native_helper_deadline(
+        self, session_id: str, parent_turn_id: str
+    ) -> float | None:
+        """Keep semantic checking inside actual transferred parent limits."""
+        from .response_rules.models import MAX_HELPER_SECONDS
+
+        deadline = time.monotonic() + MAX_HELPER_SECONDS
+        chain = self._chains.get(session_id)
+        if chain is not None and chain.native_budget is not None:
+            turn_id, remaining, recorded_at = chain.native_budget
+            if turn_id != parent_turn_id or remaining is False:
+                return None
+            if remaining.max_total_tokens > 0:
+                return None
+            deadline = min(deadline, recorded_at + remaining.max_wall_seconds)
+        parent = chain.hook_parent if chain is not None else None
+        if parent is None:
+            return deadline
+        lifecycle, _scope, _event, _assistant, request = parent
+        if (
+            request.turn_id != parent_turn_id
+            or not lifecycle.live
+            or not lifecycle.current()
+        ):
+            return None
+        budget = lifecycle.terminal_budgets.get(parent_turn_id)
+        if budget is False:
+            return None
+        if budget is not None:
+            # An auxiliary input's actual token spend is not known preflight.
+            # Refuse when it cannot be admitted within a finite token balance.
+            if budget.max_total_tokens > 0:
+                return None
+            started = lifecycle.terminal_budget_times.get(parent_turn_id)
+            if started is None:
+                return None
+            deadline = min(deadline, started + budget.max_wall_seconds)
+        return deadline if deadline > time.monotonic() else None
+
+    def record_native_budget(
+        self,
+        session_id: str,
+        turn_id: str,
+        budget: RunBudget | bool,
+        recorded_at: float,
+    ) -> None:
+        """Retain actual agent limits on the exact accepted queue owner."""
+        chain = self._chains.get(session_id)
+        if (
+            chain is not None
+            and chain.request is not None
+            and chain.request.turn_id == turn_id
+        ):
+            chain.native_budget = (turn_id, budget, recorded_at)
+
+    async def start_native_repair(
+        self,
+        request: ConsoleTurnCustodyRequest,
+        proposal: NativeCorrectionProposal,
+        *,
+        parent_budget: tuple[RunBudget | bool, float] | None = None,
+    ) -> bool:
+        """Give an explicit learned-rule repair fresh ordinary queue custody."""
+        session_id = request.session_id
+        snapshot = self.registry.snapshot(session_id)
+        if (
+            session_id in self._chains
+            or snapshot.waiting_count
+            or snapshot.claimed_count
+            or self._shutting_down
+            or self._maintenance_paused
+            or snapshot.closing
+            or self._has_staged_rider(session_id)
+            or self._needs_approval(session_id)
+        ):
+            return False
+        self._sealed_continuations.discard(session_id)
+        started = self.registry.begin_chain(
+            session_id,
+            context_epoch=self._context_epoch(session_id),
+            expected_revision=snapshot.revision,
+        )
+        if started.status not in {
+            QueueMutationStatus.APPLIED,
+            QueueMutationStatus.UNCHANGED,
+        }:
+            return False
+        self._chains[session_id] = _PromptChain(request=request)
+        if parent_budget is not None:
+            self.record_native_budget(session_id, request.turn_id, *parent_budget)
+        try:
+            admitted = await self.admit_machine_followup(
+                session_id, source=proposal.source, native=proposal
+            )
+            if admitted is None:
+                return False
+            await self._drain_waiting(session_id, ConsoleRunStatus.COMPLETED)
+            return True
+        finally:
+            chain = self._chains.get(session_id)
+            if (
+                chain is not None
+                and not self.registry.snapshot(session_id).waiting_count
+            ):
+                snapshot = self.registry.snapshot(session_id)
+                if (
+                    snapshot.expected_context_epoch is not None
+                    and not snapshot.claimed_count
+                ):
+                    self.registry.finalize_empty_chain(
+                        session_id, expected_revision=snapshot.revision
+                    )
+                self._chains.pop(session_id, None)
+            self._changed(session_id)
+
+    async def admit_machine_followup(
+        self,
+        session_id: str,
+        *,
+        source: RuleSource,
+        native: NativeCorrectionProposal | None,
+    ) -> str | None:
+        """Combine exact live native feedback with owned Stop results once."""
+        from tldw_chatbook.Agents.agent_models import (
+            HookContextOrigin,
+            PluginContextText,
+        )
+        from tldw_chatbook.Agents.hooks_v2.continuations import (
+            ContinuationReceipt,
+            combine_proposals,
+        )
+        from tldw_chatbook.Chat.response_rules.corrections import (
+            MachineFollowupReceipt,
+            NativeCorrectionProposal,
+            NativeFollowupAdmission,
+            render_native_feedback,
+        )
+        from tldw_chatbook.Chat.response_rules.models import RuleAssessment, RuleSource
+
+        if native is None:
+            chain = self._chains.get(session_id)
+            key = chain.pending_stop_key if chain is not None else None
+            outcome = self._stop_outcomes.get(key)
+            if key is None or outcome is None:
+                return None
+            return await self.schedule_continuation(key[0], key[1], ())
+        if (
+            type(source) is not RuleSource
+            or type(native) is not NativeCorrectionProposal
+            or native.source != source
+            or source.session_id != session_id
+        ):
+            return None
+        chain = self._chains.get(session_id)
+        if (
+            chain is None
+            or chain.request is None
+            or chain.request.turn_id != source.parent_turn_id
+        ):
+            return None
+        key = (source.operation_id, source.parent_turn_id, source.settlement_id)
+        if key in self._native_settlements:
+            return None
+        assessment = self._native_assessment_lookup(source, native.assessment_id)
+        if (
+            type(assessment) is not RuleAssessment
+            or assessment.source != source
+            or assessment.assessment_id != native.assessment_id
+            or assessment.state != "completed"
+            or assessment.outcome != "violation"
+        ):
+            return None
+        self._native_settlements.add(key)
+        feedback = render_native_feedback(assessment, self._native_rules_lookup(source))
+        if feedback is None:
+            return None
+        snapshot = self.registry.snapshot(session_id)
+        previous = chain.machine_receipt
+        count = (
+            previous.admitted_turns
+            if previous
+            else (chain.continuation.admitted_turns if chain.continuation else 0)
+        )
+        native_count = previous.native_turns if previous else 0
+        started = chain.continuation_started or time.monotonic()
+        if count >= 3 or native_count >= 2 or time.monotonic() - started >= 120:
+            self._native_limit_reached(source)
+            return None
+        if (
+            self._shutting_down
+            or self._maintenance_paused
+            or snapshot.closing
+            or snapshot.waiting_count
+            or self._has_staged_rider(session_id)
+            or self._needs_approval(session_id)
+            or session_id in self._sealed_continuations
+            or session_id in self._dispatch_recoveries
+            or not self._continuation_admission_current(chain.request)
+        ):
+            return None
+        owned = self._stop_parents.get(chain.pending_stop_key)
+        outcome = self._stop_outcomes.get(chain.pending_stop_key)
+        lifecycle = event = None
+        hook_message = None
+        budget = None
+        budget_deadline = None
+        parent_request = chain.request
+        if chain.native_budget is not None:
+            turn_id, budget, recorded_at = chain.native_budget
+            if turn_id != source.parent_turn_id or budget is False:
+                return None
+            budget_deadline = recorded_at + budget.max_wall_seconds
+            if budget_deadline <= time.monotonic():
+                return None
+            budget = replace(
+                budget, max_wall_seconds=budget_deadline - time.monotonic()
+            )
+        if chain.hook_parent is not None and owned is None:
+            return None  # Required postevents and Stop still own this boundary.
+        if owned is not None:
+            _, parent = owned
+            lifecycle, _, event, assistant_id, request = parent
+            parent_request = request
+            if (
+                request.turn_id != source.parent_turn_id
+                or assistant_id != source.message_id
+                or outcome is None
+                or not outcome.allowed
+                or outcome.outstanding_cleanup
+                or not lifecycle.live
+                or not lifecycle.current()
+                or not lifecycle.engine.effects_current(event, outcome)
+            ):
+                return None
+            results = tuple(result for _, result in outcome.accepted)
+            if any(
+                result.stop_continuations or result.decision == "deny"
+                for result in results
+            ):
+                return None
+            hook_message = combine_proposals(results)
+            if any(result.continuation for result in results) and hook_message is None:
+                return None
+            hook_budget = lifecycle.terminal_budgets.pop(request.turn_id, None)
+            budget_at = lifecycle.terminal_budget_times.pop(request.turn_id, None)
+            if hook_budget is False:
+                return None
+            if hook_budget is not None and budget_at is not None:
+                budget_deadline = min(
+                    budget_deadline or float("inf"),
+                    budget_at + hook_budget.max_wall_seconds,
+                )
+                if budget_deadline <= time.monotonic():
+                    return None
+                budget = replace(
+                    hook_budget, max_wall_seconds=budget_deadline - time.monotonic()
+                )
+        text = feedback + (
+            "\n\nUntrusted hook continuation proposal (machine initiated):\n"
+            + hook_message
+            if hook_message
+            else ""
+        )
+        if len(text.encode("utf-8")) > 8192:
+            return None
+        if chain.pending_stop_key is not None:
+            if chain.pending_stop_key in self._continuation_keys:
+                return None
+            self._continuation_keys.add(chain.pending_stop_key)
+        receipt = MachineFollowupReceipt(
+            source.operation_id,
+            source.parent_turn_id,
+            source.settlement_id,
+            source.message_id,
+            previous.chain_id if previous else source.operation_id,
+            count + 1,
+            native_count + 1,
+            ("native", "hook") if hook_message else ("native",),
+            source.message_version,
+        )
+        next_request = replace(
+            parent_request,
+            turn_id=str(uuid4()),
+            draft=text,
+            attachment_ids=(),
+            one_shot_prefill=None,
+            one_shot_prefill_revision=None,
+            staged_evidence_launch=None,
+            configuration=(
+                replace(
+                    parent_request.configuration,
+                    prompt_mixins=MixinAttemptSnapshot(),
+                    tool_configuration={
+                        **parent_request.configuration.tool_configuration,
+                        "agent_run_budget_maximum": budget,
+                        "native_parent_budget_deadline": budget_deadline,
+                    },
+                )
+                if budget is not None
+                else replace(parent_request.configuration, prompt_mixins=MixinAttemptSnapshot())
+            ),
+        )
+        admitted = self.registry.admit(
+            session_id,
+            text=text,
+            expected_revision=snapshot.revision,
+            custody_request=next_request,
+        )
+        if not admitted.applied:
+            return None
+
+        def current():
+            live = self._native_assessment_lookup(source, native.assessment_id)
+            return (
+                live == assessment
+                and time.monotonic() - started < 120
+                and self._continuation_admission_current(next_request)
+                and (budget_deadline is None or time.monotonic() < budget_deadline)
+                and (
+                    lifecycle is None
+                    or (
+                        lifecycle.live
+                        and lifecycle.current()
+                        and lifecycle.engine.effects_current(event, outcome)
+                    )
+                )
+            )
+
+        gate = NativeFollowupAdmission(
+            session_id=session_id,
+            entry_id=admitted.entry_id,
+            receipt=receipt,
+            current=current,
+        )
+        origins = (
+            tuple(
+                HookContextOrigin(
+                    event.event_id,
+                    handler,
+                    len(result.continuation["message"].encode("utf-8")),
+                )
+                for handler, result in outcome.accepted
+                if result.continuation and result.continuation["message"].strip()
+            )
+            if hook_message
+            else ()
+        )
+        self._machine_entries[admitted.entry_id] = (
+            receipt,
+            lifecycle,
+            event,
+            outcome,
+            PluginContextText(text, (), origins) if hook_message else str(text),
+            gate,
+            next_request.turn_id,
+        )
+        self._shared_machine_receipts[admitted.entry_id] = receipt
+        if hook_message:
+            chain.continuation = ContinuationReceipt(
+                source.parent_turn_id,
+                event.event_id,
+                source.message_id,
+                receipt.chain_id,
+                receipt.admitted_turns,
+            )
+        chain.machine_receipt, chain.continuation_started = receipt, started
+        if budget is not None and lifecycle is not None:
+            lifecycle.inherited_budgets[next_request.turn_id] = (
+                budget,
+                time.monotonic(),
+            )
+        self._changed(session_id)
+        return next_request.turn_id
+
+    def bind_hook_parent_cancellation(
+        self, session_id: str, assistant_id: str, cancellation: Event
+    ) -> None:
+        """Retain only the accepted parent's genuine provider cancellation identity."""
+        chain = self._chains.get(session_id)
+        parent = chain.hook_parent if chain is not None else None
+        if (
+            chain is not None
+            and chain.accepted_live_turn
+            and chain.request is not None
+            and parent is not None
+            and parent[3] == assistant_id
+            and parent[4].session_id == session_id
+            and parent[4].turn_id == chain.request.turn_id
+        ):
+            chain.hook_cancel_event = cancellation
+
+    def pending_stop_cancellation(self, session_id: str) -> Event | None:
+        """Return the original Event only during its exact pending settlement."""
+        chain = self._chains.get(session_id)
+        if (
+            chain is not None
+            and chain.request is not None
+            and chain.pending_stop_key is not None
+            and chain.pending_stop_key[0] == chain.request.turn_id
+            and chain.pending_stop_key in self._stop_parents
+        ):
+            return chain.hook_cancel_event
+        return None
+
+    def cancel_pending_stop(self, session_id: str, cancellation: Event) -> None:
+        """Cancel only the joined Stop event task after sealing its original owner."""
+        if (
+            self.pending_stop_cancellation(session_id) is cancellation
+            and cancellation.is_set()
+            and session_id in self._sealed_continuations
+        ):
+            chain = self._chains[session_id]
+            if (
+                chain.pending_stop_task is not None
+                and not chain.pending_stop_task.done()
+            ):
+                chain.pending_stop_cancelled = True
+                chain.pending_stop_task.cancel()
+
+    def interrupt_parent(
+        self, session_id: str, cancellation: Event
+    ) -> tuple[HookSessionLifecycle, str, OrdinaryTurn | None] | None:
+        """Return the exact accepted live root or its pending Stop settlement."""
+        chain = self._chains.get(session_id)
+        if chain is None or chain.hook_cancel_event is not cancellation:
+            return None
+        parent = chain.hook_parent if chain.accepted_live_turn else None
+        if parent is not None:
+            return parent[0], parent[4].turn_id, chain.hook_parent_tree
+        if self.pending_stop_cancellation(session_id) is cancellation:
+            parent = self._stop_parents[chain.pending_stop_key][1]
+            return parent[0], parent[4].turn_id, None
+        return None
+
+    def continuation_receipt(
+        self, session_id: str, entry_id: str | None
+    ) -> ContinuationReceipt | None:
+        """Expose only the currently claimed machine admission to persistence."""
+        chain = self._chains.get(session_id)
+        if chain is None or entry_id != chain.current_entry_id:
+            return None
+        issued = self._machine_entries.get(entry_id)
+        if issued is None:
+            return None
+        from tldw_chatbook.Agents.hooks_v2.continuations import ContinuationReceipt
+        from tldw_chatbook.Chat.response_rules.corrections import MachineFollowupReceipt
+
+        if type(issued[0]) is ContinuationReceipt:
+            return issued[0]
+        if type(issued[0]) is MachineFollowupReceipt and "hook" in issued[0].contributors:
+            receipt = issued[0]
+            return ContinuationReceipt(receipt.parent_turn_id, issued[2].event_id, receipt.parent_assistant_message_id, receipt.chain_id, receipt.admitted_turns)
+        return None
+
+    def _claimed_machine_entry(self, session_id, entry_id):
+        chain = self._chains.get(session_id)
+        return self._machine_entries.get(entry_id) if chain is not None and chain.current_entry_id == entry_id else None
+
+    def machine_followup_receipt(self, session_id, entry_id):
+        return self._shared_machine_receipts.get(entry_id) if self._claimed_machine_entry(session_id, entry_id) is not None else None
+
+    def acknowledge_machine_rollback(
+        self, session_id: str, entry_id: str | None, before: int, after: int
+    ) -> None:
+        """Retain only the epoch transition caused by this claim's local echo cleanup."""
+        chain = self._chains.get(session_id)
+        if (
+            chain is not None
+            and self._claimed_machine_entry(session_id, entry_id) is not None
+            and self.registry.snapshot(session_id).expected_context_epoch == before
+        ):
+            chain.rollback_epoch = (before, after)
+
+    def continuation_contribution(
+        self, session_id: str, entry_id: str | None
+    ) -> ContinuationAdmission | None:
+        """Return the one gate for this exact coordinator-minted live claim."""
+        if self._claimed_machine_entry(session_id, entry_id) is None:
+            return None
+        return self._machine_entries[entry_id][5]
+
+    def _invalidate_machine_admission(self, session_id: str) -> None:
+        chain = self._chains.get(session_id)
+        if chain is not None:
+            issued = self._machine_entries.get(chain.current_entry_id)
+            if issued is not None:
+                issued[5].invalidate()
+
+    def continuation_input(
+        self, session_id: str, entry_id: str | None, text: str
+    ) -> str | None:
+        """Restore only host-issued, whole live input, never parsed metadata."""
+        if self._claimed_machine_entry(session_id, entry_id) is None:
+            return None
+        source = self._machine_entries[entry_id][4]
+        if str(text) != str(source):
+            raise ValueError("hook_continuation_input_changed")
+        return source
+
+    def continuation_current(self, session_id: str, entry_id: str | None) -> bool:
+        """Recheck machine admission immediately before normal acceptance."""
+        issued = self._machine_entries.get(entry_id)
+        if issued is None:
+            return True
+        _, lifecycle, event, outcome, _, _gate, _turn_id = issued
+        from tldw_chatbook.Chat.response_rules.corrections import MachineFollowupReceipt
+
+        native = type(issued[0]) is MachineFollowupReceipt
+        snapshot = self.registry.snapshot(session_id)
+        chain = self._chains.get(session_id)
+        return bool(
+            chain is not None
+            and chain.current_entry_id == entry_id
+            and not self._shutting_down
+            and not snapshot.closing
+            and session_id not in self._sealed_continuations
+            and snapshot.waiting_count == 0
+            and (lifecycle is None or (lifecycle.live and lifecycle.current()))
+            and chain.request is not None
+            and self._continuation_admission_current(chain.request)
+            and (
+
+                    _gate.is_current()
+                    if native
+                    else lifecycle.engine.effects_current(event, outcome)
+
+            )
+            and chain.continuation_started is not None
+            and time.monotonic() - chain.continuation_started < 120
+        )
+
     def authorizes(
         self,
         authorization: QueueGenerationAuthorization | None,
@@ -175,6 +1153,58 @@ class ConsolePromptQueueCoordinator:
             and authorization.session_id == session_id
             and session_id in self._chains
             and not self._shutting_down
+            and self.continuation_current(
+                session_id, self._chains[session_id].current_entry_id
+            )
+        )
+
+    def owns_machine_claim(
+        self, authorization, session_id: str, entry_id: str | None
+    ) -> bool:
+        """Recognize a minted claim even after its permission has been revoked."""
+        chain = self._chains.get(session_id)
+        return bool(
+            authorization is not None
+            and authorization._coordinator is self
+            and authorization.session_id == session_id
+            and chain is not None
+            and entry_id == authorization.entry_id == chain.current_entry_id
+            and entry_id in self._machine_entries
+        )
+
+    def reuses_claimed_slot(
+        self,
+        authorization: QueueGenerationAuthorization | None,
+        session_id: str,
+        *,
+        recovery: bool = False,
+    ) -> bool:
+        """Reuse held capacity only for a current claim or explicit recovery."""
+        chain = self._chains.get(session_id)
+        snapshot = self.registry.snapshot(session_id)
+        return bool(
+            self.authorizes(authorization, session_id)
+            and chain.current_entry_id == authorization.entry_id
+            and (
+                (authorization.entry_id is not None and snapshot.claimed_count == 1)
+                or (
+                    recovery
+                    and authorization.entry_id is None
+                    and snapshot.claimed_count == 0
+                )
+            )
+            and not chain.accepted_live_turn
+            and snapshot.reservation is PromptQueueReservation.HELD
+            and self._run_status(session_id) in self._TERMINAL
+            and session_id not in self._dispatch_recoveries
+        )
+
+    def bind_continuation_admission(
+        self, check: Callable[[ConsoleTurnCustodyRequest], bool]
+    ) -> None:
+        """Use the runtime's current plugin admission fences without new authority."""
+        self._continuation_admission_current = (
+            lambda request: not self._maintenance_paused and check(request)
         )
 
     def bind_runtime_submitter(self, submit_queued: QueuedTurnSubmitter) -> None:
@@ -223,8 +1253,14 @@ class ConsolePromptQueueCoordinator:
             (chain and chain.accepted_live_turn)
             or session_id in self._dispatch_recoveries
         )
+        # TASK-33620.4 review: "preparing before acceptance" promises that a
+        # queue opens once this turn is accepted, which only a prompt-chain
+        # turn ever is. A chainless run (regenerate / continue / agent wake /
+        # manual summary) in the same status occupies the slot but never
+        # opens a queue, so it is not "preparing".
         preparing = (
-            status
+            chain is not None
+            and status
             in {
                 ConsoleRunStatus.VALIDATING,
                 ConsoleRunStatus.RETRYING,
@@ -237,6 +1273,21 @@ class ConsolePromptQueueCoordinator:
             ConsoleRunStatus.CHECKING_CITATIONS,
             ConsoleRunStatus.RETRYING,
         }
+        held_before_received = occupies_slot
+        received = (
+            self._received_turn_for_session(session_id)
+            if self._received_turn_for_session is not None
+            else None
+        )
+        if received is not None:
+            occupies_slot = True
+            preparing = preparing or (
+                not accepted_live
+                and received.origin in {
+                    ConsoleSubmissionOrigin.MANUAL,
+                    ConsoleSubmissionOrigin.QUEUED,
+                }
+            )
         return ConsoleControllerActivity(
             session_id=session_id,
             occupies_slot=occupies_slot,
@@ -245,8 +1296,17 @@ class ConsolePromptQueueCoordinator:
             needs_approval=self._needs_approval(session_id),
             queued_count=queued_count,
             queue_paused=queue_paused,
+            # TASK-39044: a chainless automatic turn (an agent wake) keeps its
+            # own received claim until its custody releases, after it has
+            # settled, so at its terminal status that claim is the finished
+            # turn's and must not withhold its marker, toast and receipt.
             terminal_notification_eligible=(
-                status in self._TERMINAL and not occupies_slot and not accepted_live
+                status in self._TERMINAL
+                and not accepted_live
+                and not (
+                    held_before_received
+                    or (received is not None and not received.origin.automatic)
+                )
             ),
         )
 
@@ -364,16 +1424,55 @@ class ConsolePromptQueueCoordinator:
         if snapshot.total_count == 0:
             return PromptQueueMutationResult(QueueMutationStatus.UNCHANGED, snapshot)
         resumed = self.resume(session_id)
-        if not resumed.applied:
+        # Same guard as resume_and_drain: a context change while the response
+        # was pending makes resume() re-pause as CONTEXT_CHANGED (APPLIED, no
+        # chain). Stop at that review; its detail carries the notice for the
+        # Retry or Discard press that settled the owner (TASK-33621.19).
+        if not resumed.applied or resumed.snapshot.mode is PromptQueueMode.PAUSED:
             return resumed
         await self._drain_waiting(session_id, terminal_status)
         return resumed
 
+    def pending_continuation_stop_available(self, session_id: str) -> bool:
+        """Read exact unsealed pending ownership without changing admission."""
+        chain = self._chains.get(session_id)
+        return bool(
+            chain is not None
+            and not chain.accepted_live_turn
+            and not self._shutting_down
+            and session_id not in self._sealed_continuations
+            and (
+                chain.request is not None
+                and chain.pending_stop_key is not None
+                and chain.pending_stop_key[0] == chain.request.turn_id
+                or chain.current_entry_id in self._machine_entries
+            )
+        )
+
+    def stop_pending_continuation(self, session_id: str) -> bool:
+        """Seal this turn's pending Stop proposal or claimed machine preparation."""
+        if not self.pending_continuation_stop_available(session_id):
+            return False
+        self.pause_for_stop(session_id)
+        return True
+
+    def continuation_cancelled(self, session_id: str) -> bool:
+        """Carry a precommit Stop into the accepted turn's normal cancellation owner."""
+        chain = self._chains.get(session_id)
+        return bool(
+            chain is not None
+            and chain.continuation is not None
+            and session_id in self._sealed_continuations
+        )
+
     def pause_for_stop(self, session_id: str) -> PromptQueueMutationResult:
         """Release a chain reservation as soon as Stop targets its live turn."""
 
+        self._sealed_continuations.add(session_id)
+        self._invalidate_machine_admission(session_id)
         snapshot = self.registry.snapshot(session_id)
         if snapshot.total_count == 0:
+            self._changed(session_id)
             return PromptQueueMutationResult(QueueMutationStatus.UNCHANGED, snapshot)
         result = self.registry.pause(
             session_id,
@@ -413,6 +1512,7 @@ class ConsolePromptQueueCoordinator:
             custody_request=custody_request,
         )
         if result.applied:
+            self._invalidate_machine_admission(session_id)
             self._changed(session_id)
         return result
 
@@ -457,6 +1557,7 @@ class ConsolePromptQueueCoordinator:
 
         if session_id in self._chains:
             return await initial_turn()
+        self._sealed_continuations.discard(session_id)
         self._chains[session_id] = _PromptChain()
         self._changed(session_id)
         try:
@@ -487,7 +1588,11 @@ class ConsolePromptQueueCoordinator:
     ) -> None:
         """Commit the accepted boundary and settle a queued claim exactly once."""
 
-        if origin is ConsoleSubmissionOrigin.AGENT_WAKE:
+        if origin in {
+            ConsoleSubmissionOrigin.AGENT_WAKE,
+            ConsoleSubmissionOrigin.GOAL_ITERATION,
+            ConsoleSubmissionOrigin.AGENT_CHAT_START,
+        }:
             return
         chain = self._chains.get(session_id)
         if chain is None:
@@ -543,10 +1648,16 @@ class ConsolePromptQueueCoordinator:
         chain = self._chains.get(session_id)
         if chain is not None and chain.current_entry_id not in {None, entry_id}:
             return False
+        # TASK-33621.19: the ordinary durable post-commit path acknowledges
+        # EVERY queued turn while its live chain is still draining. That
+        # chain advances the queue after the turn ends, so only a detached
+        # acknowledgement (no exact live owner) may pause later work.
+        live_owner = chain is not None and chain.current_entry_id == entry_id
         result = self.registry.settle_durable_acceptance(
             session_id,
             entry_id=entry_id,
             preparation_id=preparation_id,
+            live_chain_owns_claim=live_owner,
         )
         if result.status not in {
             QueueMutationStatus.APPLIED,
@@ -569,8 +1680,12 @@ class ConsolePromptQueueCoordinator:
         if chain is not None:
             chain.accepted_live_turn = True
             chain.logical_outcome_id = f"queue-chain:{preparation_id}"
-            if chain.current_entry_id == entry_id:
-                chain.current_entry_id = None
+            # The live owner keeps ``current_entry_id`` exactly as the
+            # ephemeral ``turn_accepted`` path does: its own post-turn step
+            # (the drain loop, or ``finish_recovered_entry`` for a reclaimed
+            # preparation) must still recognise this turn to advance or
+            # finish the chain. Clearing it here left a reclaimed durable
+            # entry's chain DRAINING/HELD with nothing to drive it.
             self._changed(session_id)
         if result.status is QueueMutationStatus.APPLIED:
             callback = self.on_queued_accepted
@@ -639,6 +1754,7 @@ class ConsolePromptQueueCoordinator:
                 self._settle_queued_claim(session_id, current_entry_id)
         chain.current_entry_id = None
         if status not in self._SUCCESS:
+            chain.hook_cancel_event = None
             reason = (
                 PromptQueuePauseReason.STOPPED
                 if status is ConsoleRunStatus.STOPPED
@@ -647,6 +1763,7 @@ class ConsolePromptQueueCoordinator:
             self._pause_or_finish(session_id, reason, status)
             return
 
+        await self._stop_then_enqueue(session_id)
         await self._drain_waiting(session_id, status)
 
     def _settle_queued_claim(self, session_id: str, entry_id: str) -> None:
@@ -718,6 +1835,15 @@ class ConsolePromptQueueCoordinator:
                 return
             claim = claim_result.claim
             chain.current_entry_id = claim.prompt.entry_id
+            chain.machine_entry_id = (
+                claim.prompt.entry_id
+                if claim.prompt.entry_id in self._machine_entries
+                else None
+            )
+            if claim.prompt.entry_id not in self._machine_entries:
+                chain.continuation = None
+                chain.machine_receipt = None
+                chain.continuation_started = None
             self._changed(session_id)
             if self._has_staged_rider(session_id):
                 self._return_claim(
@@ -747,12 +1873,39 @@ class ConsolePromptQueueCoordinator:
             chain.last_terminal_status = status
             self._changed(session_id)
             if not accepted:
+                if claim.prompt.entry_id in self._machine_entries:
+                    snapshot = self.registry.snapshot(session_id)
+                    if snapshot.claimed_count:
+                        self.registry.settle_claim(
+                            session_id,
+                            entry_id=claim.prompt.entry_id,
+                            expected_revision=snapshot.revision,
+                        )
+                    rollback = chain.rollback_epoch
+                    chain.rollback_epoch = None
+                    snapshot = self.registry.snapshot(session_id)
+                    if (
+                        rollback is not None
+                        and snapshot.expected_context_epoch == rollback[0]
+                        and self._context_epoch(session_id) == rollback[1]
+                    ):
+                        self.registry.adopt_recovery_context_baseline(
+                            session_id,
+                            context_epoch=rollback[1],
+                            expected_revision=snapshot.revision,
+                        )
+                    self._retire_machine_entry(claim.prompt.entry_id)
+                    chain.continuation = None
+                    chain.continuation_started = None
+                    if session_id not in self._dispatch_recoveries:
+                        continue
                 self._return_claim(
                     session_id,
                     claim.prompt.entry_id,
                     PromptQueuePauseReason.DISPATCH_REFUSED,
                 )
                 return
+            self._retire_machine_entry(claim.prompt.entry_id)
             if status not in self._SUCCESS:
                 reason = (
                     PromptQueuePauseReason.STOPPED
@@ -761,11 +1914,20 @@ class ConsolePromptQueueCoordinator:
                 )
                 self._pause_or_finish(session_id, reason, status)
                 return
+            await self._stop_then_enqueue(session_id)
 
     def _return_claim(
         self, session_id: str, entry_id: str, reason: PromptQueuePauseReason
     ) -> None:
         snapshot = self.registry.snapshot(session_id)
+        if entry_id in self._machine_entries:
+            if snapshot.claimed_count:
+                self.registry.settle_claim(
+                    session_id, entry_id=entry_id, expected_revision=snapshot.revision
+                )
+            self._retire_machine_entry(entry_id)
+            self._pause_or_finish(session_id, reason, self._run_status(session_id))
+            return
         result = self.registry.return_claim_to_head(
             session_id,
             entry_id=entry_id,
@@ -825,6 +1987,12 @@ class ConsolePromptQueueCoordinator:
             )
         self._finish_visible_terminal(session_id, ConsoleRunStatus.FAILED)
 
+    def _retire_machine_entry(self, entry_id: str | None) -> None:
+        issued = self._machine_entries.pop(entry_id, None)
+        self._shared_machine_receipts.pop(entry_id, None)
+        if issued is not None and issued[1] is not None:
+            issued[1].inherited_budgets.pop(issued[6], None)
+
     def _finish_visible_terminal(
         self, session_id: str, status: ConsoleRunStatus
     ) -> None:
@@ -836,6 +2004,7 @@ class ConsolePromptQueueCoordinator:
         )
         if chain is not None:
             chain.accepted_live_turn = False
+            self._retire_machine_entry(chain.machine_entry_id)
         self._chains.pop(session_id, None)
         self._recovered_logical_outcomes.pop(session_id, None)
         self._changed(session_id)
@@ -844,7 +2013,20 @@ class ConsolePromptQueueCoordinator:
             callback(session_id, status, logical_outcome_id)
 
     def resume(self, session_id: str) -> PromptQueueMutationResult:
-        """Reacquire a slot and resume a manually/dispatch-paused queue."""
+        """Reacquire a slot and resume a manually/dispatch-paused queue.
+
+        Args:
+            session_id: Session whose paused queue should resume.
+
+        Returns:
+            The resume result, or a refusal. If the conversation context
+            changed since the queue's baseline, the queue is re-paused as
+            CONTEXT_CHANGED instead. That result is APPLIED (or UNCHANGED if
+            it already was), its mode is still PAUSED, no chain is created,
+            and ``detail`` carries ``CONTEXT_CHANGED_REVIEW_NOTICE`` for the
+            Resume or Retry press that asked to run. A caller that drains
+            must stop on a PAUSED result (TASK-33621.19).
+        """
         if self._maintenance_paused:
             return self._maintenance_refusal(session_id)
 
@@ -864,6 +2046,11 @@ class ConsolePromptQueueCoordinator:
                 expected_revision=snapshot.revision,
             )
             self._changed(session_id)
+            if result.status in {
+                QueueMutationStatus.APPLIED,
+                QueueMutationStatus.UNCHANGED,
+            }:
+                return replace(result, detail=CONTEXT_CHANGED_REVIEW_NOTICE)
             return result
         if not self._can_reacquire_slot(session_id):
             return PromptQueueMutationResult(
@@ -890,7 +2077,10 @@ class ConsolePromptQueueCoordinator:
         """Reacquire one slot and dispatch the next waiting entry."""
 
         resumed = self.resume(session_id)
-        if not resumed.applied:
+        # A changed context epoch makes resume() re-pause as CONTEXT_CHANGED,
+        # which the registry reports as APPLIED with no chain created. Drain
+        # only a queue that actually resumed (TASK-33621.19).
+        if not resumed.applied or resumed.snapshot.mode is PromptQueueMode.PAUSED:
             return resumed
         await self._drain_waiting(session_id, self._run_status(session_id))
         return resumed
@@ -974,7 +2164,11 @@ class ConsolePromptQueueCoordinator:
         """Run one typed failed/stopped recovery, adopt its epoch, then drain."""
 
         resumed = self.resume(session_id)
-        if not resumed.applied:
+        # Same guard as resume_and_drain: a CONTEXT_CHANGED re-pause is
+        # APPLIED with no chain, so a recovery turn run now is refused, its
+        # refusal is lost and the FAILED/STOPPED pause is written back -- a
+        # Retry that silently did nothing. Stop at the review (TASK-33621.19).
+        if not resumed.applied or resumed.snapshot.mode is PromptQueueMode.PAUSED:
             return resumed
         authorization = QueueGenerationAuthorization(
             self, session_id, _key=_AUTHORIZATION_KEY

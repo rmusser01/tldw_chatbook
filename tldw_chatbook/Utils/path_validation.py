@@ -7,24 +7,115 @@ escape allowed directories.
 
 import os
 import stat
+import sys
 import time
+import unicodedata
 from pathlib import Path
 from typing import Optional, Sequence, Union
-from loguru import logger
+
+# No module-scope loguru import: this module sits inside the pinned
+# workspace worker's stdlib-only import closure (Phase 0c), so merely
+# importing it must not pull loguru. Logging happens only on actual
+# validation-failure paths, which fetch the logger where they write
+# (``_logging_logger()``), never at a validator's first line: a successful
+# validation in a fresh process must not load loguru either.
 
 
 # Telemetry belongs to actual validation calls; pure recovery path parsing must
 # not bootstrap config, optional engines or persistent metrics during discovery.
-def log_counter(*args, **kwargs):
-    from ..Metrics.metrics_logger import log_counter as emit
+#
+# The metrics module is looked up, never imported from here (TASK-40608,
+# measured 2026-11-26). The application has loaded it long before its first
+# validation, so it records as before. Two kinds of process have not, and
+# record nothing: the remote worker bundle (Phase 1d: a bare interpreter with
+# no ``tldw_chatbook`` package) and the local one-shot tool worker. That
+# worker used to import the module on its first validation, with psutil and
+# loguru behind it: 106 modules, most of the worker's time on every local tool
+# call (a file read: about 10 ms of work behind roughly 90 ms of imports), for
+# a metric nothing reads, because the process serves one request and exits.
+_METRICS_MODULE = "tldw_chatbook.Metrics.metrics_logger"
 
-    return emit(*args, **kwargs)
+
+def log_counter(
+    name: str, value: int = 1, labels: Optional[dict[str, str]] = None
+) -> None:
+    """Record a counter metric, or do nothing where metrics are unavailable.
+
+    Args:
+        name: Metric name.
+        value: Amount to add.
+        labels: Optional metric labels.
+    """
+    emit = getattr(sys.modules.get(_METRICS_MODULE), "log_counter", None)
+    if emit is not None:
+        emit(name, value, labels)
 
 
-def log_histogram(*args, **kwargs):
-    from ..Metrics.metrics_logger import log_histogram as emit
+def log_histogram(
+    name: str, value: float, labels: Optional[dict[str, str]] = None
+) -> None:
+    """Record a histogram observation, or do nothing where metrics are unavailable.
 
-    return emit(*args, **kwargs)
+    Args:
+        name: Metric name.
+        value: Observed value.
+        labels: Optional metric labels.
+    """
+    emit = getattr(sys.modules.get(_METRICS_MODULE), "log_histogram", None)
+    if emit is not None:
+        emit(name, value, labels)
+
+
+class _NoOpLogger:
+    """Silent stand-in for loguru's logger where loguru is not installed.
+
+    Only the methods called on ``logger`` in this module are defined. The
+    remote worker bundle (Task 8) runs on a bare interpreter without
+    loguru; validation diagnostics there are dropped rather than allowed
+    to break ``validate_path``/``validate_path_simple``.
+    """
+
+    __slots__ = ()
+
+    def debug(self, *_args, **_kwargs) -> None:
+        return None
+
+    def info(self, *_args, **_kwargs) -> None:
+        return None
+
+    def warning(self, *_args, **_kwargs) -> None:
+        return None
+
+    def error(self, *_args, **_kwargs) -> None:
+        return None
+
+
+def _logging_logger():
+    """Return loguru's logger, or a silent no-op when loguru is absent.
+
+    The import happens per call, never at module scope, and callers call
+    this where they write a message. The ImportError fallback exists for
+    the stdlib-only remote worker bundle (Phase 1d). In the parent, where
+    loguru is an installed dependency, the return value is unchanged.
+    """
+    try:
+        from loguru import logger
+    except ImportError:
+        return _NoOpLogger()
+    return logger
+
+
+def fold_path_part(part: str) -> str:
+    """One path component in the form every denylist/exclusion compares.
+
+    Case-folded (TASK-19800, see ``sensitive_paths._compare_key``) AND Unicode
+    normalization-folded (TASK-37655): APFS, like other filesystems that
+    ignore normalization when opening files, opens an NFD ``naïve.txt`` as
+    the stored NFC file, so an exact-codepoint compare let either spelling
+    past a rule written in the other. This is Unicode's canonical caseless
+    match, ``NFD(casefold(NFD(x)))``; ASCII folds exactly as ``casefold``.
+    """
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", part).casefold())
 
 
 def validate_recovery_relative_path(value: str) -> str:
@@ -179,9 +270,9 @@ def validate_path(
             full_path.relative_to(base_directory)
         except ValueError:
             if redact_paths:
-                logger.warning("Path traversal attempt detected.")
+                _logging_logger().warning("Path traversal attempt detected.")
             else:
-                logger.warning(
+                _logging_logger().warning(
                     f"Path traversal attempt detected: {user_path} -> {full_path}"
                 )
             log_counter(
@@ -203,17 +294,15 @@ def validate_path(
             part.startswith(".") for part in relative_parts if part != "."
         ):
             if redact_paths:
-                logger.warning("Hidden file/directory access attempt detected.")
+                _logging_logger().warning("Hidden file/directory access attempt detected.")
             else:
-                logger.warning(f"Hidden file/directory access attempt: {full_path}")
+                _logging_logger().warning(f"Hidden file/directory access attempt: {full_path}")
             log_counter(
                 "path_validation_security_violation",
                 labels={"type": "hidden_file_access"},
             )
             if redact_paths:
-                redacted_failure = (
-                    "Access to hidden files/directories is not allowed"
-                )
+                redacted_failure = "Access to hidden files/directories is not allowed"
             raise ValueError("Access to hidden files/directories is not allowed")
 
         # Some callers pass the destination's own immediate parent as
@@ -230,17 +319,15 @@ def validate_path(
         # tools can be rooted at a dotted directory.
         if not allow_hidden and base_directory.name.startswith("."):
             if redact_paths:
-                logger.warning("Hidden base directory rejected.")
+                _logging_logger().warning("Hidden base directory rejected.")
             else:
-                logger.warning(f"Hidden base directory rejected: {base_directory}")
+                _logging_logger().warning(f"Hidden base directory rejected: {base_directory}")
             log_counter(
                 "path_validation_security_violation",
                 labels={"type": "hidden_file_access"},
             )
             if redact_paths:
-                redacted_failure = (
-                    "Access to hidden files/directories is not allowed"
-                )
+                redacted_failure = "Access to hidden files/directories is not allowed"
             raise ValueError("Access to hidden files/directories is not allowed")
 
         # Log success
@@ -268,12 +355,12 @@ def validate_path(
         )
 
         if redact_paths:
-            logger.error(
+            _logging_logger().error(
                 "Path validation failed (category={}).",
                 type(e).__name__,
             )
         else:
-            logger.error(f"Path validation error for '{user_path}': {e}")
+            _logging_logger().error(f"Path validation error for '{user_path}': {e}")
         if redact_paths:
             raise ValueError(redacted_failure or "Invalid path") from None
         if isinstance(e, ValueError):
@@ -442,7 +529,7 @@ def validate_path_simple(
     require_exists: bool = False,
     *,
     probe_existing: bool = True,
-    reject_shell_metacharacters: bool = True,
+    reject_shell_metacharacters: bool = False,
 ) -> Path:
     """
     Simple path validation that checks for common security issues without requiring a base directory.
@@ -452,12 +539,16 @@ def validate_path_simple(
         require_exists: Whether to require the path exists
         probe_existing: Whether to inspect and resolve an existing selected path.
             Disable this when a later no-follow boundary owns link validation.
-        reject_shell_metacharacters: Reject ``| ; && || ` $( ${`` in the path.
-            These are COMMAND-INJECTION guards, and they are legal characters
-            in a POSIX filename -- ``Q3 P&L; final.txt`` is a real file a user
-            can create and select. Pass False at a boundary that only ever
-            hands the path to ``open()``/``stat()``, never to a shell.
-            Traversal, NUL and ``~`` expansion are checked either way.
+        reject_shell_metacharacters: Also reject ``| ; && || ` $( ${`` in the
+            path. These are COMMAND-INJECTION guards, and they are legal
+            characters in a POSIX filename -- ``Q3 P&L; final.txt`` is a real
+            file a user can create and select. Off by default since
+            TASK-38227: dev refused such names in every importer, although no
+            caller hands the path to a shell (every spawn in the package is
+            list-argv, and the one Windows ``cmd /c`` fallback went through
+            ``os.startfile`` in TASK-39040). Pass True only at a boundary
+            that does hand the path to a shell. Traversal, NUL and ``~``
+            expansion are checked either way.
 
     Returns:
         Path: The validated path
@@ -494,9 +585,9 @@ def validate_path_simple(
             "\x00",  # Null byte
         ]
         if reject_shell_metacharacters:
-            # Only meaningful where the path reaches a shell. They are legal
-            # filename characters, so applying them to a plain open()/stat()
-            # boundary rejects files the user legitimately owns.
+            # Opt-in only (TASK-38227). Only meaningful where the path reaches
+            # a shell. They are legal filename characters, so applying them to
+            # a plain open()/stat() boundary rejects files the user owns.
             dangerous_patterns += [
                 "|",  # Pipe (command injection)
                 ";",  # Command separator
@@ -524,7 +615,7 @@ def validate_path_simple(
                 resolved = path.resolve()
                 # Check if resolution changed the path significantly (possible symlink attack)
                 if path.is_absolute() and resolved != path:
-                    logger.warning("Path resolution changed during validation")
+                    _logging_logger().warning("Path resolution changed during validation")
             elif require_exists:
                 raise ValueError("Path does not exist")
         elif require_exists:

@@ -50,6 +50,15 @@ startup=storage._startups.pop((os.getpid(),str(root)),None)
 if startup is not None: startup.close()
 authority=admission_authority(root)
 authority.register('profile',(selector.parent,data))
+if sys.argv[1]=='relaunch':
+ from tldw_chatbook.Backup_Recovery.control_records import bind_profile
+ reader_directory = base / 'reader'
+ reader_directory.mkdir(mode=0o700)
+ reader_config = reader_directory / 'config.toml'
+ reader_config.write_text(selector.read_text())
+ reader_config.chmod(0o600)
+ authority.register('reader', (reader_directory,))
+ bind_profile(root, reader_config, ('profile', 'reader'), root / 'admission')
 control=base/'operation';control.mkdir(mode=0o700)
 register_pending(root,'restore',('profile',),control,(selector,))
 with authority.maintenance(('profile',),3) as session:
@@ -70,7 +79,12 @@ if route=='unsupported':
 if route=='disjoint':
  ordinary=base/'ordinary';ordinary.mkdir(mode=0o700)
  other=ordinary/'config.toml';other.write_text('[general]\n');other.chmod(0o600)
- os.environ['TLDW_CONFIG_PATH']=str(other)
+ # TASK-36945.3: rag_service reads [rag.service] when used, so re-select the
+ # config source for it (the repo's select_config_source) instead of only
+ # changing the env var under its bound reader.
+ import pytest
+ from Tests.Backup_Recovery.config_test_support import select_config_source
+ select_config_source(pytest.MonkeyPatch(),other,sys.modules['tldw_chatbook.RAG_Search.simplified.rag_service'].__dict__)
  ordinary_media=MediaDatabase(ordinary/'media.db',client_id='ordinary')
  ordinary_media.add_media_with_keywords(url='https://example.invalid/b',title='Independent',media_type='document',content='Independent ordinary source documents remain searchable.',keywords=['fixture'],overwrite=True)
  ordinary_config=RAGConfig.from_dict({'embedding':{'model':'mock'},'vector_store':{'type':'chroma','persist_directory':str(ordinary/'vectors')},'search':{'media_db_path':str(ordinary/'media.db'),'chachanotes_db_path':str(ordinary/'notes.db'),'prompts_db_path':str(ordinary/'prompts.db')},'chunking':{'chunk_size':400,'chunk_overlap':0,'min_chunk_size':1}})
@@ -110,7 +124,12 @@ if route in positive_routes:
  if route=='model': service.embeddings.factory=object()
  if route=='config': service.config.chunking.chunk_size+=1
  if route in ('new_generation','relaunch'):
-  service.vector_store.close();media.close_connection();tracking.close()
+  service.close()
+  second.close()
+  media.close_connection()
+  tracking.close()
+  # Explicit reconciliation reads media on a worker-owned SQLite connection.
+  assert media.close_idle_connections()
   startup=storage._startups.pop((os.getpid(),str(root)),None)
   if startup is not None: startup.close()
  if route=='new_generation':
@@ -132,15 +151,31 @@ from tldw_chatbook.RAG_Search import recovery
 service=RAGService(RAGConfig.from_dict(json.loads(sys.argv[1])))
 media=MediaDatabase(Path(sys.argv[2]),client_id='reopened-owner')
 assert not hasattr(service,'_recovery_projection_build')
+try:
+ service.vector_store.search([1.] * 384)
+except ValueError as error:
+ assert 'projection_' in str(error), str(error)
+else:
+ raise AssertionError('fresh owner queried the restored store before reconciliation')
 async def forbidden(*args,**kwargs): raise AssertionError('automatic embedding/rebuild')
 service.index_batch_optimized=forbidden
 observation=asyncio.run(recovery.reconcile_projection(service,media_db=media,item_types=('media',)))
 assert observation.ready,observation
+assert hasattr(service, '_recovery_projection_build')
 assert service.vector_store.search([1.]*384)
 assert asyncio.run(service.search('source',include_citations=False))
 print('reopened from durable proof')
 """
-  result=subprocess.run([sys.executable,'-c',child,json.dumps(config.to_dict(),default=str),str(media.db_path)],capture_output=True,text=True,timeout=20)
+  command = [sys.executable, '-c', child, json.dumps(config.to_dict(), default=str), str(media.db_path)]
+  # This synthetic activation has no committed restore journal. A new app
+  # cannot start under that selector. A separately launched owner must still
+  # prove readiness for the same on-disk projection and enrolled source.
+  refused = subprocess.run(command, capture_output=True, text=True, timeout=20)
+  assert refused.returncode != 0 and 'replacement_identity_unverified' in refused.stderr, refused.stderr
+  result = subprocess.run(
+   command, env={**os.environ, 'TLDW_CONFIG_PATH': str(reader_config)},
+   capture_output=True, text=True, timeout=20,
+  )
   assert result.returncode==0,result.stderr
   assert 'reopened from durable proof' in result.stdout
   print('retired and reopened');sys.exit(0)

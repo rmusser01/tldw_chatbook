@@ -7,8 +7,11 @@ from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
 from Tests.Agents.test_agent_worktree_confirmed_recovery import work as _work
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app
 
 work = _work
+
+pytestmark = pytest.mark.bootstrap_profile
 
 from tldw_chatbook.UI.Screens.chat_screen_state import TaskResumeState
 from tldw_chatbook.Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
@@ -35,6 +38,15 @@ def payload(round_id="round-1"):
     }
 
 
+async def _until(pilot, ready):
+    """The card mounts on first use and fills after its next refresh."""
+    for _ in range(200):
+        if ready():
+            return
+        await pilot.pause(0.03)
+    raise AssertionError("the card never reached the expected state")
+
+
 @pytest.mark.asyncio
 async def test_card_plain_text_and_immutable_old_button():
     app = CardApp()
@@ -43,7 +55,7 @@ async def test_card_plain_text_and_immutable_old_button():
         state = TaskResumeState()
         state.pending_worktree_merge = payload()
         cards.sync_state(state)
-        await pilot.pause()
+        await _until(pilot, lambda: app.query(".worktree-allow"))
         assert cards.display
         card = cards.query_one("#chat-worktree-confirm-card")
         assert card.display
@@ -53,19 +65,22 @@ async def test_card_plain_text_and_immutable_old_button():
         assert "\\x1b" in str(card.query_one("#worktree-source", Static).render())
         old = card.query_one(".worktree-allow", Button)
         card.post_message(Button.Pressed(old))
-        await pilot.pause()
+        await _until(pilot, lambda: app.decisions)
         assert app.decisions == [("round-1", True)]
         cards.sync_state(state)
         await pilot.pause()
         assert old.disabled
         state.pending_worktree_merge = payload("round-2")
         cards.sync_state(state)
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: [b.request_id for b in app.query(".worktree-deny")] == ["round-2"],
+        )
         card.post_message(Button.Pressed(old))
         await pilot.pause()
         assert app.decisions == [("round-1", True)]
         card.query_one(".worktree-deny", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: len(app.decisions) == 2)
         assert app.decisions[-1] == ("round-2", False)
 
 
@@ -223,11 +238,12 @@ async def test_reopened_record_manual_action_uses_real_controller_card_and_git(
     runtime = ConsoleRuntime(app)
     app.console_runtime = runtime
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime._worktree_recovery = helper
     try:
         async with app.run_test(size=(100, 35)) as pilot:
-            controller.app = app
+            bind_app(controller, app)
             generation = runtime.attach_view(app)
             runtime.finish_view_reconciliation(app, generation)
             controller.set_pending_worktree_merge = lambda value: app.query_one(
@@ -498,6 +514,7 @@ async def test_controller_bridge_turn_child_write_visible_confirmation(
     app = TurnApp()
     runtime = ConsoleRuntime(app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.set_agent_bridge(bridge)
     submit = None
@@ -567,6 +584,28 @@ async def test_controller_bridge_turn_child_write_visible_confirmation(
 )
 async def test_controller_previews_match_live_worktree_schemas(
     work, monkeypatch, surface, inbox_state, fleet_size, chat_create_hooks
+):
+    await _assert_previews_match_send(
+        work, monkeypatch, surface, inbox_state, fleet_size, chat_create_hooks
+    )
+
+
+@pytest.mark.asyncio
+async def test_temporary_chat_previews_match_the_send(work, monkeypatch):
+    """A temporary chat's run opens its inbox after it plans (a fleet of one)."""
+    await _assert_previews_match_send(
+        work, monkeypatch, True, "unopened", 1, (True, True), temporary=True
+    )
+
+
+async def _assert_previews_match_send(
+    work,
+    monkeypatch,
+    surface,
+    inbox_state,
+    fleet_size,
+    chat_create_hooks,
+    temporary=False,
 ):
     import asyncio
     from types import SimpleNamespace
@@ -644,7 +683,9 @@ async def test_controller_previews_match_live_worktree_schemas(
     store = persisted_console_store(
         db_path=Path(db.db_path_str).parent / "chat.db", workspace_registry=registry
     )
-    session = store.create_session(title="Child confirmation", workspace_id="workspace")
+    session = store.create_session(
+        title="Child confirmation", workspace_id="workspace", ephemeral=temporary
+    )
     binding = WorkspaceRuntimeBinding(
         workspace_id="workspace",
         binding_id="binding",
@@ -718,11 +759,19 @@ async def test_controller_previews_match_live_worktree_schemas(
     )
     runtime = ConsoleRuntime(app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.set_agent_bridge(bridge)
     if inbox_state != "unopened":
         from tldw_chatbook.Agents.fleet_messages import MessageIdentity
 
+        if inbox_state == "queued":
+            # Reports wait in a saved chat's own queue (ADR-199); a live queue
+            # filled before the chat is saved never becomes it.
+            assert store.persist_session_if_needed(session.id)
+            store.prepare_progress_inbox(
+                session.id, message_store=bridge.message_store
+            )
         owner_id = store.progress_owner_id(session.id)
         inbox = bridge.message_store.open_inbox(owner_id)
         if inbox_state == "queued":
@@ -798,8 +847,8 @@ async def test_controller_previews_match_live_worktree_schemas(
             assert ("shell_exec" in names) is (inbox_state == "queued")
             assert "virtual_cli" in names
             assert "spawn_subagent" in names
-            assert ("fork_chat" in names) is all(chat_create_hooks)
-            assert ("new_chat" in names) is all(chat_create_hooks)
+            # ADR-219: offered without a view too; a remembered grant needs no card.
+            assert {"fork_chat", "new_chat"} <= names
             assert ("merge_agent_worktree" in names) is (surface and fleet_size > 1)
             assert ("discard_agent_worktree" in names) is (surface and fleet_size > 1)
     finally:

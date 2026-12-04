@@ -177,3 +177,138 @@ def test_app_import_excludes_docling_and_torchvision(tmp_path: Path) -> None:
         f"docling/torchvision leaked into sys.modules just from importing "
         f"tldw_chatbook.app: {payload['loaded']}"
     )
+
+
+def test_settings_modules_import_without_reading_config(tmp_path: Path) -> None:
+    """TASK-36945.3 AC#3: importing the modules that used to read settings at
+    import time (Document/PDF processing libs, optional_deps, rag_service, app)
+    must not read settings or open the config file.
+
+    ``tldw_chatbook.config`` itself loads the config on import, and other
+    transitive imports (Chunk_Lib) read settings too, so ``tldw_chatbook.config``
+    is imported first and the recorder counts only reads made from module-level
+    code (or a function called directly from it) of the five modules.
+    """
+
+    result = _run_isolated_python(
+        tmp_path,
+        f"""
+        import builtins, io, json, sys
+        import tldw_chatbook.config as cfg
+
+        FIVE = ("Document_Processing_Lib.py", "PDF_Processing_Lib.py",
+                "optional_deps.py", "rag_service.py", "tldw_chatbook/app.py")
+        def from_five():
+            f = sys._getframe(2)
+            while f is not None and ("importlib" in f.f_code.co_filename
+                                     or f.f_code.co_filename.endswith("tldw_chatbook/config.py")):
+                f = f.f_back
+            return f is not None and f.f_code.co_filename.endswith(FIVE)
+
+        reads = []
+        for name in ("load_settings", "get_cli_setting", "get_cli_config_value",
+                     "load_cli_config_and_ensure_existence"):
+            orig = getattr(cfg, name, None)
+            if orig is None:
+                continue
+            def make(orig, name):
+                def wrapper(*a, **k):
+                    if from_five():
+                        reads.append(name)
+                    return orig(*a, **k)
+                return wrapper
+            setattr(cfg, name, make(orig, name))
+
+        real_open = builtins.open
+        def rec_open(file, *a, **k):
+            if str(file).endswith("config.toml") and from_five():
+                reads.append("open:" + str(file))
+            return real_open(file, *a, **k)
+        builtins.open = rec_open
+        io.open = rec_open
+
+        import tldw_chatbook.Local_Ingestion.Document_Processing_Lib
+        import tldw_chatbook.Local_Ingestion.PDF_Processing_Lib
+        import tldw_chatbook.Utils.optional_deps
+        import tldw_chatbook.RAG_Search.simplified.rag_service
+        import tldw_chatbook.app
+        print(json.dumps(reads))
+        """,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == []
+
+
+def test_use_time_settings_reads_propagate_recovery_required() -> None:
+    """TASK-36945.3: the real accessor and guard raise through the use-time reads.
+
+    This file is NOT on ``keep_bootstrap_profile``, so the per-test sandbox
+    re-selects the config away from the one the participant was bound to, and
+    the guarded read raises ``raw_source_selection_changed``. Nothing is
+    patched: a swallowed read (``except Exception``) would turn this red.
+    """
+    import pytest
+
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Local_Ingestion import Document_Processing_Lib as doc_lib
+    from tldw_chatbook.RAG_Search.simplified import rag_service
+
+    with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
+        rag_service._rag_const("MAX_CITATION_MATCHES")
+    with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
+        doc_lib._document_chunk_defaults()
+
+
+def test_every_rag_service_setting_has_a_reader() -> None:
+    """TASK-38727: a ``[rag.service]`` table entry nothing reads has no effect.
+
+    Source scan, no import: every ``_RAG_SERVICE_CONSTANTS`` name must be read
+    through ``_rag_const("NAME")`` or as a ``rag_service.NAME`` attribute
+    (the module ``__getattr__``). A same-named constant defined elsewhere is
+    not a read: ``vector_store.py``'s own ``MIN_SYSTEM_MEMORY_MB`` never saw
+    the setting.
+    """
+    import ast
+
+    package = REPO_ROOT / "tldw_chatbook"
+    service = package / "RAG_Search" / "simplified" / "rag_service.py"
+    table = next(
+        node.value
+        for node in ast.parse(service.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and any(
+            getattr(t, "id", None) == "_RAG_SERVICE_CONSTANTS" for t in node.targets
+        )
+    )
+    names = {key.value for key in table.keys}
+    # AST, not a regex over the text: a comment or docstring naming a setting
+    # is not a read.
+    read: set[str] = set()
+    for path in package.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "_rag_const" not in text and "rag_service" not in text:
+            continue  # parsing all 3,000+ files takes about 10 s
+        for node in ast.walk(ast.parse(text)):
+            if (
+                isinstance(node, ast.Call)
+                and "_rag_const"
+                in (
+                    getattr(node.func, "id", None),
+                    getattr(node.func, "attr", None),
+                )
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                read.add(node.args[0].value)
+            elif isinstance(node, ast.Attribute):
+                base = node.value
+                if (isinstance(base, ast.Name) and base.id == "rag_service") or (
+                    isinstance(base, ast.Attribute) and base.attr == "rag_service"
+                ):
+                    read.add(node.attr)
+    assert names and not names - read, (
+        f"[rag.service] settings nothing reads: {sorted(names - read)}. Read each "
+        "where it tunes the code, or delete its row and any docs that mention it."
+    )

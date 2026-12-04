@@ -14,7 +14,7 @@ users know it by more than one name.
 
 from __future__ import annotations
 
-from .settings_config_models import SettingsCategoryId
+from ...state.settings_config_models import SettingsCategoryId
 
 #: Library reader destinations rendered as per-destination Items pane/width
 #: rows on the Appearance category (shared with settings_screen).
@@ -208,7 +208,7 @@ SPEECH_TTS_PROVIDER_FORM_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
 
 def _speech_provider_form_entries() -> tuple[tuple[str, str], ...]:
     """Index rows for every TTS provider configure form (finding 5)."""
-    from .settings_speech_tts import TTS_PROVIDER_LABELS
+    from ..Speech.settings_speech_tts import TTS_PROVIDER_LABELS
 
     entries: list[tuple[str, str]] = []
     for provider_id, fields in SPEECH_TTS_PROVIDER_FORM_FIELDS.items():
@@ -282,17 +282,18 @@ def build_field_search_index() -> None:
     Clears first (review cleanup): plain ``update()`` could never remove a
     stale category's rows on a rebuild.
     """
+    from ...Chat.provider_catalog import provider_display_name
     from ...LLM_Provider_Catalog.model_catalog_settings import (
         AUTO_REFRESH_PROVIDER_LIST_KEYS,
     )
-    from .settings_image_gen_defaults import (
+    from ..Settings_Modules.settings_image_gen_defaults import (
         _GLOBAL_FLOAT_FIELD_SPECS as _imagegen_float_specs,
         _GLOBAL_INT_FIELD_SPECS as _imagegen_int_specs,
         BACKEND_LABELS as _imagegen_backend_labels,
         FIELD_SCHEMA as _imagegen_field_schema,
     )
     from .settings_storage_defaults import STORAGE_FIELD_LABELS as _labels
-    from .settings_video_gen_defaults import (
+    from ..Settings_Modules.settings_video_gen_defaults import (
         _GLOBAL_INT_FIELD_SPECS as _videogen_int_specs,
         BACKEND_LABELS as _videogen_backend_labels,
         FIELD_SCHEMA as _videogen_field_schema,
@@ -301,6 +302,16 @@ def build_field_search_index() -> None:
     FIELD_SEARCH_INDEX.clear()
     FIELD_SEARCH_INDEX.update(
         {
+            SettingsCategoryId.HOOKS: (
+                ("settings-hooks-enabled", "Enable Console hooks"),
+                ("settings-hooks-list", "Hook definitions and permissions"),
+                ("settings-hooks-row-enabled", "Enable hook"),
+                ("settings-hooks-event", "Hook lifecycle event"),
+                ("settings-hooks-command", "Hook command JSON argument array"),
+                ("settings-hooks-matcher", "Hook tool matcher glob"),
+                ("settings-hooks-timeout", "Hook timeout seconds"),
+                ("settings-hooks-review", "Review saved hook permissions"),
+            ),
             SettingsCategoryId.CONSOLE_BEHAVIOR: (
                 (
                     "settings-console-show-model-thinking",
@@ -346,6 +357,8 @@ def build_field_search_index() -> None:
                     "settings-console-sidechat-prompt-template",
                     "More Details prompt",
                 ),
+                # TASK-33002.1: the field table's label, then older names.
+                ("settings-console-context-budget-mode", "Budget strategy"),
                 (
                     "settings-console-context-budget-mode",
                     "Conversation budget strategy",
@@ -369,6 +382,7 @@ def build_field_search_index() -> None:
                     "settings-console-context-target-percent",
                     "Reduce conversation to (%)",
                 ),
+                ("settings-console-context-target-percent", "Reduce context to (%)"),
                 (
                     "settings-console-context-summary-max-tokens",
                     "Summary response max tokens",
@@ -381,6 +395,8 @@ def build_field_search_index() -> None:
                     "settings-console-context-carry-forward-mode",
                     "Keep after compaction",
                 ),
+                # Capture finding 12: its button sits in a labelled row now.
+                ("settings-console-context-edit-summary-prompt", "Summary prompt"),
                 # TASK-23109 completion sweep: labels mirror the rendered rows.
                 (
                     "settings-console-exchange-capture-enabled",
@@ -407,15 +423,13 @@ def build_field_search_index() -> None:
                 ),
                 ("settings-console-agent-max-model-turns", "Model turns (backstop)"),
                 ("settings-console-agent-max-steps", "Steps (backstop)"),
-                (
-                    "settings-console-default-user-display-name",
-                    "Default chat display name",
-                ),
+                ("settings-console-default-user-display-name", "Chat display name"),
                 ("settings-console-default-streaming", "Streaming"),
                 ("settings-console-default-temperature", "Temperature"),
                 ("settings-console-default-top-p", "Top P"),
                 ("settings-console-default-min-p", "Min P"),
                 ("settings-console-default-top-k", "Top K"),
+                ("settings-console-default-max-tokens", "Max tokens"),
                 ("settings-console-default-max-tokens", "Response max tokens"),
                 ("settings-console-default-seed", "Seed"),
                 ("settings-console-default-presence-penalty", "Presence penalty"),
@@ -423,7 +437,9 @@ def build_field_search_index() -> None:
                 ("settings-console-default-reasoning-effort", "Reasoning effort"),
                 ("settings-console-default-reasoning-summary", "Reasoning summary"),
                 ("settings-console-default-verbosity", "Verbosity"),
+                ("settings-console-default-thinking-effort", "Thinking"),
                 ("settings-console-default-thinking-effort", "Thinking effort"),
+                ("settings-console-default-thinking-budget-tokens", "Thinking budget"),
                 (
                     "settings-console-default-thinking-budget-tokens",
                     "Thinking budget tokens",
@@ -443,16 +459,34 @@ def build_field_search_index() -> None:
                     "settings-console-background-effect-fps",
                     "Background effect frame rate",
                 ),
-                # Review finding 5: bare Button toggle with no labeled row --
-                # invisible to the drift guard's heuristic, indexed by hand.
+                # TASK-18925: the OS-notifications group's four toggles,
+                # indexed like the background-effects rows above them.
+                ("settings-console-os-notifications-enabled", "OS notifications"),
+                (
+                    "settings-console-os-notifications-enabled",
+                    "Enable OS notifications",
+                ),
+                (
+                    "settings-console-os-notifications-run-finished",
+                    "Notify run finished",
+                ),
+                ("settings-console-os-notifications-run-failed", "Notify run failed"),
+                (
+                    "settings-console-os-notifications-needs-approval",
+                    "Notify needs approval",
+                ),
+                # Review finding 5: a toggle with no labeled row (a Checkbox
+                # since capture finding 12), indexed by hand.
                 (
                     "settings-console-remote-images-toggle",
                     "Render images linked in assistant replies",
                 ),
+                ("settings-console-remote-images-toggle", "Render linked images"),
                 ("settings-console-remote-images-toggle", "Remote images"),
             ),
             SettingsCategoryId.APPEARANCE: (
-                ("settings-appearance-theme", "Theme"),
+                # TASK-32948: read-only row; its button opens the picker.
+                ("settings-appearance-open-theme", "Theme"),
                 ("settings-appearance-palette-theme-limit", "Palette limit (themes)"),
                 ("settings-appearance-font-size", "Web font size (px)"),
                 ("settings-appearance-density", "Density"),
@@ -503,16 +537,20 @@ def build_field_search_index() -> None:
                 ),
             ),
             SettingsCategoryId.PROVIDERS_MODELS: (
-                ("settings-provider-value", "Provider"),
+                # TASK-33007.2: the one-row Provider control; the Select
+                # behind it is a hidden adapter.
+                ("settings-provider-search", "Provider"),
                 ("settings-provider-api-mode", "API mode"),
                 (
                     "settings-provider-api-mode",
                     "api_settings.<provider>.api_mode",
                 ),
-                ("settings-model-value", "Model"),
+                # TASK-33007.3: the picker's field; the Input behind it is a
+                # hidden adapter holding the model id.
+                ("model-search-picker-input", "Model"),
                 ("settings-provider-endpoint-value", "Endpoint"),
                 ("settings-provider-api-key", "API key"),
-                ("settings-provider-credential-env-var", "Credential env var"),
+                ("settings-provider-credential-env-var", "Env var"),
                 ("settings-model-context-window", "Model context window tokens"),
                 # TASK-23109 completion sweep: model-catalog refresh controls.
                 (
@@ -526,11 +564,11 @@ def build_field_search_index() -> None:
                     for entry in (
                         (
                             f"settings-mc-auto-{provider.lower()}",
-                            f"{provider} auto-refresh model list",
+                            f"{provider_display_name(provider)} auto-refresh model list",
                         ),
                         (
                             f"settings-mc-write-{provider.lower()}",
-                            f"{provider} save fetched models to config",
+                            f"{provider_display_name(provider)} save fetched models to config",
                         ),
                     )
                 ),
@@ -539,6 +577,7 @@ def build_field_search_index() -> None:
                 ("settings-model-profile-top-p", "Top P"),
                 ("settings-model-profile-min-p", "Min P"),
                 ("settings-model-profile-top-k", "Top K"),
+                ("settings-model-profile-max-tokens", "Max tokens"),
                 ("settings-model-profile-max-tokens", "Response max tokens"),
                 ("settings-model-profile-seed", "Seed"),
                 ("settings-model-profile-presence-penalty", "Presence penalty"),
@@ -546,13 +585,19 @@ def build_field_search_index() -> None:
                 ("settings-model-profile-reasoning-effort", "Reasoning effort"),
                 ("settings-model-profile-reasoning-summary", "Reasoning summary"),
                 ("settings-model-profile-verbosity", "Verbosity"),
+                ("settings-model-profile-thinking-effort", "Thinking"),
                 ("settings-model-profile-thinking-effort", "Thinking effort"),
+                ("settings-model-profile-thinking-budget-tokens", "Thinking budget"),
                 (
                     "settings-model-profile-thinking-budget-tokens",
                     "Thinking budget tokens",
                 ),
                 ("settings-model-profile-thinking-budget-tokens", "Think budget"),
                 ("settings-model-profile-streaming", "Streaming"),
+                # TASK-33007.6: the Prompt-cache snapshots disclosure's fields
+                # (ADR-119); '/' opens the closed disclosure it lands in.
+                ("settings-snapshot-enabled", "Enable prompt-cache snapshots"),
+                ("settings-snapshot-keep", "Snapshot keep count"),
             ),
             SettingsCategoryId.SPEECH_TTS: (
                 ("settings-speech-default-provider", "Default TTS Provider"),
@@ -605,6 +650,10 @@ def build_field_search_index() -> None:
                 for name, label in _labels.items()
             ),
             SettingsCategoryId.PRIVACY_SECURITY: (
+                # TASK-34100.4: the Encryption card's password-gated actions.
+                ("settings-encryption-enable", "Encrypt API keys"),
+                ("settings-encryption-change", "Change master password"),
+                ("settings-encryption-disable", "Turn off encryption"),
                 ("settings-raw-cli-permitted", "Allow raw CLI host access"),
             ),
             SettingsCategoryId.NETWORK: (
@@ -629,7 +678,7 @@ def build_field_search_index() -> None:
                 (
                     "settings-library-rag-assistant-access-default",
                     # TASK-25732: one noun for this permission everywhere --
-                    # the Console chip says "Agent blocked", and "Assistant"
+                    # the Console chip says "Agent access off", and "Assistant"
                     # already names the persona in that same status strip.
                     "Agent Library access",
                 ),
@@ -650,6 +699,8 @@ def build_field_search_index() -> None:
                 ("settings-splash-animation-speed", "Animation speed"),
             ),
             SettingsCategoryId.THEME: (
+                # TASK-32948: searching "theme" lands on the picker list.
+                ("settings-theme-list", "Theme"),
                 ("settings-theme-name", "Theme name"),
                 ("settings-theme-dark-mode", "Dark theme"),
                 ("settings-theme-color-primary", "Primary color"),
@@ -710,6 +761,15 @@ def build_field_search_index() -> None:
                 ),
             ),
         }
+    )
+    # TASK-33003.14: Console Behavior's generation fallbacks carry Providers &
+    # Models' labels, and Providers & Models wins the tie, so each also answers
+    # to its section's name: '/fallback temperature' lands on the fallback.
+    console = FIELD_SEARCH_INDEX[SettingsCategoryId.CONSOLE_BEHAVIOR]
+    FIELD_SEARCH_INDEX[SettingsCategoryId.CONSOLE_BEHAVIOR] = console + tuple(
+        (field_id, f"Global fallback {label}")
+        for field_id, label in console
+        if field_id.startswith("settings-console-default-")
     )
 
 

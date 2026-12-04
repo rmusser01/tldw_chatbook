@@ -14,6 +14,7 @@ from textual.widgets import Button, Static
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSettingsReadiness,
     ConsoleSettingsSummaryState,
+    readiness_words,
 )
 from tldw_chatbook.Widgets.Console.console_bounded_section import (
     ConsoleBoundedSection,
@@ -47,13 +48,17 @@ _BLOCKER_COPY = {
     "provider_unsupported": "provider is not supported",
     "provider_configuration_invalid": "review provider settings",
     "endpoint_invalid": "invalid base URL",
-    "endpoint_not_saved": "save the endpoint in Conversation settings",
+    "endpoint_not_saved": "save the endpoint in Chat settings",
     "credential_missing": "missing API key",
     "credential_rejected": "credential was rejected",
     "model_missing": "choose a model",
     "endpoint_unreachable": "endpoint unreachable",
     "active_run": "current run is active",
     "readiness_unknown": "review provider settings",
+    # TASK-34100.2 AC#2: model-level blockers.
+    "capacity_exhausted": "replies fill this model's whole context window",
+    "key_rejected_on_send": "the API key was rejected on the last message",
+    "model_unavailable": "the provider could not find this model",
 }
 _RECOVERY_COPY = {
     "select_provider": (
@@ -79,7 +84,7 @@ _RECOVERY_COPY = {
     "save_endpoint": (
         "Configure endpoint",
         "console",
-        "Save the provider endpoint in Conversation settings",
+        "Save the provider endpoint in Chat settings",
     ),
     "configure_credential": (
         "Configure API key",
@@ -93,13 +98,20 @@ _RECOVERY_COPY = {
     ),
     "retry_connection": (
         "Retry connection",
-        "console",
-        "Retry the provider connection",
+        "retry",
+        "Test the provider connection again",
     ),
     "wait_for_active_run": (
         "Run active",
         "hidden",
         "Wait for the current run to finish",
+    ),
+    # TASK-34100.2 AC#2: Conversation settings hold the model and the
+    # response maximum, the two inputs that size the reply reservation.
+    "adjust_model_limits": (
+        "Fix model limits",
+        "console",
+        "Lower the response maximum or choose another model",
     ),
 }
 _ENDPOINT_COPY = {
@@ -151,10 +163,9 @@ def build_console_readiness_presentation(
         "expired": "Claude subscription credential expired — log in with Claude Code",
         "missing": "Claude subscription credential missing — log in with Claude Code",
     }.get(readiness.subscription_status)
+    # TASK-33005.3 (spec §5): the one readiness word, as on every surface.
+    primary = readiness_words(readiness)
     if readiness.operability == "ready_to_send":
-        primary = "Ready to send"
-        if readiness.credential == "present_unverified":
-            primary += " — credential not verified"
         detail = "A send attempt is permitted with these settings."
         action = ("Configure", "hidden", "Configure Console settings")
     else:
@@ -163,8 +174,15 @@ def build_console_readiness_presentation(
             blocker_copy = subscription_copy or f"API key missing for {provider}"
         elif readiness.blocker == "credential_rejected":
             blocker_copy = f"{provider} {blocker_copy}"
-        primary = f"Not ready — {blocker_copy}"
-        detail = f"Provider setup needed: {blocker_copy}"
+        # TASK-33620.4: an active run (the settings modal's mutation gate) is
+        # a run-state fact, never "Provider setup needed".
+        detail = (
+            "Settings changes wait for the current run to finish."
+            if readiness.blocker == "active_run"
+            else f"Model not ready: {blocker_copy}"
+            if readiness.blocker in {"capacity_exhausted", "model_unavailable"}
+            else f"Provider setup needed: {blocker_copy}"
+        )
         action = _RECOVERY_COPY.get(
             readiness.recovery_action,
             ("Review settings", "console", "Review this Console session's settings"),
@@ -192,13 +210,15 @@ def build_console_readiness_presentation(
             action = (
                 "Configure endpoint",
                 "console",
-                f"Save the {provider} endpoint in Conversation settings",
+                f"Save the {provider} endpoint in Chat settings",
             )
 
     credential_value = {
         "missing": "Missing",
         "not_required": "Not required",
         "authenticated": "Authenticated",
+        # The listing accepted the key; generation is its own row.
+        "listing_accepted": "Accepted by model listing",
         "present_unverified": "Present — not verified",
     }[readiness.credential]
     if readiness.subscription_status == "pending":
@@ -291,6 +311,15 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         No-ops when ``state`` equals the currently-applied snapshot
         (task-280: the Console 0.2s tick calls this unconditionally).
 
+        TASK-36012: a send's start and end change one or two facts, and every
+        row used to be re-written (each ``Static.update`` a whole-screen
+        layout) and the action button re-sized, whose ``height=None`` reset
+        lays out even when nothing changes. Unchanged rows keep their copy; a
+        changed row repaints without a layout, because ``.console-settings-row``
+        fixes its box (one row, fill width, nowrap with an ellipsis); and the
+        button is re-sized only when its label, the one input its size reads,
+        changes. A row shown or hidden still lays out through ``display``.
+
         Args:
             state: Latest settings-summary display state.
 
@@ -303,7 +332,8 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         try:
             for widget_id, value in self._body_row_values():
                 row = self.query_one(f"#{widget_id}", Static)
-                row.update(value)
+                if type(row.content) is not str or row.content != value:
+                    row.update(value, layout=False)
                 row.display = bool(value)
             button = self.query_one("#console-settings-open", Button)
         except NoMatches:
@@ -311,9 +341,15 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
             self.call_after_refresh(self._request_section_reconcile)
             return
 
-        button.label = self._action_label()
+        label = self._action_label()
+        label_changed = button.label.plain != label
+        if label_changed:
+            button.label = label
+        if label_changed or button.styles.inline.has_rule("height") or any(
+            name.startswith("h-") and name != "h-1" for name in button.classes
+        ):
+            self._apply_button_sizing(button)
         button.tooltip = self._action_tooltip()
-        self._apply_button_sizing(button)
         self.call_after_refresh(self._request_section_reconcile)
 
     def _apply_button_sizing(self, button: Button) -> None:
@@ -324,17 +360,18 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
             ),
             CONSOLE_SETTINGS_BUTTON_MAX_WIDTH,
         )
-        button.remove_class(*(name for name in button.classes if name.startswith("w-")))
+        button.set_classes(
+            {name for name in button.classes if not name.startswith(("w-", "h-"))}
+            | {"h-1", "m-0"}
+        )
         # ds-runtime: Action-label text length determines the bounded button width.
         button.set_styles(width=button_width)
         button.styles.min_width = button_width
         button.styles.max_width = button_width
-        button.remove_class(*(name for name in button.classes if name.startswith("h-")))
-        button.set_styles(height=None)
-        button.add_class("h-1")
+        if button.styles.inline.has_rule("height"):
+            button.set_styles(height=None)
         button.styles.min_height = CONSOLE_SETTINGS_ROW_HEIGHT
         button.styles.max_height = CONSOLE_SETTINGS_ROW_HEIGHT
-        button.add_class("m-0")
 
     @staticmethod
     def _row_text(value: str | None) -> str:
@@ -451,7 +488,7 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         header.styles.max_height = CONSOLE_SETTINGS_ROW_HEIGHT
         with header:
             title = Static(
-                "Conversation settings",
+                "Chat settings",
                 id="console-settings-title",
                 classes="destination-section console-settings-title",
             )

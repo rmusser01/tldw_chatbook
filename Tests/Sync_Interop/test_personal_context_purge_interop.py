@@ -74,6 +74,7 @@ from tldw_chatbook.Sync_Interop.local_first_sync_service import LocalFirstSyncSe
 from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
 
 REVISION = "d47a545c4be1d282cab3d0fcb9f64380ace0d0d0"
+CURRENT_DEV_BASE = "5fa43123456383e31e949d80b95891f5fa9b0a39"
 pytestmark = [
     pytest.mark.asyncio,
     pytest.mark.loopback_network,
@@ -153,11 +154,15 @@ def peer(tmp_path_factory):
     git = shutil.which("git")
     docker = shutil.which("docker")
     assert git and docker, "git and Docker are required for the isolated peer"
-    assert _run([git, "rev-parse", "HEAD"], cwd=root) == REVISION
+    candidate_revision = os.environ.get("TLDW_PURGE_INTEROP_SERVER_REVISION")
+    assert _run([git, "rev-parse", "HEAD"], cwd=root) == (candidate_revision or REVISION)
+    if candidate_revision is not None:
+        _run([git, "merge-base", "--is-ancestor", CURRENT_DEV_BASE, candidate_revision], cwd=root)
     assert not _run([git, "status", "--porcelain", "--untracked-files=no"], cwd=root)
     reference_before = _reference_snapshot(root, git)
 
     def check_reference():
+        assert _run([git, "rev-parse", "HEAD"], cwd=root) == (candidate_revision or REVISION)
         assert not _run(
             [git, "status", "--porcelain", "--untracked-files=no"], cwd=root
         )
@@ -425,7 +430,7 @@ async def linked(peer, installation, record_factory, tmp_path):
             "authenticated_principal_id": principal,
         }
         server = ServerSyncService.from_server_context_provider(
-            provider, state_repository=state
+            provider, state_repository=state, purge_ack_signer=wrapping.sign_purge_ack,
         )
         link = PersonalContextLinkService(
             personal_context_service=profile,
@@ -735,6 +740,17 @@ def _assert_ack(case):
     )
 
 
+def _assert_server_history(case, *, shredded: bool):
+    if os.environ.get("TLDW_PURGE_INTEROP_SERVER_REVISION") is None:
+        return
+    stored = case.peer.inspect(case.binding)
+    assert stored["signed_purge_history_shredded"] is shredded
+    if shredded:
+        assert stored["retained_profile_payloads"] == 0
+    else:
+        assert stored["retained_profile_payloads"] > 0
+
+
 @pytest.mark.parametrize(
     "mutation",
     (
@@ -795,12 +811,14 @@ async def test_ack_oracle_requires_independent_wire_and_cursor_evidence(mutation
 
 async def test_server_generated_purge_cleanup_ack_round_trip(linked):
     receipt = await _purge(linked)
+    _assert_server_history(linked, shredded=False)
     assert linked.peer.inspect(linked.binding)["acknowledgments"]["domain_acks"] == {}
     assert (await linked.coordinator.check_server_deletion()).state == "acknowledged"
     committed = linked.journal().receipt
     assert committed.client_envelope_id == receipt["barrier_envelope_id"]
     assert committed.envelope_id != committed.client_envelope_id
     _assert_ack(linked)
+    _assert_server_history(linked, shredded=True)
 
 
 async def test_archived_dataset_without_activation_delivers_only_purge(linked):
@@ -814,6 +832,7 @@ async def test_archived_dataset_without_activation_delivers_only_purge(linked):
     )
     assert all("personal_context_activation_epoch" not in item[2] for item in pulls)
     _assert_ack(linked)
+    _assert_server_history(linked, shredded=True)
 
 
 async def test_duplicate_delivery_and_lost_ack_do_not_recreate_profile(linked):
@@ -850,6 +869,7 @@ async def test_duplicate_delivery_and_lost_ack_do_not_recreate_profile(linked):
     assert (await linked.coordinator.check_server_deletion()).state == "acknowledged"
     linked.assert_erased()
     _assert_ack(linked)
+    _assert_server_history(linked, shredded=True)
 
 
 @pytest.mark.parametrize("wait_failures", [0, 2, 3])

@@ -27,6 +27,8 @@ from ...Library.library_shell_state import (
     LIBRARY_DELETE_SELECTED_TOOLTIP,
     LIBRARY_EXPORT_SELECTED_DISABLED_TOOLTIP,
     LIBRARY_EXPORT_SELECTED_TOOLTIP,
+    LIBRARY_NOTES_SELECT_ACTIONS_DISABLED_TOOLTIP,
+    LIBRARY_NOTES_SELECT_ACTIONS_TOOLTIP,
     LIBRARY_ANALYZE_SELECTED_DISABLED_TOOLTIP,
     LIBRARY_ANALYZE_SELECTED_TOOLTIP,
     LIBRARY_REVIEW_SELECTED_DISABLED_TOOLTIP,
@@ -52,10 +54,71 @@ from ...Widgets.Library import (
     LibraryStudyHandoffCanvas,
 )
 from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback
-from .screen_constants import _LIBRARY_LIST_ROW_CLASSES
+from .screen_constants import (
+    LIBRARY_NOTES_SOURCE_FILES,
+    _LIBRARY_LIST_ROW_CLASSES,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+
+    from .library_media_controller import LibraryMediaController
+
+
+def _restore_library_media_focus(
+    controller: LibraryMediaController,
+    previous: str | None,
+    dependencies: dict[str, Any],
+) -> None:
+    """Restore captured Media focus through the exact programmatic target marker."""
+    if previous is None:
+        return
+    if controller._library_pending_list_entry_focus or (
+        controller._library_media_find_focus_pending
+    ):
+        return
+    focused = controller.focused
+    if focused is not None and not focused.has_class(
+        dependencies["LIBRARY_ADAPTIVE_READER_GRIP_CLASS"]
+    ):
+        return
+    try:
+        target = controller.query_one(previous, dependencies["Widget"])
+    except (dependencies["NoMatches"], dependencies["QueryError"]):
+        # The widget itself is gone (a row the write removed, the Find
+        # bar a mode switch closed): the list entry is the honest
+        # landing spot -- never the grip Textual would pick.
+        controller._focus_library_list_entry()
+        return
+    if not target.focusable:
+        # Same failure, quieter: ``Screen.set_focus`` NO-OPS on a widget
+        # whose ``focusable`` is False, so treating this as success left
+        # focus on the grip. The media canvas and the viewer both
+        # compose gated actions disabled (Select all / Clear / Export /
+        # Analyze / Delete, Find, Generate) and those gates flip on
+        # exactly the recompose this seam wraps, so a captured id can
+        # come back unfocusable (review I1).
+        controller._focus_library_list_entry()
+        return
+    if target is focused:
+        return
+    # ``scroll_visible=False``: this seam restores FOCUS, never scroll
+    # position -- Media owns that separately (the stored viewer-return
+    # restore, and the wheel gesture that CANCELS it). Once the screen-
+    # level hook made this run after every whole-screen recompose, the
+    # default ``scroll_visible=True`` re-scrolled the focused row back
+    # into view and reinstated exactly the restore the user's wheel had
+    # just cancelled (``test_compact_media_viewer_back_wheel_scroll_
+    # cancels_stored_restore``, scroll_y 45 where the pin wants 0).
+    controller._library_notes_programmatic_focus_target = target
+    try:
+        controller.set_focus(target, scroll_visible=False)
+    finally:
+        if (
+            controller.focused is not target
+            and controller._library_notes_programmatic_focus_target is target
+        ):
+            controller._library_notes_programmatic_focus_target = None
 
 
 def _move_library_list_row_focus(focused: Widget | None, key: str) -> bool:
@@ -88,9 +151,43 @@ def _move_library_list_row_focus(focused: Widget | None, key: str) -> bool:
         return False
     if not any(focused.has_class(name) for name in _LIBRARY_LIST_ROW_CLASSES):
         return False
+    target = _adjacent_library_list_row(focused, key)
+    if target is not None:
+        # TASK-34000.7: reveal the row minimally, not centred. ``focus()``'s
+        # own path is ``Screen.set_focus(scroll_visible=True)`` ->
+        # ``scroll_to_center``, which jumps the list half a pane at every
+        # edge of a Down/Up walk (measured 7 rows per step at 160x45).
+        # ``scroll_visible`` scrolls each ancestor only as far as the row
+        # needs -- one press, one row, like ListView/OptionList -- and it is
+        # the no-op it always was when the row is already on screen.
+        target.focus(scroll_visible=False)
+        target.scroll_visible(animate=False, immediate=True)
+    return True
+
+
+def _adjacent_library_list_row(focused: Widget | None, key: str) -> Widget | None:
+    """The row an Up/Down press from ``focused`` would land on, or None.
+
+    TASK-34000.22 fix round 1 (M-6): the walk's target, exposed so the
+    screen can ask what the key WOULD do before it does it -- a Media
+    row walk is refused only when its target is another item than the
+    Reader's (``media_id`` differs) while an authoring form holds unsaved
+    text. Same sibling rule as ``_move_library_list_row_focus`` (rows
+    sharing a row class under one parent; the Skills list interleaves a
+    non-row ``Static``). None when ``focused`` is not a Library list row,
+    has no parent, is not among its siblings, or sits at the list end.
+
+    Args:
+        focused: The screen's currently focused widget, or ``None``.
+        key: ``"up"`` or ``"down"``.
+    """
+    if focused is None:
+        return None
+    if not any(focused.has_class(name) for name in _LIBRARY_LIST_ROW_CLASSES):
+        return None
     parent = focused.parent
     if parent is None:
-        return False
+        return None
     siblings = [
         child
         for child in parent.children
@@ -99,12 +196,73 @@ def _move_library_list_row_focus(focused: Widget | None, key: str) -> bool:
     try:
         index = siblings.index(focused)
     except ValueError:
-        return True
-    step = -1 if key == "up" else 1
-    new_index = index + step
+        return None
+    new_index = index + (-1 if key == "up" else 1)
     if 0 <= new_index < len(siblings):
-        siblings[new_index].focus()
-    return True
+        return siblings[new_index]
+    return None
+
+
+def _previous_folder_row_above(row: Widget) -> Widget | None:
+    """The Notes tree folder row that is ``row``'s parent, or None.
+
+    TASK-34000.28 (N-22): Left on a focused folder row that is already
+    collapsed moves focus to its parent folder. The tree is a flat list of
+    sibling rows under ``#library-notes-list`` in visual order, each stamped
+    with its ``tree_depth`` (``LibraryNotesCanvas._set_tree_row_metadata``),
+    so the parent is the nearest EARLIER sibling carrying
+    ``library-notes-folder-row`` with a smaller depth -- a sibling folder at
+    the same depth and the note rows in between are passed over. None for a
+    root row (nothing shallower above it), a row without a parent container,
+    or one not among its parent's children.
+
+    Args:
+        row: A Notes tree row Button (any kind; only its depth is read).
+    """
+    parent = row.parent
+    if parent is None:
+        return None
+    try:
+        index = list(parent.children).index(row)
+    except ValueError:
+        return None
+    depth = int(getattr(row, "tree_depth", 0) or 0)
+    for sibling in reversed(list(parent.children)[:index]):
+        if not sibling.has_class("library-notes-folder-row"):
+            continue
+        if int(getattr(sibling, "tree_depth", 0) or 0) < depth:
+            return sibling
+    return None
+
+
+def _move_library_choice_strip_focus(focused: Widget, key: str) -> None:
+    """Move focus to the previous/next option of ``focused``'s choice strip.
+
+    TASK-34000.28 fix round 1 (I-2): with the Notes Sort strip open and a
+    choice focused, Left/Right did nothing -- only Tab moved. A strip's
+    options are Button siblings in one row carrying ``library-choice-option``
+    (``library_choice_strip``), so the walk is that row in display order. No
+    wrap at either end, and moving never presses: Enter chooses.
+
+    Args:
+        focused: The focused strip option.
+        key: ``"left"`` or ``"right"``.
+    """
+    parent = focused.parent
+    if parent is None:
+        return
+    options = [
+        child
+        for child in parent.children
+        if child.has_class("library-choice-option") and child.focusable
+    ]
+    try:
+        index = options.index(focused)
+    except ValueError:
+        return
+    new_index = index + (1 if key == "right" else -1)
+    if 0 <= new_index < len(options):
+        options[new_index].focus(scroll_visible=False)
 
 
 # --- task-252: targeted (non-recompose) selection-interaction updates ------
@@ -315,6 +473,20 @@ def _apply_library_row_toggle(
         # compose time -- notes spells the compact label differently, so
         # the patcher must not hard-code it.
         _patch_library_disabled_marker_label(export_button)
+        if kind == "notes":
+            # TASK-34000.29 (N-14): Actions… is the second bulk action on the
+            # Notes strip and follows the same count, in place. By query, so
+            # a strip composed before it existed cannot raise.
+            for actions in screen.query("#library-notes-select-actions"):
+                if not isinstance(actions, Button):
+                    continue
+                actions.disabled = selection.count == 0
+                actions.tooltip = (
+                    LIBRARY_NOTES_SELECT_ACTIONS_DISABLED_TOOLTIP
+                    if actions.disabled
+                    else LIBRARY_NOTES_SELECT_ACTIONS_TOOLTIP
+                )
+                _patch_library_disabled_marker_label(actions)
         # task-2853: Media is the only canvas with a "Delete selected" bulk
         # action today (conversations/notes are out of this task's scope) --
         # flip it in place too, same reason/action tooltip pair as export.
@@ -510,6 +682,7 @@ def _sync_library_canvas(
     allow_screen_fallback: bool = True,
     notes_focus_identity: LibraryNotesFocusIdentity | None = None,
     deferred_guard: Callable[[], bool] | None = None,
+    sync_notes_work: bool = True,
     sync_prompt_work: bool = True,
     projection_owned: bool = False,
 ) -> bool:
@@ -559,6 +732,8 @@ def _sync_library_canvas(
             entry focus is detached, when automatic reconciliation owns sync.
         deferred_guard: Ownership predicate checked by deferred retained-owner
             DOM work before and after each await.
+        sync_notes_work: Whether to update the Notes Work pane as well as
+            Items. Source switches leave the retained editor mounted.
         sync_prompt_work: Whether a Prompt Items projection should also sync
             the independent retained Work pane. Browse-only settlements pass
             ``False`` so live editor widgets, cursor, and undo state survive.
@@ -619,7 +794,10 @@ def _sync_library_canvas(
             # filtering the selected item out left the canvas highlighting
             # row 0 while "Open in viewer" still opened the filtered-out
             # item (task-15457 review round 1, Critical 1).
-            screen._media_state.selected_media_id = media_state.selected_id
+            # TASK-34000.18: through the one adopter -- a sync fired before
+            # the page lands (zero rows) must not clear the item the Reader
+            # holds, or the landing page falls back to row 0.
+            screen._adopt_library_media_highlight(media_state)
             sync_args = (media_state,)
             sync_kwargs = screen._library_media_canvas_presentation()
         elif kind == "media-trash":
@@ -632,6 +810,29 @@ def _sync_library_canvas(
             sync_args = (new_state,)
             sync_kwargs = screen._library_media_trash_canvas_presentation()
         elif kind == "notes":
+            # TASK-21242 gap 2 (the latent notes-files arm): the Files
+            # source must refuse here regardless of which arm fired first.
+            # Under Files the route's canvas owner is the file-notes
+            # workspace (``#library-file-notes-reader-shell``), never
+            # ``#library-notes-canvas`` -- historically this arm survived
+            # only because the open-surface boundary arm caught a
+            # Files-mounted DOM first and took the structural recompose
+            # before any ``kind == "notes"`` sync could be asked to paint
+            # it. Refusing (and NOT taking the whole-screen fallback) is
+            # safe for the same reason the route-ownership refusal above
+            # is: there is nothing on this route for a database-notes
+            # canvas sync to recover -- a Files DOM is repainted by the
+            # route that owns it (the source flip's own recompose, or the
+            # open-item structural arm).
+            if (
+                getattr(getattr(screen, "_notes_state", None), "source", None)
+                == LIBRARY_NOTES_SOURCE_FILES
+            ):
+                logger.debug(
+                    "Library notes canvas sync refused: the files source "
+                    "owns the route (no database-notes canvas is mounted)."
+                )
+                return False
             canvas = screen.query_one("#library-notes-canvas", LibraryNotesCanvas)
             if _library_resident_canvas_awaits_display(canvas):
                 return False
@@ -667,7 +868,7 @@ def _sync_library_canvas(
                     onboarding_all_empty=screen._library_onboarding_all_empty,
                 )
             work_panes = screen.query("#library-note-work-pane")
-            if work_panes:
+            if sync_notes_work and work_panes:
                 note_work = work_panes.first(LibraryNoteWorkPane)
                 note_work_kwargs = screen._library_note_work_pane_kwargs()
                 note_work_surface_changed = (
@@ -790,6 +991,7 @@ def _sync_library_canvas(
         # build and restore an identity for a canvas that is not on screen.
         if (
             kind == "notes"
+            and sync_notes_work
             and not note_work_surface_changed
             and not notes_editor_owned
             and sync_kwargs.get("mode") == getattr(canvas, "mode", None)
@@ -829,21 +1031,12 @@ def _sync_library_canvas(
 
             follow_up = _restore_then_explicit
         elif kind == "notes" and notes_editor_owned:
-            # task-32106: the editor-owned skip above protects the WORK pane,
-            # but the Items pane beside it is a separate canvas and still
-            # recomposes -- and its scroll offset went back to the top with
-            # it, mid-sentence (measured at 100x30: a 6-row offset read 0
-            # after one sync). Re-apply the offset only. Restoring FOCUS is
-            # exactly what the skip exists to prevent, so this path never
-            # touches it.
+            # The separate Items recompose resets scroll (6 to 0 at 100x30
+            # in task-32106). Restore that offset while the editor keeps focus.
             #
-            # Queuing a post-recompose follow-up here is only safe because
-            # ``notes_editor_owned`` is measured on ``#library-note-work-
-            # pane``, a SIBLING of ``#library-notes-canvas`` in the reader
-            # shell -- so the list canvas's own ``editor_has_focus()`` is
-            # False and it does recompose. Move the editor inside the list
-            # canvas and ``sync_state``'s early return applies to it too,
-            # and this callback would fire at some later recompose instead
+            # The editor lives in the sibling Work pane, so the Items sync
+            # will recompose. Moving the editor into Items could skip its
+            # recompose and leave this callback queued for a later one
             # (PR #2571 review, finding 8).
             listing = screen._library_notes_scroll_owner("navigator")
             list_offset = (
@@ -957,6 +1150,54 @@ def _sync_library_canvas(
                 follow_up_canvas.queue_default_after_recompose(follow_up)
             else:
                 follow_up_canvas.queue_after_recompose(follow_up)
+        # TASK-21242 gap 4: reproduce the armed list-entry-focus re-request
+        # ``compose_content`` performs on every whole-screen recompose. A
+        # canvas-scoped sync rebuilds a list canvas's rows WITHOUT passing
+        # through ``compose_content``, so an armed channel (task-2856 AC1)
+        # whose rows arrive on a canvas-level recompose had nothing
+        # re-firing it -- the same hole task-32228 found for Conversations
+        # and closed with ``_retry_library_list_entry_focus_while_armed``
+        # at the SCREEN-recompose sites. Queued as a DEFAULT (runs first,
+        # before any pending action intent) so an explicit ``then`` that
+        # chooses focus still wins, matching the compose-time ordering
+        # where the re-request is fired before the follow-ups that land
+        # focus. The guarded continuation drops ticks whose arm generation
+        # a disarm has superseded, exactly as the compose-time call does.
+        armed_re_request: Callable[[], None] | None = None
+        if kind in {
+            "conversations",
+            "media",
+            "media-trash",
+            "notes",
+            "prompts",
+            "skills",
+        } and getattr(screen, "_library_pending_list_entry_focus", False):
+            _armed_generation = getattr(
+                screen, "_library_list_entry_focus_generation", 0
+            )
+
+            def _re_request_armed_list_entry_focus(
+                _screen: LibraryScreen = screen,
+                _generation: int = _armed_generation,
+            ) -> None:
+                # Resolved at fire time, not queue time: the receiver here
+                # can be one of the seven forwarding controllers (a bare
+                # ``self``); of those only the media controller exposes the
+                # guarded continuation (TASK-36952.3.3) -- an armed channel
+                # on a receiver without it does not re-request from this
+                # seam (the screen-level retry chain still covers it).
+                focus_if_current = getattr(
+                    _screen, "_focus_library_list_entry_if_current", None
+                )
+                if callable(focus_if_current):
+                    focus_if_current(_generation)
+
+            armed_re_request = _re_request_armed_list_entry_focus
+        if armed_re_request is not None:
+            if follow_up is None and then is None:
+                follow_up_canvas.queue_after_recompose(armed_re_request)
+            else:
+                follow_up_canvas.queue_default_after_recompose(armed_re_request)
         canvas.sync_state(*sync_args, **sync_kwargs)
         if prompt_work is not None:
             try:
@@ -992,17 +1233,16 @@ def _sync_library_canvas(
                 return False
         return True
         # NOTE (task-15457 review): a footer re-derivation was added here and
-        # then REMOVED after probing. Both footer tiers that a targeted sync
-        # can flip -- the Notes tier (select mode / sort-strip visibility) and
-        # the shared choice-strip tier -- are already kept honest by dev's own
-        # mechanism: ``LibraryScreen.refresh`` calls
-        # ``_apply_library_notes_footer_context()`` on EVERY refresh, not only
-        # on ``recompose=True``, and every footer-flipping sync has a focus
-        # follow-up whose ``set_focus``/``scroll_visible`` triggers one.
-        # Verified by disabling both branches: the Notes select-mode and the
-        # media type-strip footers both stayed current. Keeping an
-        # unfalsifiable branch is worse than the coupling it guards, so it is
-        # gone; the coupling itself is recorded in the task file's residuals.
+        # then REMOVED after probing. The Notes tier (select mode / sort-strip
+        # visibility) and the shared choice-strip tier stay honest because
+        # ``LibraryScreen.refresh`` calls ``_apply_library_notes_footer_context()``
+        # on EVERY refresh and their syncs' focus follow-ups trigger one (verified
+        # by disabling both branches). Not every flip moves focus: the import's
+        # CHECKING chip did not (UI Fast Lane 30, 2026-11-22), so
+        # ``_publish_library_note_import_snapshot`` re-derives the footer itself.
+        # A state that flips the footer without a focus move must do the same at
+        # its own publish seam; an unfalsifiable branch here would not catch it.
+        # The coupling itself is recorded in the task file's residuals.
 
     except Exception:
         # TASK-32089 (phase C): the design record's second ruling was to NARROW

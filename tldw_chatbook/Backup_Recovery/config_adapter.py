@@ -673,6 +673,56 @@ def _excluded_root(config, owner, path, *, kind, local_id=""):
     )
 
 
+@dataclass(frozen=True)
+class _LocalSQLite:
+    """One exact SQLite store under the user data dir, with its sidecars,
+    that centralized backup never captures (TASK-39110; ``notes.sync_state``
+    was the first). ``reason`` is the refusal code.
+    """
+
+    owner_id: str
+    filename: str
+    reason: str
+    activation_required: bool = False
+
+    def discover(self, config):
+        database = user_data_dir(config) / self.filename
+        items = tuple(
+            _excluded_root(
+                config,
+                self.owner_id,
+                Path(str(database) + suffix),
+                kind="file",
+                local_id=suffix,
+            )
+            for suffix in ("", "-wal", "-shm", "-journal")
+        )
+        # TASK-34100.16.1: such a store opens and closes with its feature,
+        # and SQLite creates and removes its sidecars with each connection.
+        # Never captured, so whether a file exists is not backup scope:
+        # file metadata here made a Review taken while it was open fail at
+        # Create with scope_changed. A wrong-kind path still reports
+        # unsupported.
+        return tuple(
+            replace(item, metadata=None)
+            if item.status == "intentionally_excluded"
+            else item
+            for item in items
+        )
+
+    def schema_policy(self):
+        return None
+
+    def validate(self, candidate):
+        return (self.reason,)
+
+    def capture(self, item, destination, cancel):
+        raise ValueError(self.reason)
+
+    def relocate(self, candidate, mapping):
+        raise ValueError(self.reason)
+
+
 class _Generated(_RawDeclaration):
     def discover(self, config):
         context = discovery_context(config)
@@ -1102,11 +1152,23 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             location="config",
         ),
         _Definition(
+            "citations.records_choice",
+            leaf="citation_records_choice.json",
+            location="config",
+        ),
+        _Definition(
             "chat.prompts", leaf="Chat/prompt_templates", location="package", tree=True
         ),
         _Definition(
             "generation.styles",
             leaf="image_generation_styles",
             tree=True,
+        ),
+        # TASK-39110: the interview drafts are local-only by policy. The
+        # repository is captured by Personal_Context/recovery.py (TASK-40134).
+        _LocalSQLite(
+            "personal_context.interview_drafts",
+            "tldw_chatbook_personal_context_interviews.db",
+            "personal_context_interview_drafts_excluded",
         ),
     )

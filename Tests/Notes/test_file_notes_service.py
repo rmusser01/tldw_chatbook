@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
 import sqlite3
 import stat
+import subprocess
 import sys
+import textwrap
+import tracemalloc
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,6 +41,109 @@ from tldw_chatbook.Notes.file_notes_service import (  # noqa: E402
 
 def _digest(raw_bytes: bytes) -> str:
     return hashlib.sha256(raw_bytes).hexdigest()
+
+
+@pytest.mark.parametrize("supports_links", (True, False))
+def test_restore_does_not_replace_a_destination_created_during_staging(
+    tmp_path: Path, replica: FileNotesReplica, monkeypatch, supports_links: bool
+) -> None:
+    if not supports_links and sys.platform not in {"darwin", "linux"}:
+        pytest.skip("POSIX exclusive-rename fallback")
+    note = tmp_path / "draft.md"
+    note.write_bytes(b"recovery bytes")
+    service = FileNotesService(tmp_path, replica)
+    service.scan()
+    note.unlink()
+    service.reconcile()
+    flush_file = service_module.flush_file
+
+    def write_competing_note(fd: int) -> None:
+        flush_file(fd)
+        note.write_bytes(b"external edit")
+
+    monkeypatch.setattr(service_module, "flush_file", write_competing_note)
+    if not supports_links:
+
+        def no_hard_links(*args, **kwargs):
+            raise OSError(errno.ENOTSUP, "filesystem has no hard links")
+
+        monkeypatch.setattr(service_module.os, "link", no_hard_links)
+    assert service.restore_file(note.name).status == "exists"
+    assert note.read_bytes() == b"external edit"
+    assert replica.get_restore_bytes(service.root_key, note.name) == b"recovery bytes"
+
+
+@pytest.mark.parametrize("source", ("tombstone", "revision"))
+@pytest.mark.parametrize("phase", ("writing", "published"))
+def test_interrupted_restore_survives_reopen_and_rescan(tmp_path, source, phase):
+    root = tmp_path / "notes"
+    root.mkdir()
+    original = root / "meeting.md"
+    raw = b"\xef\xbb\xbf---\r\ntitle: Meeting\r\n---\r\noriginal\r\n"
+    original.write_bytes(raw)
+    original_mode = stat.S_IMODE(original.stat().st_mode)
+    db_path = tmp_path / "replica.sqlite"
+    replica = FileNotesReplica(db_path)
+    service = FileNotesService(root, replica)
+    assert service.reconcile().status == "ok"
+    if source == "tombstone":
+        original.unlink()
+        assert service.reconcile().deleted == (original.name,)
+    else:
+        assert service.delete_file(original.name, expected_hash=_digest(raw)).succeeded
+    replica.close()
+
+    child = textwrap.dedent(
+        """
+        import os, sys
+        from pathlib import Path
+        from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
+        from tldw_chatbook.Notes.file_notes_service import FileNotesService
+
+        root, database, source, phase = sys.argv[1:]
+        service = FileNotesService(Path(root), FileNotesReplica(Path(database)))
+        fdopen = os.fdopen
+        def interrupt_write(fd, mode, *args, **kwargs):
+            if mode == "wb":
+                os.write(fd, b"interrupted")
+                os._exit(73)
+            return fdopen(fd, mode, *args, **kwargs)
+        if phase == "writing":
+            os.fdopen = interrupt_write
+        else:
+            service._finish_published_file = lambda *args, **kwargs: os._exit(73)
+        if source == "tombstone":
+            service.restore_file("meeting.md")
+        else:
+            service.restore_revision("meeting.md", "copy.md", kind="delete", session_key=None)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(root), str(db_path), source, phase],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 73, result.stderr
+    destination = original if source == "tombstone" else root / "copy.md"
+    replica = FileNotesReplica(db_path)
+    try:
+        service = FileNotesService(root, replica)
+        assert service.scan().status == "ok"
+        if phase == "writing":
+            assert not destination.exists()
+            if source == "tombstone":
+                assert replica.get_restore_bytes(service.root_key, original.name) == raw
+                assert service.restore_file(destination.name).succeeded
+            else:
+                assert service.restore_revision(
+                    original.name, destination.name, kind="delete", session_key=None
+                ).succeeded
+        assert destination.read_bytes() == raw
+        assert stat.S_IMODE(destination.stat().st_mode) == original_mode
+        assert replica.get_bytes(service.root_key, destination.name) == raw
+    finally:
+        replica.close()
 
 
 @pytest.fixture
@@ -75,8 +182,7 @@ def test_injected_owner_records_each_successful_disk_mutation_once(
     assert service.move_file("one.md", "moved.md").status == "ok"
     moved = service.open_file("moved.md")
     assert (
-        service.delete_file("moved.md", expected_hash=moved.content_hash).status
-        == "ok"
+        service.delete_file("moved.md", expected_hash=moved.content_hash).status == "ok"
     )
     assert service.restore_file("moved.md").status == "ok"
 
@@ -117,7 +223,7 @@ def test_injected_owner_records_only_after_disk_success(
         target.write_text("before", encoding="utf-8")
 
     owner, binding, service = _session_service(root, replica)
-    if operation in {"create", "restore"}:
+    if operation == "create":
         real_open = service_module.os.open
 
         def fail_open(
@@ -130,10 +236,14 @@ def test_injected_owner_records_only_after_disk_success(
             return real_open(path, *args, **kwargs)
 
         monkeypatch.setattr(service_module.os, "open", fail_open)
-        if operation == "create":
-            result = service.create_file("note.md", "replacement")
-        else:
-            result = service.restore_file("note.md")
+        result = service.create_file("note.md", "replacement")
+    elif operation == "restore":
+
+        def fail_publication(staged: Path, destination: Path) -> None:
+            raise PermissionError("forced disk failure")
+
+        monkeypatch.setattr(service_module, "_publish_restored_note", fail_publication)
+        result = service.restore_file("note.md")
     elif operation == "modify":
         opened = service.open_file("note.md")
         real_replace = service_module.os.replace
@@ -312,9 +422,7 @@ def test_a_file_indexed_under_a_dot_directory_is_forgotten_not_recently_deleted(
     )
     assert replica.search(service.root_key, "idea") == [".trash/Old idea.md"]
 
-    assert [entry.relative_path for entry in service.scan().entries] == [
-        "visible.md"
-    ]
+    assert [entry.relative_path for entry in service.scan().entries] == ["visible.md"]
     result = service.reconcile()
 
     assert [entry.relative_path for entry in result.entries] == ["visible.md"]
@@ -529,9 +637,9 @@ def test_open_and_save_preserve_bom_frontmatter_crlf_final_newline_and_mode(
     if os.name != "nt":
         assert stat.S_IMODE(path.stat().st_mode) == 0o640
     assert replica.get_bytes(str(root.resolve()), "note.md") == path.read_bytes()
-    assert [(change.action, change.relative_path) for change in service.session_changes] == [
-        ("modified", "note.md")
-    ]
+    assert [
+        (change.action, change.relative_path) for change in service.session_changes
+    ] == [("modified", "note.md")]
 
 
 def test_save_preserves_mode_when_fchmod_is_unavailable(
@@ -670,8 +778,7 @@ def test_open_keeps_unclosed_frontmatter_in_body_and_marks_unsafe_text_read_only
     assert unclosed.body == "---\ntitle: Open\nbody"
     assert unclosed.editable
     assert (
-        service.save_file(unclosed, "edited\n\n", session_key="no-final").status
-        == "ok"
+        service.save_file(unclosed, "edited\n\n", session_key="no-final").status == "ok"
     )
     assert (root / "unclosed.md").read_bytes() == b"\xef\xbb\xbfedited"
     assert service.open_file("mixed.md").read_only_reason == "mixed-newlines"
@@ -744,6 +851,38 @@ def test_large_file_exact_export_streams_disk_bytes_without_clobbering(
     assert not (root / "stale-copy.md").exists()
 
 
+@pytest.mark.parametrize("mib,method", [(8, "scan"), (16, "reconcile")])
+def test_oversized_scan_has_a_fixed_python_memory_budget(
+    tmp_path: Path, replica: FileNotesReplica, mib: int, method: str
+) -> None:
+    src = tmp_path / "large.md"
+    block = b" " * (64 * 1024 - 1) + b"\n"
+    with src.open("wb") as output:
+        for _ in range(mib * 16):
+            output.write(block)
+        output.write("résumé searchmark\r\n".encode())
+    service = FileNotesService(tmp_path, replica)
+    tracemalloc.start()
+    try:
+        result = getattr(service, method)()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    # Include cold session/replica admission as well as the scan's buffers.
+    assert peak < 4 * 1024 * 1024
+    (entry,) = result.entries
+    assert not result.replica_warning
+    assert not entry.editable and entry.read_only_reason == "too-many-bytes"
+    assert entry.content_hash == _digest(src.read_bytes())
+    assert replica.search(service.root_key, "résumé searchmark") == [src.name]
+    assert replica.get_bytes(service.root_key, src.name) == src.read_bytes()
+    opened = service.open_file(src.name)
+    assert opened.body == "" and not opened.is_excerpt
+    assert service.export_exact_file(opened, "export.md").status == "ok"
+    assert (tmp_path / "export.md").read_bytes() == src.read_bytes()
+
+
 def test_oversized_file_keeps_exact_replica_and_can_delete_and_restore(
     tmp_path: Path,
     replica: FileNotesReplica,
@@ -770,14 +909,14 @@ def test_oversized_file_keeps_exact_replica_and_can_delete_and_restore(
     assert replica_by_path["large.md"].content_hash == _digest(b"12345")
 
     upsert_calls = 0
-    real_upsert = replica.upsert_file
+    real_upsert = replica.upsert_file_stream
 
-    def record_upsert(*args: object, **kwargs: object) -> None:
+    def record_upsert(*args: object, **kwargs: object) -> str:
         nonlocal upsert_calls
         upsert_calls += 1
-        real_upsert(*args, **kwargs)
+        return real_upsert(*args, **kwargs)
 
-    monkeypatch.setattr(replica, "upsert_file", record_upsert)
+    monkeypatch.setattr(replica, "upsert_file_stream", record_upsert)
     assert service.reconcile().modified == ()
     assert upsert_calls == 0
 
@@ -799,6 +938,33 @@ def test_oversized_file_keeps_exact_replica_and_can_delete_and_restore(
     restored = service.restore_file("large.md")
     assert restored.status == "ok"
     assert large_path.read_bytes() == b"12345"
+
+
+def test_reconcile_streams_an_oversized_pending_move(
+    tmp_path: Path, replica: FileNotesReplica, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "MAX_FILE_BYTES", 4)
+    (tmp_path / "old.md").write_bytes(b"previous content")
+    service = FileNotesService(tmp_path, replica)
+    service.scan()
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(replica, "move_file", unavailable)
+        assert service.move_file("old.md", "new.md").replica_warning
+    (tmp_path / "new.md").write_bytes(b"latest content")
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail("A pending oversized file must use the streaming scan")
+
+    monkeypatch.setattr(service_module, "_parse_opened", unexpected_parse)
+    result = service.reconcile()
+    assert not result.replica_warning
+    assert replica.get_bytes(service.root_key, "old.md") is None
+    assert replica.get_bytes(service.root_key, "new.md") == b"latest content"
+    assert replica.search(service.root_key, "latest") == ["new.md"]
 
 
 def test_save_conflict_and_protected_checkpoint_failure_never_write(
@@ -918,7 +1084,9 @@ def test_create_is_exclusive_and_move_is_no_clobber_with_rollback(
 
     real_unlink = service_module.os.unlink
 
-    def fail_source_unlink(path: str | os.PathLike[str], *args: object, **kwargs: object) -> None:
+    def fail_source_unlink(
+        path: str | os.PathLike[str], *args: object, **kwargs: object
+    ) -> None:
         if Path(path) == root / "source.md":
             raise PermissionError("forced source failure")
         real_unlink(path, *args, **kwargs)
@@ -950,12 +1118,9 @@ def test_move_replaces_replica_path_without_tombstoning_source(
         "unique move content"
     )
     assert [
-        item.relative_path
-        for item in replica.list_active_files(str(root.resolve()))
+        item.relative_path for item in replica.list_active_files(str(root.resolve()))
     ] == ["folder/moved.md"]
-    assert replica.search(str(root.resolve()), "unique move") == [
-        "folder/moved.md"
-    ]
+    assert replica.search(str(root.resolve()), "unique move") == ["folder/moved.md"]
     assert replica.list_deleted(str(root.resolve())) == []
     assert len(service.session_changes) == 1
     change = service.session_changes[0]
@@ -1281,10 +1446,7 @@ def test_double_dot_filename_is_safe_for_file_mutations(
     assert created.status == "ok"
     opened = service.open_file("meeting..draft.md")
     assert service.save_file(opened, "edited", session_key="double-dot").status == "ok"
-    assert (
-        service.move_file("meeting..draft.md", "meeting..final.md").status
-        == "ok"
-    )
+    assert service.move_file("meeting..draft.md", "meeting..final.md").status == "ok"
     moved = service.open_file("meeting..final.md")
     assert (
         service.delete_file(
@@ -1328,14 +1490,14 @@ def test_reconcile_projects_external_changes_without_session_changes(
     (root / "deleted.md").write_text("gone", encoding="utf-8")
     owner, binding, service = _session_service(root, replica)
     assert not service.scan().offline
-    real_read = service_module._read_regular_file
+    real_open = service_module._open_regular_file
     reads: list[str] = []
 
-    def count_reads(path: Path) -> tuple[bytes, os.stat_result]:
+    def count_reads(path: Path):
         reads.append(path.name)
-        return real_read(path)
+        return real_open(path)
 
-    monkeypatch.setattr(service_module, "_read_regular_file", count_reads)
+    monkeypatch.setattr(service_module, "_open_regular_file", count_reads)
     unchanged = service.reconcile()
     assert unchanged.created == unchanged.modified == unchanged.deleted == ()
     assert reads == []
@@ -1371,21 +1533,20 @@ def test_reconcile_does_not_tombstone_a_present_file_when_its_read_fails(
     service.scan()
     gone.unlink()
     keep.write_text("changed", encoding="utf-8")
-    real_read = service_module._read_regular_file
+    real_open = service_module._open_regular_file
 
-    def fail_keep(path: Path) -> tuple[bytes, os.stat_result]:
+    def fail_keep(path: Path):
         if path == keep:
             raise PermissionError("transient")
-        return real_read(path)
+        return real_open(path)
 
-    monkeypatch.setattr(service_module, "_read_regular_file", fail_keep)
+    monkeypatch.setattr(service_module, "_open_regular_file", fail_keep)
     result = service.reconcile()
 
     assert result.deleted == ("gone.md",)
     assert replica.list_deleted(str(root.resolve())) == ["gone.md"]
     assert "keep.md" in {
-        item.relative_path
-        for item in replica.list_active_files(str(root.resolve()))
+        item.relative_path for item in replica.list_active_files(str(root.resolve()))
     }
 
 
@@ -1555,9 +1716,7 @@ def test_scan_stops_between_files_in_one_flat_directory(
     with pytest.raises(ScanCancelled):
         service.scan(should_cancel=should_cancel)
 
-    assert examined <= 1, (
-        f"the cancelled scan still examined {examined} of 200 files"
-    )
+    assert examined <= 1, f"the cancelled scan still examined {examined} of 200 files"
     assert service._operation_lock.acquire(blocking=False)
     service._operation_lock.release()
 
@@ -1585,3 +1744,403 @@ def test_frontmatter_lines_counts_only_the_hidden_block(
     assert service.open_file("plain.md").frontmatter_lines == 0
     # An unterminated block is not frontmatter -- it stays in the body.
     assert service.open_file("unclosed.md").frontmatter_lines == 0
+
+
+# --- task-34381: revisions read-path (history, verify, export, restore) -----
+
+
+def _protected_history_service(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> tuple[Path, FileNotesService, bytes, bytes]:
+    """One protected note with a pre-edit checkpoint and a delete revision."""
+    root = tmp_path / "history-notes"
+    root.mkdir()
+    note = root / "important.md"
+    checkpoint_bytes = b"checkpoint era bytes\n"
+    deletion_bytes = b"final deleted bytes\n"
+    note.write_bytes(checkpoint_bytes)
+    service = FileNotesService(root, replica)
+    assert service.protect_path("important.md").status == "ok"
+    opened = service.open_file("important.md")
+    assert (
+        service.save_file(
+            opened,
+            "edited body\n",
+            session_key="session-1",
+        ).status
+        == "ok"
+    )
+    # The protected save above committed checkpoint_bytes for session-1.
+    note.write_bytes(deletion_bytes)
+    current = service.open_file("important.md")
+    assert (
+        service.delete_file(
+            "important.md",
+            expected_hash=current.content_hash,
+        ).status
+        == "ok"
+    )
+    assert note.exists() is False
+    return root, service, checkpoint_bytes, deletion_bytes
+
+
+def test_revision_history_lists_bounded_most_recent_entries(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    root, service, checkpoint_bytes, deletion_bytes = _protected_history_service(
+        tmp_path, replica
+    )
+
+    history = service.list_revision_history("important.md", limit=10)
+
+    assert history.replica_warning is None
+    kinds = [(entry.kind, entry.session_key) for entry in history.entries]
+    # Newest first: the deletion snapshot, then the coalesced session checkpoint.
+    assert kinds == [("delete", None), ("pre_edit", "session-1")]
+    newest = history.entries[0]
+    assert newest.content_hash == _digest(deletion_bytes)
+    assert newest.size == len(deletion_bytes)
+    oldest = history.entries[1]
+    assert oldest.content_hash == _digest(checkpoint_bytes)
+    assert (
+        service.list_revision_history("important.md", limit=1).entries
+        == history.entries[:1]
+    )
+    assert service.list_revision_history("absent.md").entries == ()
+    # Without the replica there is no history to read, and that is reported.
+    bare = FileNotesService(root, None)
+    try:
+        assert bare.list_revision_history("important.md").entries == ()
+        assert bare.list_revision_history("important.md").replica_warning
+    finally:
+        bare.close()
+
+
+def test_verify_revision_reports_match_mismatch_and_absence(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    _root, service, _checkpoint_bytes, _deletion_bytes = _protected_history_service(
+        tmp_path, replica
+    )
+
+    verified = service.verify_revision(
+        "important.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+    assert verified.status == "ok"
+
+    mismatch = service.verify_revision(
+        "important.md",
+        kind="pre_edit",
+        session_key="absent",
+    )
+    assert mismatch.status == "missing"
+
+    # A stored digest that no longer describes the bytes is the corruption
+    # shape verify exists to name.
+    replica._connection.execute(
+        """
+        UPDATE revisions SET content_hash = ?
+        WHERE kind = 'pre_edit' AND session_key = 'session-1'
+        """,
+        (_digest(b"not the stored bytes"),),
+    )
+    corrupted = service.verify_revision(
+        "important.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+    assert corrupted.status == "conflict"
+    assert "match" in (corrupted.message or "")
+
+
+def test_export_revision_streams_exact_bytes_without_clobbering(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    root, service, checkpoint_bytes, _deletion_bytes = _protected_history_service(
+        tmp_path, replica
+    )
+
+    exported = service.export_revision_file(
+        "important.md",
+        "recovered.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+
+    assert exported.status == "ok"
+    assert (root / "recovered.md").read_bytes() == checkpoint_bytes
+    assert exported.content_hash == _digest(checkpoint_bytes)
+    assert service.session_changes[-1] == SessionChange("created", "recovered.md")
+
+    # Occupied destinations are refused, never replaced.
+    (root / "occupied.md").write_bytes(b"keep me")
+    occupied = service.export_revision_file(
+        "important.md",
+        "occupied.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+    assert occupied.status == "exists"
+    assert (root / "occupied.md").read_bytes() == b"keep me"
+
+    absent_revision = service.export_revision_file(
+        "important.md",
+        "never.md",
+        kind="pre_edit",
+        session_key="absent",
+    )
+    assert absent_revision.status == "missing"
+    assert not (root / "never.md").exists()
+
+
+def test_restore_revision_writes_absent_paths_only_and_verifies_hash(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    root, service, checkpoint_bytes, _deletion_bytes = _protected_history_service(
+        tmp_path, replica
+    )
+
+    restored = service.restore_revision(
+        "important.md",
+        "restored-copy.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+
+    assert restored.status == "ok"
+    assert (root / "restored-copy.md").read_bytes() == checkpoint_bytes
+    assert restored.content_hash == _digest(checkpoint_bytes)
+    assert service.session_changes[-1] == SessionChange(
+        "restored",
+        "restored-copy.md",
+    )
+    # The replica tracks the restored path as current content.
+    root_key = str(root.resolve())
+    assert replica.get_bytes(root_key, "restored-copy.md") == checkpoint_bytes
+
+    occupied = service.restore_revision(
+        "important.md",
+        "restored-copy.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+    assert occupied.status == "exists"
+    assert "never replaces" in (occupied.message or "")
+    assert (root / "restored-copy.md").read_bytes() == checkpoint_bytes
+
+
+def test_revision_refusals_name_a_hash_that_no_longer_matches(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    _root, service, _checkpoint_bytes, _deletion_bytes = _protected_history_service(
+        tmp_path, replica
+    )
+    replica._connection.execute(
+        """
+        UPDATE revisions SET content_hash = ?
+        WHERE kind = 'pre_edit' AND session_key = 'session-1'
+        """,
+        (_digest(b"not the stored bytes"),),
+    )
+
+    exported = service.export_revision_file(
+        "important.md",
+        "export.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+    assert exported.status == "conflict"
+    assert "hash" in (exported.message or "").lower()
+    assert not (_root / "export.md").exists()
+
+    restored = service.restore_revision(
+        "important.md",
+        "restore.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+    assert restored.status == "conflict"
+    assert "hash" in (restored.message or "").lower()
+    assert not (_root / "restore.md").exists()
+
+
+def _redeleted_history_service(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> tuple[Path, FileNotesService, bytes, bytes]:
+    """One note deleted, restored, and deleted again with new bytes.
+
+    PR #3016 review finding 2's exact sequence: the second delete inserts a
+    second NULL-session ``delete`` revision, and every identity-less
+    lookup must serve THOSE bytes -- the first cycle's must stay reachable
+    only through the history listing's revision id.
+    """
+    root = tmp_path / "redeleted-notes"
+    root.mkdir()
+    note = root / "cycled.md"
+    first_bytes = b"the first deleted body\n"
+    second_bytes = b"a different second deleted body\n"
+    service = FileNotesService(root, replica)
+    note.write_bytes(first_bytes)
+    opened = service.open_file("cycled.md")
+    assert (
+        service.delete_file("cycled.md", expected_hash=opened.content_hash).status
+        == "ok"
+    )
+    assert service.restore_file("cycled.md").status == "ok"
+    note.write_bytes(second_bytes)
+    current = service.open_file("cycled.md")
+    assert (
+        service.delete_file("cycled.md", expected_hash=current.content_hash).status
+        == "ok"
+    )
+    return root, service, first_bytes, second_bytes
+
+
+def test_deleted_copy_export_writes_the_current_tombstones_bytes(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    """The Export-deleted-copy fallback never serves a stale deletion."""
+    root, service, first_bytes, second_bytes = _redeleted_history_service(
+        tmp_path, replica
+    )
+
+    exported = service.export_revision_file(
+        "cycled.md",
+        "recovered.md",
+        kind="delete",
+        session_key=None,
+    )
+
+    assert exported.status == "ok"
+    assert (root / "recovered.md").read_bytes() == second_bytes
+    assert exported.content_hash == _digest(second_bytes)
+    # The tombstone itself holds the same second-cycle bytes.
+    assert replica.get_restore_bytes(service.root_key, "cycled.md") == second_bytes
+    assert first_bytes != second_bytes
+
+
+def test_history_revision_ids_select_each_deletion_exactly(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    """Each listed History entry can act on exactly its own deletion row."""
+    _root, service, first_bytes, second_bytes = _redeleted_history_service(
+        tmp_path, replica
+    )
+
+    entries = service.list_revision_history("cycled.md", limit=10).entries
+    deletions = [entry for entry in entries if entry.kind == "delete"]
+    assert len(deletions) == 2
+    assert deletions[0].revision_id != deletions[1].revision_id
+    older_id = deletions[1].revision_id
+
+    verified = service.verify_revision(
+        "cycled.md",
+        kind="delete",
+        session_key=None,
+        revision_id=older_id,
+    )
+    assert verified.status == "ok"
+
+    exported = service.export_revision_file(
+        "cycled.md",
+        "first-cycle.md",
+        kind="delete",
+        session_key=None,
+        revision_id=older_id,
+    )
+    assert exported.status == "ok"
+    assert (_root / "first-cycle.md").read_bytes() == first_bytes
+
+    restored = service.restore_revision(
+        "cycled.md",
+        "second-cycle.md",
+        kind="delete",
+        session_key=None,
+        revision_id=deletions[0].revision_id,
+    )
+    assert restored.status == "ok"
+    assert (_root / "second-cycle.md").read_bytes() == second_bytes
+
+
+def test_revision_history_limit_is_clamped_to_the_shared_ceiling(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+) -> None:
+    """PR #3016 review finding 3: the service cannot request the world."""
+    from tldw_chatbook.Notes.file_notes_service import REVISION_HISTORY_MAX_LIMIT
+
+    root = tmp_path / "clamped-notes"
+    root.mkdir()
+    (root / "busy.md").write_text("body\n", encoding="utf-8")
+    service = FileNotesService(root, replica)
+    service.protect_path("busy.md")
+    for index in range(REVISION_HISTORY_MAX_LIMIT + 50):
+        replica.checkpoint(
+            service.root_key,
+            "busy.md",
+            f"body {index}".encode(),
+            content_hash=_digest(f"body {index}".encode()),
+            session_key=f"session-{index:04d}",
+        )
+
+    history = service.list_revision_history("busy.md", limit=1_000_000)
+
+    assert len(history.entries) == REVISION_HISTORY_MAX_LIMIT
+
+
+def test_revision_export_reports_durability_warning_after_publishing(
+    tmp_path: Path,
+    replica: FileNotesReplica,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #3016 review finding 9: a failed parent fsync is post-publication.
+
+    The link has already published verified bytes when the folder fsync
+    fails, so the export must be recorded and reported as published-with-a-
+    warning -- never as an error that leaves an unrecorded file and a retry
+    that can only return ``exists``.
+    """
+    root, service, checkpoint_bytes, _deletion_bytes = _protected_history_service(
+        tmp_path, replica
+    )
+
+    def failing_fsync(directory: object) -> None:
+        raise OSError("directory fsync refused")
+
+    monkeypatch.setattr(service_module, "fsync_parent_directory", failing_fsync)
+
+    exported = service.export_revision_file(
+        "important.md",
+        "unconfirmed.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+
+    assert exported.status == "ok"
+    assert (root / "unconfirmed.md").read_bytes() == checkpoint_bytes
+    assert exported.replica_warning is not None
+    assert "fsync" in exported.replica_warning
+    # The published destination is recorded exactly like a clean export.
+    assert service.session_changes[-1] == SessionChange("created", "unconfirmed.md")
+
+    # A retry against the same destination names the real state: it exists.
+    monkeypatch.undo()
+    retry = service.export_revision_file(
+        "important.md",
+        "unconfirmed.md",
+        kind="pre_edit",
+        session_key="session-1",
+    )
+    assert retry.status == "exists"
+    assert (root / "unconfirmed.md").read_bytes() == checkpoint_bytes

@@ -4,10 +4,11 @@
 # Imports
 from typing import AsyncGenerator, Optional, Dict, Any
 import httpx
-import os
 from loguru import logger
 
 # Local imports
+from tldw_chatbook.TTS.adapter_types import TTSOperationError
+from tldw_chatbook.TTS.audio_limits import check_buffered_audio_size
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.base_backends import (
     APITTSBackend,
@@ -18,7 +19,17 @@ from tldw_chatbook.TTS.openai_compatible_config import (
     normalize_openai_authentication_mode,
     normalize_openai_compatible_endpoint,
 )
-from tldw_chatbook.config import get_cli_setting
+from tldw_chatbook.TTS.pocket_tts_native import (
+    POCKET_TTS_WAV_ONLY_COPY,
+    is_pocket_tts_native_url,
+    pocket_tts_form,
+    repair_streamed_wav,
+)
+from tldw_chatbook.config import (
+    get_api_key,
+    get_cli_setting,
+    resolve_provider_api_key,
+)
 
 #######################################################################################################################
 #
@@ -76,48 +87,30 @@ class OpenAITTSBackend(APITTSBackend):
         self.authentication_mode = authentication_mode
         self.api_key = None
         if authentication_mode is OpenAIAuthenticationMode.API_KEY:
-            self.api_key = os.getenv("OPENAI_API_KEY")
-            logger.debug(
-                f"OpenAITTSBackend: Checking env var OPENAI_API_KEY: {'found' if self.api_key else 'not found'}"
-            )
-            if not self.api_key:
-                self.api_key = self.config.get("OPENAI_API_KEY")
-                logger.debug(
-                    f"OpenAITTSBackend: Checking config dict for OPENAI_API_KEY: {'found' if self.api_key else 'not found'}"
-                )
-            if not self.api_key:
-                from tldw_chatbook.config import load_cli_config_and_ensure_existence
-
-                full_config = load_cli_config_and_ensure_existence()
-                api_settings = full_config.get("api_settings", {})
-                if isinstance(api_settings, dict):
-                    openai_settings = api_settings.get("openai", {})
-                    if isinstance(openai_settings, dict):
-                        self.api_key = openai_settings.get("api_key")
-                logger.debug(
-                    f"OpenAITTSBackend: Checking api_settings.openai/api_key: {'found' if self.api_key else 'not found'}"
-                )
-            if not self.api_key:
-                openai_api_settings = get_cli_setting("openai_api")
-                if openai_api_settings and isinstance(openai_api_settings, dict):
-                    self.api_key = openai_api_settings.get("api_key")
-                logger.debug(
-                    f"OpenAITTSBackend: Checking openai_api/api_key: {'found' if self.api_key else 'not found'}"
-                )
-            if not self.api_key:
-                api_settings = get_cli_setting("API")
-                if api_settings and isinstance(api_settings, dict):
-                    self.api_key = api_settings.get("openai_api_key")
-                logger.debug(
-                    f"OpenAITTSBackend: Checking API/openai_api_key: {'found' if self.api_key else 'not found'}"
-                )
+            # TASK-32894. This used to hand-roll its own five-branch lookup
+            # with `os.getenv("OPENAI_API_KEY")` FIRST, inverting ADR-012's
+            # 2026-09-19 amendment (a stored `api_settings.openai.api_key`
+            # outranks the env var it names), and screened no branch -- so
+            # the shipped `<API_KEY_HERE>` placeholder and a padded key both
+            # reached the wire. `config.get_api_key` is the shared accessor
+            # that implements the ruling, and it runs every source through
+            # `resolve_provider_api_key`. Order here: the caller's explicit
+            # per-instance config, then the shared resolver
+            # (api_settings > env > legacy `[API]` > conventional env), then
+            # the TTS-only `app_tts` fallback.
+            self.api_key = resolve_provider_api_key(
+                self.config.get("OPENAI_API_KEY")
+            ) or get_api_key("openai")
             if not self.api_key:
                 app_tts_settings = get_cli_setting("app_tts")
-                if app_tts_settings and isinstance(app_tts_settings, dict):
-                    self.api_key = app_tts_settings.get("OPENAI_API_KEY_fallback")
-                logger.debug(
-                    f"OpenAITTSBackend: Checking app_tts/OPENAI_API_KEY_fallback: {'found' if self.api_key else 'not found'}"
-                )
+                if isinstance(app_tts_settings, dict):
+                    self.api_key = resolve_provider_api_key(
+                        app_tts_settings.get("OPENAI_API_KEY_fallback")
+                    )
+            logger.debug(
+                "OpenAITTSBackend: API key resolved: "
+                f"{'found' if self.api_key else 'not found'}"
+            )
 
         self.endpoint = endpoint
         self.base_url = endpoint.speech_url
@@ -126,6 +119,9 @@ class OpenAITTSBackend(APITTSBackend):
         # voices and are typically keyless, so OpenAI-specific constraints only
         # apply when talking to the official endpoint.
         self.is_custom_endpoint = not endpoint.official
+        # TASK-34100.8: pocket-tts's own server speaks POST /tts (form fields,
+        # streamed WAV), not the OpenAI route; an exact /tts path selects it.
+        self.pocket_tts_native = is_pocket_tts_native_url(self.base_url)
 
         if not self.api_key and authentication_mode is OpenAIAuthenticationMode.API_KEY:
             logger.warning("OpenAITTSBackend: No API key configured")
@@ -203,6 +199,9 @@ class OpenAITTSBackend(APITTSBackend):
         else:
             response_format = request.response_format
 
+        if self.pocket_tts_native and response_format != "wav":
+            raise ValueError(POCKET_TTS_WAV_ONLY_COPY)
+
         # Validate speed (0.25 to 4.0)
         speed = max(0.25, min(4.0, request.speed))
         if speed != request.speed:
@@ -224,10 +223,18 @@ class OpenAITTSBackend(APITTSBackend):
             f"format={response_format}, speed={speed}"
         )
 
+        if self.pocket_tts_native:
+            headers.pop("Content-Type")
+            body_kwargs: Dict[str, Any] = {
+                "data": pocket_tts_form(request.input, voice)
+            }
+        else:
+            body_kwargs = {"json": payload}
+        native_body = bytearray()
         safe_failure: ValueError | None = None
         try:
             async with self.client.stream(
-                "POST", self.base_url, headers=headers, json=payload
+                "POST", self.base_url, headers=headers, **body_kwargs
             ) as response:
                 response.raise_for_status()
 
@@ -245,7 +252,15 @@ class OpenAITTSBackend(APITTSBackend):
                 chunk_count = 0
 
                 async for chunk in response.aiter_bytes(chunk_size=chunk_size):
-                    yield chunk
+                    if self.pocket_tts_native:
+                        # The streamed header's sizes are placeholders; hold
+                        # the body so they can be repaired below -- within
+                        # the shared buffered-audio limit (review round 1,
+                        # F14: a long reply is minutes of 24 kHz WAV).
+                        check_buffered_audio_size(len(native_body) + len(chunk))
+                        native_body.extend(chunk)
+                    else:
+                        yield chunk
                     total_bytes += len(chunk)
                     chunk_count += 1
 
@@ -265,6 +280,8 @@ class OpenAITTSBackend(APITTSBackend):
 
                 if not total_bytes:
                     raise ValueError("TTS service returned no audio.")
+                if self.pocket_tts_native:
+                    yield repair_streamed_wav(bytes(native_body))
 
                 # Report completion
                 await self._report_progress(
@@ -276,6 +293,9 @@ class OpenAITTSBackend(APITTSBackend):
                 )
 
             logger.info("OpenAITTSBackend: Successfully completed TTS generation")
+
+        except TTSOperationError:
+            raise
 
         except httpx.HTTPStatusError as error:
             status_code = error.response.status_code

@@ -13,7 +13,7 @@ from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Button, Input, Link, Select, Static
 
-from ..UI.Screens.settings_web_search import APPLICATION_DEFAULT, WebSearchSettings
+from ..UI.Settings_Modules.settings_web_search import APPLICATION_DEFAULT, WebSearchSettings
 from ..Web_Scraping.search_backend_settings import BACKENDS
 
 
@@ -161,6 +161,24 @@ class WebSearchSettingsPanel(Vertical):
                         self.model.edit(key, value)
         finally:
             self._capturing_input = False
+
+    def has_unsaved_editor_state(self) -> bool:
+        """``capture_pending_input``'s read-only twin (TASK-41049).
+
+        Raises:
+            TypeError: The fields are being rebuilt.
+        """
+        if self._refreshing:
+            raise TypeError("web search fields are being rebuilt")
+        return (
+            self.model.draft.is_dirty
+            or any(
+                self.query_one(f"#web-search-{key}", Input).value != rendered
+                for key, rendered in self._rendered_inputs.items()
+            )
+            or self.query_one("#web-search-default", Select).value
+            != self.model.default_backend
+        )
 
     def refresh_status(self) -> None:
         if not self.is_mounted:

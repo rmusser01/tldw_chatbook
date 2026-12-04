@@ -19,6 +19,13 @@ from .models import Inventory
 from .native_files import pinned_directory
 from .owner_registry import install_adapters
 
+#: TASK-42000: pet files were one folder every profile shared, so a backup of
+#: several profiles holds them as aliases. With every alias selected, each may
+#: restore into its own profile's folder: the group no longer binds one
+#: destination. A partial selection still refuses, as for any shared file, so a
+#: restore never overwrites a pet file another profile's config folder holds.
+_PER_PROFILE_ALIAS_OWNERS = frozenset({"tamagotchi.config"})
+
 
 @dataclass(frozen=True)
 class LocalSnapshotSource:
@@ -484,7 +491,7 @@ def _tokenizer_container_owner(doc, key, path, owners):
     return owner if owner is not None and _empty_private_container(path) else None
 
 
-def _observed(path):
+def _observed(path, target=None):
     ancestor = _ancestor(path)
     ancestors = []
     current = ancestor
@@ -501,7 +508,87 @@ def _observed(path):
     if stat.S_ISLNK(info.st_mode) or info.st_nlink != 1 and stat.S_ISREG(info.st_mode):
         raise ValueError("destination_alias")
     if stat.S_ISREG(info.st_mode):
-        content = _hash(path, Event())
+        lock = None
+        if (
+            os.name == "nt"
+            and path.name == ".instance.lock"
+            and type(target) is Inventory
+        ):
+            from .config_adapter import _Config, _InstanceLock
+            from .profile_paths import lexical_path
+
+            items = [item for item in target.items if item.path == path]
+            if len(items) == 1 and items[0].owner == "runtime.instance_lock":
+                item = items[0]
+                configs = [
+                    row
+                    for row in target.items
+                    if item.dependencies == (row.logical_id,)
+                ]
+                owners = {owner.owner_id: owner for owner in install_adapters()}
+                if len(configs) == 1 and configs[0].path is not None:
+                    config = configs[0]
+                    prefix = (
+                        "profile:"
+                        + hashlib.sha256(str(config.path).encode()).hexdigest()[:24]
+                        + ":"
+                    )
+                    meta = item.metadata
+                    if (
+                        type(owners.get(item.owner)) is _InstanceLock
+                        and type(owners.get(config.owner)) is _Config
+                        and config.owner == "config"
+                        and config.status == "included"
+                        and not config.dependencies
+                        and config.path == lexical_path(config.path)
+                        and config.logical_id == prefix + "config"
+                        and item.logical_id == prefix + item.owner
+                        and sum(
+                            row.logical_id == item.logical_id for row in target.items
+                        )
+                        == 1
+                        and item.status == "intentionally_excluded"
+                        and meta is not None
+                        and (
+                            meta.root_id,
+                            meta.relative_path,
+                            meta.parent_id,
+                            meta.kind,
+                            meta.policy,
+                        )
+                        == (item.logical_id, "", None, "file", "private")
+                    ):
+                        lock = item
+        if lock is None:
+            content = _hash(path, Event())
+        else:
+            # The informational instance body is exclusively locked on Windows.
+            from .archive_reader import _identity, _regular
+
+            before = (*_identity(info), info.st_mode, info.st_uid, info.st_nlink)
+            if info.st_uid != os.geteuid():
+                raise ValueError("destination_alias")
+            with _regular(path) as stream:
+                held = os.fstat(stream.fileno())
+                named = os.stat(path, follow_symlinks=False)
+                if _ancestor(path) != ancestor or any(
+                    (
+                        (parent_info := os.stat(parent, follow_symlinks=False)).st_dev,
+                        parent_info.st_ino,
+                    )
+                    != (device, inode)
+                    for parent, device, inode in ancestors
+                ):
+                    raise ValueError("target_changed")
+                for current in (held, named, os.fstat(stream.fileno())):
+                    if (
+                        *_identity(current),
+                        current.st_mode,
+                        current.st_uid,
+                        current.st_nlink,
+                    ) != before:
+                        raise ValueError("target_changed")
+            content = None
     elif stat.S_ISDIR(info.st_mode):
         with pinned_directory(path) as fd:
             content = sorted(os.listdir(fd))
@@ -525,7 +612,7 @@ def _observed(path):
 def _fingerprint(paths, target):
     observations = []
     for path in sorted(set(paths)):
-        observed = _observed(path)
+        observed = _observed(path, target)
         items = [item for item in target.items if item.path == path] if target else []
         if (
             len(items) == 1
@@ -656,7 +743,14 @@ def plan_restore(
             for issue in acknowledged_credential_issues
         )
         or mode != "replace"
-        and (safety_scope or acknowledged_credential_issues)
+        and (
+            safety_scope
+            # TASK-40136: an isolated restore acknowledges only its locked cases.
+            or any(
+                not issue.startswith("credential_personal_context_restore_locked:")
+                for issue in acknowledged_credential_issues
+            )
+        )
     ):
         raise ValueError("invalid_replacement_review")
     if (
@@ -906,11 +1000,21 @@ def plan_restore(
             <= selected | preserved_snapshot.keys() | retained_items.keys()
         ):
             raise ValueError("dependency_group_incomplete")
+    # TASK-42114 review: an owner's own rotating copies (the pet store's dated
+    # files, held by archives made before TASK-42114) are never restored.
+    rotating = {
+        row.logical_id
+        for row in doc.files
+        if row.logical_id in selected
+        and getattr(owners[row.owner_id], "rotating_copy", lambda path: False)(
+            row.relative_path
+        )
+    }
     restore = tuple(
         sorted(
             (row.logical_id, destinations[row.root_id] / row.relative_path)
             for row in records
-            if row.logical_id in selected
+            if row.logical_id in selected and row.logical_id not in rotating
         )
     )
     producer = {row.logical_id: row for row in doc.producer_inventory}
@@ -1033,7 +1137,12 @@ def plan_restore(
     shared_destinations = {}
     for key in selected:
         item = producer.get(key)
-        if item and item.shared_group and key in mapped:
+        if (
+            item
+            and item.shared_group
+            and item.owner_id not in _PER_PROFILE_ALIAS_OWNERS
+            and key in mapped
+        ):
             shared_destinations.setdefault(item.shared_group, set()).add(mapped[key])
     if any(len(paths) != 1 for paths in shared_destinations.values()):
         raise ValueError("shared_target_split")
@@ -1095,6 +1204,10 @@ def plan_restore(
             producer[key].owner_id for key in selected if key in producer
         }
         selected_owners.update(item.owner for item in target.items if item.logical_id in absent_ids)
+        if mode == "replace" and "plugins" in selected_owners:
+            from tldw_chatbook.Plugins.backup import refuse_added_fetch_folders
+
+            refuse_added_fetch_folders(target.items, producer)
         by_target_id = {item.logical_id: item for item in target.items}
         for item in target.items:
             if item.path is None:
@@ -1228,9 +1341,25 @@ def plan_restore(
             if path.exists() and path not in declared:
                 raise ValueError("target_unverified")
         # Unknown children are never inferred garbage inside a managed directory.
+        # A directory both the target and the archive exclude (an owner's whole
+        # excluded subtree, never listed: TASK-40132) is left as it is, so its
+        # children are left with it. One the archive lacks stays refused here.
+        kept = {
+            path
+            for key, path in preserve
+            if by_target_id[key].status == "intentionally_excluded"
+            and getattr(producer.get(key), "status", None) == "intentionally_excluded"
+        }
+        if "plugins" in selected_owners:
+            # A reset's set-aside plugin state is kept whole even when the
+            # archive predates it (TASK-40308).
+            from tldw_chatbook.Plugins.backup import kept_whole
+
+            kept |= kept_whole(target.items) & {path for _, path in preserve}
         for item in target.items:
             if (
                 item.path
+                and item.path not in kept
                 and item.path.is_dir()
                 and (item.logical_id in absent_ids or any(
                     not roots[key].synthetic
@@ -1302,6 +1431,27 @@ def plan_restore(
         ["owner_setup_required:" + owner for owner in sorted(deferred_selected)]
         + sorted(set(projection_issues)),
     )
+    from tldw_chatbook.Personal_Context.recovery import restore_plan_issue
+
+    owners_by_id = {row.logical_id: row.owner_id for row in doc.files}
+    # TASK-40135/40136: how each restored repository ends, said first. A later
+    # rollback names a new account only when its own is gone (TASK-41122).
+    issues += [
+        issue
+        for key, path in plan.restore
+        if owners_by_id.get(key) == "personal_context.repository"
+        and (
+            issue := restore_plan_issue(
+                archive,
+                doc,
+                key,
+                path,
+                isolated=mode == "isolated",
+                rollback=local_snapshot is not None,
+            )
+        )
+        is not None
+    ]
     restored_ids = {key for key, _ in restore}
     for record in records:
         if record.logical_id not in restored_ids:
@@ -1314,8 +1464,12 @@ def plan_restore(
         else:
             applied = Metadata(
                 version=1,
-                mode=(desired.mode & 0o700) | private_mode,
-                mtime_ns=desired.mtime_ns,
+                mode=private_mode
+                if os.name == "nt"
+                else (desired.mode & 0o700) | private_mode,
+                mtime_ns=desired.mtime_ns // 100 * 100
+                if os.name == "nt"
+                else desired.mtime_ns,
             )
             if applied != desired:
                 issues.append("metadata_normalized:" + record.logical_id)

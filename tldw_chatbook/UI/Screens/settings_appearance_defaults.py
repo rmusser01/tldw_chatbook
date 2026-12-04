@@ -25,15 +25,15 @@ from tldw_chatbook.Utils.library_rail_width import (
     LIBRARY_REFERENCE_WIDTH,
 )
 
-from .settings_config_models import SettingsValidationResult
+from ...state.settings_config_models import SettingsValidationResult
 
 DEFAULT_THEME = "textual-dark"
 DEFAULT_PALETTE_THEME_LIMIT = 1
-DEFAULT_FONT_SIZE = 12
+DEFAULT_FONT_SIZE = 16
 DEFAULT_DENSITY = "normal"
 DEFAULT_ANIMATIONS_ENABLED = True
 DEFAULT_SMOOTH_SCROLLING = True
-# TASK-2154.10 (AC-04): static-frame rendering for splash + setup backdrop.
+# TASK-2154.10 (AC-04): static frames: splash screen, character expressions, Buddy.
 DEFAULT_REDUCE_MOTION = False
 # TASK-2154.19 (AC-01): ASCII-safe status markers for narrow-font terminals.
 DEFAULT_ASCII_GLYPHS = False
@@ -288,14 +288,8 @@ def validate_appearance_defaults(
     Returns:
         Validation state and user-facing recovery copy.
     """
-    theme = str(values.default_theme or "").strip()
-    if not theme:
-        return SettingsValidationResult(False, "Theme is required.")
-    if len(theme) > MAX_THEME_NAME_LENGTH:
-        return SettingsValidationResult(
-            False,
-            f"Theme must be {MAX_THEME_NAME_LENGTH} characters or fewer.",
-        )
+    # The theme is chosen in Settings > Theme (TASK-32948); Appearance
+    # neither edits nor validates general.default_theme.
     palette_theme_limit = _strict_int(values.palette_theme_limit)
     if (
         palette_theme_limit is None
@@ -428,6 +422,9 @@ def build_appearance_save_sections(
         A mapping of config section names to deep-merged section values.
     """
     general = dict(deepcopy(_mapping_child(app_config, "general")))
+    # Spec §8: Appearance never writes the launch default, not even the value
+    # it read (the writer sets keys one by one, so the file's value survives).
+    general.pop("default_theme", None)
     web_server = dict(deepcopy(_mapping_child(app_config, "web_server")))
     appearance = dict(deepcopy(_mapping_child(app_config, "appearance")))
     library = dict(deepcopy(_mapping_child(app_config, "library")))
@@ -435,7 +432,6 @@ def build_appearance_save_sections(
 
     general.update(
         {
-            "default_theme": str(values.default_theme).strip(),
             "palette_theme_limit": int(values.palette_theme_limit),
         }
     )

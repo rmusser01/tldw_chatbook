@@ -67,7 +67,9 @@ def _runtime_module() -> Any:
     return importlib.import_module("tldw_chatbook.Utils.tiktoken_runtime")
 
 
-def _run_source_child(script: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _run_source_child(
+    script: str, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
     child_env = env.copy()
     child_env["PYTHONPATH"] = str(REPO_ROOT)
     return subprocess.run(
@@ -242,8 +244,12 @@ sys.meta_path.insert(0, BlockTiktoken())
 import tldw_chatbook
 from tldw_chatbook.Utils import token_counter
 
-assert token_counter.TIKTOKEN_AVAILABLE is False
+# Distribution metadata may still be installed while its native import fails.
+# Verify the public counting fallback and that no tokenizer was loaded.
+assert token_counter.get_tiktoken_encoding("gpt-4o") is None
+assert token_counter.count_tokens_tiktoken("abcdefghij", "gpt-4o") == 3
 assert token_counter.estimate_tokens("abcdefghij", provider="openai") == 3
+assert "tiktoken" not in sys.modules
 """,
         env,
     )
@@ -275,7 +281,9 @@ def isolated_bundle(
     runtime._manifest_by_url.cache_clear()
 
 
-def test_bundled_reader_normalizes_missing_asset(isolated_bundle: tuple[Any, dict[str, str]]) -> None:
+def test_bundled_reader_normalizes_missing_asset(
+    isolated_bundle: tuple[Any, dict[str, str]],
+) -> None:
     runtime, entry = isolated_bundle
     with pytest.raises(runtime.BundledTiktokenAssetError, match="missing|read"):
         runtime._read_bundled_file(entry["url"], entry["sha256"])

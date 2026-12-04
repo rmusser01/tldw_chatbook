@@ -23,12 +23,11 @@ and byte-identical afterwards (task-4 brief, global constraint 3).
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
+import asyncio
 import importlib
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -60,11 +59,23 @@ from tldw_chatbook.Widgets.Console.console_send_authority_summary import (
 )
 from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
 
-from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+from Tests.UI.console_rail_section_helpers import (
+    _wait_for_console_quiet,
+    _wait_for_right_rail_condition,
+)
+from Tests.UI.test_console_native_chat_flow import (
+    _configure_native_ready_console,
+    _sync_console_control_bar_now,
+)
+from Tests.UI.test_console_shell_regions import click_inspect_rail_open
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
+
+# TASK-41633: every mounted Console here reads the collection-time config;
+# the per-test sandbox refused it (RecoveryRequired: raw_source_selection_changed).
+pytestmark = pytest.mark.bootstrap_profile
 
 
 @asynccontextmanager
@@ -80,7 +91,13 @@ async def make_console_pilot(*, size=(160, 45), css: str | None = None):
     default (closed) -- the deliberately chosen, unambiguous starting point
     for the toggle tests below.
     """
-    app = _build_test_app()
+    from tldw_chatbook.config import get_user_data_dir
+
+    # At the profile's own data folder the MCP store binds, as by default in
+    # the app. At the factory's folder it stays unbound, and the live-work
+    # MCP row names that reason in place of "Not wired" (TASK-41631), which
+    # also makes the readiness card one row taller.
+    app = _build_test_app(user_data_dir=get_user_data_dir())
     _configure_native_ready_console(app)
     if css is None:
         host = ConsoleHarness(app)
@@ -107,29 +124,6 @@ def _handle_visible(pilot) -> bool:
     return bool(handle.display) and handle.styles.display != "none"
 
 
-async def _wait_for_right_rail_condition(
-    pilot,
-    predicate,
-    *,
-    description: str | Callable[[], str],
-    timeout: float = 5.0,
-    attempts: int | None = None,
-) -> None:
-    """Bound asynchronous rail reconciliation by observable state and time."""
-
-    deadline = time.monotonic() + timeout
-    polls = 0
-    while time.monotonic() < deadline and (attempts is None or polls < attempts):
-        if predicate():
-            return
-        polls += 1
-        await pilot.pause(0.02)
-    if predicate():
-        return
-    detail = description() if callable(description) else description
-    pytest.fail(f"Timed out waiting for {detail}")
-
-
 _EXPECTED_BOUNDARY_ANCHORS = (
     ("console-project-instruction-status", "Project Instructions"),
     ("console-send-authority-summary", "Next send authority"),
@@ -138,15 +132,16 @@ _EXPECTED_BOUNDARY_ANCHORS = (
     # redesign spec's rail ordering.
     ("console-environment-section", "Environment"),
     ("console-tasks-section", "Tasks"),
-    # task-10: the Agent rail's fleet mini-section, moved here from the
-    # left rail's Agent section -- directly below Tasks, ahead of Sources.
-    ("console-agent-section-subagents", "Agents"),
     ("console-staged-context-tray", "Sources — next send"),
     # TASK-24611: the Library search controls, moved out of the live-work
     # readiness card to sit beside the empty state that names them. It is a
     # real n/p boundary, so it belongs in this inventory.
     ("console-library-search-region", "Library search"),
     ("console-retrieval-scope-row", "Scope"),
+    # task-10: the Agent rail's fleet mini-section, moved here from the
+    # left rail's Agent section. TASK-41959 (owner ruling 2026-11-25): below
+    # the Sources tray's group, ahead of the run inspector.
+    ("console-agent-section-subagents", "Agents"),
     ("console-inspector-run-heading", "Run"),
     ("console-inspector-source-readiness-heading", "Source Readiness"),
     ("console-inspector-tools-heading", "Tools"),
@@ -223,8 +218,9 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
     # omitted from the DOM), so they always occupy these two slots.
     #
     # task-10: the Agent rail's fleet mini-section moved here from the left
-    # rail's Agent section, directly below Tasks -- same unconditional-
-    # mount/hide-when-empty pattern.
+    # rail's Agent section -- same unconditional-mount/hide-when-empty
+    # pattern. TASK-41959 (owner ruling 2026-11-25) put it after the Scope
+    # row, so the Sources tray follows Tasks directly.
     #
     # TASK-24611: the Library search region sits directly beneath the Sources
     # tray, because the tray's empty state ("Stage sources from Library.") is
@@ -234,10 +230,10 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
     assert direct_children[:7] == (
         "console-environment-section",
         "console-tasks-section",
-        "console-agent-section-subagents",
         "console-staged-context-tray",
         "console-library-search-region",
         "console-retrieval-scope-row",
+        "console-agent-section-subagents",
         "console-run-inspector",
     )
     assert len(direct_children) == 8
@@ -273,8 +269,8 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         # task-9: five pre-run boundaries, not three -- Environment and
         # Tasks were prepended ahead of the Sources tray/Library
         # search/Scope trio (TASK-24611 added the middle one, "three ...
-        # not two", to that trio). task-10 then prepended the Agent
-        # fleet mini-section after Tasks, making six.
+        # not two", to that trio). task-10 then added the Agent fleet
+        # mini-section, making six; TASK-41959 put it after Scope.
         *direct_children[:6],
         *inspector_boundaries,
         run_wrapper_children[-1],
@@ -290,10 +286,10 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Next send authority",
         "Environment",
         "Tasks",
-        "Agents",
         "Sources — next send",
         "Library search",
         "Scope",
+        "Agents",
         "Run",
         "Source Readiness",
         "Tools",
@@ -315,10 +311,10 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "console-send-authority-summary": "Next send authority",
         "console-environment-section": "Environment",
         "console-tasks-section": "Tasks",
-        "console-agent-section-subagents": "Agents",
         "console-staged-context-tray": "Sources — next send",
         "console-library-search-region": "Library search",
         "console-retrieval-scope-row": "Scope",
+        "console-agent-section-subagents": "Agents",
         "console-settings-summary": "Session Settings",
         "console-pending-launch-card": "Live Work",
         "console-live-work-source-readiness": "Live Work",
@@ -393,12 +389,21 @@ async def test_mounted_inspector_semantic_census_matches_actual_right_rail_order
     )
 
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
-        rail = pilot.app.screen.query_one("#console-right-rail")
+        await click_inspect_rail_open(pilot)
+        screen = pilot.app.screen
+        rail = screen.query_one("#console-right-rail")
+        # The Console's own control-bar syncs push the screen's built
+        # Inspector state into the mounted inspector. One still owed from
+        # startup when this test swapped in its own state landed after the
+        # swap under load, and the census read the screen's state instead
+        # ("More" at index 4, round 24). So swap only once that work is done,
+        # and read only once nothing new is owed.
+        await _wait_for_console_quiet(pilot, screen)
         rail._inspector_state = exhaustive_state
         await rail.recompose()
-        await pilot.pause()
+        await _wait_for_console_quiet(pilot, screen)
+        inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
+        assert inspector.state is exhaustive_state, "a Console sync replaced the state"
 
         mounted_ids = _mounted_boundary_ids(rail)
         expected_ids = tuple(item[0] for item in _EXPECTED_BOUNDARY_ANCHORS)
@@ -430,8 +435,7 @@ async def test_mounted_inspector_semantic_census_matches_actual_right_rail_order
 @pytest.mark.asyncio
 async def test_new_specialized_sibling_fails_mounted_production_census():
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
         rail = pilot.app.screen.query_one("#console-right-rail")
         for parent_selector, sibling_id in (
             ("#console-inspector-rail-body", "console-new-specialized-sibling"),
@@ -463,14 +467,15 @@ async def test_agent_fleet_section_lives_in_the_right_rail():
         node = section
         while node is not None and node is not body:
             node = node.parent
-        assert node is body, "fleet section must be a descendant of the Inspect rail body"
+        assert node is body, (
+            "fleet section must be a descendant of the Inspect rail body"
+        )
 
 
 @pytest.mark.asyncio
 async def test_sources_use_exact_twenty_line_content_ceiling():
     async with make_console_pilot(size=(235, 52)) as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
         rail = pilot.app.screen.query_one("#console-right-rail")
         section = rail.query_one(
             "#console-bounded-section-sources", ConsoleBoundedSection
@@ -528,8 +533,7 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
     after_demand,
 ):
     async with make_console_pilot(size=(terminal_width, 52)) as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause(0.2)
+        await click_inspect_rail_open(pilot)
         screen = pilot.app.screen
         rail = screen.query_one("#console-right-rail")
         live_root = rail.query_one("#console-live-work-section")
@@ -550,6 +554,41 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
             snapshot=lambda: {"status": acp_status}
         )
 
+        # TASK-42415: a swap requests its local and owner reconcile one refresh
+        # later (`call_after_refresh`). A readiness-to-readiness first swap
+        # leaves the geometry as it was, so a wait on geometry and the two
+        # flags alone passed before that request landed; one pause later CI
+        # found the owner pass still scheduled. Record each request with the
+        # owner-pass count it saw, and wait for a pass counted after it.
+        swap_reconcile_owner_counts: list[int] = []
+        original_swap_reconcile = screen._request_console_live_work_reconcile
+
+        def observe_swap_reconcile() -> None:
+            swap_reconcile_owner_counts.append(rail._outer_owner_reconcile_count)
+            original_swap_reconcile()
+
+        monkeypatch.setattr(
+            screen, "_request_console_live_work_reconcile", observe_swap_reconcile
+        )
+
+        def swap_reconcile_settled(requests: int) -> bool:
+            return (
+                len(swap_reconcile_owner_counts) == requests
+                and rail._outer_owner_reconcile_count > swap_reconcile_owner_counts[-1]
+            )
+
+        def rail_report() -> str:
+            return (
+                f"demand={bounded.desired_content_lines}, "
+                f"width={viewport.content_region.width}, "
+                f"viewport={viewport.content_region.height}, "
+                f"hint={bounded.hint.display}, "
+                f"local_scheduled={bounded._reconcile_scheduled}, "
+                f"outer_scheduled={rail._outer_reconcile_scheduled}, "
+                f"swap_reconcile_requests={swap_reconcile_owner_counts}, "
+                f"owner_passes={rail._outer_owner_reconcile_count}"
+            )
+
         if direction == "pending-to-readiness":
             screen._pending_console_launch_context = pending
             await screen._apply_console_live_work_card_swap()
@@ -559,7 +598,8 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
 
         def initial_geometry_is_stable() -> bool:
             return (
-                not bounded._reconcile_scheduled
+                swap_reconcile_settled(1)
+                and not bounded._reconcile_scheduled
                 and not rail._outer_reconcile_scheduled
                 and bounded.desired_content_lines == before_demand
                 and bounded.viewport.content_region.height
@@ -570,21 +610,8 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
         await _wait_for_right_rail_condition(
             pilot,
             initial_geometry_is_stable,
-            description=lambda: (
-                "initial Live Work widget geometry: "
-                f"demand={bounded.desired_content_lines}, "
-                f"width={viewport.content_region.width}, "
-                f"viewport={viewport.content_region.height}, "
-                f"hint={bounded.hint.display}"
-            ),
-        )
-        await pilot.pause()
-        assert initial_geometry_is_stable(), (
-            bounded.desired_content_lines,
-            viewport.content_region.width,
-            viewport.content_region.height,
-            bounded.hint.display,
-            rail._outer_reconcile_scheduled,
+            description=lambda: f"initial Live Work widget geometry: {rail_report()}",
+            stable_polls=2,
         )
 
         assert bounded.desired_content_lines == before_demand
@@ -617,6 +644,7 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
         def swapped_geometry_is_stable() -> bool:
             return (
                 order[:2] == ["local", "outer"]
+                and swap_reconcile_settled(2)
                 and not bounded._reconcile_scheduled
                 and not rail._outer_reconcile_scheduled
                 and rail._outer_owner_reconcile_count == baseline + 1
@@ -635,17 +663,12 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
             pilot,
             swapped_geometry_is_stable,
             description=lambda: (
-                "swapped Live Work widget geometry: "
-                f"demand={bounded.desired_content_lines}, "
-                f"width={viewport.content_region.width}, "
-                f"viewport={viewport.content_region.height}, "
-                f"hint={bounded.hint.display}, order={order}, "
-                "completed_owner_passes="
+                f"swapped Live Work widget geometry: {rail_report()}, "
+                f"order={order}, completed_owner_passes="
                 f"{rail._outer_owner_reconcile_count - baseline}"
             ),
+            stable_polls=2,
         )
-        await pilot.pause()
-        assert swapped_geometry_is_stable()
 
         assert order[:2] == ["local", "outer"]
         assert rail.query_one("#console-live-work-section") is live_root
@@ -669,6 +692,10 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
         assert bounded._reconcile_scheduled is False
         assert rail._outer_owner_reconcile_count == baseline + 1
         assert rail._outer_reconcile_scheduled is False
+        # A redundant trailing owner pass would land after settling: re-check
+        # the count once more after an idle pause (flags are not re-asserted).
+        await pilot.pause()
+        assert rail._outer_owner_reconcile_count == baseline + 1, rail_report()
 
         if direction == "pending-to-readiness":
             assert (
@@ -708,13 +735,18 @@ async def test_real_inspector_producer_variants_are_strictly_owned(monkeypatch):
             ]
         }
         monkeypatch.setattr(
-            screen, "_console_provider_blocker_copy",
-            lambda *, settings_readiness=None: "Provider setup needed"
+            screen,
+            "_console_provider_blocker_copy",
+            lambda *, settings_readiness=None: "Provider setup needed",
         )
         monkeypatch.setattr(
             screen,
             "_console_provider_recovery_action",
-            lambda *, settings_readiness=None: ("Open Settings", "settings", "Open provider settings"),
+            lambda *, settings_readiness=None: (
+                "Open Settings",
+                "settings",
+                "Open provider settings",
+            ),
         )
 
         state = screen._build_console_inspector_state(None)
@@ -766,7 +798,9 @@ async def test_active_run_alone_never_produces_a_setup_recovery_row(monkeypatch)
         )
         readiness = build_console_settings_readiness(
             settings,
-            app_config={"api_settings": {"ollama": {"api_url": "http://127.0.0.1:11434"}}},
+            app_config={
+                "api_settings": {"ollama": {"api_url": "http://127.0.0.1:11434"}}
+            },
             environ={},
             active_run=True,
         )
@@ -805,8 +839,7 @@ async def test_rail_recompose_retains_unknown_fingerprint_deduper(monkeypatch):
     )
 
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
         rail = pilot.app.screen.query_one("#console-right-rail")
         initial = rail._inspector_state
         rail._inspector_state = replace(
@@ -900,8 +933,7 @@ async def test_clicking_open_then_collapse_toggles_visibility_and_persists():
             open_button.region.width - 1,
             open_button.region.height // 2,
         )
-        assert await pilot.click(open_button, offset=far_end)
-        await pilot.pause(0.2)
+        await click_inspect_rail_open(pilot, offset=far_end)
         assert _right_rail_open(pilot) is True
         assert _handle_visible(pilot) is False
 
@@ -917,12 +949,11 @@ async def test_clicking_open_then_collapse_toggles_visibility_and_persists():
         assert pilot.app.screen.query_one("#console-run-inspector-state")
         assert pilot.app.screen.query_one("#console-settings-summary")
         controller = pilot.app.screen._ensure_console_chat_controller()
-        assert controller._confirm_project_instruction_dispatch.__self__ is (
-            pilot.app.screen._session
-        )
-        assert controller._select_project_instruction_binding.__self__ is (
-            pilot.app.screen._session
-        )
+        # b7dd8e53f2: the Console runtime owns both project-instruction
+        # callbacks and overwrites any caller copy (TASK-34667).
+        runtime = pilot.app.screen._console_runtime()
+        assert controller._confirm_project_instruction_dispatch.__self__ is runtime
+        assert controller._select_project_instruction_binding.__self__ is runtime
 
         await pilot.click("#console-project-instruction-status-button")
         await pilot.pause()
@@ -942,9 +973,7 @@ async def test_inspector_header_is_one_full_width_collapse_button() -> None:
         await _wait_for_selector(
             pilot.app.screen, pilot, "#console-inspector-rail-open"
         )
-        open_button = pilot.app.screen.query_one("#console-inspector-rail-open", Button)
-        assert await pilot.click(open_button)
-        await pilot.pause(0.2)
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         button = screen.query_one("#console-inspector-rail-collapse", Button)
@@ -975,8 +1004,7 @@ async def test_inspector_root_pins_project_and_authority_above_outer_body(
     size,
 ) -> None:
     async with make_console_pilot(size=size) as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         rail = pilot.app.screen.query_one("#console-right-rail")
         assert tuple(child.id for child in rail.children) == (
@@ -1004,8 +1032,7 @@ async def test_control_sync_shares_one_inspector_snapshot_with_both_consumers(
     monkeypatch,
 ) -> None:
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         summary = screen.query_one(
@@ -1038,7 +1065,7 @@ async def test_control_sync_shares_one_inspector_snapshot_with_both_consumers(
             ),
         )
 
-        screen._sync_console_control_bar()
+        await _sync_console_control_bar_now(screen)
 
         assert builds == [snapshot]
         assert summary_states == [snapshot]
@@ -1076,8 +1103,7 @@ async def test_strict_inspector_rejection_keeps_authority_summary_at_prior_snaps
         "tldw_chatbook.Widgets.Console.console_inspector_ownership"
     )
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         summary = screen.query_one(
@@ -1098,7 +1124,7 @@ async def test_strict_inspector_rejection_keeps_authority_summary_at_prior_snaps
         )
 
         with pytest.raises(ownership.UnownedInspectorContentError):
-            screen._sync_console_control_bar()
+            await _sync_console_control_bar_now(screen)
 
         assert summary.last_state is prior
 
@@ -1106,8 +1132,7 @@ async def test_strict_inspector_rejection_keeps_authority_summary_at_prior_snaps
 @pytest.mark.asyncio
 async def test_authority_focus_f1_discloses_all_five_complete_facts() -> None:
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         summary = screen.query_one(
@@ -1130,8 +1155,7 @@ async def test_authority_focus_f1_discloses_all_five_complete_facts() -> None:
 @pytest.mark.asyncio
 async def test_authority_focus_f1_preserves_literal_rich_markup() -> None:
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         summary = screen.query_one(
@@ -1162,8 +1186,7 @@ async def test_more_toggle_disappearance_recovers_to_next_inspector_boundary(
     monkeypatch,
 ) -> None:
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         rail = screen.query_one("#console-right-rail")
@@ -1220,8 +1243,7 @@ async def test_more_toggle_disappearance_recovers_to_next_inspector_boundary(
 @pytest.mark.asyncio
 async def test_more_disappearance_does_not_steal_newer_context_focus() -> None:
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         inspector = screen.query_one(
@@ -1254,8 +1276,7 @@ async def test_more_disappearance_does_not_steal_newer_context_focus() -> None:
 @pytest.mark.asyncio
 async def test_conditional_demotion_does_not_steal_newer_context_focus() -> None:
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         inspector = screen.query_one(
@@ -1309,8 +1330,7 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus() -> None
 @pytest.mark.asyncio
 async def test_more_toggle_persists_without_programmatic_repost() -> None:
     async with make_console_pilot() as pilot:
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
 
         screen = pilot.app.screen
         body = screen.query_one("#console-inspector-more-body")
@@ -1342,8 +1362,7 @@ async def test_clicking_inspector_header_title_start_collapses_the_rail() -> Non
         await _wait_for_selector(
             pilot.app.screen, pilot, "#console-inspector-rail-open"
         )
-        assert await pilot.click("#console-inspector-rail-open")
-        await pilot.pause(0.2)
+        await click_inspect_rail_open(pilot)
 
         button = pilot.app.screen.query_one("#console-inspector-rail-collapse", Button)
         assert "Inspect" in str(button.label)
@@ -1376,8 +1395,7 @@ async def test_clicking_the_collapse_button_clears_focus():
         await _wait_for_selector(
             pilot.app.screen, pilot, "#console-inspector-rail-open"
         )
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause(0.2)
+        await click_inspect_rail_open(pilot)
 
         await pilot.click("#console-inspector-rail-collapse")
         await pilot.pause(0.2)
@@ -1396,8 +1414,7 @@ async def test_context_modal_refresh_factory_keeps_opening_session_after_switch(
             role=ConsoleMessageRole.USER,
             content="captured transcript",
         )
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause()
+        await click_inspect_rail_open(pilot)
         await pilot.click("#console-project-instruction-status-button")
         await pilot.pause()
         modal = pilot.app.screen
@@ -1446,8 +1463,7 @@ async def test_context_modal_refresh_factory_keeps_opening_session_after_switch(
 async def test_project_status_remains_visible_in_real_thirty_column_rail(size):
     async with make_console_pilot(size=size) as pilot:
         if not _right_rail_open(pilot):
-            await pilot.click("#console-inspector-rail-open")
-            await pilot.pause()
+            await click_inspect_rail_open(pilot)
         rail = pilot.app.screen.query_one("#console-right-rail")
         rail.styles.width = 30
         rail.styles.min_width = 30
@@ -1568,8 +1584,7 @@ async def test_library_search_sits_with_the_empty_state_that_points_at_it():
     async with make_console_pilot(size=(120, 45)) as pilot:
         screen = pilot.app.screen
         await _wait_for_selector(screen, pilot, "#console-inspector-rail-open")
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause(0.3)
+        await click_inspect_rail_open(pilot)
 
         tray = screen.query_one("#console-staged-context-tray")
         search = screen.query_one("#console-library-search-region")
@@ -1614,8 +1629,7 @@ async def test_readiness_card_picks_up_mcp_after_it_connects():
     async with make_console_pilot() as pilot:
         screen = pilot.app.screen
         await _wait_for_selector(screen, pilot, "#console-inspector-rail-open")
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause(0.3)
+        await click_inspect_rail_open(pilot)
 
         mcp_row = screen.query_one("#console-live-work-source-mcp", Static)
         assert "Not wired" in str(mcp_row.renderable), str(mcp_row.renderable)
@@ -1660,8 +1674,7 @@ async def test_a_raising_acp_snapshot_cannot_take_down_the_console_sync_tick():
     async with make_console_pilot() as pilot:
         screen = pilot.app.screen
         await _wait_for_selector(screen, pilot, "#console-inspector-rail-open")
-        await pilot.click("#console-inspector-rail-open")
-        await pilot.pause(0.3)
+        await click_inspect_rail_open(pilot)
 
         screen.app_instance.console_mcp_tool_count = 4
         screen._sync_console_live_work_readiness_rows()
@@ -1774,3 +1787,993 @@ async def test_rag_row_probes_instead_of_trusting_the_unset_registry_flag(
         )
         screen._console_rag_extras_cache = None
         assert screen._console_rag_extras_available() is False
+
+
+async def _wait_reveal(pilot, predicate, *, description, stable_polls: int = 1):
+    """`_wait_for_right_rail_condition` with room for a loaded run.
+
+    At load 60 the 180x48 auto-open took longer than the default 5 s to hold
+    for three polls, though the Agents section was in view by the end.
+    """
+    await _wait_for_right_rail_condition(
+        pilot,
+        predicate,
+        description=description,
+        stable_polls=stable_polls,
+        timeout=15.0,
+    )
+
+
+async def _start_fleet_with_staged_tray(
+    pilot, screen, *, tray_rows: int, history: bool = False, open_rail: bool = False
+):
+    """Stage tray rows, then let three running sub-agents reach the fleet.
+
+    Drives the real sync path: `_sync_console_agent_section` derives the rows
+    from the fake bridge and runs the section's one-shot auto-open. The
+    Environment fetches the rail's opening starts are stubbed out, so the
+    only landing a test sees is one it makes. ``history`` gives the bridge
+    a run-history page, so the section stays shown ("Run history") after
+    its rows end. ``open_rail`` applies the rail state in the same tick as
+    the rows, with no pause between. Returns the bridge.
+    """
+    from Tests.UI.test_console_fleet_panel import _FleetBridge
+    from tldw_chatbook.Agents.fleet_coordinator import FleetHandle
+    from tldw_chatbook.Chat.console_display_state import ConsoleStagedContextState
+    from tldw_chatbook.Widgets.Console.console_staged_context import (
+        ConsoleStagedContextTray,
+    )
+
+    await _wait_for_console_quiet(pilot, screen)
+    environment = screen._console_environment
+    environment._workspace_root_accessor = lambda: "/w"  # else it lands "unbound"
+    environment._dispatch_local = lambda root: None
+    environment._dispatch_net = lambda root, **kwargs: None
+    screen.query_one(
+        "#console-staged-context-tray", ConsoleStagedContextTray
+    ).sync_state(
+        ConsoleStagedContextState(
+            heading="Sources",
+            summary="",
+            rows=tuple(
+                ConsoleDisplayRow(f"Source {index}", f"value {index}")
+                for index in range(tray_rows)
+            ),
+            source_count=tray_rows,
+        )
+    )
+    bridge = _FleetBridge(
+        tuple(
+            FleetHandle(
+                handle_id=f"h{index}",
+                run_id=f"run-h{index}",
+                agent="researcher",
+                task="find pricing",
+                status="running",
+                started_at=1000.0,
+            )
+            for index in range(3)
+        )
+    )
+    if history:
+        bridge.subagent_history_page = lambda *args, **kwargs: None
+    screen._console_agent_bridge = bridge
+    screen._console_agent_drilldown_run_id = None
+    screen._character._current_console_rail_conversation_id = lambda: "conv-A"
+    screen._agent._console_agent_drilldown_conversation_id = "conv-A"
+    await _real_fleet_sync(pilot, screen, open_rail=open_rail)
+    return bridge
+
+
+async def _real_fleet_sync(pilot, screen, *, open_rail: bool = False) -> None:
+    screen._console_agent_section_last = None
+    screen._sync_console_agent_section()
+    if open_rail:
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+    await pilot.pause()
+
+
+@pytest.fixture
+def frozen_reveal_clock(monkeypatch):
+    """Hold the fleet reveal's clock still, so a slow loaded run never
+    outlasts the replay window; only the bound test moves it."""
+    agent_module = importlib.import_module("tldw_chatbook.UI.Console_Modules.agent")
+    monkeypatch.setattr(agent_module, "_fleet_reveal_clock", lambda: 1000.0)
+    return agent_module
+
+
+def _fleet_section_inside_rail_body(screen) -> bool:
+    """The Agents section shows: all of it, or, when it is taller than the
+    body, as much as the body holds from its top -- what a reveal can show."""
+    window = screen.query_one("#console-inspector-rail-body").content_region
+    region = screen.query_one("#console-agent-section-subagents").region
+    return region.height > 0 and window.contains_region(region.crop_size(window.size))
+
+
+def _fleet_geometry(screen) -> str:
+    section = screen.query_one("#console-agent-section-subagents")
+    body = screen.query_one("#console-inspector-rail-body")
+    return f"section {section.region}, body {body.content_region}"
+
+
+def _spy_fleet_scroll_visible(screen) -> list[dict]:
+    """Record every `scroll_visible` call on the Agents section."""
+    section = screen.query_one("#console-agent-section-subagents")
+    calls: list[dict] = []
+    original = section.scroll_visible
+
+    def spy(*args, **kwargs):
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+
+    section.scroll_visible = spy
+    return calls
+
+
+async def _settle_refreshes(pilot, count: int = 10) -> None:
+    """Wait screen refreshes, not wall time: the reveal retries per refresh.
+
+    Each round also lets queued messages run, because a landing's reveal
+    waits behind the sections' rebuilds, which `wait_for_refresh` alone does
+    not process.
+    """
+    for _ in range(count):
+        await pilot.pause()
+        await pilot.app.screen.wait_for_refresh()
+
+
+async def _settle_landing(pilot, screen) -> None:
+    """Wait until a landing's replay, if any, has run or stood down.
+
+    The replay waits behind the Environment and Tasks rebuilds, then behind
+    the Agents section's queue and a refresh. A sentinel queued along the
+    same path runs after it, so "never called" is checked only once the
+    reveal had its chance -- under load, ten refreshes alone were not enough.
+    """
+    environment = screen.query_one("#console-environment-section")
+    tasks = screen.query_one("#console-tasks-section")
+    fleet = screen.query_one("#console-agent-section-subagents")
+    done = asyncio.Event()
+    environment.call_next(
+        tasks.call_next, fleet.call_next, fleet.call_after_refresh, done.set
+    )
+    await asyncio.wait_for(done.wait(), timeout=15.0)
+    await _settle_refreshes(pilot)
+
+
+def _rich_environment_snapshot():
+    """Branch, changed files, a PR with checks and a branch task."""
+    from tldw_chatbook.Chat.console_environment_state import (
+        BranchTaskState,
+        EnvironmentSnapshot,
+        EnvSourceAvailability,
+        GitEnvState,
+        PrCheck,
+        PrEnvState,
+        TasksEnvState,
+    )
+    from tldw_chatbook.Workspaces.change_tracking import ChangedFile
+
+    files = tuple(
+        ChangedFile(path=f"src/module_{index}.py", status="M", adds=5, dels=2)
+        for index in range(3)
+    )
+    return EnvironmentSnapshot(
+        git=GitEnvState(
+            availability=EnvSourceAvailability.OK,
+            root="/w",
+            branch="feat/task-1-inspector-order",
+            adds=15,
+            dels=6,
+            files=files,
+        ),
+        pr=PrEnvState(
+            availability=EnvSourceAvailability.OK,
+            number=7,
+            title="Inspector order",
+            state="OPEN",
+            url="https://x/pull/7",
+            checks=(
+                PrCheck("ci-tests", "failure", "https://ci/1"),
+                PrCheck("lint", "success", "https://ci/2"),
+                PrCheck("docs", "pending", "https://ci/3"),
+            ),
+        ),
+        tasks=TasksEnvState(
+            availability=EnvSourceAvailability.OK,
+            branch_task=BranchTaskState(
+                task_id="1",
+                title="Inspector order",
+                status="In Progress",
+                path="backlog/tasks/task-1.md",
+            ),
+        ),
+    )
+
+
+def _lean_environment_snapshot():
+    """A branch and nothing else: the sections above shrink back."""
+    from tldw_chatbook.Chat.console_environment_state import (
+        EnvironmentSnapshot,
+        EnvSourceAvailability,
+        GitEnvState,
+    )
+
+    return EnvironmentSnapshot(
+        git=GitEnvState(
+            availability=EnvSourceAvailability.OK,
+            root="/w",
+            branch="feat/task-1-inspector-order",
+        )
+    )
+
+
+def _land(screen, snapshot=None) -> None:
+    """Land an Environment snapshot the way the controller's tiers do."""
+    snapshot = snapshot or _rich_environment_snapshot()
+    screen._console_environment.snapshot = snapshot
+    screen._land_console_environment(snapshot)
+
+
+async def _auto_open_with_fleet(pilot, screen, *, tray_rows: int) -> None:
+    await _start_fleet_with_staged_tray(pilot, screen, tray_rows=tray_rows)
+    assert screen.query_one("#console-agent-section-subagents").open
+    screen._sync_console_rail_visibility_if_changed(
+        screen._current_console_rail_state()
+    )
+    await _wait_reveal(
+        pilot,
+        lambda: _fleet_section_inside_rail_body(screen),
+        description=lambda: (
+            f"the auto-opened rail to show the Agents section: {_fleet_geometry(screen)}"
+        ),
+        stable_polls=3,
+    )
+    assert _right_rail_open(pilot)
+    assert screen._last_console_rail_state.preferred_right_open is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("size", "tray_rows"),
+    [((150, 40), 6), ((180, 48), 12), ((150, 40), 20), ((190, 40), 20)],
+)
+async def test_fleet_auto_open_scrolls_the_agents_section_into_view(
+    size, tray_rows, frozen_reveal_clock
+):
+    """TASK-41959 review: the fleet's rail auto-open must show the fleet.
+
+    Agents now sits below the Sources tray, Library search and Scope. Its
+    one-shot expand ran while the rail was still hidden, so the section's
+    `scroll_on_expand` reveal was lost and the auto-opened rail showed no
+    fleet: at 150x40 (the narrowest auto-open width) the header sat below
+    the rail body's fold, and at 180x48 a 12-row tray pushed it there too.
+    With 20 staged sources the opening then shrank the list to its cap and
+    the section rose above the top (y=1, body 15-31) until the reveal waited
+    for that re-fit. At 190x40 that wait ran out while the re-fit was still
+    pending: most of its 20 attempts came while paints were held, which no
+    longer count. So the scroll must come once nothing is settling.
+    """
+    async with make_console_pilot(size=size) as pilot:
+        screen = pilot.app.screen
+        assert not _right_rail_open(pilot)
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=tray_rows)
+        body = screen.query_one("#console-inspector-rail-body")
+        section = screen.query_one("#console-agent-section-subagents")
+        settling_at_scroll: list[bool] = []
+        original = section.scroll_visible
+
+        def spy(*args, **kwargs):
+            settling_at_scroll.append(body.layout_settling())
+            return original(*args, **kwargs)
+
+        section.scroll_visible = spy
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and _fleet_section_inside_rail_body(screen),
+            description=lambda: (
+                f"the auto-opened rail to show the Agents section: {_fleet_geometry(screen)}"
+            ),
+            stable_polls=3,
+        )
+        assert settling_at_scroll and not any(settling_at_scroll), (
+            f"the reveal scrolled while the rail was still settling: {settling_at_scroll}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "tray_rows"), [((150, 40), 6), ((180, 48), 12)])
+async def test_fleet_reveal_survives_the_first_environment_landing(
+    size, tray_rows, frozen_reveal_clock
+):
+    """The rail's opening starts the Environment fetch; its landing grew the
+    sections above and pushed the fleet's rows and "View all runs" back below
+    the fold (150x40: header 21 -> 30, body 15-31). A landing soon after the
+    reveal redoes it."""
+    async with make_console_pilot(size=size) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=tray_rows)
+
+        _land(screen)
+        await _settle_refreshes(pilot)
+        await _wait_reveal(
+            pilot,
+            lambda: _fleet_section_inside_rail_body(screen),
+            description=lambda: (
+                f"the fleet to stay in view after the landing: {_fleet_geometry(screen)}"
+            ),
+            stable_polls=5,
+        )
+
+
+@pytest.mark.asyncio
+async def test_environment_landing_keeps_a_scroll_the_user_made(frozen_reveal_clock):
+    """Control: once the user scrolls the body, the landing leaves it alone."""
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        body = screen.query_one("#console-inspector-rail-body")
+        body.scroll_to(y=0, animate=False)
+        await _wait_reveal(
+            pilot, lambda: body.scroll_y == 0, description="the user's scroll"
+        )
+        calls = _spy_fleet_scroll_visible(screen)
+
+        _land(screen)
+        await _settle_landing(pilot, screen)
+
+        assert calls == []
+        assert body.scroll_y == 0
+
+
+@pytest.mark.asyncio
+async def test_band_open_after_context_closes_reveals_running_sub_agents(
+    frozen_reveal_clock,
+):
+    """Any automatic opening reveals running sub-agents, not only the fleet's.
+
+    At 124 columns the window is too narrow for both rails: the open Context
+    rail keeps the Inspector from opening itself, so the section expands
+    behind a hidden rail. Closing Context lets the Inspector open -- unasked
+    -- and it shows the fleet.
+    """
+    async with make_console_pilot(size=(124, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await pilot.pause()
+        assert not _right_rail_open(pilot)
+
+        screen._set_console_rail_preference(left_open=False)
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and _fleet_section_inside_rail_body(screen),
+            description=lambda: (
+                f"the band-opened rail to show the fleet: {_fleet_geometry(screen)}"
+            ),
+            stable_polls=3,
+        )
+        assert screen._last_console_rail_state.preferred_right_open is False
+
+
+@pytest.mark.asyncio
+async def test_manual_inspector_open_keeps_its_scroll_with_fleet_rows(
+    frozen_reveal_clock,
+):
+    """The reveal belongs to automatic opens; a rail the user opens is theirs.
+
+    At 140 columns the fleet auto-open is declined, so the section expands
+    behind a closed rail. Opening the rail with Alt+I's action must not
+    scroll it: `scroll_visible` is never called, checked after the refreshes
+    the reveal would have used rather than after a fixed pause.
+    """
+    async with make_console_pilot(size=(140, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await pilot.pause()
+        assert not _right_rail_open(pilot)
+        calls = _spy_fleet_scroll_visible(screen)
+
+        await screen.action_toggle_console_inspector_rail()
+        body = screen.query_one("#console-inspector-rail-body")
+        section = screen.query_one("#console-agent-section-subagents")
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and section.region.height > 0,
+            description="the manually opened rail to lay out the Agents section",
+        )
+        await _settle_refreshes(pilot)
+        assert calls == [], "the user's open scrolled to the Agents section"
+        assert body.scroll_y == 0
+        assert not _fleet_section_inside_rail_body(screen), (
+            "precondition: Agents must start below the fold for this to test a jump"
+        )
+
+
+@pytest.mark.asyncio
+async def test_reveal_is_dropped_when_the_sub_agents_finish_first(frozen_reveal_clock):
+    """Rows that end before the rail opens leave nothing to reveal.
+
+    The section stays shown for its "Run history" summary, so a stale reveal
+    would still scroll to it when the rail later opens itself.
+    """
+    async with make_console_pilot(size=(140, 40)) as pilot:
+        screen = pilot.app.screen
+        bridge = await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=6, history=True
+        )
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await pilot.pause()
+        assert not _right_rail_open(pilot)
+
+        bridge._handles = []
+        await _real_fleet_sync(pilot, screen)
+        section = screen.query_one("#console-agent-section-subagents")
+        assert not section.rows and section.summary == "Run history"
+        calls = _spy_fleet_scroll_visible(screen)
+
+        # An automatic opening: open, with no preference behind it.
+        state = replace(screen._current_console_rail_state(), right_open=True)
+        assert state.preferred_right_open is False
+        screen._sync_console_rail_visibility_if_changed(state)
+        body = screen.query_one("#console-inspector-rail-body")
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and section.region.height > 0,
+            description="the opened rail to lay out the Agents section",
+        )
+        await _settle_refreshes(pilot)
+        assert calls == []
+        assert body.scroll_y == 0
+        assert not _fleet_section_inside_rail_body(screen), (
+            "precondition: the section must start below the fold"
+        )
+
+
+@pytest.mark.asyncio
+async def test_environment_scroll_inside_the_rebuild_window_is_kept(
+    frozen_reveal_clock,
+):
+    """A scroll made after a landing but before its reveal runs is the user's.
+
+    The reveal waits behind the landed sections' rebuilds; it compares the
+    body's offset with the one the last reveal left, not a fresh reading.
+    """
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        body = screen.query_one("#console-inspector-rail-body")
+        calls = _spy_fleet_scroll_visible(screen)
+
+        _land(screen)
+        body.scroll_to(y=0, animate=False, immediate=True)  # same tick
+        await _settle_landing(pilot, screen)
+
+        assert calls == []
+        assert body.scroll_y == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "gesture",
+    [
+        "row",
+        "row-in-flight",
+        "environment-collapse",
+        "agents-collapse",
+        "focus",
+        "mouse-down",
+    ],
+)
+async def test_a_gesture_in_the_rail_stops_the_reveal_for_good(
+    gesture, frozen_reveal_clock
+):
+    """Expanding a row, toggling a section, focusing or pressing inside the
+    rail body makes the rail the user's.
+
+    The row case: Enter on the Changes row re-lands the Environment at once,
+    and the replay that followed moved the body and the focused row out of
+    view (200x70 review probe).
+    """
+    from tldw_chatbook.Chat.console_environment_state import ENV_ROW_CHANGES
+
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        if gesture.startswith("row"):  # the Changes row needs a landed snapshot
+            _land(screen)
+            if gesture == "row":  # else the row beats that landing's reveal
+                await _settle_refreshes(pilot)
+        calls = _spy_fleet_scroll_visible(screen)
+
+        if gesture.startswith("row"):
+            screen._handle_console_environment_row("environment", ENV_ROW_CHANGES)
+        elif gesture in ("focus", "mouse-down"):
+            if gesture == "focus":  # a fleet row already in view: no scroll
+                fleet = screen.query_one("#console-agent-section-subagents")
+                next(node for node in fleet.query("*") if node.focusable).focus()
+            else:  # a press on the Scope row, which takes no focus
+                await pilot.mouse_down("#console-retrieval-scope-row")
+            await _settle_refreshes(pilot, count=3)
+            _land(screen)
+        else:
+            selector = {
+                "environment-collapse": "#console-environment-section",
+                "agents-collapse": "#console-agent-section-subagents",
+            }[gesture]
+            screen.query_one(selector).set_open(False)
+            await _settle_refreshes(pilot, count=3)
+            _land(screen)
+        await _settle_landing(pilot, screen)
+
+        assert calls == []
+        # A landing that leaves the fleet in view scrolls nothing either way;
+        # the stand-down shows as no replay armed for later landings.
+        assert screen._agent._fleet_replay is None, "the rail is the user's now"
+
+
+@pytest.mark.asyncio
+async def test_a_rail_reopened_by_hand_is_not_replayed(frozen_reveal_clock):
+    """Closing and reopening the Inspector by hand leaves its scroll alone."""
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        calls = _spy_fleet_scroll_visible(screen)
+
+        screen._set_console_rail_preference(right_open=False)
+        await _settle_refreshes(pilot, count=3)
+        screen._set_console_rail_preference(right_open=True)  # lands at once
+        await _settle_landing(pilot, screen)
+        _land(screen)
+        await _settle_landing(pilot, screen)
+
+        assert screen._last_console_rail_state.preferred_right_open is True
+        assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_replays_are_bounded_and_end_with_the_window(
+    frozen_reveal_clock, monkeypatch
+):
+    """At most FLEET_REVEAL_REPLAY_LIMIT replays scroll, and none after the window.
+
+    Rich and lean landings alternate. Rich #0 pushes the fleet below the fold
+    and is replayed; lean #1 shrinks the rows above, the fleet rises above the
+    top, and that is replayed too; rich #2 pushes it out again with the budget
+    spent, so it stays out. The every-landing replay of round 2 scrolled once
+    per identical landing (5 of 5).
+    """
+    agent_module = frozen_reveal_clock
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        calls = _spy_fleet_scroll_visible(screen)
+        for index in range(5):
+            _land(screen, None if index % 2 == 0 else _lean_environment_snapshot())
+            await _settle_landing(pilot, screen)
+        assert len(calls) == agent_module.FLEET_REVEAL_REPLAY_LIMIT
+        assert not _fleet_section_inside_rail_body(screen), (
+            "rich #2 came after the budget was spent and must not be replayed"
+        )
+
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        calls = _spy_fleet_scroll_visible(screen)
+        after = 1000.0 + agent_module.FLEET_REVEAL_REPLAY_SECONDS + 1.0
+        monkeypatch.setattr(agent_module, "_fleet_reveal_clock", lambda: after)
+        _land(screen)
+        await _settle_landing(pilot, screen)
+        assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(150, 40), (150, 30)])
+async def test_landings_that_change_nothing_spend_no_replay(size, frozen_reveal_clock):
+    """No-op landings -- the poll, a focus regain, a TTL re-land -- cost nothing.
+
+    Round 3 spent a replay on every landing: two unchanged ones used the
+    budget, and the PR tier that followed left the fleet below the fold. At
+    150x30 the section is taller than the body; round 4's whole-section test
+    read it as out of view and spent the budget the same way.
+    """
+    async with make_console_pilot(size=size) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        unchanged = screen._console_environment.snapshot
+        for _ in range(2):
+            _land(screen, unchanged)
+            await _settle_landing(pilot, screen)
+        _land(screen)  # the rich PR-and-checks tier
+        await _settle_landing(pilot, screen)
+        await _wait_reveal(
+            pilot,
+            lambda: _fleet_section_inside_rail_body(screen),
+            description=lambda: (
+                f"the fleet after the PR tier: {_fleet_geometry(screen)}"
+            ),
+            stable_polls=3,
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_landing_while_hidden_is_revealed_once_laid_out(frozen_reveal_clock):
+    """A landing that arrives before the rail opens is laid out by the opening.
+
+    The opening rebuilds inside `batch_update`, where after-refresh callbacks
+    run without a layout, so the reveal finds no region at first and retries.
+    """
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
+        _land(screen)  # while hidden
+        await pilot.pause()
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and _fleet_section_inside_rail_body(screen),
+            description=lambda: (
+                f"the fleet after a hidden landing: {_fleet_geometry(screen)}"
+            ),
+            stable_polls=3,
+        )
+
+
+@pytest.mark.asyncio
+async def test_rows_and_the_rail_opening_in_one_tick(frozen_reveal_clock):
+    """The fleet's own open is not a user's collapse toggle, even when the
+    rail opens in the same tick as the rows (no pause between them)."""
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6, open_rail=True)
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and _fleet_section_inside_rail_body(screen),
+            description=lambda: f"same-tick open: {_fleet_geometry(screen)}",
+            stable_polls=3,
+        )
+        _land(screen)
+        await _settle_landing(pilot, screen)
+        await _wait_reveal(
+            pilot,
+            lambda: _fleet_section_inside_rail_body(screen),
+            description=lambda: (
+                f"same-tick open, then a landing: {_fleet_geometry(screen)}"
+            ),
+            stable_polls=3,
+        )
+
+
+@pytest.mark.asyncio
+async def test_one_reveal_arms_the_replay_once(frozen_reveal_clock):
+    """`scroll_to_widget` hands `on_complete` to every scrolling ancestor; a
+    late duplicate re-armed a replay a landing had already used (6 arms per
+    reveal in the review probe)."""
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        agent = screen._agent
+        arms: list[object] = []
+
+        class CountingArms(type(agent)):  # type: ignore[misc]
+            @property
+            def _fleet_replay(self):
+                return self.__dict__.get("_counted_replay")
+
+            @_fleet_replay.setter
+            def _fleet_replay(self, value):
+                if value is not None:
+                    arms.append(value)
+                self.__dict__["_counted_replay"] = value
+
+        agent.__dict__["_counted_replay"] = agent.__dict__.pop("_fleet_replay", None)
+        agent.__class__ = CountingArms
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        await _settle_refreshes(pilot)
+        assert len(arms) == 1
+
+        arms.clear()
+        _land(screen)
+        await _settle_landing(pilot, screen)
+        assert len(arms) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_landing_after_a_manual_close_schedules_nothing(frozen_reveal_clock):
+    """A rail the user closed gets no reveal queued for its hidden body."""
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=6)
+        screen._set_console_rail_preference(right_open=False)
+        await _settle_refreshes(pilot, count=3)
+        assert not _right_rail_open(pilot)
+        scheduled: list[object] = []
+        agent = screen._agent
+        original = agent._schedule_fleet_reveal
+        agent._schedule_fleet_reveal = lambda reveal: (
+            scheduled.append(reveal),
+            original(reveal),
+        )
+        _land(screen)
+        await _settle_landing(pilot, screen)
+        assert scheduled == []
+
+
+#: Enough staged sources that the Sources list hits its cap and scrolls
+#: (at 150x40 it scrolls by 20 rows; 12 scrolls by only 4).
+CAPPED_TRAY_ROWS = 20
+#: At 160x70 this many keeps the capped list (scrolling by 60) on screen
+#: beside the revealed fleet.
+VISIBLE_CAPPED_TRAY_ROWS = 40
+
+
+def _sources_viewport(screen):
+    from tldw_chatbook.Widgets.Console.console_bounded_section import (
+        ConsoleBoundedSection,
+    )
+
+    return screen.query_one(
+        "#console-bounded-section-sources", ConsoleBoundedSection
+    ).viewport
+
+
+@pytest.mark.asyncio
+async def test_a_scroll_inside_a_rail_scroll_area_stops_the_reveal(frozen_reveal_clock):
+    """A wheel over the Sources tray's capped list moves no body offset and
+    posts no press or focus; it still makes the rail the user's.
+
+    At 160x70 with 40 sources the capped list (y 20-40) and the revealed fleet
+    are both on screen after the opening, so the wheel lands where a user's
+    would.
+    """
+    from textual import events
+
+    async with make_console_pilot(size=(160, 70)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=VISIBLE_CAPPED_TRAY_ROWS)
+        viewport = _sources_viewport(screen)
+        window = screen.query_one("#console-inspector-rail-body").content_region
+        assert viewport.max_scroll_y > 0, "precondition: the Sources list is capped"
+        assert window.contains_region(viewport.region), (
+            "precondition: the Sources list is on screen"
+        )
+        calls = _spy_fleet_scroll_visible(screen)
+
+        viewport.post_message(
+            events.MouseScrollDown(viewport, 1, 1, 0, 1, 0, False, False, False)
+        )
+        await _wait_reveal(
+            pilot, lambda: viewport.scroll_y > 0, description="the wheel's scroll"
+        )
+        _land(screen)
+        await _settle_landing(pilot, screen)
+
+        assert calls == []
+        assert screen._agent._fleet_replay is None, "the rail is the user's now"
+
+
+@pytest.mark.asyncio
+async def test_a_landing_rebuild_is_not_an_inner_scroll(frozen_reveal_clock):
+    """No false stand-down when a rebuild replaces an inner scroll area.
+
+    Restaging the Sources tray rebuilds it: the capped list the opening
+    snapshotted is replaced by a new widget. The old one keeps the offset it
+    had, so it reads as unmoved, and the rich landing is still replayed.
+    """
+    from tldw_chatbook.Chat.console_display_state import ConsoleStagedContextState
+    from tldw_chatbook.Widgets.Console.console_staged_context import (
+        ConsoleStagedContextTray,
+    )
+
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _auto_open_with_fleet(pilot, screen, tray_rows=CAPPED_TRAY_ROWS)
+        snapshotted = _sources_viewport(screen)
+        assert snapshotted.max_scroll_y > 0
+        screen.query_one(
+            "#console-staged-context-tray", ConsoleStagedContextTray
+        ).sync_state(
+            ConsoleStagedContextState(
+                heading="Sources",
+                summary="",
+                rows=tuple(
+                    ConsoleDisplayRow(f"Restaged {index}", f"value {index}")
+                    for index in range(CAPPED_TRAY_ROWS)
+                ),
+                source_count=CAPPED_TRAY_ROWS,
+            )
+        )
+        await _wait_reveal(
+            pilot,
+            lambda: _sources_viewport(screen) is not snapshotted,
+            description="the restaged tray to replace its capped list",
+        )
+        await _settle_refreshes(pilot, count=5)
+        _land(screen)
+        await _settle_landing(pilot, screen)
+        await _wait_reveal(
+            pilot,
+            lambda: _fleet_section_inside_rail_body(screen),
+            description=lambda: (
+                f"the fleet after the landing: {_fleet_geometry(screen)}"
+            ),
+            stable_polls=3,
+        )
+
+
+@pytest.mark.asyncio
+async def test_rows_ending_as_the_rail_opens_leave_nothing_armed(frozen_reveal_clock):
+    """The rows end in the same tick the Inspector opens itself (124 columns):
+    the reveal in flight must not arm a replay for a fleet that is gone."""
+    async with make_console_pilot(size=(124, 40)) as pilot:
+        screen = pilot.app.screen
+        bridge = await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=6, history=True
+        )
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await pilot.pause()
+        assert not _right_rail_open(pilot)
+
+        screen._set_console_rail_preference(left_open=False)
+        bridge._handles = []
+        screen._console_agent_section_last = None
+        screen._sync_console_agent_section()
+        section = screen.query_one("#console-agent-section-subagents")
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and section.region.height > 0,
+            description="the rail to open on the fleet's run history",
+        )
+        await _settle_refreshes(pilot)
+        calls = _spy_fleet_scroll_visible(screen)
+        _land(screen)
+        await _settle_landing(pilot, screen)
+
+        assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_section_opened_in_view_owes_no_later_reveal(frozen_reveal_clock):
+    """Rows that arrive while the rail is open need no reveal later.
+
+    The user opened the rail, the fleet section opened in view, the user
+    closed the rail; a later automatic opening must not scroll to Agents.
+    """
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _wait_for_console_quiet(pilot, screen)
+        screen._set_console_rail_preference(right_open=True)
+        await _wait_reveal(
+            pilot, lambda: _right_rail_open(pilot), description="the user's open"
+        )
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
+        assert screen.query_one("#console-agent-section-subagents").open
+        screen._set_console_rail_preference(right_open=False)
+        await _settle_refreshes(pilot, count=3)
+        calls = _spy_fleet_scroll_visible(screen)
+
+        state = replace(screen._current_console_rail_state(), right_open=True)
+        assert state.preferred_right_open is False
+        screen._sync_console_rail_visibility_if_changed(state)
+        section = screen.query_one("#console-agent-section-subagents")
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and section.region.height > 0,
+            description="the rail to open",
+        )
+        await _settle_refreshes(pilot)
+        assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_beats_the_openings_late_on_complete(frozen_reveal_clock):
+    """`on_complete` can arrive after the user acted: it must not re-arm."""
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
+        section = screen.query_one("#console-agent-section-subagents")
+        late: list = []
+        section.scroll_visible = lambda *args, **kwargs: late.append(
+            kwargs["on_complete"]
+        )
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await _wait_reveal(pilot, lambda: bool(late), description="the reveal's scroll")
+
+        screen._agent.cancel_fleet_reveal()
+        late[0]()
+        assert screen._agent._fleet_replay is None
+
+
+@pytest.mark.asyncio
+async def test_a_reveal_whose_rail_closed_again_shows_nothing(frozen_reveal_clock):
+    """The rail closes before the reveal's layout: the wait ends with no
+    region, and nothing is scrolled."""
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
+        calls = _spy_fleet_scroll_visible(screen)
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        screen._set_console_rail_preference(right_open=False)  # same tick
+        await _settle_refreshes(pilot, count=30)
+        assert not _right_rail_open(pilot)
+        assert calls == []
+        assert screen._agent._fleet_replay is None, "a hidden fleet was armed"
+
+
+@pytest.mark.asyncio
+async def test_a_paint_hold_that_never_ends_cannot_stall_the_reveal(
+    frozen_reveal_clock, monkeypatch
+):
+    """Attempts made while paints are held are free only up to the hold cap."""
+    agent_module = frozen_reveal_clock
+    monkeypatch.setattr(agent_module, "_paints_held", lambda app: True)
+    monkeypatch.setattr(agent_module, "FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS", 0.5)
+    async with make_console_pilot(size=(150, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
+        body = screen.query_one("#console-inspector-rail-body")
+        monkeypatch.setattr(body, "layout_settling", lambda: True)  # never settles
+        calls = _spy_fleet_scroll_visible(screen)
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await _wait_reveal(
+            pilot,
+            lambda: bool(calls),
+            description="the reveal to give up waiting and scroll",
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
+    frozen_reveal_clock, monkeypatch
+):
+    """Under a real `batch_update` hold, `Screen._on_idle` runs after-refresh
+    callbacks at once, so re-queuing the wait with `call_after_refresh` spun
+    the loop for the whole hold (2,549 runs in this 0.5 s hold). It re-checks
+    on a short timer instead, and the reveal still lands once the hold ends."""
+    agent_module = frozen_reveal_clock
+    held_runs: list[bool] = []
+    real = agent_module._paints_held
+
+    def counting(app) -> bool:
+        held = real(app)
+        held_runs.append(held)
+        return held
+
+    monkeypatch.setattr(agent_module, "_paints_held", counting)
+    async with make_console_pilot(size=(190, 40)) as pilot:
+        screen = pilot.app.screen
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=CAPPED_TRAY_ROWS)
+        app = pilot.app
+        app._begin_batch()  # a hold like `hold_paints`', ended after 0.5 s
+        asyncio.get_running_loop().call_later(0.5, app._end_batch)
+        screen._sync_console_rail_visibility_if_changed(
+            screen._current_console_rail_state()
+        )
+        await _wait_reveal(
+            pilot,
+            lambda: _right_rail_open(pilot) and _fleet_section_inside_rail_body(screen),
+            description=lambda: f"the fleet after the hold: {_fleet_geometry(screen)}",
+            stable_polls=3,
+        )
+        assert 0 < sum(held_runs) <= 60, f"{sum(held_runs)} wait runs during the hold"

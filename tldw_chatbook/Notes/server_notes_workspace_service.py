@@ -5,7 +5,7 @@ Service helpers for server-backed notes and workspace resources.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Protocol, Sequence
 
 from ..runtime_policy.bootstrap import build_runtime_api_client_provider_from_config
 
@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from ..tldw_api import (
         NoteCreateRequest,
         NoteUpdateRequest,
-        TLDWAPIClient,
         WorkspaceArtifactCreateRequest,
         WorkspaceArtifactUpdateRequest,
         WorkspaceCreateRequest,
@@ -27,12 +26,51 @@ if TYPE_CHECKING:
 _UNSET = object()
 
 
+class ServerNotesWorkspaceClient(Protocol):
+    """Client methods ServerNotesWorkspaceService calls (TASK-36953.1)."""
+
+    async def create_note_link(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_server_note(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_workspace(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_workspace_artifact(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_workspace_note(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def create_workspace_source(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_note_link(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_server_note(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_workspace(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_workspace_artifact(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_workspace_note(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def delete_workspace_source(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_note_neighbors(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_notes_graph(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_server_note(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_workspace(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_workspace_capabilities(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_workspace_source_preview(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_workspace_source_status(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_server_notes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_workspace_artifacts(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_workspace_notes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_workspace_sources(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_workspaces(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def reorder_workspace_sources(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def search_server_notes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def set_workspace_source_selection(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def update_server_note(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_workspace(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_workspace_artifact(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_workspace_note(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def update_workspace_source(self, *args: Any, **kwargs: Any) -> Any: ...
+
+
 class ServerNotesWorkspaceService:
     """Thin service around server-backed notes and workspace resources."""
 
     def __init__(
         self,
-        client: Optional[TLDWAPIClient],
+        client: Optional[ServerNotesWorkspaceClient],
         policy_enforcer: Any | None = None,
         *,
         client_provider: Any | None = None,
@@ -67,7 +105,7 @@ class ServerNotesWorkspaceService:
             policy_enforcer=policy_enforcer,
         )
 
-    def _require_client(self) -> TLDWAPIClient:
+    def _require_client(self) -> ServerNotesWorkspaceClient:
         if self.client is not None:
             return self.client
         if self.client_provider is not None:
@@ -569,10 +607,50 @@ class ServerNotesWorkspaceService:
             ),
         )
 
-    async def delete_note_link(self, edge_id: str) -> dict[str, Any]:
+    async def delete_note_link(
+        self,
+        edge_id: str,
+        *,
+        dataset_id: str | None = None,
+        expected_version: int | None = None,
+        idempotency_key: str | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Delete the selected link with caller-owned version preconditions.
+
+        Args:
+            edge_id: Identifier of the selected Notes graph link.
+            dataset_id: Optional dataset containing the selected link.
+            expected_version: Version observed when the link was selected; never
+                refreshed here.
+            idempotency_key: Caller-retained key reused for retries of the same logical
+                operation.
+            reason: Optional audit reason for deleting the link.
+
+        Returns:
+            The server deletion acknowledgement; conflicts are not retried
+                automatically.
+
+        Raises:
+            ValueError: The requested scope or configured server service is unavailable.
+            TLDWAPIError: Authentication, transport, or server rejection prevents
+                completion.
+                Server 409 and 428 precondition failures remain visible to the caller.
+            PolicyDeniedError: The configured runtime policy denies this action.
+        """
         self._enforce_policy(self._graph_action_id("delete"))
         client = self._require_client()
-        return await client.delete_note_link(edge_id)
+        preconditions = {
+            key: value
+            for key, value in {
+                "dataset_id": dataset_id,
+                "expected_version": expected_version,
+                "idempotency_key": idempotency_key,
+                "reason": reason,
+            }.items()
+            if value is not None
+        }
+        return await client.delete_note_link(edge_id, **preconditions)
 
     async def list_workspaces(self) -> list[dict[str, Any]]:
         self._enforce_policy(self._workspace_action_id("list"))
@@ -837,18 +915,14 @@ class ServerNotesWorkspaceService:
         )
         return dict(response)
 
-    async def get_workspace_source_status(
-        self, workspace_id: str
-    ) -> dict[str, Any]:
+    async def get_workspace_source_status(self, workspace_id: str) -> dict[str, Any]:
         """Return the server's source readiness projection unchanged."""
 
         self._enforce_policy(self._workspace_action_id("detail"))
         client = self._require_client()
         return dict(await client.get_workspace_source_status(workspace_id))
 
-    async def get_workspace_capabilities(
-        self, workspace_id: str
-    ) -> dict[str, Any]:
+    async def get_workspace_capabilities(self, workspace_id: str) -> dict[str, Any]:
         """Return the server's capability read projection unchanged."""
 
         self._enforce_policy(self._workspace_action_id("detail"))

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import replace
-import re
+from functools import partial
 from typing import Any
 
 from loguru import logger
 
+from ...Backup_Recovery.participants import run_finite_local_worker
 from ...Chat.console_chat_store import ConsoleChatSession, ConsoleChatStore
 from ...Chat.console_display_state import (
     ConsoleDisplayRow,
@@ -17,6 +19,7 @@ from ...Chat.console_display_state import (
     ConsoleRetrievalScopeState,
 )
 from ...Chat.console_live_work import ConsoleLiveWorkLaunch
+from ...Chat.console_preparation_reads import await_finite_read as _await_finite_display
 from ...Chat.console_turn_context import ConsoleTurnExecutionContext
 from ...Chat.rag_scope import (
     RagScope,
@@ -28,6 +31,7 @@ from ...Chat.scope_picker_listers import (
     build_media_source_lister,
     build_notes_source_lister,
 )
+from ...DB.Client_Media_DB_v2 import fetch_keywords_for_media_batch
 from ...Event_Handlers.Chat_Events.chat_rag_events import (
     capture_console_staged_evidence_for_chat,
     resolve_effective_scope_for_chat,
@@ -39,12 +43,11 @@ from ...Library.library_rag_service import (
     run_library_rag_search,
     scope_empty_recovery_state,
 )
-from ...Library.library_rag_state import library_rag_source_scope_summary
-from ...Widgets.Console.console_library_search_modal import (
+from ...Library.library_rag_state import (
     CONSOLE_LIBRARY_SEARCH_QUERY_MAX_CHARS,
     CONSOLE_RAG_SOURCE_SUMMARY_PREFIX,
-    ConsoleLibrarySearchModal,
     ConsoleLibrarySearchResult,
+    library_rag_source_scope_summary,
     sanitize_console_library_rag_query,
 )
 from ...Widgets.Console.console_retrieval_scope_row import (
@@ -242,7 +245,9 @@ class ConsoleRetrievalController:
         self, session: ConsoleChatSession
     ) -> ConsoleRetrievalScopeState:
         """Resolve and cache the conversation/workspace effective scope."""
-        resolution = await resolve_scope_for_session(self.app_instance, session)
+        resolution = await resolve_scope_for_session(
+            self.app_instance, session, retain_display_reads=True
+        )
         if session.persisted_conversation_id is not None:
             self._console_retrieval_scope_cache[session.persisted_conversation_id] = (
                 resolution.conv_scope
@@ -302,28 +307,52 @@ class ConsoleRetrievalController:
     async def _read_console_retrieval_scope(
         db: Any, conversation_id: str
     ) -> RagScope | None:
-        """Read a stored scope off-loop except for thread-local memory DBs."""
+        """Read a stored scope off-loop except for thread-local memory DBs.
+
+        TASK-34100.16.1: the worker retires its pool-thread handle, whose lease
+        a backup's pause cannot revoke (the picker's opener on a saved chat).
+        """
         if getattr(db, "is_memory_db", False):
             return read_conversation_scope(db, conversation_id)
-        return await asyncio.to_thread(read_conversation_scope, db, conversation_id)
+        return await asyncio.to_thread(
+            run_finite_local_worker, read_conversation_scope, db, conversation_id
+        )
 
     @staticmethod
-    async def _write_console_retrieval_scope(
+    async def _write_and_read_back_console_retrieval_scope(
         db: Any, conversation_id: str, scope: RagScope | None
-    ) -> None:
-        """Write a stored scope off-loop except for thread-local memory DBs."""
-        if getattr(db, "is_memory_db", False):
+    ) -> RagScope | None:
+        """Write a stored scope, then read it back, in one worker (one open).
+
+        Off-loop except for thread-local memory DBs. A write error propagates
+        before the read-back runs; ``read_conversation_scope`` never raises.
+        """
+
+        def write_then_read() -> RagScope | None:
             write_conversation_scope(db, conversation_id, scope)
-            return
-        await asyncio.to_thread(write_conversation_scope, db, conversation_id, scope)
+            return read_conversation_scope(db, conversation_id)
+
+        if getattr(db, "is_memory_db", False):
+            return write_then_read()
+        return await asyncio.to_thread(run_finite_local_worker, write_then_read)
 
     def _console_scope_picker_listers(self) -> tuple[Any, Any, Any]:
         """Build the real media, notes, and keyword listers."""
         user_id = getattr(self.app_instance, "notes_user_id", None) or "default_user"
+        services = self.app_instance.services
+        media_db = services.storage.media
+        notes_db = services.storage.chachanotes
         return (
-            build_media_source_lister(self.app_instance),
-            build_notes_source_lister(self.app_instance, user_id=user_id),
-            build_keyword_tag_lister(self.app_instance),
+            build_media_source_lister(
+                service=services.media.scope,
+                fetch_keywords=None
+                if media_db is None
+                else partial(fetch_keywords_for_media_batch, media_db),
+            ),
+            build_notes_source_lister(
+                db=notes_db, service=services.notes.scope, user_id=user_id
+            ),
+            build_keyword_tag_lister(media_db=media_db, notes_db=notes_db),
         )
 
     async def _apply_console_retrieval_scope_save(
@@ -359,7 +388,9 @@ class ConsoleRetrievalController:
             from ...DB.ChaChaNotes_DB import ConflictError
 
             try:
-                await self._write_console_retrieval_scope(db, conversation_id, scope)
+                after = await self._write_and_read_back_console_retrieval_scope(
+                    db, conversation_id, scope
+                )
             except ConflictError:
                 logger.opt(exception=True).warning(
                     "Retrieval scope write conflict for conversation {}",
@@ -391,7 +422,6 @@ class ConsoleRetrievalController:
                     severity="error",
                 )
                 return
-            after = await self._read_console_retrieval_scope(db, conversation_id)
             if scope is not None and after is None:
                 self.app_instance.notify(
                     "Couldn't save scope: conversation metadata is corrupted.",
@@ -415,6 +445,8 @@ class ConsoleRetrievalController:
 
     def open_library_search(self) -> None:
         """Open one-shot Library search from the current Console state."""
+        from ...Widgets.Console.console_library_search_modal import ConsoleLibrarySearchModal
+
         prefill = self._composer_draft()
         self._push_screen(
             ConsoleLibrarySearchModal(
@@ -438,12 +470,12 @@ class ConsoleRetrievalController:
         pending_launch: ConsoleLiveWorkLaunch | None,
         sent_source_count: int | None = None,
     ) -> str:
-        """Return the Inspector's staged/sent Library source status."""
+        """Return the Inspector's staged/attached Library source status."""
         if pending_launch is None:
             if sent_source_count:
                 count = int(sent_source_count)
                 noun = "source" if count == 1 else "sources"
-                return f"sent with the last message · {count} {noun}"
+                return f"attached to the last message · {count} {noun}"
             return "not staged"
         if source_mentions_rag(pending_launch.source):
             launch_status = str(pending_launch.status or "").strip().lower()
@@ -472,11 +504,25 @@ class ConsoleRetrievalController:
             self._active_dictionaries_summary = {"dictionaries": []}
         else:
             try:
-                summary = await asyncio.to_thread(
+                from ...Backup_Recovery.dictionary_source_job import supports
+                from ...Character_Chat.chat_dictionary_scope_service import (
+                    ChatDictionaryScopeService,
+                )
+
+                stock = type(service) is ChatDictionaryScopeService and supports(
+                    service.local_service,
+                    getattr(
+                        service.local_service, "summarize_active_dictionaries", None
+                    ),
+                )
+                operation = asyncio.to_thread(
                     _run_dictionary_summary_off_thread,
                     service,
                     conversation_id,
                     character_id,
+                )
+                summary = (
+                    await _await_finite_display(operation) if stock else await operation
                 )
             except Exception:
                 logger.opt(exception=True).warning(
@@ -539,10 +585,16 @@ class ConsoleRetrievalController:
             from ...Character_Chat.world_info_resolver import (
                 summarize_active_world_books,
             )
+            from ...DB.base_db import run_owned_db_call
+            from ...DB.ChaChaNotes_DB import CharactersRAGDB
 
-            summary = await asyncio.to_thread(
-                summarize_active_world_books, db, conversation_id, None
+            operation = run_owned_db_call(
+                db, summarize_active_world_books, db, conversation_id, None
             )
+            if type(db) is CharactersRAGDB and not db.is_memory_db:
+                summary = await _await_finite_display(operation)
+            else:
+                summary = await operation
         except Exception:
             logger.opt(exception=True).warning(
                 "Could not summarize active world books for the Console inspector."

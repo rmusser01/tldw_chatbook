@@ -755,7 +755,7 @@ async def test_thinking_modal_cancel_dismisses_none():
 
 @pytest.mark.asyncio
 async def test_thinking_modal_oversized_save_blocked_inline():
-    from tldw_chatbook.Chat.thinking_blocks import MAX_THINKING_TEXT_BYTES
+    from tldw_chatbook.Provider_Contract.thinking_blocks import MAX_THINKING_TEXT_BYTES
 
     app = _ModalHost()
     result: list[ConsoleThinkingEditResult | None] = []

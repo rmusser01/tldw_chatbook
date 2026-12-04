@@ -8,14 +8,18 @@ from typing import Any
 
 from tldw_chatbook.Persona_Buddy.interaction import BuddyBinding
 
+_VOICE_DISCARD_GROUP = "buddy-voice-discard"
 
-@dataclass
+
+@dataclass(eq=False)
 class _VoiceCapture:
     binding: BuddyBinding
+    target: Any
     session: Any
     draft: str
     speech: Any
     status: str = "starting"
+    preparation_notice: str = ""
 
 
 class BuddyConversationCoordinator:
@@ -337,7 +341,8 @@ class BuddyConversationCoordinator:
                 raise ValueError(
                     "This conversation is busy. Wait for its current turn or answer its decision."
                 )
-            # The normal send path keeps all admission, capture and tool checks.
+            # The normal send path keeps all admission, capture and tool checks
+            # (and builds the skill trust a cold Home lacks, TASK-41138).
             result = await controller.submit_draft(
                 text,
                 session_id=session.id,
@@ -408,32 +413,77 @@ class BuddyConversationCoordinator:
         return True
 
     def voice_status(self, owner: object) -> str:
+        return self.voice_control(owner)[0]
+
+    def voice_control(self, owner: object) -> tuple[str, _VoiceCapture | None]:
+        """Return the label state and the capture it acts on."""
         capture = self._voices.get(owner)
-        return capture.status if capture is not None else "idle"
+        return (capture.status, capture) if capture is not None else ("idle", None)
+
+    def voice_preparation_notice(self, owner: object, target: Any) -> str:
+        """Return model preparation copy for the current conversation capture."""
+        capture = self._voices.get(owner)
+        if (
+            capture is not None
+            and capture.target is target
+            and capture.status == "starting"
+        ):
+            return capture.preparation_notice
+        return ""
 
     def request_voice(
-        self, owner: object, binding: BuddyBinding, *, allowed: bool
+        self,
+        owner: object,
+        binding: BuddyBinding,
+        *,
+        allowed: bool,
+        control: tuple[str, object | None],
     ) -> None:
-        target = self.resolve(binding, verify_record=True)
-        if not allowed or target is None or self.controller is None:
+        if not allowed:
             return
+        status, displayed_capture = control
         capture = self._voices.get(owner)
-        if capture is not None:
-            if capture.status == "recording":
-                capture.status = "transcribing"
-                self.app.run_worker(self._finish_voice(owner, capture), exclusive=False)
+        if capture is not displayed_capture:
             return
-        if not self.controller.run_state_for(target.id).is_send_allowed:
+        if capture is not None:
+            if capture.binding != binding:
+                return
+            if status == "starting":
+                from tldw_chatbook.Chat.console_voice_input import (
+                    WARMUP_CANCELLED_MESSAGE,
+                )
+
+                self.close_voice(owner, defer_discard=True)
+                self.notices[binding] = WARMUP_CANCELLED_MESSAGE
+            elif status == "recording":
+                self._request_voice_finish(owner, capture)
+            return
+        if status != "idle":
+            return
+        target = self.resolve(binding, verify_record=True)
+        controller = self.controller
+        if target is None or controller is None:
+            return
+        if not controller.run_state_for(target.id).is_send_allowed:
             return
         if self._voices:
             self.notices[binding] = (
                 "Another Buddy microphone capture is active. Finish it first."
             )
             return
-        from tldw_chatbook.Chat.console_voice_input import probe
+        if any(
+            worker.group == _VOICE_DISCARD_GROUP and not worker.is_finished
+            for worker in self.app.workers
+        ):
+            self.notices[binding] = (
+                "The microphone is still being released. Try again in a moment."
+            )
+            return
+        from tldw_chatbook.Chat.console_voice_input import VoiceModelPreparing, probe
         from tldw_chatbook.UI.Console_Modules.dictation import (
             ConsoleStreamingDictationSession,
         )
+        from .buddy_speech import ensure_buddy_speech
 
         availability = (self.voice_availability or probe)()
         if not availability.ok:
@@ -441,45 +491,91 @@ class BuddyConversationCoordinator:
                 f"{availability.reason} {availability.remedy}".strip()
             )
             return
-        session = (self.voice_factory or ConsoleStreamingDictationSession)(
-            on_event=lambda _session, _event: None,
-        )
-        from .buddy_speech import ensure_buddy_speech
 
+        def on_event(session: Any, event: Any) -> None:
+            if isinstance(event, VoiceModelPreparing):
+                self.app.call_later(
+                    self._show_voice_preparation, owner, session, event.message
+                )
+
+        session = (self.voice_factory or ConsoleStreamingDictationSession)(
+            on_event=on_event,
+        )
         speech = ensure_buddy_speech(self.app)
-        capture = _VoiceCapture(binding, session, self.drafts.get(binding, ""), speech)
+        capture = _VoiceCapture(
+            binding, target, session, self.drafts.get(binding, ""), speech
+        )
+        self.notices.pop(binding, None)
         self._voices[owner] = capture
-        speech.set_input_active(owner, True)
+        speech.set_input_active(capture, True)
         self.app.run_worker(self._start_voice(owner, capture), exclusive=False)
+
+    def _show_voice_preparation(self, owner: object, session: Any, message: str) -> None:
+        # Recheck ownership on the app thread, after the worker queued the event.
+        capture = self._voices.get(owner)
+        if (
+            capture is not None
+            and capture.session is session
+            and capture.status == "starting"
+            and self.resolve(capture.binding) is capture.target
+        ):
+            capture.preparation_notice = message
 
     async def _start_voice(self, owner: object, capture: _VoiceCapture) -> None:
         try:
             await capture.speech.wait_silent()
-            if (
-                self._voices.get(owner) is not capture
-                or self.resolve(capture.binding) is None
-            ):
+            if self._voices.get(owner) is not capture:
+                return
+            if self.resolve(capture.binding) is not capture.target:
                 self.close_voice(owner)
                 return
             await asyncio.to_thread(
                 capture.session.start,
                 on_buffer_limit=lambda: self.app.call_later(
-                    self.request_voice, owner, capture.binding, allowed=True
+                    self._request_voice_finish, owner, capture
                 ),
             )
-            if (
-                self._voices.get(owner) is not capture
-                or self.resolve(capture.binding) is None
-            ):
-                capture.session.discard()
+            if self._voices.get(owner) is not capture:
+                # close_voice owns release, including a device admitted during start.
+                return
+            if self.resolve(capture.binding) is not capture.target:
+                self.close_voice(owner, defer_discard=True)
                 return
             capture.status = "recording"
-        except Exception:  # noqa: BLE001 - audio errors can contain device/profile details
+        except Exception as error:  # noqa: BLE001 - audio errors can contain device/profile details
             if self._voices.get(owner) is capture:
-                self.notices[capture.binding] = (
+                from tldw_chatbook.Chat.console_voice_input import (
+                    WARMUP_CLEANUP_FAILURE,
+                    WARMUP_PENDING_FAILURE,
+                )
+
+                notice = (
                     "Microphone capture could not start. Check Console voice settings."
                 )
+                if (
+                    type(error) is RuntimeError
+                    and len(error.args) == 1
+                    and type(error.args[0]) is str
+                    and error.args[0] in (
+                        " ".join(WARMUP_PENDING_FAILURE),
+                        " ".join(WARMUP_CLEANUP_FAILURE),
+                    )
+                ):
+                    notice = error.args[0]
+                self.notices[capture.binding] = notice
                 self.close_voice(owner)
+
+    def _request_voice_finish(self, owner: object, capture: _VoiceCapture) -> None:
+        if self._voices.get(owner) is not capture or capture.status != "recording":
+            return
+        if (
+            self.resolve(capture.binding, verify_record=True) is not capture.target
+            or self.controller is None
+        ):
+            self.close_voice(owner, defer_discard=True)
+            return
+        capture.status = "transcribing"
+        self.app.run_worker(self._finish_voice(owner, capture), exclusive=False)
 
     async def _finish_voice(self, owner: object, capture: _VoiceCapture) -> None:
         try:
@@ -489,8 +585,8 @@ class BuddyConversationCoordinator:
             )
             if (
                 self._voices.get(owner) is not capture
-                or target is None
-                or self.resolve(capture.binding) is not target
+                or target is not capture.target
+                or self.resolve(capture.binding) is not capture.target
             ):
                 return
             if self.drafts.get(capture.binding, "") != capture.draft:
@@ -511,13 +607,28 @@ class BuddyConversationCoordinator:
             if self._voices.get(owner) is capture:
                 self.close_voice(owner)
 
-    def close_voice(self, owner: object) -> None:
+    def close_voice(self, owner: object, *, defer_discard: bool = False) -> None:
         capture = self._voices.pop(owner, None)
-        if capture is not None:
-            try:
-                capture.session.discard()
-            finally:
-                capture.speech.set_input_active(owner, False)
+        if capture is None:
+            return
+        if defer_discard:
+            self.app.run_worker(
+                self._discard_voice(capture),
+                group=_VOICE_DISCARD_GROUP,
+                exit_on_error=False,
+            )
+            return
+        try:
+            capture.session.discard()
+        finally:
+            capture.speech.set_input_active(capture, False)
+
+    async def _discard_voice(self, capture: _VoiceCapture) -> None:
+        # A capture that opened its stream during Cancel may block on device close.
+        try:
+            await asyncio.to_thread(capture.session.discard)
+        finally:
+            capture.speech.set_input_active(capture, False)
 
     def open_console(self, binding: BuddyBinding) -> bool:
         if not self.can_open_console(binding):

@@ -20,6 +20,7 @@ from Tests.UI.test_settings_configuration_hub import (
     _build_test_app,
     _open_settings_category,
 )
+from tldw_chatbook.UI.Screens.settings_tools_hub import tool_pack_failure_copy
 from tldw_chatbook.Tool_Packs.activation import (
     InstalledToolProfile,
     ToolPackActivationResult,
@@ -720,8 +721,9 @@ async def test_edit_policy_deep_link_captures_exact_profile_authority(request) -
         await pilot.click("#tool-profile-edit-0")
         await pilot.pause()
 
-    assert host.seen_routes[-1] == "mcp"
+    assert host.seen_routes[-1] == "settings"
     assert host.seen_contexts[-1] == {
+        "category": "tools",
         "mode": "permissions",
         "tool_policy_profile_id": "research",
         "profile_revision": 3,
@@ -1077,8 +1079,10 @@ async def test_removal_worker_confirms_and_uses_the_rendered_revision(request) -
     app.tool_pack_service = service
     host = DestinationHarness(app, "settings")
 
+    shown = []
+
     async def choose(screen):
-        assert isinstance(screen, ConfirmationDialog)
+        shown.append(screen)
         return True
 
     async with host.run_test(size=(120, 35)) as pilot:
@@ -1090,6 +1094,7 @@ async def test_removal_worker_confirms_and_uses_the_rendered_revision(request) -
         await pilot.app.workers.wait_for_complete()
         await pilot.pause()
 
+        assert [type(dialog) for dialog in shown] == [ConfirmationDialog]
         assert service.calls[0] == ("remove", "research", 3)
         assert "id permanently reserved" in screen._tool_profiles_result
 
@@ -1113,8 +1118,10 @@ async def test_removal_worker_rechecks_cancellation_after_confirmation(
         lambda: SimpleNamespace(is_cancelled=True),
     )
 
+    shown = []
+
     async def choose(screen):
-        assert isinstance(screen, ConfirmationDialog)
+        shown.append(screen)
         return True
 
     async with host.run_test(size=(120, 35)) as pilot:
@@ -1126,13 +1133,14 @@ async def test_removal_worker_rechecks_cancellation_after_confirmation(
         await pilot.app.workers.wait_for_complete()
         await pilot.pause()
 
+        assert [type(dialog) for dialog in shown] == [ConfirmationDialog]
         assert not service.calls
         assert screen._tool_profiles_result == "Remove cancelled"
 
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_removal_confirmation_does_not_interpolate_the_profile_id(
+async def test_removal_confirmation_names_the_profile_id_verbatim(
     request,
 ) -> None:
     profile_id = "[bold]local-profile[/bold]"
@@ -1143,11 +1151,10 @@ async def test_removal_confirmation_does_not_interpolate_the_profile_id(
     app = _build_test_app()
     app.tool_pack_service = service
     host = DestinationHarness(app, "settings")
+    shown = []
 
     async def choose(screen):
-        assert isinstance(screen, ConfirmationDialog)
-        assert profile_id not in screen.message
-        assert "local-profile" in screen.message
+        shown.append(screen)
         return False
 
     async with host.run_test(size=(120, 35)) as pilot:
@@ -1160,6 +1167,13 @@ async def test_removal_confirmation_does_not_interpolate_the_profile_id(
         await pilot.pause()
 
         assert not service.calls
+        # TASK-42005: since 88ae92a234 (TASK-32802.2) ConfirmationDialog shows
+        # its message literally (test_confirmation_dialog_literal_text.py), so
+        # the caller passes the id verbatim; pre-escaped, it would show a
+        # backslash. Checked here: the removal worker swallows a failure
+        # raised inside the mocked dialog (exit_on_error=False).
+        assert [type(dialog) for dialog in shown] == [ConfirmationDialog]
+        assert f"Remove {profile_id}?" in shown[0].message
         assert screen._tool_profiles_result == "Remove cancelled"
 
 
@@ -1227,7 +1241,7 @@ async def test_bind_request_without_explicit_workspace_shows_recovery_guidance(
 def test_publication_unsupported_has_a_distinct_truthful_outcome(
     request,
 ) -> None:
-    copy = SettingsScreen._tool_pack_failure_copy(
+    copy = tool_pack_failure_copy(
         "export", ToolPackError("export", "publication_unsupported")
     )
     assert "publication_unsupported" in copy

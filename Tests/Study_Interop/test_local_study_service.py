@@ -1,8 +1,19 @@
+import pytest
+
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
+from tldw_chatbook.Notifications.notification_dispatch_service import (
+    NotificationDispatchService,
+)
+from tldw_chatbook.Study_Interop import StudyScopeService
 from tldw_chatbook.Study_Interop.local_study_service import LocalStudyService
 
 
 class FakeDB:
+    @property
+    def learning(self):
+        return self
+
     def __init__(self):
         self.calls = []
         self.flashcards = {
@@ -245,6 +256,22 @@ def test_local_study_service_lists_and_creates_decks():
         ("create_deck", "Biology", "Cell review"),
         ("get_deck", "deck-local-1"),
     ]
+
+
+def test_local_study_service_toasts_a_created_deck(tmp_path):
+    toasts = []
+    service = LocalStudyService(
+        db=FakeDB(),
+        notification_dispatch_service=NotificationDispatchService(
+            ClientNotificationsDB(tmp_path / "notifications.db")
+        ),
+        notify=lambda message, **_kwargs: toasts.append(message),
+    )
+
+    service.create_deck(name="Biology")
+
+    (toast,) = toasts
+    assert toast.startswith("Local study deck created: ") and toast.endswith("Biology")
 
 
 def test_local_study_service_counts_decks_and_due_flashcards():
@@ -497,3 +524,26 @@ def test_local_study_service_persists_flashcard_assets_against_chachanotes_db(tm
     assert asset["original_filename"] == "cell.png"
     assert content == b"fake-png"
     assert reopened_content == b"fake-png"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method_name", "kwargs"),
+    [
+        ("reset_flashcard_scheduling", {"card_id": "card-1", "expected_version": 1}),
+        ("list_flashcard_tag_suggestions", {"q": "bio", "limit": 10}),
+    ],
+)
+async def test_scope_service_passes_on_the_local_server_only_refusal(
+    tmp_path, method_name, kwargs
+):
+    """TASK-41043: the local learning repository has neither operation."""
+    db = CharactersRAGDB(tmp_path / "study.db", client_id="test_client")
+    scope = StudyScopeService(
+        local_service=LocalStudyService(db=db), server_service=None
+    )
+    try:
+        with pytest.raises(ValueError, match="server-only"):
+            await getattr(scope, method_name)(mode="local", **kwargs)
+    finally:
+        db.close()

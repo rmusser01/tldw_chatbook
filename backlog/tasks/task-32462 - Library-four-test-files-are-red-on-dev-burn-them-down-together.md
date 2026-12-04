@@ -66,6 +66,8 @@ Measured while verifying the task-32302/32393/32306/32303 branch: four Library t
 2026-09-14 Library audit at 2939afda63: the two Handoff failures persist with production CSS. A settled-screen differential probe shows four registered source rows and both cached and refreshed workspace projections reporting 2 eligible, 2 blocked, while the mounted Handoff row still says unavailable until sources exist. Thus the source projection is correct in this reproduction; the mounted receipt/action state is stale. Separately, test_library_workspaces_create_local_workspace_mouse_clicks and test_create_workspace_preserves_rail_scroll pass when only DestinationHarness.CSS_PATH is changed to TldwCli.CSS_PATH: those two additional failures are unstyled-harness geometry. Preserve this product-versus-test distinction during repair. Evidence: Docs/superpowers/reports/2026-09-14-library-workflow-audit.md
 
 2026-09-14 Workspace repair completed locally on feat/component-pattern-library: the complete production-styled Workspace file now passes (15 tests), including mounted state/focus/paint transitions in both themes; 41 neighboring checks pass. The repair updates the retained Workspace body from its correct projection and keeps rail caches/layout in sync. Missing harness CSS and obsolete blocked-copy assertions were separate test defects. Evidence: Docs/superpowers/qa/2026-09-14-workspace-handoff/README.md. The footer, other entry-compose failures and Prompts files remain outstanding. AC#2 stays unchecked here because this branch has not yet been integrated into dev.
+
+2026-11-18, from TASK-36952.3.5 (2026-11-15) and its review: `test_cancelled_prompt_import_retains_writer_ownership_until_commit` is location- and load-sensitive rather than plainly red. It passed 4 of 4 in the base worktree and failed 4 of 4 in the head worktree. Bisected in one throwaway tree, base code was red in 6 of 9 runs and head code in 4 of 5, every failure with `assert PromptBatchDeleteResult() is None`. It drives only the Prompts path.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -87,7 +89,7 @@ Measured while verifying the task-32302/32393/32306/32303 branch: four Library t
 5. Record local completion separately from the original acceptance requirement to pass on dev; keep integration-dependent criteria open until the verified commits are integrated.
 
 ADR required: no for test/fixture corrections or direct bug fixes under existing contracts; reassess before any architectural change.
-ADR path: backlog/decisions/031-tui-keybinding-and-footer-hint-conventions.md; backlog/decisions/086-library-adaptive-reader-shell.md; backlog/decisions/161-component-pattern-library.md (existing)
+ADR path: backlog/decisions/299-tui-keybinding-and-footer-hint-conventions.md; backlog/decisions/086-library-adaptive-reader-shell.md; backlog/decisions/161-component-pattern-library.md (existing)
 Reason: restore verification and behavior required by the existing footer, adaptive Library ownership and component contracts without changing architecture.
 <!-- SECTION:PLAN:END -->
 
@@ -102,5 +104,5 @@ Test fixes: updated the footer fake, exercised a valid second conversation navig
 
 Verification: the complete Prompts file passes 342 tests. Seven complete neighboring files pass 159 tests, including footer, entry and the already-repaired Workspace file; a separate reusable-screen journey verifies ordinary leave/return refresh. Native terminal verification with exclusive private-profile ownership at a measured 170x48 retains Notes row focus through three refreshes and the first-saved Prompt text widget; real SQLite content/version checks pass and native exit is 0. All changed functions pass Ruff formatting, with no new complete-file lint diagnostics; existing lint debt and native Console startup warnings are documented. No full-suite run or integration was performed.
 
-Updated the workflow audit, archived selected verification evidence, and recorded the async-readiness and app-wide-worker-wait lessons. Self-review completed. Existing ADR-031, ADR-086 and ADR-161 apply; no new ADR is required because these repairs retain established footer, ownership and component contracts.
+Updated the workflow audit, archived selected verification evidence, and recorded the async-readiness and app-wide-worker-wait lessons. Self-review completed. Existing ADR-299, ADR-086 and ADR-161 apply; no new ADR is required because these repairs retain established footer, ownership and component contracts.
 <!-- SECTION:NOTES:END -->

@@ -33,6 +33,7 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches, QueryError
+from textual.message import Message
 from textual.widgets import Button, Input, SelectionList, Static, TextArea
 from textual.widgets.selection_list import Selection
 
@@ -79,7 +80,7 @@ _EMPTY_SKILLS_COPY = (
 )
 _EMPTY_SKILLS_FILTER_COPY = "No skills match your filter."
 
-# Trust panel copy/gating (Task 4). Mirrors ``skills_screen.py``'s own
+# Trust panel copy/gating (Task 4). Mirrors the retired skills screen's
 # ``_skill_trust_copy``/``SKILLS_TRUST_REVIEWABLE_STATUSES`` values (kept a
 # separate, smaller copy here rather than importing that screen's private
 # helpers -- this editor only needs the trust STATE line + two gating
@@ -757,7 +758,18 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             below whichever Reset button is showing, in either the
             list-view header (posture ``needs_resetup``/``locked``) or the
             editor's ``quarantined_manifest_error`` trust panel.
+        builtin_preview: ``mode == "preview"`` only (TASK-32954): the
+            built-in skill shown read-only -- ``name``, ``content`` and
+            ``enabled``. Rendered by ``LibrarySkillWorkPane``.
     """
+
+    class SaveStateChanged(Message):
+        """The editor's Save availability may have changed (TASK-34000.40).
+
+        Posted by ``sync_lifecycle_actions`` -- the one seam every dirty,
+        conflict, delete and in-flight flip runs through -- so the Library
+        footer's Ctrl+S chip follows the Save button (ruling T9-j).
+        """
 
     def __init__(
         self,
@@ -798,9 +810,11 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         show_editor_files: bool = True,
         detail_notice: str = "",
         detail_retryable: bool = False,
+        builtin_preview: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.builtin_preview = builtin_preview
         self.state = state
         self.sort_mode = sort_mode
         self.sort_choices_visible = sort_choices_visible
@@ -905,6 +919,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         script_access_granted: bool = False,
         detail_notice: str = "",
         detail_retryable: bool = False,
+        builtin_preview: Mapping[str, Any] | None = None,
     ) -> None:
         """Apply a complete skills snapshot within the mounted canvas.
 
@@ -980,6 +995,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         self.script_access_granted = script_access_granted
         self.detail_notice = detail_notice
         self.detail_retryable = detail_retryable
+        self.builtin_preview = builtin_preview
         if header_only:
             rows = state.rows if state is not None else ()
             title_count = (
@@ -1025,6 +1041,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
 
     async def set_editor_mode(self, mode: str) -> None:
         """Switch the mounted Skill presentations without rebuilding the draft."""
+        if self.editor_state is not None and self.editor_state.plugin_owned:
+            return
         requested = coerce_skill_editor_mode(mode)
         focused = self.app.focused
         basic = self.query_one("#library-skill-basic-fields")
@@ -1103,6 +1121,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         if is_create is not None:
             self.is_create = bool(is_create)
 
+        if self.editor_state is not None and self.editor_state.plugin_owned:
+            return
         busy = self.mutation_in_flight
         conflict_active = self.conflict and not busy
         delete_armed = (
@@ -1159,6 +1179,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                 )
                 if visibility[target]:
                     self.query_one(target, Button).focus()
+        self.post_message(self.SaveStateChanged())
 
     def _tool_picker_selections(self, filter_value: str = "") -> list[Selection]:
         """Build unique chooser rows while retaining raw content separately."""
@@ -1318,6 +1339,13 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                     # it against. Wording comes from the list-state builder
                     # (``SkillListRow.trust_label``), never restated here.
                     trust = f" · {row.trust_label}" if row.trust_label else ""
+                    # TASK-32954: built-in (read-only) and override badges.
+                    if row.is_builtin:
+                        trust = f"{trust} · Built-in"
+                        if row.builtin_disabled:
+                            trust = f"{trust} · Disabled"
+                    elif row.overridden:
+                        trust = f"{trust} · overrides built-in"
                     button = library_row_button(
                         f"{'› ' if row.selected else ''}{row.trust_glyph} {name}{trust}",
                         id=f"library-skill-row-{row.name}",
@@ -1326,6 +1354,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                         disabled=state.actions_disabled,
                     )
                     button.skill_name = row.name
+                    button.skill_builtin = row.is_builtin
                     yield button
                     if row.secondary:
                         # The flags/description line is user-controlled (the
@@ -1361,9 +1390,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                 markup=False,
             )
             status_copy = " · ".join(
-                copy
-                for copy in (pager.status_copy, *layout.boundary_reasons)
-                if copy
+                copy for copy in (pager.status_copy, *layout.boundary_reasons) if copy
             )
             if status_copy:
                 yield Static(
@@ -1525,8 +1552,12 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         if self.import_review_name:
             # task-422: the success copy says "re-review it in the trust
             # panel" -- this is the direct path there.
+            # escape_markup: `Button(label=...)` parses its label as Textual
+            # markup (TASK-1513); `import_review_name` is the imported
+            # skill's filename-derived name, so a stray `[/]` in it would
+            # raise MarkupError the moment this row composes.
             yield Button(
-                f'Review "{self.import_review_name}"…',
+                f'Review "{escape_markup(self.import_review_name)}"…',
                 id="library-skills-import-review",
                 classes="library-canvas-action",
                 compact=True,
@@ -1544,6 +1575,29 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         editor_state = self.editor_state
         if editor_state is None:
             return
+        if editor_state.plugin_owned:
+            yield Static(
+                f"Managed plugin: {editor_state.plugin_installation_id or 'owner unavailable'}\n"
+                f"Component: {editor_state.plugin_component_id or 'unknown'}\n"
+                "Read-only package content. Trust, selection and removal belong to Plugins.",
+                markup=False,
+            )
+            yield Static(editor_state.body, markup=False)
+            yield Button(
+                "Manage in Plugins…",
+                id="library-skill-manage-plugin",
+                classes="library-canvas-action",
+                compact=True,
+                disabled=not editor_state.plugin_installation_id,
+            )
+            yield Button(
+                "Back",
+                id="library-skill-back",
+                classes="library-canvas-action",
+                compact=True,
+            )
+            yield Static("", id="library-skill-save-status", markup=False)
+            return
         advanced = self.editor_mode == "advanced"
         yield Button(
             "Show basic" if advanced else "Show advanced",
@@ -1555,8 +1609,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             # F-019: the editor's ctrl+s/escape accelerators (task-424),
             # advertised inline -- the file-notes git panel's guide-line
             # pattern. Hidden during the conflict banner and the delete
-            # confirmation, where ctrl+s is gated off and the hint would
-            # be a lie.
+            # confirmation, where ctrl+s refuses rather than saves
+            # (TASK-34000.40) and "ctrl+s Save" would be a lie.
             yield Static(
                 SKILL_EDITOR_SHORTCUT_HINTS,
                 id="library-skill-editor-hints",

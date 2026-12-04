@@ -654,3 +654,602 @@ async def test_success_status_rest_contrast_in_every_shipped_theme() -> None:
             f"success status contrast is {ratio:.3f}:1 under {theme_name}; "
             f"all results={results}"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal_size", [(120, 32), (42, 24)])
+@pytest.mark.parametrize("with_diff", [False, True])
+@pytest.mark.parametrize("status", ["running", "success"])
+@pytest.mark.bootstrap_profile
+async def test_live_tool_preview_and_expanded_body_update_without_remount(
+    terminal_size, with_diff, status
+):
+    """Catch unbounded wrapped previews and disappearing focused live details."""
+    from dataclasses import replace
+
+    app = StyledTranscriptHarness()
+    assistant = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content="", id="live-answer"
+    )
+    presentation = ConsoleActivityPresentation(
+        "tool",
+        "fs_read",
+        "running",
+        call_id="read-1",
+        arguments='{"path": "README.md"}',
+    )
+    tool = ConsoleChatMessage(
+        role=ConsoleMessageRole.TOOL,
+        content="⚙ fs_read",
+        id="live-call",
+        activity_presentation=presentation,
+    )
+    async with app.run_test(size=terminal_size) as pilot:
+        transcript = app.transcript
+        transcript.set_messages([assistant, tool], session_id="first")
+        await transcript.refresh_messages()
+        transcript.toggle_tool_output(tool.id)
+        await pilot.pause()
+        disclosure = transcript.query_one("#console-activity-disclosure-live-call")
+        body = disclosure.query_one("#console-tool-detail-live-call", Static)
+        assert "Arguments" in body.content.plain and "README.md" in body.content.plain
+        disclosure.header.focus()
+        output = "First result line\n" + "long output " * 90 + "\nLast result line"
+        tool = replace(
+            tool,
+            content="⚙ fs_read → " + output,
+            tool_output_full=output if status == "success" else None,
+            tool_diff=("README.md", "before\n", "after\n") if with_diff else None,
+            activity_presentation=replace(
+                presentation,
+                status=status,
+                result_preview=output,
+                elapsed_seconds=0.2,
+            ),
+        )
+        transcript.set_messages([assistant, tool], session_id="first")
+        await transcript.refresh_messages()
+        await pilot.pause()
+        assert (
+            transcript.query_one("#console-activity-disclosure-live-call") is disclosure
+        )
+        assert disclosure.query_one("#console-tool-detail-live-call") is body
+        assert app.focused is disclosure.header
+        assert "Last result line" in body.content.plain
+        await pilot.press("enter")
+        await pilot.pause()
+        preview = disclosure.query_one("#console-tool-preview-live-call", Static)
+        assert preview.display and preview.region.height <= 3
+        strips = app.screen._compositor.render_strips()
+        painted = "\n".join(
+            strips[y].text for y in range(preview.region.y, preview.region.bottom)
+        )
+        assert "First result line" in painted
+        assert "more" in painted
+        assert preview.region.right <= transcript.content_region.right
+        assert not disclosure.detail_stack.display
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_model_shell_takeover_keeps_disclosure_and_live_details(tmp_path):
+    from dataclasses import replace
+
+    from Tests.Chat.test_console_raw_shell_progress import (
+        _bridge,
+        _call_step,
+        _raw_result,
+    )
+    from tldw_chatbook.Agents.agent_models import AGENT_KIND_PRIMARY
+    from tldw_chatbook.Chat.console_tool_activity import ConsoleToolActivity
+    from tldw_chatbook.Tools.raw_cli_executor import RawCliStreamEvent
+
+    bridge, store, session_id = _bridge(tmp_path)
+    store.append_message(
+        session_id, role=ConsoleMessageRole.ASSISTANT, content="I will run that."
+    )
+    activity = ConsoleToolActivity(store, session_id)
+    bridge._tool_activity_runs["run"] = activity
+    step = _call_step(tmp_path, "call", "printf alpha")
+    activity.observe(replace(step, kind="tool_proposed"), 1)
+    marker_id = store.messages_for_session(session_id)[-1].id
+    app = StyledTranscriptHarness()
+    async with app.run_test(size=(100, 30)) as pilot:
+        transcript = app.transcript
+        transcript.set_messages(
+            store.messages_for_session(session_id), session_id=session_id
+        )
+        await transcript.refresh_messages()
+        transcript.toggle_tool_output(marker_id)
+        await pilot.pause()
+        disclosure = transcript.query_one(f"#console-activity-disclosure-{marker_id}")
+        body = disclosure.query_one(f"#console-tool-detail-{marker_id}", Static)
+        disclosure.header.focus()
+        assert bridge._project_raw_shell_step(
+            session_id, "run", step, AGENT_KIND_PRIMARY
+        )
+        bridge.raw_shell_progress_sink(
+            "run",
+            "call",
+            RawCliStreamEvent(
+                stream="stdout", text="partial-alpha", total_bytes=13, truncated=False
+            ),
+        )
+        transcript.set_messages(
+            store.messages_for_session(session_id), session_id=session_id
+        )
+        await transcript.refresh_messages()
+        await pilot.pause()
+        assert disclosure.query_one(f"#console-tool-detail-{marker_id}") is body
+        assert "partial-alpha" in body.content.plain
+        assert "Cleanup: Pending" in body.content.plain
+        assert app.focused is disclosure.header
+        result = replace(
+            _raw_result(tmp_path, "call", "stdout: alpha"),
+            truncated=True,
+            cleanup_proven=False,
+        )
+        bridge.raw_shell_progress_sink("run", "call", result)
+        bridge._project_raw_shell_step(
+            session_id,
+            "run",
+            replace(
+                step, kind="tool_result", result="stdout: alpha", tool_outcome="success"
+            ),
+            AGENT_KIND_PRIMARY,
+        )
+        transcript.set_messages(
+            store.messages_for_session(session_id), session_id=session_id
+        )
+        await transcript.refresh_messages()
+        await pilot.pause()
+        assert (
+            transcript.query_one(f"#console-activity-disclosure-{marker_id}")
+            is disclosure
+        )
+        assert disclosure.query_one(f"#console-tool-detail-{marker_id}") is body
+        assert body.content.plain.count("stdout: alpha") == 1
+        assert "Shell: /bin/bash" in body.content.plain
+        assert f"CWD: {tmp_path}" in body.content.plain
+        assert "Truncated: Yes" in body.content.plain
+        assert "Cleanup: Unproven" in body.content.plain
+        assert "Exit code: 0" in body.content.plain
+        assert app.focused is disclosure.header
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_live_tool_completion_does_not_pull_reader_out_of_history():
+    from dataclasses import replace
+
+    history = [
+        ConsoleChatMessage(
+            role=role,
+            content=f"Earlier {index}\n" * 3,
+            id=f"history-{index}-{role.value}",
+        )
+        for index in range(12)
+        for role in (ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT)
+    ]
+    assistant = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content="Working", id="active"
+    )
+    activity = ConsoleActivityPresentation("tool", "fs_read", "running", call_id="read")
+    tool = ConsoleChatMessage(
+        role=ConsoleMessageRole.TOOL,
+        content="⚙ fs_read",
+        id="active-tool",
+        activity_presentation=activity,
+    )
+    app = StyledTranscriptHarness()
+    async with app.run_test(size=(100, 24)) as pilot:
+        transcript = app.transcript
+        transcript.set_messages([*history, assistant, tool], session_id="history")
+        await transcript.refresh_messages()
+        await pilot.pause()
+        transcript.scroll_home(animate=False)
+        await pilot.pause()
+        assert transcript.max_scroll_y > 0
+        before = transcript.scroll_y
+        tool = replace(
+            tool,
+            content="⚙ fs_read → Finished",
+            activity_presentation=replace(
+                activity, status="success", result_preview="Finished\n" * 10
+            ),
+        )
+        transcript.set_messages([*history, assistant, tool], session_id="history")
+        await transcript.refresh_messages()
+        await pilot.pause()
+        assert transcript.scroll_y == before == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "activity-remove",
+        "activity-mount",
+        "action-remove",
+        "action-mount",
+        "detail-remove",
+        "detail-mount",
+        "detail-tail-remove",
+        "detail-tail-mount",
+        "adjunct-remove",
+        "adjunct-mount",
+    ],
+)
+async def test_transcript_update_stops_after_real_owner_removal(monkeypatch, boundary):
+    """Every nested await must retire without mounts or committed row signatures."""
+    import asyncio
+    from dataclasses import replace
+
+    assistant = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content="Answer", id="detach-answer"
+    )
+    tool = ConsoleChatMessage(
+        role=ConsoleMessageRole.TOOL,
+        content="Old detail",
+        id="detach-tool",
+        activity_presentation=ConsoleActivityPresentation(
+            "feedback", "Question answered", "done"
+        ),
+    )
+    if boundary.startswith("detail-tail"):
+        tool = replace(
+            tool,
+            activity_presentation=ConsoleActivityPresentation(
+                "tool", "fs_read", "success", call_id="read"
+            ),
+        )
+    if boundary == "detail-mount":
+        tool = replace(tool, content="")
+    app = StyledTranscriptHarness()
+    async with app.run_test(size=(100, 32)):
+        transcript = app.transcript
+        initial_tools = [] if boundary == "activity-mount" else [tool]
+        transcript.set_messages([assistant, *initial_tools])
+        if boundary == "action-remove":
+            transcript.selected_message_id = tool.id
+        if boundary == "adjunct-remove":
+            transcript.set_original_attempt_previews({assistant.id: "Old attempt"})
+        if boundary == "detail-tail-remove":
+            transcript.set_annotation_previews({tool.id: ("Old annotation",)})
+        await transcript.refresh_messages()
+        turn = transcript.query_one(ConsoleAssistantTurnWidget)
+        old_signature = transcript._row_signatures[f"assistant-turn:{assistant.id}"]
+        if boundary.startswith("activity"):
+            target = turn.activity_stack
+        elif boundary.startswith("adjunct"):
+            target = turn.adjunct_stack
+        else:
+            assert turn.activity_stack is not None
+            disclosure = turn.activity_stack.children[0]
+            target = (
+                disclosure.action_stack
+                if boundary.startswith("action")
+                else disclosure.detail_stack
+            )
+        if boundary in {"activity-mount", "adjunct-mount"}:
+            assert target is None
+            target = turn  # The first child mounts with its new stack.
+        assert target is not None
+        method = "remove_children" if boundary.endswith("remove") else "mount"
+        original_operation = getattr(target, method)
+        original_mount = target.mount
+        mounts_after_detach = []
+        detached = False
+
+        async def observed_mount(*widgets, **kwargs):
+            if not target.is_attached:
+                mounts_after_detach.extend(widget.id for widget in widgets)
+            return await original_mount(*widgets, **kwargs)
+
+        monkeypatch.setattr(target, "mount", observed_mount)
+        if method == "mount":
+            original_operation = observed_mount
+
+        async def mutate_then_detach(*args, **kwargs):
+            nonlocal detached
+            result = await original_operation(*args, **kwargs)
+            if not detached:
+                detached = True
+                await transcript.remove()
+            return result
+
+        monkeypatch.setattr(target, method, mutate_then_detach)
+        if boundary == "activity-remove":
+            transcript.set_messages([assistant, replace(tool, id="new-detach-tool")])
+        elif boundary == "activity-mount":
+            transcript.set_messages(
+                [assistant, tool, replace(tool, id="second-detach-tool")]
+            )
+        elif boundary == "action-remove":
+            transcript.selected_message_id = None
+        elif boundary == "action-mount":
+            transcript.selected_message_id = tool.id
+        elif boundary.startswith("adjunct"):
+            transcript.set_original_attempt_previews({assistant.id: "New attempt"})
+        elif boundary.startswith("detail-tail"):
+            transcript.set_annotation_previews({tool.id: ("New annotation",)})
+        else:
+            transcript.set_messages([assistant, replace(tool, content="New detail")])
+        await asyncio.wait_for(transcript.refresh_messages(), 5)
+        assert detached, f"{boundary} did not reach its real mutation"
+        assert not transcript.is_attached
+        assert mounts_after_detach == []
+        assert (
+            transcript._row_signatures[f"assistant-turn:{assistant.id}"]
+            == old_signature
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_transcript_refresh_lock_resume_stops_after_real_removal(monkeypatch):
+    import asyncio
+
+    app = StyledTranscriptHarness()
+    async with app.run_test(size=(100, 32)):
+        transcript = app.transcript
+        assistant = ConsoleChatMessage(
+            role=ConsoleMessageRole.ASSISTANT, content="Answer", id="lock-answer"
+        )
+        transcript.set_messages([assistant])
+        await transcript.refresh_messages()
+        transcript.set_messages(
+            [
+                assistant,
+                ConsoleChatMessage(
+                    role=ConsoleMessageRole.TOOL,
+                    content="Question answered",
+                    id="lock-tool",
+                ),
+            ]
+        )
+        entered = asyncio.Event()
+        original_acquire = transcript._refresh_lock.acquire
+
+        async def observed_acquire():
+            entered.set()
+            return await original_acquire()
+
+        async with transcript._refresh_lock:
+            monkeypatch.setattr(transcript._refresh_lock, "acquire", observed_acquire)
+            refresh = asyncio.create_task(transcript.refresh_messages())
+            await asyncio.wait_for(entered.wait(), 5)
+            await transcript.remove()
+        await asyncio.wait_for(refresh, 5)
+        assert not transcript.is_attached
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("initial_mount", [False, True])
+async def test_activity_projection_during_child_composition_eventually_renders(
+    monkeypatch, initial_mount
+):
+    """A composing view must keep the changed projection without an external retry."""
+    import asyncio
+
+    entered, release, refresh_entered = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    original_compose = ConsoleAssistantTurnWidget.mount_composed_widgets
+    hold = initial_mount
+    refresh = None
+    assistant = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content="Answer", id="composing-answer"
+    )
+    tool = ConsoleChatMessage(
+        role=ConsoleMessageRole.TOOL,
+        content="Question answered",
+        id="composing-tool",
+        activity_presentation=ConsoleActivityPresentation(
+            "feedback", "Question answered", "done"
+        ),
+    )
+    app = StyledTranscriptHarness()
+    transcript = app.transcript
+    transcript.set_messages([assistant])
+    original_acquire = transcript._refresh_lock.acquire
+
+    async def observed_acquire():
+        refresh_entered.set()
+        return await original_acquire()
+
+    monkeypatch.setattr(transcript._refresh_lock, "acquire", observed_acquire)
+
+    async def held_child_mount(turn, widgets):
+        nonlocal hold, refresh
+        if hold:
+            hold = False
+            assert transcript.is_attached and turn.is_attached
+            assert turn.activity_stack is None
+            assert not turn.answer_widget.is_attached
+            entered.set()
+            if initial_mount:
+                # Inherit the real app context from Textual's composition task.
+                transcript.set_messages([assistant, tool])
+                refresh = asyncio.create_task(transcript.refresh_messages())
+                await asyncio.wait_for(refresh_entered.wait(), 5)
+            else:
+                await release.wait()
+        await original_compose(turn, widgets)
+
+    monkeypatch.setattr(
+        ConsoleAssistantTurnWidget, "mount_composed_widgets", held_child_mount
+    )
+    async with app.run_test(size=(100, 32)) as pilot:
+        if not initial_mount:
+            hold = True
+            refresh_entered.clear()
+            recompose = asyncio.create_task(transcript.recompose())
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                refresh_entered.clear()
+                transcript.set_messages([assistant, tool])
+                refresh = asyncio.create_task(transcript.refresh_messages())
+                await asyncio.wait_for(refresh_entered.wait(), 5)
+                assert not refresh.done(), (
+                    "refresh must wait for real child composition"
+                )
+            finally:
+                release.set()
+            await asyncio.wait_for(recompose, 5)
+        assert refresh is not None
+        await asyncio.wait_for(refresh, 5)
+        await pilot.pause()
+        disclosure = transcript.query_one(
+            "#console-activity-disclosure-composing-tool", ConsoleActivityDisclosure
+        )
+        assert disclosure.is_attached
+        assert "Question answered" in str(
+            disclosure.detail_stack.children[0].renderable
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_running_tools_elapsed_time_is_never_left_clipped(monkeypatch) -> None:
+    """TASK-40608: a running tool's status grows when its elapsed time does.
+
+    A tool row's status is as wide as its text. The 0.1 s elapsed tick writes
+    the new text without a layout, and it used to rely on the next transcript
+    reconcile to lay the row out again. The reconcile now skips copy the row
+    already shows, which is exactly what the tick just wrote, so past 10 s the
+    status kept its old width and showed ``10.…`` for the rest of the run.
+    """
+    from tldw_chatbook.Widgets.Console import console_assistant_turn as module
+
+    clock = [100.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    running = ConsoleActivityPresentation(
+        "tool",
+        "fs_read",
+        "running",
+        call_id="read-1",
+        arguments="{}",
+        started_at_monotonic=90.06,
+    )
+    disclosure = ConsoleActivityDisclosure(
+        "slow", "fs_read", "running", tool_presentation=running
+    )
+    # The app's own stylesheet: the status of a tool row is as wide as its text.
+    app = StyledActivityHarness(disclosure)
+
+    def reconcile() -> None:
+        disclosure.sync_activity(
+            "fs_read",
+            "running",
+            expanded=False,
+            selected=False,
+            tool_presentation=running,
+        )
+
+    async with app.run_test(size=(100, 20)) as pilot:
+        reconcile()
+        await pilot.pause()
+        status = disclosure.header.status_widget
+        assert status.content.plain.endswith("9.9s")
+        before = status.size.width
+
+        clock[0] = 100.08  # 10.02 s: the text is one cell longer
+        disclosure.header._tick_raw_cli_elapsed()  # the 0.1 s timer
+        reconcile()  # the 0.2 s reconcile: the same text the tick wrote
+        await pilot.pause()
+
+        assert status.content.plain.endswith("10.0s")
+        assert status.size.width == before + 1, "the status kept its old width"
+
+        clock[0] = 100.28  # the same length: a repaint is enough
+        layouts: list[bool] = []
+        update = Static.update
+
+        def recorded(widget, *args, layout=True, **kwargs):
+            layouts.append(layout)
+            return update(widget, *args, layout=layout, **kwargs)
+
+        monkeypatch.setattr(Static, "update", recorded)
+        disclosure.header._tick_raw_cli_elapsed()
+        assert layouts == [False], "a tick that keeps the text's length asked for a layout"
+        monkeypatch.setattr(Static, "update", update)
+
+
+@pytest.mark.asyncio
+async def test_reapplying_unchanged_activity_copy_updates_no_widget(monkeypatch) -> None:
+    """TASK-40608: every transcript reconcile re-applies each activity row.
+
+    ``Static.update`` asks for a whole-screen layout even when handed the copy
+    it already shows, so an unchanged row must update nothing; each changed
+    part updates only its own widget.
+    """
+    from dataclasses import replace
+
+    tool = ConsoleActivityPresentation(
+        "tool",
+        "fs_read",
+        "success",
+        call_id="read-1",
+        arguments="{}",
+        result_preview="first line",
+        elapsed_seconds=1.0,
+    )
+    disclosure = ConsoleActivityDisclosure(
+        "steady", "fs_read", "success", tool_presentation=tool
+    )
+    app = ActivityHarness(disclosure)
+
+    def apply(label: str = "fs_read", presentation=tool) -> None:
+        disclosure.sync_activity(
+            label,
+            "success",
+            expanded=False,
+            selected=False,
+            tool_presentation=presentation,
+        )
+
+    async with app.run_test() as pilot:
+        apply()
+        await pilot.pause()
+        updated: list[Static] = []
+        update = Static.update
+
+        def recorded(widget, *args, **kwargs):
+            updated.append(widget)
+            return update(widget, *args, **kwargs)
+
+        monkeypatch.setattr(Static, "update", recorded)
+
+        apply()
+        assert updated == []
+
+        apply(label="fs_read again")
+        assert updated == [disclosure.header.label_widget]
+        assert disclosure.header.label_widget.content.plain == "fs_read again"
+        updated.clear()
+
+        slower = replace(tool, elapsed_seconds=2.0)
+        apply(label="fs_read again", presentation=slower)
+        assert updated == [disclosure.header.status_widget]
+        assert "2.0s" in disclosure.header.status_widget.content.plain
+        updated.clear()
+
+        apply(
+            label="fs_read again",
+            presentation=replace(slower, result_preview="second line"),
+        )
+        assert updated == [disclosure.preview]
+        assert disclosure.preview.content.plain == "second line"
+        updated.clear()
+
+        # The preview is wrapped to its width: a new width wraps again.
+        disclosure.preview._wrapped = ("second line", 3)
+        apply(
+            label="fs_read again",
+            presentation=replace(slower, result_preview="second line"),
+        )
+        assert updated == [disclosure.preview]

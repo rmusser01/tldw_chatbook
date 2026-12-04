@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
 from tldw_chatbook.Notifications.notification_dispatch_service import (
     NotificationDispatchService,
@@ -8,6 +6,10 @@ from tldw_chatbook.Study_Interop.local_quiz_service import LocalQuizService
 
 
 class FakeDB:
+    @property
+    def learning(self):
+        return self
+
     def __init__(self):
         self.calls = []
 
@@ -255,10 +257,11 @@ def test_local_quiz_service_dispatches_quiz_lifecycle_notifications(tmp_path):
     db = FakeDB()
     notifications_db = ClientNotificationsDB(tmp_path / "notifications.db")
     dispatcher = NotificationDispatchService(notifications_db)
+    toasts = []
     service = LocalQuizService(
         db=db,
         notification_dispatch_service=dispatcher,
-        notification_app=SimpleNamespace(),
+        notify=lambda message, **_kwargs: toasts.append(message),
     )
 
     quiz = service.create_quiz(name="Renal Review", description="Kidney basics")
@@ -280,6 +283,7 @@ def test_local_quiz_service_dispatches_quiz_lifecycle_notifications(tmp_path):
         actions
     )
     assert all(row["source_backend"] == "local" for row in rows)
+    assert any("Renal Review" in message for message in toasts), toasts
 
 
 def test_local_quiz_service_deletes_quiz_and_question():

@@ -1,12 +1,19 @@
+import httpx
 import pytest
 
+import tldw_chatbook.tldw_api.client as client_module
 from tldw_chatbook.Audio_Services_Interop.audio_services_scope_service import (
     AudioServicesScopeService,
 )
 from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
     LocalAudioServicesService,
 )
+from tldw_chatbook.Audio_Services_Interop.server_audio_services_service import (
+    ServerAudioServicesService,
+)
 from tldw_chatbook.runtime_policy import PolicyDeniedError
+from tldw_chatbook.tldw_api import TLDWAPIClient
+from tldw_chatbook.UI.destination_recovery import policy_denied_recovery_state
 
 
 class FakeAudioService:
@@ -331,6 +338,82 @@ async def test_audio_services_scope_service_blocks_denied_action_before_dispatch
         await scope.list_tts_providers(mode="local")
 
     assert local.calls == []
+
+
+@pytest.mark.asyncio
+async def test_audio_services_scope_service_reports_admin_required_for_connected_diagnostics():
+    class NonAdminClient:
+        def __init__(self):
+            self.diagnostic_calls = []
+
+        async def get_current_user_capabilities(self):
+            return {"can_run_audio_diagnostics": False}
+
+        async def get_stt_health(self, **kwargs):
+            self.diagnostic_calls.append("stt_health")
+            return {"status": "healthy"}
+
+        async def test_audio_streaming(self):
+            self.diagnostic_calls.append("streaming_test")
+            return {"status": "success"}
+
+    client = NonAdminClient()
+    scope = AudioServicesScopeService(
+        server_service=ServerAudioServicesService(client=client),
+    )
+
+    assert (await scope.get_stt_health(mode="server", warm=False))[
+        "status"
+    ] == "healthy"
+    with pytest.raises(PolicyDeniedError) as warm_denial:
+        await scope.get_stt_health(mode="server", warm=True)
+    with pytest.raises(PolicyDeniedError) as test_denial:
+        await scope.test_audio_streaming(mode="server")
+
+    assert warm_denial.value.reason_code == "admin_required"
+    assert test_denial.value.reason_code == "admin_required"
+    assert client.diagnostic_calls == ["stt_health"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("probe", ["get_stt_health", "get_audio_streaming_status"])
+@pytest.mark.parametrize("token", [None, "rejected-test-token"])
+async def test_audio_services_scope_service_reports_auth_required_for_tokenless_probes(
+    monkeypatch,
+    probe,
+    token,
+):
+    """End to end: missing or rejected credentials, a server that answers 401
+    (tldw_server#3058), and both server-mode probes report ``auth_required``."""
+    real_async_client = httpx.AsyncClient
+
+    def _with_mock_transport(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(
+            lambda request: httpx.Response(401, json={"detail": "Not authenticated"})
+        )
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(client_module.httpx, "AsyncClient", _with_mock_transport)
+    client = TLDWAPIClient("http://api.test", token=token)
+    scope = AudioServicesScopeService(
+        server_service=ServerAudioServicesService(client=client),
+    )
+
+    try:
+        with pytest.raises(PolicyDeniedError) as denial:
+            await getattr(scope, probe)(mode="server")
+    finally:
+        await client.close()
+
+    assert denial.value.reason_code == "auth_required"
+    recovery = policy_denied_recovery_state(
+        denial.value,
+        unavailable_what="Audio status",
+        stable_selector="#audio-status",
+    )
+    assert recovery.status_label == "Server sign-in required"
+    assert "credentials in Settings" in recovery.next_action
+    assert recovery.authority_owner == "server"
 
 
 @pytest.mark.asyncio

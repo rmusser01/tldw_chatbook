@@ -22,6 +22,34 @@ _SCHEMA = (
         ),
     ),
 )
+# TASK-41718: RAGIndexingDB has created embedding_cache and its index on every
+# open since TASK-34420, so an index the app made has this catalog; one made
+# before it and never reopened keeps the catalog above. Appended, never
+# inserted, as an exact alternative at the same (unversioned) schema 0.
+_SCHEMA += (
+    (
+        0,
+        (
+            "CREATE INDEX idx_embedding_cache_created\n        ON embedding_cache(created_at)",
+            *_SCHEMA[0][1][:4],
+            "CREATE TABLE embedding_cache (\n            model_id TEXT NOT NULL,\n            content_hash TEXT NOT NULL,\n            vector BLOB NOT NULL,\n            created_at TEXT NOT NULL,\n            PRIMARY KEY (model_id, content_hash)\n        )",
+            _SCHEMA[0][1][4],
+        ),
+    ),
+)
+
+
+# Keep the backup inventory independent of the live migration implementation.
+CREATE_PROJECTION_ITEMS = """CREATE TABLE projection_items (
+    collection_id TEXT NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    last_modified TEXT NOT NULL,
+    metadata TEXT,
+    PRIMARY KEY (collection_id, item_type, item_id)
+)"""
+
+_SCHEMA += ((1, (*_SCHEMA[-1][1], CREATE_PROJECTION_ITEMS)),)
 
 
 @dataclass(frozen=True)
@@ -52,10 +80,17 @@ class _Indexing(_RawDeclaration):
         )
 
     def schema_policy(self):
-        return SchemaPolicy(self.owner_id, (0,), _SCHEMA, ())
+        # Both admitted version-zero catalogs reach the current exact layout.
+        migration = (
+            _SCHEMA[1][1][5].replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1),
+            _SCHEMA[1][1][0].replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1),
+            CREATE_PROJECTION_ITEMS,
+            "PRAGMA user_version = 1",
+        )
+        return SchemaPolicy(self.owner_id, (0, 1), _SCHEMA, ((0, 1, migration),))
 
     def _validate_connection(self, connection):
-        return _validate_sqlite(connection, (0,), _SCHEMA)
+        return _validate_sqlite(connection, (0, 1), _SCHEMA)
 
     def validate(self, candidate):
         from tldw_chatbook.DB.private_sqlite import connect_private_sqlite

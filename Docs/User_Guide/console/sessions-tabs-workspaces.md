@@ -18,7 +18,7 @@ layout tour). Everything on this page lives in two places:
   "Conversation" title above the transcript.
 - The **"Console context"** rail on the left — its separate **Workspaces**,
   **Conversations**, **Character**, and **Details** sections. If the rail is
-  collapsed, click the **Context->** handle at the left edge to open it when
+  collapsed, click the **Context ▸** handle at the left edge to open it when
   the viewport can retain a usable transcript.
 
 ## Layout tour
@@ -29,7 +29,14 @@ layout tour). Everything on this page lives in two places:
 "Chat 2"-style and takes the text of the first message you send. Labels are
 trimmed to about 19 characters — hover a tab to see the full title. Each tab
 has a "✕" close button, and the strip always ends with a "New tab" button and
-a "Temporary" button (a chat that is never saved locally).
+a "Temporary" button (a chat that is never saved locally and records no
+traces). A temporary tab's label starts with ◌, and its status strip reads
+**Temporary · not saved · traces off**; once you turn Capture On for it (This
+conversation, or Next send until that send goes out) it reads **Temporary ·
+not saved · capture on**, because its sends then pause to ask. Hovering the
+tab ends with the same words. Activating that segment saves the chat, which
+then follows your Capture setting — see
+[Semantic trace capture](semantic-trace-capture.md).
 Tabs that are running an agent show a marker glyph before the label:
 ● running, ◆ needs approval, ✓ finished, ✗ failed — the mark clears once you
 visit that tab (see [Agent runs & tools](agent-runs-and-tools.md)).
@@ -46,7 +53,7 @@ built-in Default workspace is intentionally absent from the Tree; **Switch**
 is the route to it. **RAG** narrows retrieval to the active workspace's
 items — see [Context & RAG](context-and-rag.md).
 
-**Conversations section** (left rail). A separate **Search conversations**
+**Conversations section** (left rail). A separate **Filter visible titles**
 box with **Clear**, a **New conversation** button, and a flat list containing
 only Default-workspace and unassigned conversations. A conversation assigned
 to a named workspace appears under that workspace in the Tree instead, never
@@ -59,6 +66,18 @@ Conversation rows use the same compact rhythm as workspace rows. Their right-han
 icon opens the action menu; focus a row and press `m` for the same menu. Escape
 returns focus to that row. **Icon and colour…** lives in this menu beside
 Favourite, status, rename, and other existing actions.
+
+**Copy as ▸** exports the chat as Markdown. **Clean markdown** and **Full
+transcript** copy it to the clipboard. **Save .md…** asks where to save the
+Clean version; the path starts as a file named after the chat in
+`~/Downloads`. Press Enter or **Save** to write the file, and a notification
+names the file and the folder it went to (a bare file name is saved in the
+folder the app was started from). Esc, **Cancel**, or a click outside the
+prompt closes it without writing, and focus returns to the row you opened the
+menu from — that chat's row even if the list reordered meanwhile, or the row
+now in its place if the chat has left the list. If the file cannot be written — for example the folder is
+read-only, or part of the path is a file — a notification names the path and
+the problem, and the Console stays open.
 
 Choose **Mark as unread** on a saved chat to keep a local reminder. It remains
 unread while you stay in the chat, reopen its menu, or click its current row.
@@ -86,6 +105,19 @@ saved local character
 conversations and never sends titles or transcript text to a network service.
 Each search result keeps its title, character name, and Local/age metadata
 on separate lines so the metadata remains readable in the narrow rail.
+While a reply is running, the section checks saved character chats for
+changes about once a second (a different open chat or character is picked up
+at once), and it catches up as soon as the reply ends. When one of these
+checks finds new or changed saved chats, the list usually updates in place
+without first showing "Refreshing local character chats…". While the section
+is collapsed, those checks still run but the hidden list is not redrawn;
+expanding the section shows the latest result straight away. **Retry** reloads
+directly and shows "Refreshing local character chats…" while it works, or
+"Searching local character chats…" when a Context search is active. A reload
+that is interrupted before it finishes, or whose chat or data profile changes
+while it reads, clears "Refreshing local character chats…", and the next check
+loads the list again. An interrupted search shows "Could not search local
+character chats" with **Retry** for the same query.
 When a Context search is active, **Continue search in Character chats** opens
 that same validated query in Ctrl+K's complete local Character-chat results.
 Enter or double-click opens an exact saved conversation in its Console tab;
@@ -93,7 +125,10 @@ single-click selects it. **View all N in Roleplay** opens that character's
 complete saved history. A current card with no saved chats offers **Start in
 Console**, while the overall empty state offers **Open Roleplay**. Chats whose
 card was deleted or cannot be identified are never guessed open: use **Repair
-in Library**, or **View all N in Library**, to resolve them. Turning off
+in Library**, or **View all N in Library**, to resolve them. If opening a chat
+or preparing its Library repair or details is interrupted, the section shows
+the same "Could not …" line with **Retry** as when it fails; an interrupted
+repair opens nothing in Library. Turning off
 `show_character_avatar` hides only the image; these navigation controls remain.
 
 **Details section** (left rail, collapsed by default). Status lines for
@@ -107,15 +142,30 @@ On a local-only setup the server lines collapse into one line:
 
 | Control | What it does |
 |---|---|
-| "New tab" (strip or control bar) / Ctrl+T | Opens a fresh chat tab |
-| Click a tab | Switches to it; a second click on the active tab opens "Rename Chat Tab" |
-| Middle-click a tab | Closes it |
-| "✕" on a tab | Closes it; if the tab has messages, a "Close Tab" confirmation warns "This tab has messages that will be lost." and asks "Close it anyway?" — "Close" / "Keep" |
+| "New tab" (strip or control bar) / Ctrl+T | Opens a fresh chat tab, with its own empty draft in the composer straight away |
+| Click a tab | Switches to it at once, even while another tab's agent is running: the tab lights up and its own draft is in the composer before anything else repaints, and the composer keeps the keyboard, so you can type straight away. A second click on the active tab opens "Rename Chat Tab" |
+| Middle-click a tab | Closes it, exactly like its "✕", without switching to it first |
+| "✕" on a tab | Closes it at once when nothing would be lost — a saved, idle chat or a blank tab. Console's own rows (command output such as `/help` or `/doctor`, and error notices) are never counted as loss. If closing would discard something (unsaved messages, an unsent draft, pending attachments, an unsent turn waiting on the shelf, a live agent run, delegated sub-agents, queued prompts), a dialog naming the tab first shows only what closing would discard or cancel, including pending approvals, questions, chat-creation confirmations, skill confirmations and worktree-merge confirmations: "Close" closes the tab, "Stay" keeps it |
 | Alt+1 … Alt+9 | Jumps straight to tab 1–9 |
 | Marker glyph (● ◆ ✓ ✗) | That tab's agent-run status — clears when you visit the tab |
 
+Once a tab starts closing, pending requests to create another chat are declined, and previously confirmed requests cannot start from that tab. A creation still in progress cannot open a new tab after its source closes.
+
 Each tab keeps its own unsent draft: switch tabs mid-thought and the
-half-typed message is still in the composer when you come back.
+half-typed message is still in the composer when you come back. Keys you
+type straight after clicking a tab go into that tab's draft, even if the
+click is still being handled, and never stay behind in the tab you were on
+before you clicked. If you click two tabs in quick succession while the
+Console is still busy switching, text typed after the first of those clicks
+can land in either of the two tabs you clicked, even text typed after the
+second click; it never stays in the tab you started from, it is never lost,
+and each tab keeps its own draft. Clicking a tab, its "✕", "New tab" or
+"Temporary" leaves the keyboard in the composer, so a letter typed next is
+text, not a shortcut. A message is only ever sent to the tab on screen. If
+you press Enter while the composer has not yet caught up with a switch,
+nothing is sent: a "Still switching chats" notice appears and your draft
+stays where it is. **Redirect** is stricter: it only uses the draft of the
+chat whose run it corrects, and otherwise shows the same notice.
 
 ### "Switch Session" (Ctrl+K)
 
@@ -188,10 +238,19 @@ History remain usable.
 
 | Control | What it does |
 |---|---|
-| "Search conversations" + "Clear" | Filters only Default and unassigned conversations; "Clear" resets it without changing Workspaces search |
+| "Filter visible titles" + "Clear" | Filters only Default and unassigned conversations, by **title**. Case is ignored for plain A–Z letters; for accented letters, type the case the title uses. The match count follows the same title rule; when more titles match than the list has room for, it reads "N matches. Showing K of N". It does not look inside messages: use **Search all chats…** or Ctrl+K for that. The box keeps your text, its case and the cursor while results update, so you can keep typing through a search. "Clear" empties it without changing Workspaces search |
 | "New conversation" | Starts a fresh conversation |
 | Conversation row | Click to open it in the Console |
 | "☆" / "★" | Stars or unstars the conversation; starred rows sort first in this same list |
+
+Conversation rows are grouped under **date headers** — Today, Yesterday,
+This week, Older — computed from each chat's last activity, so a long list
+reads chronologically at a glance. A header appears only when a chat in
+that bucket is visible, and the headers stay in place while a search filter
+is active (the list keeps its recency order under a filter, so the buckets
+stay truthful). Because starred rows sort ahead of unstarred ones, a
+starred older chat can pull its date bucket above newer unstarred chats —
+the headers follow the list you see, not the calendar.
 
 ### Workspaces
 
@@ -232,7 +291,7 @@ context that is already active:
 | Settings > Console Behavior > Rail layout scope | **Global** is the default and keeps one arrangement across workspace switches. **Per workspace** restores and keeps each workspace's existing saved arrangement. |
 | What the selected layout scope saves | Whether the Context and Inspect rails are open, direct section disclosures (including **More**), and explicit rail-open behavior markers. Compact responsive collapse may temporarily override the rendering without rewriting those choices. |
 | What it does not save | Local or outer scroll positions, Workspaces search disclosure, Tree selection, pointer tooltip, and focus are transient. Switching layout scope neither deletes the inactive scope's records nor turns those transient states into preferences. |
-| Pinned Inspect summary | `What happens if I send now?` stays above Inspect scrolling and reports six fixed rows: its heading plus **Where**, **Scope**, **Run**, **Sources**, and **Approvals**, all from the same Console snapshot. On a short terminal (the rail below sixteen rows, which includes 80x24) it shrinks to two rows — the heading and **Run**, which already rolls up the other four — so the scrolling body keeps room for a whole section. The heading says so: it reads `If I send now? · +4 more`. The four hidden facts stay complete in the block's tooltip and, with the block focused, in **F1**. |
+| Pinned Inspect summary | `What happens if I send now?` stays above Inspect scrolling and reports six fixed rows: its heading plus **Where**, **Scope**, **Run**, **Sources**, and **Approvals**, all from the same Console snapshot. On a short terminal (the rail below sixteen rows, which includes 80x24) it shrinks to two rows — the heading and **Run**, which already rolls up the other four — so the scrolling body keeps room for a whole section. The heading says so: it reads `If I send now? · +4 more`. The four hidden facts stay complete in the block's tooltip and, with the block focused, in **F1**. While a turn is in flight, **Run** reads **Running** (or **Waiting for approval** while a card waits on you) and the Run section's **Provider** row stays **ready**; **Blocked** and "Provider setup needed" are reserved for a genuine provider or source problem, and the blocked row says what to fix. |
 | Inspect **More** | Empty Tools, Approvals, and Artifacts groups stay under **More**. A nonzero, pending, blocked, available, or otherwise actionable group promotes into the main Inspect sequence; collapsing More never hides an actionable group. |
 
 Workspaces search can reveal matching conversation results whose parent branch
@@ -297,7 +356,11 @@ with scratch only. Built-in file tools can use private scratch plus the
 Workspace's live bound folders. Local `fs_*` and Git tools use private scratch
 unless project instructions explicitly select one binding; that selected
 binding then remains their single working root and keeps its read-only or
-read-write guard.
+read-write guard. In plain chat both are off until you turn them on: the
+local `fs_*` and Git tools come with **Full agent tools**, and each built-in
+file tool has its own switch, under **Settings ▸ Tools & MCP ▸ Servers ▸
+built-in row ▸ Tool gates** (see
+[Agent runs and tools](agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface)).
 
 Project instructions are local per-session state. A new session starts
 enabled and asks you to choose when more than one eligible local-filesystem
@@ -392,8 +455,9 @@ conversation.
    match — or,
 2. For a named-workspace conversation, search in **Workspaces**, disclose its
    parent if needed, and select the conversation leaf.
-3. For a Default or unassigned conversation, search in **Conversations** and
-   select its flat row.
+3. For a Default or unassigned conversation, filter **Conversations** by its
+   title and select its flat row. (To find it by something said in it, use
+   **Search all chats…** instead.)
 
 **Star a conversation**
 
@@ -485,8 +549,22 @@ in a full accent box.
 - On a fresh profile only Default exists, so workspace switching is
   unavailable — the "Switch" button is disabled and hover shows why
   ("Add another workspace before switching."). Click "New" first.
-- Closing a tab that has messages always asks the "Close Tab" confirmation;
-  there is no way to close a non-empty tab silently.
+- Closing a tab asks for confirmation only when something would be lost;
+  saved history always stays in Library, so a saved, idle chat closes at
+  once.
+- If a tab cannot be closed, it stays open and an error toast names it and
+  gives the reason — for example `Couldn't close tab "Weekly notes": The
+  close did not finish. Try again in a moment.` A Temporary chat with a
+  pending turn cannot close until you finish or discard that turn. The dialog
+  closes so you can resolve the pending work. A temporary cleanup failure offers
+  a fresh dialog; another Close click is required to retry.
+  When earlier Close cleanup needs recovery, the tab stays open
+  and shows `Close cleanup needs recovery. Restart the app before closing this
+  tab.` The confirmation flow ends instead of repeatedly asking to retry.
+- If the tab closed but the Console could not finish updating afterwards, a
+  warning says so (`Closed tab "Weekly notes", but the Console did not
+  finish updating`). Should the closed tab still be drawn, clicking its "✕"
+  clears it.
 - Tab titles truncate at about 19 characters. Hover the tab for the full
   title.
 - With more tabs than fit the strip's width, the strip scrolls horizontally
@@ -505,28 +583,6 @@ in a full accent box.
   its own import prompt on startup, separately from anything workspace- or
   tab-related — see [Project skills](../library/skills.md#project-skills-skills).
   Turn it off with `[skills] project_skills_prompt_enabled = false`.
-
-—
-*Verified against dev @ ff435772c — 2026-07-31*
-*Verified against feat/workspace-create-modal @ 64a07a3d7 — 2026-08-17
-(task-18704: "New" now opens the shared "New Workspace" dialog — prefilled
-name, optional validated folder bindings with Browse…, a "Switch to this
-workspace" checkbox default on, and Escape/Cancel creating nothing —
-instead of instant "Workspace N" creation; the walkthrough split into
-create-and-switch / create-without-switching / cancel tasks to match).*
-*Verified against feat/project-skills-import @ 964cb04df — 2026-08-18
-(task-18705: a bound folder containing `.SKILLS/` now annotates its row
-"— contains N project skill(s)" in the dialog, and a chained import prompt
-follows workspace creation).*
-*Verified against feat/task-18310-activation-seam @ c9892736f — 2026-08-20
-(task-18310: a workspace activated from Settings or Library only updates
-the registry; Console now reconciles its own session against it on the
-next resume instead of staying stale until an in-Console switch, so the
-Default-workspace paragraph above gained a one-sentence note on that; the
-rest of this page's content unchanged from the prior stamp).*
-*Reconciled against the TASK-20937 native Workspace Tree and exclusive
-Default/unassigned ownership implementation — 2026-08-23. Additional
-same-cell terminal-client verification remains tracked by TASK-20937.6.*
 
 ## Archive, find, review and resume a saved chat
 
@@ -583,5 +639,61 @@ conversations remain in Library, with the workspace marked archived. This is
 separate from individually archiving a conversation.
 
 Closing a tab removes the open session. Saved history stays in Library; the
-close dialog separately lists unsaved messages, drafts, attachments and live or
-queued work that closing would discard or cancel.
+close dialog identifies the tab by its position (Tab 1, Tab 2, and so on,
+from left to right) and lists only the consequences that apply: unsaved
+messages, drafts, attachments, unsent turns needing attention, live or queued work,
+and pending human decisions.
+The dialog keeps both actions visible when the terminal is short. Press Shift+Tab
+from **Stay** to focus the scrollable consequences, then use arrows, Home or End
+to read them. Tab returns to **Stay**. Resizing keeps the same controls and decision.
+Closing denies pending tool approvals, cancels unanswered questions and declines
+skill, chat-creation and worktree-merge confirmations, cancelling the owning work
+without affecting other tabs. Declining chat creation creates no chat. Declining
+a merge or discard confirmation performs neither action.
+
+Quitting the app (**Ctrl+Q**, from any screen) closes every open tab, so it asks
+the same question for all of them at once. **Quit Chatbook?** appears whenever
+closing any open tab would lose something: it adds up the same counts the close
+dialog shows for each tab, lists only the ones that are not zero, and names the
+affected tabs by those same positions. Tab titles, draft and message text never
+appear in the loss dialogs, even for renamed chats. It also reminds you that open tabs are not reopened the next time Chatbook starts;
+saved chats stay in the Chats rail. **Stay** keeps every draft, Temporary chat,
+staged attachment and unsent turn as it was. With nothing to lose, Ctrl+Q quits
+without asking. Command output such as `/help` or `/doctor`, and error notices,
+are not counted in either dialog and never make one appear on their own: a
+saved chat holding only those rows closes and quits without a question once
+its composer is empty. A command that ran, such as `/help`, takes its own
+text out of the composer, so Ctrl+Q right after it quits without asking. A
+refused or unknown command keeps its text for you to correct, and that text
+counts as an unsent draft until you send or clear it (Ctrl+U).
+
+## Assistant recovery choices
+
+Ask an Allowed Console assistant to find saved local archives, or use the
+result's **Preview** to inspect the original chat read-only. Chat archival and
+workspace archival are separate states. The app offers these choices:
+
+| Chat | Workspace | Confirmation and effect |
+|---|---|---|
+| Archived | Active or Default | Restore chat. |
+| Archived | Archived | Restore chat only, or restore chat and workspace. Chat-only leaves the workspace archived; Open still requires workspace recovery. |
+| Active | Archived | Restore workspace. Its other active chats become visible; individually archived chats stay archived. |
+| Active | Active or Default | Already available. Open separately; no restoration write is needed. |
+
+Restoration preserves the chat's original identity, messages, branches and
+workspace membership. It leaves the current Chat, workspace and unsent draft
+in place. **Open** is a separate explicit action that rechecks current state
+and resumes the original saved branch; an existing open tab and its draft are
+reused when possible. Restore does not send, activate a workspace, copy history
+or restart an agent.
+
+If another active workspace has reused the archived workspace's name,
+**Restore as** collects a replacement. The final confirmation shows that name;
+changing it requires fresh confirmation. A stale or rehomed result requires
+**Refresh** instead of silently restoring a different target. Partial outcomes
+identify the chat/workspace changes that actually completed and the remaining
+action. There is no automatic rollback of a restored workspace.
+
+See [assistant recovery](agent-runs-and-tools.md#find-and-restore-an-archived-chat-with-the-assistant)
+for expiry and confirmation, [archive search scope and dates](context-and-rag.md#assistant-archive-recovery-and-library-scope),
+and [ADR-166](../../../backlog/decisions/166-agent-assisted-archive-recovery.md).

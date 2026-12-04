@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import BaseModel, field_validator
 
 from tldw_chatbook.Chat.provider_readiness import provider_config_key
+from tldw_chatbook.provider_registry import ENGINE_RECORDS
 
 AUTO_REFRESH_PROVIDER_LIST_KEYS: tuple[str, ...] = (
     "OpenAI",
@@ -18,6 +19,9 @@ AUTO_REFRESH_PROVIDER_LIST_KEYS: tuple[str, ...] = (
     "OpenRouter",
     "QwenCloud",
     "ZAI",
+    # Engine presets with a /models route (record ``auto_refresh``), in
+    # registry order, so a new preset needs no edit here (TASK-36946.3).
+    *(record.config_key for record in ENGINE_RECORDS if record.auto_refresh),
 )
 
 SELECTOR_MERGE_CAP = 50
@@ -85,7 +89,9 @@ class _ModelCatalogSection(BaseModel):
         return _normalized_key_set(value)
 
 
-def load_model_catalog_settings(settings: Mapping[str, Any] | None) -> ModelCatalogSettings:
+def load_model_catalog_settings(
+    settings: Mapping[str, Any] | None,
+) -> ModelCatalogSettings:
     """Parse the ``[model_catalog]`` section of the loaded settings.
 
     Args:

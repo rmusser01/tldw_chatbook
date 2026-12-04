@@ -606,7 +606,7 @@ class RuntimeMaintenance:
         """Fence ordinary storage, then release only this thread's owned caches."""
         from ..Logging_Config import PrivateRotatingFileHandler
         from . import storage_admission as storage
-        from .participants import _retire_current_thread_caches
+        from .participants import retire_current_thread_caches
 
         self._check()
         if not self._settled:
@@ -618,7 +618,7 @@ class RuntimeMaintenance:
             if type(handler) is PrivateRotatingFileHandler:
                 self.logging_handlers.append(handler)
                 PrivateRotatingFileHandler._maintenance_close_admission(handler)
-        _retire_current_thread_caches(self.pause)
+        retire_current_thread_caches(self.pause)
 
     def _require_storage_coverage(self, pause):
         """Accept only this app's live, settled coordinator and exact local gate."""
@@ -666,6 +666,15 @@ async def _resume_monitor(runtime):
         raise cancellation
 
 
+#: TASK-33560 (PERF-08 part 2), owner decision 2026-09-29: probe for native
+#: maintenance intent once a second instead of ten times. Each probe re-reads the
+#: registry and walks every registered root's gate chain off-loop (about 240
+#: open() calls a second at 10 Hz on an idle app). A backup or restore now waits
+#: at most this much longer for the app to notice it; their own admission waits
+#: are 30-60 s.
+MAINTENANCE_PROBE_INTERVAL_SECONDS = 1.0
+
+
 async def _poll_local_pause_requested():
     """Keep native probing off-loop, retaining its resources through cancellation."""
     from . import storage_admission as storage
@@ -694,11 +703,11 @@ async def monitor_app(app):
     abandon that handoff. A refused attempt waits for its intent to end before
     retrying, preserving user work and avoiding repeated pause/resume cycles.
     """
-    from .participants import _retire_current_thread_caches
+    from .participants import retire_current_thread_caches
 
     refused = False
     while True:
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(MAINTENANCE_PROBE_INTERVAL_SECONDS)
         try:
             requested = await _poll_local_pause_requested()
         except (OSError, ValueError, RuntimeError):
@@ -716,11 +725,15 @@ async def monitor_app(app):
             deadline = time.monotonic() + 30
             await runtime.settle_producers(deadline)
             runtime.retire_local_caches()
+            # Revisit: retire_local_caches keeps this thread's cache of a store
+            # another thread is still operating on. The handoff tests drain the
+            # same way (Tests/Backup_Recovery/test_runtime_startup_handoff.py,
+            # _SCRIPT); keep the two loops alike (TASK-41117).
             while not runtime.pause.drain(time.monotonic()):
                 if time.monotonic() >= deadline:
                     raise RecoveryRequired("runtime_native_resources_not_settled")
                 await asyncio.sleep(0.01)
-                _retire_current_thread_caches(runtime.pause)
+                retire_current_thread_caches(runtime.pause)
             runtime.pause.retire_startup(runtime)
         except (OSError, ValueError, RuntimeError) as error:
             # Surface actionable local refusals without propagating arbitrary

@@ -7,9 +7,11 @@ legacy Chat window are deprecated parallels; new settings belong here.
 
 import asyncio
 import copy
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+import json
+from collections.abc import Callable, Collection, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
+from functools import partial
 import logging
 import math
 import os
@@ -19,8 +21,10 @@ import threading
 import tomllib
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from rich.cells import cell_len
+from rich.table import Table
 from tldw_chatbook.Utils.input_validation import escape_markup
 from rich.text import Text
 from textual import on, work
@@ -32,10 +36,10 @@ from textual.events import DescendantFocus, Key, Resize
 from textual.message_pump import NoActiveAppError
 from textual.reactive import reactive
 from textual.screen import ModalScreen
+from textual.selection import Selection
 from textual.strip import Strip
-from textual.suggester import SuggestFromList
 from textual.validation import ValidationResult, Validator
-from textual.worker import get_current_worker
+from textual.worker import Worker, get_current_worker
 from textual.widgets import (
     Button,
     Checkbox,
@@ -59,8 +63,11 @@ from tldw_chatbook.UI.focus_ownership import (
 # is imported where it is rendered rather than at module scope -- this
 # module is reached by the screen pre-importer.
 
+from ...Widgets.modal_dismissal import SafeModalDismissMixin
+
+from ...Chat.console_runtime import ensure_console_runtime
 from ...Agents.agent_models import LOOP_DETECTION_N
-from ...Chat.Chat_Deps import ChatConfigurationError
+from ...Provider_Contract import ChatConfigurationError
 from ...Chat.console_chat_models import CONSOLE_DEFAULT_MAX_PARALLEL_RUNS
 from ...Canvas.limits import CanvasLimits
 from ...Chat.console_chat_controller import CapturePolicyMutationStatus
@@ -68,7 +75,6 @@ from ...Chat.console_exchange_capture import CaptureDetail
 from ...Chat.console_context_policy import (
     CompactionFailureBehavior,
     ContextBudgetMode,
-    ContextCarryForwardMode,
     ContextCompactionMode,
     ContextCompactionRepresentation,
 )
@@ -79,15 +85,22 @@ from ...Chat.console_roleplay_identity import (
     normalize_chat_display_name,
 )
 from ...Chat.console_rail_state import normalize_console_rail_layout_scope
+from ...Chat.console_raw_cli import (
+    RAW_CLI_ARM_DISCLOSURE_LINES,
+    RAW_CLI_DISCLOSURE_LINES,
+)
 from ...Chat.local_reasoning import (
     REASONING_HISTORY_OPTIONS,
     reasoning_mode_setting,
     reasoning_override_key,
     supports_local_reasoning,
 )
-from ...Widgets.glyph_fallback import set_ascii_glyph_mode
+from ...Widgets.glyph_fallback import ascii_glyph_mode, set_ascii_glyph_mode
+from ...Widgets.state_checkbox import StateCheckbox
 from ...Chat.console_provider_endpoints import (
     URL_BASED_PROVIDER_KEYS,
+    builtin_provider_endpoint,
+    effective_provider_endpoint,
     first_configured_endpoint,
     generic_endpoint_differs,
     safe_endpoint_display,
@@ -95,33 +108,63 @@ from ...Chat.console_provider_endpoints import (
 )
 from ...Chat.custom_endpoint_registry import (
     CUSTOM_ENDPOINT_ID_PREFIX,
+    CustomEndpointEntry,
     build_entry_mutation,
+    canonical_custom_endpoint_id,
     entry_for,
     load_custom_endpoints,
+    split_custom_endpoint_id,
+    validate_display_name,
     validate_entry,
 )
-from ...Chat.provider_readiness import get_provider_readiness, provider_config_key
+from ...Chat.local_server_discovery import MODEL_IDS_MAX_COUNT
+from ...Chat.provider_readiness import (
+    KEYLESS_PROVIDER_KEYS,
+    ProviderReadiness,
+    get_provider_readiness,
+    provider_config_key,
+    provider_credential_source,
+    required_base_url_target,
+    uses_claude_subscription,
+)
 from ...Chat.provider_setup_persistence import (
     ProviderSetupDraft,
-    build_provider_setup_mutation,
     canonical_provider_key,
-    persist_provider_settings_atomic,
+    # The Providers & Models panel resolves the writer here at call time, so
+    # tests that patch settings_screen.persist_provider_settings_atomic reach it.
+    persist_provider_settings_atomic,  # noqa: F401
     provider_setup_draft_identity,
     resolve_remembered_provider_model,
 )
 from ...Chat.provider_test_evidence import (
     ProviderDraftIdentity,
     ProviderProbeResult,
+    ProviderReadinessSnapshot,
     ProviderTestEvidence,
     ProviderTestEvidenceStore,
+    connection_credential_revision,
+    listing_unavailable_endpoint_copy,
+    model_facet,
+    shared_connection_evidence,
 )
+from ...Provider_Contract.sampling_params import temperature_range
 from ...Chat.console_provider_support import (
+    CARRY_FORWARD_OPTIONS,
+    GENERATION_FIELD_REQUEST_KEYS,
+    MODEL_CONFIG_FIELDS,
+    MODEL_FIELD_LABELS,
     ConsoleProviderCatalogEntry,
-    supported_console_provider_catalog,
+    reasoning_effort_values_sent,
+    supported_generation_fields,
 )
 from ...Chat.console_session_settings import (
-    CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS,
+    _custom_endpoint_declared_credential,
+    chat_defaults_held_fields,
+    chat_defaults_value,
+    model_default_value,
     normalize_console_model_value,
+    settings_provider_catalog,
+    verdict_readiness_words,
 )
 from ...ACP_Interop.runtime_session import ACPRuntimeSessionState
 from ...runtime_policy.server_event_scope import event_principal_id_from_active_context
@@ -134,35 +177,43 @@ from ...Sync_Interop.sync_readiness import (
     build_sync_readiness_report,
 )
 from ...Sync_Interop.manual_sync_control import ManualSyncPreview, ManualSyncRunResult
-from ...Terminal.contracts import TERMINAL_DISCLOSURE_LINES
 
 # NOTE (boot budget, ADR-097): `Workspaces.assistant_defaults` is imported
 # lazily at its render/use sites (settings interaction only) so it stays out
 # of the UI-ready module census.
 from ...Workspaces.display_state import LIBRARY_WORKSPACE_VISIBILITY_COPY
-from ...Workspaces.models import RuntimeBindingStatus, WorkspaceAssistantDefaults
+from ...Workspaces.models import WorkspaceAssistantDefaults
 from ...Workspaces.registry_service import (
     DEFAULT_WORKSPACE_ID,
     LocalWorkspaceRegistryService,
     WorkspaceRegistryServiceError,
-    binding_exclusion_entries,
 )
-from ...Widgets.confirmation_dialog import ConfirmationDialog
+from ...Widgets.confirmation_dialog import (
+    QUIT_CANCELLED_NOTICE,
+    ConfirmationDialog,
+    await_quit_prompt,
+)
 from ...Widgets.Console.console_endpoint_template_modal import (
     ConsoleEndpointTemplateModal,
 )
 from ...Widgets.destination_workbench import DestinationModeStrip
+from ...Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 from ...Chat.provider_catalog import (
     PROVIDER_CUSTOM_GROUP_KEYS,
-    PROVIDER_DISPLAY_NAMES,
     PROVIDER_GROUP_CLOUD,
     PROVIDER_GROUP_CUSTOM,
     PROVIDER_GROUP_LOCAL,
     PROVIDER_GROUP_ORDER,
+    PROVIDER_LEGACY_ALIAS_KEYS,
     provider_display_name,
 )
 from ...config import (
     ConfigMutationResult,
+    refresh_runtime_config_from_cli_config,
+    resolve_provider_api_key,
     DEFAULT_CONFIG_FROM_TOML,
     DEFAULT_CONSOLE_AGENT_MAX_MODEL_TURNS,
     DEFAULT_CONSOLE_AGENT_MAX_STEPS,
@@ -183,35 +234,45 @@ from ...config import (
     MIN_CONSOLE_PASTE_COLLAPSE_THRESHOLD,
     MIN_CONSOLE_TOOL_RESULT_DISPLAY_CHARS,
     ProviderSettingsError,
-    CanvasConfigPolicy,
     RuntimeConfigSnapshot,
     _selected_default_base_data_dir,
     apply_settings_mutation_to_cli_config,
-    apply_console_capture_settings,
-    build_canvas_config_policy,
     coerce_bool_setting,
     coerce_float_setting,
     coerce_int_setting,
+    current_config_identity,
     get_cli_config_path,
     get_cli_setting,
     get_runtime_config_generation,
     get_runtime_config_snapshot,
     load_settings,
     provider_settings_for_key,
-    runtime_capture_policy,
     run_if_runtime_config_generation_current,
     save_settings_to_cli_config,
 )
+from tldw_chatbook.Chat.console_capture_policy import (
+    apply_console_capture_settings,
+    runtime_capture_policy,
+)
+from tldw_chatbook.Canvas.config_policy import (
+    CanvasConfigPolicy,
+    build_canvas_config_policy,
+)
 from ...LLM_Provider_Catalog.model_catalog_settings import (
     AUTO_REFRESH_PROVIDER_LIST_KEYS,
+    ModelCatalogSettings,
     load_model_catalog_settings,
+)
+from ...LLM_Provider_Catalog.model_discovery_merge import (
+    resolve_discovered_model_capability_status,
 )
 from ...LLM_Calls.qwencloud import normalize_qwencloud_api_mode
 from ...TTS.adapter_types import TTSNativeCapabilityObservation
+from ...Chat.provider_readiness import provider_api_key_validation_error
 from ...Utils.input_validation import (
-    provider_api_key_validation_error,
     sanitize_string,
     validate_bounded_integer,
+    validate_dreams_profile_text,
     validate_number_range,
     validate_reasoning_history_selector,
     validate_text_input,
@@ -226,13 +287,20 @@ from ...Utils.console_background_effects import (
     MIN_CONSOLE_BACKGROUND_FPS,
     normalize_console_background_effects,
 )
+from ...Utils.os_notifications import normalize_console_os_notifications
 from ...Utils.path_validation import validate_path_simple
+from ...Utils.timestamps import parse_utc, utc_now, utc_now_iso
 from ..Navigation.base_app_screen import BaseAppScreen
-from .provider_model_resolution import (
-    EffectiveProviderModel,
-    resolve_effective_provider_model,
+from ...Widgets.rag_profile_name_modal import RagProfileNameModal  # noqa: F401
+from ...LLM_Provider_Catalog.provider_model_resolution import resolve_effective_provider_model
+from ..Settings_Modules.category_panels import (
+    CATEGORY_PANELS,
+    NO_CHANGES_TO_REVERT_COPY,
+    PROVIDERS_MODELS_PANEL,
+    provider_endpoint_row,
+    provider_endpoint_value,
 )
-from .settings_config_adapter import (
+from ..Settings_Modules.settings_config_adapter import (
     SettingsConfigAdapter,
     failure_status_text,
     redact_secret_text,
@@ -246,7 +314,9 @@ from .settings_search_index import (
     # rebuilds the index via settings_screen_module._build_field_search_index.
     build_field_search_index as _build_field_search_index,  # noqa: F401
 )
-from tldw_chatbook.Backup_Recovery.rag_definition_participant import definition_operation
+from tldw_chatbook.Backup_Recovery.rag_definition_participant import (
+    definition_operation,
+)
 from .settings_rag_definition_actions import QueuedDefinitionAction
 from .settings_context_memory import (
     CONTEXT_MEMORY_CONFIG_KEYS,
@@ -255,8 +325,6 @@ from .settings_context_memory import (
     load_context_memory_values,
     load_show_model_thinking,
     load_thinking_history_policy_default,
-    model_context_window_reset_entry,
-    model_context_window_save_entry,
     model_context_window_state,
     normalize_context_memory_values,
     ratio_from_percent,
@@ -265,41 +333,30 @@ from .settings_context_memory import (
 from ...model_capabilities import (
     moonshot_model_returns_reasoning_content,
     moonshot_model_supports_reasoning_effort,
-    reload_capabilities,
     zai_model_supports_reasoning_effort,
 )
-from .settings_provider_view_model import (
-    CustomEndpointReferenceStore,
-    ProviderPickerGroup,
-    SettingsOverviewPresentation,
-    build_entry_edit_mutation,
-    build_provider_picker_groups,
-    build_settings_overview,
-    conversations_referencing_endpoint,
-    convert_slot_to_named_endpoint,
-    custom_endpoint_rows,
-    detach_and_delete_entry,
-)
-from .settings_config_models import (
+from ...state.settings_config_models import (
+    LISTED_SAVE_MODELS,
     SettingsCategoryId,
     SettingsCategorySummary,
     SettingsDomainCategoryContract,
     SettingsDraft,
     SettingsOwnershipRecord,
 )
-from ...Widgets.settings_splash_screen_viewer import SettingsSplashScreenViewer
-from ...Widgets.settings_theme_editor import SettingsThemeEditor
-from ...Widgets.settings_internal_prompts_panel import InternalPromptsPanel
-from ...Widgets.settings_agents_panel import AgentsSettingsPanel
-from .settings_web_search import SEARCH_TERMS as WEB_SEARCH_TERMS, WebSearchSettings
-from ...Widgets.settings_web_search_panel import WebSearchSettingsPanel
-from .settings_advanced_config import AdvancedConfigSettings
-from ...Widgets.settings_advanced_config_panel import AdvancedConfigPanel
-from ...Widgets.settings_image_gen_panel import (
-    ImageGenSettingsPanel,
-    _key_source_line as _image_gen_key_source_line,
-    _secret_placeholder as _image_gen_secret_placeholder,
+from .settings_tools_hub import (
+    TOOL_PROFILES_OWNERSHIP_RECORD,
+    TOOLS_HUB_CATEGORY_SUMMARY,
+    TOOLS_HUB_OWNERSHIP_RECORD,
+    ToolsHubPanel,
+    builtin_hub_tool_names,
+    mcp_permission_store,
+    parse_tools_navigation_context,
+    tool_pack_failure_copy,
+    tools_footer_hints,
 )
+from ...Widgets.settings_theme_editor import SettingsThemeEditor, ThemeLeaveModal
+from ...Widgets.settings_theme_picker import ThemeOptionList, ThemePane, ThemePicker
+from ...Widgets.settings_internal_prompts_panel import InternalPromptsPanel
 from ...Widgets.Settings_Widgets.speech_tts_settings_panel import (
     SpeechTTSPanelDraftSnapshot,
     SpeechTTSSettingsPanel,
@@ -327,7 +384,10 @@ from ..Speech.speech_settings_contracts import (
     SpeechTTSNavigationTarget,
 )
 from ...Internal_Prompts import authoring as internal_prompts_authoring
-from .settings_image_gen_defaults import (
+from .settings_category_exports import (
+    CATEGORY_EXPORTS as _CATEGORY_EXPORTS,  # noqa: F401 -- private compatibility alias
+)
+from ..Settings_Modules.settings_image_gen_defaults import (
     BACKEND_IDS as IMAGE_GEN_BACKEND_IDS,
     FIELD_SCHEMA as IMAGE_GEN_FIELD_SCHEMA,
     ImageGenDraftValues,
@@ -337,9 +397,10 @@ from .settings_image_gen_defaults import (
     effective_secret_value as image_gen_effective_secret_value,
     key_source_after_clear as image_gen_key_source_after_clear,
     probe_backend as image_gen_probe_backend,
+    unsaved_field_count,
     validate_draft as validate_image_gen_draft,
 )
-from .settings_video_gen_defaults import (
+from ..Settings_Modules.settings_video_gen_defaults import (
     BACKEND_IDS as VIDEO_GEN_BACKEND_IDS,
     DEFAULT_BACKEND_SELECT_ID as VIDEO_GEN_DEFAULT_BACKEND_SELECT_ID,
     RETENTION_SELECT_ID as VIDEO_GEN_RETENTION_SELECT_ID,
@@ -349,16 +410,9 @@ from .settings_video_gen_defaults import (
     key_source_after_clear as video_gen_key_source_after_clear,
     validate_draft as validate_video_gen_draft,
 )
-from ...Widgets.settings_video_gen_panel import VideoGenSettingsPanel
 from ...Video_Generation.config import (
     get_video_generation_config,
     reset_video_generation_runtime,
-)
-from .settings_appearance_defaults import (
-    SettingsAppearanceDefaults,
-    build_appearance_save_sections,
-    load_appearance_defaults,
-    validate_appearance_defaults,
 )
 from .settings_library_rag_defaults import (
     CONSOLE_DIRECT_LIBRARY_TOOLS_COPY,
@@ -390,14 +444,6 @@ from ...Library.library_rechunk_service import (
     acquire_bulk_rag_slot,
     release_bulk_rag_slot,
 )
-from .settings_privacy_security import (
-    SettingsPrivacyPosture,
-    build_privacy_posture_rows,
-    build_settings_privacy_posture,
-    env_var_summary,
-    safe_skill_trust_status,
-    skill_trust_display,
-)
 from .settings_storage_defaults import (
     STORAGE_FIELD_LABELS,
     SettingsStorageDefaults,
@@ -406,7 +452,7 @@ from .settings_storage_defaults import (
     load_storage_defaults,
     validate_storage_defaults,
 )
-from .settings_speech_tts import (
+from ..Speech.settings_speech_tts import (
     BUILT_IN_TTS_PROVIDER_ORDER,
     GlobalSpeechTTSState,
     load_global_speech_tts_state,
@@ -414,7 +460,7 @@ from .settings_speech_tts import (
 )
 from ..Navigation.main_navigation import NavigateToScreen
 from ..Navigation.conversation_settings_navigation import (
-    ConsoleSettingsReturnTarget,
+    ConsoleProviderReturnIntent,
     ConversationSettingsReturnIntent,
     ConversationSettingsReturnOutcome,
     ProviderSettingsNavigationTarget,
@@ -430,14 +476,21 @@ from ..Navigation.pending_handoff_store import (
     PendingHandoffStore,
 )
 from ...Constants import TAB_CHAT
+from ..Navigation.llamacpp_handoff import (
+    LlamaCppDefaultIntent,
+    owner_has_current_intent as llama_owner_has_current_intent,
+)
 from ..Navigation.vllm_handoff import (
     VllmDefaultIntent,
     owner_has_current_intent,
 )
 
 if TYPE_CHECKING:
-    from ...Tool_Packs.contracts import ToolPackError
+    from textual.widget import Widget
+    from ...Widgets.Settings_Widgets.composer_paste_panel import ComposerPasteSettingsPanel
+    from ...Agents.hook_permissions import HookReviewSnapshot
     from ...Tool_Packs.service import ToolProfileListing
+    from ...Widgets.model_search_picker import ModelSearchPicker
     from ...Widgets.Settings_Widgets.personal_context_panel import (
         PersonalContextSettingsPanel,
     )
@@ -445,11 +498,69 @@ if TYPE_CHECKING:
     # Type-only: the create dialog is a shared modal imported locally at its
     # one call site (handle_workspace_create) to avoid a real import cycle.
     from ...Widgets.workspace_create_modal import WorkspaceCreateResult
+    from ..Settings_Modules.settings_advanced_config import AdvancedConfigSettings
     from .settings_endpoint_probe import SettingsEndpointProbeOutcome
-    from .settings_network_defaults import SettingsNetworkTLS
+    from .settings_hooks import HooksSettingsPanel
+    from ..Settings_Modules.settings_web_search import WebSearchSettings
 
 
 logger = logging.getLogger(__name__)
+
+
+def dreams_setting(key: str, default: Any = None) -> Any:
+    """Read one ``[dreams]`` key live.
+
+    Imported on first use: a top-level import put ``Dreams`` and ``Dreams.settings`` into the
+    screen pre-import pass, past its ratchet (ADR-097).
+
+    Args:
+        key: The ``[dreams]`` key.
+        default: Returned when the key is unset.
+
+    Returns:
+        The configured value, or ``default``.
+    """
+    from ...Dreams.settings import dreams_setting as read
+
+    return read(key, default)
+
+
+def guardian_setting(key: str, default: Any = None) -> Any:
+    """Read one ``[guardian]`` key live; imported on first use for the same ratchet (ADR-097).
+
+    Args:
+        key: The ``[guardian]`` key.
+        default: Returned when the key is unset.
+
+    Returns:
+        The configured value, or ``default``.
+    """
+    from ...Guardian.settings import guardian_setting as read
+
+    return read(key, default)
+
+
+#: The Hooks panel's widget id; the screen queries it by this selector.
+_HOOKS_PANEL_ID = "settings-hooks-panel"
+_HOOKS_PANEL_SELECTOR = f"#{_HOOKS_PANEL_ID}"
+
+
+def _test_rows():
+    """TASK-34100.2's Test-row facts, loaded at first use: off the pre-import pass (ADR-097)."""
+    from ..Settings_Modules import provider_test_rows
+
+    return provider_test_rows
+
+
+def _hooks_settings_panel_class() -> type["HooksSettingsPanel"]:
+    """Load the hook editor only when the Hooks category opens.
+
+    TASK-33642: a module-level import added it to the Settings pre-import pass.
+    """
+
+    from .settings_hooks import HooksSettingsPanel
+
+    return HooksSettingsPanel
 
 
 def _personal_context_settings_panel_class() -> type["PersonalContextSettingsPanel"]:
@@ -671,7 +782,8 @@ class _ConsoleToggleWrite:
 
     confirmed: bool | str
     desired: bool | str
-    screen: "SettingsScreen"
+    #: The latest mounted Settings screen; None once it unmounts (TASK-33264).
+    screen: "SettingsScreen | None"
     running: bool = False
     revision: int = 0
     result: str = ""
@@ -682,7 +794,8 @@ class _ConsoleToggleWrite:
 class _PermissionSummaryWrite:
     """Keep immediate form edits and their writer across Settings recreation."""
 
-    screen: "SettingsScreen"
+    #: The latest mounted Settings screen; None once it unmounts (TASK-33264).
+    screen: "SettingsScreen | None"
     form: dict[str, str] | None = None
     pending: tuple[int, dict[str, str]] | None = None
     running: bool = False
@@ -700,16 +813,16 @@ class _VllmDefaultPresentationSnapshot:
     draft: SettingsDraft | None
     provider_save_result: str
     provider_test_result: str
-    provider_test_evidence_store: ProviderTestEvidenceStore
+    # TASK-33005.1: no evidence store and no credential counter here. Test
+    # evidence is shared with Chat settings and the Console, so restoring a
+    # private copy would roll back what another surface settled.
     provider_draft_generation: int
-    provider_credential_revision: int
     model_discovery_status: str
     model_discovery_models: tuple[object, ...]
     model_discovery_selected_model_ids: frozenset[str]
     endpoint_suppress_queue: tuple[str, ...]
     credential_env_var_suppress_queue: tuple[str, ...]
     api_key_suppress_queue: tuple[str, ...]
-    context_window_suppress_queue: tuple[str, ...]
     card_disabled: bool
     inputs: tuple[tuple[str, str, str | None, bool], ...]
     selects: tuple[tuple[str, object, bool], ...]
@@ -734,6 +847,24 @@ class _AudioCppResultCleanup:
     restore_complete: bool = False
 
 
+def _same_speech_draft_except(
+    left: SpeechTTSPanelDraftSnapshot,
+    right: SpeechTTSPanelDraftSnapshot,
+    *names: str,
+) -> bool:
+    """Compare two Speech drafts on every field but ``names``.
+
+    Reading the dataclass's own fields means one added later (as the pipeline
+    voice pair was) cannot be left out of the comparison (TASK-33007).
+    """
+
+    return all(
+        getattr(left, item.name) == getattr(right, item.name)
+        for item in fields(left)
+        if item.name not in names
+    )
+
+
 def _restore_audio_cpp_merge_delta(
     before: SpeechTTSPanelDraftSnapshot,
     merged: SpeechTTSPanelDraftSnapshot,
@@ -741,12 +872,8 @@ def _restore_audio_cpp_merge_delta(
 ) -> SpeechTTSPanelDraftSnapshot | None:
     """Remove only this transaction's package/default delta from a newer draft."""
 
-    if (
-        merged.original_state != before.original_state
-        or merged.realtime_draft != before.realtime_draft
-        or merged.realtime_original != before.realtime_original
-        or merged.configure_provider != before.configure_provider
-        or merged.draft_revision != before.draft_revision + 1
+    if merged.draft_revision != before.draft_revision + 1 or not (
+        _same_speech_draft_except(merged, before, "state", "draft_revision")
     ):
         return None
     if current == merged:
@@ -786,13 +913,9 @@ def _restore_audio_cpp_merge_delta(
         else:
             restored_values.pop(key, None)
     try:
-        return SpeechTTSPanelDraftSnapshot(
-            state=restored_state,
-            original_state=current.original_state,
-            realtime_draft=current.realtime_draft,
-            realtime_original=current.realtime_original,
-            configure_provider=current.configure_provider,
-            draft_revision=current.draft_revision + 1,
+        # replace() keeps every other field, e.g. a pipeline voice edit.
+        return replace(
+            current, state=restored_state, draft_revision=current.draft_revision + 1
         )
     except (TypeError, ValueError):
         return None
@@ -818,22 +941,13 @@ def _force_restore_audio_cpp_merge_delta(
             restored_values[key] = copy.deepcopy(before_values[key])
         else:
             restored_values.pop(key, None)
-    if (
-        restored_state == before.state
-        and current.original_state == before.original_state
-        and current.realtime_draft == before.realtime_draft
-        and current.realtime_original == before.realtime_original
-        and current.configure_provider == before.configure_provider
+    if restored_state == before.state and _same_speech_draft_except(
+        current, before, "state", "draft_revision"
     ):
         return before
     try:
-        return SpeechTTSPanelDraftSnapshot(
-            state=restored_state,
-            original_state=current.original_state,
-            realtime_draft=current.realtime_draft,
-            realtime_original=current.realtime_original,
-            configure_provider=current.configure_provider,
-            draft_revision=current.draft_revision + 1,
+        return replace(
+            current, state=restored_state, draft_revision=current.draft_revision + 1
         )
     except (TypeError, ValueError):
         return None
@@ -863,10 +977,32 @@ def _internal_prompts_save_target() -> Path:
 
 
 MAX_CATEGORY_SEARCH_QUERY_CHARS = 80
-# At or below this terminal width the Settings workbench switches to its
-# compact layout (fixed-width category sidebar, inspector pane hidden),
+# At or below this terminal width the detail pane takes all the room beside
+# the compact layout's fixed-width category sidebar (inspector pane hidden),
 # following the personas-workbench-compact precedent (task-1342).
 SETTINGS_COMPACT_WORKBENCH_MAX_WIDTH = 100
+# TASK-39134, owner decision (2026-11-06), "Inspector waits for room": wider
+# than that, the detail pane holds 64 cells (.settings-detail-holds, the 63 it
+# has at 100 columns rounded up to the $ds-size-64 token) and the layout stays
+# compact until the Scope Inspector fits beside it at its 21-cell minimum. The
+# inspector then takes each new column up to its 36-cell floor, so widening
+# the terminal never narrows the detail pane. Rail and gutters take 42.
+SETTINGS_DETAIL_HOLD_WIDTH = 64
+SETTINGS_INSPECTOR_ENTRY_MIN_WIDTH = 42 + SETTINGS_DETAIL_HOLD_WIDTH + 21
+# TASK-38953: at or below this width the compact rail would leave the open
+# category under 30 content cells (it is the width minus 41: 19 at 60, 0 at
+# 40), so Settings shows one pane at a time, like Library below 64.
+SETTINGS_SINGLE_PANE_MAX_WIDTH = 70
+# TASK-33003.7: from this width the Scope Inspector keeps 36 columns
+# (.settings-inspector-floor); the floor and the held detail width hand over
+# at this one column (TASK-39134).
+SETTINGS_INSPECTOR_FLOOR_MIN_WIDTH = 42 + SETTINGS_DETAIL_HOLD_WIDTH + 36
+# cubic review of #2937: the detail pane width that fits the widest action row
+# (Library > RAG's built-in profile row, 83 cells). Narrower, the rows stack:
+# at 140 columns the pane is 64 (the held width above; 62 before TASK-39134),
+# which cut "Open Advanced Config" to "Open Adva" before the rows stacked
+# (test_settings_action_rows_keep_every_button_whole).
+SETTINGS_ACTION_ROWS_INLINE_MIN_WIDTH = 84
 PROVIDER_ENDPOINT_KEYS = ("api_base_url", "api_base", "base_url", "api_url", "endpoint")
 PROVIDER_MODEL_PROFILE_FIELD_KEYS = {
     "model_profile_temperature": "temperature",
@@ -922,7 +1058,8 @@ CLOSED_ENUM_SELECT_OPTIONS = {
 }
 # Tri-state profile streaming (inherit/on/off) is a closed 3-value enum, so
 # it also renders as a Select; the console-default streaming fallback is a
-# strict boolean and uses the standard Checkbox toggle idiom.
+# strict boolean and offers the same two options without the blank
+# (TASK-33007.7).
 MODEL_PROFILE_STREAMING_SELECT_OPTIONS = (("On", "true"), ("Off", "false"))
 # Model-profile fields rendered as Select instead of free-text Input.
 MODEL_PROFILE_SELECT_FIELD_KEYS = frozenset(
@@ -934,31 +1071,19 @@ MODEL_PROFILE_SELECT_FIELD_KEYS = frozenset(
         "model_profile_streaming",
     }
 )
-OPENAI_REASONING_PROVIDER_KEYS = frozenset({"openai"})
-REASONING_EFFORT_PROVIDER_KEYS = frozenset({"openai", "moonshot", "zai"})
-ANTHROPIC_THINKING_PROVIDER_KEYS = frozenset({"anthropic"})
-OPENAI_REASONING_PROFILE_FIELD_KEYS = frozenset(
-    {
-        "model_profile_reasoning_summary",
-        "model_profile_verbosity",
-    }
-)
-ANTHROPIC_THINKING_PROFILE_FIELD_KEYS = frozenset(
-    {
-        "model_profile_thinking_effort",
-        "model_profile_thinking_budget_tokens",
-    }
-)
+# TASK-33007.5 (AC#4): a placeholder states only a range or unit, short
+# enough for a one-row number field; what a blank field inherits is its
+# row's help line.
 MODEL_PROFILE_INPUT_PLACEHOLDERS = {
     "model_profile_temperature": "0.0 - 2.0",
     "model_profile_top_p": "0.0 - 1.0",
-    "model_profile_min_p": "optional 0.0 - 1.0",
-    "model_profile_top_k": "optional whole number",
-    "model_profile_max_tokens": "optional whole number",
-    "model_profile_seed": "optional whole number",
+    "model_profile_min_p": "0.0 - 1.0",
+    "model_profile_top_k": "integer",
+    "model_profile_max_tokens": "tokens",
+    "model_profile_seed": "integer",
     "model_profile_presence_penalty": "-2.0 - 2.0",
     "model_profile_frequency_penalty": "-2.0 - 2.0",
-    "model_profile_thinking_budget_tokens": "optional >= 1024",
+    "model_profile_thinking_budget_tokens": ">= 1024",
 }
 PROVIDER_MANUAL_SELECT_VALUE = "__manual__"
 PROVIDER_MANUAL_SELECT_LABEL = "Manual / custom provider"
@@ -982,6 +1107,72 @@ class _SettingsWorkspaceLifecycleResult(Static):
         screen = self.screen
         if isinstance(screen, SettingsScreen):
             screen._reveal_workspace_lifecycle_result()
+
+
+#: Cells the Test result's label column takes ("Generation" plus a gap).
+_PROVIDER_TEST_LABEL_CELLS = 12
+#: TASK-33005.4 (ADR-012 amendment 2026-09-26): what 't' checks, said once
+#: for the Test button's tooltip, its visible guidance and the F1 notes.
+PROVIDER_TEST_GUIDANCE = (
+    "Checks the settings, then lists models without generating: a cloud "
+    "provider's listing checks the API key, a local server's shows it "
+    "answers. Nothing is saved."
+)
+#: Providers whose 't' is the local probe (or a local check), never a key check.
+_LOCAL_TEST_PROVIDER_KEYS = URL_BASED_PROVIDER_KEYS | KEYLESS_PROVIDER_KEYS
+#: Cloud handlers the Console gateway leaves unpinned, which read only
+#: ``api_base_url`` from their own table (TASK-2117 open); proven against the
+#: real handlers in Tests/UI/test_settings_provider_key_check.py.
+_SEND_READS_ONLY_API_BASE_URL = frozenset(
+    {"openai", "cohere", "google", "groq", "openrouter", "deepseek"}
+)
+#: TASK-30014 AC#1's wording, for a key check that would prove nothing.
+_NO_KEY_CHECK_COPY = (
+    "No non-billable key check is available for {name} at this endpoint; "
+    "the configuration was checked locally."
+)
+
+
+def _listed_models_copy(model_ids: tuple[str, ...]) -> str:
+    """Count a listing's models; evidence keeps at most 100 of them."""
+    count = len(model_ids)
+    if count >= MODEL_IDS_MAX_COUNT:
+        return f"{MODEL_IDS_MAX_COUNT}+ models listed"
+    return f"{count} model{'' if count == 1 else 's'} listed"
+
+
+class _ProviderTestResult(Static):
+    """Paint the Test rows as label and value columns.
+
+    The content stays the plain padded string that Overview and the
+    snapshot parse; only the paint splits it, so a wrapped value continues
+    under its value instead of under the labels (gap review Critical 1).
+    """
+
+    def render(self):
+        content = self.content
+        lines = content.split("\n") if isinstance(content, str) else []
+        if not lines or not all(
+            line[_PROVIDER_TEST_LABEL_CELLS - 1 : _PROVIDER_TEST_LABEL_CELLS] == " "
+            for line in lines
+        ):
+            return super().render()
+        grid = Table.grid(expand=True)
+        grid.add_column(width=_PROVIDER_TEST_LABEL_CELLS, no_wrap=True)
+        grid.add_column(ratio=1, overflow="fold")
+        for line in lines:
+            grid.add_row(
+                Text(line[:_PROVIDER_TEST_LABEL_CELLS]),
+                Text(line[_PROVIDER_TEST_LABEL_CELLS:]),
+            )
+        return grid
+
+    def get_selection(self, selection: Selection) -> tuple[str, str] | None:
+        """Select and copy the plain rows; the grid paint is not a text visual."""
+        content = self.content
+        if not isinstance(content, str):
+            return super().get_selection(selection)
+        return selection.extract(content), "\n"
 
 
 class _SettingsWorkspaceAssistantResult(Static):
@@ -1033,12 +1224,16 @@ class _SettingsProviderPickerOption(Option):
         self.action = action
 
 
-MODEL_DISCOVERY_IDLE_COPY = "Discover models from configured endpoint"
-MODEL_DISCOVERY_EMPTY_COPY = (
-    "No discovered models yet. Use Discover models after endpoint is configured."
+#: Capture finding 8: the list's one line before any discovery (an
+#: instruction sat over an empty-state line saying the same thing).
+MODEL_DISCOVERY_IDLE_COPY = (
+    "No models discovered yet. Discover models lists what the configured "
+    "endpoint serves."
 )
-MODEL_DISCOVERY_CAPABILITY_WARNING = (
-    "Capabilities unknown until saved or verified; text chat is assumed."
+#: Whole-S1 review: the file loaded, but the caches the lists come from did not.
+RELOAD_LISTS_NOT_REFRESHED = (
+    "Config reload: loaded, but the saved model lists may not have been refreshed; "
+    "reload again. Details are in Logs (F3)."
 )
 MODEL_DISCOVERY_AMBIGUOUS_PROVIDER_COPY = (
     "Multiple provider entries match this provider. Rename or remove duplicates before "
@@ -1061,19 +1256,98 @@ MODEL_CATALOG_CHECKBOX_IDS = frozenset(
         for provider in AUTO_REFRESH_PROVIDER_LIST_KEYS
     }
 )
+
+
+def env_var_echo(name: str) -> str:
+    """Name an env var in another row's copy, unless it looks like a key.
+
+    Ruling C4 (review of #3057): the Env var field is not masked, so a key
+    pasted there by mistake is not repeated where another row prints it.
+
+    Args:
+        name: The Env var field's value, saved or being typed.
+
+    Returns:
+        The name when it is written the way variable names are (upper case)
+        and is not secret-shaped; otherwise "that variable". A provider key
+        is a valid name too (Groq's ``gsk_...``, a 32-character Mistral key).
+    """
+    from ...MCP.redaction import looks_like_secret_value
+
+    looks_like_key = looks_like_secret_value(name) or not name.isupper()
+    return "that variable" if looks_like_key else name
+
+
+def _session_summary_section_values(
+    enabled: bool, duration_text: str
+) -> dict[str, dict[str, object]]:
+    """Normalize the [session_summary] settings group for persistence."""
+    try:
+        duration = int(round(float(str(duration_text).strip())))
+    except (TypeError, ValueError, OverflowError):
+        duration = 3
+    duration = max(1, min(30, duration))
+    return {
+        "session_summary": {"enabled": bool(enabled), "duration_seconds": duration}
+    }
+
+
 # task-1341: staged save is the default commit model; instant-apply is the
 # labeled exception. One copy pair shared by the inline hints and the
-# focused-field inspector "Save:" rows.
-STAGED_SAVE_BEHAVIOR_COPY = "staged - press s to save, r to revert"
+# focused-field inspector "Save:" rows. #3057 capture round 2 (finding 3):
+# the State line's words, never "staged", which read as an edit waiting.
+STAGED_SAVE_BEHAVIOR_COPY = "edits save with s · r reverts"
 # Mirrored (with an Enter-to-apply clause) in
 # Widgets/settings_splash_screen_viewer.py, which cannot import this module.
-INSTANT_APPLY_BEHAVIOR_COPY = "applies immediately - no Save needed"
+INSTANT_APPLY_BEHAVIOR_COPY = "applies immediately · no Save needed"
+#: Catalog refresh's receipt after a write (capture finding 6: never at rest).
+MODEL_CATALOG_SAVED_COPY = "Saved to config."
+#: TASK-33002.3: what a Providers & Models save reaches (ADR-095 D1). Shared
+#: by the save result and its toast; the State line says it in one row. The
+#: short form lives in `_category_state_scope_text`: change both together.
+PROVIDER_SAVE_SCOPE_COPY = (
+    "new chats and open chats nobody has used yet take them; chats with work "
+    "keep their own settings (change them in Console with Alt+M)."
+)
+#: Capture finding 4: the card's reports of a finished save. The next edit
+#: leaves them stale, so it clears them; an error stays until the next Save.
+PROVIDER_SAVED_COPY = f"Provider settings saved: {PROVIDER_SAVE_SCOPE_COPY}"
+PROVIDER_NO_CHANGES_COPY = "Provider settings: no changes to save."
 #: Value of the Scope Inspector's "Focused setting" row while focus sits on
 #: a container, an action button, or anything else that is not a setting.
 #: TASK-23192: the three categories that render the row each named their own
 #: CATEGORY here ("Appearance defaults", "Storage defaults", "Provider
 #: setup"), which a keyboard user cannot tell apart from a setting's name.
 NO_FOCUSED_SETTING_COPY = "None — Tab to a setting"
+#: TASK-33007.4: the focused-field guide row naming the config key; the
+#: Inspector shows it only inside its closed "config key" disclosure.
+CONFIG_KEY_ROW_LABEL = "Saved as"
+#: Captures review note 11: Context window's one-line help, known and unknown.
+CONTEXT_WINDOW_HELP = "total token capacity, not a chat length"
+CONTEXT_WINDOW_REQUIRED_HELP = "required for Automatic conversation budgets"
+#: TASK-33007.7: the legacy streaming key, said only inside Console
+#: Behavior's "config key" disclosure.
+STREAMING_CONFIG_KEY_FACT = (
+    "chat_defaults.streaming is canonical; enable_streaming is read only "
+    "when streaming is absent"
+)
+#: TASK-33002.12: the API key row's help for a saved default naming an
+#: ADR-343 registry entry that no longer exists (one row: 39 cells).
+ENDPOINT_NOT_FOUND_SETTINGS_COPY = "not found · choose another provider"
+#: Placeholder for a Connect field a registry default does not offer.
+REGISTRY_FIELD_PLACEHOLDER = "Managed in Custom endpoints"
+#: Connect fields Save cannot apply for an ADR-343 ``custom-ep:`` id (Qodo
+#: #2876): their drafts stage under ``api_settings`` or ride the provider
+#: mutation, and both reject a registry id. Enabled for every other provider.
+_REGISTRY_LOCKED_FIELD_SELECTORS = (
+    "#settings-model-value",
+    "#settings-model-picker",
+    "#settings-provider-endpoint-value",
+    "#settings-provider-api-key",
+    "#settings-provider-credential-env-var",
+    "#settings-model-context-window",
+    "#settings-generation-defaults",
+)
 #: The categories whose Scope Inspector renders a "Focused setting" row,
 #: mapped to the method that builds those rows. `_guided_field_id` asks the
 #: named method whether a focused widget is one it can name, so the set of
@@ -1090,24 +1364,17 @@ _FOCUSED_FIELD_GUIDANCE_METHODS: dict[SettingsCategoryId, str] = {
 MODEL_CATALOG_FIELD_IDS = frozenset(
     MODEL_CATALOG_CHECKBOX_IDS | {"settings-model-catalog-stale-hours"}
 )
+#: The "Review restored OpenAI connection" action; a review applies at once.
+OPENAI_RECONNECT_REVIEW_ID = "settings-openai-reconnect-review"
+#: Session summary on quit's two controls; both apply at once (no Save).
+SESSION_SUMMARY_FIELD_IDS = frozenset(
+    {"settings-session-summary-enabled", "settings-session-summary-duration"}
+)
 
 RAW_CLI_PERMITTED_DRAFT_KEY = "console.raw_cli_permitted"
 CANVAS_ENABLED_DRAFT_KEY = "canvas.enabled"
 CANVAS_AUTO_OPEN_DRAFT_KEY = "canvas.auto_open_on_create"
 RAW_CLI_CONFIG_RECONCILE_ATTEMPTS = 3
-RAW_CLI_DISCLOSURE_LINES = (
-    "Commands run with the same OS permissions as Chatbook.",
-    "Commands can read, modify, or delete any accessible file, including Chatbook's "
-    "config and permission store.",
-    "Commands can access the network, invoke credentialed clients, launch background "
-    "processes, and exhaust machine resources.",
-    "The environment is scrubbed, but commands can still read credential files and "
-    "other user data.",
-    "Cancellation attempts to terminate the owned process group/job; deliberately "
-    "detached descendants may survive.",
-    "Command text and bounded output may persist in local run logs.",
-    "This is not a sandbox and is not limited to your workspace.",
-)
 HOST_ACCESS_UNLOCK_DISCLOSURE_LINES = (
     "This saved setting only makes one-shot raw CLI and Persistent Terminal "
     "eligible on this device.",
@@ -1117,7 +1384,7 @@ HOST_ACCESS_UNLOCK_DISCLOSURE_LINES = (
     "user. Neither is sandboxed or confined to a workspace.",
     "Review each feature's separate arm disclosure before use.",
 )
-# ADR-090: ids of the instant-apply [permission_summary] controls, for the
+# ADR-332: ids of the instant-apply [permission_summary] controls, for the
 # same focus-tracking reason as MODEL_CATALOG_FIELD_IDS above.
 PERMISSION_SUMMARY_FIELD_IDS = frozenset(
     {
@@ -1127,6 +1394,29 @@ PERMISSION_SUMMARY_FIELD_IDS = frozenset(
         "settings-permission-summary-retry",
     }
 )
+# Console Behavior's generation fallbacks by widget id; their focused guide
+# reads the one field table (TASK-33002 final review I2).
+CONSOLE_DEFAULT_FIELD_NAMES = {
+    f"settings-console-default-{name.replace('_', '-')}": name
+    for name in GENERATION_FIELD_REQUEST_KEYS
+}
+# Captures review note 10: every [chat_defaults] key the Global fallback
+# defaults rows save, said once in the Inspector's "config key" disclosure.
+CONSOLE_FALLBACK_KEYS_FACT = "chat_defaults: " + ", ".join(
+    ("user_display_name", *GENERATION_FIELD_REQUEST_KEYS)
+)
+# The fallbacks with a built-in value: their controls are never blank at
+# rest, and Save refuses a blank (TASK-33007.7).
+CONSOLE_BUILT_IN_FALLBACK_FIELDS = ("streaming", "temperature", "top_p")
+# Ends the focused guide's Validation row while a fallback row reads
+# "built-in": Save writes only edits, so keeping the value shown takes a
+# change and a change back (the row's help says a provider's comes first).
+CONSOLE_PIN_BUILT_IN_HINT = (
+    "to put the shown value ahead of a provider's own, change it, change it "
+    "back and save"
+)
+
+
 # TASK-18600: the Console agent's run budget, driven by ONE spec table
 # rather than five copies of the per-setting boilerplate every other
 # numeric Console field uses. Five near-identical settings is where that
@@ -1304,6 +1594,25 @@ CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER = (
 CONSOLE_BACKGROUND_WORKBENCH_UNAVAILABLE_COPY = (
     "Workbench scope is not available in this build; using Transcript scope."
 )
+# TASK-18925: opt-in OS notifications for background Console events. Dotted
+# draft keys staged exactly like the background-effects group; the master
+# ships OFF and the per-type toggles default ON (normalize_console_os_
+# notifications owns those defaults; these frozensets only drive staging/
+# save partitioning).
+CONSOLE_OS_NOTIFICATION_KEYS = frozenset(
+    {
+        "os_notifications.enabled",
+        "os_notifications.run_finished",
+        "os_notifications.run_failed",
+        "os_notifications.needs_approval",
+    }
+)
+CONSOLE_OS_NOTIFICATION_SAVE_ORDER = (
+    "os_notifications.enabled",
+    "os_notifications.run_finished",
+    "os_notifications.run_failed",
+    "os_notifications.needs_approval",
+)
 # Task 4 (SP3): shared honest re-index warning, appended to BOTH triggers that
 # can re-point the active profile at a fresh (empty) fingerprinted vector
 # collection -- saving an index-determining field (settings_rag_profile_adapter
@@ -1368,6 +1677,7 @@ CONSOLE_BEHAVIOR_SAVE_ORDER = (
     "thinking_effort",
     "thinking_budget_tokens",
     *CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER,
+    *CONSOLE_OS_NOTIFICATION_SAVE_ORDER,
 )
 ADVANCED_CONFIG_GUIDED_PATHS = (
     # task-1565: labels mirror the sidebar's category names exactly so the
@@ -1399,24 +1709,13 @@ API_URL_PROVIDER_KEYS = {
     "tabbyapi",
     "vllm",
 }
-SETTINGS_SOURCE_LABELS = {
-    # Keys mirror the source values resolve_effective_provider_model can
-    # return (Provider/provider_model_resolution.py) -- task-648 renamed
-    # console_control to console_session and deleted app_reactive; TASK-1310's
-    # review caught the stale keys here rendering a raw "console session"
-    # fallback label in Settings > Providers.
-    "settings_draft": "Unsaved Settings draft",
-    "console_session": "Console runtime override",
-    "chat_defaults": "Saved chat defaults",
-    "default": "Default fallback",
-}
 PROVIDER_ENDPOINT_PLACEHOLDERS = {
     "anthropic": "https://api.anthropic.com",
     "custom": "https://your-openai-compatible-host/v1",
     "custom_2": "https://your-openai-compatible-host/v1",
     "google": "https://generativelanguage.googleapis.com",
     "groq": "https://api.groq.com/openai/v1",
-    "koboldcpp": "http://127.0.0.1:5001",
+    "koboldcpp": "http://127.0.0.1:5001/api/v1/generate",
     "llama_cpp": "http://127.0.0.1:9099",
     "local_llamacpp": "http://127.0.0.1:9099",
     "local_ollama": "http://127.0.0.1:11434",
@@ -1441,6 +1740,36 @@ QWENCLOUD_API_MODE_HELP_COPY = (
     "replay; existing function tools work in both; QwenCloud built-in tools are "
     "excluded."
 )
+def _anthropic_auth_sources() -> tuple[str, str]:
+    """Return ``(api_key, subscription)``: the sign-in values Settings accepts.
+
+    The one allow-list for Anthropic's "Sign in with" choice (TASK-34201),
+    taken from the credential module so the two cannot drift. Imported
+    lazily: Settings must not add that module to the UI-ready set.
+    """
+    from ...LLM_Calls.anthropic_subscription import (
+        AUTH_SOURCE_API_KEY,
+        AUTH_SOURCE_SUBSCRIPTION,
+    )
+
+    return AUTH_SOURCE_API_KEY, AUTH_SOURCE_SUBSCRIPTION
+
+
+def _anthropic_auth_source_options() -> tuple[tuple[str, str], ...]:
+    """Return the "Sign in with" select options (owner-approved design, 2026-10-03)."""
+    api_key, subscription = _anthropic_auth_sources()
+    return (("API key", api_key), ("Claude subscription", subscription))
+
+
+ANTHROPIC_SUBSCRIPTION_GUIDANCE_COPY = (
+    "Uses the credential Claude Code already holds (Keychain or "
+    "~/.claude/.credentials.json). Chatbook reads it, never stores or "
+    "refreshes it. Bills your Claude plan, not API credits."
+)
+ANTHROPIC_API_KEY_GUIDANCE_COPY = (
+    "Choose Claude subscription to use the plan Claude Code is signed in "
+    "with instead of an API key."
+)
 QWENCLOUD_API_MODE_INVALID_COPY = (
     "QwenCloud API mode is invalid. Open API mode and choose Responses or Chat "
     "Completions, then Save."
@@ -1451,21 +1780,93 @@ QWENCLOUD_PROVIDER_TABLE_INVALID_COPY = (
     "category Save cannot repair this configuration."
 )
 _MALFORMED_QWENCLOUD_PROVIDER_TABLE = object()
-# Network ([network] ssl_verify) TLS trust mode options for the Settings
-# Network category Select. Textual Select options are (label, value) pairs,
-# so the mode strings -- load_network_tls's contract: "verify" | "off" |
-# "custom-ca" ("invalid" is a load state, never offered) -- are the VALUES.
-_NETWORK_TLS_MODE_OPTIONS: list[tuple[str, str]] = [
-    ("Verify certificates (default)", "verify"),
-    ("Disable verification", "off"),
-    ("Custom CA bundle", "custom-ca"),
-]
-# The Selectable subset of load_network_tls's modes ("invalid" is a load
-# state, never an option): used to fold an unselectable effective mode back
-# to "verify" when seeding the Select.
-_NETWORK_TLS_MODE_VALUES = frozenset(
-    value for _, value in _NETWORK_TLS_MODE_OPTIONS
+# Dreams (task-34792): the provider Select's "unset" is a REAL option, never
+# Select.NULL -- the dropdown must list "Follow chat defaults" so following
+# chat defaults is an explicit choice, and picking it deletes the key from
+# config.toml (empty == unset == chat-defaults fallback, mirroring
+# resolve_dreams_chat's resolution chain).
+DREAMS_PROVIDER_FOLLOW_DEFAULTS_LABEL = "Follow chat defaults"
+DREAMS_PROVIDER_UNSET_VALUE = ""
+#: Weight stepper offered for a new user topic; 0.5 is the default pick.
+DREAMS_TOPIC_WEIGHT_OPTIONS: tuple[tuple[str, str], ...] = tuple(
+    (f"{tenths / 10:.1f}", f"{tenths / 10:.1f}") for tenths in range(1, 11)
 )
+DREAMS_TOPIC_DEFAULT_WEIGHT = "0.5"
+#: [dreams] keys this section displays read-only (ruling R1: budgets and
+#: cadence stay editable in TOML only, v1). Everything in DREAMS_DEFAULTS
+#: except the four keys the section owns: enabled, provider, model, region.
+_DREAMS_READ_ONLY_KEYS: tuple[str, ...] = (
+    "stories_per_cycle",
+    "queries_per_cycle",
+    "exploration_slots",
+    "cadence_hours",
+    "catchup_enabled",
+    "search_engine",
+    "web_search_enabled",
+    "watchlist_freshness_hours",
+    "seen_item_ttl_days",
+    "max_searches_per_day",
+    "max_llm_calls_per_day",
+    "tracked_item_cap",
+    "track_min_check_interval_hours",
+    "track_quiet_retire_count",
+)
+# Guardian (task-33200, ADR-204): option tables for the rule-editor
+# selects, mirroring the schema CHECKs in Guardian_DB._SCHEMA_DDL so the
+# editor can never offer a value the store would refuse. Textual Select
+# options are (label, value) pairs.
+_GUARDIAN_ACTION_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("notify - surface a notice", "notify"),
+    ("redact - mask the match before sending", "redact"),
+    ("block - hold the send", "block"),
+)
+_GUARDIAN_SEVERITY_OPTIONS: tuple[tuple[str, str], ...] = tuple(
+    (value, value) for value in ("info", "warning", "critical")
+)
+_GUARDIAN_FREQUENCY_OPTIONS: tuple[tuple[str, str], ...] = tuple(
+    (value, value)
+    for value in (
+        "every_message",
+        "once_per_conversation",
+        "once_per_session",
+        "once_per_day",
+    )
+)
+_GUARDIAN_DISPLAY_OPTIONS: tuple[tuple[str, str], ...] = tuple(
+    (value, value)
+    for value in ("inline_banner", "post_visit_summary", "silent_log")
+)
+#: [guardian] keys this section displays read-only (final-review T3-1):
+#: the trend thresholds and retention the section banner promises stay
+#: editable in TOML only (v1) -- everything in GUARDIAN_DEFAULTS except
+#: the one key the section owns: enabled.
+_GUARDIAN_READ_ONLY_KEYS: tuple[str, ...] = (
+    "fixation_share_threshold",
+    "fixation_window_days",
+    "fixation_min_hits",
+    "doomloop_hits_per_day",
+    "alert_retention_days",
+)
+
+
+def _guardian_cooldown_minutes_left(until_iso: str) -> int:
+    """Whole minutes left on a cooldown, floored at 1 while it binds.
+
+    Shared by the section's gate copy, both cooldown refusals (the
+    feature toggle and the rule-deactivation one inside the editor), and
+    the bypass log line -- one formatter so every surface shows the same
+    remaining time. Unparseable or past values read as 0.
+    """
+    try:
+        until = parse_utc(str(until_iso))
+    except (TypeError, ValueError):
+        return 0
+    remaining = (until - utc_now()).total_seconds()
+    if remaining <= 0:
+        return 0
+    return max(1, math.ceil(remaining / 60))
+
+
 # THEME and SPLASH_SCREEN are intentionally excluded; they manage their own
 # persistence models (theme files and immediate splash config writes).
 GUIDED_SETTINGS_MUTATION_CATEGORIES = frozenset(
@@ -1475,6 +1876,7 @@ GUIDED_SETTINGS_MUTATION_CATEGORIES = frozenset(
         SettingsCategoryId.WEB_SEARCH,
         SettingsCategoryId.APPEARANCE,
         SettingsCategoryId.CONSOLE_BEHAVIOR,
+        SettingsCategoryId.HOOKS,
         SettingsCategoryId.LIBRARY_RAG,
         SettingsCategoryId.STORAGE,
         SettingsCategoryId.PRIVACY_SECURITY,
@@ -1485,7 +1887,7 @@ GUIDED_SETTINGS_MUTATION_CATEGORIES = frozenset(
 SETTINGS_OVERVIEW_BOUNDARY_ROWS = (
     ("Settings", "edits saved defaults; changes apply after you save"),
     ("Console", "live chat and run controls stay on the Console screen"),
-    ("MCP", "tool servers are managed on the MCP screen"),
+    ("MCP", "tool servers are managed in Settings ▸ Tools & MCP"),
     ("ACP", "agent runtime and sessions are managed on the ACP screen"),
     ("Sync & workspaces", "status shown here is read-only"),
 )
@@ -1654,6 +2056,69 @@ SETTINGS_DOMAIN_CATEGORY_CONTRACTS = (
         follow_up="add watchlist defaults after Watchlists exposes persisted polling/notification settings.",
     ),
     SettingsDomainCategoryContract(
+        category=SettingsCategoryId.DREAMS,
+        title="Dreams",
+        owner_destination="Artifacts",
+        source_of_truth=(
+            "config.toml [dreams] (enabled, provider, model, region)",
+            "the Dreams interest profile (dream_interest_profile in the Dreams DB)",
+            "Dreams cycle, track, and scheduler services",
+        ),
+        settings_can_mutate=True,
+        rows=(
+            (
+                "Stories & goals",
+                "Artifacts shows Dreams stories; the story modal owns goals (g) and reactions",
+            ),
+            (
+                "Settings role",
+                "enable/disable Dreams, pin provider/model/region, and edit your topics",
+            ),
+            (
+                "Budgets & cadence",
+                "read-only here; edit the remaining [dreams] keys in config.toml (v1)",
+            ),
+        ),
+        follow_up=(
+            "Use this page to enable Dreams and shape the interest profile; "
+            "press g on any Dreams story for goals, and edit remaining [dreams] "
+            "keys in config.toml."
+        ),
+    ),
+    SettingsDomainCategoryContract(
+        category=SettingsCategoryId.GUARDIAN,
+        title="Guardian",
+        owner_destination="Settings (this page)",
+        source_of_truth=(
+            "config.toml [guardian] (enabled, retention, trend thresholds)",
+            "the Guardian store (rules, alert digests, escalation state)",
+            "the Console dispatch-seam checker and the daily trend task",
+        ),
+        settings_can_mutate=True,
+        rows=(
+            (
+                "Awareness rules",
+                ("this page owns the enable toggle and the full rules editor "
+                "(pattern, action, escalation, crisis flag)"),
+            ),
+            (
+                "Notices",
+                ("the Console surfaces inline notices, redactions, and the "
+                "post-visit summary; crisis rules always notify"),
+            ),
+            (
+                "Dreams gate",
+                ("only rules opted in with feeds_discovery feed Dreams "
+                "aggregates; crisis rules never can"),
+            ),
+        ),
+        follow_up=(
+            "Use this page to enable Guardian and edit your awareness "
+            "rules; trend thresholds and retention stay editable in "
+            "config.toml ([guardian])."
+        ),
+    ),
+    SettingsDomainCategoryContract(
         category=SettingsCategoryId.WORKFLOWS,
         title="Workflows",
         owner_destination="Workflows",
@@ -1672,23 +2137,6 @@ SETTINGS_DOMAIN_CATEGORY_CONTRACTS = (
             ),
         ),
         follow_up="add workflow defaults after Workflows exposes a persisted execution-safety contract.",
-    ),
-    SettingsDomainCategoryContract(
-        category=SettingsCategoryId.MCP_DEFAULTS,
-        title="MCP Defaults",
-        owner_destination="MCP",
-        source_of_truth=("Unified MCP panel", "MCP configured server target store"),
-        rows=(
-            (
-                "Runtime owner",
-                "MCP owns server/tool runtime, target management, and tool readiness",
-            ),
-            (
-                "Settings role",
-                "show global defaults/status only; server operations stay in MCP",
-            ),
-        ),
-        follow_up="add MCP defaults only after server-first settings are exposed without flattening tools into Settings.",
     ),
     SettingsDomainCategoryContract(
         category=SettingsCategoryId.ACP_DEFAULTS,
@@ -1945,6 +2393,17 @@ _RAG_GROUP_GUIDANCE: dict[str, tuple[tuple[str, str], ...]] = {
 # SettingsCategoryId MUST have an entry: this table is read inside compose, so
 # a missing key would otherwise take down the whole app (see PR #713 / #742).
 _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
+    SettingsCategoryId.HOOKS: (
+        ("Affected config", "[hooks] and standalone Console lifecycle commands"),
+        (
+            "Recovery",
+            "Revert reloads saved definitions; Review saved offers permission recovery",
+        ),
+        (
+            "Boundary",
+            "Saving a definition grants no permission; hooks cannot approve tool access",
+        ),
+    ),
     SettingsCategoryId.WEB_SEARCH: (
         ("Affected config", "shared search default and backend credentials"),
         (
@@ -1958,7 +2417,7 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         ("Recovery", "open the specific category before changing values"),
         (
             "Boundary",
-            "runtime MCP, ACP, and tool control stay in their own destinations",
+            "MCP and tools are in Settings ▸ Tools & MCP; ACP is on the ACP screen",
         ),
     ),
     SettingsCategoryId.PROVIDERS_MODELS: (
@@ -1968,11 +2427,11 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         ),
         (
             "Recovery",
-            "test provider readiness before saving provider-backed Console defaults",
+            "test provider readiness before saving provider-backed defaults",
         ),
         (
             "Boundary",
-            "Sampling and transport defaults are routed to Console Defaults",
+            "Global fallbacks are in Console Behavior",
         ),
     ),
     SettingsCategoryId.SPEECH_TTS: (
@@ -2022,7 +2481,7 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         ),
         (
             "Boundary",
-            "lifecycle and folder bindings apply immediately; there is no draft state here",
+            "lifecycle and folder bindings apply immediately; index processing choices require Apply",
         ),
     ),
     SettingsCategoryId.TOOL_PROFILES: (
@@ -2036,7 +2495,21 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         ),
         (
             "Boundary",
-            "profiles contain policy only; MCP owns policy editing and importing never installs tools",
+            "profiles contain policy only; policy editing is in Settings ▸ Tools & MCP, and importing never installs tools",
+        ),
+    ),
+    SettingsCategoryId.TOOLS: (
+        (
+            "Affected config",
+            "[tools] and [console] tool gates, [mcp] enable/expose controls, MCP permission-store Tool policy, and saved MCP server definitions",
+        ),
+        (
+            "Recovery",
+            "re-open the category, or press r to force a full workbench reload",
+        ),
+        (
+            "Boundary",
+            "gates and permissions save at once; a server form has its own Save; Tool Profiles owns profile lifecycle",
         ),
     ),
     SettingsCategoryId.PRIVACY_SECURITY: (
@@ -2147,11 +2620,11 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         ),
         (
             "Recovery",
-            "use the editor's Apply/Save/Reset buttons; delete a theme file to remove it",
+            "Revert undoes a Use or Try this session; Clone opens the editor, where Reset restores the saved palette; delete a theme file to remove it",
         ),
         (
             "Boundary",
-            "Apply changes this session; Save stores a theme file; Set as launch default updates general.default_theme",
+            "Use applies a theme and keeps it at launch; Try applies it for this session; Clone or New opens the editor",
         ),
     ),
     SettingsCategoryId.SPLASH_SCREEN: (
@@ -2354,9 +2827,11 @@ class SettingsURLInput(Input):
     """Render endpoint URLs without browser autolinking.
 
     SettingsURLInput preserves the raw ``value`` used for validation, saving,
-    selection, and event handling. Only the rendered display text is adjusted by
-    inserting a zero-width break after URL schemes so textual-web/browser
-    terminals do not treat provider endpoint values as clickable links.
+    selection, and event handling. Only under textual-web (``App.is_web``) is
+    the rendered display text adjusted, by inserting a zero-width break after
+    URL schemes so browser terminals do not treat provider endpoint values as
+    clickable links. A native terminal paints the raw URL (TASK-33001.7), so a
+    URL copied off the screen carries no invisible character.
 
     Args:
         *args: Positional arguments forwarded to ``textual.widgets.Input``.
@@ -2364,8 +2839,12 @@ class SettingsURLInput(Input):
     """
 
     @property
+    def _breaks_autolinks(self) -> bool:
+        return not self.password and self.app.is_web
+
+    @property
     def _value(self) -> Text:
-        if self.password:
+        if not self._breaks_autolinks:
             return super()._value
         text = Text(
             _textual_web_safe_url_display(self.value),
@@ -2384,7 +2863,7 @@ class SettingsURLInput(Input):
         return self._value.cell_len + 1
 
     def _display_index(self, index: int) -> int:
-        if self.password:
+        if not self._breaks_autolinks:
             return index
         return _textual_web_safe_url_display_index(self.value, index)
 
@@ -2456,42 +2935,6 @@ class SettingsURLInput(Input):
         return strip.apply_style(self.rich_style)
 
 
-def _mask_url_userinfo(url: object) -> str:
-    """Mask a password embedded in a URL's userinfo before display.
-
-    ``redact_secret_text`` is assignment-name based and misses credentials in
-    ``scheme://user:pass@host`` form, so mask them positionally here. Non-URL
-    or password-less input is returned unchanged.
-
-    Args:
-        url: A candidate endpoint string.
-
-    Returns:
-        The URL with any userinfo password replaced by ``***``.
-    """
-    from urllib.parse import urlsplit, urlunsplit
-
-    text = str(url or "")
-    try:
-        parts = urlsplit(text)
-    except ValueError:
-        return text
-    # Reconstruct from the raw netloc substring rather than the lazy
-    # ``.hostname``/``.port`` properties: ``.port`` raises ValueError on a
-    # malformed/out-of-range port (crashing the Test on a typo'd endpoint), and
-    # ``.hostname`` strips IPv6 brackets. Keep host:port verbatim; only the
-    # userinfo password is masked. (Never fall back to returning ``text`` with
-    # the password intact -- redact_secret_text can't catch ``user:pass@host``.)
-    netloc = parts.netloc
-    userinfo, at, hostport = netloc.rpartition("@")
-    if not at or ":" not in userinfo:
-        # No userinfo, or a username with no password -> nothing to mask.
-        return text
-    user = userinfo.partition(":")[0]
-    masked = f"{user}:***@{hostport}" if user else f"***@{hostport}"
-    return urlunsplit((parts.scheme, masked, parts.path, parts.query, parts.fragment))
-
-
 def overlay_provider_draft_config(
     app_config,
     *,
@@ -2501,6 +2944,7 @@ def overlay_provider_draft_config(
     draft_env_var: str | None,
     draft_api_key: str | None,
     draft_api_mode: object | None = None,
+    draft_auth_source: str | None = None,
 ) -> dict:
     """Return a deep copy of ``app_config`` with unsaved draft provider fields overlaid.
 
@@ -2512,6 +2956,8 @@ def overlay_provider_draft_config(
         draft_env_var: Draft credential env-var name, or ``None`` to leave saved.
         draft_api_key: Draft API key (``""`` models an explicit clear), or ``None``.
         draft_api_mode: Draft QwenCloud API mode, or ``None`` to leave saved.
+        draft_auth_source: Draft Anthropic sign-in choice, or ``None`` to leave
+            saved (TASK-34201).
 
     Returns:
         A new config dict; ``app_config`` is never mutated.
@@ -2533,6 +2979,8 @@ def overlay_provider_draft_config(
         section["api_key"] = draft_api_key
     if draft_api_mode is not None:
         section["api_mode"] = draft_api_mode
+    if draft_auth_source is not None:
+        section["auth_source"] = draft_auth_source
     return merged
 
 
@@ -2562,71 +3010,6 @@ def _apply_sparse_config_mutation_in_memory(
                 current[part] = next_level
             current = next_level
         current.update(copy.deepcopy(dict(values)))
-
-
-class RagProfileNameModal(ModalScreen[str | None]):
-    """Minimal name-prompt modal for the RAG profile-manager Clone/Rename actions.
-
-    No existing text-prompt modal precedent lives in this screen (task-2
-    brief) -- this follows the same dismiss-with-a-value + push_screen(modal,
-    callback) shape as ``ConsoleSystemPromptModal``. Dismisses with the
-    trimmed name, or ``None`` on Cancel/Escape/a blank submission.
-    """
-
-    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
-
-    def __init__(
-        self, *, title: str, initial: str = "", confirm_label: str = "Save"
-    ) -> None:
-        super().__init__()
-        self._modal_title = title
-        self._initial = initial
-        self._confirm_label = confirm_label
-
-    def compose(self) -> ComposeResult:
-        with Vertical(
-            id="settings-rag-profile-name-modal", classes="settings-rag-profile-modal"
-        ):
-            yield Static(self._modal_title, classes="destination-section")
-            yield Input(value=self._initial, id="settings-rag-profile-name-input")
-            with Horizontal(classes="settings-action-row"):
-                yield Button("Cancel", id="settings-rag-profile-name-cancel")
-                yield Button(
-                    self._confirm_label,
-                    id="settings-rag-profile-name-confirm",
-                    variant="primary",
-                )
-
-    def on_mount(self) -> None:
-        try:
-            self.query_one("#settings-rag-profile-name-input", Input).focus()
-        except QueryError:
-            pass
-
-    def action_cancel(self) -> None:
-        self.dismiss(None)
-
-    @on(Button.Pressed, "#settings-rag-profile-name-cancel")
-    def _handle_cancel(self, event: Button.Pressed) -> None:
-        event.stop()
-        self.dismiss(None)
-
-    @on(Button.Pressed, "#settings-rag-profile-name-confirm")
-    def _handle_confirm(self, event: Button.Pressed) -> None:
-        event.stop()
-        self._submit_current_value()
-
-    @on(Input.Submitted, "#settings-rag-profile-name-input")
-    def _handle_submit(self, event: Input.Submitted) -> None:
-        event.stop()
-        self._submit_current_value()
-
-    def _submit_current_value(self) -> None:
-        try:
-            value = self.query_one("#settings-rag-profile-name-input", Input).value
-        except QueryError:
-            value = ""
-        self.dismiss(value.strip() or None)
 
 
 class RagProfileSwitchConfirmModal(ModalScreen[str]):
@@ -2684,7 +3067,8 @@ class SettingsRegion(Vertical):
     whole-screen recompose instead). Giving the region a ``compose()`` that
     calls back into the screen is what makes a region-scoped rebuild possible.
 
-    The builder is a bound method of the owning screen: the screen outlives
+    The builder is bound to the owning screen (a screen method, or a
+    ``Settings_Modules`` composer partially applied to it): the screen outlives
     its regions (a region rebuild never replaces the screen), and a screen
     recompose mints fresh regions bound to the fresh screen, so it cannot go
     stale.
@@ -2694,19 +3078,71 @@ class SettingsRegion(Vertical):
     matching (Textual type selectors match base classes too).
     """
 
-    def __init__(self, builder: Callable[[], ComposeResult], **kwargs: Any) -> None:
+    def __init__(
+        self,
+        builder: Callable[[], ComposeResult],
+        *,
+        stack_actions_below: int = 0,
+        **kwargs: Any,
+    ) -> None:
         """Store the screen-side builder for this region's children.
 
         Args:
             builder: Zero-argument callable yielding the region's children.
+            stack_actions_below: Below this own width the region carries
+                ``settings-stacked-actions``, which stacks its action rows
+                (0: never).
             **kwargs: Forwarded to ``Vertical`` (id, classes, ...).
         """
         super().__init__(**kwargs)
         self._builder = builder
+        self._stack_actions_below = stack_actions_below
+        #: TASK-39169: the focused control the last rebuild removed, and where
+        #: Textual's focus reset then put focus (None when it reset nothing).
+        self.focus_reset: tuple[Widget, Widget | None] | None = None
+        #: TASK-41049: what each control showed when this region was built or
+        #: last saved, by id; a form that nothing stages is unsaved beyond it.
+        self.saved_values: dict[str, object] = {}
 
     def compose(self) -> ComposeResult:
         """Yield this region's children from the screen's builder."""
         yield from self._builder()
+
+    def on_mount(self) -> None:
+        """Keep what the forms opened with."""
+        from ..Settings_Modules.unsaved_state import form_values
+
+        self.saved_values = form_values(self)
+
+    async def recompose(self) -> None:
+        """Rebuild the children, noting the focus reset their removal makes.
+
+        Textual resets focus synchronously when a removal prunes the focused
+        widget (``App._prune``), and that reset looks exactly like a user's
+        move; the category swap tells the two apart by this record. Inside
+        the region's batch, as Textual's own recompose removes (its lock is
+        re-entrant, so ``super().recompose()`` nests).
+        """
+        if not self.is_attached or self._pruning:
+            return
+        async with self.batch():
+            screen = self.screen
+            focused = screen.focused
+            removal = self.query_children("*").exclude(".-textual-system").remove()
+            self.focus_reset = (focused, screen.focused) if screen.focused is not focused else None
+            await removal
+            await super().recompose()
+        self.on_mount()
+
+    def on_resize(self, event: Resize) -> None:
+        """Stack the action rows while one cannot fit (a Horizontal never wraps).
+
+        Args:
+            event: The resize event carrying this region's new size.
+        """
+        self.set_class(
+            event.size.width < self._stack_actions_below, "settings-stacked-actions"
+        )
 
 
 @contextmanager
@@ -2728,6 +3164,509 @@ def _workspace_worker_connection(screen):
             WorkspaceDB.close(database)
 
 
+def _settings_ssh_advisory_probe(
+    binding_id: str,
+    locator: str,
+    python_interpreter: str,
+    metadata: "Mapping[str, Any] | None" = None,
+) -> None:
+    """Run one advisory ping for a just-added SSH binding (Task 20).
+
+    Thread-worker body only — never called on the UI thread. The ping is
+    the status probe (:meth:`RemoteWorkspaceToolExecutor.ping`): success
+    flips the shared status cache READY (capturing the identity chain);
+    every typed failure records its taxonomy row in the same cache, which
+    is what the Settings rows and the Console pickers render. Advisory
+    means the SAVE already happened regardless of this probe's outcome —
+    a dead host costs a status word, never a rejected form.
+
+    Never raises: a probe that cannot even be built records a plain
+    UNREACHABLE row so the row still degrades visibly.
+    """
+    from tldw_chatbook.Tools.remote_binding_locator import parse_remote_locator
+    from tldw_chatbook.Tools.remote_binding_status import (
+        BindingState,
+        get_remote_binding_status_cache,
+    )
+    from tldw_chatbook.Tools.remote_workspace_executor import (
+        RemoteWorkspaceToolExecutor,
+        ssh_binding_identity,
+    )
+    from tldw_chatbook.Tools.remote_workspace_transport import (
+        TransportFailureKind,
+        get_master_manager,
+    )
+
+    cache = get_remote_binding_status_cache()
+
+    def _record_unreached(reason: str) -> None:
+        # Last resort: the probe never produced a taxonomy row, but a
+        # false "ready" after a failed probe is worse than a plain
+        # unreachable. Best-effort; never raises out of the worker.
+        try:
+            cache.record_transport_failure(
+                binding_id, TransportFailureKind.UNREACHABLE, reason
+            )
+        except Exception:  # noqa: BLE001 - cache write is best-effort
+            pass
+
+    expected_fingerprint, host_key = ssh_binding_identity(metadata)
+    try:
+        executor = RemoteWorkspaceToolExecutor.for_ssh(
+            parse_remote_locator(locator),
+            binding_id,
+            cache=cache,
+            masters=get_master_manager(),
+            python=python_interpreter,
+            sensitive_exclusions=lambda: (),
+            expected_fingerprint=expected_fingerprint if metadata is not None else None,
+            canonical_host_key=host_key,
+        )
+    except Exception:  # noqa: BLE001 - advisory only, degrade never raise
+        _record_unreached("probe could not run")
+        return
+    try:
+        executor.ping()
+    except Exception as exc:  # noqa: BLE001 - advisory only
+        # The transport-class failures and the pin refusal were ALREADY
+        # recorded by the ping itself (see ``_ssh_ping``) — recording
+        # again here would overwrite their specific reason. Only the
+        # residual contract failures (protocol/bundle mismatch) reach the
+        # cache still READY; those degrade to a plain unreachable rather
+        # than leave a false "ready".
+        try:
+            still_ready = str(cache.status(binding_id).state) == str(BindingState.READY)
+        except Exception:  # noqa: BLE001 - unreadable cache, nothing to add
+            return
+        if still_ready:
+            code = getattr(exc, "code", "") or type(exc).__name__
+            _record_unreached(f"probe failed ({code})")
+
+
+class GuardianRuleEditModal(SafeModalDismissMixin, ModalScreen[None]):
+    """Create, edit, or delete ONE Guardian awareness rule; dismisses None.
+
+    Follows the DreamsGoalsModal idioms (``artifacts_dreams_goals_modal``):
+    central-token ``BUNDLED_CSS`` through the existing builder (ADR-150),
+    standard safe modal dismissal (ADR-161), single-row SQLite writes made directly
+    in the action handlers, failures surfaced as notices in the modal's
+    own status line -- never crashes -- and ``on_changed()`` fired after
+    every mutating action so the section re-reads its rows.
+
+    Crisis caps (ADR-204 contract 7) are pinned in the UI -- loading or
+    checking ``is_crisis`` fixes the action selector to ``notify`` and
+    disables the ``feeds_discovery`` checkbox with explanatory copy -- but
+    the write boundary itself stays in ``GuardianDB.upsert_rule``: this
+    modal passes the fields through verbatim and surfaces any
+    ``GuardianRuleConflict`` rejection as the status line, so a
+    programmatic or raced write can never silently coerce past the store.
+
+    Anti-impulsive-disable (contract 6): saving a DEACTIVATION of a rule
+    whose cooldown is still active is refused with the remaining minutes.
+    """
+
+    SAFE_MODAL_CONTENT = "#grm-dialog"
+    BINDINGS = (Binding("escape", "close", "Close", show=False),)
+
+    BUNDLED_CSS = """
+    GuardianRuleEditModal { align: center middle; background: $background $ds-opacity-dim; }
+    GuardianRuleEditModal > VerticalScroll {
+        width: $ds-size-76; max-width: $ds-percent-96; height: auto; max-height: $ds-percent-90;
+        background: $ds-surface-raised; border: solid $ds-action-focus; padding: $ds-space-1 $ds-space-2;
+    }
+    GuardianRuleEditModal #grm-crisis-copy { color: $ds-status-warning; margin-top: $ds-space-1; }
+    GuardianRuleEditModal #grm-status { color: $ds-status-warning; margin-top: $ds-space-1; }
+    GuardianRuleEditModal #grm-buttons { margin-top: $ds-space-1; height: auto; }
+    """
+
+    def __init__(
+        self,
+        *,
+        db_getter: Callable[[], Any],
+        on_changed: Callable[[], None],
+        rule_id: int | None = None,
+    ) -> None:
+        super().__init__()
+        self._db_getter = db_getter
+        self._on_changed = on_changed
+        self._rule_id = int(rule_id) if rule_id is not None else None
+
+    # --- Compose -----------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="grm-dialog"):
+            yield Static("", id="grm-title")
+            yield Input(placeholder="Rule name", id="grm-name")
+            yield Input(
+                placeholder="topic key (e.g. late_night_work)", id="grm-topic"
+            )
+            yield Input(placeholder="Regex pattern to watch for", id="grm-pattern")
+            yield Input(
+                placeholder="Except patterns (comma-separated, optional)",
+                id="grm-excepts",
+            )
+            yield Select(
+                _GUARDIAN_ACTION_OPTIONS, allow_blank=False,
+                value="notify", id="grm-action",
+            )
+            yield Select(
+                _GUARDIAN_SEVERITY_OPTIONS, allow_blank=False,
+                value="info", id="grm-severity",
+            )
+            yield Select(
+                _GUARDIAN_FREQUENCY_OPTIONS, allow_blank=False,
+                value="every_message", id="grm-frequency",
+            )
+            yield Select(
+                _GUARDIAN_DISPLAY_OPTIONS, allow_blank=False,
+                value="inline_banner", id="grm-display",
+            )
+            yield Input(
+                placeholder="Escalate after N hits this session (blank: never)",
+                id="grm-esc-session",
+            )
+            yield Input(
+                placeholder="Escalate after N hits in a window (blank: never)",
+                id="grm-esc-window",
+            )
+            yield Input(
+                placeholder="Escalation window in days (blank: 7)", id="grm-esc-days"
+            )
+            yield Input(
+                placeholder="Cooldown minutes after escalation (blank: none)",
+                id="grm-cooldown",
+            )
+            yield StateCheckbox("Rule enabled", True, id="grm-enabled")
+            yield StateCheckbox(
+                "Crisis rule (always notify, with crisis resources)", False,
+                id="grm-is-crisis",
+            )
+            yield StateCheckbox(
+                "Feed this topic to Dreams discovery (aggregate counts only)",
+                False, id="grm-feeds-discovery",
+            )
+            yield Static("", id="grm-crisis-copy")
+            yield Static("", id="grm-status")
+            with Horizontal(id="grm-buttons"):
+                yield Button("Save", id="grm-save", compact=True)
+                yield Button("Delete", id="grm-delete", compact=True)
+                yield Button("Close", id="grm-close", compact=True)
+
+    def on_mount(self) -> None:
+        self._load()
+
+    # --- State -------------------------------------------------------------
+
+    def edit_rule(self, rule_id: int) -> None:
+        """Point the editor at an existing rule and reload if mounted."""
+        self._rule_id = int(rule_id)
+        if self.is_running:
+            self._load()
+
+    def _db(self) -> Any:
+        try:
+            return self._db_getter()
+        except Exception:  # noqa: BLE001 - a broken getter is a missing DB
+            return None
+
+    def _load(self) -> None:
+        """Populate every control_field from the stored rule (defaults when new)."""
+        rule: dict | None = None
+        if self._rule_id is not None:
+            db = self._db()
+            if db is not None:
+                try:
+                    rule = db.get_rule(self._rule_id)
+                except Exception:  # noqa: BLE001 - a broken read keeps defaults
+                    rule = None
+            if rule is None:
+                self._rule_id = None
+        self.query_one("#grm-title", Static).update(
+            "Edit awareness rule" if rule is not None else "New awareness rule"
+        )
+        if rule is None:
+            # Insert defaults mirror _RULE_DEFAULTS in Guardian_DB.
+            self.query_one("#grm-name", Input).value = ""
+            self.query_one("#grm-topic", Input).value = ""
+            self.query_one("#grm-pattern", Input).value = ""
+            self.query_one("#grm-excepts", Input).value = ""
+            self.query_one("#grm-action", Select).value = "notify"
+            self.query_one("#grm-severity", Select).value = "info"
+            self.query_one("#grm-frequency", Select).value = "every_message"
+            self.query_one("#grm-display", Select).value = "inline_banner"
+            self.query_one("#grm-esc-session", Input).value = ""
+            self.query_one("#grm-esc-window", Input).value = ""
+            self.query_one("#grm-esc-days", Input).value = ""
+            self.query_one("#grm-cooldown", Input).value = ""
+            self.query_one("#grm-enabled", Checkbox).value = True
+            self.query_one("#grm-is-crisis", Checkbox).value = False
+            self.query_one("#grm-feeds-discovery", Checkbox).value = False
+            self._apply_crisis_pinning(False)
+            return
+        excepts = rule.get("except_patterns") or []
+        if not isinstance(excepts, str):
+            excepts = ", ".join(str(item) for item in excepts)
+        self.query_one("#grm-name", Input).value = str(rule.get("name") or "")
+        self.query_one("#grm-topic", Input).value = str(rule.get("topic") or "")
+        self.query_one("#grm-pattern", Input).value = str(rule.get("pattern") or "")
+        self.query_one("#grm-excepts", Input).value = str(excepts)
+        self.query_one("#grm-action", Select).value = str(rule.get("action") or "notify")
+        self.query_one("#grm-severity", Select).value = str(
+            rule.get("severity") or "info"
+        )
+        self.query_one("#grm-frequency", Select).value = str(
+            rule.get("notification_frequency") or "every_message"
+        )
+        self.query_one("#grm-display", Select).value = str(
+            rule.get("display_mode") or "inline_banner"
+        )
+        for control_field, node_id in (
+            ("escalate_session_threshold", "grm-esc-session"),
+            ("escalate_window_threshold", "grm-esc-window"),
+            ("escalate_window_days", "grm-esc-days"),
+            ("cooldown_minutes", "grm-cooldown"),
+        ):
+            value = rule.get(control_field)
+            self.query_one(f"#{node_id}", Input).value = (
+                "" if value is None else str(value)
+            )
+        self.query_one("#grm-enabled", Checkbox).value = bool(rule.get("enabled"))
+        is_crisis = bool(rule.get("is_crisis"))
+        self.query_one("#grm-is-crisis", Checkbox).value = is_crisis
+        self.query_one("#grm-feeds-discovery", Checkbox).value = bool(
+            rule.get("feeds_discovery")
+        )
+        self._apply_crisis_pinning(is_crisis)
+
+    def _apply_crisis_pinning(self, is_crisis: bool) -> None:
+        """Pin the crisis caps in the UI (contract 7) -- or unpin them.
+
+        The action selector is fixed to ``notify`` and the feeds checkbox
+        is unchecked and disabled, with the copy explaining why. The store
+        remains the boundary; this only keeps honest clicks honest.
+        """
+        action = self.query_one("#grm-action", Select)
+        feeds = self.query_one("#grm-feeds-discovery", Checkbox)
+        copy_row = self.query_one("#grm-crisis-copy", Static)
+        if is_crisis:
+            action.value = "notify"
+            action.disabled = True
+            feeds.value = False
+            feeds.disabled = True
+            copy_row.update(
+                "Crisis rules always surface notifications with crisis "
+                "resources; their action cannot change and they can never "
+                "feed Dreams discovery."
+            )
+        else:
+            action.disabled = False
+            feeds.disabled = False
+            copy_row.update("")
+
+    @on(Checkbox.Changed, "#grm-is-crisis")
+    def handle_crisis_toggled(self, event: Checkbox.Changed) -> None:
+        event.stop()
+        self._apply_crisis_pinning(bool(event.value))
+
+    # --- Cooldown refusal (contract 6) --------------------------------------
+
+    def _cooldown_until(self, rule_id: int) -> str | None:
+        """This rule's active cooldown-until value, or None."""
+        db = self._db()
+        if db is None:
+            return None
+        try:
+            with db.connection() as conn:
+                row = conn.execute(
+                    "SELECT cooldown_until FROM guardian_escalation_state"
+                    " WHERE rule_id = ? AND cooldown_until IS NOT NULL"
+                    " AND cooldown_until > ?",
+                    (rule_id, utc_now_iso()),
+                ).fetchone()
+        except Exception:  # noqa: BLE001 - a broken read never blocks the save
+            return None
+        return str(row[0]) if row is not None else None
+
+    # --- Actions ------------------------------------------------------------
+
+    def action_save(self) -> None:
+        """Write the form's fields through ``upsert_rule`` (or refuse)."""
+        db = self._db()
+        if db is None:
+            self._status("Guardian storage unavailable; nothing was saved.")
+            return
+        existing = None
+        if self._rule_id is not None:
+            try:
+                existing = db.get_rule(self._rule_id)
+            except Exception:  # noqa: BLE001 - a broken read blocks the write
+                existing = None
+        enabled = bool(self.query_one("#grm-enabled", Checkbox).value)
+        if (
+            existing is not None
+            and int(existing.get("enabled") or 0)
+            and not enabled
+        ):
+            until = self._cooldown_until(self._rule_id)
+            if until is not None:
+                # Contract 6: an escalated hold must survive an impulsive
+                # deactivation; the remaining minutes say when it lifts.
+                self._status(
+                    "This rule is in an escalated cooldown - deactivating "
+                    f"is available in {_guardian_cooldown_minutes_left(until)} "
+                    "min. You can still edit it, or disable Guardian as a "
+                    "whole in Advanced Config (logged as a bypass)."
+                )
+                return
+        fields: dict[str, object] = {
+            "name": self.query_one("#grm-name", Input).value.strip(),
+            "topic": self.query_one("#grm-topic", Input).value.strip(),
+            "pattern": self.query_one("#grm-pattern", Input).value.strip(),
+            "except_patterns": json.dumps(
+                [
+                    item.strip()
+                    for item in self.query_one("#grm-excepts", Input).value.split(",")
+                    if item.strip()
+                ]
+            ),
+            "action": str(self.query_one("#grm-action", Select).value),
+            "severity": str(self.query_one("#grm-severity", Select).value),
+            "notification_frequency": str(
+                self.query_one("#grm-frequency", Select).value
+            ),
+            "display_mode": str(self.query_one("#grm-display", Select).value),
+            "is_crisis": 1 if self.query_one("#grm-is-crisis", Checkbox).value else 0,
+            "feeds_discovery": (
+                1 if self.query_one("#grm-feeds-discovery", Checkbox).value else 0
+            ),
+            "enabled": 1 if enabled else 0,
+        }
+        for control_field, node_id in (
+            ("escalate_session_threshold", "grm-esc-session"),
+            ("escalate_window_threshold", "grm-esc-window"),
+            ("escalate_window_days", "grm-esc-days"),
+            ("cooldown_minutes", "grm-cooldown"),
+        ):
+            raw = self.query_one(f"#{node_id}", Input).value.strip()
+            if raw:
+                try:
+                    fields[control_field] = int(raw)  # type: ignore[assignment]
+                except ValueError:
+                    self._status(f"{control_field.replace('_', ' ')} must be a whole number.")
+                    return
+            else:
+                fields[control_field] = None
+        if not str(fields["name"]) or not str(fields["topic"]) or not str(
+            fields["pattern"]
+        ):
+            self._status("Name, topic, and pattern are required.")
+            return
+        # Lazy import (the screen pre-importer reaches this module at boot;
+        # Guardian's DB is only needed once a save is actually attempted).
+        from ...DB.Guardian_DB import GuardianRuleConflict
+
+        try:
+            rule_id = db.upsert_rule(
+                **({"id": self._rule_id} if self._rule_id is not None else {}),
+                **fields,
+            )
+        except GuardianRuleConflict as exc:
+            # The store's crisis caps are the boundary; the modal surfaces
+            # the typed rejection verbatim as the notice.
+            self._status(exc.reason)
+            return
+        except Exception as exc:  # noqa: BLE001 - a failed write is a notice
+            self._status(f"Could not save rule: {type(exc).__name__}")
+            return
+        self._rule_id = int(rule_id)
+        self._status("Saved.")
+        self._changed()
+
+    def action_delete(self) -> None:
+        """Delete the edited rule (history alerts stay; the rule goes)."""
+        if self._rule_id is None:
+            self._status("This rule is not stored yet; nothing to delete.")
+            return
+        db = self._db()
+        if db is None:
+            self._status("Guardian storage unavailable; nothing was deleted.")
+            return
+        until = self._cooldown_until(self._rule_id)
+        if until is not None:
+            # Contract 6 (final-review T3-2): deletion is gated exactly like
+            # deactivation -- refusal-total while the cooldown binds, so an
+            # escalated hold cannot be discarded on impulse. The rule can
+            # still be edited, and the config-file hatch (disable Guardian
+            # as a whole, logged as a bypass) remains the escape route.
+            self._status(
+                "This rule is in an escalated cooldown - deleting is "
+                f"available in {_guardian_cooldown_minutes_left(until)} "
+                "min. You can still edit it, or disable Guardian as a "
+                "whole in Advanced Config (logged as a bypass)."
+            )
+            return
+        try:
+            db.delete_rule(self._rule_id)
+        except Exception as exc:  # noqa: BLE001 - a failed write is a notice
+            self._status(f"Could not delete rule: {type(exc).__name__}")
+            return
+        self._rule_id = None
+        self._changed()
+        self.dismiss(None)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+    @on(Button.Pressed, "#grm-save")
+    def handle_save(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_save()
+
+    @on(Button.Pressed, "#grm-delete")
+    def handle_delete(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_delete()
+
+    @on(Button.Pressed, "#grm-close")
+    def handle_close(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_close()
+
+    # --- Helpers -------------------------------------------------------------
+
+    def _status(self, text: str) -> None:
+        self.query_one("#grm-status", Static).update(text)
+
+    def _changed(self) -> None:
+        try:
+            self._on_changed()
+        except Exception as exc:  # noqa: BLE001 - a broken refresh must not crash
+            logger.warning(
+                "Guardian rule editor on_changed failed: %s", type(exc).__name__
+            )
+class SettingsResultLine(Static):
+    """A card's last save or revert result, taking no row until it has one.
+
+    Each card used to open with "… have not been saved this session.": a row
+    saying nothing happened, while the Inspector already says "Save (s) — no
+    changes" (spec: each fact appears once).
+    """
+
+    def __init__(self, text: str = "", **kwargs: object) -> None:
+        super().__init__(text, **kwargs)  # type: ignore[arg-type]
+        self.display = bool(text.strip())
+
+    def update(self, content: object = "", *, layout: bool = True) -> None:
+        """Show the line only while it has something to report.
+
+        Args:
+            content: The new result text.
+            layout: Whether the update may change the layout.
+        """
+        super().update(content, layout=layout)  # type: ignore[arg-type]
+        self.display = bool(str(content).strip())
+
+
 class SettingsScreen(BaseAppScreen):
     """Global preferences, appearance, storage, and app behavior."""
 
@@ -2745,6 +3684,17 @@ class SettingsScreen(BaseAppScreen):
     audio_cpp_result_cleanup_fenced = reactive(False)
 
     BINDINGS = [
+        # TASK-33001.4 (also task-32943): F6 is app-global (ADR-299 rule 1)
+        # and app.py hands it to action_focus_next_workbench_pane below;
+        # Shift+F6 has no app binding, so the screen owns it (Personas
+        # precedent).
+        Binding(
+            "shift+f6",
+            "focus_previous_workbench_pane",
+            "Previous pane",
+            show=False,
+            priority=True,
+        ),
         ("s", "settings_save_category", "Save Settings category"),
         ("r", "settings_revert_category", "Revert Settings category"),
         ("t", "settings_test_category", "Test Settings category"),
@@ -2772,35 +3722,57 @@ class SettingsScreen(BaseAppScreen):
     )
 
     @staticmethod
-    def _category_footer_shortcuts(
-        category: SettingsCategoryId,
-    ) -> tuple[tuple[str, str], ...]:
-        """Advertised footer hints for ONE category (task-1340, ADR-031).
+    def _category_action_supported(category: SettingsCategoryId, action: str) -> bool:
+        """Read category capability without I/O, focus or transient safety checks.
 
-        Only working keys are advertised: s/r where the guided save/revert
-        path exists, t only where a test action is implemented -- and with
-        the same per-category verb the live footer uses (task-1714), so the
-        F1 help panel and the footer never disagree. The keys stay bound
-        screen-wide (they respond with guidance everywhere), but only what
-        the active category actually supports is taught.
+        Guidance-only bindings remain active. Action bodies and category-owned
+        panels retain validation, busy-state and confirmation checks.
         """
+        registered = CATEGORY_PANELS.get(category)
+        if registered is not None and action in ("save", "revert"):
+            model = registered.commit_model  # ADR-303 says what s and r do
+            return model.saves if action == "save" else model.reverts
+        if action == "save":
+            return category in GUIDED_SETTINGS_MUTATION_CATEGORIES
+        if action == "revert":
+            return (
+                category in GUIDED_SETTINGS_MUTATION_CATEGORIES
+                or category is SettingsCategoryId.ADVANCED_CONFIG
+            )
+        if action == "test":
+            return category in SettingsScreen.TESTABLE_SETTINGS_CATEGORIES
+        if action in {"set_active", "clone", "backfill"}:
+            return category is SettingsCategoryId.LIBRARY_RAG
+        if action in {"add_record", "edit_record", "delete_record", "export_profile"}:
+            return category is SettingsCategoryId.PERSONAL_CONTEXT
+        return False
+
+    def _category_footer_shortcuts(
+        self, category: SettingsCategoryId, *, include_owned_actions: bool = True
+    ) -> tuple[tuple[str, str], ...]:
+        """Describe supported actions; owned widgets filter their live hints."""
+        supports = SettingsScreen._category_action_supported
         shortcuts: list[tuple[str, str]] = []
-        if category in GUIDED_SETTINGS_MUTATION_CATEGORIES:
+        if supports(category, "save"):
             shortcuts.append(("s", "save category"))
-            shortcuts.append(("r", "revert category"))
-        elif category is SettingsCategoryId.NETWORK:
-            # Network saves through its own branch in
-            # action_settings_save_category (no SettingsDraft), so `s`
-            # works; `r` has no draft to revert and stays unadvertised.
-            shortcuts.append(("s", "save category"))
-        if category is SettingsCategoryId.ADVANCED_CONFIG:
-            shortcuts.append(("r", "revert raw draft"))
-        if category in SettingsScreen.TESTABLE_SETTINGS_CATEGORIES:
+        if supports(category, "revert"):
+            label = (
+                "revert raw draft"
+                if category is SettingsCategoryId.ADVANCED_CONFIG
+                else "revert category"
+            )
+            shortcuts.append(("r", label))
+        if supports(category, "test"):
             shortcuts.append(
                 ("t", SettingsScreen.TEST_ACTION_LABELS.get(category, "test category"))
             )
-        if category is SettingsCategoryId.PERSONAL_CONTEXT:
-            shortcuts.extend(SettingsScreen.PERSONAL_CONTEXT_SHORTCUTS)
+        if include_owned_actions:
+            if supports(category, "add_record"):
+                shortcuts.extend(SettingsScreen.PERSONAL_CONTEXT_SHORTCUTS)
+            if category is SettingsCategoryId.THEME:
+                shortcuts.extend(SettingsScreen.THEME_SHORTCUTS)
+            if category is SettingsCategoryId.TOOLS:
+                shortcuts.extend(tools_footer_hints(self._tools_hub_pane()))
         return tuple(shortcuts)
 
     #: task-1564: categories whose `t` binding performs a real test action --
@@ -2837,6 +3809,19 @@ class SettingsScreen(BaseAppScreen):
         ("a", "set active"),
         ("c", "clone"),
         ("b", "backfill"),
+    )
+
+    #: TASK-33062: ThemeOptionList's own bindings (spec §5), advertised in
+    #: the footer while the theme list has focus and always in F1.
+    THEME_SHORTCUTS = (
+        ("Enter", "use"),
+        ("t", "try"),
+        ("c", "clone"),
+        ("n", "new"),
+        ("i", "import"),
+        ("e", "edit yours"),
+        ("r", "rename yours"),
+        ("Del", "delete yours"),
     )
 
     PERSONAL_CONTEXT_SHORTCUTS = (
@@ -2878,6 +3863,7 @@ class SettingsScreen(BaseAppScreen):
     category_search_query = reactive("")
     server_sync_workspace_handoff_rows = reactive((), repaint=False, layout=False)
     manual_sync_rows = reactive((), repaint=False, layout=False)
+    _manual_sync_setup_issue: tuple[dict[str, str | None], str] | None = None
 
     #: task-15475: one-shot "the mount already queued this visit's sync-rows
     #: refresh" token, set in `on_mount` and consumed by the mount's own
@@ -2885,6 +3871,13 @@ class SettingsScreen(BaseAppScreen):
     #: built by `__new__` (several Settings tests construct one without
     #: running `__init__`).
     _settings_mount_visit_refreshed: bool = False
+
+    #: TASK-33242: set on suspend when the cover is a dialog raised over the
+    #: Theme category (Rename, Delete, Export, Import, Save as, leave prompt).
+    #: The user never left Settings, so the resume skips its sync-rows
+    #: refresh -- ~550 ms of backup-scoped DB work per dialog close whose
+    #: rows Theme does not show. Class-level default for `__new__` fixtures.
+    _suspended_under_theme_dialog: bool = False
 
     #: task-15475: True from the moment a category switch schedules its pane
     #: swap until that swap finishes. `_after_category_panes` queues follow-up
@@ -2910,6 +3903,7 @@ class SettingsScreen(BaseAppScreen):
     _PROVIDER_TEST_STALE_COPY = (
         "Provider settings changed since the last check — re-run Configuration check."
     )
+    _PROVIDER_TEST_SENTINELS = (_PROVIDER_TEST_NOT_RUN_COPY, _PROVIDER_TEST_STALE_COPY)
 
     def __init__(self, app_instance, *, personal_context_service=None, **kwargs):
         from ...Tool_Packs.service import ToolProfileListing
@@ -2920,13 +3914,13 @@ class SettingsScreen(BaseAppScreen):
         self._console_capture_applying = False
         self._personal_context_service_injection = personal_context_service
         self._settings_drafts: dict[SettingsCategoryId, SettingsDraft] = {}
+        self._hooks_snapshot: HookReviewSnapshot | None = None
+        self._hooks_saving = False
         self._raw_cli_save_pending = False
         self._raw_cli_unlock_confirmation_pending = False
         self._raw_cli_arm_confirmation_pending = False
         self._terminal_confirmation_pending = False
-        self._tool_profiles_listing = ToolProfileListing(
-            unavailable_category="loading"
-        )
+        self._tool_profiles_listing = ToolProfileListing(unavailable_category="loading")
         self._tool_profiles_listing_generation = 0
         self._tool_profiles_result = ""
         self._tool_profiles_result_profile_id: str | None = None
@@ -2934,36 +3928,44 @@ class SettingsScreen(BaseAppScreen):
         self._tool_profile_review_modal: ModalScreen | None = None
         self._tool_profile_operation_revision = 0
         self._tool_profile_completion_revision = 0
+        self._tools_hub_initial_view_state: dict[str, object] | None = None
 
-        # Network category pending edits. Deliberately NOT a SettingsDraft in
-        # _settings_drafts: the category bypasses the draft-staging machinery
-        # (GUIDED_SETTINGS_MUTATION_CATEGORIES) with a self-contained save
-        # branch in action_settings_save_category.
-        self._network_pending: dict[str, object] = {}
+        # Registered panels' staged edits (Settings_Modules/category_panels.py),
+        # keyed by category and shaped by the panel; save_state keeps them.
+        self._category_panel_states: dict[SettingsCategoryId, dict[str, object]] = {}
         self._snapshot_preferences_loaded = None
         self._snapshot_preferences_raw = None
         self._snapshot_preferences_saving = False
         self._snapshot_preferences_unavailable = False
         self._web_search_settings: WebSearchSettings | None = None
         self._provider_test_result = self._PROVIDER_TEST_NOT_RUN_COPY
-        self._provider_test_evidence_store = ProviderTestEvidenceStore()
+        # TASK-33005.1: draft-scoped, publishing to the app's shared owner.
+        self._provider_test_evidence_store = ProviderTestEvidenceStore(lambda: self.app)
         self._provider_draft_generation = 0
+        # Bumped whenever the Test rows go stale; every live probe carries it.
+        self._provider_test_draft_generation = 0
         self._openai_reconnect_token = None
         self._openai_reconnect_busy = False
         self._openai_reconnect_prompt_open = False
+        #: Whether a restored OpenAI connection awaits review; None until read.
+        self._openai_reconnect_pending: bool | None = None
         self._local_model_review_token = None
         self._local_model_review_busy = False
         self._local_model_review_prompt_open = False
-        self._provider_credential_revision = 0
         self._subscription_readiness_timer = None
         self._subscription_readiness_observation: tuple[str, str, str | None] | None = (
             None
         )
+        self._subscription_readiness_gate: tuple[Any, ...] | None = None
         self._provider_subscription_test: tuple[str, int] | None = None
-        self._provider_save_result = (
-            "Provider settings have not been saved this session."
-        )
-        self._vllm_default_claim: HandoffClaim[VllmDefaultIntent] | None = None
+        #: TASK-33007.2: providers with a credential or their own endpoint,
+        #: read when the unfiltered provider list is built.
+        self._provider_configured_keys: frozenset[str] | None = None
+        # Empty until a save or revert has a result (SettingsResultLine).
+        self._provider_save_result = ""
+        self._vllm_default_claim: (
+            HandoffClaim[VllmDefaultIntent | LlamaCppDefaultIntent] | None
+        ) = None
         self._vllm_default_before_presentation: (
             _VllmDefaultPresentationSnapshot | None
         ) = None
@@ -2972,7 +3974,13 @@ class SettingsScreen(BaseAppScreen):
         self._model_discovery_status = MODEL_DISCOVERY_IDLE_COPY
         self._model_discovery_models: tuple[object, ...] = ()
         self._model_discovery_selected_model_ids: set[str] = set()
+        # The provider whose discovery listing the Default model picker shows.
+        self._model_picker_overlay_provider = ""
         self._model_discovery_revision = 0
+        self._model_discovery_clears_in_flight = 0
+        # Add to model list is serialised, never cancelled (TASK-19559's rule).
+        self._discovered_models_save_lock = asyncio.Lock()
+        self._discovered_pick: tuple[str, str] | None = None  # TASK-35011
         self._model_catalog_form_values: dict[str, dict[str, object]] | None = None
         self._model_catalog_save_status = ""
         self._model_catalog_save_failed = False
@@ -2982,7 +3990,10 @@ class SettingsScreen(BaseAppScreen):
         self._model_catalog_pending_save: (
             tuple[int, dict[str, dict[str, object]]] | None
         ) = None
-        # ADR-146 task-7 custom endpoints panel: the entry slug (if any)
+        # The quit summary's latest unsaved values; one writer drains them.
+        self._session_summary_save_lock = threading.Lock()
+        self._session_summary_pending_save: dict[str, dict[str, object]] | None = None
+        # ADR-343 task-7 custom endpoints panel: the entry slug (if any)
         # whose inline Rename/Edit form is open, the slug whose delete is
         # blocked awaiting the Detach-references confirmation, and the
         # section's single status line. Everything is inline controls (no
@@ -2993,25 +4004,28 @@ class SettingsScreen(BaseAppScreen):
         self._custom_endpoints_status = ""
         self._syncing_provider_endpoint = False
         self._syncing_provider_api_mode = False
+        self._syncing_provider_auth_source = False
         # Input.Changed is delivered after a programmatic value assignment
         # returns, so a synchronous boolean cannot suppress that deferred
         # message. Consume exact expected values once instead.
         self._provider_endpoint_suppress_queue: list[str] = []
         self._provider_credential_env_var_suppress_queue: list[str] = []
         self._provider_api_key_suppress_queue: list[str] = []
-        self._provider_context_window_suppress_queue: list[str] = []
+        # The draft and provider Clear staged a removal for: an emptied field
+        # then keeps that removal instead of dropping the edit.
+        self._provider_api_key_cleared: tuple[SettingsDraft | None, str] | None = None
         self._syncing_provider_credential_env_var = False
         self._syncing_provider_model_profile = False
-        self._generation_defaults_collapsed = True
+        # TASK-33007.5: Model defaults opens expanded; Sampling stays closed.
+        self._generation_defaults_collapsed = False
+        self._sampling_defaults_collapsed = True
+        # TASK-33007.6: the Advanced disclosures the user left open, kept
+        # across a card rebuild; all start closed.
+        self._advanced_disclosures_open: set[str] = set()
         self._syncing_provider_model_value = False
         self._syncing_provider_manual = False
         self._syncing_provider_selection = False
-        self._syncing_console_threshold = False
-        self._syncing_console_max_parallel_runs = False
-        self._syncing_console_agent_budget = False
-        self._syncing_console_tool_result_display_chars = False
-        self._syncing_console_sidechat = False
-        self._syncing_console_paste_toggle = False
+        self._pending_console_input_edits = WeakKeyDictionary[Input, list[str]]()
         self._syncing_console_thinking_visibility = False
         toggle_writes = getattr(app_instance, "_settings_console_toggle_writes", None)
         if toggle_writes is None:
@@ -3021,7 +4035,9 @@ class SettingsScreen(BaseAppScreen):
         for pending in toggle_writes.values():
             with pending.lock:
                 pending.screen = self
-        summary_write = getattr(app_instance, "_settings_permission_summary_write", None)
+        summary_write = getattr(
+            app_instance, "_settings_permission_summary_write", None
+        )
         if summary_write is None:
             summary_write = _PermissionSummaryWrite(self)
             app_instance._settings_permission_summary_write = summary_write
@@ -3033,6 +4049,7 @@ class SettingsScreen(BaseAppScreen):
         self._syncing_console_defaults = False
         self._syncing_console_context_memory = False
         self._syncing_console_background_effects = False
+        self._syncing_console_os_notifications = False
         self._syncing_provider_context_window = False
         self._syncing_library_rag_defaults = False
         #: A profile id set by the "Save then switch" branch of the unsaved-
@@ -3145,7 +4162,9 @@ class SettingsScreen(BaseAppScreen):
         #: lifetime of a Library/RAG category visit (the load is ~53 ms,
         #: re-run 7x per keystroke before this). Invalidated by
         #: _invalidate_library_rag_loaded_cache at every on-disk-change point.
-        self._library_rag_loaded_defaults_cache: "SettingsLibraryRagDefaults | None" = None
+        self._library_rag_loaded_defaults_cache: "SettingsLibraryRagDefaults | None" = (
+            None
+        )
         # task-1369: set from the manual-sync confirm callback until the run
         # worker lands; on_screen_resume skips its sync-rows refresh while
         # this is True so it cannot overwrite the "running" rows.
@@ -3184,6 +4203,8 @@ class SettingsScreen(BaseAppScreen):
         self._speech_tts_draft_snapshot: SpeechTTSPanelDraftSnapshot | None = None
         self._speech_tts_leave_in_progress = False
         self._speech_tts_leave_bypass = False
+        self._theme_leave_in_progress = False
+        self._theme_leave_bypass = False
         self._speech_tts_model_library_route_token: str | None = None
         self._speech_tts_navigation_attempts: list[
             tuple[str, dict[str, object], str | None]
@@ -3224,6 +4245,19 @@ class SettingsScreen(BaseAppScreen):
         #: focus survives the rebuild. (`recompose()` still consumes it too,
         #: for the rarer whole-screen rebuild.)
         self._pending_category_focus_value: str | None = None
+        #: TASK-39135: what had focus when that intent was recorded. A swap
+        #: that finds focus elsewhere skips the landing: the user moved it.
+        self._pending_category_focus_from: Widget | None = None
+        #: TASK-39135 review r12s-rev3: focus was in the old panes while the
+        #: landing was pending, so a later move may be Textual's focus reset
+        #: after their removal; and whether this swap rebuilt the detail pane.
+        self._pending_focus_reset_possible = False
+        self._pending_detail_rebuilt = False
+        #: TASK-39169: the category the detail pane was last built for.
+        self._detail_pane_category: str | None = None
+        # TASK-33072: entering Theme lands in its list after the swap,
+        # unless an F6 pressed mid-swap claimed the focus first.
+        self._theme_list_focus_pending = False
         #: task-15475: per-instance queue for `_after_category_panes` (the
         #: class attribute is None precisely so this is never shared).
         self._pending_pane_swap_callbacks: list[
@@ -3242,13 +4276,9 @@ class SettingsScreen(BaseAppScreen):
             "Privacy check: not run",
             "Run Check Privacy or press t to verify redacted secret status.",
         )
-        self._console_behavior_result = (
-            "Console behavior settings have not been saved this session."
-        )
+        self._console_behavior_result = ""
         self._console_behavior_saved_this_session = False
-        self._library_rag_result = (
-            "Library/RAG defaults have not been saved this session."
-        )
+        self._library_rag_result = ""
         self._library_rag_profile_result = "No RAG profile action taken this session."
         # Task 4 (SP3): index status readout + Backfill. The Static renders
         # this placeholder text at compose time -- the real state is fetched
@@ -3296,10 +4326,8 @@ class SettingsScreen(BaseAppScreen):
         #: cold): the entering-first-run transition then fires correctly
         #: the first time a genuinely first-run status lands.
         self._rag_first_run_active = False
-        self._appearance_result = (
-            "Appearance defaults have not been saved this session."
-        )
-        self._storage_result = "Storage defaults have not been saved this session."
+        self._appearance_result = ""
+        self._storage_result = ""
         #: Task 9 (workspace lifecycle card): the workspace row currently
         #: selected in the list, or None when nothing is selected -- the
         #: card renders nothing in that case. Reset whenever the user
@@ -3315,7 +4343,27 @@ class SettingsScreen(BaseAppScreen):
         self._settings_workspace_lifecycle_result: tuple[str, str, str] | None = None
         self._settings_workspace_first_bind_intent: object | None = None
         self._settings_workspace_first_bind_modal: object | None = None
-        self._settings_workspace_folder_result: tuple[str, str | None, str] | None = None
+        self._settings_workspace_folder_result: tuple[str, str | None, str] | None = (
+            None
+        )
+        #: task-34792: latest Dreams-section action outcome; re-rendered into
+        #: #settings-dreams-result across the pane recomposes its own actions
+        #: trigger (mirrors the workspace folder result retention idiom).
+        self._settings_dreams_result = ""
+        #: task-33200 (Guardian, ADR-204): latest section action outcome,
+        #: same retention idiom as the Dreams result row.
+        self._settings_guardian_result = ""
+        #: The cooldown-until value whose config-disable bypass was already
+        #: logged (contract 6: one ``guardian_cooldown_bypassed`` record per
+        #: distinct cooldown event, detected at section render).
+        self._guardian_bypass_logged_until: str | None = None
+        #: Task 20 (SSH bindings): the latest SSH-editor outcome, same
+        #: ``(workspace_id, binding_id | None, text)`` shape as the folder
+        #: result so the pane recompose keeps it beside its action.
+        self._settings_workspace_ssh_result: tuple[str, str | None, str] | None = None
+        #: The add form's staged access choice ("ro"/"rw"); read by the
+        #: submit handler, flipped by the access button in place.
+        self._settings_workspace_ssh_access_choice: str = "ro"
         #: Task 10 (workspace assistant defaults): the staged-but-unapplied
         #: selection in the "Default assistant" section
         #: (``{"workspace_id", "persona_id", "persona_label",
@@ -3332,24 +4380,19 @@ class SettingsScreen(BaseAppScreen):
         ) = None
         self._advanced_config_settings: AdvancedConfigSettings | None = None
         self._ownership_by_category_cache = self._build_ownership_by_category()
-        # Lazily-memoized cache, NOT a recompose=True reactive (P3 whole-branch
-        # review Fix 1 + Fix 2): InternalPromptsPanel.Modified fires on every
-        # prompt Save/Reset, and authoring.customized_count() iterates all
-        # CATALOG entries with a config read each (~2.5ms). A recompose=True
-        # reactive here would (a) unmount/remount the whole detail pane on
-        # every save, wiping the panel's search text and scroll -- defeating
-        # its own targeted _refresh_row design -- and (b) get recomputed live
-        # on every Settings sidebar category-search keystroke via
-        # _category_summaries(). Initialized to None and computed on first
-        # DISPLAY (never in __init__): the count reads config, and reading
-        # config during construction can force a config-file load/creation
-        # before the app is ready (breaking storage-readiness checks). Kept
-        # fresh afterward by _on_internal_prompts_modified via the panel's own
-        # computed count (no extra live call).
+        # Display only: the checked read runs after mount on a worker. Updating
+        # existing rows preserves the prompt editor's search and scroll state.
         self._internal_prompts_customized_count: int | None = None
+        self._internal_prompts_count_identity: tuple[int, str] | None = None
+        self._internal_prompts_count_revision = 0
+        self._internal_prompts_count_pending = False
+        self._internal_prompts_count_failed = False
         # None = not yet synced; _sync_responsive_workbench() applies the
         # compact classes on first call (on_mount) and on every resize.
         self._workbench_compact: bool | None = None
+        #: TASK-38953: with one pane at a time, whether the category list is
+        #: the pane shown (else the open category, under "‹ Categories").
+        self._single_pane_list_open = False
         # set_reactive, NOT plain assignment: a plain assignment fires the
         # watcher on a not-yet-mounted screen. That used to schedule a full
         # recompose that survived into mount and re-composed the JUST-composed
@@ -3372,17 +4415,24 @@ class SettingsScreen(BaseAppScreen):
         Returns:
             Process-local state, including live raw and search editor sessions.
         """
-        state = super().save_state()
-        if not isinstance(state, dict):
-            state = {}
+        # Fresh, not super()'s: that is the dict this visit was restored from,
+        # so a key written only while unsaved (a kept snapshot edit, a Speech
+        # draft, a return continuation) outlived its Save or Revert (13c).
+        state: dict[str, object] = {}
         state["active_category"] = self.active_category
+        if (tools_pane := self._tools_hub_pane()) is not None:
+            state["mcp_hub_view_state"] = tools_pane.get_view_state()
         state["category_search_query"] = self._sanitize_category_search_query(
             self.category_search_query
         )
         if self._web_search_settings is not None:
             self._web_search_settings.capture_pending_input()
             state["web_search_session"] = self._web_search_settings
+        for panel in self.query(_HOOKS_PANEL_SELECTOR):
+            panel.capture()
+        state["hooks_snapshot"] = self._hooks_snapshot
         state["settings_drafts"] = copy.deepcopy(self._settings_drafts)
+        state["category_panel_states"] = copy.deepcopy(self._category_panel_states)
         if self._advanced_config_settings is not None:
             try:
                 self._advanced_config_settings.edit(
@@ -3399,14 +4449,8 @@ class SettingsScreen(BaseAppScreen):
             else:
                 self._speech_tts_draft_snapshot = panel.draft_snapshot()
         if self._speech_tts_draft_snapshot is not None:
-            state["speech_tts_panel_draft"] = SpeechTTSPanelDraftSnapshot(
-                state=self._speech_tts_draft_snapshot.state,
-                original_state=self._speech_tts_draft_snapshot.original_state,
-                realtime_draft=self._speech_tts_draft_snapshot.realtime_draft,
-                realtime_original=self._speech_tts_draft_snapshot.realtime_original,
-                configure_provider=(self._speech_tts_draft_snapshot.configure_provider),
-                draft_revision=self._speech_tts_draft_snapshot.draft_revision,
-            )
+            # replace() copies every field, so a new one cannot be dropped.
+            state["speech_tts_panel_draft"] = replace(self._speech_tts_draft_snapshot)
         target = self._provider_return_target
         if target is not None and not self._provider_return_navigation_in_progress:
             state["provider_return_continuation"] = {
@@ -3418,7 +4462,35 @@ class SettingsScreen(BaseAppScreen):
                     else None
                 ),
             }
+        from ..Settings_Modules import saved_model_list
+        from ..Settings_Modules import settings_quit_guard as quit_guard
+
+        # C-N1: a quit from another screen asks about these (quit_guard), named
+        # after every capture, the snapshot preferences' too (cf3r1-N1).
+        quit_guard.keep_snapshot_preferences(self, state)
+        if (pick := saved_model_list.kept_pick(self)) is not None:
+            state["discovered_pick"] = pick  # TASK-35011: kept with its draft
+        titles = quit_guard.unsaved_settings_titles(self)
+        state[quit_guard.KEPT_UNSAVED_TITLES] = titles
         return state
+
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether any Settings category holds work no save has kept.
+
+        The backup probe asks this on the screen's thread (TASK-41049). It
+        only reads: no await, database or message, and no disk but one look
+        for the CA file of a staged Network edit.
+
+        Returns:
+            True for unsaved work, False when every category is proved clean.
+
+        Raises:
+            TypeError: Neither can be proved; the message names the reason.
+            Exception: Any other error means the same.
+        """
+        from ..Settings_Modules.unsaved_state import has_unsaved_editor_state
+
+        return has_unsaved_editor_state(self)
 
     def restore_state(self, state: dict[str, object]) -> None:
         """Restore validated process-local Settings state on a fresh screen.
@@ -3436,6 +4508,12 @@ class SettingsScreen(BaseAppScreen):
             pass
         else:
             self.active_category = category.value
+
+        mcp_view_state = state.get("mcp_hub_view_state")
+        if isinstance(mcp_view_state, dict):
+            self._tools_hub_initial_view_state = mcp_view_state
+        if (tools_pane := self._tools_hub_pane()) is not None:
+            tools_pane.set_initial_view_state(self._tools_hub_initial_view_state)
 
         query = state.get("category_search_query")
         if isinstance(query, str):
@@ -3458,32 +4536,48 @@ class SettingsScreen(BaseAppScreen):
                 self._settings_drafts = copy.deepcopy(valid_drafts)
             except Exception:
                 logger.debug("Ignoring malformed Settings draft state", exc_info=True)
+        panel_states = state.get("category_panel_states")
+        if isinstance(panel_states, Mapping):
+            self._category_panel_states = {
+                category: copy.deepcopy(dict(values))
+                for category, values in panel_states.items()
+                if category in CATEGORY_PANELS and isinstance(values, Mapping)
+            }
+
+        hooks_snapshot = state.get("hooks_snapshot")
+        if hooks_snapshot is not None:
+            from ...Agents.hook_permissions import HookReviewSnapshot
+
+            if isinstance(hooks_snapshot, HookReviewSnapshot):
+                self._hooks_snapshot = hooks_snapshot
 
         search_session = state.get("web_search_session")
-        if type(search_session) is WebSearchSettings:
+        if search_session is not None and type(
+            search_session
+        ) is _settings_category_symbol("WebSearchSettings"):
             self._web_search_settings = search_session
             self._settings_drafts[SettingsCategoryId.WEB_SEARCH] = search_session.draft
             self._web_search_model()
 
         raw_session = state.get("raw_config_session")
-        if type(raw_session) is AdvancedConfigSettings:
+        if raw_session is not None and type(raw_session) is _settings_category_symbol(
+            "AdvancedConfigSettings"
+        ):
             self._advanced_config_settings = raw_session
             self._raw_config_model()  # Rebind this live, memory-only session.
 
         snapshot = state.get("speech_tts_panel_draft")
         if type(snapshot) is SpeechTTSPanelDraftSnapshot:
             try:
-                self._speech_tts_draft_snapshot = SpeechTTSPanelDraftSnapshot(
-                    state=snapshot.state,
-                    original_state=snapshot.original_state,
-                    realtime_draft=snapshot.realtime_draft,
-                    realtime_original=snapshot.realtime_original,
-                    configure_provider=snapshot.configure_provider,
-                    draft_revision=snapshot.draft_revision,
-                )
+                self._speech_tts_draft_snapshot = replace(snapshot)
             except (TypeError, ValueError):
                 self._speech_tts_draft_snapshot = None
 
+        from ..Settings_Modules import saved_model_list
+        from ..Settings_Modules import settings_quit_guard as quit_guard
+
+        quit_guard.restore_snapshot_preferences(self, state)
+        saved_model_list.restore_pick(self, state)
         continuation = state.get("provider_return_continuation")
         if not isinstance(continuation, Mapping) or set(continuation) != {
             "target",
@@ -3509,7 +4603,9 @@ class SettingsScreen(BaseAppScreen):
             )
         except (TypeError, ValueError):
             return
-        if conflict and outcome is not None:
+        from ..Settings_Modules.provider_return import console_return_lapsed
+
+        if (conflict and outcome is not None) or console_return_lapsed(self, target):
             return
         self._provider_return_target = target
         self._provider_navigation_conflict_target = target if conflict else None
@@ -3517,7 +4613,7 @@ class SettingsScreen(BaseAppScreen):
         if not conflict:
             self._navigation_provider = target.provider
             self._navigation_model = target.model
-            self._navigation_model_is_explicit = True
+            self._navigation_model_is_explicit = target.pins_model
             self._navigation_field = target.field
 
     def _register_footer_shortcuts(self) -> None:
@@ -3537,6 +4633,21 @@ class SettingsScreen(BaseAppScreen):
         """
         shortcuts = self._footer_shortcut_entries()
         self.register_footer_shortcuts(source="settings", shortcuts=shortcuts)
+        # The "settings" and "settings-tools" sources share one footer slot
+        # (last writer wins), so re-assert the TOOLS set when active.
+        self._refresh_tools_footer_shortcuts()
+
+    def _refresh_tools_footer_shortcuts(self) -> None:
+        """Register the active Tools-mode hint set; clear it otherwise."""
+        if self.active_category != SettingsCategoryId.TOOLS.value:
+            self.clear_footer_shortcuts(source="settings-tools")
+            return
+        # Unconditional: a fresh TOOLS enter runs before the pane mounts,
+        # and a default (servers) load fires no ModeChanged to re-register.
+        self.register_footer_shortcuts(
+            source="settings-tools",
+            shortcuts=tools_footer_hints(self._tools_hub_pane()),
+        )
 
     def _footer_shortcut_entries(self) -> tuple[tuple[str, str], ...]:
         """Category- and focus-aware footer hints (task-1564/1560).
@@ -3552,23 +4663,8 @@ class SettingsScreen(BaseAppScreen):
         and prefixes keys with "Esc, " while a text-entry widget owns focus
         (printable keys feed the field until Esc).
         """
-        shortcuts = self.SETTINGS_SHORTCUTS
         active = self._active_category_id()
-        if active not in GUIDED_SETTINGS_MUTATION_CATEGORIES:
-            dropped = "r" if active is SettingsCategoryId.NETWORK else {"s", "r"}
-            shortcuts = tuple(
-                entry for entry in shortcuts if entry[0] not in dropped
-            )
-        if active not in self.TESTABLE_SETTINGS_CATEGORIES:
-            shortcuts = tuple(entry for entry in shortcuts if entry[0] != "t")
-        else:
-            test_label = self.TEST_ACTION_LABELS.get(active, "test category")
-            shortcuts = tuple(
-                (key, test_label if key == "t" else description)
-                for key, description in shortcuts
-            )
-        if active is SettingsCategoryId.ADVANCED_CONFIG:
-            shortcuts = shortcuts + (("r", "revert raw draft"),)
+        shortcuts = self._category_footer_shortcuts(active, include_owned_actions=False)
         text_entry_focused = self._text_entry_focused()
         if text_entry_focused:
             # task-1560: s/r/t are real bindings and therefore inert while an
@@ -3578,8 +4674,15 @@ class SettingsScreen(BaseAppScreen):
             shortcuts = tuple(
                 (f"Esc, {key}", description) for key, description in shortcuts
             )
-        if self._active_category_id() is SettingsCategoryId.LIBRARY_RAG:
+        if self._category_action_supported(active, "set_active"):
             shortcuts = shortcuts + self.LIBRARY_RAG_SHORTCUTS
+        if (
+            self._active_category_id() is SettingsCategoryId.THEME
+            and self._theme_list_focused()
+        ):
+            # TASK-33062: the keys are the list's bindings; elsewhere (the
+            # filter, the editor) they type or do nothing.
+            shortcuts = shortcuts + self.THEME_SHORTCUTS
         if self._active_category_id() is SettingsCategoryId.PERSONAL_CONTEXT:
             profile_shortcuts = self._active_personal_context_shortcuts()
             if text_entry_focused:
@@ -3593,12 +4696,16 @@ class SettingsScreen(BaseAppScreen):
     def _active_personal_context_shortcuts(self) -> tuple[tuple[str, str], ...]:
         panel_class = _personal_context_settings_panel_class()
         try:
-            panel = self.query_one(
-                "#personal-context-settings-panel", panel_class
-            )
+            panel = self.query_one("#personal-context-settings-panel", panel_class)
         except QueryError:
             return ()
         return panel.available_shortcuts()
+
+    def _theme_list_focused(self) -> bool:
+        try:
+            return isinstance(self.app.focused, ThemeOptionList)
+        except Exception:
+            return False  # no active app (bare-screen tests / teardown)
 
     def _text_entry_focused(self) -> bool:
         """Whether a printable-key-consuming widget owns focus right now."""
@@ -3618,7 +4725,7 @@ class SettingsScreen(BaseAppScreen):
     def watch_active_category(self) -> None:
         """Re-advertise the honest hint set, then repaint the two category panes.
 
-        ADR-031 rule 4 (task-1340): the footer teaches only the keys that
+        ADR-299 rule 4 (task-1340): the footer teaches only the keys that
         work in the ACTIVE category, so switching categories re-registers.
         Safe pre-mount: the persisting API stores the registration and the
         footer is seeded from it when compose() yields the widget.
@@ -3730,7 +4837,21 @@ class SettingsScreen(BaseAppScreen):
                 if not getattr(self, "is_mounted", False):
                     return
                 focus_id = self._focused_id_in_category_panes()
+                if self._focus_left_pending_origin():
+                    self._withdraw_pending_category_focus()
+                # TASK-39169: on a same-category rebuild, park focus off the
+                # control it destroys, so Textual's focus reset (which looks
+                # like a user move) never runs and a focus found afterwards is
+                # one the user chose.
+                parked = bool(
+                    focus_id
+                    and self._pending_category_focus_value is None
+                    and self._detail_pane_category == self.active_category
+                )
+                if parked:
+                    self.set_focus(None)
                 self.release_mouse_capture_for_teardown()
+                reset = None  # the last (removed control, reset target)
                 async with self.batch():
                     for pane_id in ("#settings-detail-pane", "#settings-impact-pane"):
                         try:
@@ -3738,18 +4859,38 @@ class SettingsScreen(BaseAppScreen):
                         except QueryError:
                             # Screen torn down (navigated away) mid-swap.
                             continue
+                        pane.focus_reset = None
                         await pane.recompose()
+                        reset = pane.focus_reset or reset
+                        if pane_id == "#settings-detail-pane":
+                            self._pending_detail_rebuilt = True
                 # A MouseDown already queued on a child's pump can capture that
                 # child DURING the removal drain, after the release above.
                 self.sweep_stale_mouse_capture()
                 if not getattr(self, "is_mounted", False):
                     return
+                # TASK-39169 review: a focus other than where Textual's reset
+                # put it is the user's own move, even after a reset.
+                moved_since_reset = reset is not None and self.focused is not reset[1]
+                if reset is None or moved_since_reset:
+                    self._pending_focus_reset_possible = False  # nothing reset it here
+                if self._focus_left_pending_origin():
+                    # TASK-39135 review r12s-rev2: input keeps running while the
+                    # panes rebuild, so a move can land mid-rebuild as well.
+                    self._withdraw_pending_category_focus()
+                    focus_id = None  # the user's focus stands
+                if parked:
+                    if reset is not None and reset[0] is not None and reset[0].id:
+                        focus_id = reset[0].id  # picked in the old panes meanwhile
+                    if self.focused is not None and (reset is None or moved_since_reset):
+                        focus_id = None  # the user's focus stands
                 category_value = self._pending_category_focus_value
                 if category_value is not None:
-                    self._pending_category_focus_value = None
+                    self._withdraw_pending_category_focus(keep_theme_list=True)
                     self._focus_category(category_value)
-                elif focus_id:
-                    self._restore_category_pane_focus(focus_id)
+                elif focus_id and not self._restore_category_pane_focus(focus_id) and parked:
+                    # The control went with no replacement: the rail row, not nothing.
+                    self._focus_category(self.active_category)
                 self._drain_pane_swap_callbacks()
                 # After a REFRESH, not inline: the hint compares the inspector
                 # body's virtual and container heights, and the pane it belongs
@@ -3763,6 +4904,56 @@ class SettingsScreen(BaseAppScreen):
                 # the winner's own follow-ups into a queue nothing drains.
                 if revision == self._category_swap_revision:
                     self._category_pane_swap_pending = False
+
+    def _withdraw_pending_category_focus(self, *, keep_theme_list: bool = False) -> None:
+        """Drop a switch's pending landing and what had focus when it was made."""
+        self._pending_category_focus_value = None
+        self._pending_category_focus_from = None
+        self._pending_focus_reset_possible = False
+        self._pending_detail_rebuilt = False
+        if not keep_theme_list:
+            self._theme_list_focus_pending = False
+
+    @staticmethod
+    def _in_category_panes(
+        widget, panes=("settings-detail-pane", "settings-impact-pane")
+    ) -> bool:
+        """Whether ``widget`` is in one of ``panes`` (default: both a swap rebuilds)."""
+        return any(
+            getattr(node, "id", None) in panes for node in widget.ancestors_with_self
+        )
+
+    def _in_new_detail_pane(self, widget) -> bool:
+        """New content: attached in the detail pane after this swap rebuilt it."""
+        return (
+            self._pending_detail_rebuilt
+            and widget.is_attached
+            and self._in_category_panes(widget, ("settings-detail-pane",))
+        )
+
+    def _focus_left_pending_origin(self) -> bool:
+        """TASK-39135: whether the user moved focus since a switch recorded it.
+
+        - Never after focus was in the old panes: Textual's reset after their
+          removal looks exactly like a move (reviews r12s-rev2 M-a, rev3).
+        - In the panes: only after the detail pane was rebuilt, when an
+          attached widget there can only be new content someone chose.
+        - Outside them: any move away from the origin, even one the swap
+          removed (a pane opener); the swap rules out Textual's reset from
+          its own record of it (TASK-39169 review r13p-rev2).
+        """
+        origin, focused = self._pending_category_focus_from, self.focused
+        if (
+            self._pending_category_focus_value is None
+            or self._pending_focus_reset_possible
+            or focused is None
+            or not focused.is_attached
+            or focused is origin
+        ):
+            return False
+        if self._in_category_panes(focused):
+            return self._in_new_detail_pane(focused)
+        return origin is not None
 
     def _focused_id_in_category_panes(self) -> str | None:
         """The focused widget's id, if this swap is about to destroy it.
@@ -3782,8 +4973,12 @@ class SettingsScreen(BaseAppScreen):
                 return focused.id
         return None
 
-    def _restore_category_pane_focus(self, focus_id: str) -> None:
-        """Re-focus ``focus_id`` if the rebuilt panes still contain it."""
+    def _restore_category_pane_focus(self, focus_id: str) -> bool:
+        """Re-focus ``focus_id`` if the rebuilt panes still contain it.
+
+        Returns:
+            Whether a control (``focus_id`` or its replacement) was focused.
+        """
         try:
             control = self.query_one(f"#{focus_id}")
         except QueryError:
@@ -3795,12 +4990,12 @@ class SettingsScreen(BaseAppScreen):
                 "settings-workspace-archive-undo": "settings-workspace-set-active",
             }.get(focus_id)
             if replacement is None:
-                return
+                return False
             try:
                 control = self.query_one(f"#{replacement}")
             except QueryError:
-                return
-        control.focus()
+                return False
+        self.set_focus(control)  # At once, as `_focus_category` (TASK-39169).
 
         def reveal() -> None:
             # The new pane has no final geometry when focus is restored.
@@ -3814,6 +5009,7 @@ class SettingsScreen(BaseAppScreen):
                 control.scroll_visible(animate=False, immediate=True)
 
         self.call_after_refresh(reveal)
+        return self.focused is control
 
     def _after_category_panes(self, callback: Callable[..., object], *args) -> None:
         """Run ``callback`` once the new category's panes are on screen.
@@ -3869,9 +5065,7 @@ class SettingsScreen(BaseAppScreen):
         )
 
         self.app.push_screen(
-            WorkbenchHelpPanel(
-                self._workbench_help_state(self._active_category_id())
-            )
+            WorkbenchHelpPanel(self._workbench_help_state(self._active_category_id()))
         )
 
     def _workbench_help_state(self, category: SettingsCategoryId):
@@ -3896,7 +5090,7 @@ class SettingsScreen(BaseAppScreen):
         shortcuts = self._category_footer_shortcuts(category)
         if category is SettingsCategoryId.PERSONAL_CONTEXT:
             shortcuts = self._active_personal_context_shortcuts()
-        if category is SettingsCategoryId.LIBRARY_RAG:
+        if self._category_action_supported(category, "set_active"):
             # Same gating the footer applies: a/c/b only act in LIBRARY_RAG.
             shortcuts = shortcuts + self.LIBRARY_RAG_SHORTCUTS
         return WorkbenchHelpState(
@@ -3907,9 +5101,7 @@ class SettingsScreen(BaseAppScreen):
             shortcuts=shortcuts,
         )
 
-    def _category_help_notes(
-        self, category: SettingsCategoryId
-    ) -> tuple[str, ...]:
+    def _category_help_notes(self, category: SettingsCategoryId) -> tuple[str, ...]:
         """Category-contract notes for the F1 help panel (TASK-23110).
 
         Reuses copy the screen already maintains -- the persistence badge
@@ -3928,7 +5120,12 @@ class SettingsScreen(BaseAppScreen):
             Non-empty tuple of plain-text help lines.
         """
         ownership = self._ownership_record(category)
-        badge_note = f"Save contract: {self._persistence_badge(category)}."
+        badge = self._persistence_badge(category)
+        badge_note = f"Save contract: {badge}."
+        if badge.startswith(("Draft", "Pending")) and category is not SettingsCategoryId.SPEECH_TTS:
+            badge_note += (  # TASK-33002.10 (Pending: Network, TASK-1378.1): no room on the State line.
+                " Switching categories keeps the draft; the rail marks it with *."
+            )
         if category is SettingsCategoryId.OVERVIEW:
             notes = [
                 badge_note,
@@ -3945,10 +5142,7 @@ class SettingsScreen(BaseAppScreen):
             ]
             if ownership.recovery_copy:
                 notes.append(f"Recovery: {ownership.recovery_copy}")
-        elif (
-            category in DOMAIN_SETTINGS_CATEGORY_IDS
-            and not ownership.writes_allowed
-        ):
+        elif category in DOMAIN_SETTINGS_CATEGORY_IDS and not ownership.writes_allowed:
             # One sentence, once -- Scope/Runtime owner/Boundary/Recovery
             # all restated "X owns the workflow" on these pages.
             contract = self._domain_category_contract(category)
@@ -3998,13 +5192,28 @@ class SettingsScreen(BaseAppScreen):
                 notes.append(f"{prefix}{value}")
         if not self._category_footer_shortcuts(category):
             notes.append("No shortcut keys are specific to this category.")
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            notes.extend(registered.help_notes(self))
+        if category is SettingsCategoryId.THEME:
+            notes.append(
+                "The keys below act on the highlighted theme while the theme list has focus."
+            )
         return tuple(notes)
 
     def on_mount(self) -> None:
         # No super().on_mount(): the dispatcher already invokes
         # BaseAppScreen.on_mount separately for this Mount event.
+        self._request_internal_prompts_count()
         self._subscription_readiness_timer = self.set_interval(
             0.25, self._poll_subscription_readiness
+        )
+        # TASK-32948: keep Appearance's read-only Theme row live when the
+        # palette or picker switches theme. Signal.subscribe APPENDS, so drop
+        # this screen's earlier subscription first (it is the only one this
+        # node holds) -- a repeat on_mount must not double-fire.
+        self.app.theme_changed_signal.unsubscribe(self)
+        self.app.theme_changed_signal.subscribe(
+            self, self._refresh_appearance_theme_summary
         )
         self._register_footer_shortcuts()
         self._sync_responsive_workbench()
@@ -4022,6 +5231,7 @@ class SettingsScreen(BaseAppScreen):
         self.call_after_refresh(self._update_inspector_overflow_hint)
         self.call_after_refresh(self._refresh_provider_picker)
         self.call_after_refresh(self._consume_pending_vllm_default_intent)
+        self.call_after_refresh(self._consume_pending_llamacpp_default_intent)
         self.call_after_refresh(self._consume_audio_cpp_model_library_result)
         if self.active_category == SettingsCategoryId.TOOL_PROFILES.value:
             self.call_after_refresh(self._request_tool_profiles_listing)
@@ -4031,6 +5241,18 @@ class SettingsScreen(BaseAppScreen):
     def on_unmount(self) -> None:
         """Fence late credential and Model Library results before replacement."""
 
+        # TASK-33264: an app-level Signal pins its subscriber until that
+        # signal next publishes; without this every visit leaked the screen.
+        self.app.theme_changed_signal.unsubscribe(self)
+        # The app-lifetime writers below outlive this screen; a late result
+        # falls back to the screen that started it (see _finish_*).
+        for state in (
+            *self._console_toggle_writes.values(),
+            self._permission_summary_write,
+        ):
+            with state.lock:
+                if state.screen is self:
+                    state.screen = None
         self._tool_profile_review_intent = None
         self._settings_workspace_first_bind_intent = None
         if self._subscription_readiness_timer is not None:
@@ -4064,57 +5286,142 @@ class SettingsScreen(BaseAppScreen):
         """Refresh only the current mounted projection after completion or expiry."""
         if not self.is_attached or not self.is_current:
             return
+        self._request_internal_prompts_count()
         category = self._active_category_id()
         if category is SettingsCategoryId.TOOL_PROFILES:
             self._sync_tool_profile_operations()
-        if category not in {
-            SettingsCategoryId.OVERVIEW,
-            SettingsCategoryId.PROVIDERS_MODELS,
-        }:
-            self._subscription_readiness_observation = None
-            return
-        provider = (
-            str(self._resolve_provider_model_for_settings().provider or "")
-            if category is SettingsCategoryId.OVERVIEW
-            else self._provider_widget_value()
-        )
-        readiness = get_provider_readiness(
-            provider,
-            self._provider_readiness_app_config(),
-            background_credentials=True,
-        )
-        observation = (category.value, provider, readiness.subscription_status)
-        if observation == self._subscription_readiness_observation:
-            return
-        self._subscription_readiness_observation = observation
         if category is SettingsCategoryId.OVERVIEW:
-            presentation = self._settings_overview_presentation()
-            for row in presentation.primary_rows:
-                if row.key == "configuration":
+            provider = str(  # the saved pair (33005.15)
+                resolve_effective_provider_model(self._chat_defaults()).provider or ""
+            )
+            if self._subscription_readiness_changed(
+                category,
+                provider,
+                self._provider_saved_auth_source(provider),
+                self._provider_readiness_app_config,
+            ):
+                presentation = self._settings_overview_presentation()
+                for row in presentation.primary_rows:  # the test row with the Status
                     self._set_static_text(
-                        "#settings-overview-configuration",
+                        f"#settings-overview-{row.key.replace('_', '-')}",
                         f"{row.label}: {_fold_long_tokens(row.value)}",
                     )
             return
-        self._set_static_text(
-            "#settings-provider-key-status", self._provider_key_status(provider)
+        registered = CATEGORY_PANELS.get(category)
+        if registered is None or not registered.poll(self):
+            self._subscription_readiness_observation = None
+            self._subscription_readiness_gate = None
+
+    def _subscription_readiness_changed(
+        self,
+        category: SettingsCategoryId,
+        provider: str,
+        auth_source: str,
+        readiness_config: Callable[[], Mapping[str, object]],
+    ) -> bool:
+        """Whether ``provider``'s subscription readiness changed since the last poll.
+
+        Args:
+            category: The category polling (part of the memo's key).
+            provider: The provider whose readiness the category shows.
+            auth_source: The Anthropic sign-in choice the category shows
+                (Overview the saved one, Providers its draft).
+            readiness_config: Builds the config readiness resolves against;
+                called only when the cheap gate below has moved.
+
+        Returns:
+            True when the observation changed and the category should repaint.
+        """
+        # Cheap gate BEFORE the expensive resolution: readiness can only
+        # change when the provider/panel choice changes, the background
+        # credential snapshot goes stale or completes (cached status /
+        # revision), or a draft edit lands. Saves re-render the panel
+        # directly; this poll only covers background subscription
+        # transitions (chat_screen and the console settings modal gate on
+        # the same revision).
+        from ...LLM_Calls.anthropic_subscription import (
+            AUTH_SOURCE_SUBSCRIPTION,
+            subscription_credential_status,
+            subscription_readiness_revision,
         )
-        self._set_static_text(
-            "#settings-provider-credential-status",
-            self._provider_credential_status(provider),
+
+        gate = (
+            category.value,
+            provider,
+            auth_source,
+            # TASK-42478: read only while the shown choice is the subscription.
+            subscription_credential_status(background=True)
+            if auth_source == AUTH_SOURCE_SUBSCRIPTION
+            else None,
+            subscription_readiness_revision(),
+            # TASK-33005.15: an evidence change elsewhere repaints the Status.
+            getattr(shared_connection_evidence(lambda: self.app), "version", 0),
         )
-        tested_draft = self._provider_subscription_test
-        if tested_draft is None:
-            return
-        if tested_draft != (provider, self._provider_draft_generation):
-            self._provider_subscription_test = None
-            return
-        detail, _summary, _passed = self._provider_readiness_test_report()
-        self._provider_test_result = detail
-        self._update_provider_test_result()
+        if gate == self._subscription_readiness_gate:
+            return False
+        readiness = get_provider_readiness(
+            provider, readiness_config(), background_credentials=True
+        )
+        observation = (*gate[:2], readiness.subscription_status, gate[-1])
+        self._subscription_readiness_gate = gate
+        if observation == self._subscription_readiness_observation:
+            return False
+        self._subscription_readiness_observation = observation
+        return True
 
     def _workbench_compact_now(self) -> bool:
-        return self.size.width <= SETTINGS_COMPACT_WORKBENCH_MAX_WIDTH
+        return self.size.width < SETTINGS_INSPECTOR_ENTRY_MIN_WIDTH
+
+    def _detail_holds_now(self) -> bool:
+        width = self.size.width
+        return (
+            SETTINGS_COMPACT_WORKBENCH_MAX_WIDTH
+            < width
+            < SETTINGS_INSPECTOR_FLOOR_MIN_WIDTH
+        )
+
+    def _single_pane_now(self) -> bool:
+        # A detached screen has no app to size it (a bare "/" on_key test).
+        width = self.size.width if self.is_attached else 0
+        return 0 < width <= SETTINGS_SINGLE_PANE_MAX_WIDTH
+
+    def _sync_single_pane(self, *, list_open: bool | None = None) -> None:
+        """Show one pane at a time when narrow (TASK-38953).
+
+        Args:
+            list_open: Show the category list (True) or the open category
+                (False); None keeps the pane shown now.
+        """
+        if list_open is not None:
+            self._single_pane_list_open = list_open
+        single = self._single_pane_now()
+        try:
+            workbench = self.query_one("#settings-workbench")
+            back = self.query_one("#settings-single-pane-back", Button)
+            rail = self.query_one("#settings-category-pane")
+        except QueryError:
+            return
+        if single and list_open is None and not workbench.has_class(
+            "settings-workbench-single"
+        ):  # narrowing: keep the pane that holds focus
+            focused = self.focused
+            self._single_pane_list_open = bool(focused) and (
+                rail in focused.ancestors_with_self
+            )
+        workbench.set_class(single, "settings-workbench-single")
+        workbench.set_class(
+            single and self._single_pane_list_open, "settings-single-list"
+        )
+        back.display = single and not self._single_pane_list_open
+
+    @on(Button.Pressed, "#settings-single-pane-back")
+    def handle_single_pane_back(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._sync_single_pane(list_open=True)
+        self._focus_category(self.active_category)
+
+    def _inspector_floor_now(self) -> bool:
+        return self.size.width >= SETTINGS_INSPECTOR_FLOOR_MIN_WIDTH
 
     def _sync_responsive_workbench(self) -> None:
         """Toggle compact workbench classes to match the terminal width.
@@ -4124,6 +5431,16 @@ class SettingsScreen(BaseAppScreen):
         recompose=True reactives cannot drop them; this sync only handles
         live resizes between recomposes.
         """
+        try:
+            self.query_one("#settings-impact-pane").set_class(
+                self._inspector_floor_now(), "settings-inspector-floor"
+            )
+            self.query_one("#settings-detail-pane").set_class(
+                self._detail_holds_now(), "settings-detail-holds"
+            )
+        except QueryError:
+            pass
+        self._sync_single_pane()
         compact = self._workbench_compact_now()
         if self._workbench_compact == compact:
             return
@@ -4146,6 +5463,15 @@ class SettingsScreen(BaseAppScreen):
                 continue
 
     def on_screen_resume(self) -> None:
+        # ADR-240: re-assert what suspend cleared ("settings-tools" source).
+        self._register_footer_shortcuts()
+        if self.query(".personal-context-provenance"):
+            from ...Widgets.Settings_Widgets.personal_context_provenance import (
+                PersonalContextProvenanceDetails,
+            )
+
+            for detail in self.query(PersonalContextProvenanceDetails):
+                self.call_after_refresh(detail.resume)
         # task-15475: consume the mount's one-shot token. On the first visit
         # this resume IS the mount's own and on_mount already queued the
         # refresh. Consumed, not latched: every later resume refreshes again,
@@ -4153,12 +5479,19 @@ class SettingsScreen(BaseAppScreen):
         # have moved while Settings was suspended).
         mount_already_refreshed = self._settings_mount_visit_refreshed
         self._settings_mount_visit_refreshed = False
+        # TASK-33007.11: focus Esc released stays released when a dialog
+        # closes; Textual's resume would focus the nav bar, where Enter leaves.
+        self.AUTO_FOCUS = "" if self.focused is None else None
+        if not mount_already_refreshed:
+            self._request_internal_prompts_count(force=True)
+        under_theme_dialog = self._suspended_under_theme_dialog
+        self._suspended_under_theme_dialog = False
         if self._manual_sync_run_in_flight:
             # task-1369: a manual sync run is in flight; the resume refresh
             # would overwrite the "running" rows the confirm callback just
             # set. The run worker applies the result rows itself.
             return
-        if not mount_already_refreshed:
+        if not mount_already_refreshed and not under_theme_dialog:
             self._queue_sync_rows_refresh()
             self._refresh_provider_defaults_on_resume()
         self._maybe_refresh_rag_index_status_on_show()
@@ -4172,7 +5505,7 @@ class SettingsScreen(BaseAppScreen):
     def _refresh_provider_defaults_on_resume(self) -> None:
         """Refresh a clean retained provider form when its saved selection moved."""
         if (
-            self._active_category_id() is not SettingsCategoryId.PROVIDERS_MODELS
+            not PROVIDERS_MODELS_PANEL.showing(self)
             or self._category_has_unsaved_changes(SettingsCategoryId.PROVIDERS_MODELS)
             or self._navigation_provider
         ):
@@ -4252,8 +5585,128 @@ class SettingsScreen(BaseAppScreen):
             ("Pending outgoing", "Loading"),
         )
 
+    def _hooks_owner(self):
+        return ensure_console_runtime(self.app_instance).ensure_hook_permissions()
+
+    # Textual routes HooksSettingsPanel.Requested here by name, so the panel
+    # module is not needed to define this screen (TASK-33642).
+    def on_hooks_settings_panel_requested(
+        self, event: "HooksSettingsPanel.Requested"
+    ) -> None:
+        """Run the Hooks panel's requested action.
+
+        Args:
+            event: The panel's request; ``action`` is one of ``load``,
+                ``edited``, ``save``, ``revert``, ``review`` or ``advanced``.
+        """
+        event.stop()
+        if event.action == "load":
+            self.run_worker(
+                self._load_hooks_settings, group="settings-hooks-load", exclusive=True
+            )
+        elif event.action == "edited":
+            self._update_draft_status_widgets(SettingsCategoryId.HOOKS)
+        elif event.action == "save":
+            self._start_hooks_save()
+        elif event.action == "revert":
+            self.action_settings_revert_category(allow_text_entry_focus=True)
+        elif event.action == "review":
+            self.run_worker(
+                self._review_saved_hooks, group="settings-hooks-review", exclusive=True
+            )
+        elif event.action == "advanced":
+            self.apply_navigation_context({"category": "advanced-config"})
+
+    async def _load_hooks_settings(self, *, reset: bool = False) -> None:
+        snapshot = await asyncio.to_thread(self._hooks_owner().snapshot)
+        draft = self._settings_drafts.setdefault(
+            SettingsCategoryId.HOOKS, SettingsDraft(SettingsCategoryId.HOOKS)
+        )
+        if reset or not draft.is_dirty:
+            self._hooks_snapshot = snapshot
+        for panel in self.query(_HOOKS_PANEL_SELECTOR):
+            panel.load(snapshot, reset=reset)
+        self._update_draft_status_widgets(SettingsCategoryId.HOOKS)
+
+    async def _review_saved_hooks(self) -> None:
+        from ...Widgets.Console.console_hooks_review_modal import request_hook_review
+
+        snapshot = await asyncio.to_thread(self._hooks_owner().snapshot)
+        await request_hook_review(
+            self, self._hooks_owner(), snapshot, False, lambda: None
+        )
+        await self._load_hooks_settings()
+
+    def _start_hooks_save(self) -> None:
+        if self._hooks_saving or self._hooks_snapshot is None:
+            return
+        try:
+            panel = self.query_one(_HOOKS_PANEL_SELECTOR)
+            section, legacy_ids = panel.submission()
+        except (QueryError, ValueError) as error:
+            self.app.notify(str(error), severity="error")
+            return
+        if not panel.draft.is_dirty:
+            self.app.notify("No hook settings changes to save.", severity="information")
+            return
+        expected = self._hooks_snapshot
+        submitted_draft = copy.deepcopy(panel.draft.values)
+        self._hooks_saving = True
+        panel.disabled = True
+        self._update_draft_status_widgets(SettingsCategoryId.HOOKS)
+
+        async def save() -> None:
+            try:
+                result, snapshot = await asyncio.to_thread(
+                    self._hooks_owner().save_configuration,
+                    expected,
+                    section,
+                    legacy_ids=legacy_ids,
+                )
+                draft = self._settings_drafts[SettingsCategoryId.HOOKS]
+                # A detached/returned screen must never replace a newer edit.
+                if result.file_replaced and draft.values == submitted_draft:
+                    draft.originals = {
+                        "section": copy.deepcopy(section),
+                        "origins": list(range(len(section.get("hook", [])))),
+                    }
+                    draft.values = copy.deepcopy(draft.originals)
+                    self._hooks_snapshot = snapshot
+                    if panel.is_mounted:
+                        panel.load(snapshot)
+                elif panel.is_mounted:
+                    panel.snapshot = snapshot
+                    for status in panel.query("#settings-hooks-status").results(Static):
+                        status.update(
+                            snapshot.notice
+                            or snapshot.blocked_reason
+                            or "Reload before retrying."
+                        )
+                self.app.notify(
+                    snapshot.notice or "Hook settings updated.",
+                    severity="information" if result.caches_reloaded else "warning",
+                )
+            except (OSError, ValueError):
+                self.app.notify(
+                    "Hooks changed or could not be saved. Revert to reload before retrying.",
+                    severity="error",
+                )
+            finally:
+                self._hooks_saving = False
+                if panel.is_mounted:
+                    panel.disabled = False
+                self._update_draft_status_widgets(SettingsCategoryId.HOOKS)
+
+        self.run_worker(save, group="settings-hooks-save", exclusive=True)
+
     def _category_summaries(self) -> tuple[SettingsCategorySummary, ...]:
         return (
+            SettingsCategorySummary(
+                SettingsCategoryId.HOOKS,
+                "Hooks",
+                "Console lifecycle commands and one-time permission review.",
+                "Guided",
+            ),
             SettingsCategorySummary(
                 SettingsCategoryId.OVERVIEW,
                 "Overview",
@@ -4289,7 +5742,7 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.THEME,
                 "Theme",
-                "Full theme editor, custom colors, presets, and live preview.",
+                "Pick, try, or clone a theme with live preview; Clone/New open the editor.",
                 "Custom",
             ),
             SettingsCategorySummary(
@@ -4308,14 +5761,15 @@ class SettingsScreen(BaseAppScreen):
                 SettingsCategoryId.WORKSPACES,
                 "Workspaces",
                 "Create, rename, archive, and bind folders for agent file tools.",
-                "Immediate actions",
+                LISTED_SAVE_MODELS[SettingsCategoryId.WORKSPACES],
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.TOOL_PROFILES,
                 "Tool Profiles",
                 "Import, export, review, bind, and remove portable tool permission profiles.",
-                "Immediate actions",
+                LISTED_SAVE_MODELS[SettingsCategoryId.TOOL_PROFILES],
             ),
+            TOOLS_HUB_CATEGORY_SUMMARY,
             SettingsCategorySummary(
                 SettingsCategoryId.PRIVACY_SECURITY,
                 "Privacy & Security",
@@ -4350,19 +5804,19 @@ class SettingsScreen(BaseAppScreen):
                 SettingsCategoryId.ARTIFACTS,
                 "Artifacts",
                 "Chatbooks, saved outputs, and artifact resume defaults.",
-                "Read-only",
+                LISTED_SAVE_MODELS[SettingsCategoryId.ARTIFACTS],
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.PERSONAS,
                 "Roleplay",
                 "Character and user profile browsing, plus how they attach to Console chats.",
-                "Read-only",
+                LISTED_SAVE_MODELS[SettingsCategoryId.PERSONAS],
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.SKILLS,
                 "Skills",
                 "Skill import, validation, trust, and attach defaults.",
-                "Read-only",
+                LISTED_SAVE_MODELS[SettingsCategoryId.SKILLS],
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.SCHEDULES,
@@ -4374,25 +5828,31 @@ class SettingsScreen(BaseAppScreen):
                 SettingsCategoryId.WATCHLISTS,
                 "Watchlists",
                 "Feed monitoring, polling, notification, and run defaults.",
-                "Read-only",
+                LISTED_SAVE_MODELS[SettingsCategoryId.WATCHLISTS],
+            ),
+            SettingsCategorySummary(
+                SettingsCategoryId.DREAMS,
+                "Dreams",
+                "Enable the daily discovery digest and edit your interest topics.",
+                LISTED_SAVE_MODELS[SettingsCategoryId.DREAMS],
+            ),
+            SettingsCategorySummary(
+                SettingsCategoryId.GUARDIAN,
+                "Guardian",
+                "Enable local self-monitoring awareness rules and trend notices.",
+                LISTED_SAVE_MODELS[SettingsCategoryId.GUARDIAN],
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.WORKFLOWS,
                 "Workflows",
                 "Procedure, dry-run, approval, and execution safety defaults.",
-                "Read-only",
-            ),
-            SettingsCategorySummary(
-                SettingsCategoryId.MCP_DEFAULTS,
-                "MCP Defaults",
-                "Server/tool management defaults without owning MCP runtime operations.",
-                "Read-only",
+                LISTED_SAVE_MODELS[SettingsCategoryId.WORKFLOWS],
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.ACP_DEFAULTS,
                 "ACP Defaults",
                 "ACP runtime/session defaults without owning ACP launch operations.",
-                "Read-only",
+                LISTED_SAVE_MODELS[SettingsCategoryId.ACP_DEFAULTS],
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.IMAGE_GENERATION,
@@ -4441,30 +5901,81 @@ class SettingsScreen(BaseAppScreen):
             ),
         )
 
-    def _get_internal_prompts_customized_count(self) -> int:
-        """Memoized customized-prompt count for display.
-
-        Computes the live count (authoring.customized_count(), ~2.5ms over all
-        CATALOG entries with a config read each) only on the FIRST call, then
-        caches it. Deferred to first display (never __init__) so it never
-        forces a config load/creation during construction; recomputed at most
-        once per screen since _on_internal_prompts_modified refreshes the cache
-        directly from the panel's own event. Safe on a per-keystroke path
-        (_category_summaries()) because every call after the first is a plain
-        attribute read (task-P3 review Fix 2).
-        """
-        if self._internal_prompts_customized_count is None:
-            try:
-                self._internal_prompts_customized_count = (
-                    internal_prompts_authoring.customized_count()
-                )
-            except Exception:
-                self._internal_prompts_customized_count = 0
+    def _get_internal_prompts_customized_count(self) -> int | None:
+        """Return the display snapshot without touching storage during rendering."""
         return self._internal_prompts_customized_count
 
     def _internal_prompts_status(self) -> str:
         n = self._get_internal_prompts_customized_count()
+        if n is None:
+            return "Unavailable" if self._internal_prompts_count_failed else "Loading…"
         return f"{n} customized" if n else "Defaults"
+
+    def _request_internal_prompts_count(self, *, force: bool = False) -> None:
+        """Prepare a checked display read, coalescing requests for one identity."""
+        identity = current_config_identity()
+        if not self.is_attached:
+            return
+        if identity == self._internal_prompts_count_identity and (
+            self._internal_prompts_count_pending or not force
+        ):
+            return
+        self._internal_prompts_count_identity = identity
+        self._internal_prompts_count_revision += 1
+        self._internal_prompts_count_pending = True
+        self._internal_prompts_count_failed = False
+        self._internal_prompts_customized_count = None
+        self._refresh_internal_prompts_customized_widgets()
+        # Let the initial frame finish before competing with mount-time reads
+        # for the same configuration lock.
+        self.call_after_refresh(
+            self._prepare_internal_prompts_count,
+            identity,
+            self._internal_prompts_count_revision,
+        )
+
+    @work(thread=True, exclusive=True, group="settings-prompt-summary")
+    def _prepare_internal_prompts_count(
+        self, identity: tuple[int, str], revision: int
+    ) -> None:
+        # Keep the entire original native admission/lifetime inside the worker.
+        # The identity below fences presentation; it never authorizes storage.
+        worker = get_current_worker()
+        if (
+            worker.is_cancelled
+            or not self.is_attached
+            or revision != self._internal_prompts_count_revision
+        ):
+            return
+        try:
+            count = internal_prompts_authoring.customized_count()
+        except Exception:
+            count = None
+        if not worker.is_cancelled and self.is_attached:
+            self.app.call_from_thread(
+                self._apply_internal_prompts_count, identity, revision, count, worker
+            )
+
+    def _apply_internal_prompts_count(
+        self,
+        identity: tuple[int, str],
+        revision: int,
+        count: int | None,
+        worker: Worker,
+    ) -> None:
+        if (
+            worker.is_cancelled
+            or not self.is_attached
+            or revision != self._internal_prompts_count_revision
+        ):
+            return
+        if identity != current_config_identity():
+            self._request_internal_prompts_count()
+            return
+        self._internal_prompts_count_pending = False
+        self._internal_prompts_count_failed = count is None
+        self._internal_prompts_customized_count = count
+        self._refresh_internal_prompts_customized_widgets()
 
     def _request_tool_profiles_listing(self) -> None:
         """Refresh Tool Profiles from the app-owned service off the UI thread."""
@@ -4528,9 +6039,7 @@ class SettingsScreen(BaseAppScreen):
                     else ToolProfileListing(unavailable_category="store_invalid")
                 )
             except Exception:  # noqa: BLE001 - optional service must not crash UI
-                listing = ToolProfileListing(
-                    unavailable_category="store_invalid"
-                )
+                listing = ToolProfileListing(unavailable_category="store_invalid")
         self.app.call_from_thread(
             self._apply_tool_profiles_listing,
             generation,
@@ -4629,7 +6138,7 @@ class SettingsScreen(BaseAppScreen):
             )
             copy = f"{label} in progress. Wait for it to finish."
         elif state.error_category:
-            copy = self._tool_pack_failure_copy(
+            copy = tool_pack_failure_copy(
                 state.operation, ToolPackError(state.operation, state.error_category)
             )
         elif state.operation == "import":
@@ -4675,53 +6184,6 @@ class SettingsScreen(BaseAppScreen):
         outcome = await asyncio.shield(task)
         self._sync_tool_profile_operations()
         return outcome
-
-    @staticmethod
-    def _tool_pack_failure_copy(operation: str, error: "ToolPackError") -> str:
-        """Return bounded recovery copy for one stable Tool Pack error."""
-        if operation == "export" and error.category == "cancelled":
-            return "Export cancelled before publication."
-        if operation == "export" and error.category == "destination_changed":
-            return "Export destination changed. Choose a new filename."
-        if operation == "import" and error.category == "activation_uncertain":
-            return (
-                "Import outcome uncertain. Check the current profile state "
-                "before retrying."
-            )
-        if operation == "export" and error.category == "durability_uncertain":
-            return (
-                "Export outcome uncertain. Check the chosen destination "
-                "before retrying."
-            )
-        if operation == "remove":
-            return {
-                "outcome_uncertain": (
-                    "Removal outcome uncertain. Check the current profile state "
-                    "before retrying."
-                ),
-                "stale": "Profile changed. Review its current details before removing it.",
-                "in_use": (
-                    "Profile is in use. Finish its active run, then reopen Tool Profiles."
-                ),
-                "referenced": (
-                    "Profile is referenced by a workspace. Update its active and "
-                    "archived workspace defaults first."
-                ),
-                "non_removable": "Profile cannot be removed. Review its current details.",
-            }.get(
-                error.category, "Removal unavailable. Check the current profile state."
-            )
-        if operation == "export" and error.category == "publication_unsupported":
-            if os.name == "nt":
-                return (
-                    "Export unavailable · publication_unsupported. Native Windows "
-                    "Tool Pack publication is not supported yet."
-                )
-            return (
-                "Export unavailable · publication_unsupported. Required safe "
-                "publication primitives are unavailable on this platform."
-            )
-        return f"{operation.title()} failed · {error.category}"
 
     @on(ToolProfilesPanel.ImportRequested)
     def _handle_tool_profile_import(
@@ -4851,7 +6313,7 @@ class SettingsScreen(BaseAppScreen):
         except ToolPackError as exc:
             if mutation_started or self._tool_profile_review_is_current(intent):
                 self._set_tool_profiles_result(
-                    self._tool_pack_failure_copy("import", exc)
+                    tool_pack_failure_copy("import", exc)
                 )
                 if mutation_started:
                     self._request_tool_profiles_listing()
@@ -4997,7 +6459,7 @@ class SettingsScreen(BaseAppScreen):
         except ToolPackError as exc:
             if mutation_started or self._tool_profile_review_is_current(intent):
                 self._set_tool_profiles_result(
-                    self._tool_pack_failure_copy("export", exc)
+                    tool_pack_failure_copy("export", exc)
                 )
         except asyncio.CancelledError:
             raise
@@ -5089,8 +6551,9 @@ class SettingsScreen(BaseAppScreen):
             return
         self.post_message(
             NavigateToScreen(
-                "mcp",
+                "settings",
                 {
+                    "category": "tools",
                     "mode": "permissions",
                     "tool_policy_profile_id": event.profile_id,
                     "profile_revision": event.revision,
@@ -5136,7 +6599,9 @@ class SettingsScreen(BaseAppScreen):
                 pending = {
                     "workspace_id": active.workspace_id,
                     "persona_id": getattr(defaults, "assistant_id", None),
-                    "memory_mode": getattr(defaults, "persona_memory_mode", "read_only"),
+                    "memory_mode": getattr(
+                        defaults, "persona_memory_mode", "read_only"
+                    ),
                 }
             self._settings_workspace_assistant_pending = {
                 **pending,
@@ -5236,6 +6701,7 @@ class SettingsScreen(BaseAppScreen):
                     SettingsCategoryId.STORAGE,
                     SettingsCategoryId.WORKSPACES,
                     SettingsCategoryId.TOOL_PROFILES,
+                    SettingsCategoryId.TOOLS,
                     SettingsCategoryId.PRIVACY_SECURITY,
                     SettingsCategoryId.NETWORK,
                     SettingsCategoryId.PERSONAL_CONTEXT,
@@ -5252,6 +6718,7 @@ class SettingsScreen(BaseAppScreen):
             (
                 "Expert",
                 (
+                    SettingsCategoryId.HOOKS,
                     SettingsCategoryId.INTERNAL_PROMPTS,
                     SettingsCategoryId.ADVANCED_CONFIG,
                 ),
@@ -5265,8 +6732,9 @@ class SettingsScreen(BaseAppScreen):
                     SettingsCategoryId.SKILLS,
                     SettingsCategoryId.SCHEDULES,
                     SettingsCategoryId.WATCHLISTS,
+                    SettingsCategoryId.DREAMS,
+                    SettingsCategoryId.GUARDIAN,
                     SettingsCategoryId.WORKFLOWS,
-                    SettingsCategoryId.MCP_DEFAULTS,
                     SettingsCategoryId.ACP_DEFAULTS,
                     SettingsCategoryId.IMAGE_GENERATION,
                     SettingsCategoryId.VIDEO_GENERATION,
@@ -5382,9 +6850,7 @@ class SettingsScreen(BaseAppScreen):
                 records.append(
                     SettingsOwnershipRecord(
                         category=contract.category,
-                        owns_config_sections=(
-                            "scheduling.briefing_schedules_enabled",
-                        ),
+                        owns_config_sections=("scheduling.briefing_schedules_enabled",),
                         reads_runtime_state_from=contract.source_of_truth,
                         writes_allowed=True,
                         runtime_owner=(
@@ -5399,6 +6865,58 @@ class SettingsScreen(BaseAppScreen):
                         recovery_copy=(
                             "Enable scheduled briefings here to reactivate stored "
                             "collection cadences."
+                        ),
+                    )
+                )
+                continue
+            if contract.category is SettingsCategoryId.DREAMS:
+                records.append(
+                    SettingsOwnershipRecord(
+                        category=contract.category,
+                        owns_config_sections=(
+                            "dreams.enabled",
+                            "dreams.provider",
+                            "dreams.model",
+                            "dreams.region",
+                        ),
+                        reads_runtime_state_from=contract.source_of_truth,
+                        writes_allowed=True,
+                        runtime_owner=(
+                            "Settings persisted [dreams] keys and user topics; "
+                            "Dreams cycles own derived profile rows"
+                        ),
+                        boundary_copy=(
+                            "Settings owns enabling Dreams, its provider/model/region "
+                            "override, and user-added topics; the cycle's signal "
+                            "refresh owns every derived profile row; goals stay in "
+                            "the story modal's DreamsGoalsModal."
+                        ),
+                        recovery_copy=(
+                            "Disable Dreams here to stop cycles; re-enable to resume "
+                            "with the stored profile and stories."
+                        ),
+                    )
+                )
+                continue
+            if contract.category is SettingsCategoryId.GUARDIAN:
+                records.append(
+                    SettingsOwnershipRecord(
+                        category=contract.category,
+                        owns_config_sections=("guardian.enabled",),
+                        reads_runtime_state_from=contract.source_of_truth,
+                        writes_allowed=True,
+                        runtime_owner=(
+                            "Settings persisted [guardian] enabled and the rule "
+                            "store; the Console checker and trend task own runtime"
+                        ),
+                        boundary_copy=(
+                            "Settings owns enabling Guardian and the awareness "
+                            "rules; the Console dispatch seam owns live notices; "
+                            "retention and trend thresholds stay in config.toml."
+                        ),
+                        recovery_copy=(
+                            "Disable Guardian here to stop checks; rules and "
+                            "history stay on disk."
                         ),
                     )
                 )
@@ -5422,6 +6940,18 @@ class SettingsScreen(BaseAppScreen):
 
     def _category_ownership_records(self) -> tuple[SettingsOwnershipRecord, ...]:
         return (
+            SettingsOwnershipRecord(
+                category=SettingsCategoryId.HOOKS,
+                owns_config_sections=("hooks",),
+                reads_runtime_state_from=(
+                    "saved hook definitions",
+                    "local exact-definition consent",
+                ),
+                writes_allowed=True,
+                runtime_owner="Console hook permission owner",
+                boundary_copy="Edits stay staged until Save; enabled new or changed hooks require review before Send. Tool permissions remain separate.",
+                recovery_copy="Revert edits, disable a hook, or retry permission refresh in Review saved.",
+            ),
             SettingsOwnershipRecord(
                 category=SettingsCategoryId.WEB_SEARCH,
                 owns_config_sections=(
@@ -5483,7 +7013,7 @@ class SettingsScreen(BaseAppScreen):
                     "provider+model profile defaults are shared with Console."
                 ),
                 recovery_copy=(
-                    "Test provider readiness, then use Console Defaults for sampling and transport settings."
+                    "Test provider readiness, then use Console Behavior for sampling and transport settings."
                 ),
             ),
             SettingsOwnershipRecord(
@@ -5512,7 +7042,6 @@ class SettingsScreen(BaseAppScreen):
             SettingsOwnershipRecord(
                 category=SettingsCategoryId.APPEARANCE,
                 owns_config_sections=(
-                    "general.default_theme",
                     "general.palette_theme_limit",
                     "web_server.font_size",
                     "appearance.density",
@@ -5529,7 +7058,7 @@ class SettingsScreen(BaseAppScreen):
                     "theme editing and deeper visual preview."
                 ),
                 recovery_copy=(
-                    "Preview applies runtime-safe values for this session only; Save persists "
+                    "Preview checks the draft without applying it; Save persists "
                     "defaults, Revert restores loaded values."
                 ),
             ),
@@ -5538,10 +7067,10 @@ class SettingsScreen(BaseAppScreen):
                 owns_config_sections=("custom theme files", "general.default_theme"),
                 reads_runtime_state_from=("app theme", "custom theme files"),
                 writes_allowed=True,
-                runtime_owner="Theme editor",
+                runtime_owner="Theme picker and editor",
                 boundary_copy=(
-                    "Settings Theme editor owns custom color palettes and theme files; "
-                    "use the editor's Apply/Save/Reset buttons."
+                    "Settings Theme owns custom color palettes and theme files. "
+                    "Use/Try switch themes; the editor's Save stores a theme file."
                 ),
                 recovery_copy=(
                     f"Themes are saved to {_display_path(_theme_save_target())}{os.sep}; reset or delete "
@@ -5597,34 +7126,14 @@ class SettingsScreen(BaseAppScreen):
                 writes_allowed=True,
                 runtime_owner="Workspace registry (immediate actions)",
                 boundary_copy=(
-                    "Lifecycle and folder bindings apply immediately; no draft state."
+                    "Lifecycle and folder bindings apply immediately; index processing choices require Apply."
                 ),
                 recovery_copy=(
                     "Quick actions: switch/rename/archive in Console (Alt+W); create in Library."
                 ),
             ),
-            SettingsOwnershipRecord(
-                category=SettingsCategoryId.TOOL_PROFILES,
-                owns_config_sections=(
-                    "MCP permission-store Tool profiles",
-                    "portable Tool Pack import receipts",
-                ),
-                reads_runtime_state_from=(
-                    "ToolPackService lifecycle",
-                    "workspace profile references",
-                    "MCP permission inventory",
-                ),
-                writes_allowed=True,
-                runtime_owner="ToolPackService (immediate reviewed actions)",
-                boundary_copy=(
-                    "Settings manages profile lifecycle; MCP Permissions owns policy editing. "
-                    "Tool Packs never install tools."
-                ),
-                recovery_copy=(
-                    "Re-inspect stale imports and remove only profiles with no active or "
-                    "archived workspace references."
-                ),
-            ),
+            TOOL_PROFILES_OWNERSHIP_RECORD,
+            TOOLS_HUB_OWNERSHIP_RECORD,
             SettingsOwnershipRecord(
                 category=SettingsCategoryId.PRIVACY_SECURITY,
                 owns_config_sections=(
@@ -5700,6 +7209,7 @@ class SettingsScreen(BaseAppScreen):
                     "console.sidechat_model",
                     "console.sidechat_prompt_template",
                     "console.background_effects.*",
+                    "console.os_notifications.*",
                     "console.conversation_budget_*",
                     "console.compaction_*",
                     "chat_defaults.streaming",
@@ -5976,8 +7486,7 @@ class SettingsScreen(BaseAppScreen):
             projections = tuple(runtime.projections())
         except Exception:
             logger.exception(
-                "Failed to inspect Terminal sessions before disarm "
-                "(runtime_type=%s)",
+                "Failed to inspect Terminal sessions before disarm (runtime_type=%s)",
                 type(runtime).__name__,
             )
             return None
@@ -6099,10 +7608,7 @@ class SettingsScreen(BaseAppScreen):
         store = getattr(runtime, "chat_store", None)
         if controller is None or store is None or store.active_session_id is None:
             return None
-        snapshot = controller.resolve_turn_configuration_snapshot(
-            store.active_session_id
-        )
-        selection = snapshot.provider_selection
+        selection = controller._provider_selection_for_session(store.active_session_id)
         model = normalize_console_model_value(
             selection.explicit_model or selection.configured_model
         )
@@ -6224,7 +7730,7 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _saved_permission_summary_payload(self) -> dict[str, str]:
-        """The normalized saved ``[permission_summary]`` trio (ADR-090).
+        """The normalized saved ``[permission_summary]`` trio (ADR-332).
 
         Read the cached runtime configuration shared with the approval
         summary consumer. Normalize through the payload helper so composition
@@ -6259,9 +7765,7 @@ class SettingsScreen(BaseAppScreen):
             int(field.default),
             minimum=int(field.minimum),
             maximum=(
-                MAX_CONSOLE_AGENT_MAX_STEPS
-                if field.key == "agent_max_steps"
-                else None
+                MAX_CONSOLE_AGENT_MAX_STEPS if field.key == "agent_max_steps" else None
             ),
         )
 
@@ -6462,31 +7966,27 @@ class SettingsScreen(BaseAppScreen):
             return DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE
         return value.strip()
 
-    @staticmethod
-    def _coerce_float_default(
-        value: object,
-        fallback: float,
-        *,
-        minimum: float,
-        maximum: float,
-    ) -> float:
-        if isinstance(value, bool):
-            return fallback
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return fallback
-        if minimum <= number <= maximum:
-            return number
-        return fallback
+    def _loaded_chat_default(self, name: str, built_in: object = "") -> object:
+        """Read a global fallback as a new chat reads it (TASK-33007.7).
+
+        The default chain's own coercion, so a row's value cannot disagree
+        with its Source word (``chat_defaults_held_fields``) on a hand-edited
+        value only one reading accepts.
+
+        Args:
+            name: A generation field, e.g. ``"temperature"``.
+            built_in: Shown when ``[chat_defaults]`` holds no usable value:
+                tldw's own value, or blank for an optional field.
+
+        Returns:
+            The value a new chat takes from ``[chat_defaults]``, else
+            ``built_in``.
+        """
+        value = chat_defaults_value(self._app_config_mapping(), name)
+        return built_in if value is None else value
 
     def _loaded_console_default_streaming(self) -> bool:
-        chat_defaults = self._chat_defaults()
-        if "streaming" in chat_defaults:
-            return coerce_bool_setting(chat_defaults.get("streaming"), True)
-        if "enable_streaming" in chat_defaults:
-            return coerce_bool_setting(chat_defaults.get("enable_streaming"), True)
-        return True
+        return bool(self._loaded_chat_default("streaming", True))
 
     def _loaded_console_default_user_display_name(self) -> str:
         try:
@@ -6501,77 +8001,31 @@ class SettingsScreen(BaseAppScreen):
             return "User"
 
     def _loaded_console_default_temperature(self) -> float:
-        return self._coerce_float_default(
-            self._chat_defaults().get("temperature", 0.7),
-            0.7,
-            minimum=0.0,
-            maximum=2.0,
-        )
+        return float(self._loaded_chat_default("temperature", 0.7))
 
     def _loaded_console_default_top_p(self) -> float:
-        return self._coerce_float_default(
-            self._chat_defaults().get("top_p", 0.95),
-            0.95,
-            minimum=0.0,
-            maximum=1.0,
-        )
+        return float(self._loaded_chat_default("top_p", 0.95))
 
     def _loaded_console_default_min_p(self) -> float | str:
-        return self._loaded_optional_float_default("min_p", minimum=0.0, maximum=1.0)
+        return self._loaded_chat_default("min_p")
 
     def _loaded_console_default_top_k(self) -> int | str:
-        return self._loaded_optional_int_default("top_k", minimum=0)
+        return self._loaded_chat_default("top_k")
 
     def _loaded_console_default_max_tokens(self) -> int | str:
-        return self._loaded_optional_int_default("max_tokens", minimum=1)
+        return self._loaded_chat_default("max_tokens")
 
     def _loaded_console_default_seed(self) -> int | str:
-        return self._loaded_optional_int_default("seed", minimum=0)
+        return self._loaded_chat_default("seed")
 
     def _loaded_console_default_presence_penalty(self) -> float | str:
-        return self._loaded_optional_float_default(
-            "presence_penalty",
-            minimum=-2.0,
-            maximum=2.0,
-        )
+        return self._loaded_chat_default("presence_penalty")
 
     def _loaded_console_default_frequency_penalty(self) -> float | str:
-        return self._loaded_optional_float_default(
-            "frequency_penalty",
-            minimum=-2.0,
-            maximum=2.0,
-        )
-
-    def _loaded_console_default_choice(self, key: str, allowed: frozenset[str]) -> str:
-        value = str(self._chat_defaults().get(key, "") or "").strip().lower()
-        return value if value in allowed else ""
+        return self._loaded_chat_default("frequency_penalty")
 
     def _loaded_console_default_thinking_budget_tokens(self) -> int | str:
-        return self._loaded_optional_int_default("thinking_budget_tokens", minimum=1024)
-
-    def _loaded_optional_float_default(
-        self,
-        key: str,
-        *,
-        minimum: float,
-        maximum: float,
-    ) -> float | str:
-        value = self._chat_defaults().get(key, "")
-        if value is None or str(value).strip() == "":
-            return ""
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return ""
-        return number if minimum <= number <= maximum else ""
-
-    def _loaded_optional_int_default(self, key: str, *, minimum: int) -> int | str:
-        value = self._chat_defaults().get(key, "")
-        if value is None or str(value).strip() == "":
-            return ""
-        invalid_sentinel = minimum - 1
-        coerced = coerce_int_setting(value, invalid_sentinel, minimum=minimum)
-        return coerced if minimum <= coerced else ""
+        return self._loaded_chat_default("thinking_budget_tokens")
 
     def _console_behavior_loaded_values(self) -> dict[str, object]:
         values = {
@@ -6615,26 +8069,45 @@ class SettingsScreen(BaseAppScreen):
             "seed": self._loaded_console_default_seed(),
             "presence_penalty": self._loaded_console_default_presence_penalty(),
             "frequency_penalty": self._loaded_console_default_frequency_penalty(),
-            "reasoning_effort": self._loaded_console_default_choice(
-                "reasoning_effort",
-                REASONING_EFFORT_OPTIONS,
-            ),
-            "reasoning_summary": self._loaded_console_default_choice(
-                "reasoning_summary",
-                REASONING_SUMMARY_OPTIONS,
-            ),
-            "verbosity": self._loaded_console_default_choice(
-                "verbosity",
-                VERBOSITY_OPTIONS,
-            ),
-            "thinking_effort": self._loaded_console_default_choice(
-                "thinking_effort",
-                THINKING_EFFORT_OPTIONS,
-            ),
+            # Unfolded, as a new chat takes them: a hand-edited "High" is
+            # shown as no choice, never as "high" (TASK-33007.7).
+            **{
+                name: self._loaded_chat_default(name)
+                for name in CLOSED_ENUM_SELECT_OPTIONS
+            },
             "thinking_budget_tokens": self._loaded_console_default_thinking_budget_tokens(),
         }
+        from .settings_workflow_policy import AGENT_SETTING_DEFAULTS
+
+        agents = self._app_config_mapping().get("agents", {})
+        values.update(
+            {
+                key: agents.get(key, default)
+                for key, default in AGENT_SETTING_DEFAULTS.items()
+            }
+        )
         values.update(load_context_memory_values(self._console_settings()).to_mapping())
         return values
+
+    @on(Input.Changed, ".settings-goal-policy")
+    @on(Input.Changed, ".settings-workflow-policy")
+    @on(Checkbox.Changed, "#settings-goal-runs-enabled")
+    @on(Checkbox.Changed, "#settings-workflow-runs-enabled")
+    def _goal_policy_changed(self, event) -> None:
+        from .settings_workflow_policy import normalize_agent_setting
+
+        if getattr(self, "_syncing_goal_policy", False) or getattr(
+            self, "_syncing_workflow_policy", False
+        ):
+            return
+        key = event.control.id.removeprefix("settings-").replace("-", "_")
+        value = event.value
+        try:
+            value = normalize_agent_setting(key, value)
+        except ValueError:
+            pass  # Preserve incomplete input; Save validates the same value.
+        self._stage_console_default_value(key, value)
+        self._mark_console_behavior_settings_staged()
 
     def _loaded_console_background_effects(self) -> dict[str, object]:
         return normalize_console_background_effects(
@@ -6677,6 +8150,34 @@ class SettingsScreen(BaseAppScreen):
     def _available_console_background_scope(scope: object) -> str:
         return "transcript" if str(scope) == "workbench" else str(scope or "transcript")
 
+    def _loaded_console_os_notifications(self) -> dict[str, object]:
+        """Normalized ``[console] os_notifications`` values (draft-agnostic)."""
+        return normalize_console_os_notifications(
+            self._console_settings().get("os_notifications")
+        ).to_config()
+
+    def _console_os_notification_value(self, key: str) -> bool:
+        """Draft-first read backing the four OS-notification checkboxes."""
+        draft_key = f"os_notifications.{key}"
+        draft = self._settings_drafts.get(SettingsCategoryId.CONSOLE_BEHAVIOR)
+        if draft is not None and draft_key in draft.values:
+            return bool(draft.values[draft_key])
+        return bool(self._loaded_console_os_notifications().get(key, True))
+
+    def _stage_console_os_notification_value(self, key: str, value: bool) -> None:
+        """Stage one OS-notification toggle into the Console Behavior draft."""
+        category = SettingsCategoryId.CONSOLE_BEHAVIOR
+        draft = self._settings_drafts.setdefault(
+            category, SettingsDraft(category=category)
+        )
+        draft.set_value(
+            f"os_notifications.{key}",
+            self._loaded_console_os_notifications().get(key),
+            value,
+        )
+        if not draft.is_dirty:
+            self._settings_drafts.pop(category, None)
+
     def _console_behavior_result_text(self) -> str:
         has_unsaved_changes = self._category_has_unsaved_changes(
             SettingsCategoryId.CONSOLE_BEHAVIOR
@@ -6686,7 +8187,7 @@ class SettingsScreen(BaseAppScreen):
             and not has_unsaved_changes
             and self._console_behavior_result
             in {
-                "Console behavior settings have not been saved this session.",
+                "",
                 "Console behavior settings staged.",
                 "Console behavior settings saved.",
             }
@@ -6703,7 +8204,7 @@ class SettingsScreen(BaseAppScreen):
         ):
             if self._console_behavior_saved_this_session:
                 return "Console behavior settings saved."
-            return "Console behavior settings have not been saved this session."
+            return ""
         return self._console_behavior_result
 
     def _console_behavior_value(self, key: str) -> object:
@@ -6765,8 +8266,12 @@ class SettingsScreen(BaseAppScreen):
 
     @staticmethod
     def _select_option_value(value: object, allowed: tuple[str, ...] = ()) -> object:
-        """Map a staged enum string to a Select value (blank/unknown -> NULL)."""
-        text = str(value or "").strip().lower()
+        """Map a staged enum string to a Select value (blank/unknown -> NULL).
+
+        Only an exact option: a saved "High" is no choice, not "high", because
+        a new chat takes "High" as written (TASK-33007.7 review round 4).
+        """
+        text = str(value or "").strip()
         if not text or (allowed and text not in allowed):
             return Select.NULL
         return text
@@ -6793,44 +8298,31 @@ class SettingsScreen(BaseAppScreen):
             return ""
         return str(value).strip().lower() == "true"
 
-    def _console_default_enum_select(self, key: str) -> Select:
-        """Build the staged closed-enum Select for a console-default field."""
-        return Select(
-            [(value, value) for value in CLOSED_ENUM_SELECT_OPTIONS[key]],
-            value=self._select_option_value(
-                self._console_behavior_value(key),
-                CLOSED_ENUM_SELECT_OPTIONS[key],
-            ),
-            id=f"settings-console-default-{key.replace('_', '-')}",
-            classes="settings-compact-select",
-            allow_blank=True,
-            prompt="Provider default",
-            compact=True,
-        )
-
     def _model_profile_enum_select(
         self, provider: object, draft_key: str, values: dict[str, object]
     ) -> Select:
         """Build the staged closed-enum Select for a model-profile field."""
-        supported = self._model_profile_field_supported(provider, draft_key)
-        allowed = (
-            self._model_profile_reasoning_effort_options(provider, values.get("model"))
-            if draft_key == "model_profile_reasoning_effort"
-            else CLOSED_ENUM_SELECT_OPTIONS[
-                PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
-            ]
+        from ..Settings_Modules.settings_field_rows import INHERIT_PROMPT
+
+        supported = self._model_profile_field_supported(
+            provider, draft_key, values.get("model")
+        )
+        options = self._model_profile_enum_options(
+            provider, values.get("model"), draft_key, values[draft_key]
         )
         return Select(
-            [(value, value) for value in allowed],
+            options,
             value=(
-                self._select_option_value(values[draft_key], allowed)
+                self._select_option_value(
+                    values[draft_key], tuple(value for _label, value in options)
+                )
                 if supported
                 else Select.NULL
             ),
             id=f"settings-{draft_key.replace('_', '-')}",
             classes="settings-compact-select",
             allow_blank=True,
-            prompt="Inherit default",
+            prompt=INHERIT_PROMPT,
             compact=True,
             disabled=not supported,
         )
@@ -6842,9 +8334,6 @@ class SettingsScreen(BaseAppScreen):
         return resolve_render_remote_images(
             getattr(self.app_instance, "app_config", {}) or {}
         )
-
-    def _remote_images_button_label(self) -> str:
-        return "Enabled" if self._remote_images_enabled() else "Disabled"
 
     def _toggle_remote_images(self) -> bool:
         """Apply the choice immediately and reconcile it with the saved result."""
@@ -6864,13 +8353,6 @@ class SettingsScreen(BaseAppScreen):
 
         return resolve_status_chips_position(
             getattr(self.app_instance, "app_config", {}) or {}
-        )
-
-    def _status_row_position_button_label(self) -> str:
-        return (
-            "Above composer"
-            if self._status_row_position_value() == "above"
-            else "Below composer"
         )
 
     def _toggle_status_row_position(self) -> str:
@@ -6915,16 +8397,17 @@ class SettingsScreen(BaseAppScreen):
                 chat = app_config.get("chat")
                 if isinstance(chat, dict) and isinstance(chat.get("images"), dict):
                     chat["images"]["render_remote_images"] = value
-            label = self._remote_images_button_label()
         else:
             from ..Console_Modules.status_row import poke_console_setting
 
             poke_console_setting(app_config, "status_chips_position", value)
-            label = self._status_row_position_button_label()
+        # Capture finding 12: a Checkbox and a Select, not value-labelled Buttons.
         try:
-            self.query_one(f"#settings-console-{key}-toggle", Button).label = label
+            control = self.query_one(f"#settings-console-{key}-toggle")
         except QueryError:
-            pass
+            return
+        with control.prevent(Checkbox.Changed, Select.Changed):
+            control.value = value
 
     def _queue_console_toggle(
         self, key: str, value: bool | str, current: bool | str
@@ -7027,7 +8510,7 @@ class SettingsScreen(BaseAppScreen):
         with state.lock:
             if revision != state.revision:
                 return
-            screen, value = state.screen, state.desired
+            screen, value = state.screen or self, state.desired
         label = {
             "remote-images": "Linked images",
             "status-row-position": "Status row placement",
@@ -7074,9 +8557,7 @@ class SettingsScreen(BaseAppScreen):
                 state.result = "Saved settings reloaded."
             form = state.form
         return (
-            dict(form)
-            if form is not None
-            else self._saved_permission_summary_payload()
+            dict(form) if form is not None else self._saved_permission_summary_payload()
         )
 
     def _persist_permission_summary_settings(self, *, retry: bool = False) -> None:
@@ -7089,9 +8570,9 @@ class SettingsScreen(BaseAppScreen):
             mode = self._select_text_value(
                 self.query_one("#settings-permission-summary-mode", Select).value
             )
-            provider = self.query_one(
-                "#settings-permission-summary-provider", Input
-            ).value
+            provider = self._select_text_value(
+                self.query_one("#settings-permission-summary-provider", Select).value
+            )
             model = self.query_one("#settings-permission-summary-model", Input).value
         except QueryError:
             return
@@ -7198,7 +8679,7 @@ class SettingsScreen(BaseAppScreen):
             else:
                 state.form = None
                 state.result = "Saved. Applies immediately."
-            screen = state.screen
+            screen = state.screen or self
         if screen.is_attached:
             screen._refresh_permission_summary_save_widgets()
 
@@ -7228,14 +8709,6 @@ class SettingsScreen(BaseAppScreen):
             return draft.values["tool_result_display_chars"]
         return self._loaded_tool_result_display_chars()
 
-    def _tool_result_display_chars_label(self) -> str:
-        value = self._tool_result_display_chars_value()
-        try:
-            chars = self._normalise_tool_result_display_chars(value)
-        except ValueError:
-            return f"Invalid value: {value}"
-        return f"{chars} characters"
-
     def _update_console_paste_summary(self) -> None:
         try:
             summary = self.query_one(
@@ -7248,12 +8721,22 @@ class SettingsScreen(BaseAppScreen):
             f"{self._collapse_large_pastes_label()} | Threshold: {self._paste_collapse_threshold_label()}"
         )
 
+    def _settings_config_adapter(self) -> SettingsConfigAdapter:
+        """The adapter a registered panel saves through.
+
+        Resolved in this module at call time, so a patched
+        ``settings_screen.SettingsConfigAdapter`` reaches panel saves too.
+        """
+        return SettingsConfigAdapter()
+
     def _app_config_mapping(self) -> Mapping[str, object]:
         app_config = getattr(self.app_instance, "app_config", {})
         return app_config if isinstance(app_config, Mapping) else {}
 
-    def _appearance_loaded_defaults(self) -> SettingsAppearanceDefaults:
-        return load_appearance_defaults(self._app_config_mapping())
+    def _appearance_loaded_defaults(self) -> "SettingsAppearanceDefaults":
+        return _settings_category_symbol("load_appearance_defaults")(
+            self._app_config_mapping()
+        )
 
     def _appearance_loaded_values(self) -> dict[str, object]:
         return asdict(self._appearance_loaded_defaults())
@@ -7271,11 +8754,15 @@ class SettingsScreen(BaseAppScreen):
             for key, value in loaded.items()
         }
 
-    def _appearance_current_defaults(self) -> SettingsAppearanceDefaults:
-        return SettingsAppearanceDefaults(**self._appearance_setting_values())
+    def _appearance_current_defaults(self) -> "SettingsAppearanceDefaults":
+        return _settings_category_symbol("SettingsAppearanceDefaults")(
+            **self._appearance_setting_values()
+        )
 
     def _appearance_validation_result(self):
-        return validate_appearance_defaults(self._appearance_current_defaults())
+        return _settings_category_symbol("validate_appearance_defaults")(
+            self._appearance_current_defaults()
+        )
 
     def _appearance_save_enabled(self) -> bool:
         if not self._category_has_unsaved_changes(SettingsCategoryId.APPEARANCE):
@@ -7467,9 +8954,7 @@ class SettingsScreen(BaseAppScreen):
         try:
             cfg = get_image_generation_config(reload=True)
             cleared = {
-                key.split("::")[1]: image_gen_key_source_after_clear(
-                    key.split("::")[1]
-                )
+                key.split("::")[1]: image_gen_key_source_after_clear(key.split("::")[1])
                 for key in overlay
                 if key.startswith("cleared::")
             }
@@ -7498,16 +8983,22 @@ class SettingsScreen(BaseAppScreen):
         message: str | None,
         token: object,
     ) -> None:
+        from ..Settings_Modules.media_gen_save import recompose_media_gen_panel
+
         if token is not self._image_gen_load_token:
             return
         try:
-            panel = self.query_one("#settings-imagegen-panel", ImageGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-imagegen-panel",
+                _settings_category_symbol("ImageGenSettingsPanel"),
+            )
         except QueryError:
             return
         panel.config = cfg
         panel.cleared_key_sources = cleared_key_sources
+        panel.overlay = self._image_gen_overlay_values()
         self._queue_image_gen_select_suppression(panel.overlay, cfg)
-        await panel.recompose()
+        await recompose_media_gen_panel(self, panel)
         if message is not None:
             self._set_static_text("#settings-imagegen-save-result", message)
         # A fresh panel mounts its Test buttons enabled by default; if a
@@ -7518,14 +9009,11 @@ class SettingsScreen(BaseAppScreen):
             self._image_gen_set_test_buttons_disabled(True)
 
     def _image_gen_stage(self, key: str, original: object, value: object) -> None:
-        category = SettingsCategoryId.IMAGE_GENERATION
-        draft = self._settings_drafts.setdefault(
-            category, SettingsDraft(category=category)
+        from ..Settings_Modules.media_gen_save import stage_media_gen_value
+
+        stage_media_gen_value(
+            self, SettingsCategoryId.IMAGE_GENERATION, key, original, value
         )
-        draft.set_value(key, original, value)
-        if not draft.is_dirty:
-            self._settings_drafts.pop(category, None)
-        self._update_draft_status_widgets(category)
 
     def _image_gen_unstage(self, key: str) -> None:
         """Remove one staged key without touching any other (e.g. a fresh
@@ -7536,7 +9024,9 @@ class SettingsScreen(BaseAppScreen):
             return
         draft.values.pop(key, None)
         draft.originals.pop(key, None)
-        if not draft.is_dirty:
+        # Retain explicitly typed equal-to-original fields when cancelling
+        # Clear: an in-flight deletion can make them unsaved on completion.
+        if not draft.values:
             self._settings_drafts.pop(category, None)
 
     def _stage_image_gen_field(
@@ -7585,55 +9075,12 @@ class SettingsScreen(BaseAppScreen):
             )
 
     def _image_gen_draft_values_for_save(
-        self, panel: ImageGenSettingsPanel
+        self, panel: "ImageGenSettingsPanel"
     ) -> ImageGenDraftValues:
+        from ...Widgets.settings_image_gen_panel import _draft_values_for_save
+
         draft = self._settings_drafts.get(SettingsCategoryId.IMAGE_GENERATION)
-        values = draft.values if draft is not None else {}
-        backend_fields: dict[str, dict[str, str]] = {}
-        cleared_fields: dict[str, list[str]] = {}
-        for key, value in values.items():
-            if key.startswith("field::"):
-                _prefix, backend_id, toml_key = key.split("::", 2)
-                backend_fields.setdefault(backend_id, {})[toml_key] = value
-            elif key.startswith("cleared::"):
-                _prefix, backend_id, toml_key = key.split("::", 2)
-                cleared_fields.setdefault(backend_id, []).append(toml_key)
-
-        # enabled_backends/default_backend/context_llm_enabled are ALWAYS
-        # read live off the mounted widgets (never from `values`) -- see
-        # the class-comment above for why this is safe and required (an
-        # untouched checkbox/select must still be reflected, since it's
-        # never staged unless the user actually toggles it).
-        enabled_backends = [
-            backend_id
-            for backend_id in IMAGE_GEN_BACKEND_IDS
-            if panel.query_one(
-                f"#settings-imagegen-enabled-{backend_id}", Checkbox
-            ).value
-        ]
-        default_backend_widget_value = panel.query_one(
-            "#settings-imagegen-default_backend", Select
-        ).value
-        default_backend = (
-            default_backend_widget_value
-            if isinstance(default_backend_widget_value, str)
-            else None
-        )
-        context_llm_enabled = bool(
-            panel.query_one("#settings-imagegen-context_llm_enabled", Checkbox).value
-        )
-
-        return ImageGenDraftValues(
-            default_backend=default_backend,
-            enabled_backends=enabled_backends,
-            default_batch=values.get("default_batch"),
-            max_variants_per_message=values.get("max_variants_per_message"),
-            context_llm_enabled=context_llm_enabled,
-            context_llm_turns=values.get("context_llm_turns"),
-            context_llm_timeout_seconds=values.get("context_llm_timeout_seconds"),
-            backend_fields=backend_fields,
-            cleared_fields=cleared_fields,
-        )
+        return _draft_values_for_save(panel, draft.values if draft is not None else {})
 
     @on(Select.Changed, "#settings-imagegen-default_backend")
     def handle_image_gen_default_backend_changed(self, event: Select.Changed) -> None:
@@ -7679,7 +9126,10 @@ class SettingsScreen(BaseAppScreen):
             return
         event.checkbox.label = switch_word(bool(event.value))
         try:
-            panel = self.query_one("#settings-imagegen-panel", ImageGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-imagegen-panel",
+                _settings_category_symbol("ImageGenSettingsPanel"),
+            )
         except QueryError:
             return
         enabled_backends = [
@@ -7787,14 +9237,18 @@ class SettingsScreen(BaseAppScreen):
         try:
             self.query_one(
                 f"#settings-imagegen-field-{backend_id}-{toml_key}", Input
-            ).placeholder = _image_gen_secret_placeholder(new_source)
+            ).placeholder = _settings_category_symbol("_image_gen_secret_placeholder")(
+                new_source
+            )
         except QueryError:
             pass
         try:
             source_static = self.query_one(
                 f"#settings-imagegen-key-source-{backend_id}", Static
             )
-            source_static.update(_image_gen_key_source_line(new_source))
+            source_static.update(
+                _settings_category_symbol("_image_gen_key_source_line")(new_source)
+            )
             secret_optional = backend_id == "swarmui"
             source_static.set_class(
                 secret_optional and new_source == "missing",
@@ -7821,7 +9275,7 @@ class SettingsScreen(BaseAppScreen):
     # unrelated, freshly (re)opened panel.
 
     def _image_gen_test_form_values(
-        self, panel: ImageGenSettingsPanel, backend_id: str
+        self, panel: "ImageGenSettingsPanel", backend_id: str
     ) -> dict[str, str]:
         """Gather the CURRENT non-secret form values for `backend_id`'s Test
         probe -- an edited-but-unsaved Input wins; a blank (untouched)
@@ -7844,7 +9298,7 @@ class SettingsScreen(BaseAppScreen):
         return form_values
 
     def _image_gen_test_secret(
-        self, panel: ImageGenSettingsPanel, backend_id: str
+        self, panel: "ImageGenSettingsPanel", backend_id: str
     ) -> str | None:
         """The secret to probe with: this session's pasted-but-unsaved
         value if present, else ``""`` -- `_image_gen_probe_worker` then
@@ -7881,7 +9335,10 @@ class SettingsScreen(BaseAppScreen):
         if self._image_gen_probe_in_flight:
             return
         try:
-            panel = self.query_one("#settings-imagegen-panel", ImageGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-imagegen-panel",
+                _settings_category_symbol("ImageGenSettingsPanel"),
+            )
         except QueryError:
             return
         form_values = self._image_gen_test_form_values(panel, backend_id)
@@ -7948,7 +9405,10 @@ class SettingsScreen(BaseAppScreen):
 
     def _handle_image_gen_save(self) -> None:
         try:
-            panel = self.query_one("#settings-imagegen-panel", ImageGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-imagegen-panel",
+                _settings_category_symbol("ImageGenSettingsPanel"),
+            )
         except QueryError:
             return
         draft_values = self._image_gen_draft_values_for_save(panel)
@@ -7961,11 +9421,20 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-imagegen-save-result", "Saving Image Gen defaults..."
         )
-        self._settings_save_image_gen_worker(draft_values, warnings)
+        submitted = copy.deepcopy(
+            self._settings_drafts.get(
+                SettingsCategoryId.IMAGE_GENERATION,
+                SettingsDraft(category=SettingsCategoryId.IMAGE_GENERATION),
+            )
+        )
+        self._settings_save_image_gen_worker(draft_values, warnings, submitted)
 
     @work(exclusive=True, group="settings-save-image-gen", thread=True)
     def _settings_save_image_gen_worker(
-        self, draft_values: ImageGenDraftValues, warnings: list[str]
+        self,
+        draft_values: ImageGenDraftValues,
+        warnings: list[str],
+        submitted: SettingsDraft,
     ) -> None:
         raw_config = SettingsConfigAdapter().load()
         sections, deletions = image_gen_diff_to_sections(draft_values, raw_config)
@@ -7975,33 +9444,16 @@ class SettingsScreen(BaseAppScreen):
         if mutation.file_replaced:
             reset_image_generation_runtime()
         ok = mutation.failure_phase is None
-        self.app.call_from_thread(self._apply_image_gen_save_result, ok, warnings)
+        self.app.call_from_thread(
+            self._apply_image_gen_save_result, ok, warnings, submitted
+        )
 
     async def _apply_image_gen_save_result(
-        self, saved: bool, warnings: list[str]
+        self, saved: bool, warnings: list[str], submitted: SettingsDraft
     ) -> None:
-        if not saved:
-            message = "Failed to save Image Gen defaults."
-            self._set_static_text("#settings-imagegen-save-result", message)
-            self.app.notify(message, severity="error")
-            return
-        self._settings_drafts.pop(SettingsCategoryId.IMAGE_GENERATION, None)
-        # Qodo PR #901 fix 3: the save just changed the on-disk truth --
-        # invalidate the cached raw-section baseline (see
-        # `_image_gen_raw_section_cache`'s docstring).
-        self._image_gen_raw_section_cache = None
-        message = "Image Gen defaults saved."
-        if warnings:
-            message = f"{message} {' '.join(warnings)}"
-        try:
-            panel = self.query_one("#settings-imagegen-panel", ImageGenSettingsPanel)
-        except QueryError:
-            panel = None
-        if panel is not None:
-            panel.overlay = {}
-            self._start_image_gen_panel_load({}, message)
-        self._update_draft_status_widgets(SettingsCategoryId.IMAGE_GENERATION)
-        self.app.notify(message, severity="warning" if warnings else "information")
+        from ..Settings_Modules.media_gen_save import apply_image_gen_save_result
+
+        await apply_image_gen_save_result(self, saved, warnings, submitted)
 
     async def _handle_image_gen_revert(self) -> None:
         self._settings_drafts.pop(SettingsCategoryId.IMAGE_GENERATION, None)
@@ -8013,7 +9465,10 @@ class SettingsScreen(BaseAppScreen):
         # than silently spanning across a discard-and-restart edit.
         self._image_gen_raw_section_cache = None
         try:
-            panel = self.query_one("#settings-imagegen-panel", ImageGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-imagegen-panel",
+                _settings_category_symbol("ImageGenSettingsPanel"),
+            )
         except QueryError:
             panel = None
         if panel is not None:
@@ -8052,6 +9507,8 @@ class SettingsScreen(BaseAppScreen):
                 return
 
     def _category_has_unsaved_changes(self, category: SettingsCategoryId) -> bool:
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            return registered.has_unsaved_changes(self)
         if category is SettingsCategoryId.ADVANCED_CONFIG:
             state = (
                 self._advanced_config_settings.state
@@ -8059,11 +9516,25 @@ class SettingsScreen(BaseAppScreen):
                 else None
             )
             return bool(state and state.is_dirty)
+        if category is SettingsCategoryId.THEME:
+            # TASK-33063: the editor's flag is Theme's only draft.
+            return bool(self.theme_editor_modified)
         draft = self._settings_drafts.get(category)
-        return bool(draft and draft.is_dirty) or (
-            category is SettingsCategoryId.PROVIDERS_MODELS
-            and self._snapshot_preferences_dirty()
-        )
+        return bool(draft and draft.is_dirty)
+
+    def _category_unsaved_count(self, category: SettingsCategoryId) -> int:
+        """Count the fields in ``category`` that differ from their saved values.
+
+        TASK-33002.4: fields, not draft keys -- the context window and its
+        reset flag are one field, as are Advanced Config's raw TOML draft and an
+        Image/Video Gen field's edit or Clear. Only read while dirty, so >= 1.
+        """
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            count = registered.unsaved_count(self)
+        else:
+            draft = self._settings_drafts.get(category)
+            count = unsaved_field_count(draft.dirty_keys) if draft is not None else 0
+        return max(count, 1)
 
     _SNAPSHOT_PREFERENCES_UNAVAILABLE_COPY = (
         "Snapshot preferences unavailable. In Advanced Config, correct "
@@ -8071,10 +9542,26 @@ class SettingsScreen(BaseAppScreen):
     )
 
     def _snapshot_preferences_dirty(self) -> bool:
+        return bool(self._snapshot_preferences_dirty_names())
+
+    def _snapshot_preferences_dirty_names(self) -> tuple[str, ...]:
+        """The snapshot fields (enabled, keep count) that are unsaved."""
         loaded = getattr(self, "_snapshot_preferences_loaded", None)
-        return loaded is not None and self._snapshot_preferences_raw != (
-            loaded.enabled,
-            str(loaded.keep_count),
+        if loaded is None:
+            return ()
+        saved = (loaded.enabled, str(loaded.keep_count))
+        names = ("Prompt-cache snapshots", "Snapshot keep count")
+        return tuple(
+            name
+            for name, raw, value in zip(names, self._snapshot_preferences_raw, saved)
+            if raw != value
+        )
+
+    def _provider_unsaved_field_names(self) -> tuple[str, ...]:
+        """Every unsaved Providers & Models field: the count and the Inspector's list."""
+        return (
+            *self._provider_return_dirty_field_names(),
+            *self._snapshot_preferences_dirty_names(),
         )
 
     @on(Input.Changed, "#settings-snapshot-keep")
@@ -8127,16 +9614,12 @@ class SettingsScreen(BaseAppScreen):
                             widget.value = str(value.keep_count)
                         for widget in self.query("#settings-snapshot-enabled"):
                             widget.value = value.enabled
-            message = (
-                "Snapshot preferences saved. Enable/disable applies on next launch."
-            )
+            # The launch-scope line sits right above this one; it is not repeated.
+            message = "Snapshot preferences saved."
             if provider_dirty:
                 message = "Snapshot preferences saved separately. Provider changes have their own Save result."
             self._set_static_text("#settings-snapshot-result", message)
-            if (
-                provider_dirty
-                and self._active_category_id() is SettingsCategoryId.PROVIDERS_MODELS
-            ):
+            if provider_dirty and PROVIDERS_MODELS_PANEL.showing(self):
                 # Resume the existing provider workflow only when this pair settled.
                 self._snapshot_preferences_saving = False
                 if unchanged:
@@ -8276,9 +9759,7 @@ class SettingsScreen(BaseAppScreen):
         try:
             cfg = get_video_generation_config(reload=True)
             cleared = {
-                key.split("::")[1]: video_gen_key_source_after_clear(
-                    key.split("::")[1]
-                )
+                key.split("::")[1]: video_gen_key_source_after_clear(key.split("::")[1])
                 for key in overlay
                 if key.startswith("cleared::")
             }
@@ -8307,16 +9788,22 @@ class SettingsScreen(BaseAppScreen):
         message: str | None,
         token: object,
     ) -> None:
+        from ..Settings_Modules.media_gen_save import recompose_media_gen_panel
+
         if token is not self._video_gen_load_token:
             return
         try:
-            panel = self.query_one("#settings-videogen-panel", VideoGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-videogen-panel",
+                _settings_category_symbol("VideoGenSettingsPanel"),
+            )
         except QueryError:
             return
         panel.config = cfg
         panel.cleared_key_sources = cleared_key_sources
+        panel.overlay = self._video_gen_overlay_values()
         self._queue_video_gen_select_suppression(panel.overlay, cfg)
-        await panel.recompose()
+        await recompose_media_gen_panel(self, panel)
         if message is not None:
             self._set_static_text("#settings-videogen-save-result", message)
 
@@ -8335,14 +9822,11 @@ class SettingsScreen(BaseAppScreen):
         return False
 
     def _video_gen_stage(self, key: str, original: object, value: object) -> None:
-        category = SettingsCategoryId.VIDEO_GENERATION
-        draft = self._settings_drafts.setdefault(
-            category, SettingsDraft(category=category)
+        from ..Settings_Modules.media_gen_save import stage_media_gen_value
+
+        stage_media_gen_value(
+            self, SettingsCategoryId.VIDEO_GENERATION, key, original, value
         )
-        draft.set_value(key, original, value)
-        if not draft.is_dirty:
-            self._settings_drafts.pop(category, None)
-        self._update_draft_status_widgets(category)
 
     def _video_gen_unstage(self, key: str) -> None:
         """Remove one staged key without touching any other."""
@@ -8352,7 +9836,9 @@ class SettingsScreen(BaseAppScreen):
             return
         draft.values.pop(key, None)
         draft.originals.pop(key, None)
-        if not draft.is_dirty:
+        # Retain explicitly typed equal-to-original fields when cancelling
+        # Clear: an in-flight deletion can make them unsaved on completion.
+        if not draft.values:
             self._settings_drafts.pop(category, None)
 
     def _stage_video_gen_field(
@@ -8385,72 +9871,12 @@ class SettingsScreen(BaseAppScreen):
             )
 
     def _video_gen_draft_values_for_save(
-        self, panel: VideoGenSettingsPanel
+        self, panel: "VideoGenSettingsPanel"
     ) -> VideoGenDraftValues:
+        from ...Widgets.settings_video_gen_panel import _draft_values_for_save
+
         draft = self._settings_drafts.get(SettingsCategoryId.VIDEO_GENERATION)
-        values = draft.values if draft is not None else {}
-        backend_fields: dict = {}
-        cleared_fields: dict[str, list[str]] = {}
-        for key, value in values.items():
-            if key.startswith("field::"):
-                _prefix, backend_id, toml_key = key.split("::", 2)
-                backend_fields.setdefault(backend_id, {})[toml_key] = value
-            elif key.startswith("cleared::"):
-                _prefix, backend_id, toml_key = key.split("::", 2)
-                cleared_fields.setdefault(backend_id, []).append(toml_key)
-
-        # Checkbox/Select values are ALWAYS read live (no blank ambiguity --
-        # the image block's rule), so an untouched toggle still lands.
-        enabled_backends = [
-            backend_id
-            for backend_id in VIDEO_GEN_BACKEND_IDS
-            if panel.query_one(
-                f"#settings-videogen-enabled-{backend_id}", Checkbox
-            ).value
-        ]
-        default_backend_widget_value = panel.query_one(
-            "#settings-videogen-default_backend", Select
-        ).value
-        default_backend = (
-            default_backend_widget_value
-            if isinstance(default_backend_widget_value, str)
-            else None
-        )
-        retention_widget_value = panel.query_one(
-            "#settings-videogen-retention", Select
-        ).value
-        retention = (
-            retention_widget_value if isinstance(retention_widget_value, str) else None
-        )
-        confirm_cost_estimate = bool(
-            panel.query_one("#settings-videogen-confirm_cost_estimate", Checkbox).value
-        )
-        # bool-kind backend fields (e.g. minimax allow_uploads) read live too.
-        from .settings_video_gen_defaults import FIELD_SCHEMA as VIDEO_GEN_FIELD_SCHEMA
-
-        for backend_id in VIDEO_GEN_BACKEND_IDS:
-            for spec in VIDEO_GEN_FIELD_SCHEMA.get(backend_id, ()):
-                if spec.kind != "bool":
-                    continue
-                try:
-                    value = panel.query_one(
-                        f"#settings-videogen-field-{backend_id}-{spec.toml_key}",
-                        Checkbox,
-                    ).value
-                except QueryError:
-                    continue
-                backend_fields.setdefault(backend_id, {})[spec.toml_key] = bool(value)
-
-        return VideoGenDraftValues(
-            default_backend=default_backend,
-            enabled_backends=enabled_backends,
-            retention=retention,
-            retention_ttl_hours=values.get("retention_ttl_hours"),
-            max_store_mb=values.get("max_store_mb"),
-            confirm_cost_estimate=confirm_cost_estimate,
-            backend_fields=backend_fields,
-            cleared_fields=cleared_fields,
-        )
+        return _draft_values_for_save(panel, draft.values if draft is not None else {})
 
     @on(Select.Changed, "#settings-videogen-default_backend")
     def handle_video_gen_default_backend_changed(self, event: Select.Changed) -> None:
@@ -8493,7 +9919,8 @@ class SettingsScreen(BaseAppScreen):
                 return
             try:
                 panel = self.query_one(
-                    "#settings-videogen-panel", VideoGenSettingsPanel
+                    "#settings-videogen-panel",
+                    _settings_category_symbol("VideoGenSettingsPanel"),
                 )
             except QueryError:
                 return
@@ -8602,7 +10029,10 @@ class SettingsScreen(BaseAppScreen):
 
     def _handle_video_gen_save(self) -> None:
         try:
-            panel = self.query_one("#settings-videogen-panel", VideoGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-videogen-panel",
+                _settings_category_symbol("VideoGenSettingsPanel"),
+            )
         except QueryError:
             return
         draft_values = self._video_gen_draft_values_for_save(panel)
@@ -8615,11 +10045,20 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-videogen-save-result", "Saving Video Gen defaults..."
         )
-        self._settings_save_video_gen_worker(draft_values, warnings)
+        submitted = copy.deepcopy(
+            self._settings_drafts.get(
+                SettingsCategoryId.VIDEO_GENERATION,
+                SettingsDraft(category=SettingsCategoryId.VIDEO_GENERATION),
+            )
+        )
+        self._settings_save_video_gen_worker(draft_values, warnings, submitted)
 
     @work(exclusive=True, group="settings-save-video-gen", thread=True)
     def _settings_save_video_gen_worker(
-        self, draft_values: VideoGenDraftValues, warnings: list[str]
+        self,
+        draft_values: VideoGenDraftValues,
+        warnings: list[str],
+        submitted: SettingsDraft,
     ) -> None:
         raw_config = SettingsConfigAdapter().load()
         sections, deletions = video_gen_diff_to_sections(draft_values, raw_config)
@@ -8632,36 +10071,25 @@ class SettingsScreen(BaseAppScreen):
                 ok = adapter.delete_values(section, keys) and ok
         if ok:
             reset_video_generation_runtime()
-        self.app.call_from_thread(self._apply_video_gen_save_result, ok, warnings)
+        self.app.call_from_thread(
+            self._apply_video_gen_save_result, ok, warnings, submitted
+        )
 
     async def _apply_video_gen_save_result(
-        self, saved: bool, warnings: list[str]
+        self, saved: bool, warnings: list[str], submitted: SettingsDraft
     ) -> None:
-        if not saved:
-            message = "Failed to save Video Gen defaults."
-            self._set_static_text("#settings-videogen-save-result", message)
-            self.app.notify(message, severity="error")
-            return
-        self._settings_drafts.pop(SettingsCategoryId.VIDEO_GENERATION, None)
-        self._video_gen_raw_section_cache = None
-        message = "Video Gen defaults saved."
-        if warnings:
-            message = f"{message} {' '.join(warnings)}"
-        try:
-            panel = self.query_one("#settings-videogen-panel", VideoGenSettingsPanel)
-        except QueryError:
-            panel = None
-        if panel is not None:
-            panel.overlay = {}
-            self._start_video_gen_panel_load({}, message)
-        self._update_draft_status_widgets(SettingsCategoryId.VIDEO_GENERATION)
-        self.app.notify(message, severity="warning" if warnings else "information")
+        from ..Settings_Modules.media_gen_save import apply_video_gen_save_result
+
+        await apply_video_gen_save_result(self, saved, warnings, submitted)
 
     async def _handle_video_gen_revert(self) -> None:
         self._settings_drafts.pop(SettingsCategoryId.VIDEO_GENERATION, None)
         self._video_gen_raw_section_cache = None
         try:
-            panel = self.query_one("#settings-videogen-panel", VideoGenSettingsPanel)
+            panel = self.query_one(
+                "#settings-videogen-panel",
+                _settings_category_symbol("VideoGenSettingsPanel"),
+            )
         except QueryError:
             panel = None
         if panel is not None:
@@ -8693,6 +10121,8 @@ class SettingsScreen(BaseAppScreen):
                 return
 
     def _guided_action_message(self, category: SettingsCategoryId) -> str:
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            return registered.scope_text(self).guided
         if category is SettingsCategoryId.APPEARANCE:
             if self._category_has_unsaved_changes(category):
                 validation = self._appearance_validation_result()
@@ -8708,7 +10138,7 @@ class SettingsScreen(BaseAppScreen):
                 return "Guided edits: Save or Revert Library/RAG defaults."
             return "Guided edits: change a Library/RAG default first."
         if category == SettingsCategoryId.THEME:
-            return "Use the editor's Apply/Save/Reset buttons to manage themes."
+            return "Use or Try a theme; Clone or New opens the editor."
         if category == SettingsCategoryId.SPLASH_SCREEN:
             return f"Splash defaults: {INSTANT_APPLY_BEHAVIOR_COPY}."
         if category == SettingsCategoryId.WORKSPACES:
@@ -8718,24 +10148,30 @@ class SettingsScreen(BaseAppScreen):
             )
         if category == SettingsCategoryId.TOOL_PROFILES:
             return (
-                "Reviewed actions: imports stay unbound, exports publish an exact "
-                "snapshot, and policy editing opens MCP Permissions."
+                "Immediate actions: imports stay unbound, exports publish an exact "
+                "snapshot, and Edit opens the profile in Tools & MCP's Permissions."
             )
         if category == SettingsCategoryId.AGENTS:
             return (
                 "Applies immediately: agent definitions save/delete as you "
                 "act; there is no draft to save or revert."
             )
-        if category is SettingsCategoryId.NETWORK:
-            return (
-                "Save with s: the TLS trust setting applies to newly created "
-                "clients; already-open connections keep their trust policy "
-                "until restart."
-            )
         if category == SettingsCategoryId.INTERNAL_PROMPTS:
             return "Use each prompt's Save / Reset buttons in the editor to manage overrides."
         if category is SettingsCategoryId.SCHEDULES:
-            return "Applies immediately: use the global briefing-schedules control below."
+            return (
+                "Applies immediately: use the global briefing-schedules control below."
+            )
+        if category is SettingsCategoryId.DREAMS:
+            return (
+                "Immediate actions: the toggle, provider, model, region, and "
+                "topic edits below save as you make them."
+            )
+        if category is SettingsCategoryId.GUARDIAN:
+            return (
+                "Immediate actions: the toggle and every rule edit below "
+                "save as you make them."
+            )
         if category == SettingsCategoryId.IMAGE_GENERATION:
             if self._category_has_unsaved_changes(category):
                 return "Guided edits: use the panel's own Save/Revert controls below."
@@ -8767,6 +10203,10 @@ class SettingsScreen(BaseAppScreen):
         return messages.get(category, "Guided edits: read-only.")
 
     def _guided_actions_enabled(self, category: SettingsCategoryId) -> bool:
+        if category is SettingsCategoryId.HOOKS:
+            return (
+                self._category_has_unsaved_changes(category) and not self._hooks_saving
+            )
         if category is SettingsCategoryId.WEB_SEARCH:
             return (
                 self._category_has_unsaved_changes(category)
@@ -8779,7 +10219,7 @@ class SettingsScreen(BaseAppScreen):
         if category is SettingsCategoryId.STORAGE:
             return self._storage_save_enabled()
         return (
-            category in GUIDED_SETTINGS_MUTATION_CATEGORIES
+            self._category_action_supported(category, "save")
             and self._category_has_unsaved_changes(category)
         )
 
@@ -8818,13 +10258,8 @@ class SettingsScreen(BaseAppScreen):
                 continue
             button.disabled = not actions_enabled
             button.label = self._guided_action_label(base, dirty=dirty)
-            if (
-                selector == "#settings-revert-category"
-                and category is SettingsCategoryId.PROVIDERS_MODELS
-                and self._snapshot_preferences_unavailable
-            ):
-                button.disabled = False
-                button.label = "Revert (r) — reload preferences"
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            registered.refresh_inspector_actions(self)
 
     def _category_status(self, summary: SettingsCategorySummary) -> str:
         if self._category_has_unsaved_changes(summary.category):
@@ -8844,10 +10279,6 @@ class SettingsScreen(BaseAppScreen):
         )
         dirty_marker = ""
         if self._category_has_unsaved_changes(summary.category):
-            dirty_marker = " *"
-        elif (
-            summary.category == SettingsCategoryId.THEME and self.theme_editor_modified
-        ):
             dirty_marker = " *"
         # task-1563: view-only stub categories are full nav peers whose whole
         # page says "edit elsewhere" -- badge them in the rail so a third of
@@ -8873,25 +10304,29 @@ class SettingsScreen(BaseAppScreen):
 
     def _update_draft_status_widgets(self, category: SettingsCategoryId) -> None:
         has_unsaved_changes = self._category_has_unsaved_changes(category)
-        status = "Unsaved changes" if has_unsaved_changes else "No unsaved changes"
-        try:
-            self.query_one("#settings-selected-category-draft-status", Static).update(
-                status
-            )
-        except QueryError:
-            pass
-        self._update_category_state_banner(category)
         self._refresh_category_button_label(category)
         if category is self._active_category_id():
+            status = "Unsaved changes" if has_unsaved_changes else "No unsaved changes"
+            try:
+                self.query_one("#settings-selected-category-draft-status", Static).update(
+                    status
+                )
+            except QueryError:
+                pass
+            self._update_category_state_banner(category)
             self._update_guided_action_widgets()
-        if category is SettingsCategoryId.PROVIDERS_MODELS:
-            self._update_provider_return_widgets()
-            if self.focused is not None and str(self.focused.id or "").startswith(
-                "settings-model-profile-"
-            ):
-                # Dirty/readiness copy above the disclosure can grow while
-                # typing and push the active field past the compact fold.
-                self._reveal_settings_focus_after_refresh()
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            registered.after_change(self, has_unsaved_changes)
+        if category is SettingsCategoryId.CONSOLE_BEHAVIOR:
+            # TASK-33007.7: the global fallbacks' Source words follow the
+            # draft ("edited *") and a save or revert ("Console Behavior").
+            from ..Settings_Modules.settings_field_rows import (
+                refresh_console_fallbacks,
+            )
+
+            refresh_console_fallbacks(self)
+            # The focused fallback's guide drops its pin hint once edited.
+            self._refresh_console_behavior_field_guidance()
         if category is SettingsCategoryId.IMAGE_GENERATION:
             # Image Gen's Save/Revert live INSIDE the panel (not the generic
             # top guided-action bar, excluded above like THEME/INTERNAL_
@@ -8905,6 +10340,10 @@ class SettingsScreen(BaseAppScreen):
                     ).disabled = not has_unsaved_changes
                 except QueryError:
                     pass
+        if category is SettingsCategoryId.HOOKS:
+            for button_id in ("settings-hooks-save", "settings-hooks-revert"):
+                for button in self.query(f"#{button_id}"):
+                    button.disabled = not has_unsaved_changes or self._hooks_saving
         if category is SettingsCategoryId.VIDEO_GENERATION:
             # task-3401.12: same sibling idiom for Video Gen's in-panel
             # Save/Revert.
@@ -8966,7 +10405,10 @@ class SettingsScreen(BaseAppScreen):
             )
         ).lower()
         if summary.category is SettingsCategoryId.WEB_SEARCH:
-            secondary_haystack += " " + WEB_SEARCH_TERMS.lower()
+
+            secondary_haystack += (
+                " " + _settings_category_symbol("WEB_SEARCH_TERMS").lower()
+            )
         if query in secondary_haystack:
             return 2
         # task-1715: field labels -- typing a setting's visible name
@@ -9160,15 +10602,12 @@ class SettingsScreen(BaseAppScreen):
                 # Review finding 10: the Next segment states the SAME
                 # landing contract Enter would honour if this match were
                 # first -- never advertise a field landing the gate refuses.
-                status += (
-                    " | Next: "
-                    + self._search_match_scope_text(
-                        query,
-                        matches[1],
-                        field_landing=self._search_match_is_field_landing(
-                            query, matches[1]
-                        ),
-                    )
+                status += " | Next: " + self._search_match_scope_text(
+                    query,
+                    matches[1],
+                    field_landing=self._search_match_is_field_landing(
+                        query, matches[1]
+                    ),
                 )
             return status
         return f"Filter: {query} | 0 matches | Esc clears"
@@ -9321,6 +10760,19 @@ class SettingsScreen(BaseAppScreen):
             widget = self.query_one(f"#{field_id}")
         except QueryError:
             return
+        # TASK-32948: Theme's editor sits hidden behind the picker (a
+        # ContentSwitcher); keystrokes must not go into a hidden editor
+        # field, so land on the picker list instead. (Not a generic
+        # display check: collapsed Collapsible contents are display:none
+        # too, and those are expanded below.)
+        theme_pane = next(
+            (node for node in widget.ancestors if isinstance(node, ThemePane)), None
+        )
+        if (
+            theme_pane is not None
+            and theme_pane.visible_content not in widget.ancestors_with_self
+        ):
+            widget = theme_pane.query_one("#settings-theme-list")
         if widget.disabled or any(
             getattr(node, "disabled", False) for node in widget.ancestors
         ):
@@ -9335,10 +10787,19 @@ class SettingsScreen(BaseAppScreen):
             if widget.disabled or any(
                 getattr(node, "disabled", False) for node in widget.ancestors
             ):
+                # TASK-33001.2: a row hidden for the provider has no option
+                # that enables it.
+                hidden = any(
+                    node.has_class("settings-gated-profile-hidden")
+                    for node in widget.ancestors
+                )
                 self._set_static_text(
                     "#settings-category-search-status",
-                    f"'{field_label}' is disabled right now — its category is "
-                    "open; enable the option that controls it first.",
+                    f"'{field_label}' is hidden for this provider and model: "
+                    "its requests do not carry it."
+                    if hidden
+                    else f"'{field_label}' is disabled right now — its category "
+                    "is open; enable the option that controls it first.",
                 )
                 return
         expanded = False
@@ -9362,47 +10823,50 @@ class SettingsScreen(BaseAppScreen):
             _focus_now()
 
     def _category_state_banner_text(self, category: SettingsCategoryId) -> str:
-        if (
-            category is SettingsCategoryId.ADVANCED_CONFIG
-            and self._category_has_unsaved_changes(category)
-        ):
-            return "State: Unsaved raw TOML | Draft kept when you leave; use raw editor controls."
-        if (
-            category is SettingsCategoryId.APPEARANCE
-            and self._category_has_unsaved_changes(category)
-        ):
-            validation = self._appearance_validation_result()
-            if not validation.valid:
-                return f"State: Needs correction | {validation.message}"
-        if (
-            category is SettingsCategoryId.LIBRARY_RAG
-            and self._category_has_unsaved_changes(category)
-        ):
-            validation = self._library_rag_validation_result()
-            if not validation.valid:
-                return f"State: Needs correction | {validation.message}"
-        if (
-            category is SettingsCategoryId.STORAGE
-            and self._category_has_unsaved_changes(category)
-        ):
-            validation = self._storage_validation_result()
-            if not validation.valid:
-                return f"State: Needs correction | {validation.message}"
         if self._category_has_unsaved_changes(category):
+            # TASK-33002.4: the badge stays (ADR-303) and the line counts the
+            # unsaved fields. "revert with r" rides along where r is the
+            # category's key and the 120-cell row at 211x44 has room: not where
+            # a panel's ScopeText says its scope fills the row (Providers &
+            # Models), nor on Speech & TTS (its leave wording does), nor Image/
+            # Video Gen (the badge names their own Save/Revert).
+            unsaved = (
+                f"{self._persistence_badge(category)} · "
+                f"{self._category_unsaved_count(category)} unsaved"
+            )
+            # Final review (Task 4): an invalid draft keeps its badge and count.
+            validate = {
+                SettingsCategoryId.APPEARANCE: self._appearance_validation_result,
+                SettingsCategoryId.LIBRARY_RAG: self._library_rag_validation_result,
+                SettingsCategoryId.STORAGE: self._storage_validation_result,
+            }.get(category)
+            validation = validate() if validate is not None else None
+            if validation is not None and not validation.valid:
+                return f"State: {unsaved} | Needs correction: {validation.message}"
+            if category is SettingsCategoryId.ADVANCED_CONFIG:
+                return f"State: {unsaved} | Draft kept when you leave; use raw editor controls."
             if category is SettingsCategoryId.SPEECH_TTS:
-                # task-2708: the generic contract below is false here -- this
-                # category resolves its draft through the leave modal instead
-                # of carrying it across a category switch.
+                # task-2708: this category resolves its draft through the
+                # leave modal instead of carrying it across a category switch.
                 return (
-                    "State: Unsaved changes | Save (s) or Revert (r) — leaving "
-                    "Speech & TTS resolves this draft: save or discard first."
+                    f"State: {unsaved} | Leaving Speech & TTS resolves this "
+                    "draft: save or discard first."
                 )
-            return "State: Unsaved changes | Save (s) or Revert (r) — switching categories keeps this draft."
+            registered = CATEGORY_PANELS.get(category)
+            if self._category_action_supported(category, "revert") and (
+                registered is None or registered.scope_text(self).banner_revert_hint
+            ):
+                unsaved += " · revert with r"
+            return f"State: {unsaved} | {self._category_state_scope_text(category)}"
         # task-1717: lead with the persistence badge -- the footer hints
         # already honestly come and go with each category's save model,
         # but nothing NAMED the model, so users trained on Save/Revert got
         # silent contract changes (five models coexist on this screen).
         badge = self._persistence_badge(category)
+        if category in GUIDED_SETTINGS_MUTATION_CATEGORIES:
+            # Capture finding 3: nothing is held, so not "Draft" beside the
+            # Inspector's "No unsaved changes"; the save key still leads.
+            badge = "No changes · edits save with s"
         return f"State: {badge} | {self._category_state_scope_text(category)}"
 
     def _persistence_badge(self, category: SettingsCategoryId) -> str:
@@ -9415,8 +10879,12 @@ class SettingsScreen(BaseAppScreen):
             A short badge such as "Draft — save with s" that leads the
             State banner in the same position on every category.
         """
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            return registered.commit_model.badge
         if category in GUIDED_SETTINGS_MUTATION_CATEGORIES:
             return "Draft — save with s"
+        if category in LISTED_SAVE_MODELS:  # the category list's own words
+            return LISTED_SAVE_MODELS[category]
         if category is SettingsCategoryId.PERSONAL_CONTEXT:
             return "Applies immediately"
         if category is SettingsCategoryId.IMAGE_GENERATION:
@@ -9425,36 +10893,30 @@ class SettingsScreen(BaseAppScreen):
             return "Draft — save/revert below"
         if category is SettingsCategoryId.SPLASH_SCREEN:
             return "Auto-saved"
-        if category is SettingsCategoryId.WORKSPACES:
-            return "Applies immediately"
-        if category is SettingsCategoryId.TOOL_PROFILES:
-            return "Reviewed actions"
         if category is SettingsCategoryId.AGENTS:
             return "Applies immediately"
-        if category is SettingsCategoryId.NETWORK:
-            # No SettingsDraft: edits stage in `self._network_pending`
-            # until the screen-wide `s` reaches the Network save branch.
-            return "Pending — save with s"
         if category is SettingsCategoryId.THEME:
-            return "Managed in editor"
+            # Use/Try/Revert act at once; the banner stays hidden for Theme,
+            # but F1/category help reads this (TASK-32948).
+            return "Applies immediately"
         if category is SettingsCategoryId.INTERNAL_PROMPTS:
             return "Per-item Save/Reset"
         if category is SettingsCategoryId.SCHEDULES:
             return "Applies immediately"
         if category is SettingsCategoryId.ADVANCED_CONFIG:
             return "Validate, then Save"
-        return "Read-only here"
+        return "Read-only"
 
     def _category_state_scope_text(self, category: SettingsCategoryId) -> str:
         """The category-scope half of the State banner (after the badge)."""
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            return registered.scope_text(self).banner
+        if category is SettingsCategoryId.HOOKS:
+            return "Saved enabled changes require review before the next Send."
         if category is SettingsCategoryId.WEB_SEARCH:
             return "Shared by basic and deep search; changes apply after Save."
         if category is SettingsCategoryId.ADVANCED_CONFIG:
             return "Save blocked until the text validates; backup before overwrite."
-        if category is SettingsCategoryId.PROVIDERS_MODELS:
-            return "Shared with Console"
-        if category is SettingsCategoryId.SPEECH_TTS:
-            return "Application-wide defaults; Studio preferences remain separate."
         if category is SettingsCategoryId.CONSOLE_BEHAVIOR:
             return "Changes affect global Console fallbacks after save."
         if category is SettingsCategoryId.LIBRARY_RAG:
@@ -9471,8 +10933,9 @@ class SettingsScreen(BaseAppScreen):
             return "Changes apply on next launch; active handles stay unchanged."
         if category is SettingsCategoryId.PRIVACY_SECURITY:
             return (
-                "Canvas availability and create auto-open are editable; hard quotas, "
-                "privacy posture, and secrets remain read-only and redacted."
+                "Key encryption, Canvas availability and create auto-open are "
+                "editable; hard quotas, privacy posture, and secret values remain "
+                "read-only and redacted."
             )
         if category is SettingsCategoryId.PERSONAL_CONTEXT:
             return "Encrypted local profile; record and authority actions apply immediately."
@@ -9480,21 +10943,33 @@ class SettingsScreen(BaseAppScreen):
             return "Splash changes take effect as you make them."
         if category is SettingsCategoryId.WORKSPACES:
             return "Each action reversible: unarchive, rename again, or set active."
+        if category is SettingsCategoryId.TOOLS:
+            return "Gates and permissions save at once; a server form has its own Save."
         if category is SettingsCategoryId.TOOL_PROFILES:
             return (
-                "Imports stay unbound; MCP owns policy editing; removal permanently "
+                "Imports stay unbound; Tools & MCP edits policy; removal permanently "
                 "reserves the profile id."
             )
         if category is SettingsCategoryId.AGENTS:
             return "agent_runs.db (SQLite) — immediate CRUD, no draft"
         if category is SettingsCategoryId.THEME:
-            return "Use the editor's Apply/Save/Reset buttons below."
+            return "Use/Try apply at once; Save in the editor stores a theme file."
         if category is SettingsCategoryId.INTERNAL_PROMPTS:
             return "Each prompt saves and resets on its own."
         if category is SettingsCategoryId.SCHEDULES:
             return (
                 "Settings owns the global Watchlists briefing gate; Artifacts owns "
                 "each collection cadence; schedules run while Chatbook is open."
+            )
+        if category is SettingsCategoryId.DREAMS:
+            return (
+                "Enable and profile edits apply on the next Dreams cycle or at "
+                "boot; budget and cadence keys stay editable in config.toml only."
+            )
+        if category is SettingsCategoryId.GUARDIAN:
+            return (
+                "Checks apply to your next Console message; trend thresholds and "
+                "retention stay editable in config.toml only."
             )
         # TASK-23104: the badge already leads the banner with "State: ..." --
         # scope text must never embed a second "State:" segment of its own
@@ -9549,8 +11024,6 @@ class SettingsScreen(BaseAppScreen):
         if validation.valid:
             return None
         message = validation.message
-        if message.startswith("Theme"):
-            return "default_theme"
         if message.startswith("Palette theme limit"):
             return "palette_theme_limit"
         if message.startswith("Font size"):
@@ -9592,7 +11065,6 @@ class SettingsScreen(BaseAppScreen):
 
     def _appearance_field_selector(self, key: str) -> str | None:
         selectors = {
-            "default_theme": "#settings-appearance-theme",
             "palette_theme_limit": "#settings-appearance-palette-theme-limit",
             "font_size": "#settings-appearance-font-size",
             "density": "#settings-appearance-density",
@@ -9622,7 +11094,6 @@ class SettingsScreen(BaseAppScreen):
     def _update_appearance_validation_classes(self) -> None:
         invalid_key = self._appearance_invalid_field_key()
         for key in (
-            "default_theme",
             "palette_theme_limit",
             "font_size",
             "density",
@@ -9676,40 +11147,28 @@ class SettingsScreen(BaseAppScreen):
         self._update_appearance_validation_classes()
         self._update_draft_status_widgets(category)
 
-    def _appearance_theme_options(self) -> list[tuple[str, str]]:
-        options: list[tuple[str, str]] = [
-            ("Textual Dark", "textual-dark"),
-            ("Textual Light", "textual-light"),
-        ]
-        seen = {value for _label, value in options}
-        try:
-            from tldw_chatbook.css.Themes.themes import ALL_THEMES
-        except (ImportError, ModuleNotFoundError):
-            ALL_THEMES = ()
-        for theme in ALL_THEMES:
-            theme_name = str(getattr(theme, "name", "") or "").strip()
-            if not theme_name or theme_name in seen:
-                continue
-            seen.add(theme_name)
-            options.append(
-                (theme_name.replace("_", " ").replace("-", " ").title(), theme_name)
-            )
-        # TASK-31250: the user's saved themes are registered with the app at
-        # startup and after Save; offer them like the shipped catalog.
-        registered = getattr(getattr(self, "app_instance", None), "available_themes", None) or {}
-        for theme_name in registered:
-            # custom_<name> is Apply's process-only registration of an unsaved
-            # palette; it would not exist at the next launch (PR #2375 #8).
-            if theme_name in seen or theme_name.startswith("custom_"):
-                continue
-            seen.add(theme_name)
-            options.append(
-                (f"{theme_name.replace('_', ' ').replace('-', ' ').title()} (saved)", theme_name)
-            )
-        current_theme = str(self._appearance_setting_values()["default_theme"])
-        if current_theme and current_theme not in seen:
-            options.append((f"Current: {current_theme}", current_theme))
-        return options
+    def _appearance_theme_summary(self) -> str:
+        """Read-only Theme row: the launch default and the active theme."""
+        from ...css.Themes.theme_catalog import current_launch_default, display_name
+        from ...css.Themes.themes import printable
+
+        # The running app (as the picker's use_theme does), not app_instance:
+        # the two differ in harnesses, and the palette switches self.app.
+        # Qodo 4109320405: config.toml is hand-editable; strip control chars.
+        launch = printable(current_launch_default())
+        active = str(getattr(self.app, "theme", launch))
+        registered = getattr(self.app, "available_themes", {}) or {}
+        if launch not in registered:
+            return f"launch default missing: {launch} · active: {display_name(active)}"
+        return (
+            f"{display_name(launch)} (launch default) · active: {display_name(active)}"
+        )
+
+    def _refresh_appearance_theme_summary(self, _theme: object = None) -> None:
+        # No-op when Appearance is not mounted (_set_static_text swallows QueryError).
+        self._set_static_text(
+            "#settings-appearance-theme-summary", self._appearance_theme_summary()
+        )
 
     def _appearance_bool_label(self, key: str) -> str:
         """Label for a boolean Appearance toggle button, from staged state.
@@ -9753,16 +11212,53 @@ class SettingsScreen(BaseAppScreen):
         if not draft.is_dirty:
             self._settings_drafts.pop(category, None)
 
+    def _console_unsaved_built_in_fallbacks(self) -> frozenset[str]:
+        """Name the built-in fallbacks ``[chat_defaults]`` holds no value for.
+
+        Returns:
+            The fields whose controls show tldw's own value, not a saved one.
+        """
+        return frozenset(CONSOLE_BUILT_IN_FALLBACK_FIELDS) - chat_defaults_held_fields(
+            self._app_config_mapping(), CONSOLE_BUILT_IN_FALLBACK_FIELDS
+        )
+
     def _stage_console_default_value(self, key: str, value: object) -> None:
         category = SettingsCategoryId.CONSOLE_BEHAVIOR
+        loaded = self._console_behavior_loaded_values().get(key)
+        choices = CLOSED_ENUM_SELECT_OPTIONS.get(key)
+        staged = self._settings_drafts.get(category)
+        if (
+            choices is not None
+            and value == ""
+            and loaded not in choices
+            and key not in (staged.dirty_keys if staged is not None else ())
+        ):
+            # A blank Select over a saved choice it has no option for (a
+            # hand-edited "High") is how that value shows (mount, Revert), so
+            # is no edit; a blank chosen after an option is "default".
+            value = loaded
+        elif (
+            isinstance(value, str)
+            and not isinstance(loaded, str)
+            and value.strip() == self._console_input_value(loaded)
+        ):
+            # An Input repeating a saved value its normaliser refuses (a
+            # hand-edited Temperature of 3.0, shown as a new chat reads it)
+            # is no edit: Save keeps the saved value.
+            value = loaded
+        if key in self._console_unsaved_built_in_fallbacks():
+            # TASK-33007.7: nothing is saved for this field, so its control
+            # shows the built-in value and Save would add the key. Going back
+            # to that value (Off, then On) is therefore still an edit: it
+            # pins On over a provider's own Off. Only a control repeating
+            # what it already shows (mount, a Revert sync) stages nothing.
+            if value == self._console_behavior_value(key):
+                return
+            loaded = None
         draft = self._settings_drafts.setdefault(
             category, SettingsDraft(category=category)
         )
-        draft.set_value(
-            key,
-            self._console_behavior_loaded_values().get(key),
-            value,
-        )
+        draft.set_value(key, loaded, value)
         if not draft.is_dirty:
             self._settings_drafts.pop(category, None)
 
@@ -9929,13 +11425,15 @@ class SettingsScreen(BaseAppScreen):
                     "Purpose",
                     "Global keeps one arrangement across workspace switches for continuity.",
                 ),
+                # One Consequences row, so the guide keeps the three shown
+                # rows the Inspector composes (Saved as goes in config key).
                 (
                     "Consequences",
-                    "Per workspace restores each workspace's saved arrangement.",
-                ),
-                (
-                    "Retention",
-                    "Prior global and workspace records are retained when modes change.",
+                    (
+                        "Per workspace restores each workspace's saved "
+                        "arrangement. Prior global and workspace records are "
+                        "retained when modes change."
+                    ),
                 ),
                 ("Saved as", "console.rail_layout_scope"),
                 ("Applies", "After Save; the next Console layout read uses it."),
@@ -10047,32 +11545,27 @@ class SettingsScreen(BaseAppScreen):
                     "Consequences",
                     "This is NOT the same limit as max_tool_result_chars ([agents] "
                     "config, default 16,000), which caps what the MODEL saw and "
-                    "stays fixed regardless of this setting. Raising this display "
-                    f"cap past {MAX_CONSOLE_TOOL_RESULT_DISPLAY_CHARS} cannot show "
-                    "more -- the engine itself only records up to that many "
-                    'characters per step. Use "View full log" on a run (Agent '
-                    "rail) to read everything the model actually saw, beyond any "
-                    "cap here.",
+                    "stays fixed regardless of this setting. Past "
+                    f"{MAX_CONSOLE_TOOL_RESULT_DISPLAY_CHARS} this cannot show more: "
+                    "the engine records only that many characters per step. Use "
+                    '"View full log" on a run (Agent rail) to read everything the '
+                    "model actually saw.",
                 ),
                 ("Saved as", "console.tool_result_display_chars"),
                 (
                     "Applies",
-                    "Newly rendered steps immediately on save -- no "
-                    "restart needed. Steps already on screen keep their rendered "
-                    "text until the transcript next redraws them.",
+                    "Newly rendered steps on save, without a restart. Steps "
+                    "already on screen keep their text until the next redraw.",
                 ),
             )
-        # ADR-090: one shared branch for the instant-apply permission-summary
+        # ADR-332: one shared branch for the instant-apply permission-summary
         # group -- the trio is one consent surface (the disclosure copy above
         # the controls), not three independent fields.
-        if (
-            self._active_settings_field_id
-            in PERMISSION_SUMMARY_FIELD_IDS
-        ):
+        if self._active_settings_field_id in PERMISSION_SUMMARY_FIELD_IDS:
             return (
                 (
                     "Purpose",
-                    "Opt-in advisory summaries on agent approval cards (ADR-090).",
+                    "Opt-in advisory summaries on agent approval cards (ADR-332).",
                 ),
                 (
                     "Consequences",
@@ -10093,6 +11586,22 @@ class SettingsScreen(BaseAppScreen):
                     "Approval rounds rendered after the change; no Save step.",
                 ),
             )
+        name = CONSOLE_DEFAULT_FIELD_NAMES.get(self._active_settings_field_id or "")
+        if name is not None:
+            spec = MODEL_CONFIG_FIELDS[name]
+            validation = spec.valid_range
+            draft = self._settings_drafts.get(SettingsCategoryId.CONSOLE_BEHAVIOR)
+            if name in self._console_unsaved_built_in_fallbacks() and (
+                draft is None or name not in draft.dirty_keys
+            ):
+                # The row reads "built-in": say how to keep the shown value.
+                validation = f"{validation}; {CONSOLE_PIN_BUILT_IN_HINT}"
+            return (
+                ("Focused setting", spec.label),
+                ("Purpose", spec.help),
+                ("Saved as", f"chat_defaults.{name}"),
+                ("Validation", validation),
+            )
         return (
             (
                 "Purpose",
@@ -10106,15 +11615,20 @@ class SettingsScreen(BaseAppScreen):
     def _refresh_console_behavior_field_guidance(self) -> None:
         if self._active_category_id() is not SettingsCategoryId.CONSOLE_BEHAVIOR:
             return
-        for index, (label, value) in enumerate(
+        shown, config_key = self._split_config_key_row(
             self._console_behavior_field_guidance_rows()
-        ):
+        )
+        # task-1716: compose-time rows fold via _detail_row; this in-place
+        # path must fold too or dotted keys break mid-word.
+        for index, (label, value) in enumerate(shown):
             self._set_static_text(
                 f"#settings-console-behavior-field-guide-{index}",
-                # task-1716: compose-time rows fold via _detail_row; this
-                # in-place path must fold too or dotted keys break mid-word.
                 f"{label}: {_fold_long_tokens(value)}",
             )
+        self._set_static_text(
+            "#settings-console-behavior-config-key-saved-as",
+            f"{CONFIG_KEY_ROW_LABEL}: {_fold_long_tokens(config_key)}",
+        )
 
     @staticmethod
     def _normalise_library_rag_int(value: object) -> int | str:
@@ -10586,10 +12100,12 @@ class SettingsScreen(BaseAppScreen):
             value,
             min_value=0.0,
             max_value=2.0,
-            label="Temperature",
+            label=MODEL_FIELD_LABELS["temperature"],
         )
         if normalized == "":
-            raise ValueError("Temperature must be between 0.0 and 2.0.")
+            raise ValueError(
+                f"{MODEL_FIELD_LABELS['temperature']} must be between 0.0 and 2.0."
+            )
         return float(normalized)
 
     def _normalise_console_default_top_p(self, value: object) -> float:
@@ -10597,10 +12113,12 @@ class SettingsScreen(BaseAppScreen):
             value,
             min_value=0.0,
             max_value=1.0,
-            label="Top P",
+            label=MODEL_FIELD_LABELS["top_p"],
         )
         if normalized == "":
-            raise ValueError("Top P must be between 0.0 and 1.0.")
+            raise ValueError(
+                f"{MODEL_FIELD_LABELS['top_p']} must be between 0.0 and 1.0."
+            )
         return float(normalized)
 
     @staticmethod
@@ -10610,7 +12128,7 @@ class SettingsScreen(BaseAppScreen):
             return ""
         if not text_value.isdecimal() or int(text_value) < 1:
             raise ValueError(
-                "Response max tokens must be a whole number of at least 1."
+                f"{MODEL_FIELD_LABELS['max_tokens']} must be a whole number of at least 1."
             )
         return int(text_value)
 
@@ -10960,6 +12478,13 @@ class SettingsScreen(BaseAppScreen):
                 ),
                 ("Pending outgoing", "none"),
             )
+        issue = self._manual_sync_setup_issue
+        if issue is not None and issue[0] == sync_scope:
+            return (
+                ("Manual sync status", "blocked"),
+                ("Manual sync preview", issue[1]),
+                ("Pending outgoing", "unknown"),
+            )
         try:
             preview = control.preview(
                 server_profile_id=server_profile_id,
@@ -11156,9 +12681,14 @@ class SettingsScreen(BaseAppScreen):
             self.app.call_from_thread(self._apply_manual_sync_rows, rows)
 
     @work(exclusive=True, group="settings-manual-sync-run")
-    async def _manual_sync_run_worker(self, run_token: int) -> None:
+    async def _manual_sync_run_worker(
+        self, run_token: int, *, prepare_notes_organization_only: bool = False
+    ) -> None:
         try:
-            await self._run_manual_sync_once()
+            if prepare_notes_organization_only:
+                await self._run_manual_sync_once(prepare_notes_organization_only=True)
+            else:
+                await self._run_manual_sync_once()
         finally:
             # task-1369: clear the in-flight guard (set by the confirm
             # callback) so later screen resumes refresh the rows again.
@@ -11168,51 +12698,14 @@ class SettingsScreen(BaseAppScreen):
             if run_token == self._manual_sync_run_token:
                 self._manual_sync_run_in_flight = False
 
-    async def _run_manual_sync_once(self) -> None:
-        control = getattr(self.app_instance, "manual_sync_control_service", None)
-        if control is None:
-            self._apply_manual_sync_rows(
-                (
-                    ("Manual sync status", "blocked"),
-                    ("Manual sync result", "Manual Sync control is not available."),
-                    ("Pending outgoing", "unknown"),
-                ),
-            )
-            return
-        active_workspace = self._active_workspace_record()
-        # TASK-32926: the principal scope reads the auth token, which can
-        # be an OS-keyring read -- never on the event loop.
-        sync_scope = await asyncio.to_thread(self._active_sync_scope, active_workspace)
-        server_profile_id = sync_scope["server_profile_id"]
-        if not server_profile_id:
-            self._apply_manual_sync_rows(
-                (
-                    ("Manual sync status", "blocked"),
-                    (
-                        "Manual sync result",
-                        "Manual Sync requires an active server profile.",
-                    ),
-                    ("Pending outgoing", "none"),
-                ),
-            )
-            return
-        try:
-            result = await control.run_once(
-                server_profile_id=server_profile_id,
-                authenticated_principal_id=sync_scope["authenticated_principal_id"],
-                workspace_scope=sync_scope["workspace_scope"],
-            )
-        except Exception as exc:
-            logger.warning("Settings manual sync run failed.", exc_info=True)
-            self._apply_manual_sync_rows(
-                (
-                    ("Manual sync status", "failed"),
-                    ("Manual sync result", f"Manual Sync failed: {type(exc).__name__}"),
-                    ("Pending outgoing", "unknown"),
-                ),
-            )
-            return
-        self._apply_manual_sync_result(result)
+    async def _run_manual_sync_once(
+        self, *, prepare_notes_organization_only: bool = False
+    ) -> None:
+        from ..Settings_Modules import manual_sync
+
+        await manual_sync.run_once(
+            self, prepare_notes_organization_only=prepare_notes_organization_only
+        )
 
     @staticmethod
     def _column_divider(identifier: str) -> Rule:
@@ -11541,7 +13034,7 @@ class SettingsScreen(BaseAppScreen):
         app_config: object | None = None,
         *,
         read_skill_trust: bool = True,
-    ) -> SettingsPrivacyPosture:
+    ) -> "SettingsPrivacyPosture":
         if app_config is None:
             app_config = getattr(self.app_instance, "app_config", {}) or {}
         trace_maintenance = None
@@ -11554,7 +13047,7 @@ class SettingsScreen(BaseAppScreen):
                 logger.warning(
                     "Unable to read content-free Console trace maintenance status."
                 )
-        return build_settings_privacy_posture(
+        return _settings_category_symbol("build_settings_privacy_posture")(
             app_config,
             skill_trust=self._skill_trust_posture(read_status=read_skill_trust),
             trace_maintenance=trace_maintenance,
@@ -11563,7 +13056,9 @@ class SettingsScreen(BaseAppScreen):
     def _privacy_posture_rows(
         self, app_config: object | None = None
     ) -> tuple[str, ...]:
-        return build_privacy_posture_rows(self._settings_privacy_posture(app_config))
+        return _settings_category_symbol("build_privacy_posture_rows")(
+            self._settings_privacy_posture(app_config)
+        )
 
     def _privacy_check_results(
         self, app_config: object | None = None
@@ -11571,7 +13066,7 @@ class SettingsScreen(BaseAppScreen):
         posture = self._settings_privacy_posture(app_config)
         return (
             "Privacy check: complete",
-            *build_privacy_posture_rows(posture),
+            *_settings_category_symbol("build_privacy_posture_rows")(posture),
             (
                 "Provider key source: "
                 f"environment {posture.provider_env_present} present / "
@@ -11608,23 +13103,13 @@ class SettingsScreen(BaseAppScreen):
     ) -> None:
         if token is not self._skill_trust_token:
             return  # a later Privacy render owns the row now
-        status = safe_skill_trust_status(trust.get("trust_status"))
+        status = _settings_category_symbol("safe_skill_trust_status")(
+            trust.get("trust_status")
+        )
         self._set_static_text(
             "#settings-privacy-skill-trust",
-            f"Skill trust: {skill_trust_display(status)}",
+            f"Skill trust: {_settings_category_symbol('skill_trust_display')(status)}",
         )
-
-    def _appearance_theme_summary(self) -> str:
-        app_config = getattr(self.app_instance, "app_config", {}) or {}
-        if not isinstance(app_config, Mapping):
-            return "Theme: default"
-        for section_name in ("appearance", "ui", "theme"):
-            section = app_config.get(section_name, {})
-            if isinstance(section, Mapping):
-                theme = section.get("theme") or section.get("name")
-                if theme:
-                    return f"Theme: {theme} from [{section_name}]"
-        return "Theme: default"
 
     def _set_static_text(self, selector: str, text: str) -> None:
         try:
@@ -11638,10 +13123,13 @@ class SettingsScreen(BaseAppScreen):
         Textual 8.x renders tooltips on hover only; mirroring the focused
         widget's tooltip text into the shell's focus-help line makes the
         same content reachable by Tab/j/k without a second display for
-        mouse users (the line only changes on focus, never on hover).
+        mouse users (the line only changes on focus, never on hover). Only
+        Settings' own controls: first-paint auto-focus or Tab can land on the
+        nav bar (capture finding 19); a resume no longer does (TASK-33007.11).
         """
         tooltip = getattr(widget, "tooltip", None)
-        text = str(tooltip).strip() if tooltip else ""
+        ours = any(n.id == "settings-shell" for n in getattr(widget, "ancestors", ()))
+        text = str(tooltip).strip() if tooltip and ours else ""
         self._set_static_text("#settings-focus-help", text)
 
     def _run_diagnostics_validation(self) -> None:
@@ -11683,11 +13171,8 @@ class SettingsScreen(BaseAppScreen):
                 None,
             )
 
-        validation_result = (
-            f"Config validation: valid - {redact_secret_text(validation.message)}\n{source}"
-            if validation.valid
-            else f"Config validation: invalid - {redact_secret_text(validation.message)}\n{source}"
-        )
+        word = "valid" if validation.valid else "invalid"
+        validation_result = f"Config validation: {word} - {redact_secret_text(validation.message)}\n{source}"
         if not validation.valid:
             return (
                 validation_result,
@@ -11704,7 +13189,9 @@ class SettingsScreen(BaseAppScreen):
                 None,
             )
         if isinstance(loaded, dict):
-            return validation_result, f"Config reload: loaded\n{source}", loaded
+            refreshed = refresh_runtime_config_from_cli_config().caches_reloaded  # TASK-35010: an in-place edit, read here off the UI thread
+            line = "Config reload: loaded" if refreshed else RELOAD_LISTS_NOT_REFRESHED
+            return validation_result, f"{line}\n{source}", loaded
         return (
             validation_result,
             f"Config reload: failed - loaded config was not a table\n{source}",
@@ -11718,7 +13205,7 @@ class SettingsScreen(BaseAppScreen):
         loaded_config: dict | None,
     ) -> None:
         if loaded_config is not None:
-            self.app_instance.app_config = loaded_config
+            self._adopt_config(loaded_config)
         self._diagnostics_validation_result = validation_result
         self._diagnostics_reload_result = reload_result
         self._set_static_text(
@@ -11759,30 +13246,39 @@ class SettingsScreen(BaseAppScreen):
         adapter = SettingsConfigAdapter()
         try:
             validation = adapter.validate_config_file(self._config_path())
+            loaded = adapter.load(force_reload=True) if validation.valid else None
         except Exception as exc:
             return f"Config reload: failed - {redact_secret_text(str(exc))}"
         if not validation.valid:
             return f"Config reload: failed - {redact_secret_text(validation.message)}"
-        try:
-            loaded = adapter.load(force_reload=True)
-        except Exception as exc:
-            return f"Config reload: failed - {redact_secret_text(str(exc))}"
         if isinstance(loaded, dict):
-            self.app_instance.app_config = loaded
-            return "Config reload: loaded"
+            refreshed = self._adopt_config(loaded, force=True)
+            return "Config reload: loaded" if refreshed else RELOAD_LISTS_NOT_REFRESHED
         return "Config reload: failed - loaded config was not a table"
 
-    def _raw_config_model(self) -> AdvancedConfigSettings:
+    def _raw_config_model(self) -> "AdvancedConfigSettings":
+
         if self._advanced_config_settings is None:
-            self._advanced_config_settings = AdvancedConfigSettings(
-                self._raw_config_changed,
-                lambda loaded: setattr(self.app_instance, "app_config", loaded),
+            self._advanced_config_settings = _settings_category_symbol('AdvancedConfigSettings')(
+                self._raw_config_changed, self._adopt_config
             )
         self._advanced_config_settings.changed = self._raw_config_changed
-        self._advanced_config_settings.applied = (
-            lambda loaded, owner=self.app_instance: setattr(owner, "app_config", loaded)
-        )
+        self._advanced_config_settings.applied = self._adopt_config
         return self._advanced_config_settings
+
+    def _adopt_config(self, loaded: dict, *, force: bool = False) -> bool:
+        """Install a config and its lists in place, so no picker rebuilds (TASK-35010);
+        ``force`` re-reads the file; False when that could not refresh the lists."""
+        from ...LLM_Provider_Catalog.model_discovery_persistence import (
+            refresh_providers_models,
+        )
+
+        self.app_instance.app_config = loaded
+        refreshed = refresh_providers_models(self.app_instance, force=force)
+        if self.is_attached:  # a popped screen stays is_mounted
+            self._sync_model_picker(self._provider_widget_value() or None, reload=True)
+            self._refresh_advanced()
+        return refreshed
 
     def _raw_config_changed(self) -> None:
         if not self.is_mounted:
@@ -11794,50 +13290,9 @@ class SettingsScreen(BaseAppScreen):
             self._refresh_category_button_label(category)
 
     def _provider_readiness_label(self) -> str:
-        resolved = self._resolve_provider_model_for_settings()
-        provider = str(resolved.provider or "not selected").strip()
-        model = str(resolved.model or "not selected").strip()
-        if provider and provider != "not selected":
-            return (
-                f"Provider readiness: {self._provider_display_name(provider)} / {model}"
-            )
-        return "Provider readiness: needs provider and model"
+        from ..Settings_Modules.readiness_lines import readiness_label
 
-    def _provider_overview_readiness_status(self) -> str:
-        """One-line send-path readiness verdict for the Overview status row.
-
-        TASK-31805: the Overview 'Status:' must reflect what an actual send
-        would do, never the mere presence of a provider/model name. Two
-        blockers are surfaced, in the SAME order the send path enforces them
-        (``build_console_settings_readiness``): the credential check first
-        (``get_provider_readiness`` / ``resolve_provider_api_key``), then a
-        selected model. Without the credential check a fresh no-key profile
-        read as usable ("Status: OpenAI / gpt-4o") while a send failed with
-        "OpenAI API Key is required but not found."; without the model check a
-        provider whose credential resolves but with no model selected would
-        still read "Ready" while the identity shows "not selected" and the
-        send gateway blocks with "Select a model before sending."
-
-        Returns:
-            "Ready" when a send would proceed, "Not ready: <reason>" when a
-            credential or model blocker applies, or "needs provider and model"
-            when no provider is selected yet.
-        """
-        resolved = self._resolve_provider_model_for_settings()
-        provider = str(resolved.provider or "").strip()
-        if not provider or provider == "not selected":
-            return "needs provider and model"
-        readiness = get_provider_readiness(
-            provider,
-            self._provider_readiness_app_config(),
-            background_credentials=True,
-        )
-        if not readiness.ready:
-            return f"Not ready: {readiness.reason}"
-        # Credential resolves (or is not required); a send still needs a model.
-        if normalize_console_model_value(resolved.model) is None:
-            return "Not ready: Select a model"
-        return "Ready"
+        return readiness_label(self)  # the pair and its word (TASK-33005.7)
 
     def _provider_draft(self) -> SettingsDraft | None:
         return self._settings_drafts.get(SettingsCategoryId.PROVIDERS_MODELS)
@@ -11892,12 +13347,11 @@ class SettingsScreen(BaseAppScreen):
         if provider_key != "qwencloud":
             return
         category = SettingsCategoryId.PROVIDERS_MODELS
+        current = self._provider_display_setting_values()  # before a draft exists
         draft = self._settings_drafts.setdefault(
             category, SettingsDraft(category=category)
         )
-        self._pin_provider_draft_selection(
-            draft, self._provider_setting_values_mapping()
-        )
+        self._pin_provider_draft_selection(draft, current)
         draft_key = self._provider_api_mode_draft_key(provider_key)
         original = draft.originals.get(
             draft_key, self._provider_saved_api_mode_value(provider_key)
@@ -11923,15 +13377,21 @@ class SettingsScreen(BaseAppScreen):
         draft = self._provider_draft()
         if draft is None:
             return {}, {}
-        excluded_key = (
+        excluding_key = provider_config_key(str(excluding_provider or ""))
+        excluded_keys = {
             self._provider_api_mode_draft_key(excluding_provider)
-            if provider_config_key(str(excluding_provider or "")) == "qwencloud"
-            else ""
-        )
+            if excluding_key == "qwencloud"
+            else "",
+            # TASK-34201: Anthropic's sign-in choice is provider-scoped too.
+            self._provider_auth_source_draft_key(excluding_provider)
+            if excluding_key == "anthropic"
+            else "",
+        }
         values = {
             key: value
             for key, value in draft.values.items()
-            if key.startswith("provider_api_mode:") and key != excluded_key
+            if key.startswith(("provider_api_mode:", "provider_auth_source:"))
+            and key not in excluded_keys
         }
         originals = {
             key: value for key, value in draft.originals.items() if key in values
@@ -11964,35 +13424,108 @@ class SettingsScreen(BaseAppScreen):
         except ChatConfigurationError:
             return Select.NULL, False
 
+    @staticmethod
+    def _provider_auth_source_draft_key(provider: object) -> str:
+        """Return the provider-scoped draft key for Anthropic's sign-in choice."""
+        return f"provider_auth_source:{provider_config_key(str(provider or ''))}"
+
+    def _provider_saved_auth_source(self, provider: object) -> str:
+        """Return the saved sign-in choice; only Anthropic has one (TASK-34201)."""
+        # Readiness's own test (TASK-42478 review), so the two cannot drift.
+        subscribed = uses_claude_subscription(
+            str(provider or ""), self._app_config_mapping()
+        )
+        return _anthropic_auth_sources()[1 if subscribed else 0]
+
+    def _provider_auth_readiness_config(self, provider: object) -> Mapping[str, object]:
+        """Return readiness config with Anthropic's unsaved sign-in choice applied.
+
+        The credential status, placeholder, key status and the subscription
+        poller read this, so an unsaved choice shows at once and a cold
+        subscription check is followed to completion (Qodo #2990). The
+        saved-key check reads the table instead (``provider_credential_source``).
+
+        Args:
+            provider: The provider the panel shows.
+
+        Returns:
+            The saved config, or a copy with the choice overlaid.
+        """
+        config = self._provider_readiness_app_config()
+        if provider_config_key(str(provider or "")) != "anthropic":
+            return config
+        value = self._provider_auth_source_value(provider)
+        if value == self._provider_saved_auth_source(provider):
+            return config
+        save_key, _config = self._provider_config_entry(str(provider))
+        return overlay_provider_draft_config(
+            config,
+            provider_save_key=save_key or "anthropic",
+            endpoint_key=self._provider_endpoint_setting_key(str(provider)),
+            draft_endpoint=None,
+            draft_env_var=None,
+            draft_api_key=None,
+            draft_auth_source=value,
+        )
+
+    def _provider_auth_source_value(self, provider: object) -> str:
+        """Resolve Anthropic's sign-in choice from the draft, then saved config."""
+        if provider_config_key(str(provider or "")) != "anthropic":
+            return _anthropic_auth_sources()[0]
+        draft = self._provider_draft()
+        draft_key = self._provider_auth_source_draft_key("anthropic")
+        if draft is not None and draft_key in draft.values:
+            return str(draft.values[draft_key])
+        return self._provider_saved_auth_source("anthropic")
+
+    def _stage_provider_auth_source(self, provider: object, value: str) -> None:
+        """Stage Anthropic's sign-in choice as an ordinary unsaved edit."""
+        if provider_config_key(str(provider or "")) != "anthropic":
+            return
+        category = SettingsCategoryId.PROVIDERS_MODELS
+        current = self._provider_display_setting_values()  # before a draft exists
+        draft = self._settings_drafts.setdefault(
+            category, SettingsDraft(category=category)
+        )
+        self._pin_provider_draft_selection(draft, current)
+        draft_key = self._provider_auth_source_draft_key("anthropic")
+        original = draft.originals.get(
+            draft_key, self._provider_saved_auth_source("anthropic")
+        )
+        draft.set_value(draft_key, original, value)
+        if value == original:
+            draft.values.pop(draft_key, None)
+            draft.originals.pop(draft_key, None)
+        if not draft.is_dirty:
+            self._settings_drafts.pop(category, None)
+        self._mark_provider_test_result_stale()
+
     def _resolve_provider_model_for_settings(self):
         draft = self._provider_draft()
-        settings_provider = (
-            draft.values["provider"]
-            if draft is not None and "provider" in draft.values
-            else None
-        )
-        settings_model = (
-            draft.values["model"]
-            if draft is not None and "model" in draft.values
-            else None
-        )
+        staged = draft.values if draft is not None else {}
         resolved = resolve_effective_provider_model(
             self._chat_defaults(),
-            settings_provider=settings_provider,
-            settings_model=settings_model,
+            settings_provider=staged.get("provider"),
+            settings_model=staged.get("model"),
         )
-        if (
-            draft is not None
-            and "model" in draft.values
-            and not str(draft.values.get("model") or "").strip()
-        ):
-            return EffectiveProviderModel(
-                provider=resolved.provider,
-                model="",
-                provider_source=resolved.provider_source,
-                model_source="settings_draft",
-            )
+        if "model" in staged and not str(staged.get("model") or "").strip():
+            resolved = replace(resolved, model="", model_source="settings_draft")
         return resolved
+
+    def _provider_selection_source(self, key: str, shown: object) -> str:
+        """Name the shown provider's or model's source: "chat_defaults" when it
+        is the saved default's, else "settings_draft" beside a draft Save
+        writes it with or "navigation" in a linked form. Save writes the pair
+        only with a connection edit (its setup mutation): Sign in with, API
+        mode or a model default alone leaves the default where it is."""
+        saved = getattr(resolve_effective_provider_model(self._chat_defaults()), key)
+        normal = provider_config_key if key == "provider" else str.strip
+        if normal(str(shown or "")) == normal(str(saved or "")):
+            return "chat_defaults"
+        draft = self._provider_draft()
+        connection = {"provider", "model", "endpoint", "api_key", "credential_env_var"}
+        written = draft is not None and draft.dirty_keys & connection
+        return "settings_draft" if written else "navigation"
 
     def _provider_loaded_setting_values(self) -> dict[str, object]:
         resolved = resolve_effective_provider_model(self._chat_defaults())
@@ -12005,7 +13538,6 @@ class SettingsScreen(BaseAppScreen):
         self, provider: str, model: str
     ) -> dict[str, object]:
         """Read dependent fields from the provider/model that owns the form."""
-        profile = self._provider_model_profile(provider, model)
         return {
             "provider": provider,
             "model": model,
@@ -12013,25 +13545,33 @@ class SettingsScreen(BaseAppScreen):
             "api_key": "",
             "credential_env_var": self._provider_credential_env_var(provider),
             "api_mode": self._provider_saved_api_mode_value(provider),
+            "auth_source": self._provider_saved_auth_source(provider),
             "model_context_window": self._provider_model_context_window(provider, model)
             or "",
-            "model_profile_temperature": profile.get("temperature", ""),
-            "model_profile_top_p": profile.get("top_p", ""),
-            "model_profile_min_p": profile.get("min_p", ""),
-            "model_profile_top_k": profile.get("top_k", ""),
-            "model_profile_max_tokens": profile.get("max_tokens", ""),
-            "model_profile_seed": profile.get("seed", ""),
-            "model_profile_presence_penalty": profile.get("presence_penalty", ""),
-            "model_profile_frequency_penalty": profile.get("frequency_penalty", ""),
-            "model_profile_reasoning_effort": profile.get("reasoning_effort", ""),
-            "model_profile_reasoning_summary": profile.get("reasoning_summary", ""),
-            "model_profile_verbosity": profile.get("verbosity", ""),
-            "model_profile_thinking_effort": profile.get("thinking_effort", ""),
-            "model_profile_thinking_budget_tokens": profile.get(
-                "thinking_budget_tokens", ""
-            ),
-            "model_profile_streaming": profile.get("streaming", ""),
+            **self._model_profile_values(provider, model),
         }
+
+    def _model_profile_values(self, provider: str, model: str) -> dict[str, object]:
+        """Read the pair's model defaults as a new chat reads them (TASK-33007.7).
+
+        The default chain's own coercion (``model_default_value``), as Console
+        Behavior reads its twin rows, so a row never shows a value a new chat
+        ignores or misses one it takes (``streaming = "0"`` is Off).
+
+        Args:
+            provider: The provider the card holds.
+            model: The default model the card holds.
+
+        Returns:
+            ``{draft key: value}``, ``""`` where the profile holds no usable
+            value.
+        """
+        profile = self._provider_model_profile(provider, model)
+        values: dict[str, object] = {}
+        for key, name in PROVIDER_MODEL_PROFILE_FIELD_KEYS.items():
+            value = model_default_value(profile, name)
+            values[key] = "" if value is None else value
+        return values
 
     def _provider_setting_values(self) -> dict[str, object]:
         resolved = self._resolve_provider_model_for_settings()
@@ -12047,6 +13587,7 @@ class SettingsScreen(BaseAppScreen):
             for key, value in loaded.items()
         }
         values["api_mode"] = self._provider_api_mode_value(values.get("provider"))
+        values["auth_source"] = self._provider_auth_source_value(values.get("provider"))
         return values
 
     def _provider_setting_values_mapping(self) -> Mapping[str, object]:
@@ -12054,17 +13595,15 @@ class SettingsScreen(BaseAppScreen):
         return values if isinstance(values, Mapping) else {}
 
     def _provider_display_setting_values(self) -> dict[str, object]:
-        """Return provider values for rendering without staging navigation context."""
+        """Return values to render, staging no draft; a no-model route resolves once."""
         values = dict(self._provider_setting_values_mapping())
         if self._provider_draft() is not None or not self._navigation_provider:
             return values
         provider = self._navigation_provider
-        model = (
-            str(self._navigation_model or "").strip()
-            if self._navigation_model_is_explicit
-            else str(values.get("model") or "").strip()
-        )
-        profile = self._provider_model_profile(provider, model)
+        from ..Settings_Modules.provider_return import routed_model
+
+        # The model _apply_navigation_provider_context puts in the field.
+        model = routed_model(self, values)  # never another provider's; resolves once
         display_values = dict(values)
         display_values.update(
             {
@@ -12077,22 +13616,7 @@ class SettingsScreen(BaseAppScreen):
                     provider, model
                 )
                 or "",
-                "model_profile_temperature": profile.get("temperature", ""),
-                "model_profile_top_p": profile.get("top_p", ""),
-                "model_profile_min_p": profile.get("min_p", ""),
-                "model_profile_top_k": profile.get("top_k", ""),
-                "model_profile_max_tokens": profile.get("max_tokens", ""),
-                "model_profile_seed": profile.get("seed", ""),
-                "model_profile_presence_penalty": profile.get("presence_penalty", ""),
-                "model_profile_frequency_penalty": profile.get("frequency_penalty", ""),
-                "model_profile_reasoning_effort": profile.get("reasoning_effort", ""),
-                "model_profile_reasoning_summary": profile.get("reasoning_summary", ""),
-                "model_profile_verbosity": profile.get("verbosity", ""),
-                "model_profile_thinking_effort": profile.get("thinking_effort", ""),
-                "model_profile_thinking_budget_tokens": profile.get(
-                    "thinking_budget_tokens", ""
-                ),
-                "model_profile_streaming": profile.get("streaming", ""),
+                **self._model_profile_values(provider, model),
             }
         )
         return display_values
@@ -12106,12 +13630,28 @@ class SettingsScreen(BaseAppScreen):
             str(model or "").strip(),
         )
 
-    def _provider_model_context_window_status(
+    def _context_window_row_copy(
         self, provider: str, model: str, value: object | None = None
-    ) -> str:
+    ) -> tuple[str, str]:
+        """Say the Context window row's Source word and one-line help.
+
+        Captures review note 11: the row reads Label | field | Source word |
+        help like Model defaults' rows; the long explanation is the focused
+        field guide's.
+
+        Args:
+            provider: The provider the card holds.
+            model: The default model the card holds.
+            value: The field's shown value; ``None`` reads the saved one.
+
+        Returns:
+            ``(Source word, help)``: "detected", "saved in config" (an
+            override), "edited *" (staged) or "not set" (unknown: the size
+            the Console assumes, or that it reads the size from the server).
+        """
         model_id = str(model or "").strip()
         if not model_id:
-            return "Choose a model to inspect its context window."
+            return "", "choose a model first"
         state = model_context_window_state(
             self._app_config_mapping(), provider, model_id
         )
@@ -12120,26 +13660,41 @@ class SettingsScreen(BaseAppScreen):
             tokens = int(str(window).strip())
         except (TypeError, ValueError):
             tokens = 0
+        # A staged Reset is an edit even when the override equals the
+        # detected size and the number shown does not change.
+        edited = tokens != (state.effective_tokens or 0) or bool(
+            self._provider_draft_value("model_context_window_reset")
+        )
+        if tokens <= 0 and not edited and state.server_reported:
+            return "not set", state.unknown_copy  # no assumed size is true
+        if tokens <= 0 and not edited and state.assumed_tokens:
+            return "not set", f"{state.unknown_copy} · budgets use it until set"
         if tokens <= 0:
-            return (
-                "Context window unknown. Enter the provider's documented token "
-                "limit so Automatic conversation budgets can be verified."
-            )
-        if value is not None and tokens != state.effective_tokens:
-            detected = (
-                f"{state.detected_tokens:,}"
-                if state.detected_tokens is not None
-                else "unknown"
-            )
-            return f"Override staged: {tokens:,} tokens. Detected: {detected}."
+            return ("edited *" if edited else "not set"), CONTEXT_WINDOW_REQUIRED_HELP
+        detected = (
+            f"detected {state.detected_tokens:,}"
+            if state.detected_tokens is not None
+            else "nothing detected"
+        )
+        if edited:
+            return "edited *", detected
         if state.has_configured_override:
-            detected = (
-                f"{state.detected_tokens:,}"
-                if state.detected_tokens is not None
-                else "unknown"
-            )
-            return f"Configured override: {tokens:,} tokens. Detected: {detected}."
-        return f"Detected context window: {tokens:,} tokens."
+            return "saved in config", f"override · {detected}"
+        return "detected", CONTEXT_WINDOW_HELP
+
+    def _show_context_window_row(
+        self, provider: str, model: str, value: object
+    ) -> None:
+        """Re-say the Context window row's Source word and help for ``value``.
+
+        Args:
+            provider: The provider the card holds.
+            model: The default model the card holds.
+            value: The field's shown value.
+        """
+        word, help_line = self._context_window_row_copy(provider, model, value)
+        self._set_static_text("#settings-model-context-window-source", word)
+        self._set_static_text("#settings-model-context-window-status", help_line)
 
     def _clear_navigation_provider_context(self) -> None:
         self._navigation_provider = None
@@ -12154,34 +13709,37 @@ class SettingsScreen(BaseAppScreen):
         draft = self._provider_draft()
         if draft is None:
             return ()
+        # Table fields take their labels from the one field table (TASK-33002.1).
         labels = {
             "provider": "Provider",
             "model": "Model",
-            "endpoint": "Endpoint",
+            "endpoint": MODEL_FIELD_LABELS["endpoint"],
             "api_key": "API key",
-            "credential_env_var": "Credential environment variable",
+            "credential_env_var": "Env var",
             "model_context_window": "Model context window",
             "model_context_window_reset": "Model context window",
-            "model_profile_temperature": "Temperature",
-            "model_profile_top_p": "Top P",
-            "model_profile_min_p": "Min P",
-            "model_profile_top_k": "Top K",
-            "model_profile_max_tokens": "Max tokens",
-            "model_profile_seed": "Seed",
-            "model_profile_presence_penalty": "Presence penalty",
-            "model_profile_frequency_penalty": "Frequency penalty",
-            "model_profile_reasoning_effort": "Reasoning effort",
-            "model_profile_reasoning_summary": "Reasoning summary",
-            "model_profile_verbosity": "Verbosity",
-            "model_profile_thinking_effort": "Thinking effort",
-            "model_profile_thinking_budget_tokens": "Thinking budget",
-            "model_profile_streaming": "Streaming",
+            **{
+                draft_key: MODEL_FIELD_LABELS[name]
+                for draft_key, name in PROVIDER_MODEL_PROFILE_FIELD_KEYS.items()
+            },
+        }
+        # A linked form's pin, when Save writes it (a connection edit).
+        pinned = {
+            key
+            for key in ("provider", "model")
+            if key in draft.values
+            and self._provider_selection_source(key, draft.values[key])
+            == "settings_draft"
         }
         names: list[str] = []
-        for key in sorted(draft.dirty_keys):
+        # Provider, then Model, as the card reads; the rest alphabetically.
+        lead = {"provider": 0, "model": 1}
+        for key in sorted(draft.dirty_keys | pinned, key=lambda k: (lead.get(k, 2), k)):
             label = labels.get(key)
             if label is None and key.startswith("provider_api_mode:"):
                 label = "API mode"
+            if label is None and key.startswith("provider_auth_source:"):
+                label = "Sign in with"
             if label is not None and label not in names:
                 names.append(label)
         return tuple(names)
@@ -12202,13 +13760,14 @@ class SettingsScreen(BaseAppScreen):
         fields = self._provider_return_dirty_field_names()
         if not fields:
             return "No existing provider changes."
-        return f"Existing unsaved changes: {', '.join(fields)}."
+        return f"Unsaved changes: {', '.join(fields)}."  # this visit's too
 
     def _provider_navigation_conflict_copy(self) -> str:
         target = self._provider_navigation_conflict_target
         if target is None:
             return "No provider navigation conflict."
-        provider = self._provider_display_name(target.provider) or target.provider
+        # The summary is a literal Static: the plain name, never the escaped one.
+        provider = self._provider_display_label(target.provider) or target.provider
         fields = self._provider_return_dirty_field_names()
         dirty_copy = ", ".join(fields) if fields else "provider settings"
         return (
@@ -12225,29 +13784,15 @@ class SettingsScreen(BaseAppScreen):
         )
         return f"Discard changes and configure {provider}"
 
-    def _provider_return_continuation_copy(self) -> str:
-        if self._provider_return_outcome is ConversationSettingsReturnOutcome.CREDENTIAL_SAVED:
-            return (
-                "Credential saved. Return to Conversation settings to check "
-                "readiness; provider acceptance is not yet verified."
-            )
-        if (
-            self._provider_return_outcome
-            is ConversationSettingsReturnOutcome.PROVIDER_SETTINGS_SAVED
-        ):
-            return (
-                "Provider settings saved. Return to Conversation settings to check "
-                "readiness; generation is not yet verified."
-            )
-        return "Provider settings handoff is inactive."
+    def _provider_return_destination(self) -> str:
+        """Where the return goes: a recovery's Console chat, or Chat settings."""
+        target = self._provider_return_target
+        return "Chat settings" if target is None else target.destination
 
     def _provider_can_return_without_saving(self) -> bool:
-        return bool(
-            self._provider_return_target is not None
-            and self._provider_navigation_conflict_target is None
-            and self._provider_return_outcome is None
-            and self._provider_same_target_has_draft()
-        )
+        from ..Settings_Modules.provider_return import can_return_without_saving
+
+        return can_return_without_saving(self)
 
     def _provider_return_actions_disabled(self) -> bool:
         """Return whether confirmation or committed navigation owns the return."""
@@ -12259,6 +13804,7 @@ class SettingsScreen(BaseAppScreen):
 
     def _update_provider_return_widgets(self) -> None:
         """Refresh the bounded handoff regions without recomposing provider inputs."""
+        from ..Settings_Modules import provider_return
 
         try:
             existing = self.query_one(
@@ -12271,26 +13817,29 @@ class SettingsScreen(BaseAppScreen):
             self.query_one(
                 "#settings-provider-navigation-conflict-summary", Static
             ).update(self._provider_navigation_conflict_copy())
-            self.query_one("#settings-provider-conflict-discard", Button).label = (
-                self._provider_conflict_discard_label()
-            )
+            self.query_one(
+                "#settings-provider-conflict-discard", Button
+            ).label = self._provider_conflict_discard_label()
             continuation = self.query_one("#settings-provider-return-continuation")
-            continuation.display = self._provider_return_outcome is not None
+            continuation.display = provider_return.return_outcome(self) is not None
             self.query_one(
                 "#settings-provider-return-continuation-status", Static
-            ).update(self._provider_return_continuation_copy())
-            self.query_one("#settings-provider-return", Button).disabled = (
-                self._provider_return_actions_disabled()
-            )
+            ).update(provider_return.continuation_copy(self))
             self.query_one(
                 "#settings-provider-return-without-save", Button
             ).display = self._provider_can_return_without_saving()
             self.query_one(
                 "#settings-provider-return-without-save", Button
             ).disabled = self._provider_return_actions_disabled()
-            self.query_one("#settings-provider-conflict-return", Button).disabled = (
-                self._provider_return_actions_disabled()
-            )
+            # The target can change kind without a recompose: relabel both returns.
+            label = escape_markup(f"Return to {self._provider_return_destination()}")
+            for selector in (
+                "#settings-provider-return",
+                "#settings-provider-conflict-return",
+            ):
+                button = self.query_one(selector, Button)
+                button.label = label
+                button.disabled = self._provider_return_actions_disabled()
         except QueryError:
             return
 
@@ -12315,7 +13864,14 @@ class SettingsScreen(BaseAppScreen):
 
     def _claim_provider_return_intent(
         self,
-    ) -> tuple[PendingHandoffStore, HandoffClaim, ConversationSettingsReturnIntent] | None:
+    ) -> (
+        tuple[
+            PendingHandoffStore,
+            HandoffClaim,
+            ConversationSettingsReturnIntent | ConsoleProviderReturnIntent,
+        ]
+        | None
+    ):
         target = self._provider_return_target
         store = getattr(self.app_instance, "pending_handoffs", None)
         if target is None or not isinstance(store, PendingHandoffStore):
@@ -12323,10 +13879,9 @@ class SettingsScreen(BaseAppScreen):
         claim = store.claim(HandoffChannel.CONVERSATION_SETTINGS_RETURN)
         if claim is None:
             return None
-        if (
-            claim.revision != target.return_revision
-            or type(claim.value) is not ConversationSettingsReturnIntent
-        ):
+        # The exact revision and the exact kind: the modal's intent for its
+        # own target, or the Console intent of the chat the target names.
+        if claim.revision != target.return_revision or not target.matches(claim.value):
             store.release(claim)
             return None
         return store, claim, claim.value
@@ -12356,17 +13911,14 @@ class SettingsScreen(BaseAppScreen):
         claimed = self._claim_provider_return_intent()
         if claimed is None:
             self.app.notify(
-                "Conversation settings return is no longer available.",
+                f"{self._provider_return_destination()} return is no longer available.",
                 severity="warning",
+                markup=False,
             )
             self._settle_provider_return_state()
             return False
         store, claim, intent = claimed
-        target = ConsoleSettingsReturnTarget(
-            **intent.to_context(),
-            return_revision=claim.revision,
-            outcome=outcome,
-        )
+        target = intent.return_target(claim.revision, outcome)
         if not store.release(claim):
             self._settle_provider_return_state()
             return False
@@ -12422,11 +13974,14 @@ class SettingsScreen(BaseAppScreen):
         return float(text)
 
     def _normalise_model_profile_temperature(self, value: object) -> float | str:
+        # Capture finding 11: the provider's own range (Anthropic's is 0-1).
+        provider = provider_config_key(self._provider_widget_value())
+        low, high = temperature_range(provider)
         return self._normalise_optional_float(
             value,
-            min_value=0.0,
-            max_value=2.0,
-            label="Temperature",
+            min_value=low,
+            max_value=high,
+            label=MODEL_FIELD_LABELS["temperature"],
         )
 
     def _normalise_model_profile_top_p(self, value: object) -> float | str:
@@ -12434,7 +13989,7 @@ class SettingsScreen(BaseAppScreen):
             value,
             min_value=0.0,
             max_value=1.0,
-            label="Top P",
+            label=MODEL_FIELD_LABELS["top_p"],
         )
 
     def _normalise_model_profile_min_p(self, value: object) -> float | str:
@@ -12442,7 +13997,7 @@ class SettingsScreen(BaseAppScreen):
             value,
             min_value=0.0,
             max_value=1.0,
-            label="Min P",
+            label=MODEL_FIELD_LABELS["min_p"],
         )
 
     def _normalise_optional_int(
@@ -12460,13 +14015,15 @@ class SettingsScreen(BaseAppScreen):
         return int(text)
 
     def _normalise_model_profile_top_k(self, value: object) -> int | str:
-        return self._normalise_optional_int(value, min_value=0, label="Top K")
+        return self._normalise_optional_int(
+            value, min_value=0, label=MODEL_FIELD_LABELS["top_k"]
+        )
 
     def _normalise_model_profile_max_tokens(self, value: object) -> int | str:
         return self._normalise_optional_int(
             value,
             min_value=1,
-            label="Response max tokens",
+            label=MODEL_FIELD_LABELS["max_tokens"],
         )
 
     def _normalise_model_context_window(self, value: object) -> int | str:
@@ -12475,14 +14032,16 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _normalise_model_profile_seed(self, value: object) -> int | str:
-        return self._normalise_optional_int(value, min_value=0, label="Seed")
+        return self._normalise_optional_int(
+            value, min_value=0, label=MODEL_FIELD_LABELS["seed"]
+        )
 
     def _normalise_model_profile_presence_penalty(self, value: object) -> float | str:
         return self._normalise_optional_float(
             value,
             min_value=-2.0,
             max_value=2.0,
-            label="Presence penalty",
+            label=MODEL_FIELD_LABELS["presence_penalty"],
         )
 
     def _normalise_model_profile_frequency_penalty(self, value: object) -> float | str:
@@ -12490,7 +14049,7 @@ class SettingsScreen(BaseAppScreen):
             value,
             min_value=-2.0,
             max_value=2.0,
-            label="Frequency penalty",
+            label=MODEL_FIELD_LABELS["frequency_penalty"],
         )
 
     @staticmethod
@@ -12510,28 +14069,28 @@ class SettingsScreen(BaseAppScreen):
         return self._normalise_optional_choice(
             value,
             allowed=REASONING_EFFORT_OPTIONS,
-            label="Reasoning effort",
+            label=MODEL_FIELD_LABELS["reasoning_effort"],
         )
 
     def _normalise_model_profile_reasoning_summary(self, value: object) -> str:
         return self._normalise_optional_choice(
             value,
             allowed=REASONING_SUMMARY_OPTIONS,
-            label="Reasoning summary",
+            label=MODEL_FIELD_LABELS["reasoning_summary"],
         )
 
     def _normalise_model_profile_verbosity(self, value: object) -> str:
         return self._normalise_optional_choice(
             value,
             allowed=VERBOSITY_OPTIONS,
-            label="Verbosity",
+            label=MODEL_FIELD_LABELS["verbosity"],
         )
 
     def _normalise_model_profile_thinking_effort(self, value: object) -> str:
         return self._normalise_optional_choice(
             value,
             allowed=THINKING_EFFORT_OPTIONS,
-            label="Thinking effort",
+            label=MODEL_FIELD_LABELS["thinking_effort"],
         )
 
     def _normalise_model_profile_thinking_budget_tokens(
@@ -12540,7 +14099,7 @@ class SettingsScreen(BaseAppScreen):
         return self._normalise_optional_int(
             value,
             min_value=1024,
-            label="Thinking budget tokens",
+            label=MODEL_FIELD_LABELS["thinking_budget_tokens"],
         )
 
     @staticmethod
@@ -12558,20 +14117,10 @@ class SettingsScreen(BaseAppScreen):
         raise ValueError("Streaming must be true or false.")
 
     @staticmethod
-    def _provider_supports_openai_reasoning(provider: object) -> bool:
-        return (
-            provider_config_key(str(provider or "")) in OPENAI_REASONING_PROVIDER_KEYS
-        )
-
-    @staticmethod
-    def _provider_supports_reasoning_effort(provider: object) -> bool:
-        return (
-            provider_config_key(str(provider or "")) in REASONING_EFFORT_PROVIDER_KEYS
-        )
-
-    @staticmethod
     def _model_profile_reasoning_effort_options(
-        provider: object, model: object
+        provider: object,
+        model: object,
+        app_config: Mapping[str, object] | None = None,
     ) -> tuple[str, ...]:
         # TASK-19170: derive the curated lists from the 18803 request-side
         # family predicates -- the same gates the builders enforce -- so a
@@ -12585,66 +14134,103 @@ class SettingsScreen(BaseAppScreen):
             return KIMI_REASONING_EFFORT_SELECT_OPTIONS
         if provider_key == "zai" and zai_model_supports_reasoning_effort(model_key):
             return GLM_REASONING_EFFORT_SELECT_OPTIONS
-        return REASONING_EFFORT_SELECT_OPTIONS
-
-    @staticmethod
-    def _provider_supports_anthropic_thinking(provider: object) -> bool:
-        return (
-            provider_config_key(str(provider or "")) in ANTHROPIC_THINKING_PROVIDER_KEYS
+        # TASK-33002.1: never offer a level the local request silently drops.
+        return reasoning_effort_values_sent(
+            str(provider or ""), REASONING_EFFORT_SELECT_OPTIONS, app_config
         )
 
-    def _model_profile_field_supported(self, provider: object, draft_key: str) -> bool:
-        if draft_key == "model_profile_reasoning_effort":
-            return self._provider_supports_reasoning_effort(provider)
-        if draft_key in OPENAI_REASONING_PROFILE_FIELD_KEYS:
-            return self._provider_supports_openai_reasoning(provider)
-        if draft_key in ANTHROPIC_THINKING_PROFILE_FIELD_KEYS:
-            return self._provider_supports_anthropic_thinking(provider)
-        return True
+    def _model_profile_enum_options(
+        self, provider: object, model: object, draft_key: str, saved: object
+    ) -> list[tuple[str, str]]:
+        """Return the (label, value) options of a model-default enum Select.
+
+        The one list for compose, sync and Revert. A saved reasoning level
+        that the provider's narrowed list no longer offers stays as a
+        labelled option: without it Revert raised InvalidSelectValueError
+        and an unrelated Save deleted the value (TASK-33002 final review C1).
+        """
+        if draft_key != "model_profile_reasoning_effort":
+            return [
+                (value, value)
+                for value in CLOSED_ENUM_SELECT_OPTIONS[
+                    PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
+                ]
+            ]
+        offered = self._model_profile_reasoning_effort_options(
+            provider, model, self._app_config_mapping()
+        )
+        options = [(value, value) for value in offered]
+        saved_text = str(saved or "").strip()
+        if saved_text in REASONING_EFFORT_OPTIONS - {""} - set(offered):
+            options.append((f"{saved_text} (not supported here)", saved_text))
+        return options
+
+    def _unshown_model_profile_choice(
+        self, provider: str, model: str, draft_key: str
+    ) -> object | None:
+        """Return a saved model-default choice its Select has no option for.
+
+        A hand-edited ``reasoning_effort = "High"`` shows as a blank Select,
+        yet a new chat takes "High"; the row names it, a blank Select over it
+        is no edit, and Save keeps it, as Console Behavior's fallbacks do.
+
+        Args:
+            provider: The provider the card holds.
+            model: The default model the card holds.
+            draft_key: The field's draft key, e.g. ``"model_profile_verbosity"``.
+
+        Returns:
+            The saved value as a new chat reads it, or ``None`` when the
+            field is no closed choice, nothing usable is saved (a ``1`` a new
+            chat ignores), or an option shows it.
+        """
+        name = PROVIDER_MODEL_PROFILE_FIELD_KEYS.get(draft_key)
+        if name not in CLOSED_ENUM_SELECT_OPTIONS:
+            return None
+        saved = model_default_value(self._provider_model_profile(provider, model), name)
+        if saved is None:
+            return None
+        options = self._model_profile_enum_options(provider, model, draft_key, saved)
+        allowed = tuple(value for _label, value in options)
+        if self._select_option_value(saved, allowed) is not Select.NULL:
+            return None
+        return saved
+
+    def _model_profile_field_supported(
+        self, provider: object, draft_key: str, model: object
+    ) -> bool:
+        """Whether the provider+model request carries this model-default row.
+
+        TASK-33001.2: a thin draft-key adapter over the one field-support
+        decision (``supported_generation_fields``) the Console shares. The
+        config carries the ADR-343 registry, so a ``custom-ep`` id is decided
+        as its entry's family, as the Console rebase decides it.
+        """
+        return PROVIDER_MODEL_PROFILE_FIELD_KEYS[
+            draft_key
+        ] in supported_generation_fields(
+            str(provider or ""),
+            str(model or "").strip() or None,
+            self._app_config_mapping(),
+        )
 
     def _unsupported_model_profile_placeholder(self, provider: object) -> str:
-        provider_label = self._provider_display_name(str(provider or "").strip())
+        # A literal guide row: the plain name.
+        provider_label = self._provider_display_label(str(provider or "").strip())
         if not provider_label:
             provider_label = "this provider"
         return f"Unavailable for {provider_label}"
-
-    def _model_profile_input_placeholder(self, provider: object, draft_key: str) -> str:
-        if not self._model_profile_field_supported(provider, draft_key):
-            return self._unsupported_model_profile_placeholder(provider)
-        return MODEL_PROFILE_INPUT_PLACEHOLDERS[draft_key]
 
     def _model_profile_input_value(
         self,
         provider: object,
         draft_key: str,
+        model: object,
         value: object,
     ) -> str:
-        if not self._model_profile_field_supported(provider, draft_key):
+        if not self._model_profile_field_supported(provider, draft_key, model):
             return ""
         return self._profile_input_value(value)
-
-    def _provider_generation_support_copy(self, provider: object) -> str:
-        """Summarize gated generation controls in one line (task-189).
-
-        Instead of rendering rows of "Unavailable for <provider>" placeholder
-        fields, the Generation defaults disclosure shows this single summary
-        and hides the dead rows entirely.
-
-        Returns:
-            Copy such as ``"Reasoning/Thinking controls: unavailable for
-            llama.cpp."`` or ``""`` when every gated control is available.
-        """
-        provider_label = self._provider_display_name(str(provider or "").strip())
-        if not provider_label:
-            provider_label = "this provider"
-        unavailable: list[str] = []
-        if not self._provider_supports_reasoning_effort(provider):
-            unavailable.append("Reasoning")
-        if not self._provider_supports_anthropic_thinking(provider):
-            unavailable.append("Thinking")
-        if not unavailable:
-            return ""
-        return f"{'/'.join(unavailable)} controls: unavailable for {provider_label}."
 
     @staticmethod
     def _gated_profile_row_classes(supported: bool) -> str:
@@ -12652,6 +14238,41 @@ class SettingsScreen(BaseAppScreen):
         if supported:
             return "settings-input-row"
         return "settings-input-row settings-gated-profile-hidden"
+
+    def _model_profile_input_for_save(
+        self,
+        profile: Mapping[str, object],
+        name: str,
+        normalizer: Callable[[object], object],
+    ) -> object:
+        """Read one Model defaults Input for Save, keeping a refused saved value.
+
+        Text repeating a saved value its normaliser refuses (a hand-edited
+        ``seed = -1``, shown as a new chat reads it) is no edit, as its
+        staging already says, so Save keeps that value instead of refusing
+        the whole category over a row the user never touched (TASK-33007.7).
+
+        Args:
+            profile: The saved profile of the pair being saved.
+            name: The field-table name, e.g. ``"seed"``.
+            normalizer: The field's ``_normalise_model_profile_*`` method.
+
+        Returns:
+            The normalised value, or the saved value the text repeats.
+
+        Raises:
+            ValueError: The normaliser refuses text that is a real edit.
+        """
+        text = self.query_one(
+            "#settings-model-profile-" + name.replace("_", "-"), Input
+        ).value
+        try:
+            return normalizer(text)
+        except ValueError:
+            saved = model_default_value(profile, name)
+            if saved is None or text != self._profile_input_value(saved):
+                raise
+            return profile[name]
 
     def _provider_form_values_from_widgets(self) -> dict[str, object]:
         loaded_values = self._provider_loaded_setting_values()
@@ -12682,7 +14303,7 @@ class SettingsScreen(BaseAppScreen):
             else:
                 model = (
                     resolve_remembered_provider_model(
-                        self._app_config_mapping(), provider
+                        self._app_config_mapping(), provider, skip_samples=True
                     )
                     or ""
                 )
@@ -12695,34 +14316,36 @@ class SettingsScreen(BaseAppScreen):
             Input,
         ).value.strip()
         api_mode = self._provider_api_mode_value(provider)
+        auth_source = self._provider_auth_source_value(provider)
         model_context_window = self._normalise_model_context_window(
             self.query_one("#settings-model-context-window", Input).value
         )
-        model_profile_temperature = self._normalise_model_profile_temperature(
-            self.query_one("#settings-model-profile-temperature", Input).value
+        profile = self._provider_model_profile(provider, model)
+        model_profile_temperature = self._model_profile_input_for_save(
+            profile, "temperature", self._normalise_model_profile_temperature
         )
-        model_profile_top_p = self._normalise_model_profile_top_p(
-            self.query_one("#settings-model-profile-top-p", Input).value
+        model_profile_top_p = self._model_profile_input_for_save(
+            profile, "top_p", self._normalise_model_profile_top_p
         )
-        model_profile_min_p = self._normalise_model_profile_min_p(
-            self.query_one("#settings-model-profile-min-p", Input).value
+        model_profile_min_p = self._model_profile_input_for_save(
+            profile, "min_p", self._normalise_model_profile_min_p
         )
-        model_profile_top_k = self._normalise_model_profile_top_k(
-            self.query_one("#settings-model-profile-top-k", Input).value
+        model_profile_top_k = self._model_profile_input_for_save(
+            profile, "top_k", self._normalise_model_profile_top_k
         )
-        model_profile_max_tokens = self._normalise_model_profile_max_tokens(
-            self.query_one("#settings-model-profile-max-tokens", Input).value
+        model_profile_max_tokens = self._model_profile_input_for_save(
+            profile, "max_tokens", self._normalise_model_profile_max_tokens
         )
-        model_profile_seed = self._normalise_model_profile_seed(
-            self.query_one("#settings-model-profile-seed", Input).value
+        model_profile_seed = self._model_profile_input_for_save(
+            profile, "seed", self._normalise_model_profile_seed
         )
-        model_profile_presence_penalty = self._normalise_model_profile_presence_penalty(
-            self.query_one("#settings-model-profile-presence-penalty", Input).value
+        model_profile_presence_penalty = self._model_profile_input_for_save(
+            profile, "presence_penalty", self._normalise_model_profile_presence_penalty
         )
-        model_profile_frequency_penalty = (
-            self._normalise_model_profile_frequency_penalty(
-                self.query_one("#settings-model-profile-frequency-penalty", Input).value
-            )
+        model_profile_frequency_penalty = self._model_profile_input_for_save(
+            profile,
+            "frequency_penalty",
+            self._normalise_model_profile_frequency_penalty,
         )
         model_profile_reasoning_effort = self._normalise_model_profile_reasoning_effort(
             self._select_text_value(
@@ -12748,30 +14371,22 @@ class SettingsScreen(BaseAppScreen):
                 self.query_one("#settings-model-profile-thinking-effort", Select).value
             )
         )
-        model_profile_thinking_budget_tokens = (
-            self._normalise_model_profile_thinking_budget_tokens(
-                self.query_one(
-                    "#settings-model-profile-thinking-budget-tokens", Input
-                ).value
-            )
+        model_profile_thinking_budget_tokens = self._model_profile_input_for_save(
+            profile,
+            "thinking_budget_tokens",
+            self._normalise_model_profile_thinking_budget_tokens,
         )
         model_profile_streaming = self._streaming_select_text(
             self.query_one("#settings-model-profile-streaming", Select).value
         )
-        if not self._provider_supports_openai_reasoning(provider):
-            model_profile_reasoning_effort = ""
-            model_profile_reasoning_summary = ""
-            model_profile_verbosity = ""
-        if not self._provider_supports_anthropic_thinking(provider):
-            model_profile_thinking_effort = ""
-            model_profile_thinking_budget_tokens = ""
-        return {
+        values = {
             "provider": provider,
             "model": model,
             "endpoint": endpoint,
             "api_key": api_key,
             "credential_env_var": credential_env_var,
             "api_mode": api_mode,
+            "auth_source": auth_source,
             "model_context_window": model_context_window,
             "model_profile_temperature": model_profile_temperature,
             "model_profile_top_p": model_profile_top_p,
@@ -12788,23 +14403,28 @@ class SettingsScreen(BaseAppScreen):
             "model_profile_thinking_budget_tokens": model_profile_thinking_budget_tokens,
             "model_profile_streaming": model_profile_streaming,
         }
+        for draft_key in PROVIDER_MODEL_PROFILE_FIELD_KEYS:
+            if not self._model_profile_field_supported(provider, draft_key, model):
+                values[draft_key] = ""
+        return values
 
     def _stage_provider_value(self, key: str, value: object) -> None:
         self._discard_openai_reconnect_review()
         category = SettingsCategoryId.PROVIDERS_MODELS
-        current = self._provider_setting_values_mapping()
+        current = self._provider_display_setting_values()  # the routed provider's
         draft = self._settings_drafts.setdefault(
             category, SettingsDraft(category=category)
         )
-        if key != "provider":
+        original = draft.originals.get(key, current.get(key))  # before the pin
+        if key == "provider":  # the model's original, before the provider moves
+            draft.originals.setdefault("model", current.get("model"))  # 33001.8
+        else:
             self._pin_provider_draft_selection(draft, current)
         if key == "api_key":
             provider = str(
                 self._provider_setting_values_mapping().get("provider") or ""
             ).strip()
             original = self._provider_api_key_value(provider)
-        else:
-            original = draft.originals.get(key, current.get(key))
         draft.set_value(key, original, value)
         if not draft.is_dirty:
             self._settings_drafts.pop(category, None)
@@ -12814,7 +14434,6 @@ class SettingsScreen(BaseAppScreen):
         self,
     ) -> _VllmDefaultPresentationSnapshot:
         """Capture the full mounted provider presentation before staging."""
-
         card = self.query_one("#settings-providers-models-card", Vertical)
         inputs = tuple(
             (
@@ -12851,11 +14470,7 @@ class SettingsScreen(BaseAppScreen):
             draft=copy.deepcopy(self._provider_draft()),
             provider_save_result=self._provider_save_result,
             provider_test_result=self._provider_test_result,
-            provider_test_evidence_store=copy.copy(
-                self._provider_test_evidence_store
-            ),
             provider_draft_generation=self._provider_draft_generation,
-            provider_credential_revision=self._provider_credential_revision,
             model_discovery_status=self._model_discovery_status,
             model_discovery_models=tuple(self._model_discovery_models),
             model_discovery_selected_model_ids=frozenset(
@@ -12866,9 +14481,6 @@ class SettingsScreen(BaseAppScreen):
                 self._provider_credential_env_var_suppress_queue
             ),
             api_key_suppress_queue=tuple(self._provider_api_key_suppress_queue),
-            context_window_suppress_queue=tuple(
-                self._provider_context_window_suppress_queue
-            ),
             card_disabled=card.disabled,
             inputs=inputs,
             selects=selects,
@@ -12881,9 +14493,7 @@ class SettingsScreen(BaseAppScreen):
         try:
             card = self.query_one("#settings-providers-models-card", Vertical)
             card.disabled = (
-                True
-                if fenced
-                else bool(self._vllm_default_recovery_card_disabled)
+                True if fenced else bool(self._vllm_default_recovery_card_disabled)
             )
         except QueryError:
             pass
@@ -12906,7 +14516,9 @@ class SettingsScreen(BaseAppScreen):
         store = getattr(self.app_instance, "pending_handoffs", None)
         if type(store) is not PendingHandoffStore:
             return None
-        return store.release_recovery(HandoffChannel.VLLM_DEFAULT)
+        return store.release_recovery(
+            HandoffChannel.VLLM_DEFAULT
+        ) or store.release_recovery(HandoffChannel.LLAMACPP_DEFAULT)
 
     def _sync_vllm_default_recovery_widgets(self) -> None:
         """Expose surviving cleanup authority without leaking the handoff value."""
@@ -12915,9 +14527,7 @@ class SettingsScreen(BaseAppScreen):
         fenced = self._vllm_default_claim is not None or recovery is not None
         self._set_vllm_default_compensation_fence(fenced)
         try:
-            status = self.query_one(
-                "#settings-vllm-handoff-recovery-status", Static
-            )
+            status = self.query_one("#settings-vllm-handoff-recovery-status", Static)
             button = self.query_one("#settings-vllm-handoff-recovery", Button)
         except QueryError:
             return
@@ -12925,14 +14535,29 @@ class SettingsScreen(BaseAppScreen):
         button.display = recovery is not None
         if recovery is None:
             return
-        status.update(
-            "Verified vLLM handoff cleanup needs attention. Retry cleanup to "
-            "unlock provider actions."
-            if recovery.automatic_retry_exhausted
-            else "Verified vLLM handoff cleanup is retrying; provider actions "
+        status.update(self._vllm_default_recovery_copy(recovery))
+        button.disabled = False
+
+    @staticmethod
+    def _handoff_provider_label(recovery) -> str:
+        """TASK-39133: the provider whose default handoff release is retained."""
+        llama = (
+            recovery is not None
+            and recovery.channel is HandoffChannel.LLAMACPP_DEFAULT
+        )
+        return "llama.cpp" if llama else "vLLM"
+
+    def _vllm_default_recovery_copy(self, recovery) -> str:
+        label = self._handoff_provider_label(recovery)
+        if recovery is None or recovery.automatic_retry_exhausted:
+            return (
+                f"Verified {label} handoff cleanup needs attention. Retry cleanup "
+                "to unlock provider actions."
+            )
+        return (
+            f"Verified {label} handoff cleanup is retrying; provider actions "
             "remain locked."
         )
-        button.disabled = False
 
     def _restore_vllm_default_presentation(
         self,
@@ -12947,11 +14572,7 @@ class SettingsScreen(BaseAppScreen):
                 snapshot.draft
             )
         self._provider_test_result = snapshot.provider_test_result
-        self._provider_test_evidence_store = copy.copy(
-            snapshot.provider_test_evidence_store
-        )
         self._provider_draft_generation = snapshot.provider_draft_generation
-        self._provider_credential_revision = snapshot.provider_credential_revision
         self._model_discovery_status = snapshot.model_discovery_status
         self._model_discovery_models = tuple(snapshot.model_discovery_models)
         self._model_discovery_selected_model_ids = set(
@@ -12962,9 +14583,6 @@ class SettingsScreen(BaseAppScreen):
             snapshot.credential_env_var_suppress_queue
         )
         self._provider_api_key_suppress_queue[:] = snapshot.api_key_suppress_queue
-        self._provider_context_window_suppress_queue[:] = (
-            snapshot.context_window_suppress_queue
-        )
 
         values = self._provider_setting_values_mapping()
         provider = str(values.get("provider") or "").strip()
@@ -12995,6 +14613,7 @@ class SettingsScreen(BaseAppScreen):
             with widget.prevent(Select.Changed):
                 widget.value = value
             widget.disabled = disabled
+        self._sync_model_picker(provider)
 
         self._update_provider_dynamic_widgets()
 
@@ -13004,6 +14623,7 @@ class SettingsScreen(BaseAppScreen):
         )
         self._update_provider_test_result()
         self._refresh_model_discovery_widgets()
+        self._refresh_model_picker_discovered()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
         for widget_id, disabled in snapshot.buttons:
             try:
@@ -13023,14 +14643,36 @@ class SettingsScreen(BaseAppScreen):
         if self._vllm_default_claim is None and self._vllm_default_recovery() is None:
             return False
         self.app.notify(
-            "Finishing verified vLLM handoff. Settings actions are temporarily "
+            "Finishing verified provider handoff. Settings actions are temporarily "
             "unavailable.",
             severity="warning",
         )
         return True
 
     def _consume_pending_vllm_default_intent(self) -> bool:
-        """Stage one current verified target in Providers without saving it."""
+        """Stage one current verified vLLM target without saving it."""
+        return self._consume_verified_default_intent(
+            HandoffChannel.VLLM_DEFAULT,
+            VllmDefaultIntent,
+            "vllm",
+            "_vllm_connection_owner",
+            owner_has_current_intent,
+        )
+
+    def _consume_pending_llamacpp_default_intent(self) -> bool:
+        """Stage one current verified llama.cpp target without saving it."""
+        return self._consume_verified_default_intent(
+            HandoffChannel.LLAMACPP_DEFAULT,
+            LlamaCppDefaultIntent,
+            "llama_cpp",
+            "_llamacpp_connection_owner",
+            llama_owner_has_current_intent,
+        )
+
+    def _consume_verified_default_intent(
+        self, channel, intent_type, provider, owner_attribute, current_intent
+    ) -> bool:
+        """Reuse the staged draft and exact-claim compensation transaction."""
 
         if self._vllm_default_claim is not None:
             return False
@@ -13038,9 +14680,11 @@ class SettingsScreen(BaseAppScreen):
         if type(store) is not PendingHandoffStore:
             return False
         store = cast(PendingHandoffStore, store)
-        if store.release_recovery(HandoffChannel.VLLM_DEFAULT) is not None:
+        # TASK-39133: either default channel's retained release blocks both.
+        recovery = self._vllm_default_recovery()
+        if recovery is not None:
             recovery_result = store.retry_release_recovery(
-                HandoffChannel.VLLM_DEFAULT,
+                recovery.channel,
                 automatic=True,
             )
             self._sync_vllm_default_recovery_widgets()
@@ -13048,53 +14692,46 @@ class SettingsScreen(BaseAppScreen):
                 if recovery_result == "pending":
                     self._schedule_vllm_default_cleanup_retry()
                 return False
-        claim = store.claim(HandoffChannel.VLLM_DEFAULT)
+        claim = store.claim(channel)
         if claim is None:
             return False
         try:
             intent = claim.value
-            owner = getattr(self.app_instance, "_vllm_connection_owner", None)
-            if type(intent) is not VllmDefaultIntent:
-                raise TypeError("vLLM Settings handoff was not exact")
-            if not owner_has_current_intent(owner, intent):
-                raise ValueError("vLLM Settings handoff is stale")
-            if (
-                not self.is_mounted
-                or self._active_category_id()
-                is not SettingsCategoryId.PROVIDERS_MODELS
-            ):
+            owner = getattr(self.app_instance, owner_attribute, None)
+            if type(intent) is not intent_type:
+                raise TypeError("verified provider Settings handoff was not exact")
+            if not current_intent(owner, intent):
+                raise ValueError("verified provider Settings handoff is stale")
+            if not self.is_mounted or not PROVIDERS_MODELS_PANEL.showing(self):
                 raise RuntimeError("Providers Settings is not mounted")
             self._vllm_default_before_presentation = (
                 self._snapshot_vllm_default_presentation()
             )
             self._vllm_default_claim = cast(
-                HandoffClaim[VllmDefaultIntent], claim
+                HandoffClaim[VllmDefaultIntent | LlamaCppDefaultIntent], claim
             )
             self._vllm_default_release_retry_scheduled = False
             self._set_vllm_default_compensation_fence(True)
-            self._stage_provider_value("provider", "vllm")
+            self._stage_provider_value("provider", provider)
             self._stage_provider_value("model", intent.model_id)
             self._stage_provider_value("endpoint", intent.api_url)
-            self._sync_provider_manual_widget("vllm")
-            model_input = self.query_one("#settings-model-value", Input)
-            endpoint_input = self.query_one(
-                "#settings-provider-endpoint-value", Input
-            )
-            with model_input.prevent(Input.Changed):
-                model_input.value = intent.model_id
+            self._sync_provider_manual_widget(provider)
+            self._set_model_field_value(intent.model_id, provider=provider)
+            endpoint_input = self.query_one("#settings-provider-endpoint-value", Input)
             with endpoint_input.prevent(Input.Changed):
                 endpoint_input.value = intent.api_url
-            endpoint_input.placeholder = self._provider_endpoint_placeholder("vllm")
-            self._sync_provider_credential_widget("vllm")
-            self._sync_provider_model_profile_widgets("vllm", intent.model_id)
-            provider_settings = self._provider_config("vllm")
+            endpoint_input.placeholder = self._provider_endpoint_placeholder(provider)
+            self._sync_provider_credential_widget(provider)
+            self._sync_provider_model_profile_widgets(provider, intent.model_id)
+            provider_settings = self._provider_config(provider)
             if generic_endpoint_differs(intent.api_url, provider_settings):
                 self._provider_save_result = unsaved_endpoint_copy(
                     intent.api_url, provider_settings
                 )
             else:
                 self._provider_save_result = (
-                    "Verified vLLM target staged. Review it, then choose Save "
+                    f"Verified {'llama.cpp' if provider == 'llama_cpp' else 'vLLM'}"
+                    " target staged. Review it, then choose Save "
                     "to make it the default for new chats."
                 )
             self._set_static_text(
@@ -13109,7 +14746,7 @@ class SettingsScreen(BaseAppScreen):
                 intent,
             )
             if scheduled is False:
-                raise RuntimeError("vLLM Settings acknowledgment was not scheduled")
+                raise RuntimeError("provider Settings acknowledgment was not scheduled")
             return True
         except BaseException as error:
             self._rollback_vllm_default_intent(claim=claim)
@@ -13129,31 +14766,42 @@ class SettingsScreen(BaseAppScreen):
 
     def _acknowledge_vllm_default_intent(
         self,
-        claim: HandoffClaim[VllmDefaultIntent],
-        intent: VllmDefaultIntent,
+        claim: HandoffClaim[VllmDefaultIntent | LlamaCppDefaultIntent],
+        intent: VllmDefaultIntent | LlamaCppDefaultIntent,
     ) -> None:
         """Acknowledge only after the staged draft and widgets reached a paint."""
 
         store = getattr(self.app_instance, "pending_handoffs", None)
-        draft = self._provider_draft()
         try:
-            owner = getattr(self.app_instance, "_vllm_connection_owner", None)
+            llama = type(intent) is LlamaCppDefaultIntent
+            provider = "llama_cpp" if llama else "vllm"
+            owner = getattr(
+                self.app_instance,
+                "_llamacpp_connection_owner" if llama else "_vllm_connection_owner",
+                None,
+            )
+            current_intent = (
+                llama_owner_has_current_intent if llama else owner_has_current_intent
+            )
+            values = self._provider_setting_values_mapping()
             if (
                 type(store) is not PendingHandoffStore
                 or self._vllm_default_claim is not claim
                 or not self.is_mounted
-                or not owner_has_current_intent(owner, intent)
-                or draft is None
-                or draft.values.get("provider") != "vllm"
-                or draft.values.get("model") != intent.model_id
-                or draft.values.get("endpoint") != intent.api_url
+                or not current_intent(owner, intent)
+                or values.get("provider") != provider
+                or values.get("model") != intent.model_id
+                or values.get("endpoint") != intent.api_url
+                or self._provider_widget_value() != provider
                 or self.query_one("#settings-model-value", Input).value
                 != intent.model_id
                 or self.query_one("#settings-provider-endpoint-value", Input).value
                 != intent.api_url
                 or not store.acknowledge_current(claim)
             ):
-                raise RuntimeError("vLLM Settings handoff changed before render")
+                raise RuntimeError(
+                    "verified provider Settings handoff changed before render"
+                )
         except BaseException:
             self._rollback_vllm_default_intent(claim=claim)
             return
@@ -13174,7 +14822,7 @@ class SettingsScreen(BaseAppScreen):
     def _rollback_vllm_default_intent(
         self,
         *,
-        claim: HandoffClaim[VllmDefaultIntent] | None = None,
+        claim: HandoffClaim[VllmDefaultIntent | LlamaCppDefaultIntent] | None = None,
     ) -> None:
         """Restore the prefill draft and release only this exact claim."""
 
@@ -13186,9 +14834,7 @@ class SettingsScreen(BaseAppScreen):
             if self.is_mounted:
                 self._restore_vllm_default_presentation(presentation)
             elif presentation.draft is None:
-                self._settings_drafts.pop(
-                    SettingsCategoryId.PROVIDERS_MODELS, None
-                )
+                self._settings_drafts.pop(SettingsCategoryId.PROVIDERS_MODELS, None)
             else:
                 self._settings_drafts[SettingsCategoryId.PROVIDERS_MODELS] = (
                     copy.deepcopy(presentation.draft)
@@ -13214,9 +14860,7 @@ class SettingsScreen(BaseAppScreen):
             self._vllm_default_release_retry_scheduled = False
             if self.is_mounted:
                 self._set_vllm_default_compensation_fence(False)
-                self._update_draft_status_widgets(
-                    SettingsCategoryId.PROVIDERS_MODELS
-                )
+                self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
             return
 
         if type(store) is PendingHandoffStore:
@@ -13280,9 +14924,11 @@ class SettingsScreen(BaseAppScreen):
         store = getattr(self.app_instance, "pending_handoffs", None)
         if type(store) is not PendingHandoffStore:
             return
-        result = store.retry_release_recovery(
-            HandoffChannel.VLLM_DEFAULT,
-            automatic=True,
+        recovery = self._vllm_default_recovery()
+        result = (
+            "missing"
+            if recovery is None
+            else store.retry_release_recovery(recovery.channel, automatic=True)
         )
         self._sync_vllm_default_recovery_widgets()
         if result == "pending":
@@ -13298,9 +14944,11 @@ class SettingsScreen(BaseAppScreen):
         store = getattr(self.app_instance, "pending_handoffs", None)
         if type(store) is not PendingHandoffStore:
             return False
-        result = store.retry_release_recovery(
-            HandoffChannel.VLLM_DEFAULT,
-            automatic=False,
+        recovery = self._vllm_default_recovery()
+        result = (
+            "missing"
+            if recovery is None
+            else store.retry_release_recovery(recovery.channel, automatic=False)
         )
         self._sync_vllm_default_recovery_widgets()
         if result != "released":
@@ -13313,7 +14961,7 @@ class SettingsScreen(BaseAppScreen):
     def _provider_evidence_store(self) -> ProviderTestEvidenceStore:
         store = getattr(self, "_provider_test_evidence_store", None)
         if not isinstance(store, ProviderTestEvidenceStore):
-            store = ProviderTestEvidenceStore()
+            store = ProviderTestEvidenceStore(lambda: self.app)
             self._provider_test_evidence_store = store
         return store
 
@@ -13323,21 +14971,13 @@ class SettingsScreen(BaseAppScreen):
             self._provider_draft_generation = (
                 getattr(self, "_provider_draft_generation", 0) + 1
             )
-            if key in {"credential_env_var", "api_key"}:
-                self._provider_credential_revision = (
-                    getattr(self, "_provider_credential_revision", 0) + 1
-                )
             self._provider_evidence_store().invalidate()
             self._mark_provider_test_result_stale()
             return
         if key != "model":
             return
         identity = self._provider_current_draft_identity()
-        evidence = (
-            self._provider_evidence_store().evidence_for(identity)
-            if identity is not None
-            else None
-        )
+        evidence = self._provider_evidence_store().evidence_for(identity)
         selected_model = str(value or "").strip()
         if evidence is not None and evidence.endpoint == "testing":
             self._provider_evidence_store().invalidate(identity)
@@ -13348,7 +14988,9 @@ class SettingsScreen(BaseAppScreen):
 
     def _provider_current_credential_source(self, provider: str) -> str:
         from tldw_chatbook.Chat.provider_readiness import (
+            KEYLESS_PROVIDER_KEYS,
             configured_provider_credential_source,
+            resolve_provider_credential,
         )
 
         draft = self._provider_draft()
@@ -13357,12 +14999,20 @@ class SettingsScreen(BaseAppScreen):
         credential_fields_dirty = bool(
             {"api_key", "credential_env_var"}.intersection(dirty)
         )
-        if (
-            not credential_fields_dirty
-            and configured_provider_credential_source(self._provider_config(provider))
-            == "none"
-        ):
-            return "none"
+        provider_config = self._provider_config(provider)
+        configured_source = configured_provider_credential_source(provider_config)
+        if not credential_fields_dirty:
+            if configured_source == "none":
+                return "none"
+            # TASK-33001.13 / ADR-012 (2026-09-19): an untouched credential
+            # keeps whichever one resolves now. A stored key outranks the env
+            # var the template prefills, so it must not be saved as
+            # "environment" (which deletes the key).
+            _key, source, _env_var = resolve_provider_credential(
+                provider_config_key(provider), provider_config, environ=os.environ
+            )
+            if source is not None and source.startswith("config:"):
+                return "stored"
         if api_key_dirty:
             try:
                 if self.query_one("#settings-provider-api-key", Input).value.strip():
@@ -13376,13 +15026,19 @@ class SettingsScreen(BaseAppScreen):
             ).value.strip()
         except QueryError:
             env_var = str(
-                self._provider_setting_values_mapping().get("credential_env_var") or ""
+                self._provider_display_setting_values().get("credential_env_var") or ""
             ).strip()
         if api_key_dirty:
             return "environment" if env_var else "none"
-        if "credential_env_var" in dirty and env_var:
-            return "environment"
-        if env_var:
+        # TASK-33001.7: the shipped template names an env var for keyless
+        # local servers too ("if you set one on the server"). On a legacy
+        # keyless section that untyped name is not a credential choice; the
+        # readiness fallback below counts it only when the variable holds a key.
+        if env_var and (
+            "credential_env_var" in dirty
+            or configured_source is not None
+            or provider_config_key(provider) not in KEYLESS_PROVIDER_KEYS
+        ):
             return "environment"
         if self._provider_api_key_value(provider):
             return "stored"
@@ -13398,13 +15054,90 @@ class SettingsScreen(BaseAppScreen):
             return "stored"
         return "none"
 
-    def _provider_current_draft_identity(self) -> ProviderDraftIdentity | None:
+    def _provider_draft_credential_revision(
+        self,
+        provider: str,
+        credential_source: str,
+        values: Mapping[str, object],
+    ) -> int:
+        """Return the draft's credential as a cross-surface revision.
+
+        TASK-33005.1: the digest of the key a send would use once this draft
+        is saved -- the readiness key for an untouched credential, exactly as
+        Chat settings and the Console compute it -- so one key is one
+        connection on every surface, and Save carries Test evidence only when
+        the saved key is the tested one.
+
+        Args:
+            provider: The draft provider.
+            credential_source: ``_provider_current_credential_source`` result.
+            values: Draft values holding ``api_key`` and ``credential_env_var``.
+
+        Returns:
+            The :func:`connection_credential_revision` of that key.
+        """
+        return connection_credential_revision(
+            self._provider_draft_credential(provider, credential_source, values)
+        )
+
+    def _provider_current_draft_values(self) -> Mapping[str, object]:
         try:
-            values = self._provider_form_values_from_widgets()
+            return self._provider_form_values_from_widgets()
         except (QueryError, ValueError, AttributeError):
-            values = self._provider_setting_values_mapping()
+            return self._provider_display_setting_values()
+
+    def _provider_current_draft_credential(self) -> str | None:
+        """Return the key the current draft sends: what 't' probes with.
+
+        TASK-33005.2 review I-1: the probe must carry the key the evidence
+        identity digests (ADR-012), or a keyed local server answers 401 and
+        the Console reads "key rejected" for a key that was never sent.
+        """
+        values = self._provider_current_draft_values()
+        provider = str(values.get("provider") or "").strip()
+        if not provider:
+            return None
+        return self._provider_draft_credential(
+            provider, self._provider_current_credential_source(provider), values
+        )
+
+    def _provider_draft_credential(
+        self,
+        provider: str,
+        credential_source: str,
+        values: Mapping[str, object],
+    ) -> str | None:
+        """Return the key a send would use once this draft is saved."""
+        draft = self._provider_draft()
+        dirty = draft.dirty_keys if draft is not None else set()
+        if credential_source == "none":
+            key = None
+        elif credential_source == "draft":
+            key = str(values.get("api_key") or "").strip()
+        elif not {"api_key", "credential_env_var"} & dirty:
+            key = get_provider_readiness(
+                provider, self._app_config_mapping(), background_credentials=True
+            ).api_key
+        elif credential_source == "environment":
+            env_var = str(values.get("credential_env_var") or "").strip()
+            key = os.environ.get(env_var) if env_var else None
+        else:
+            key = self._provider_api_key_value(provider)
+        return resolve_provider_api_key(key)
+
+    def _provider_current_draft_identity(self) -> ProviderDraftIdentity | None:
+        values = self._provider_current_draft_values()
         provider = str(values.get("provider") or "").strip()
         endpoint = str(values.get("endpoint") or "").strip()
+        if provider and not endpoint and not self._provider_endpoint_value(provider):
+            # TASK-33005.1: no endpoint saved or typed -> the built-in one a
+            # send uses, the connection Chat settings and the Console key.
+            endpoint = (
+                builtin_provider_endpoint(
+                    provider_config_key(provider), self._provider_config(provider)
+                )
+                or ""
+            )
         if not provider or not endpoint:
             return None
         credential_source = self._provider_current_credential_source(provider)
@@ -13415,8 +15148,8 @@ class SettingsScreen(BaseAppScreen):
                     model=str(values.get("model") or "").strip(),
                     endpoint=endpoint,
                     credential_source=credential_source,
-                    credential_revision=getattr(
-                        self, "_provider_credential_revision", 0
+                    credential_revision=self._provider_draft_credential_revision(
+                        provider, credential_source, values
                     ),
                     draft_generation=getattr(self, "_provider_draft_generation", 0),
                     credential_value=(
@@ -13523,58 +15256,40 @@ class SettingsScreen(BaseAppScreen):
         return app_config or {}
 
     def _provider_saved_api_key_present(self, provider: str) -> bool:
-        readiness = get_provider_readiness(
-            provider,
-            self._provider_readiness_app_config(),
-            background_credentials=True,
+        # Read from the table, not readiness: neither a saved subscription
+        # choice (Qodo #2990) nor a base URL still to set may hide a saved key.
+        source = provider_credential_source(
+            provider, self._provider_readiness_app_config()
         )
-        return bool(
-            readiness.api_key_source and readiness.api_key_source.startswith("config:")
-        )
+        return (source or "").startswith("config:")
 
     def _provider_api_key_placeholder(self, provider: str) -> str:
         provider_key = provider_config_key(provider)
         if not provider_key:
             return "Select provider first"
+        if self._provider_is_registry_id(provider):
+            return REGISTRY_FIELD_PLACEHOLDER
         readiness = get_provider_readiness(
             provider,
-            self._provider_readiness_app_config(),
+            self._provider_auth_readiness_config(provider),
             background_credentials=True,
         )
+        # Capture fix 6: each fits the field (25 cells at 211x44); the row's
+        # Source word already says where a key comes from.
         if readiness.subscription_status is not None:
-            return "Claude subscription selected; API key is not used"
+            return "Subscription in use"
         if not readiness.requires_api_key:
             return "No credential required"
         if self._provider_saved_api_key_present(provider):
-            return "Local config key saved; paste a replacement to change it"
-        return "Paste API key to save locally in config"
-
-    def _provider_credential_status(self, provider: str) -> str:
-        readiness = get_provider_readiness(
-            provider,
-            self._provider_readiness_app_config(),
-            background_credentials=True,
-        )
-        if readiness.subscription_status is not None:
-            return self._subscription_credential_copy(readiness.subscription_status)
-        if readiness.reason == "Invalid provider settings":
-            return "Provider settings invalid; repair in Advanced Config or config.toml"
-        if self._provider_saved_api_key_present(provider):
-            return "API key source: local config key saved"
-        if readiness.api_key_source and readiness.api_key_source.startswith("env:"):
-            return f"API key source: {readiness.api_key_source}"
-        if not readiness.requires_api_key:
-            return "API key source: not required for this provider"
-        if readiness.env_var:
-            return (
-                f"API key source: missing; set {readiness.env_var} or paste a local key"
-            )
-        return "API key source: missing"
+            return "Paste to replace"
+        return "Paste API key"
 
     def _provider_credential_placeholder(self, provider: str) -> str:
         provider_key = provider_config_key(provider)
         if not provider_key:
             return "Select provider first"
+        if self._provider_is_registry_id(provider):
+            return REGISTRY_FIELD_PLACEHOLDER
         readiness = get_provider_readiness(
             provider,
             self._provider_readiness_app_config(),
@@ -13588,35 +15303,121 @@ class SettingsScreen(BaseAppScreen):
             return readiness.env_var
         return f"{provider_key.upper()}_API_KEY"
 
-    @staticmethod
-    def _subscription_credential_copy(status: str) -> str:
-        """Return fixed credential copy without implying API-key recovery."""
-        return {
-            "pending": "Checking Claude subscription credential…",
-            "ready": "Credential source: Claude subscription (not verified)",
-            "expired": "Claude subscription credential expired; log in with Claude Code",
-            "missing": "Claude subscription credential missing; log in with Claude Code",
-        }[status]
-
     def _provider_catalog_entries(self) -> tuple[ConsoleProviderCatalogEntry, ...]:
-        return supported_console_provider_catalog(
-            handler_keys=CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS,
-        )
+        return settings_provider_catalog()
 
     def _provider_catalog_keys(self) -> frozenset[str]:
         return frozenset(
             entry.readiness_key for entry in self._provider_catalog_entries()
         )
 
+    @staticmethod
+    def _provider_is_registry_id(provider: object) -> bool:
+        """Whether ``provider`` addresses an ADR-343 entry (dangling included)."""
+        return canonical_custom_endpoint_id(provider) is not None
+
+    def _provider_registry_entry(self, provider: object) -> CustomEndpointEntry | None:
+        """The ADR-343 entry ``provider`` names, in either spelling, else None."""
+        return entry_for(
+            self._provider_readiness_app_config(),
+            canonical_custom_endpoint_id(provider),
+        )
+
+    def _provider_registry_credential_text(
+        self, provider: str, readiness: ProviderReadiness
+    ) -> str | None:
+        """Plain credential status for a registry id, from its entry.
+
+        Qodo #2876: the registry record rides the keyless family readiness,
+        which would say "not required" while a send authenticates with the
+        entry's own credential. The source is named, never the secret, and
+        never the family slot's credential.
+
+        Args:
+            provider: Provider id shown in Providers & Models.
+            readiness: ``get_provider_readiness`` for ``provider``.
+
+        Returns:
+            The API key row's one-row help, or None for an ordinary provider.
+        """
+        if not self._provider_is_registry_id(provider):
+            return None
+        entry = self._provider_registry_entry(provider)
+        if entry is None:
+            return ENDPOINT_NOT_FOUND_SETTINGS_COPY
+        if not readiness.ready:  # the Test result's Key row has the recovery
+            if self._validate_credential_env_var(entry.api_key_env):
+                return "invalid Env var · edit this endpoint"
+            return "not ready · Test (t) says why"
+        declared = _custom_endpoint_declared_credential(entry, None)
+        if declared is None:
+            return "none required by this endpoint"
+        if declared[1] == "environment":
+            return f"env var {env_var_echo(entry.api_key_env or '')} (this endpoint)"
+        return "saved in this endpoint"
+
+    def _provider_registry_endpoint(
+        self, provider: str
+    ) -> tuple[str, str | None] | None:
+        """Config key and display URL (plain text) of a registry id's endpoint.
+
+        Qodo #2876: a registry id has no ``api_settings`` table; its URL is
+        the entry's ``base_url``. Both parts are plain: every sink is a
+        ``_detail_row`` (``markup=False``), where an escape would show its
+        backslash on a hand-edited id (rider TASK-33002.18) or an IPv6 host.
+
+        Args:
+            provider: Provider id shown in Providers & Models.
+
+        Returns:
+            ``(key, url)`` with ``url`` None when the entry is gone, or None
+            for an ordinary provider.
+        """
+        slug = split_custom_endpoint_id(provider)
+        if slug is None:
+            return None
+        entry = self._provider_registry_entry(provider)
+        if entry is None:
+            return f"custom_endpoints.{slug}.base_url", None
+        return (
+            f"custom_endpoints.{entry.slug}.base_url",
+            safe_endpoint_display(entry.base_url),
+        )
+
+    def _sync_provider_registry_lock(self, provider: str) -> None:
+        """Offer no Connect field a registry id cannot save (Qodo #2876)."""
+        locked = self._provider_is_registry_id(provider)
+        for selector in _REGISTRY_LOCKED_FIELD_SELECTORS:
+            try:
+                self.query_one(selector).disabled = locked
+            except QueryError:
+                continue
+        try:
+            edit = self.query_one("#settings-provider-edit-custom-endpoint", Button)
+        except QueryError:
+            return
+        edit.display = self._provider_registry_entry(provider) is not None
+        # Revert restores a registry id without the provider-change reset;
+        # without this, llama_cpp's live Discover survived it (TASK-33002.12).
+        self._refresh_model_discovery_widgets()
+
     def _provider_display_name(self, provider: str) -> str:
-        provider_key = provider_config_key(provider)
-        display_name = PROVIDER_DISPLAY_NAMES.get(provider_key)
-        if display_name:
-            return display_name
-        for entry in self._provider_catalog_entries():
-            if entry.readiness_key == provider_key:
-                return entry.display_name
-        return provider
+        """Markup display name (see :meth:`_provider_display_label`).
+
+        For markup sinks (Statics, Buttons, toasts): a registry entry's name
+        or a hand-edited id is user text, where "[local]" would render as a
+        tag and "[/]" would crash (TASK-33002.12). Plain sinks -- every
+        ``_detail_row`` and the Test rows -- take the label instead.
+        """
+        return escape_markup(self._provider_display_label(provider))
+
+    def _provider_display_label(self, provider: str) -> str:
+        """Plain display name: the registry entry's (either spelling), else
+        the catalog name, else the raw id."""
+        entry = self._provider_registry_entry(provider)
+        if entry is not None:
+            return entry.display_name
+        return provider_display_name(provider, self._app_config_mapping())
 
     @staticmethod
     def _provider_catalog_group(entry: ConsoleProviderCatalogEntry) -> str:
@@ -13656,24 +15457,34 @@ class SettingsScreen(BaseAppScreen):
 
     def _provider_picker_groups(
         self, query: str = ""
-    ) -> tuple[ProviderPickerGroup, ...]:
+    ) -> "tuple[ProviderPickerGroup, ...]":
         provider = str(self._provider_display_setting_values().get("provider") or "")
-        return build_provider_picker_groups(
-            self._provider_catalog_entries(), provider, query
+        catalog = self._provider_catalog_entries()
+        # TASK-33007.2: configured providers lead. Re-read only for the
+        # unfiltered list (compose, open, close), never per keystroke.
+        if not query.strip() or self._provider_configured_keys is None:
+            self._provider_configured_keys = _settings_category_symbol(
+                "configured_provider_keys"
+            )(catalog, self._provider_readiness_app_config(), PROVIDER_ENDPOINT_KEYS)
+        return _settings_category_symbol("build_provider_picker_groups")(
+            catalog, provider, query, self._provider_configured_keys
         )
 
     def _provider_picker_options(
-        self, groups: tuple[ProviderPickerGroup, ...]
+        self, groups: "tuple[ProviderPickerGroup, ...]"
     ) -> list[Option]:
         options: list[Option] = []
         for group in groups:
-            options.append(
-                _SettingsProviderPickerOption(
-                    Text(group.label, style="bold"),
-                    option_id=f"provider-picker-group-{group.group_id}",
-                    heading=True,
+            # Capture round 2 (finding 8): "Enter provider ID" needs no
+            # heading, which sat alone at the fold with its row below.
+            if group.group_id != "actions":
+                options.append(
+                    _SettingsProviderPickerOption(
+                        Text(group.label, style="bold"),
+                        option_id=f"provider-picker-group-{group.group_id}",
+                        heading=True,
+                    )
                 )
-            )
             options.extend(
                 _SettingsProviderPickerOption(
                     Text(option.label),
@@ -13687,18 +15498,35 @@ class SettingsScreen(BaseAppScreen):
 
     @staticmethod
     def _provider_picker_has_catalog_matches(
-        groups: tuple[ProviderPickerGroup, ...],
+        groups: "tuple[ProviderPickerGroup, ...]",
     ) -> bool:
-        return any(group.group_id in {"cloud", "local", "custom"} for group in groups)
+        return any(
+            group.group_id in {"configured", "cloud", "local", "custom"}
+            for group in groups
+        )
 
     def _provider_picker_query(self) -> str:
+        """The open list's filter text; a closed list or the resting name
+        filters nothing (TASK-33007.2)."""
         try:
-            return self.query_one("#settings-provider-search", Input).value
+            value = self.query_one("#settings-provider-search", Input).value
+            picker = self.query_one("#settings-provider-picker", OptionList)
         except QueryError:
             return ""
+        if not picker.display:
+            return ""
+        from ..Settings_Modules.providers_models_card import shown_provider_label
 
-    def _apply_provider_picker_highlight(self, picker: OptionList) -> None:
-        """Highlight the current provider's option, else the first selectable.
+        return "" if value == shown_provider_label(self) else value
+
+    def _apply_provider_picker_highlight(
+        self, picker: OptionList, query: str = ""
+    ) -> None:
+        """Highlight the row the typed text most likely means.
+
+        In order: a display name or id typed exactly; the held provider when
+        its name or id starts with the text; the first row that starts with
+        it; the held provider; the first selectable row.
 
         task-16480: factored out of ``_refresh_provider_picker`` so the
         COMPOSE-time picker can carry the right highlight too -- the
@@ -13706,12 +15534,31 @@ class SettingsScreen(BaseAppScreen):
         category body (and the picker) is mounted, its QueryError is
         swallowed, and the fresh picker used to keep the compose default
         (first selectable) instead of the configured provider.
+
+        TASK-33007.9: a display name or id typed exactly wins, so "OpenAI"
+        then Enter chooses OpenAI, not "Azure OpenAI" listed above it. A
+        legacy alias row's id typed in full is neither an exact match nor
+        the held provider: the row is highlighted only as a row that starts
+        with the text, after any listed before it that also does ("mistral"
+        means Mistral AI, not the alias listed last, even while the alias
+        is the held provider). Its display name still matches exactly.
+
+        Args:
+            picker: The provider list, already filled.
+            query: The filter it was built from ("" for none).
         """
-        current_provider = str(
-            self._provider_display_setting_values().get("provider") or ""
+        current_key = provider_config_key(
+            str(self._provider_display_setting_values().get("provider") or "")
         )
+        wanted = query.strip().casefold()
         first_selectable: int | None = None
-        selected_index: int | None = None
+        current_index: int | None = None
+        exact_index: int | None = None
+        # Checkpoint review: a name or id that starts with the typed text
+        # outranks one that only contains it ("llama" means llama.cpp, not
+        # Ollama Cloud, which the Cloud group lists first).
+        prefix_index: int | None = None
+        current_is_prefix = False
         for index in range(picker.option_count):
             option = picker.get_option_at_index(index)
             if option.disabled:
@@ -13719,13 +15566,35 @@ class SettingsScreen(BaseAppScreen):
             if first_selectable is None:
                 first_selectable = index
             option_provider = getattr(option, "provider_id", None)
-            if option_provider is not None and provider_config_key(
-                option_provider
-            ) == provider_config_key(current_provider):
-                selected_index = index
+            if option_provider is None:
+                continue
+            is_alias_id = option_provider in PROVIDER_LEGACY_ALIAS_KEYS and (
+                wanted == option_provider.casefold()
+            )
+            if wanted and (
+                wanted == str(option.prompt).casefold()
+                or (not is_alias_id and wanted == option_provider.casefold())
+            ):
+                exact_index = index
                 break
-        picker.highlighted = (
-            selected_index if selected_index is not None else first_selectable
+            starts = bool(wanted) and (
+                str(option.prompt).casefold().startswith(wanted)
+                or option_provider.casefold().startswith(wanted)
+            )
+            if prefix_index is None and starts:
+                prefix_index = index
+            if current_index is None and not is_alias_id and (
+                provider_config_key(option_provider) == current_key
+            ):
+                current_index = index
+                current_is_prefix = starts
+        order = (
+            (exact_index, current_index, prefix_index, first_selectable)
+            if current_is_prefix
+            else (exact_index, prefix_index, current_index, first_selectable)
+        )
+        picker.highlighted = next(
+            (index for index in order if index is not None), None
         )
 
     def _refresh_provider_picker(self, query: str | None = None) -> None:
@@ -13738,7 +15607,7 @@ class SettingsScreen(BaseAppScreen):
         groups = self._provider_picker_groups(search_query)
         picker.clear_options()
         picker.add_options(self._provider_picker_options(groups))
-        self._apply_provider_picker_highlight(picker)
+        self._apply_provider_picker_highlight(picker, search_query)
 
         normalized_query = search_query.strip()
         if normalized_query and not self._provider_picker_has_catalog_matches(groups):
@@ -13751,8 +15620,13 @@ class SettingsScreen(BaseAppScreen):
                 "This legacy saved provider is not supported here. Choose a listed "
                 "provider to migrate it."
             )
+        elif normalized_query:
+            matches = sum(
+                len(group.options) for group in groups if group.group_id != "actions"
+            )
+            status.update(f"{matches} found · Enter picks · Esc cancels")
         else:
-            status.update("Choose a provider or enter a supported provider alias.")
+            status.update(_settings_category_symbol("provider_picker_summary")(groups))
 
     def _provider_select_value_for_provider(self, provider: str) -> str:
         catalog_keys = self._provider_catalog_keys()
@@ -13771,13 +15645,24 @@ class SettingsScreen(BaseAppScreen):
         self._provider_endpoint_suppress_queue.clear()
         self._provider_credential_env_var_suppress_queue.clear()
         self._provider_api_key_suppress_queue.clear()
-        self._provider_context_window_suppress_queue.clear()
 
     def _provider_catalog_model_default(self, provider: str) -> str:
+        return next(iter(self._provider_saved_model_ids(provider)), "")
+
+    def _provider_saved_model_ids(self, provider: str) -> tuple[str, ...]:
+        """Return the model ids saved in config for a provider, in order.
+
+        Args:
+            provider: A provider id or alias.
+
+        Returns:
+            The provider's ``providers_models`` ids, de-duplicated.
+        """
         providers_models = getattr(self.app_instance, "providers_models", None)
         if not isinstance(providers_models, Mapping):
-            return ""
+            return ()
         provider_key = provider_config_key(provider)
+        saved: dict[str, None] = {}
         for configured_provider, configured_models in providers_models.items():
             if provider_config_key(str(configured_provider)) != provider_key:
                 continue
@@ -13789,13 +15674,28 @@ class SettingsScreen(BaseAppScreen):
             for configured_model in configured_models:
                 model = str(configured_model or "").strip()
                 if model and model != "None":
-                    return model
-        return ""
+                    saved[model] = None
+        return tuple(saved)
+
+    @staticmethod
+    def _discovered_model_is_saved(model: object, saved_ids: Collection[str]) -> bool:
+        """Say whether a discovered model is already in the saved list.
+
+        Args:
+            model: A discovered model record.
+            saved_ids: The provider's saved model ids.
+
+        Returns:
+            True when discovery marks it persisted or config already lists it,
+            so Add to model list would add nothing for it.
+        """
+        model_id = str(getattr(model, "model_id", "") or "").strip()
+        return bool(getattr(model, "persisted", False)) or model_id in saved_ids
 
     def _provider_model_default(self, provider: str) -> str:
         try:
             configured_model = resolve_remembered_provider_model(
-                self._app_config_mapping(), provider
+                self._app_config_mapping(), provider, skip_samples=True
             )
         except ValueError:
             configured_model = None
@@ -13823,17 +15723,23 @@ class SettingsScreen(BaseAppScreen):
                     ).value.strip()
                 except QueryError:
                     return ""
-            return selected_value
+            if selected_value:
+                return selected_value
+            # Textual applies a Select's value only on mount, and the 0.25s
+            # subscription poll can tick in between: a composed Select reads
+            # NULL, so read the provider the form shows as if it were absent.
         except QueryError:
             try:
                 return self.query_one("#settings-provider-value", Input).value.strip()
             except QueryError:
-                return str(
-                    self._provider_setting_values_mapping().get("provider") or ""
-                ).strip()
+                pass
+        return str(
+            self._provider_display_setting_values().get("provider") or ""
+        ).strip()
 
     def _sync_provider_manual_widget(self, provider: str) -> None:
         from ...Widgets.select_values import assign_select_value
+        from ..Settings_Modules.unsaved_state import note_saved
 
         try:
             provider_select = self.query_one("#settings-provider-value", Select)
@@ -13867,6 +15773,7 @@ class SettingsScreen(BaseAppScreen):
             manual_input.disabled = not uses_manual_entry
             with manual_input.prevent(Input.Changed):
                 manual_input.value = provider if uses_manual_entry else ""
+            note_saved(self, manual_input.id, manual_input.value)  # nobody typed it
             manual_row.set_class(
                 not uses_manual_entry, "settings-provider-manual-hidden"
             )
@@ -13934,6 +15841,68 @@ class SettingsScreen(BaseAppScreen):
             )
         )
 
+    def _sync_provider_auth_source_widget(self, provider: str) -> None:
+        """Show Anthropic's sign-in select; disable the key rows on subscription.
+
+        Runs after ``_sync_provider_registry_lock``, which resets the key and
+        env-var inputs, so the subscription choice is applied on top of it.
+        The rows stay visible and keep their values, so switching back to an
+        API key loses nothing (TASK-34201).
+        """
+        from ..Settings_Modules.providers_models_card import (
+            auth_source_row_copy,
+            sync_api_key_clear,
+        )
+
+        try:
+            row = self.query_one("#settings-provider-auth-source-row", Horizontal)
+            selector = self.query_one("#settings-provider-auth-source", Select)
+        except QueryError:
+            return
+        is_anthropic = provider_config_key(provider) == "anthropic"
+        value = self._provider_auth_source_value(provider)
+        subscription = is_anthropic and value == _anthropic_auth_sources()[1]
+        row.set_class(not is_anthropic, "settings-gated-profile-hidden")
+        selector.disabled = not is_anthropic
+        if is_anthropic and selector.value != value:
+            self._syncing_provider_auth_source = True
+            try:
+                with selector.prevent(Select.Changed):
+                    selector.value = value
+            finally:
+                self._syncing_provider_auth_source = False
+        word, help_line = auth_source_row_copy(self, provider)
+        self._set_static_text("#settings-provider-auth-source-word", word)
+        self._set_static_text("#settings-provider-auth-source-guidance", help_line)
+        locked = self._provider_is_registry_id(provider)
+        for selector_id in (
+            "#settings-provider-api-key",
+            "#settings-provider-credential-env-var",
+        ):
+            try:
+                self.query_one(selector_id).disabled = locked or subscription
+            except QueryError:
+                continue
+        sync_api_key_clear(self, provider)
+
+    def _snapshot_provider_auth_source_widget(self, provider: object) -> None:
+        """Capture the visible sign-in choice before switching providers or saving.
+
+        A provider switch or Save can run before the select's queued Changed
+        event; without this the choice would be lost (as for the API mode).
+        """
+        if provider_config_key(str(provider or "")) != "anthropic":
+            return
+        try:
+            selector = self.query_one("#settings-provider-auth-source", Select)
+        except QueryError:
+            return
+        value = self._select_value_text(selector.value)
+        if value in _anthropic_auth_sources() and value != (
+            self._provider_auth_source_value(provider)
+        ):
+            self._stage_provider_auth_source(provider, value)
+
     def _snapshot_provider_api_mode_widget(self, provider: object) -> None:
         """Capture the visible QwenCloud selector before switching providers."""
         if provider_config_key(str(provider or "")) != "qwencloud":
@@ -13962,10 +15931,11 @@ class SettingsScreen(BaseAppScreen):
 
     def _provider_catalog_summary(self) -> str:
         # task-180: show grouped display names, never a raw config-key dump.
+        # Plain names: the Inspector row that prints this is literal.
         grouped: dict[str, list[str]] = {}
         for entry in self._grouped_provider_catalog_entries():
             grouped.setdefault(self._provider_catalog_group(entry), []).append(
-                self._provider_display_name(entry.readiness_key)
+                self._provider_display_label(entry.readiness_key)
             )
         parts = [
             f"{group}: {', '.join(grouped[group])}"
@@ -13998,7 +15968,25 @@ class SettingsScreen(BaseAppScreen):
         provider: str,
         model: str,
         values: Mapping[str, object],
+        *,
+        dirty_keys: Collection[str],
     ) -> dict[str, object]:
+        """Return the provider's ``model_defaults`` with this model's rows saved.
+
+        Args:
+            provider: The provider being saved.
+            model: The model whose profile the rows edit.
+            values: The rows' values, keyed by draft key (``""`` = blank).
+            dirty_keys: Draft keys the user changed. Required: an empty set
+                would keep every blank row, so a cleared row or Inherit
+                would never delete its override. A row the user did not
+                touch keeps its saved value exactly (``streaming = "0"``, a
+                choice with no option, a ``top_k = 2.5`` a new chat ignores);
+                a blank the user chose deletes it.
+
+        Returns:
+            The whole ``model_defaults`` table to write.
+        """
         model_name = str(model or "").strip()
         model_defaults = copy.deepcopy(dict(self._provider_model_defaults(provider)))
         current_profile = model_defaults.get(model_name, {})
@@ -14008,10 +15996,20 @@ class SettingsScreen(BaseAppScreen):
             else {}
         )
         for draft_key, profile_key in PROVIDER_MODEL_PROFILE_FIELD_KEYS.items():
-            if not self._model_profile_field_supported(provider, draft_key):
-                next_profile.pop(profile_key, None)
+            if not self._model_profile_field_supported(provider, draft_key, model):
+                # TASK-33001.2: the request never carries this field, so a
+                # value saved for it earlier stays exactly as it was.
                 continue
             value = values.get(draft_key, "")
+            if (
+                draft_key not in dirty_keys
+                and profile_key in next_profile
+                and value in ("", model_default_value(next_profile, profile_key))
+            ):
+                # A row the user did not touch shows the saved value as a new
+                # chat reads it, or blank when it cannot show it (a hand-edited
+                # "High", a top_k = 2.5 a new chat ignores); Save keeps it.
+                continue
             if value == "":
                 next_profile.pop(profile_key, None)
             else:
@@ -14029,6 +16027,7 @@ class SettingsScreen(BaseAppScreen):
         return str(value if value is not None else "")
 
     def _clear_provider_auxiliary_draft_keys(self) -> None:
+        self._provider_api_key_cleared = None  # it goes with the staged key
         draft = self._provider_draft()
         if draft is None:
             return
@@ -14125,30 +16124,16 @@ class SettingsScreen(BaseAppScreen):
         api_key_input.value = value
 
     def _sync_provider_model_profile_widgets(self, provider: str, model: str) -> None:
-        profile = self._provider_model_profile(provider, model)
-        input_values = {
-            "model_profile_temperature": profile.get("temperature", ""),
-            "model_profile_top_p": profile.get("top_p", ""),
-            "model_profile_min_p": profile.get("min_p", ""),
-            "model_profile_top_k": profile.get("top_k", ""),
-            "model_profile_max_tokens": profile.get("max_tokens", ""),
-            "model_profile_seed": profile.get("seed", ""),
-            "model_profile_presence_penalty": profile.get("presence_penalty", ""),
-            "model_profile_frequency_penalty": profile.get("frequency_penalty", ""),
-            "model_profile_reasoning_effort": profile.get("reasoning_effort", ""),
-            "model_profile_reasoning_summary": profile.get("reasoning_summary", ""),
-            "model_profile_verbosity": profile.get("verbosity", ""),
-            "model_profile_thinking_effort": profile.get("thinking_effort", ""),
-            "model_profile_thinking_budget_tokens": profile.get(
-                "thinking_budget_tokens", ""
-            ),
-            "model_profile_streaming": profile.get("streaming", ""),
-        }
+        from ..Settings_Modules.settings_field_rows import model_default_placeholder
+
+        input_values = self._model_profile_values(provider, model)
         self._syncing_provider_model_profile = True
         try:
             for draft_key, value in input_values.items():
                 selector = f"#settings-{draft_key.replace('_', '-')}"
-                supported = self._model_profile_field_supported(provider, draft_key)
+                supported = self._model_profile_field_supported(
+                    provider, draft_key, model
+                )
                 if draft_key in MODEL_PROFILE_SELECT_FIELD_KEYS:
                     try:
                         select = self.query_one(selector, Select)
@@ -14164,23 +16149,15 @@ class SettingsScreen(BaseAppScreen):
                                 else Select.NULL
                             )
                         else:
-                            allowed = (
-                                self._model_profile_reasoning_effort_options(
-                                    provider, model
-                                )
-                                if draft_key == "model_profile_reasoning_effort"
-                                else CLOSED_ENUM_SELECT_OPTIONS[
-                                    PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
-                                ]
+                            options = self._model_profile_enum_options(
+                                provider, model, draft_key, value
                             )
                             if draft_key == "model_profile_reasoning_effort":
-                                select.set_options(
-                                    [(option, option) for option in allowed]
-                                )
+                                select.set_options(options)
                             select.value = (
                                 self._select_option_value(
                                     value,
-                                    allowed,
+                                    tuple(option for _label, option in options),
                                 )
                                 if supported
                                 else Select.NULL
@@ -14191,9 +16168,8 @@ class SettingsScreen(BaseAppScreen):
                     except QueryError:
                         continue
                     widget.disabled = not supported
-                    widget.placeholder = self._model_profile_input_placeholder(
-                        provider, draft_key
-                    )
+                    # AC#4: a placeholder only states a range or unit.
+                    widget.placeholder = model_default_placeholder(provider, draft_key)
                     # task-15740: prevent the posted echo the flag misses.
                     with widget.prevent(Input.Changed):
                         widget.value = (
@@ -14209,7 +16185,7 @@ class SettingsScreen(BaseAppScreen):
         finally:
             self._syncing_provider_model_profile = False
         self._sync_provider_context_window_widget(provider, model)
-        self._refresh_generation_support_summary(provider)
+        self._refresh_generation_support_summary(provider, model)
 
     def _sync_provider_context_window_widget(self, provider: str, model: str) -> None:
         state = model_context_window_state(self._app_config_mapping(), provider, model)
@@ -14231,37 +16207,24 @@ class SettingsScreen(BaseAppScreen):
                     context_input.value = self._profile_input_value(value)
         finally:
             self._syncing_provider_context_window = False
-        self._set_static_text(
-            "#settings-model-context-window-status",
-            self._provider_model_context_window_status(provider, model, value),
-        )
+        self._show_context_window_row(provider, model, value)
         try:
-            self.query_one(
-                "#settings-model-context-window-reset", Button
-            ).disabled = not state.has_configured_override
+            reset = self.query_one("#settings-model-context-window-reset", Button)
         except QueryError:
             pass
+        else:
+            reset.disabled = (
+                not state.has_configured_override
+                or self._provider_is_registry_id(provider)
+            )
+            # Review note 11: nothing to return to while the window is unknown.
+            reset.display = state.effective_tokens is not None
 
-    def _set_provider_context_window_input_value(
-        self,
-        context_window_input: Input,
-        value: str,
-    ) -> None:
-        """Assign a context value and queue its deferred change once."""
-        if context_window_input.value == value:
-            return
-        self._provider_context_window_suppress_queue.append(value)
-        context_window_input.value = value
+    def _refresh_generation_support_summary(self, provider: str, model: str) -> None:
+        """Re-say Model defaults' title, Source words, help and Sampling line."""
+        from ..Settings_Modules.settings_field_rows import refresh_model_defaults
 
-    def _refresh_generation_support_summary(self, provider: str) -> None:
-        """Update the one-line gated-controls summary and its visibility."""
-        support_copy = self._provider_generation_support_copy(provider)
-        try:
-            summary = self.query_one("#settings-provider-generation-support", Static)
-        except QueryError:
-            return
-        summary.update(support_copy)
-        summary.set_class(not support_copy, "settings-gated-profile-hidden")
+        refresh_model_defaults(self, provider, model)
 
     def _provider_endpoint_setting_key(self, provider: str) -> str:
         provider_key = provider_config_key(provider)
@@ -14272,24 +16235,20 @@ class SettingsScreen(BaseAppScreen):
         return "api_url" if provider_key in API_URL_PROVIDER_KEYS else "api_base_url"
 
     def _provider_endpoint_value(self, provider: str) -> str:
-        provider_config = self._provider_config(provider)
-        endpoint_key = self._provider_endpoint_setting_key(provider)
-        value = provider_config.get(endpoint_key)
-        if value is None:
-            for key in PROVIDER_ENDPOINT_KEYS:
-                value = provider_config.get(key)
-                if value is not None:
-                    break
-        return str(value or "").strip()
+        return provider_endpoint_value(self, provider)
 
     def _provider_endpoint_placeholder(self, provider: str) -> str:
         provider_key = provider_config_key(provider)
         if not provider_key:
             return "Select a provider before setting an endpoint"
+        if self._provider_is_registry_id(provider):
+            return REGISTRY_FIELD_PLACEHOLDER
         if provider_key in PROVIDER_ENDPOINT_PLACEHOLDERS:
             return PROVIDER_ENDPOINT_PLACEHOLDERS[provider_key]
         if provider_key in API_URL_PROVIDER_KEYS:
             return "https://host:port/v1"
+        if target := required_base_url_target(provider_key):
+            return f"Enter your {target}"
         return "Optional provider endpoint override"
 
     @staticmethod
@@ -14331,60 +16290,8 @@ class SettingsScreen(BaseAppScreen):
             )
         return ""
 
-    def _provider_endpoint_summary(
-        self, provider: str, endpoint: object | None = None
-    ) -> str:
-        provider_key = provider_config_key(provider)
-        endpoint_key = self._provider_endpoint_setting_key(provider)
-        endpoint_value = str(
-            endpoint
-            if endpoint is not None
-            else self._provider_endpoint_value(provider)
-        ).strip()
-        if not provider_key:
-            return "Endpoint: provider required before saving"
-        if endpoint_value:
-            return (
-                f"Endpoint: api_settings.{provider_key}.{endpoint_key}={endpoint_value}"
-            )
-        if provider_key in API_URL_PROVIDER_KEYS:
-            return (
-                f"Endpoint: api_settings.{provider_key}.{endpoint_key} not configured"
-            )
-        return (
-            f"Endpoint: api_settings.{provider_key}.{endpoint_key} or provider default"
-        )
-
-    def _provider_endpoint_display_value(
-        self, provider: str, endpoint: object | None = None
-    ) -> str:
-        provider_key = provider_config_key(provider)
-        endpoint_value = str(
-            endpoint
-            if endpoint is not None
-            else self._provider_endpoint_value(provider)
-        ).strip()
-        if not provider_key:
-            return "provider required before saving"
-        if endpoint_value:
-            return endpoint_value
-        if provider_key in API_URL_PROVIDER_KEYS:
-            return "not configured"
-        return "provider default"
-
     def _provider_endpoint_row(self, provider: str) -> str:
-        provider_key = provider_config_key(provider)
-        if not provider_key:
-            return "Endpoint key: provider required"
-        endpoint_key = self._provider_endpoint_setting_key(provider)
-        return f"Endpoint key: api_settings.{provider_key}.{endpoint_key}"
-
-    @staticmethod
-    def _settings_source_label(source: object) -> str:
-        source_key = str(source or "").strip()
-        if not source_key:
-            return "Unknown"
-        return SETTINGS_SOURCE_LABELS.get(source_key, source_key.replace("_", " "))
+        return provider_endpoint_row(self, provider)
 
     @staticmethod
     def _validate_provider_endpoint(endpoint: object) -> str | None:
@@ -14409,7 +16316,7 @@ class SettingsScreen(BaseAppScreen):
             or PROVIDER_CREDENTIAL_ENV_VAR_PATTERN.fullmatch(env_var) is None
         ):
             return (
-                "Credential env var must use environment variable syntax: "
+                "Env var must be a variable's name: "
                 "letters, numbers, and underscores; start with a letter or underscore."
             )
         return None
@@ -14418,27 +16325,11 @@ class SettingsScreen(BaseAppScreen):
     def _validate_provider_api_key(api_key: object) -> str | None:
         return provider_api_key_validation_error(api_key)
 
-    def _provider_key_status(self, provider: str) -> str:
-        readiness = get_provider_readiness(
-            provider,
-            self._provider_readiness_app_config(),
-            background_credentials=True,
-        )
-        if readiness.subscription_status is not None:
-            return self._subscription_credential_copy(readiness.subscription_status)
-        if readiness.reason == "Invalid provider settings":
-            return "Provider settings invalid; repair in Advanced Config or config.toml"
-        if readiness.api_key_source:
-            return f"API key: {readiness.api_key_source}"
-        if not readiness.requires_api_key:
-            return "API key: not required for this provider"
-        if readiness.env_var:
-            return f"{readiness.env_var}=missing"
-        return "API key: missing"
-
     def _model_discovery_available(self, provider: str) -> bool:
         return (
             bool(provider_config_key(provider))
+            # A registry entry's models are edited in Custom endpoints.
+            and not self._provider_is_registry_id(provider)
             and getattr(
                 self.app_instance,
                 "llm_provider_catalog_scope_service",
@@ -14469,8 +16360,16 @@ class SettingsScreen(BaseAppScreen):
         dirty = draft.dirty_keys if draft is not None else set()
         provider_key = provider_config_key(provider)
         api_mode_draft_key = self._provider_api_mode_draft_key(provider)
+        auth_source_draft_key = self._provider_auth_source_draft_key(provider)
         if not (
-            {"endpoint", "credential_env_var", "api_key", api_mode_draft_key} & dirty
+            {
+                "endpoint",
+                "credential_env_var",
+                "api_key",
+                api_mode_draft_key,
+                auth_source_draft_key,
+            }
+            & dirty
         ):
             return app_config
         provider_save_key, _config = self._provider_config_entry(provider)
@@ -14486,7 +16385,7 @@ class SettingsScreen(BaseAppScreen):
             ).value.strip()
             api_key = self.query_one("#settings-provider-api-key", Input).value.strip()
         except QueryError:
-            values = self._provider_setting_values_mapping()
+            values = self._provider_display_setting_values()
             endpoint = str(values.get("endpoint") or "").strip()
             env_var = str(values.get("credential_env_var") or "").strip()
             api_key = str(values.get("api_key") or "").strip()
@@ -14507,7 +16406,26 @@ class SettingsScreen(BaseAppScreen):
                 if provider_key == "qwencloud" and provider_save_key == "qwencloud"
                 else None
             ),
+            draft_auth_source=(
+                self._provider_auth_source_value(provider)
+                if provider_key == "anthropic" and auth_source_draft_key in dirty
+                else None
+            ),
         )
+        # The credential source Save would write, where the edited fields
+        # decide it (_provider_current_credential_source's first rules), so
+        # the verdict reads the credential Save keeps: not a stored key it
+        # deletes, not a variable it drops, and a typed key always.
+        saved_source = None
+        if "api_key" in dirty:
+            saved_source = "stored" if api_key else "environment" if env_var else "none"
+        elif "credential_env_var" in dirty and env_var:
+            saved_source = "environment"
+        if saved_source is not None:
+            section = staged_config["api_settings"][provider_save_key]
+            section["credential_source"] = saved_source
+            if saved_source != "stored":
+                section.pop("api_key", None)
         if draft_api_mode is not None and provider_key == "qwencloud":
             staged_api_settings = staged_config.setdefault("api_settings", {})
             canonical_settings = staged_api_settings.setdefault("qwencloud", {})
@@ -14531,7 +16449,7 @@ class SettingsScreen(BaseAppScreen):
                 Input,
             ).value.strip()
         except QueryError:
-            values = self._provider_setting_values_mapping()
+            values = self._provider_display_setting_values()
             endpoint = str(values.get("endpoint") or "").strip()
             credential_env_var = str(values.get("credential_env_var") or "").strip()
         provider_settings: dict[str, object] = {}
@@ -14541,18 +16459,33 @@ class SettingsScreen(BaseAppScreen):
             provider_settings["api_key_env_var"] = credential_env_var
         return {"api_settings": {provider_save_key: provider_settings}}
 
-    def _model_discovery_selection_options(self) -> list[tuple[str, str, bool]]:
-        options: list[tuple[str, str, bool]] = []
+    def _model_discovery_selection_options(self) -> list[tuple[Text, str, bool]]:
+        options: list[tuple[Text, str, bool]] = []
+        saved_ids = set(self._provider_saved_model_ids(self._provider_widget_value()))
         for model in self._model_discovery_models:
             model_id = str(getattr(model, "model_id", "") or "").strip()
             if not model_id:
                 continue
             source = str(getattr(model, "source", "runtime_discovered"))
             capability = str(getattr(model, "capability_status", "unknown"))
+            if capability == "unknown":
+                # TASK-34402: a freshly listed model has no status of its own
+                # yet; read it from its listing metadata.
+                capability = resolve_discovered_model_capability_status(
+                    str(getattr(model, "provider", "") or ""),
+                    model_id,
+                    getattr(model, "metadata_raw_safe", None),
+                )
             # TASK-387: humanize the row so a first-run user can read it instead
             # of decoding internal enum names (runtime_discovered / capability=…).
+            # TASK-33007.6 (AC#4): the row says in words whether it is
+            # selected and whether it is already saved; the box's colour only
+            # reinforces the word.
+            selected = model_id in self._model_discovery_selected_model_ids
             saved_label = (
-                "saved" if bool(getattr(model, "persisted", False)) else "session"
+                "saved"
+                if self._discovered_model_is_saved(model, saved_ids)
+                else "not saved"
             )
             source_label = {
                 "runtime_discovered": "discovered",
@@ -14560,27 +16493,24 @@ class SettingsScreen(BaseAppScreen):
                 "saved": "saved",
             }.get(source, source.replace("_", " "))
             capability_label = f"capabilities {capability}"
-            label = f"{model_id} · {saved_label} · {source_label} · {capability_label}"
-            options.append(
-                (
-                    label,
-                    model_id,
-                    model_id in self._model_discovery_selected_model_ids,
-                )
+            label = (
+                f"{'selected' if selected else 'not selected'} · {model_id} · "
+                f"{saved_label} · {source_label} · {capability_label}"
             )
+            options.append((Text(label), model_id, selected))
         return options
 
     def _reset_provider_model_discovery_state(
-        self,
-        status: str = MODEL_DISCOVERY_IDLE_COPY,
+        self, status: str = MODEL_DISCOVERY_IDLE_COPY, *, forget_pick: bool = False
     ) -> None:
         # A monotonic revision rejects late work even after an A -> B -> A edit.
         self._model_discovery_revision += 1
+        self._discovered_pick = None if forget_pick else self._discovered_pick
         self._model_discovery_status = status
         self._model_discovery_models = ()
         self._model_discovery_selected_model_ids = set()
         self._refresh_model_discovery_widgets()
-        self._refresh_model_field_suggester()
+        self._refresh_model_picker_discovered()
 
     def _discovery_status_from_error(self, result: object) -> str:
         error = getattr(result, "error", None)
@@ -14603,36 +16533,30 @@ class SettingsScreen(BaseAppScreen):
         return "Model discovery failed. Check provider endpoint settings and try again."
 
     def _refresh_model_discovery_widgets(self) -> None:
-        self._set_static_text(
-            "#settings-model-discovery-status", self._model_discovery_status
-        )
-        try:
-            self.query_one(
-                "#settings-model-discovery-empty", Static
-            ).display = not self._model_discovery_models
-        except QueryError:
-            pass
+        for status in self.query("#settings-model-discovery-status").results(Static):
+            status.update(self._model_discovery_status)
+            status.display = bool(self._model_discovery_status)
+        available = self._model_discovery_available(self._provider_widget_value())
         try:
             discover_button = self.query_one(
                 "#settings-discover-provider-models", Button
             )
-            discover_button.disabled = not self._model_discovery_available(
-                self._provider_widget_value()
-            )
+            discover_button.disabled = not available
         except QueryError:
             pass
+        # Another provider's list must not save under a registry id.
         try:
             save_button = self.query_one(
                 "#settings-save-discovered-provider-models", Button
             )
-            save_button.disabled = not self._model_discovery_models
+            save_button.disabled = not (available and self._model_discovery_models)
         except QueryError:
             pass
         try:
             clear_button = self.query_one(
                 "#settings-clear-discovered-provider-models", Button
             )
-            clear_button.disabled = not self._model_discovery_models
+            clear_button.disabled = not (available and self._model_discovery_models)
         except QueryError:
             pass
         try:
@@ -14643,29 +16567,10 @@ class SettingsScreen(BaseAppScreen):
                 discovered_list.clear_options()
                 discovered_list.add_options(self._model_discovery_selection_options())
             discovered_list.disabled = not self._model_discovery_models
+            discovered_list.display = bool(self._model_discovery_models)
         except QueryError:
             pass
-
-    def _append_saved_discovered_models(
-        self,
-        provider_list_key: str | None,
-        model_ids: tuple[str, ...],
-    ) -> None:
-        if not provider_list_key or not model_ids:
-            return
-        providers_models = getattr(self.app_instance, "providers_models", None)
-        if not isinstance(providers_models, dict):
-            providers_models = {}
-            self.app_instance.providers_models = providers_models
-        current = providers_models.get(provider_list_key, [])
-        if not isinstance(current, list):
-            current = list(current) if isinstance(current, tuple) else []
-        seen = {model for model in current if isinstance(model, str)}
-        for model_id in model_ids:
-            if model_id not in seen:
-                current.append(model_id)
-                seen.add(model_id)
-        providers_models[provider_list_key] = current
+        self._refresh_advanced()
 
     @work(exclusive=True, group="settings-model-discovery")
     async def _discover_provider_models_worker(self) -> None:
@@ -14720,56 +16625,120 @@ class SettingsScreen(BaseAppScreen):
             return
         if str(getattr(result, "status", "")) == "success":
             models = tuple(getattr(result, "models", ()) or ())
-            provider_list_key = str(
-                getattr(result, "provider_list_key", None) or provider_key
-            )
             self._model_discovery_models = models
             self._model_discovery_selected_model_ids = set()
-            self._model_discovery_status = (
-                f"Discovered {len(models)} model(s) from {provider_list_key}."
-            )
+            # Capture round 2 (finding 6): the toast is the one report, as for
+            # a revert; the title counts the listing. Finding 7: the name.
+            self._model_discovery_status = ""
             self._refresh_model_discovery_widgets()
-            self._refresh_model_field_suggester()  # TASK-369: enable typeahead
+            self._refresh_model_picker_discovered()
             self.app.notify(
-                "Provider model discovery finished.", severity="information"
+                f"Discovered {len(models)} model{'' if len(models) == 1 else 's'} "
+                f"from {self._provider_display_label(provider)}.",
+                severity="information",
+                markup=False,  # a custom endpoint's name may hold "["
             )
             return
 
         self._model_discovery_models = ()
         self._model_discovery_selected_model_ids = set()
+        # Capture fix 2, finding 2: the line beside Discover is the one report.
         self._model_discovery_status = self._discovery_status_from_error(result)
         self._refresh_model_discovery_widgets()
-        self.app.notify("Provider model discovery failed.", severity="warning")
 
-    @work(exclusive=True, group="settings-model-discovery")
+    # Not in Discover and Clear's exclusive group: a press on either would
+    # cancel this durable write mid-save. A second save waits its turn.
+    @work(group="settings-model-discovery-save")
     async def _save_selected_discovered_provider_models_worker(self) -> None:
-        await self._save_selected_discovered_provider_models()
+        async with self._discovered_models_save_lock:
+            await self._save_selected_discovered_provider_models()
 
-    def _model_field_suggester(self) -> SuggestFromList | None:
-        """TASK-369: typeahead of discovered model ids for the Model field.
+    def _refresh_model_picker_discovered(self) -> None:
+        """Merge the current discovery listing into the Default model picker.
 
-        Recognition over recall — while a discovery result is on screen, typing a
-        prefix (e.g. ``gemma``) completes to the full gguf id instead of forcing
-        the user to recall a 56-character filename. Returns ``None`` when there
-        is nothing to suggest.
+        TASK-33007.3 (recognition over recall, TASK-369): the listing shows
+        as visible "Served now" rows, not a ghost completion only a hidden
+        key accepts. Discovery is dropped whenever the provider or its
+        endpoint changes (an edit, Revert, a deep link), so the overlay is
+        always this endpoint's own; an earlier provider's overlay is
+        cleared, never left for a return trip.
         """
-        ids = sorted(
-            {
-                str(getattr(model, "model_id", "") or "").strip()
-                for model in self._model_discovery_models
-                if str(getattr(model, "model_id", "") or "").strip()
-            }
-        )
-        return SuggestFromList(ids, case_sensitive=False) if ids else None
-
-    def _refresh_model_field_suggester(self) -> None:
-        """Point the Model field's suggester at the current discovered models."""
         try:
-            self.query_one(
-                "#settings-model-value", Input
-            ).suggester = self._model_field_suggester()
-        except (QueryError, AttributeError):
-            pass
+            picker = self.query_one("#settings-model-picker")
+        except QueryError:
+            return
+        provider = self._provider_widget_value()
+        previous = self._model_picker_overlay_provider
+        if previous and provider_config_key(previous) != provider_config_key(provider):
+            picker.set_discovered_models(previous, ())
+        self._model_picker_overlay_provider = provider
+        picker.set_discovered_models(
+            provider,
+            tuple(
+                str(getattr(model, "model_id", "") or "")
+                for model in self._model_discovery_models
+            ),
+            served_now=True,
+        )
+
+    def _set_model_field_value(
+        self, value: str, *, provider: str | None = None, quiet: bool = True
+    ) -> None:
+        """Write the Default model value to its adapter and its picker (R8).
+
+        Every programmatic writer of ``#settings-model-value`` goes through
+        here. A quiet write posts no ``Input.Changed``, so the picker would
+        never hear of it on its own.
+
+        Args:
+            value: The model id to show and hold.
+            provider: The provider the form now holds; when given, the picker
+                re-scopes to it, so no earlier provider's model stays listed.
+            quiet: Write without posting ``Input.Changed`` (the caller staged
+                the draft itself); False lets the change handler stage it.
+        """
+        try:
+            adapter = self.query_one("#settings-model-value", Input)
+        except QueryError:
+            return
+        if quiet:
+            with adapter.prevent(Input.Changed):
+                adapter.value = value
+        else:
+            adapter.value = value
+        self._sync_model_picker(provider)
+
+    def _sync_model_picker(
+        self, provider: str | None = None, *, reload: bool = False
+    ) -> None:
+        """Show the adapter's value in the picker (AC#7).
+
+        Args:
+            provider: When given, re-scope the picker to this provider.
+            reload: Re-read the provider's lists, e.g. after Add to model list
+                added ids to them.
+        """
+        # Imported here: the picker module stays off the Settings route's
+        # pre-import payload (ADR-097); the card that composes it is lazy too.
+        from ...Widgets.model_search_picker import normalize_model_id
+
+        try:
+            adapter = self.query_one("#settings-model-value", Input)
+            picker = self.query_one("#settings-model-picker")
+            # A Custom ID being typed is ahead of the adapter by the keys the
+            # screen has not heard of yet: the field is the source, and
+            # pushing the older text back would end Custom ID mode.
+            typing = picker.custom_mode and picker.query(
+                "#model-search-picker-input:focus"
+            )
+            if provider is not None:
+                picker.refresh_provider(
+                    provider, current_model=adapter.value, force=reload
+                )
+            elif not typing and picker.value != normalize_model_id(adapter.value):
+                picker.set_model_value(adapter.value)
+        except QueryError:  # reached after an await: teardown prunes fields first
+            return
 
     @staticmethod
     def _model_to_activate_after_save(
@@ -14789,21 +16758,6 @@ class SettingsScreen(BaseAppScreen):
             if candidate:
                 return candidate
         return ""
-
-    def _activate_saved_model_if_field_empty(
-        self, saved_model_ids: tuple[str, ...]
-    ) -> None:
-        """Populate the empty Model field with a just-saved model (TASK-369)."""
-        try:
-            model_input = self.query_one("#settings-model-value", Input)
-        except QueryError:
-            return
-        next_value = self._model_to_activate_after_save(
-            model_input.value, saved_model_ids
-        )
-        if next_value and next_value != model_input.value:
-            # Setting .value fires Input.Changed, which stages the model draft.
-            model_input.value = next_value
 
     async def _save_selected_discovered_provider_models(self) -> None:
         provider = self._provider_widget_value()
@@ -14827,11 +16781,9 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             selected_model_ids = sorted(self._model_discovery_selected_model_ids)
         if not selected_model_ids:
-            self._model_discovery_status = "Select discovered models to save."
+            # Capture fix 3 round 1, finding 4: the line is the one report.
+            self._model_discovery_status = "Select discovered models to add."
             self._refresh_model_discovery_widgets()
-            self.app.notify(
-                "Select discovered models before saving.", severity="warning"
-            )
             return
 
         self._model_discovery_selected_model_ids = set(selected_model_ids)
@@ -14846,23 +16798,24 @@ class SettingsScreen(BaseAppScreen):
                 model_ids=selected_model_ids,
             )
         except Exception as exc:
-            if revision != self._model_discovery_revision:
-                return
             # Type name only -- logger.exception's traceback tail would print
             # the raw exception message (and diagnose=True would dump frame
             # locals); see the discovery-run branch above (TASK-23108 review).
             logger.warning(
                 f"Provider model discovery persistence failed: {type(exc).__name__}"
             )
-            self._model_discovery_status = failure_status_text(
+            from ..Settings_Modules.saved_model_list import retry_step
+
+            retry = retry_step(self, provider, selected_model_ids)
+            failure = failure_status_text(
                 "Could not save the discovered models",
                 exc,
                 next_step=(
-                    "Try Save again; if it keeps failing, check that your "
-                    "config file is writable."
+                    f"{retry}; if it keeps failing, check that your config "
+                    "file is writable."
                 ),
             )
-            self._refresh_model_discovery_widgets()
+            self._report_discovered_models_save_failure(failure, revision, provider)
             return
 
         message = str(getattr(result, "message", "") or "").strip()
@@ -14873,34 +16826,55 @@ class SettingsScreen(BaseAppScreen):
             if str(model_id).strip()
         )
         if status == "saved":
-            provider_list_key = getattr(result, "provider_list_key", None)
-            self._append_saved_discovered_models(provider_list_key, saved_model_ids)
+            from ...LLM_Provider_Catalog.model_discovery_persistence import (
+                refresh_providers_models,
+            )
+            from ..Settings_Modules.saved_model_list import add_receipt, fill_default
+
+            # TASK-35010: the lists follow the file the save just wrote.
+            refresh_providers_models(self.app_instance)
+            label = self._provider_display_label(provider)
             # The save belongs to its original provider even if the form moved.
+            # Discover or Clear since the press own the status line, so the
+            # receipt is a toast (its one report); the saved ids still group
+            # as saved while the form holds that provider.
             if revision != self._model_discovery_revision:
+                if provider_config_key(self._provider_widget_value()) == provider_key:
+                    self._sync_model_picker(provider, reload=True)
+                receipt = add_receipt(label, saved_model_ids)
+                self.app.notify(receipt, severity="information", markup=False)
                 return
             # TASK-369: recognition over recall — offer the saved model for
             # activation instead of leaving an empty Model field the user must
             # retype from memory of a name the cleared discovery list no longer
             # shows.
-            self._activate_saved_model_if_field_empty(saved_model_ids)
-            self._model_discovery_status = (
-                message or f"Saved {len(saved_model_ids)} discovered model(s)."
-            )
+            filled = fill_default(self, saved_model_ids)
+            # The saved ids now group as saved in the Default model picker.
+            self._sync_model_picker(provider, reload=True)
+            self._model_discovery_status = add_receipt(label, saved_model_ids, filled)
             self._refresh_model_discovery_widgets()
-            self._refresh_model_field_suggester()
-            self.app.notify("Discovered models saved.", severity="information")
             return
 
+        self._report_discovered_models_save_failure(
+            MODEL_DISCOVERY_AMBIGUOUS_PROVIDER_COPY
+            if status == "ambiguous_provider_key"
+            else redact_secret_text(message or "Could not save discovered models."),
+            revision,
+            provider,
+        )
+
+    def _report_discovered_models_save_failure(
+        self, text: str, revision: int, provider: str
+    ) -> None:
+        """Say once why Add to model list added nothing: on its line, or (once
+        Discover, Clear or a provider change own that line) in a warning
+        toast that names the provider the save was for."""
         if revision != self._model_discovery_revision:
+            label = self._provider_display_label(provider)
+            self.app.notify(f"{label}: {text}", severity="warning", markup=False)
             return
-        if status == "ambiguous_provider_key":
-            self._model_discovery_status = MODEL_DISCOVERY_AMBIGUOUS_PROVIDER_COPY
-        else:
-            self._model_discovery_status = redact_secret_text(
-                message or "Could not save discovered models."
-            )
+        self._model_discovery_status = text
         self._refresh_model_discovery_widgets()
-        self.app.notify("Discovered model save failed.", severity="warning")
 
     @work(exclusive=True, group="settings-model-discovery")
     async def _clear_discovered_provider_models_worker(self) -> None:
@@ -14915,6 +16889,7 @@ class SettingsScreen(BaseAppScreen):
         self._model_discovery_revision += 1
         revision = self._model_discovery_revision
         if provider_key and scope_service is not None:
+            self._model_discovery_clears_in_flight += 1
             try:
                 await scope_service.clear_discovered_models(
                     mode="local",
@@ -14934,6 +16909,8 @@ class SettingsScreen(BaseAppScreen):
                 )
                 self._refresh_model_discovery_widgets()
                 return
+            finally:  # a Discover or Clear pressed meanwhile cancels this one
+                self._model_discovery_clears_in_flight -= 1
         if revision != self._model_discovery_revision:
             return
         self._reset_provider_model_discovery_state("Discovered model cache cleared.")
@@ -15030,8 +17007,10 @@ class SettingsScreen(BaseAppScreen):
         )
         with self._model_catalog_save_lock:
             if unchanged and not self._model_catalog_save_running:
+                # Nothing to write: keep a write's receipt, drop a refusal.
                 self._model_catalog_form_values = None
-                self._model_catalog_save_status = "Saved. Applies at next startup."
+                if self._model_catalog_save_status != MODEL_CATALOG_SAVED_COPY:
+                    self._model_catalog_save_status = ""
                 start_worker = False
             else:
                 # A return to the saved value still queues behind an older
@@ -15051,6 +17030,7 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-model-catalog-save-status", self._model_catalog_save_status
         )
+        self._refresh_advanced()
         try:
             retry = self.query_one("#settings-model-catalog-retry", Button)
             if retry.has_focus and not self._model_catalog_save_failed:
@@ -15065,14 +17045,14 @@ class SettingsScreen(BaseAppScreen):
         self._model_catalog_save_failed = not saved
         if saved:
             self._model_catalog_form_values = None
-            self._model_catalog_save_status = "Saved. Applies at next startup."
+            self._model_catalog_save_status = MODEL_CATALOG_SAVED_COPY
         else:
             self._model_catalog_save_status = (
-                "Automatic refresh changes were not saved. Check that the config "
+                "Catalog refresh changes were not saved. Check that the config "
                 "file is writable, then choose Retry."
             )
             self.app.notify(
-                "Automatic refresh settings were not saved. Retry in Automatic refresh.",
+                "Catalog refresh settings were not saved. Retry in Catalog refresh.",
                 severity="error",
             )
         self._refresh_model_catalog_save_widgets()
@@ -15105,12 +17085,111 @@ class SettingsScreen(BaseAppScreen):
                 # The app stopped; admitted writes still drain without UI access.
                 pass
 
-    def _provider_readiness_test_report(self) -> tuple[str, str, bool]:
+    def _session_summary_controls(self) -> tuple[Checkbox, Input] | None:
+        try:
+            return (
+                self.query_one("#settings-session-summary-enabled", Checkbox),
+                self.query_one("#settings-session-summary-duration", Input),
+            )
+        except QueryError:  # the card is not mounted (another category)
+            return None
+
+    @staticmethod
+    def _saved_session_summary() -> dict[str, dict[str, object]]:
+        return _session_summary_section_values(
+            bool(get_cli_setting("session_summary", "enabled", False)),
+            str(get_cli_setting("session_summary", "duration_seconds", 3)),
+        )
+
+    def _persist_session_summary_settings(self) -> None:
+        """Save the quit summary's two controls and show what was saved.
+
+        The checkbox applies at once; the duration when its field is
+        submitted or left. One writer drains the latest values, so a second
+        change never races an older write.
+        """
+        controls = self._session_summary_controls()
+        if controls is None:
+            return
+        section_values = _session_summary_section_values(
+            controls[0].value, controls[1].value
+        )
+        # A write in flight is newer than config.toml until it lands.
+        pending = self._session_summary_pending_save
+        if section_values == (pending or self._saved_session_summary()):
+            self._show_session_summary(section_values)  # "03" reads 3 again
+            return
+        controls[1].value = str(section_values["session_summary"]["duration_seconds"])
+        with self._session_summary_save_lock:
+            start_worker = self._session_summary_pending_save is None
+            self._session_summary_pending_save = section_values
+        if start_worker:
+            self._drain_session_summary_saves()
+
+    def _show_session_summary(self, shown: Mapping, sent: int | None = None) -> None:
+        """Put saved values in the controls (99 reads 30) and the title."""
+        from ..Settings_Modules.unsaved_state import note_saved
+
+        controls = self._session_summary_controls()
+        if controls is None:
+            return
+        values = shown["session_summary"]
+        with controls[0].prevent(Checkbox.Changed):
+            controls[0].value = values["enabled"]
+        # A finished write passes the duration it ``sent``, which the field
+        # was set to when the write began: other text in the focused field,
+        # "" included, was typed since and stays.
+        if not controls[1].has_focus or sent is None or controls[1].value == str(sent):
+            controls[1].value = str(values["duration_seconds"])
+        note_saved(self, controls[1].id, str(values["duration_seconds"]))
+        self._refresh_advanced()  # the Advanced title says its state
+
+    def _session_summary_save_finished(self, sent: dict, saved: bool) -> None:
+        """Show what is saved; a failed write puts the old values back."""
+        if not saved:
+            self.notify("Could not save session summary settings", severity="warning")
+        shown = sent if saved else self._saved_session_summary()
+        self._show_session_summary(shown, sent["session_summary"]["duration_seconds"])
+
+    @work(thread=True, group="settings-session-summary-save")
+    def _drain_session_summary_saves(self) -> None:
+        """Write the latest pending values, one writer at a time."""
+        app = self.app
+        while True:
+            section_values = self._session_summary_pending_save
+            try:
+                saved = bool(save_settings_to_cli_config(section_values))
+            except Exception:  # noqa: BLE001 - recover without exposing config details
+                logger.warning("Failed to persist session_summary settings.")
+                saved = False
+            with self._session_summary_save_lock:
+                if self._session_summary_pending_save is not section_values:
+                    continue  # a newer change arrived while this one wrote
+                self._session_summary_pending_save = None
+            try:
+                app.call_from_thread(
+                    self._session_summary_save_finished, section_values, saved
+                )
+            except RuntimeError:  # the app stopped; the write is done
+                pass
+            return
+
+    def _provider_readiness_test_report(
+        self,
+        *,
+        checking: bool = False,
+        probe: ProviderProbeResult | None = None,
+    ) -> tuple[str, str, bool]:
         """Run the local provider readiness test against the DRAFT config.
 
+        Args:
+            checking: A model-listing probe for this draft is in flight.
+            probe: A settled probe to show when the draft has no stored
+                evidence (a draft without a semantic identity).
+
         Returns:
-            Tuple of (detail line for the results row, toast summary stating
-            the pass/fail outcome with its reason, whether the test passed).
+            Tuple of (labelled result rows, one-line toast summary stating the
+            outcome, whether the configuration check passed).
         """
         try:
             provider = self._provider_widget_value()
@@ -15124,9 +17203,9 @@ class SettingsScreen(BaseAppScreen):
             model = str(values.get("model") or "").strip()
             draft_endpoint = str(values.get("endpoint") or "").strip()
         draft = self._provider_draft()
-        dirty = (
-            draft.dirty_keys if draft is not None else set()
-        )  # dirty_keys is a @property
+        dirty = draft.dirty_keys if draft is not None else set()  # a @property
+        # Only a name typed here is the Env var field's fault.
+        typed_env_var = self._provider_draft_value("credential_env_var")
         readiness = get_provider_readiness(
             provider,
             self._provider_test_staged_config(provider),
@@ -15137,63 +17216,263 @@ class SettingsScreen(BaseAppScreen):
             if readiness.subscription_status is not None
             else None
         )
-        detail, summary, passed = self._build_provider_readiness_findings(
-            provider, model, readiness, draft_endpoint=draft_endpoint, dirty=dirty
-        )
         identity = self._provider_current_draft_identity()
-        evidence = (
-            self._provider_evidence_store().evidence_for(identity)
-            if identity is not None
-            else None
+        evidence = self._provider_evidence_store().evidence_for(identity)
+        # TASK-33001.3 / TASK-33002.2: the rows are rebuilt from the one
+        # current evidence value on every render, so no fact can repeat.
+        return self._build_provider_readiness_findings(
+            provider,
+            model,
+            readiness,
+            draft_endpoint=draft_endpoint,
+            dirty=dirty,
+            env_var_invalid=bool(self._validate_credential_env_var(typed_env_var)),
+            evidence=probe if evidence is None else evidence,
+            checking=checking,
         )
-        if evidence is not None:
-            detail = f"{detail} | {self._provider_exact_evidence_copy(evidence, model)}"
-        return detail, summary, passed
 
     @staticmethod
-    def _provider_exact_evidence_copy(
-        evidence: ProviderTestEvidence,
-        selected_model: str,
-    ) -> str:
-        """Render bounded facts for one already identity-matched evidence value."""
+    def _provider_test_rows(
+        readiness,
+        *,
+        display_name: str,
+        model: str,
+        endpoint: str,
+        dirty: set[str] | frozenset[str] = frozenset(),
+        env_var_invalid: bool = False,
+        evidence: ProviderTestEvidence | ProviderProbeResult | None = None,
+        checking: bool = False,
+        max_tokens: int | None = None,
+        max_tokens_from_model_default: bool = False,
+        rejection_reason: str = "",
+    ) -> tuple[tuple[str, str], ...]:
+        """Return the Test result as (label, text) rows, one fact per row.
 
-        endpoint_category = SettingsScreen._provider_endpoint_category_copy(
-            evidence.category
+        TASK-33002.2 (spec §5): Config, Key, Endpoint, Model and Generation --
+        never a " | " dump, a config-key spelling or a secret. The row that
+        holds the failure that matters leads them; otherwise the rows keep
+        that order. TASK-33005.3: above them all, the Readiness row gives the
+        one readiness word every other model surface shows for this
+        connection. Reads no widgets, config or environment.
+
+        Args:
+            readiness: ``ProviderReadiness`` of the draft-overlaid config.
+            display_name: The provider's display name.
+            model: The model under test (may be empty).
+            endpoint: The endpoint under test. Only its safe display is shown:
+                no user info, query or fragment (TASK-486).
+            dirty: The draft's dirty field keys, to tag unsaved values.
+            env_var_invalid: The Env var being typed is no variable's name.
+            evidence: Stored evidence, or a settled probe, for this draft.
+            checking: A model-listing probe is in flight.
+            max_tokens, max_tokens_from_model_default, rejection_reason: ``provider_test_rows``.
+
+        Returns:
+            The rows as (label, text) pairs in display order.
+        """
+        if isinstance(evidence, ProviderTestEvidence):
+            # Qodo #2958: a paid test proves only the model it sent.
+            evidence = evidence.for_model(model.strip() or None)
+        listing = "testing" if checking else getattr(evidence, "endpoint", "not_tested")
+        model_ids = getattr(evidence, "model_ids", ())
+        # TASK-33005.4: a cloud provider's listing is its key check.
+        cloud = readiness.provider_key not in _LOCAL_TEST_PROVIDER_KEYS
+        # A blocker owned by the Key or Endpoint row is stated there, with a
+        # Settings-local next step; Config then keeps only the verdict, so no
+        # fact repeats and readiness.recovery's config-table spellings never
+        # show (spec §5, parent AC#2).
+        issue = None if readiness.ready else readiness.configuration_issue
+        if readiness.ready:
+            config = f"{display_name} is configured"
+        elif issue in ("credential_missing", "endpoint_missing"):
+            config = f"{display_name} is not ready"
+        else:
+            config = f"{display_name} is not ready: {readiness.reason}"
+            config += {
+                "Unknown provider": " — choose a supported provider",
+                "Invalid provider settings": (
+                    " — check the Env var field"  # most likely a typo made here
+                    if env_var_invalid
+                    else " — fix this provider's settings in Advanced Config"
+                ),
+            }.get(readiness.reason, "")
+
+        source = readiness.api_key_source or ""
+        if readiness.subscription_status is not None:
+            key = {
+                "pending": "Claude subscription, being checked",
+                "ready": "Claude subscription (Claude Code login)",
+                "expired": "Claude subscription, expired — log in with Claude Code",
+                "missing": "Claude subscription, missing — log in with Claude Code",
+            }[readiness.subscription_status]
+        elif source.startswith("env:"):
+            draft_tag = " (draft)" if "credential_env_var" in dirty else ""
+            key = f"from env var {env_var_echo(readiness.env_var or '')}{draft_tag}"
+        elif source:
+            key = (
+                "entered here, not saved yet"
+                if "api_key" in dirty
+                else "saved in config"
+            )
+        elif issue not in (None, "credential_missing"):
+            # Readiness drops the credential source whenever it blocks, so a
+            # set key is unknowable here -- never call it missing (AC#3).
+            key = "not checked until the provider is ready"
+        elif not readiness.requires_api_key:
+            key = "not required"
+        elif readiness.env_var:
+            name = env_var_echo(readiness.env_var)
+            key = f"missing — enter one in the API key field or set {name}"
+        else:
+            key = "missing — enter one in the API key field"
+        key += _test_rows().key_verdict(  # TASK-34100.2: the key's last verdict
+            readiness, evidence=evidence, listing=listing,
+            listed=_listed_models_copy(model_ids), rejection_reason=rejection_reason,
         )
-        generation_category = {
-            "authentication": "authentication",
-            "rate_limit": "rate limit",
-            "bad_request": "bad request",
-            "timeout": "timeout",
-            "connection_error": "connection error",
-            "provider_error": "provider error",
-        }.get(evidence.generation_category or "", "provider error")
 
-        endpoint_copy = {
-            "not_tested": "model listing not tested",
-            "testing": "model listing checking",
-            "reachable": "model listing reached",
-            "unreachable": f"model listing failed ({endpoint_category})",
-            "model_listing_unavailable": "model listing unavailable",
-        }[evidence.endpoint]
-        model_copy = "model unconfirmed"
-        if selected_model and selected_model in evidence.model_ids:
-            model_copy = "selected model confirmed"
-        credential_copy = {
-            "not_required": "credential not required",
-            "missing": "credential missing",
-            "present_unverified": "credential present, not verified",
-            "authenticated": "credential authenticated by generation",
-        }[evidence.credential]
-        generation_copy = {
-            "not_tested": "generation not tested",
-            "testing": "generation checking",
-            "succeeded": "generation succeeded",
-            "failed": f"generation failed ({generation_category})",
-            "changed_since_test": "generation evidence stale",
-        }[evidence.generation]
-        return " | ".join(
-            (credential_copy, endpoint_copy, model_copy, generation_copy)
+        shown = safe_endpoint_display(endpoint)
+        if issue == "endpoint_missing":
+            shown = "not set — enter the workspace URL in the Endpoint field"
+        elif readiness.provider_key in API_URL_PROVIDER_KEYS and not shown:
+            shown = "not set"
+        elif not shown:
+            # Name the address the empty Endpoint field shows as its hint.
+            default = PROVIDER_ENDPOINT_PLACEHOLDERS.get(readiness.provider_key)
+            shown = f"{default} (provider default)" if default else "provider default"
+        elif "endpoint" in dirty:
+            shown += " (draft)"
+        shown += {
+            "testing": " · checking the model listing",
+            "reachable": " · model listing reached",
+            "model_listing_unavailable": listing_unavailable_endpoint_copy(evidence),
+        }.get(listing, "")
+        if listing == "unreachable":
+            shown += " · " + SettingsScreen._provider_listing_failure_copy(
+                getattr(evidence, "category", None), cloud=cloud
+            )
+
+        unlisted = bool(model_ids) and listing == "reachable" and model not in model_ids
+        if not model:
+            model_text = "not set — choose a default model"
+        else:
+            model_text = f"{model} (draft)" if "model" in dirty else model
+            if listing == "reachable" and model_ids:
+                model_text += (
+                    " · not listed by the server — pick a listed model"
+                    if unlisted
+                    else " · listed by the server"
+                )
+
+        capacity, model_blocked = _test_rows().model_capacity(  # TASK-34100.2 AC#2
+            readiness.provider_key, model, max_tokens,
+            from_model_default=max_tokens_from_model_default,
+        )
+        model_text += capacity
+        generation = getattr(evidence, "generation", "not_tested")
+        failure = getattr(evidence, "generation_category", None) or "provider_error"
+        generation_text = {
+            "testing": "checking",
+            "succeeded": "succeeded",
+            "failed": f"failed ({failure.replace('_', ' ')})",
+            "changed_since_test": "stale — settings changed since the test",
+        }.get(generation, "not tested")
+
+        if not readiness.ready:
+            lead = {"credential_missing": "Key", "endpoint_missing": "Endpoint"}.get(
+                issue or "", "Config"
+            )
+        elif listing == "unreachable":
+            lead = "Endpoint"
+        elif not model or unlisted or model_blocked:  # TASK-33002.9; TASK-34100.2
+            lead = "Model"
+        elif generation == "failed":
+            lead = "Generation"
+        else:
+            lead = "Config"
+        rows = (
+            ("Config", config),
+            ("Key", key),
+            ("Endpoint", shown),
+            ("Model", model_text),
+            ("Generation", generation_text),
+        )
+        word = verdict_readiness_words(
+            ProviderReadinessSnapshot(
+                configuration=readiness.configuration_facet,
+                endpoint=listing,
+                model=model_facet(model, listing, model_ids),  # TASK-33005.10
+                category=(
+                    getattr(evidence, "category", None)
+                    if listing in {"unreachable", "model_listing_unavailable"}
+                    else None
+                ),
+                configuration_issue=readiness.configuration_issue,
+            ),
+            evidence,
+            subscription_status=readiness.subscription_status,
+            provider=readiness.provider_key, model=model, max_tokens=max_tokens,
+        )
+        return (("Readiness", word), *sorted(rows, key=lambda row: row[0] != lead))
+
+    @staticmethod
+    def _provider_test_headline(result: str) -> str:
+        """Return a Test result's leading row, then its Endpoint row, as one
+        line (for Overview), so it says whether the endpoint was reached."""
+        rows = [line.partition("  ") for line in result.split("\n")]
+        label, _gap, text = rows[0]
+        if not text:
+            return label
+        headline = f"{label}: {text.strip()}"
+        for other, _gap, other_text in rows[1:]:
+            if other == "Endpoint" and other_text:
+                headline += f"; Endpoint: {other_text.strip()}"
+        return headline
+
+    @staticmethod
+    def _provider_listing_failure_copy(
+        category: str | None, *, cloud: bool = False
+    ) -> str:
+        """Name a failed model listing and the next step (TASK-33002.2 AC#2).
+
+        A cloud provider has no server to start (TASK-33005.4).
+        """
+        next_step = {
+            "unauthorized": "check the API key",
+            "forbidden": "check the API key's permissions",
+            "http_status": "check the URL",
+            "invalid_payload": "check the URL",
+        }.get(
+            category or "",
+            "check your network or the endpoint URL"
+            if cloud
+            else "start the server or check the URL",
+        )
+        failure = SettingsScreen._provider_endpoint_category_copy(category)
+        return f"model listing failed ({failure}) — {next_step}"
+
+    @staticmethod
+    def _provider_key_check_copy(display_name: str, evidence: object, reason: str = "") -> str:
+        """Say what one cloud key-check listing proved (ADR-012; ``reason``: F3)."""
+        listing = getattr(evidence, "endpoint", None)
+        category = getattr(evidence, "category", None)
+        if listing == "reachable":
+            listed = _listed_models_copy(getattr(evidence, "model_ids", ()))
+            if getattr(evidence, "credential", "") == "listing_accepted":
+                return f"key accepted ({listed}) · generation not tested"
+            return f"{listed}; key not checked · generation not tested"
+        if listing == "unreachable" and category == "unauthorized" and reason:
+            return _test_rows().rejected_key_copy(display_name, reason)
+        if listing == "unreachable" and category == "unauthorized":
+            return (
+                f"{display_name} rejected the API key ("
+                f"{SettingsScreen._provider_endpoint_category_copy(category)}); "
+                "enter a valid key, then Test again"
+            )
+        if listing == "unreachable":
+            return SettingsScreen._provider_listing_failure_copy(category, cloud=True)
+        return (
+            "the model listing gave no usable list, so the key was not checked; "
+            "generation not tested"
         )
 
     @staticmethod
@@ -15217,12 +17496,15 @@ class SettingsScreen(BaseAppScreen):
         readiness,
         *,
         draft_endpoint: str,
-        dirty: set[str],
+        dirty: set[str] | frozenset[str],
+        env_var_invalid: bool = False,
+        evidence: ProviderTestEvidence | ProviderProbeResult | None = None,
+        checking: bool = False,
     ) -> tuple[str, str, bool]:
-        """Assemble the Test evidence line + toast from resolved inputs.
+        """Assemble the Test result rows + toast from resolved inputs.
 
-        Reads only ``app_config`` (via helpers) and ``os.environ`` -- never widgets
-        -- so it is unit-testable on a bare screen instance.
+        Reads only ``app_config`` (via helpers) -- never widgets -- so it is
+        unit-testable on a bare screen instance.
 
         Args:
             provider: Provider under test (draft widget value).
@@ -15230,122 +17512,134 @@ class SettingsScreen(BaseAppScreen):
             readiness: ``ProviderReadiness`` from the draft-overlaid config.
             draft_endpoint: The endpoint the test used (draft widget, may be empty).
             dirty: The provider draft's dirty field keys.
+            env_var_invalid: The Env var being typed is no variable's name.
+            evidence: Stored evidence, or a settled probe, for this draft.
+            checking: A model-listing probe is in flight.
 
         Returns:
-            Tuple of (redacted detail line, redacted toast summary, passed).
+            Tuple of (redacted labelled rows, one line each, redacted toast
+            summary, passed: no model the server's listing left out).
         """
-        provider_key = provider_config_key(provider)
-        passed = bool(readiness.ready and model)
         display_name = self._provider_display_name(provider) if provider else "Provider"
-        # TASK-366: lead with ONE verdict consistent with the configuration line.
-        # A config-ready provider with no default model is still blocked, so it
-        # must not read "<provider> is ready" next to "configuration=blocked".
-        if readiness.ready and not model:
-            verdict_message = (
-                f"{display_name} is configured, but no default model is set."
-            )
-        elif readiness.ready and readiness.requires_api_key:
-            verdict_message = (
-                f"{display_name} configuration is complete. Credential is present; "
-                "provider acceptance has not been tested."
-            )
-        elif readiness.ready:
-            verdict_message = (
-                f"{display_name} configuration is complete. No API key is required."
-            )
-        else:
-            verdict_message = readiness.user_message
-        findings: list[str] = ["Configuration check", verdict_message]
-
-        if not model:
-            findings.append("model=missing")
-        else:
-            findings.append(f"model={model}{' (draft)' if 'model' in dirty else ''}")
-
-        # This literal marker holds no secret material (just a provenance
-        # label). redact_secret_text() pattern-matches on "...key...=value",
-        # so if it were run through the same redaction pass as the other
-        # findings it would truncate the word "draft" right after "=". It is
-        # therefore excluded from redaction below (see `api_key_relabelled`).
-        draft_api_key_label = "api_key_source=draft api_key (unsaved)"
-        api_key_relabelled = False
-        if readiness.api_key_source:
-            if (
-                "api_key" in dirty
-                and readiness.api_key_source
-                == f"config:api_settings.{provider_key}.api_key"
-            ):
-                findings.append(draft_api_key_label)
-                api_key_relabelled = True
-            else:
-                findings.append(f"api_key_source={readiness.api_key_source}")
-        if readiness.env_var:
-            # Report presence only, never the raw value. ``redact_secret_text``
-            # is name-pattern based (it redacts only ``*_API_KEY``/``TOKEN``/...),
-            # so a custom-named credential env var (e.g. ``MY_LLAMA_CRED``) would
-            # otherwise print its secret verbatim into this screenshot-able UI.
-            # Emitting the established ``<redacted>`` marker for any set value
-            # keeps the standard-name output identical while closing that gap
-            # (folds in task-483).
-            env_present = bool(os.environ.get(readiness.env_var))
-            env_tag = " (draft env var)" if "credential_env_var" in dirty else ""
-            findings.append(
-                f"{readiness.env_var}={'<redacted>' if env_present else 'missing'}{env_tag}"
-            )
-        elif not readiness.requires_api_key:
-            findings.append("api_key=not required")
-
-        # Mask any password embedded in the endpoint's userinfo before display
-        # (name-pattern redaction misses ``scheme://user:pass@host``).
-        endpoint_summary = self._provider_endpoint_summary(
-            provider, endpoint=_mask_url_userinfo(draft_endpoint)
+        # Qodo #2876: a registry id's URL and credential are its entry's, never
+        # the family slot's ("provider default", "not required"). The rows are
+        # plain text (the widget sets markup=False), so they take the plain name.
+        entry = self._provider_registry_entry(provider)
+        extras = _test_rows().test_row_extras(self, provider, model, evidence)
+        rows = self._provider_test_rows(
+            readiness,
+            display_name=(
+                self._provider_display_label(provider) if provider else "Provider"
+            ),
+            model=model,
+            endpoint=draft_endpoint if entry is None else entry.base_url,
+            dirty=dirty,
+            env_var_invalid=env_var_invalid,
+            evidence=evidence,
+            checking=checking,
+            **extras,
         )
-        if "endpoint" in dirty:
-            endpoint_summary = f"{endpoint_summary} (draft)"
-        findings.append(endpoint_summary)
-
-        findings.append(f"configuration={'complete' if passed else 'blocked'}")
-
-        # task-185: the toast must state the outcome, not just "finished".
-        if passed:
-            summary = (
-                f"Configuration check complete: {display_name} is configured; "
-                f"model {model}. Live generation has not been tested."
+        registry_rows: dict[str, str] = {}
+        if entry is not None:
+            registry_rows["Key"] = (
+                str(self._provider_registry_credential_text(provider, readiness))
+                if readiness.ready
+                else f"Not ready · {readiness.recovery or readiness.reason}"
             )
-        elif not readiness.ready:
-            summary = f"Configuration check blocked: {readiness.user_message}"
+        elif self._provider_is_registry_id(provider):
+            registry_rows["Endpoint"] = (
+                "not found — choose another provider, or recreate it under "
+                "Custom endpoints"
+            )
+        rows = tuple((label, registry_rows.get(label, text)) for label, text in rows)
+        passed = bool(readiness.ready and model) and rows[1][0] != "Model"
+        generation = dict(rows)["Generation"]
+        listing = None if checking else getattr(evidence, "endpoint", None)
+        choose = "" if model else " Choose a default model."
+        # task-185 / TASK-33002.2 AC#6: one line stating the outcome that the
+        # first row states.
+        if not readiness.ready:
+            summary = (
+                f"Configuration check blocked: {display_name} is not ready: "
+                f"{readiness.reason}."
+            )
             if not model:
                 summary += " Also set a default model."
-        else:
+        elif (
+            entry is None
+            and readiness.provider_key not in _LOCAL_TEST_PROVIDER_KEYS
+            and listing in {"reachable", "unreachable", "model_listing_unavailable"}
+        ):
+            # TASK-33005.4 (ADR-012 amendment 2026-09-26): a key check's
+            # outcome, led by the readiness word (it carries the time).
+            check = self._provider_key_check_copy(display_name, evidence, extras["rejection_reason"])
+            summary = f"{rows[0][1]} — {check}.{choose}"
+        elif listing == "unreachable":
+            failure = self._provider_listing_failure_copy(
+                getattr(evidence, "category", None)
+            )
+            summary = (
+                f"{failure[:1].upper()}{failure[1:]}; generation {generation}.{choose}"
+            )
+        elif not model and listing == "reachable":
+            # AC#11: the listing is how a first run finds a model to choose.
+            summary = (
+                "Model listing reached "
+                f"({_listed_models_copy(getattr(evidence, 'model_ids', ()))});"
+                " choose a default model."
+            )
+        elif not model:
             summary = (
                 f"Configuration check blocked: {display_name} is configured but "
                 "no default model is set."
             )
-        if api_key_relabelled:
-            detail = " | ".join(
-                finding
-                if finding == draft_api_key_label
-                else redact_secret_text(finding)
-                for finding in findings
+        elif listing == "model_listing_unavailable":
+            summary = (
+                "Configuration valid; model listing unavailable; "
+                "chat endpoint and generation not tested."
+            )
+        elif listing == "reachable":
+            summary = (
+                f"Configuration check complete: {display_name} is configured; "
+                f"model {model}. Model listing reached; generation {generation}."
             )
         else:
-            detail = redact_secret_text(" | ".join(findings))
-        return (
-            detail,
-            redact_secret_text(summary),
-            passed,
+            summary = (
+                f"Configuration check complete: {display_name} is configured; "
+                f"model {model}. Live generation has not been tested."
+            )
+        if readiness.ready and model and not passed:  # TASK-33002.9: as its row
+            summary += f" {model} is not listed by the server — pick a listed model."
+        detail = "\n".join(
+            f"{label:<{_PROVIDER_TEST_LABEL_CELLS}}{text}" for label, text in rows
         )
+        return redact_secret_text(detail), redact_secret_text(summary), passed
+
+    def _adopt_shared_provider_test_evidence(self) -> str:
+        """Show the saved connection's last result from any surface on a visit.
+
+        TASK-33005.1 (AC#6): Settings is rebuilt on every visit, so its draft
+        store starts empty, while the app's shared owner still holds what
+        Chat settings, the Console or an earlier visit settled.
+
+        Returns:
+            The Test result text to render.
+        """
+        if self._provider_test_result == self._PROVIDER_TEST_NOT_RUN_COPY:
+            identity = self._provider_current_draft_identity()
+            if self._provider_evidence_store().evidence_for(identity) is not None:
+                self._provider_test_result = self._provider_readiness_test_report()[0]
+        return self._provider_test_result
 
     def _run_provider_readiness_test(self) -> str:
-        detail, _summary, _passed = self._provider_readiness_test_report()
-        return detail
+        return self._provider_readiness_test_report()[0]
 
     def _provider_live_probe_base_url(self) -> str:
         """Return the endpoint to live-probe after a passing readiness test.
 
         task-191: only URL-based/local providers with a concrete endpoint
-        (unsaved widget value first, then saved config) are probed; cloud and
-        key-based providers keep the local-only Test behavior.
+        (unsaved widget value first, then saved config) are probed here; a
+        cloud provider's 't' is the key-check listing (TASK-33005.4).
 
         Returns:
             The endpoint base URL, or ``""`` when no live probe applies.
@@ -15366,10 +17660,11 @@ class SettingsScreen(BaseAppScreen):
         self,
         base_url: str,
         provider: str,
-        detail: str,
-        summary: str,
         identity: ProviderDraftIdentity | None = None,
         token: object | None = None,
+        generation: int | None = None,
+        *,
+        key_check: bool = False,
     ) -> None:
         from .settings_endpoint_probe import (
             SettingsEndpointProbePurpose,
@@ -15377,11 +17672,18 @@ class SettingsScreen(BaseAppScreen):
         )
 
         try:
-            outcome = await probe_settings_endpoint(
-                base_url,
-                provider=provider,
-                purpose=SettingsEndpointProbePurpose.CHAT_CATALOG,
-            )
+            # Resolved here, not passed in: a worker argument lands in the
+            # worker's description, and this is the identity's key.
+            api_key = self._provider_current_draft_credential()
+            if key_check:
+                outcome = await self._provider_key_check(provider, base_url, api_key)
+            else:
+                outcome = await probe_settings_endpoint(
+                    base_url,
+                    provider=provider,
+                    purpose=SettingsEndpointProbePurpose.CHAT_CATALOG,
+                    **({"api_key": api_key} if api_key else {}),
+                )
         except asyncio.CancelledError:
             cancelled_current = bool(
                 token is not None
@@ -15391,15 +17693,30 @@ class SettingsScreen(BaseAppScreen):
                 self._provider_test_result = "Configuration check cancelled; run again."
                 self._update_provider_test_result()
             raise
-        except Exception:  # noqa: BLE001 - probe failures must settle as bounded UI state.
-            outcome = self._provider_probe_connection_error_outcome()
+        except Exception as exc:  # noqa: BLE001 - probe failures must settle as bounded UI state.
+            logger.debug("Provider test probe failed: %s", type(exc).__name__)
+            # The discovery client turns every transport failure into a
+            # result, so a key check that raised (e.g. a runtime-policy
+            # denial in server mode) learned nothing -- never a send blocker.
+            outcome = (
+                "Key not checked: the model listing could not run for "
+                f"{self._provider_display_name(provider)}."
+                if key_check
+                else self._provider_probe_connection_error_outcome()
+            )
+        if isinstance(outcome, str):
+            # Nothing was sent, so nothing was learned (TASK-33005.4 AC#8).
+            if token is not None:
+                self._provider_evidence_store().cancel_probe(token)
+            if self._provider_probe_generation_current(generation):
+                self._show_provider_key_check_unavailable(outcome)
+            return
         try:
             self._apply_provider_endpoint_probe_outcome(
-                detail,
-                summary,
                 outcome,
                 identity=identity,
                 token=token,
+                generation=generation,
             )
         except Exception:  # noqa: BLE001 - UI settlement must not strand probe state.
             failure = self._provider_probe_connection_error_outcome()
@@ -15408,10 +17725,130 @@ class SettingsScreen(BaseAppScreen):
                     token,
                     self._provider_probe_result_from_outcome(failure),
                 )
-            self._provider_test_result = redact_secret_text(
-                f"{detail} | endpoint {failure.summary}"
+            if not self._provider_probe_generation_current(generation):
+                return
+            # A fixed line: rebuilding the rows could raise again in here.
+            self._provider_test_result = (
+                "Configuration check could not finish; run it again."
             )
             self._update_provider_test_result()
+
+    def _provider_key_check_applies(self, provider: str) -> bool:
+        """Whether 't' checks this provider's key by a listing (TASK-33005.4).
+
+        Cloud providers only: URL-based and keyless providers keep the local
+        probe or check, and a custom endpoint is a local connection.
+        """
+        provider_key = provider_config_key(provider)
+        return bool(provider_key) and not (
+            provider_key in _LOCAL_TEST_PROVIDER_KEYS
+            or self._provider_is_registry_id(provider)
+        )
+
+    def _provider_key_check_unavailable(
+        self, provider: str, readiness: ProviderReadiness
+    ) -> str | None:
+        """Why a configured cloud provider gets no key check, sending nothing.
+
+        Returns:
+            The sentence to show, or ``None`` when the listing may run.
+        """
+        name = self._provider_display_name(provider)
+        if readiness.subscription_status is not None:
+            return (
+                f"No non-billable key check is available for {name} with a "
+                "Claude subscription; the login was checked locally."
+            )
+        key = self._provider_current_draft_credential()
+        if readiness.requires_api_key and key is None:
+            # TASK-32806.1's rule: a placeholder or blank key is no key.
+            return (
+                f"Key not checked: {name}'s API key is missing or a placeholder — "
+                "enter one in the API key field."
+            )
+        provider_key = provider_config_key(provider)
+        draft_endpoint = str(
+            self._provider_current_draft_values().get("endpoint") or ""
+        ).strip()
+        if provider_key == "huggingface" or (
+            provider_key in _SEND_READS_ONLY_API_BASE_URL
+            and (
+                self._provider_endpoint_setting_key(provider) != "api_base_url"
+                # A blank draft sends to the default, while the listing
+                # would follow any saved alias (fix round 2).
+                or (
+                    not draft_endpoint
+                    and first_configured_endpoint(self._provider_config(provider))
+                )
+            )
+        ):
+            # ADR-012 "same destination" (AC#10): a send would not use the
+            # endpoint this listing resolves -- Hugging Face sends read the
+            # legacy [API] table, and these handlers no other spelling.
+            # TASK-2117 (the gateway pins api_base_url) retires this guard.
+            return _NO_KEY_CHECK_COPY.format(name=name)
+        return None
+
+    def _show_provider_key_check_unavailable(self, note: str) -> None:
+        """Show the readiness rows plus why no key check ran (AC#7/#8)."""
+        detail, _summary, _passed = self._provider_readiness_test_report()
+        self._provider_test_result = (
+            f"{detail}\n{'Key check':<{_PROVIDER_TEST_LABEL_CELLS}}{note}"
+        )
+        self._update_provider_test_result()
+        self.app.notify(note, severity="warning")
+
+    async def _provider_key_check(
+        self, provider: str, endpoint: str, api_key: str | None
+    ) -> ProviderProbeResult | str:
+        """List a cloud provider's models with the draft key (TASK-33005.4).
+
+        ADR-012 amendment 2026-09-26: one explicit, non-generating listing
+        through the shared discovery client, at the endpoint and with the
+        key a send would use for this draft. Nothing is cached or saved
+        (ADR-002/ADR-020).
+
+        Returns:
+            The listing's evidence, or why nothing was sent.
+        """
+        from .settings_endpoint_probe import key_check_probe_result
+
+        name = self._provider_display_name(provider)
+        scope = getattr(self.app_instance, "llm_provider_catalog_scope_service", None)
+        if scope is None:
+            return f"Key not checked: model listing is unavailable for {name} here."
+        section, _config = self._provider_config_entry(provider)
+        staged: dict[str, object] = {}
+        if endpoint:
+            staged[self._provider_endpoint_setting_key(provider)] = endpoint
+        if api_key:
+            staged["api_key"] = api_key
+        result = await scope.discover_models(
+            mode="local",
+            provider=provider_config_key(provider),
+            staged_settings={
+                "api_settings": {section or provider_config_key(provider): staged}
+            },
+            use_shared_cache=False,
+        )
+        probe = key_check_probe_result(
+            result,
+            key_sent=bool(api_key),
+            model=str(self._provider_current_draft_values().get("model") or "").strip(),
+        )
+        _test_rows().remember_key_rejection(self, provider, api_key, result, probe)  # F3
+        if probe is not None:
+            return probe
+        kind = getattr(getattr(result, "error", None), "kind", "")
+        if kind in {"unsupported_endpoint", "malformed_endpoint"}:
+            return _NO_KEY_CHECK_COPY.format(name=name)
+        no_list = getattr(result, "provider_list_key", "") is None
+        if kind == "missing_endpoint" and no_list:
+            return (
+                f"Key not checked: no model list is configured for {name} in "
+                "[providers]."
+            )
+        return f"Key not checked: {name}'s settings could not be resolved."
 
     @staticmethod
     def _provider_probe_connection_error_outcome() -> "SettingsEndpointProbeOutcome":
@@ -15433,73 +17870,79 @@ class SettingsScreen(BaseAppScreen):
 
     def _apply_provider_endpoint_probe_outcome(
         self,
-        detail: str,
-        summary: str,
         outcome,
         *,
         identity: ProviderDraftIdentity | None = None,
         token: object | None = None,
+        generation: int | None = None,
     ) -> None:
-        """Fold a live endpoint probe outcome into the Test result and toast.
+        """Fold a live endpoint probe outcome into the Test rows and toast.
 
         Args:
-            detail: Readiness detail line shown in the results row.
-            summary: Passing readiness toast summary the probe extends.
             outcome: ``SettingsEndpointProbeOutcome`` from the probe helper.
+            identity: The tested draft's identity, when it has one.
+            token: The evidence-store token of this probe.
+            generation: The Test draft generation the probe launched under;
+                an outcome from an older generation is dropped.
         """
         from .settings_endpoint_probe import SettingsEndpointProbeOutcome
 
-        if type(outcome) is not SettingsEndpointProbeOutcome:
-            outcome = self._provider_probe_connection_error_outcome()
-        probe_result = self._provider_probe_result_from_outcome(outcome)
-        if identity is not None and token is not None:
-            if not self._provider_evidence_store().settle(token, probe_result):
-                return
-            evidence = self._provider_evidence_store().evidence_for(identity)
-            if evidence is not None:
-                try:
-                    selected_model = self.query_one(
-                        "#settings-model-value", Input
-                    ).value.strip()
-                except QueryError:
-                    selected_model = ""
-                detail = (
-                    f"{detail} | "
-                    f"{self._provider_exact_evidence_copy(evidence, selected_model)}"
-                )
-        self._provider_test_result = redact_secret_text(detail)
-        self._update_provider_test_result()
-        if probe_result.endpoint == "reachable":
-            combined = (
-                f"{summary.rstrip('.')}; model-listing evidence updated; "
-                "generation not tested."
-            )
-        elif probe_result.endpoint == "model_listing_unavailable":
-            combined = (
-                "Configuration valid; model listing unavailable; "
-                "chat endpoint and generation not tested."
-            )
+        if type(outcome) is ProviderProbeResult:  # A key check's (TASK-33005.4).
+            probe_result = outcome
         else:
-            category = self._provider_endpoint_category_copy(outcome.category)
-            combined = (
-                f"Configuration valid; model-listing check failed ({category}); "
-                "generation not tested."
-            )
-        self.app.notify(
-            redact_secret_text(combined),
-            severity="information" if probe_result.endpoint == "reachable" else "warning",
+            if type(outcome) is not SettingsEndpointProbeOutcome:
+                outcome = self._provider_probe_connection_error_outcome()
+            probe_result = self._provider_probe_result_from_outcome(outcome)
+        if (
+            identity is not None
+            and token is not None
+            and not self._provider_evidence_store().settle(token, probe_result)
+        ):
+            return
+        if not self._provider_probe_generation_current(generation):
+            return
+        detail, summary, passed = self._provider_readiness_test_report(
+            probe=probe_result
+        )
+        self._provider_test_result = detail
+        self._update_provider_test_result()
+        self._update_provider_return_widgets()  # its line quotes the Key check
+        reached = passed and probe_result.endpoint == "reachable"  # listed (33002.9)
+        tone = "information" if reached else "warning"
+        self.app.notify(summary, severity=tone, markup=False)  # it names the model
+
+    def _provider_probe_generation_current(self, generation: int | None) -> bool:
+        """Whether a probe launched at ``generation`` still describes the draft.
+
+        Args:
+            generation: The Test draft generation captured at launch, or
+                ``None`` for a caller that does not track one.
+
+        Returns:
+            ``True`` when no edit has staled the Test rows since launch.
+        """
+        return generation is None or generation == getattr(
+            self, "_provider_test_draft_generation", 0
         )
 
     def _update_provider_test_result(self) -> None:
-        try:
-            self.query_one("#settings-provider-test-result", Static).update(
-                self._provider_test_result
-            )
-        except (QueryError, AttributeError):
-            # QueryError: widget not mounted yet. AttributeError: called on an
-            # unmounted screen (no DOM) — the state is still updated for the next
-            # render either way.
-            pass
+        from ..Settings_Modules.providers_models_card import key_check_verdict
+
+        # TASK-33007.2: the Key check row states the same verdict. One lookup
+        # each, so a missing Inspector row does not skip it, and only the
+        # lookup is guarded: an error building the verdict is a real one.
+        for selector, text in (
+            ("#settings-provider-test-result", lambda: self._provider_test_result),
+            ("#settings-provider-readiness", lambda: key_check_verdict(self)),
+            ("#settings-provider-inspector-readiness", self._provider_readiness_label),
+        ):
+            try:
+                row = self.query_one(selector, Static)
+            except (QueryError, AttributeError):
+                # QueryError: not mounted yet. AttributeError: an unmounted
+                # screen (no DOM); the state is kept for the next render.
+                continue
+            row.update(text())
 
     def _mark_provider_test_result_stale(self) -> None:
         """Invalidate a prior Test Provider result when provider inputs change.
@@ -15512,21 +17955,24 @@ class SettingsScreen(BaseAppScreen):
         it never clobbers the not-run sentinel or thrashes on every keystroke.
         """
         self._provider_subscription_test = None
-        if self._provider_test_result in (
-            self._PROVIDER_TEST_NOT_RUN_COPY,
-            self._PROVIDER_TEST_STALE_COPY,
-        ):
+        # Any in-flight probe, identified or not, now describes an old draft.
+        self._provider_test_draft_generation = (
+            getattr(self, "_provider_test_draft_generation", 0) + 1
+        )
+        if self._provider_test_result in self._PROVIDER_TEST_SENTINELS:
             return
         self._provider_test_result = self._PROVIDER_TEST_STALE_COPY
         self._update_provider_test_result()
 
     def _update_provider_dynamic_widgets(self) -> None:
-        try:
-            provider = self._provider_widget_value()
-        except QueryError:
-            provider = str(
-                self._provider_setting_values_mapping().get("provider") or ""
-            )
+        from ..Settings_Modules.providers_models_card import (
+            AppliesToLine,
+            applies_to_copy,
+            refresh_connect_rows,
+            sync_openai_reconnect_row,
+        )
+
+        provider = self._provider_widget_value()  # falls back by itself
         try:
             endpoint = self.query_one(
                 "#settings-provider-endpoint-value", Input
@@ -15537,57 +17983,36 @@ class SettingsScreen(BaseAppScreen):
             model = self.query_one("#settings-model-value", Input).value.strip()
         except QueryError:
             model = str(
-                self._provider_setting_values_mapping().get("model") or ""
+                self._provider_display_setting_values().get("model") or ""
             ).strip()
-        readiness_label = self._provider_readiness_label()
-        resolved = self._resolve_provider_model_for_settings()
+        # TASK-33007.2: each Connect row says its own source; the separate
+        # readiness block is gone.
+        refresh_connect_rows(self, provider, endpoint)
+        try:
+            self.query_one("#settings-model-applies-to", AppliesToLine).say(
+                *applies_to_copy(self, provider, model)
+            )
+        except QueryError:
+            pass
         self._set_static_text(
-            "#settings-provider-source",
-            f"Provider source: {self._settings_source_label(resolved.provider_source)}",
-        )
-        self._set_static_text(
-            "#settings-model-source",
-            f"Model source: {self._settings_source_label(resolved.model_source)}",
+            "#settings-provider-endpoint-key",
+            # Folded at its dots, as _detail_row composed it.
+            _fold_long_tokens(self._provider_endpoint_row(provider)),
         )
         try:
-            self.query_one("#settings-provider-readiness", Static).update(
-                f"Readiness: {readiness_label.removeprefix('Provider readiness: ')}"
-            )
-            self.query_one("#settings-provider-inspector-readiness", Static).update(
-                readiness_label
-            )
-            self.query_one("#settings-provider-endpoint-key", Static).update(
-                self._provider_endpoint_row(provider)
-            )
-            self.query_one("#settings-provider-endpoint", Static).update(
-                f"Endpoint: {self._provider_endpoint_display_value(provider, endpoint)}"
-            )
-            self.query_one("#settings-provider-key-status", Static).update(
-                self._provider_key_status(provider)
-            )
-            self.query_one("#settings-provider-credential-status", Static).update(
-                self._provider_credential_status(provider)
-            )
             api_key_input = self.query_one("#settings-provider-api-key", Input)
             api_key_input.placeholder = self._provider_api_key_placeholder(provider)
-            clear_button = self.query_one("#settings-provider-api-key-clear", Button)
-            clear_button.disabled = not self._provider_saved_api_key_present(
-                provider
-            ) and not bool(api_key_input.value.strip())
             hosted_guidance = self._hosted_provider_guidance(provider, model)
             guidance = self.query_one("#settings-hosted-provider-guidance", Static)
             guidance.update(hosted_guidance)
             guidance.set_class(not hosted_guidance, "settings-gated-profile-hidden")
         except QueryError:
             pass
-        try:
-            reconnect = self.query_one("#settings-openai-reconnect-review", Button)
-            reconnect.display = provider_config_key(provider) == "openai"
-            reconnect.disabled = self._openai_reconnect_busy
-        except QueryError:
-            pass
-        self._refresh_generation_support_summary(provider)
+        sync_openai_reconnect_row(self, provider)
+        self._refresh_generation_support_summary(provider, model)
         self._sync_provider_api_mode_widget(provider)
+        self._sync_provider_registry_lock(provider)
+        self._sync_provider_auth_source_widget(provider)
         self._refresh_provider_field_guidance()
 
     def _detail_row(
@@ -15601,14 +18026,57 @@ class SettingsScreen(BaseAppScreen):
         if isinstance(value, str):
             # task-1583: dotted keys/paths fold at separators, never mid-word.
             value = _fold_long_tokens(value)
+        # Plain text: values name config sections like "[console]", which
+        # markup would swallow (captures: "Scope:  response fallbacks").
         row = Static(
             f"{label}: {value}",
             id=identifier,
             classes="settings-detail-row",
+            markup=False,
         )
         if tooltip is not None:
             row.tooltip = tooltip
         return row
+
+    @staticmethod
+    def _split_config_key_row(
+        rows: tuple[tuple[str, str], ...],
+    ) -> tuple[tuple[tuple[str, str], ...], str]:
+        """Split a focused-field guide into its shown rows and its config key.
+
+        Args:
+            rows: A guide's ``(label, value)`` rows.
+
+        Returns:
+            The rows without "Saved as", and the "Saved as" value ("" if none).
+        """
+        shown = tuple(row for row in rows if row[0] != CONFIG_KEY_ROW_LABEL)
+        key = next(
+            (value for label, value in rows if label == CONFIG_KEY_ROW_LABEL), ""
+        )
+        return shown, key
+
+    @staticmethod
+    def _config_key_disclosure(*rows: Static, identifier: str) -> Collapsible:
+        """One closed, one-row "config key" disclosure for the Inspector.
+
+        TASK-33007.4: raw config keys stay out of the Inspector's own copy
+        (spec §4 rule 2); this disclosure holds them for whoever wants them.
+
+        Args:
+            *rows: The disclosure's rows, usually ``_detail_row`` Statics.
+            identifier: The disclosure's id.
+
+        Returns:
+            A collapsed Collapsible titled "config key".
+        """
+        return Collapsible(
+            *rows,
+            title="config key",
+            collapsed=True,
+            id=identifier,
+            classes="settings-config-key-disclosure",
+        )
 
     @staticmethod
     def _with_save_behavior_row(
@@ -15625,18 +18093,25 @@ class SettingsScreen(BaseAppScreen):
         return rows + save_row
 
     def _provider_field_guidance_rows(self) -> tuple[tuple[str, str], ...]:
+        from ..Settings_Modules.saved_model_list import SAVE_ROW_COPY
+
         rows = self._provider_field_guidance_rows_base()
-        save_copy = (
+        save_copy = SAVE_ROW_COPY.get(self._active_settings_field_id or "") or (
             INSTANT_APPLY_BEHAVIOR_COPY
-            if self._active_settings_field_id in MODEL_CATALOG_FIELD_IDS
+            if self._active_settings_field_id
+            in {
+                *MODEL_CATALOG_FIELD_IDS,
+                *SESSION_SUMMARY_FIELD_IDS,
+                OPENAI_RECONNECT_REVIEW_ID,
+            }
             else STAGED_SAVE_BEHAVIOR_COPY
         )
         return self._with_save_behavior_row(rows, save_copy)
 
     def _provider_field_guidance_rows_base(self) -> tuple[tuple[str, str], ...]:
-        provider = str(
-            self._provider_setting_values_mapping().get("provider") or ""
-        ).strip()
+        values = self._provider_display_setting_values()
+        provider = str(values.get("provider") or "").strip()
+        model = str(values.get("model") or "").strip() or "<model>"
         endpoint_key = self._provider_endpoint_row(provider).removeprefix(
             "Endpoint key: "
         )
@@ -15670,17 +18145,26 @@ class SettingsScreen(BaseAppScreen):
                     "On or Off" if enabled else "whole number from 1 to 1000",
                 ),
             )
-        if field_id == "settings-provider-value":
+        # TASK-33002.3: the Select is hidden; users focus the search and list.
+        if field_id in {
+            "settings-provider-value",
+            "settings-provider-search",
+            "settings-provider-picker",
+        }:
             return (
                 ("Focused setting", "Provider"),
                 (
                     "Purpose",
-                    "Selects the provider used for Console generation defaults.",
+                    (
+                        "Sets the provider new chats start with; open chats "
+                        "nobody has used yet follow it."
+                    ),
                 ),
                 ("Saved as", "chat_defaults.provider"),
                 (
                     "Validation",
-                    "choose a catalog provider or use Manual for custom aliases",
+                    "choose one from the list, or its last row, Enter provider "
+                    "ID, for any other",
                 ),
             )
         if field_id == "settings-provider-manual-value":
@@ -15696,12 +18180,20 @@ class SettingsScreen(BaseAppScreen):
                     "letters, numbers, hyphens, underscores, and provider aliases only",
                 ),
             )
-        if field_id == "settings-model-value":
+        # TASK-33007.3: the adapter is hidden; users focus the picker.
+        if field_id in {
+            "settings-model-value",
+            "model-search-picker-input",
+            "model-search-picker-results",
+        }:
             return (
                 ("Focused setting", "Model"),
                 (
                     "Purpose",
-                    "Selects the model used when Console has no narrower override.",
+                    (
+                        "Sets the model new chats start with; open chats nobody "
+                        "has used yet follow it."
+                    ),
                 ),
                 ("Saved as", "chat_defaults.model"),
                 (
@@ -15716,22 +18208,20 @@ class SettingsScreen(BaseAppScreen):
                     "Purpose",
                     "Defines the model's total token capacity for request safety.",
                 ),
-                ("Saved as", "model_capabilities.models.<model>.context_window"),
+                ("Saved as", f"model_capabilities.models.{model}.context_window"),
                 (
                     "Validation",
                     "positive whole tokens from the provider's model documentation",
                 ),
             )
         if field_id == "settings-provider-endpoint-value":
-            return (
-                ("Focused setting", "Endpoint"),
-                (
-                    "Purpose",
-                    "Controls the provider endpoint used by Console generation.",
-                ),
-                ("Saved as", endpoint_key),
-                ("Validation", "must start with http:// or https:// when set"),
-            )
+            from ..Settings_Modules.providers_models_card import endpoint_field_guide
+
+            return endpoint_field_guide(provider, endpoint_key)
+        from ..Settings_Modules.providers_models_card import card_field_guide
+
+        if (guide := card_field_guide(self, field_id)) is not None:
+            return guide
         if field_id == "settings-provider-api-mode":
             purpose = (
                 QWENCLOUD_PROVIDER_TABLE_INVALID_COPY
@@ -15749,14 +18239,17 @@ class SettingsScreen(BaseAppScreen):
                 ("Focused setting", "API key"),
                 (
                     "Purpose",
-                    "Stores a provider API key in local config for Console generation.",
+                    # Precedence sits here, not on a row of its own: the rows
+                    # refresh in place by index, so a fifth drops Validation.
+                    "Stores a provider API key in local config for Console "
+                    "generation. A saved key is used before the env var.",
                 ),
                 ("Saved as", f"{provider_config_prefix}.api_key"),
                 ("Validation", "single-line secret value; visible UI stays masked"),
             )
         if field_id == "settings-provider-credential-env-var":
             return (
-                ("Focused setting", "Credential env"),
+                ("Focused setting", "Env var"),
                 (
                     "Purpose",
                     "Stores the environment variable name containing the API key.",
@@ -15767,109 +18260,18 @@ class SettingsScreen(BaseAppScreen):
                     "environment variable names must start with a letter or underscore",
                 ),
             )
-        if field_id == "settings-model-profile-temperature":
-            return (
-                ("Focused setting", "Temperature"),
-                (
-                    "Purpose",
-                    "Optional creativity default for this provider and model profile.",
-                ),
-                (
-                    "Saved as",
-                    f"{provider_config_prefix}.model_defaults.<model>.temperature",
-                ),
-                (
-                    "Validation",
-                    "number from 0.0 to 2.0, or blank for inherited default",
-                ),
-            )
-        if field_id == "settings-model-profile-top-p":
-            return (
-                ("Focused setting", "Top P"),
-                (
-                    "Purpose",
-                    "Optional token-probability cutoff for this provider and model profile.",
-                ),
-                ("Saved as", f"{provider_config_prefix}.model_defaults.<model>.top_p"),
-                (
-                    "Validation",
-                    "number from 0.0 to 1.0, or blank for inherited default",
-                ),
-            )
-        model_profile_guidance = {
-            "settings-model-profile-min-p": (
-                "Min P",
-                "Optional minimum-probability sampling cutoff for local/provider profiles.",
-                "min_p",
-                "number from 0.0 to 1.0, or blank for inherited default",
-            ),
-            "settings-model-profile-top-k": (
-                "Top K",
-                "Optional token candidate count for providers that support top-k sampling.",
-                "top_k",
-                "whole number of at least 0, or blank for inherited default",
-            ),
-            "settings-model-profile-max-tokens": (
-                "Response max tokens",
-                "Optional response length ceiling for this provider and model profile.",
-                "max_tokens",
-                "whole number of at least 1, or blank for inherited default",
-            ),
-            "settings-model-profile-seed": (
-                "Seed",
-                "Optional deterministic generation seed for providers that support it.",
-                "seed",
-                "whole number of at least 0, or blank for inherited default",
-            ),
-            "settings-model-profile-presence-penalty": (
-                "Presence penalty",
-                "Optional penalty for introducing tokens already present in the conversation.",
-                "presence_penalty",
-                "number from -2.0 to 2.0, or blank for inherited default",
-            ),
-            "settings-model-profile-frequency-penalty": (
-                "Frequency penalty",
-                "Optional penalty for repeating frequent tokens in the response.",
-                "frequency_penalty",
-                "number from -2.0 to 2.0, or blank for inherited default",
-            ),
-            "settings-model-profile-reasoning-effort": (
-                "Reasoning effort",
-                "Optional OpenAI Responses reasoning level for reasoning-capable models.",
-                "reasoning_effort",
-                "choose none, minimal, low, medium, high, or xhigh; Inherit default keeps the inherited default",
-            ),
-            "settings-model-profile-reasoning-summary": (
-                "Reasoning summary",
-                "Optional OpenAI reasoning summary detail for supported models.",
-                "reasoning_summary",
-                "choose auto, concise, detailed, or none; Inherit default keeps the inherited default",
-            ),
-            "settings-model-profile-verbosity": (
-                "Verbosity",
-                "Optional OpenAI text verbosity hint for GPT-5-style Responses models.",
-                "verbosity",
-                "choose low, medium, or high; Inherit default keeps the inherited default",
-            ),
-            "settings-model-profile-thinking-effort": (
-                "Thinking effort",
-                "Optional Anthropic-style thinking level mapped to provider token budgets.",
-                "thinking_effort",
-                "choose off, low, medium, high, xhigh, or max; Inherit default keeps the inherited default",
-            ),
-            "settings-model-profile-thinking-budget-tokens": (
-                "Think budget",
-                "Optional explicit thinking token budget for providers that expose it.",
-                "thinking_budget_tokens",
-                "whole number of at least 1024, or blank for inherited default",
-            ),
-        }
-        if field_id in model_profile_guidance:
-            label, purpose, key, validation = model_profile_guidance[field_id]
-            draft_key = field_id.removeprefix("settings-").replace("-", "_")
-            if not self._model_profile_field_supported(provider, draft_key):
+        # TASK-33002.1: every model-default row reads the one field table.
+        draft_key = (field_id or "").removeprefix("settings-").replace("-", "_")
+        if draft_key in PROVIDER_MODEL_PROFILE_FIELD_KEYS:
+            from ..Settings_Modules.settings_field_rows import model_default_validation
+
+            name = PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
+            spec = MODEL_CONFIG_FIELDS[name]
+            if not self._model_profile_field_supported(
+                provider, draft_key, values.get("model")
+            ):
                 return (
-                    ("Focused setting", label),
+                    ("Focused setting", spec.label),
                     (
                         "Availability",
                         self._unsupported_model_profile_placeholder(provider),
@@ -15881,26 +18283,10 @@ class SettingsScreen(BaseAppScreen):
                     ),
                 )
             return (
-                ("Focused setting", label),
-                ("Purpose", purpose),
-                ("Saved as", f"{provider_config_prefix}.model_defaults.<model>.{key}"),
-                ("Validation", validation),
-            )
-        if field_id == "settings-model-profile-streaming":
-            return (
-                ("Focused setting", "Streaming"),
-                (
-                    "Purpose",
-                    "Optional streaming preference for this provider and model profile.",
-                ),
-                (
-                    "Saved as",
-                    f"{provider_config_prefix}.model_defaults.<model>.streaming",
-                ),
-                (
-                    "Validation",
-                    "choose On or Off; Inherit default keeps the inherited default",
-                ),
+                ("Focused setting", spec.label),
+                ("Purpose", spec.help),
+                ("Saved as", f"{provider_config_prefix}.model_defaults.{model}.{name}"),
+                ("Validation", model_default_validation(provider, name)),
             )
         if field_id == "settings-model-catalog-stale-hours":
             return (
@@ -15915,9 +18301,35 @@ class SettingsScreen(BaseAppScreen):
                     "number of hours, 0 or greater; applies on the next refresh cycle",
                 ),
             )
+        if field_id in SESSION_SUMMARY_FIELD_IDS:
+            enabled = field_id == "settings-session-summary-enabled"
+            return (
+                (
+                    "Focused setting",
+                    "Session summary on quit" if enabled else "Summary duration",
+                ),
+                (
+                    "Purpose",
+                    "Shows this session's usage when you quit."
+                    if enabled
+                    else "Sets how long the quit summary stays before the app exits.",
+                ),
+                (
+                    "Saved as",
+                    "session_summary.enabled"
+                    if enabled
+                    else "session_summary.duration_seconds",
+                ),
+                (
+                    "Validation",
+                    "On or Off"
+                    if enabled
+                    else "whole seconds, 1 to 30; saved on Enter or on leaving the field",
+                ),
+            )
         if field_id in MODEL_CATALOG_FIELD_IDS:
             return (
-                ("Focused setting", "Automatic refresh"),
+                ("Focused setting", "Catalog refresh"),
                 (
                     "Purpose",
                     "Gates the background model-catalog list refresh.",
@@ -15935,17 +18347,24 @@ class SettingsScreen(BaseAppScreen):
                 "Configure the default provider, model, endpoint, and credential source.",
             ),
             ("Saved as", "chat_defaults plus provider-specific api_settings"),
-            ("Validation", "test provider readiness before saving Console defaults"),
+            ("Validation", "test provider readiness before saving these defaults"),
         )
 
     def _refresh_provider_field_guidance(self) -> None:
-        if self._active_category_id() is not SettingsCategoryId.PROVIDERS_MODELS:
+        if not PROVIDERS_MODELS_PANEL.showing(self):
             return
-        for index, (label, value) in enumerate(self._provider_field_guidance_rows()):
+        shown, config_key = self._split_config_key_row(
+            self._provider_field_guidance_rows()
+        )
+        for index, (label, value) in enumerate(shown):
             self._set_static_text(
                 f"#settings-provider-field-guide-{index}",
                 f"{label}: {_fold_long_tokens(value)}",
             )
+        self._set_static_text(
+            "#settings-provider-config-key-saved-as",
+            f"{CONFIG_KEY_ROW_LABEL}: {_fold_long_tokens(config_key)}",
+        )
 
     def _appearance_field_guidance_rows(self) -> tuple[tuple[str, str], ...]:
         return self._with_save_behavior_row(
@@ -15954,12 +18373,12 @@ class SettingsScreen(BaseAppScreen):
 
     def _appearance_field_guidance_rows_base(self) -> tuple[tuple[str, str], ...]:
         field_id = self._active_settings_field_id
-        if field_id == "settings-appearance-theme":
+        if field_id == "settings-appearance-open-theme":
             return (
                 ("Focused setting", "Theme"),
-                ("Purpose", "Sets the launch/default app theme."),
-                ("Saved as", "general.default_theme"),
-                ("Validation", "choose a known theme or keep the loaded custom theme"),
+                ("Purpose", "Opens Settings ▸ Theme, where themes are chosen."),
+                ("Saved as", "general.default_theme (set by Use in Theme)"),
+                ("Changes", "take effect from the picker, not from Appearance Save"),
             )
         if field_id == "settings-appearance-palette-theme-limit":
             return (
@@ -16033,8 +18452,8 @@ class SettingsScreen(BaseAppScreen):
                 ("Focused setting", "Reduce motion"),
                 (
                     "Purpose",
-                    "Renders the splash screen and Console setup backdrop as "
-                    "static frames instead of full-screen animations.",
+                    "Renders the splash screen, character expressions and the "
+                    "Buddy as static frames instead of animations.",
                 ),
                 ("Saved as", "appearance.reduce_motion"),
                 ("Validation", "enabled or disabled"),
@@ -16224,11 +18643,11 @@ class SettingsScreen(BaseAppScreen):
                 ),
                 (
                     "Recovery",
-                    "use the editor's Apply/Save/Reset buttons; delete a theme file to remove it",
+                    "Revert undoes a Use or Try this session; Clone opens the editor, where Reset restores the saved palette; delete a theme file to remove it",
                 ),
                 (
                     "Boundary",
-                    "Apply changes this session; Save stores a theme file; Set as launch default updates general.default_theme",
+                    "Use applies a theme and keeps it at launch; Try applies it for this session; Clone or New opens the editor",
                 ),
             )
         if category is SettingsCategoryId.IMAGE_GENERATION:
@@ -16274,6 +18693,48 @@ class SettingsScreen(BaseAppScreen):
                     "Boundary",
                     "Settings owns the global gate; Artifacts owns collection cadence; "
                     "Schedules owns runtime actions",
+                ),
+            )
+        if category is SettingsCategoryId.DREAMS:
+            # Same reasoning as IMAGE_GENERATION above: DREAMS rides the
+            # Domain Defaults rail group but Settings genuinely writes here,
+            # so the generic "nothing on this page is editable" domain copy
+            # must not win.
+            return (
+                (
+                    "Affected config",
+                    ("[dreams] enabled, provider, model, region; topic rows in the "
+                    "Dreams interest profile (source=user)"),
+                ),
+                (
+                    "Recovery",
+                    ("disable Dreams here to stop cycles; unset provider/model to "
+                    "follow chat defaults again"),
+                ),
+                (
+                    "Boundary",
+                    ("Settings owns the enable gate, overrides, and user topics; "
+                    "cycles own derived rows; budgets stay config.toml-only (v1)"),
+                ),
+            )
+        if category is SettingsCategoryId.GUARDIAN:
+            # Same reasoning as DREAMS above: Settings genuinely writes here,
+            # so the generic read-only domain copy must not win.
+            return (
+                (
+                    "Affected config",
+                    ("[guardian] enabled; rule rows in the Guardian store "
+                    "(patterns, actions, escalation, crisis flags)"),
+                ),
+                (
+                    "Recovery",
+                    ("disable Guardian here to stop checks; rules and history "
+                    "stay on disk and survive re-enable"),
+                ),
+                (
+                    "Boundary",
+                    ("Settings owns the gate and rules; crisis rules are capped "
+                    "to notify and can never feed Dreams discovery"),
                 ),
             )
         if category in DOMAIN_SETTINGS_CATEGORY_IDS:
@@ -16415,6 +18876,12 @@ class SettingsScreen(BaseAppScreen):
         pending = rows.get("Pending outgoing", "unknown")
         return f"{status}; pending outgoing: {pending}"
 
+    def _manual_sync_action(self) -> tuple[str, bool]:
+        status = dict(self.manual_sync_rows).get("Manual sync status")
+        if status == "setup":
+            return "Prepare Notes organization", True
+        return "Run manual sync", status in ("ready", "empty")
+
     def _compose_manual_sync_rows(self) -> ComposeResult:
         """Yield the manual-sync detail rows (task-15475's own region)."""
         for label, value in self.manual_sync_rows:
@@ -16485,6 +18952,20 @@ class SettingsScreen(BaseAppScreen):
             "#settings-overview-sync",
             f"Sync: {_fold_long_tokens(self._overview_sync_summary())}",
         )
+        label, available = self._manual_sync_action()
+        try:
+            action_button = self.query_one("#settings-manual-sync-run", Button)
+        except QueryError:
+            pass
+        else:
+            action_button.label = label
+            action_button.disabled = not available
+            rows = dict(self.manual_sync_rows)
+            action_button.tooltip = (
+                None
+                if available
+                else rows.get("Manual sync preview", rows.get("Manual sync result"))
+            )
         presentation = self._settings_overview_presentation()
         for row in presentation.advanced_rows:
             self._set_static_text(
@@ -16505,10 +18986,10 @@ class SettingsScreen(BaseAppScreen):
     def _overview_user_language(value: object) -> str:
         return re.sub(r"handoff", "transfer", str(value), flags=re.IGNORECASE)
 
-    def _settings_overview_presentation(self) -> SettingsOverviewPresentation:
-        resolved = self._resolve_provider_model_for_settings()
-        provider = self._provider_display_name(str(resolved.provider or ""))
-        model = str(resolved.model or "not selected")
+    def _settings_overview_presentation(self) -> "SettingsOverviewPresentation":
+        from ..Settings_Modules.readiness_lines import overview_configuration
+
+        # Plain: every Overview row is a ``_detail_row`` (``markup=False``).
         source_rows = dict(self.server_sync_workspace_handoff_rows)
         conversation_updates = "; ".join(
             value
@@ -16518,13 +18999,13 @@ class SettingsScreen(BaseAppScreen):
             )
             if value
         )
-        return build_settings_overview(
+        return _settings_category_symbol("build_settings_overview")(
             {
-                "configuration": (
-                    f"{provider or 'Not selected'} / {model}; Status: "
-                    f"{self._provider_overview_readiness_status()}"
+                # TASK-31805 / TASK-33005.15: what a new chat would send with.
+                "configuration": overview_configuration(self),
+                "last_connection_test": self._provider_test_headline(
+                    self._adopt_shared_provider_test_evidence()
                 ),
-                "last_connection_test": self._provider_test_result,
                 "storage_privacy": (
                     f"Config path: {self._config_path_overview_value()}; "
                     "Privacy: local config by default; secret-looking diagnostics "
@@ -16597,13 +19078,11 @@ class SettingsScreen(BaseAppScreen):
                                     "mutating the server."
                                 ),
                             )
+                            label, available = self._manual_sync_action()
                             yield Button(
-                                "Run manual sync",
+                                label,
                                 id="settings-manual-sync-run",
-                                tooltip=(
-                                    "Apply the previewed Notes/Chat changes to "
-                                    "the server."
-                                ),
+                                disabled=not available,
                             )
             with Collapsible(
                 title="Advanced / Diagnostics",
@@ -16657,790 +19136,51 @@ class SettingsScreen(BaseAppScreen):
                 for label, value in self._overview_ownership_rows():
                     yield self._detail_row(label, value)
 
+    def _refresh_advanced(self) -> None:
+        """Re-say the card's Advanced titles and Catalog refresh words.
+
+        Imported here, as the card module is (ADR-097).
+        """
+        from ..Settings_Modules.providers_models_card import refresh_advanced
+
+        refresh_advanced(self)
+
     def _render_provider_detail(self) -> ComposeResult:
-        from tldw_chatbook.LLM_Management import (
-            snapshot_settings as snapshot_preferences,
+        """Compose the Providers & Models card from its Settings region module.
+
+        TASK-33007.1: the composition lives in
+        ``UI/Settings_Modules/providers_models_card.py`` (DESIGN.md One Home
+        Rule); its handlers stay on this screen. Imported here, not at module
+        scope, so the Settings route's pre-import payload does not grow
+        (ADR-097).
+
+        Yields:
+            The card's section title and the card container.
+        """
+        from ..Settings_Modules.providers_models_card import (
+            compose_providers_models_card,
         )
 
-        if self._snapshot_preferences_loaded is None:
-            try:
-                self._snapshot_preferences_loaded = (
-                    snapshot_preferences.load_snapshot_preferences()
-                )
-            except (ValueError, OSError):
-                self._snapshot_preferences_loaded = None
-            self._snapshot_preferences_unavailable = (
-                self._snapshot_preferences_loaded is None
-            )
-            self._snapshot_preferences_raw = (
-                (
-                    self._snapshot_preferences_loaded.enabled,
-                    str(self._snapshot_preferences_loaded.keep_count),
-                )
-                if self._snapshot_preferences_loaded
-                else (False, "")
-            )
-            self.call_after_refresh(self._update_guided_action_widgets)
-        resolved = self._resolve_provider_model_for_settings()
-        values = self._provider_display_setting_values()
-        provider = str(values["provider"])
-        context_window_state = model_context_window_state(
-            self._app_config_mapping(), provider, str(values["model"])
+        yield from compose_providers_models_card(self)
+
+    def _model_catalog_card_settings(self) -> ModelCatalogSettings:
+        """Return the ``[model_catalog]`` values the card's toggles show.
+
+        Resolved here so ``load_settings`` is looked up in this module, where
+        tests patch it, and a staged form value still wins over the file.
+
+        Returns:
+            The parsed model-catalog settings for the card's toggles.
+        """
+        return load_model_catalog_settings(
+            self._model_catalog_form_values or load_settings()
         )
-        yield Static(
-            "Providers & Models", classes="destination-section settings-column-title"
-        )
-        provider_card = Vertical(
-            id="settings-providers-models-card", classes="settings-focus-card"
-        )
-        provider_card.disabled = self._vllm_default_recovery() is not None
-        with provider_card:
-            with Collapsible(
-                title="Prompt-cache snapshots",
-                collapsed=True,
-                id="settings-snapshot-controls",
-            ):
-                yield Static(
-                    "Save processed context to reuse later. Restoring does not change your conversations.",
-                    classes="settings-help-copy",
-                )
-                yield Static(
-                    "Enable/disable applies on next launch.",
-                    id="settings-snapshot-launch-scope",
-                    classes="settings-help-copy",
-                )
-                yield Checkbox(
-                    "Enable snapshots",
-                    value=self._snapshot_preferences_raw[0],
-                    disabled=self._snapshot_preferences_unavailable,
-                    id="settings-snapshot-enabled",
-                )
-                yield Static(
-                    "Keep count (1–1000, across all models)",
-                    classes="settings-input-label",
-                )
-                yield Input(
-                    self._snapshot_preferences_raw[1],
-                    disabled=self._snapshot_preferences_unavailable,
-                    id="settings-snapshot-keep",
-                    type="integer",
-                )
-                yield Static(
-                    self._SNAPSHOT_PREFERENCES_UNAVAILABLE_COPY
-                    if self._snapshot_preferences_unavailable
-                    else "Draft — use category Save / Revert. Enable/disable applies on next launch.",
-                    id="settings-snapshot-result",
-                    classes="settings-help-copy",
-                )
-            # task-189: the Connect block (provider, model, endpoint,
-            # credentials, readiness/test) leads; sampling and tuning live in
-            # the collapsed "Generation defaults" disclosure below it.
-            yield Static(
-                "Connect",
-                id="settings-provider-connect-title",
-                classes="destination-section",
-            )
-            with Vertical(id="settings-provider-picker-block"):
-                yield Static("Provider", classes="settings-input-label")
-                yield Input(
-                    id="settings-provider-search",
-                    placeholder="Search providers by name or ID",
-                )
-                picker = OptionList(
-                    *self._provider_picker_options(self._provider_picker_groups()),
-                    id="settings-provider-picker",
-                    compact=True,
-                )
-                # task-16480: compose-time highlight so the configured
-                # provider is selected on the very first paint; the
-                # post-refresh highlight arrives too early (pre-mount) to
-                # serve as the only source.
-                self._apply_provider_picker_highlight(picker)
-                yield picker
-                yield Static(
-                    "Choose a provider or enter a provider ID.",
-                    id="settings-provider-search-status",
-                    classes="settings-help-copy",
-                    markup=False,
-                )
-            with Horizontal(
-                classes="settings-input-row settings-provider-manual-hidden"
-            ):
-                yield Select(
-                    self._provider_select_options(),
-                    value=self._provider_select_value_for_provider(provider),
-                    id="settings-provider-value",
-                    classes="settings-compact-select",
-                    allow_blank=False,
-                    compact=True,
-                )
-            manual_provider_classes = "settings-input-row"
-            if (
-                self._provider_select_value_for_provider(provider)
-                != PROVIDER_MANUAL_SELECT_VALUE
-            ):
-                manual_provider_classes += " settings-provider-manual-hidden"
-            with Horizontal(
-                id="settings-provider-manual-row", classes=manual_provider_classes
-            ):
-                yield Static("Manual", classes="settings-input-label")
-                yield Input(
-                    value=str(values["provider"])
-                    if self._provider_select_value_for_provider(provider)
-                    == PROVIDER_MANUAL_SELECT_VALUE
-                    else "",
-                    id="settings-provider-manual-value",
-                    classes="settings-compact-input",
-                    placeholder="Custom provider key",
-                    disabled=(
-                        self._provider_select_value_for_provider(provider)
-                        != PROVIDER_MANUAL_SELECT_VALUE
-                    ),
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Model", classes="settings-input-label")
-                yield Input(
-                    value=str(values["model"]),
-                    id="settings-model-value",
-                    classes="settings-compact-input",
-                    placeholder="Model name",
-                    suggester=self._model_field_suggester(),
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Endpoint", classes="settings-input-label")
-                yield SettingsURLInput(
-                    value=str(values["endpoint"]),
-                    id="settings-provider-endpoint-value",
-                    classes="settings-compact-input",
-                    placeholder=self._provider_endpoint_placeholder(provider),
-                    validators=[ProviderEndpointURLValidator()],
-                    validate_on={"blur", "submitted"},
-                )
-            api_mode_value, api_mode_valid = self._provider_api_mode_display_value(
-                provider
-            )
-            provider_table_malformed = self._qwencloud_provider_table_is_malformed(
-                provider
-            )
-            api_mode_row_classes = "settings-input-row settings-select-row"
-            if provider_config_key(provider) != "qwencloud":
-                api_mode_row_classes += " settings-gated-profile-hidden"
-            with Horizontal(
-                id="settings-provider-api-mode-row", classes=api_mode_row_classes
-            ):
-                yield Static("API mode", classes="settings-input-label")
-                yield Select(
-                    QWENCLOUD_API_MODE_OPTIONS,
-                    value=api_mode_value,
-                    id="settings-provider-api-mode",
-                    prompt="Choose Responses or Chat Completions",
-                    classes=(
-                        "settings-compact-select"
-                        if api_mode_valid and not provider_table_malformed
-                        else "settings-compact-select settings-invalid-input"
-                    ),
-                    allow_blank=True,
-                    compact=True,
-                    disabled=provider_config_key(provider) != "qwencloud",
-                )
-            yield Static(
-                (
-                    QWENCLOUD_PROVIDER_TABLE_INVALID_COPY
-                    if provider_config_key(provider) == "qwencloud"
-                    and provider_table_malformed
-                    else (
-                        QWENCLOUD_API_MODE_INVALID_COPY
-                        if provider_config_key(provider) == "qwencloud"
-                        and not api_mode_valid
-                        else QWENCLOUD_API_MODE_HELP_COPY
-                    )
-                ),
-                id="settings-provider-api-mode-guidance",
-                classes=(
-                    "settings-status-row"
-                    if provider_config_key(provider) == "qwencloud"
-                    else "settings-status-row settings-gated-profile-hidden"
-                ),
-            )
-            yield Static("Credentials", classes="destination-section")
-            yield Static(
-                self._provider_credential_status(provider),
-                id="settings-provider-credential-status",
-                classes="settings-status-row",
-            )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("API key", classes="settings-input-label")
-                yield Input(
-                    value=str(values.get("api_key") or ""),
-                    id="settings-provider-api-key",
-                    classes="settings-compact-input",
-                    placeholder=self._provider_api_key_placeholder(provider),
-                    password=True,
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("", classes="settings-input-label")
-                yield Button(
-                    "Clear saved key",
-                    id="settings-provider-api-key-clear",
-                    disabled=(
-                        not self._provider_saved_api_key_present(provider)
-                        and not bool(str(values.get("api_key") or "").strip())
-                    ),
-                    tooltip="Clear the API key saved in local config for this provider.",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Env var", classes="settings-input-label")
-                yield Input(
-                    value=str(values["credential_env_var"]),
-                    id="settings-provider-credential-env-var",
-                    classes="settings-compact-input",
-                    placeholder=self._provider_credential_placeholder(provider),
-                )
-            yield Static(
-                "Env vars are safer for shells, shared machines, and CI. This field stores the variable name, not the secret.",
-                id="settings-provider-credential-guidance",
-                classes="settings-status-row",
-            )
-            hosted_guidance = self._hosted_provider_guidance(
-                provider, values.get("model")
-            )
-            yield Static(
-                hosted_guidance,
-                id="settings-hosted-provider-guidance",
-                classes=(
-                    "settings-status-row"
-                    if hosted_guidance
-                    else "settings-status-row settings-gated-profile-hidden"
-                ),
-            )
-            reconnect = Button(
-                "Review restored OpenAI connection",
-                id="settings-openai-reconnect-review",
-            )
-            reconnect.display = provider_config_key(provider) == "openai"
-            reconnect.disabled = self._openai_reconnect_busy
-            yield reconnect
-            # task-189: the Test affordance closes the first-run Connect job
-            # (provider -> model -> endpoint -> credentials -> test) before
-            # the informational readiness and discovery sections.
-            yield Button(
-                "Test Provider",
-                id="settings-test-provider",
-                tooltip=(
-                    "Run a local readiness check for this provider configuration; "
-                    "URL-based local providers also get a short live endpoint probe."
-                ),
-            )
-            # TASK-386 (AC#2): the readiness / live-probe explanation must also
-            # exist as visible static text -- a hover tooltip is invisible to
-            # keyboard users and self-occludes the result line below it.
-            yield Static(
-                "Runs a local readiness check; URL-based local providers also get "
-                "a short live endpoint probe.",
-                id="settings-test-provider-guidance",
-                classes="settings-status-row",
-            )
-            yield Static(self._provider_test_result, id="settings-provider-test-result")
-            yield Static(
-                self._provider_save_result,
-                id="settings-provider-save-result",
-                classes="settings-status-row",
-            )
-            existing_changes = Static(
-                self._provider_existing_changes_copy(),
-                id="settings-provider-existing-changes-summary",
-                classes="settings-status-row",
-                markup=False,
-            )
-            existing_changes.display = self._provider_same_target_has_draft()
-            yield existing_changes
-            conflict_target = self._provider_navigation_conflict_target
-            conflict = Vertical(id="settings-provider-navigation-conflict")
-            conflict.display = conflict_target is not None
-            with conflict:
-                yield Static(
-                    self._provider_navigation_conflict_copy(),
-                    id="settings-provider-navigation-conflict-summary",
-                    classes="settings-status-row",
-                    markup=False,
-                )
-                yield Button(
-                    "Review existing changes",
-                    id="settings-provider-conflict-review",
-                )
-                yield Button(
-                    self._provider_conflict_discard_label(),
-                    id="settings-provider-conflict-discard",
-                )
-                yield Button(
-                    "Return to Conversation settings",
-                    id="settings-provider-conflict-return",
-                    disabled=self._provider_return_actions_disabled(),
-                )
-            continuation = Vertical(id="settings-provider-return-continuation")
-            continuation.display = self._provider_return_outcome is not None
-            with continuation:
-                yield Static(
-                    self._provider_return_continuation_copy(),
-                    id="settings-provider-return-continuation-status",
-                    classes="settings-status-row",
-                    markup=False,
-                )
-                yield Button(
-                    "Return to Conversation settings",
-                    id="settings-provider-return",
-                    variant="primary",
-                    disabled=self._provider_return_actions_disabled(),
-                )
-                yield Button(
-                    "Stay in Settings",
-                    id="settings-provider-stay",
-                )
-            return_without_saving = Button(
-                "Return without saving",
-                id="settings-provider-return-without-save",
-                disabled=self._provider_return_actions_disabled(),
-            )
-            return_without_saving.display = self._provider_can_return_without_saving()
-            yield return_without_saving
-            yield Static("Provider readiness", classes="destination-section")
-            yield self._detail_row(
-                "Readiness",
-                self._provider_readiness_label().removeprefix("Provider readiness: "),
-                identifier="settings-provider-readiness",
-            )
-            yield self._detail_row(
-                "Provider source",
-                self._settings_source_label(resolved.provider_source),
-                identifier="settings-provider-source",
-            )
-            yield self._detail_row(
-                "Model source",
-                self._settings_source_label(resolved.model_source),
-                identifier="settings-model-source",
-            )
-            yield self._detail_row(
-                "Endpoint",
-                self._provider_endpoint_display_value(
-                    str(values["provider"]), values["endpoint"]
-                ),
-                identifier="settings-provider-endpoint",
-            )
-            yield Static(
-                self._provider_key_status(str(values["provider"])),
-                id="settings-provider-key-status",
-            )
-            yield Static("Context capacity", classes="destination-section")
-            yield Static(
-                self._provider_model_context_window_status(
-                    provider,
-                    str(values["model"]),
-                    values.get("model_context_window"),
-                ),
-                id="settings-model-context-window-status",
-                classes="settings-status-row",
-            )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Context window", classes="settings-input-label")
-                yield Input(
-                    value=self._profile_input_value(
-                        values.get("model_context_window", "")
-                    ),
-                    id="settings-model-context-window",
-                    classes="settings-compact-input",
-                    placeholder="tokens (required when unknown)",
-                    restrict=r"^[0-9]*$",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("", classes="settings-input-label")
-                yield Button(
-                    "Reset to detected",
-                    id="settings-model-context-window-reset",
-                    disabled=not context_window_state.has_configured_override,
-                    tooltip=(
-                        "Remove only the configured context-window override and "
-                        "return to the detected capability value."
-                    ),
-                )
-            yield Static(
-                "This is the model's total token capacity, not a conversation "
-                "length preference. Repairs update the existing model-capability "
-                "registry used by request safety checks.",
-                id="settings-model-context-window-help",
-                classes="settings-detail-row",
-            )
-            yield Static("Model discovery", classes="destination-section")
-            yield Static(
-                self._model_discovery_status,
-                id="settings-model-discovery-status",
-                classes="settings-status-row",
-            )
-            empty_state = Static(
-                MODEL_DISCOVERY_EMPTY_COPY,
-                id="settings-model-discovery-empty",
-                classes="settings-status-row",
-            )
-            empty_state.display = not self._model_discovery_models
-            yield empty_state
-            yield Static(
-                MODEL_DISCOVERY_CAPABILITY_WARNING,
-                id="settings-model-discovery-capability-warning",
-                classes="settings-status-row",
-            )
-            with Horizontal(classes="settings-input-row"):
-                yield Button(
-                    "Discover models",
-                    id="settings-discover-provider-models",
-                    disabled=not self._model_discovery_available(
-                        str(values["provider"])
-                    ),
-                    tooltip=(
-                        "Query the configured OpenAI-compatible provider endpoint "
-                        "for available models."
-                    ),
-                )
-                yield Button(
-                    "Save selected",
-                    id="settings-save-discovered-provider-models",
-                    disabled=not self._model_discovery_models,
-                    tooltip="Append selected discovered model IDs to the local provider list.",
-                )
-                yield Button(
-                    "Clear",
-                    id="settings-clear-discovered-provider-models",
-                    disabled=not self._model_discovery_models,
-                    tooltip="Clear runtime-discovered models for this provider.",
-                )
-            yield SelectionList(
-                *self._model_discovery_selection_options(),
-                id="settings-discovered-models-list",
-                classes="settings-discovered-models-list",
-                disabled=not self._model_discovery_models,
-            )
-            # ADR-020: [model_catalog] auto-refresh toggles. Values initialize
-            # inline from the saved config (the Connect block pattern) and
-            # persist immediately on change via the handlers below.
-            # task-1341: instant-apply is the labeled exception to the staged
-            # default; the bordered group and hint line separate these
-            # operational flags visually from the staged Connect fields.
-            model_catalog_settings = load_model_catalog_settings(
-                self._model_catalog_form_values or load_settings()
-            )
-            # TASK-387: keep the internal decision-record id (ADR-020) out of the
-            # user-facing heading; it survives in the code comment above.
-            with Vertical(
-                id="settings-model-catalog-group",
-                classes="settings-instant-apply-group",
-            ):
-                yield Static("Automatic refresh", classes="destination-section")
-                yield Static(
-                    INSTANT_APPLY_BEHAVIOR_COPY,
-                    id="settings-model-catalog-instant-hint",
-                    classes="settings-instant-apply-hint",
-                )
-                yield Checkbox(
-                    "Refresh on startup",
-                    value=model_catalog_settings.auto_refresh_enabled,
-                    id="settings-model-catalog-auto-refresh",
-                )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static(
-                        "Refresh after (hours)", classes="settings-input-label"
-                    )
-                    yield Input(
-                        (
-                            str(
-                                self._model_catalog_form_values["model_catalog"][
-                                    "stale_after_hours"
-                                ]
-                            )
-                            if self._model_catalog_form_values is not None
-                            else f"{model_catalog_settings.stale_after_hours:g}"
-                        ),
-                        id="settings-model-catalog-stale-hours",
-                        type="number",
-                        tooltip="0 = refetch every launch.",
-                    )
-                yield Static(
-                    self._model_catalog_save_status,
-                    id="settings-model-catalog-save-status",
-                    classes="settings-status-row",
-                    markup=False,
-                )
-                retry = Button("Retry", id="settings-model-catalog-retry")
-                retry.display = self._model_catalog_save_failed
-                yield retry
-                for _provider in AUTO_REFRESH_PROVIDER_LIST_KEYS:
-                    _provider_key = provider_config_key(_provider)
-                    _pid = _provider.lower()
-                    with Horizontal(classes="settings-input-row"):
-                        yield Checkbox(
-                            f"{_provider}: refresh",
-                            value=(
-                                _provider_key
-                                not in model_catalog_settings.auto_refresh_disabled
-                            ),
-                            id=f"settings-mc-auto-{_pid}",
-                        )
-                        yield Checkbox(
-                            "save to config",
-                            value=_provider_key
-                            in model_catalog_settings.write_to_config,
-                            id=f"settings-mc-write-{_pid}",
-                            tooltip=(
-                                "Append newly discovered models to config.toml — "
-                                "large catalogs like OpenRouter only add newly released "
-                                "models after a first baseline."
-                            ),
-                        )
-            # ADR-146 task-7: named-endpoint management (rename / edit /
-            # delete-with-reference-guard / slot conversion). Instant-apply
-            # like the catalog block above: threaded config writes, one
-            # shared status line, no partial-apply states.
-            yield from self._render_custom_endpoints_section()
-            # task-189: sampling and provider-specific tuning live below the
-            # Connect block in a collapsed-by-default disclosure.
-            with Collapsible(
-                title="Generation defaults",
-                collapsed=self._generation_defaults_collapsed,
-                id="settings-generation-defaults",
-            ):
-                yield Static(
-                    "Selected model defaults",
-                    id="settings-selected-model-defaults-title",
-                    classes="destination-section",
-                )
-                yield Static(
-                    "Global fallbacks live under Console Defaults; these values apply only "
-                    "to the provider+model above.",
-                    classes="settings-detail-row",
-                )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Temperature", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(
-                            values["model_profile_temperature"]
-                        ),
-                        id="settings-model-profile-temperature",
-                        classes="settings-compact-input",
-                        placeholder="0.0 - 2.0",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Top P", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(values["model_profile_top_p"]),
-                        id="settings-model-profile-top-p",
-                        classes="settings-compact-input",
-                        placeholder="0.0 - 1.0",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Min P", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(values["model_profile_min_p"]),
-                        id="settings-model-profile-min-p",
-                        classes="settings-compact-input",
-                        placeholder="optional 0.0 - 1.0",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Top K", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(values["model_profile_top_k"]),
-                        id="settings-model-profile-top-k",
-                        classes="settings-compact-input",
-                        placeholder="optional whole number",
-                        restrict=r"^[0-9]*$",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Response max tokens", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(
-                            values["model_profile_max_tokens"]
-                        ),
-                        id="settings-model-profile-max-tokens",
-                        classes="settings-compact-input",
-                        placeholder="optional whole number",
-                        restrict=r"^[0-9]*$",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Seed", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(values["model_profile_seed"]),
-                        id="settings-model-profile-seed",
-                        classes="settings-compact-input",
-                        placeholder="optional whole number",
-                        restrict=r"^[0-9]*$",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Presence", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(
-                            values["model_profile_presence_penalty"]
-                        ),
-                        id="settings-model-profile-presence-penalty",
-                        classes="settings-compact-input",
-                        placeholder="-2.0 - 2.0",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Frequency", classes="settings-input-label")
-                    yield Input(
-                        value=self._profile_input_value(
-                            values["model_profile_frequency_penalty"]
-                        ),
-                        id="settings-model-profile-frequency-penalty",
-                        classes="settings-compact-input",
-                        placeholder="-2.0 - 2.0",
-                    )
-                # task-189: one summary line replaces per-row "Unavailable
-                # for <provider>" placeholders; unsupported rows are hidden.
-                support_copy = self._provider_generation_support_copy(provider)
-                support_summary = Static(
-                    support_copy,
-                    id="settings-provider-generation-support",
-                    classes="settings-detail-row",
-                )
-                support_summary.set_class(
-                    not support_copy, "settings-gated-profile-hidden"
-                )
-                yield support_summary
-                with Horizontal(
-                    id="settings-model-profile-reasoning-effort-row",
-                    classes=self._gated_profile_row_classes(
-                        self._model_profile_field_supported(
-                            provider,
-                            "model_profile_reasoning_effort",
-                        )
-                    )
-                    + " settings-select-row",
-                ):
-                    yield Static("Reasoning", classes="settings-input-label")
-                    yield self._model_profile_enum_select(
-                        provider,
-                        "model_profile_reasoning_effort",
-                        values,
-                    )
-                with Horizontal(
-                    id="settings-model-profile-reasoning-summary-row",
-                    classes=self._gated_profile_row_classes(
-                        self._model_profile_field_supported(
-                            provider,
-                            "model_profile_reasoning_summary",
-                        )
-                    )
-                    + " settings-select-row",
-                ):
-                    yield Static("Summary", classes="settings-input-label")
-                    yield self._model_profile_enum_select(
-                        provider,
-                        "model_profile_reasoning_summary",
-                        values,
-                    )
-                with Horizontal(
-                    id="settings-model-profile-verbosity-row",
-                    classes=self._gated_profile_row_classes(
-                        self._model_profile_field_supported(
-                            provider,
-                            "model_profile_verbosity",
-                        )
-                    )
-                    + " settings-select-row",
-                ):
-                    yield Static("Verbosity", classes="settings-input-label")
-                    yield self._model_profile_enum_select(
-                        provider,
-                        "model_profile_verbosity",
-                        values,
-                    )
-                with Horizontal(
-                    id="settings-model-profile-thinking-effort-row",
-                    classes=self._gated_profile_row_classes(
-                        self._model_profile_field_supported(
-                            provider,
-                            "model_profile_thinking_effort",
-                        )
-                    )
-                    + " settings-select-row",
-                ):
-                    yield Static("Thinking", classes="settings-input-label")
-                    yield self._model_profile_enum_select(
-                        provider,
-                        "model_profile_thinking_effort",
-                        values,
-                    )
-                with Horizontal(
-                    id="settings-model-profile-thinking-budget-tokens-row",
-                    classes=self._gated_profile_row_classes(
-                        self._model_profile_field_supported(
-                            provider,
-                            "model_profile_thinking_budget_tokens",
-                        )
-                    ),
-                ):
-                    yield Static("Think budget", classes="settings-input-label")
-                    yield Input(
-                        value=self._model_profile_input_value(
-                            provider,
-                            "model_profile_thinking_budget_tokens",
-                            values["model_profile_thinking_budget_tokens"],
-                        ),
-                        id="settings-model-profile-thinking-budget-tokens",
-                        classes="settings-compact-input",
-                        placeholder=self._model_profile_input_placeholder(
-                            provider,
-                            "model_profile_thinking_budget_tokens",
-                        ),
-                        restrict=r"^[0-9]*$",
-                        disabled=not self._model_profile_field_supported(
-                            provider,
-                            "model_profile_thinking_budget_tokens",
-                        ),
-                    )
-                with Horizontal(classes="settings-input-row settings-select-row"):
-                    yield Static("Streaming", classes="settings-input-label")
-                    yield Select(
-                        list(MODEL_PROFILE_STREAMING_SELECT_OPTIONS),
-                        value=self._streaming_select_value(
-                            values["model_profile_streaming"]
-                        ),
-                        id="settings-model-profile-streaming",
-                        classes="settings-compact-select",
-                        allow_blank=True,
-                        prompt="Inherit default",
-                        compact=True,
-                    )
-            yield Static(
-                self._provider_catalog_summary(),
-                id="settings-provider-catalog",
-                classes="settings-status-row",
-            )
-            yield Static(
-                self._provider_catalog_key_policy(),
-                id="settings-provider-catalog-policy",
-                classes="settings-status-row",
-            )
-            yield Static(
-                "Choose a catalog provider (type in the open list to jump to one), "
-                "or use Manual / custom provider for other keys.",
-                id="settings-provider-manual-entry-policy",
-                classes="settings-status-row",
-            )
-            yield Static(
-                "Sampling and transport defaults are routed to Console Defaults.",
-                id="settings-provider-sampling-route",
-                classes="settings-status-row",
-            )
-            yield self._detail_row(
-                "Endpoint key",
-                self._provider_endpoint_row(str(values["provider"])).removeprefix(
-                    "Endpoint key: "
-                ),
-                identifier="settings-provider-endpoint-key",
-            )
 
     # ------------------------------------------------------------------
-    # Custom endpoints (ADR-146 task-7): rename / edit / guarded delete /
-    # built-in slot conversion. Panel logic lives in
-    # settings_provider_view_model; this block is composition + threaded
-    # config writes with one shared status line.
+    # Custom endpoints (ADR-343 task-7): rename / edit / guarded delete /
+    # built-in slot conversion. Panel logic lives in settings_provider_view_
+    # model and composition in Settings_Modules/providers_models_card; this
+    # block is the handlers + threaded config writes (one shared status line).
 
     def _custom_endpoints_view_config(self) -> Mapping[str, object]:
         """Return the freshest full config for registry reads.
@@ -17467,172 +19207,6 @@ class SettingsScreen(BaseAppScreen):
             store = getattr(runtime, "chat_store", None)
         return store
 
-    def _render_custom_endpoints_section(self) -> ComposeResult:
-        """Compose the Custom endpoints section (ADR-146 management)."""
-        yield Static("Custom endpoints", classes="destination-section")
-        # SettingsRegion (task-15475): a plain Vertical yielded inline has no
-        # compose() of its own, so a region-scoped refresh(recompose=True)
-        # would wipe it instead of rebuilding it.
-        yield SettingsRegion(
-            self._compose_custom_endpoints_children,
-            id="settings-custom-endpoints",
-            classes="settings-instant-apply-group",
-        )
-
-    def _compose_custom_endpoints_children(self) -> ComposeResult:
-        """Yield the Custom endpoints region children (rebuilt per refresh)."""
-        config = self._custom_endpoints_view_config()
-        entries = load_custom_endpoints(config)
-        rows = custom_endpoint_rows(config)
-        if not rows:
-            yield Static(
-                "No named endpoints yet. Create one from a template in "
-                "Console conversation settings (New endpoint…), or "
-                "convert a built-in custom slot below.",
-                id="settings-custom-endpoints-empty",
-                classes="settings-status-row",
-                markup=False,
-            )
-        for row in rows:
-            slug = row.key[len(CUSTOM_ENDPOINT_ID_PREFIX) :]
-            entry = entries.get(slug)
-            if entry is None:
-                continue
-            yield Static(
-                f"{row.label}: {_fold_long_tokens(row.value)}",
-                id=f"settings-cep-row-{slug}",
-                classes="settings-detail-row",
-                markup=False,
-            )
-            with Horizontal(classes="settings-action-row"):
-                yield Button(
-                    "Rename",
-                    id=f"settings-cep-rename-{slug}",
-                    tooltip="Rename this endpoint. Its id never changes.",
-                )
-                yield Button(
-                    "Edit",
-                    id=f"settings-cep-edit-{slug}",
-                    tooltip=(
-                        "Edit the endpoint URL, credential variable, or "
-                        "model list. Existing conversations re-resolve "
-                        "on their next send."
-                    ),
-                )
-                yield Button(
-                    "Duplicate",
-                    id=f"settings-cep-duplicate-{slug}",
-                    tooltip=(
-                        "Create another endpoint from this one via the "
-                        "template flow: same family, new URL (a full copy "
-                        "stays one row below the preselected starter)."
-                    ),
-                )
-                yield Button(
-                    "Detach references",
-                    id=f"settings-cep-detach-{slug}",
-                    classes=(
-                        ""
-                        if self._custom_endpoint_detach_slug == slug
-                        else "settings-gated-profile-hidden"
-                    ),
-                    tooltip=(
-                        "Keep each referencing conversation's current "
-                        "endpoint as conversation-only, then delete the "
-                        "entry."
-                    ),
-                )
-                yield Button(
-                    "Delete",
-                    id=f"settings-cep-delete-{slug}",
-                    tooltip=(
-                        "Delete this endpoint. Blocked while any "
-                        "conversation still references it."
-                    ),
-                )
-            if self._custom_endpoint_rename_slug == slug:
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Name", classes="settings-input-label")
-                    yield Input(
-                        value=entry.display_name,
-                        id="settings-cep-rename-value",
-                        classes="settings-compact-input",
-                        placeholder="Display name",
-                    )
-                with Horizontal(classes="settings-action-row"):
-                    yield Button("Save name", id="settings-cep-rename-save")
-                    yield Button("Cancel", id="settings-cep-rename-cancel")
-            if self._custom_endpoint_edit_slug == slug:
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Base URL", classes="settings-input-label")
-                    yield Input(
-                        value=entry.base_url,
-                        id="settings-cep-edit-url",
-                        classes="settings-compact-input",
-                        placeholder="http://127.0.0.1:8080",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static(
-                        "Credential env var (name)", classes="settings-input-label"
-                    )
-                    yield Input(
-                        value=entry.api_key_env or "",
-                        id="settings-cep-edit-key-env",
-                        classes="settings-compact-input",
-                        placeholder="API key environment variable (optional)",
-                    )
-                with Horizontal(classes="settings-input-row"):
-                    yield Static("Models", classes="settings-input-label")
-                    yield Input(
-                        value=", ".join(entry.models),
-                        id="settings-cep-edit-models",
-                        classes="settings-compact-input",
-                        placeholder="comma-separated model ids",
-                    )
-                yield Static(
-                    "",
-                    id="settings-cep-edit-error",
-                    classes="settings-status-row",
-                    markup=False,
-                )
-                with Horizontal(classes="settings-action-row"):
-                    yield Button("Save endpoint", id="settings-cep-edit-save")
-                    yield Button("Cancel", id="settings-cep-edit-cancel")
-        for slot_id in ("custom", "custom_2"):
-            app_config = self._app_config_mapping()
-            api_settings = app_config.get("api_settings")
-            slot_endpoint = first_configured_endpoint(
-                provider_settings_for_key(
-                    api_settings if isinstance(api_settings, Mapping) else {},
-                    slot_id,
-                )
-            )
-            if not slot_endpoint:
-                continue
-            yield Static(
-                f"{provider_display_name(slot_id)}: "
-                f"{safe_endpoint_display(slot_endpoint)} (built-in slot)",
-                id=f"settings-cep-slot-{slot_id}",
-                classes="settings-detail-row",
-                markup=False,
-            )
-            with Horizontal(classes="settings-action-row"):
-                yield Button(
-                    "Convert to named endpoint",
-                    id=f"settings-cep-convert-{slot_id}",
-                    tooltip=(
-                        "Create a named endpoint from this slot's "
-                        "configured URL and models. The slot itself is "
-                        "left untouched."
-                    ),
-                )
-        yield Static(
-            self._custom_endpoints_status,
-            id="settings-custom-endpoints-status",
-            classes="settings-status-row",
-            markup=False,
-        )
-
     def _refresh_custom_endpoints_section(self) -> None:
         """Rebuild the Custom endpoints section in place."""
         try:
@@ -17640,6 +19214,7 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             return
         region.refresh(recompose=True)
+        self._refresh_advanced()
 
     def _custom_endpoints_status_update(self, message: str) -> None:
         """Set the shared status line without closing any open form."""
@@ -17671,15 +19246,13 @@ class SettingsScreen(BaseAppScreen):
         if not isinstance(section, Mapping):
             raw = fresh.get("COMPREHENSIVE_CONFIG_RAW")
             section = (
-                raw.get("custom_endpoints")
-                if isinstance(raw, Mapping)
-                else section
+                raw.get("custom_endpoints") if isinstance(raw, Mapping) else section
             )
         if isinstance(section, Mapping):
             app_config["custom_endpoints"] = copy.deepcopy(dict(section))
 
     def _custom_endpoint_reference_labels(
-        self, store: CustomEndpointReferenceStore, session_ids: Sequence[str]
+        self, store: "CustomEndpointReferenceStore", session_ids: Sequence[str]
     ) -> list[str]:
         """Return display labels (title, else id) for the referencing sessions."""
         wanted = set(session_ids)
@@ -17696,7 +19269,9 @@ class SettingsScreen(BaseAppScreen):
         provider_id = f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}"
         store = self._custom_endpoints_store()
         references = (
-            conversations_referencing_endpoint(store, provider_id)
+            _settings_category_symbol("conversations_referencing_endpoint")(
+                store, provider_id
+            )
             if store is not None
             else []
         )
@@ -17718,7 +19293,7 @@ class SettingsScreen(BaseAppScreen):
         slug = self._custom_endpoint_rename_slug
         if slug is None:
             return
-        entry = load_custom_endpoints(self._custom_endpoints_view_config()).get(slug)
+        entry = load_custom_endpoints(self._custom_endpoints_view_config(), include_refused=True).get(slug)
         if entry is None:
             self._custom_endpoints_report(f"Endpoint '{slug}' is no longer available.")
             return
@@ -17726,10 +19301,8 @@ class SettingsScreen(BaseAppScreen):
             name = self.query_one("#settings-cep-rename-value", Input).value.strip()
         except QueryError:
             return
-        errors = validate_entry(name, entry.family, entry.base_url)
+        errors = validate_display_name(name)  # a refused entry keeps its URL (TASK-40300 M-c)
         if errors:
-            # The loaded entry already passed validation, so any error here
-            # is the display name itself.
             self._custom_endpoints_status_update(errors[0])
             return
         self._custom_endpoints_persist_worker(
@@ -17741,15 +19314,13 @@ class SettingsScreen(BaseAppScreen):
         slug = self._custom_endpoint_edit_slug
         if slug is None:
             return
-        entry = load_custom_endpoints(self._custom_endpoints_view_config()).get(slug)
+        entry = load_custom_endpoints(self._custom_endpoints_view_config(), include_refused=True).get(slug)
         if entry is None:
             self._custom_endpoints_report(f"Endpoint '{slug}' is no longer available.")
             return
         try:
             base_url = self.query_one("#settings-cep-edit-url", Input).value.strip()
-            env_var = (
-                self.query_one("#settings-cep-edit-key-env", Input).value.strip()
-            )
+            env_var = self.query_one("#settings-cep-edit-key-env", Input).value.strip()
             models_raw = self.query_one("#settings-cep-edit-models", Input).value
         except QueryError:
             return
@@ -17762,9 +19333,9 @@ class SettingsScreen(BaseAppScreen):
             # input_validation, family-normalizes the URL, and requests
             # removal of a cleared ``api_key_env`` key (config saves merge,
             # so an omitted key would silently keep the old reference).
-            mutation, delete_keys = build_entry_edit_mutation(
-                entry, base_url, env_var, models_raw
-            )
+            mutation, delete_keys = _settings_category_symbol(
+                "build_entry_edit_mutation"
+            )(entry, base_url, env_var, models_raw)
         except ValueError as error:
             self._set_static_text("#settings-cep-edit-error", str(error))
             return
@@ -17854,8 +19425,7 @@ class SettingsScreen(BaseAppScreen):
             fresh = self._custom_endpoints_view_config()
             if entry_for(fresh, provider_id) is None:
                 self._custom_endpoints_status_update(
-                    f"Endpoint '{slug}' is no longer available; "
-                    "the list was refreshed."
+                    f"Endpoint '{slug}' is no longer available; the list was refreshed."
                 )
                 self._refresh_custom_endpoints_section()
                 return
@@ -17926,7 +19496,7 @@ class SettingsScreen(BaseAppScreen):
     def _custom_endpoints_delete_worker(self, slug: str) -> None:
         """Delete an unreferenced entry off the event loop."""
         try:
-            detach_and_delete_entry(
+            _settings_category_symbol("detach_and_delete_entry")(
                 load_settings(),
                 self._custom_endpoints_store(),
                 f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}",
@@ -17946,17 +19516,16 @@ class SettingsScreen(BaseAppScreen):
     def _custom_endpoints_detach_worker(self, slug: str) -> None:
         """Detach referencing conversations, then delete, off the event loop."""
         try:
-            detach_and_delete_entry(
+            _settings_category_symbol("detach_and_delete_entry")(
                 load_settings(),
                 self._custom_endpoints_store(),
                 f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}",
             )
-        except Exception:
+        except Exception as exc:  # a DetachRefused carries its own copy (TASK-40300)
             logger.warning("Failed to detach and delete '%s'.", slug)
             self.app.call_from_thread(
                 self._custom_endpoints_status_update,
-                f"Could not finish detaching '{slug}'; press Detach "
-                "references again to complete it.",
+                getattr(exc, "user_copy", "") or f"Could not finish detaching '{slug}'; press Detach references again to complete it.",
             )
             return
         self.app.call_from_thread(
@@ -17969,7 +19538,9 @@ class SettingsScreen(BaseAppScreen):
     def _custom_endpoints_convert_worker(self, slot_id: str) -> None:
         """Create a named endpoint from a built-in slot off the event loop."""
         try:
-            provider_id = convert_slot_to_named_endpoint(load_settings(), slot_id)
+            provider_id = _settings_category_symbol("convert_slot_to_named_endpoint")(
+                load_settings(), slot_id
+            )
         except ValueError as error:
             self.app.call_from_thread(self._custom_endpoints_status_update, str(error))
             return
@@ -17987,6 +19558,8 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _render_console_behavior_card(self, *, compact: bool = False) -> ComposeResult:
+        from .settings_workflow_policy import compose_agent_policies
+
         # Keep the displayed choices and the apply baseline on the same policy.
         self._console_capture_policy = runtime_capture_policy()
         with Vertical(
@@ -17994,8 +19567,9 @@ class SettingsScreen(BaseAppScreen):
         ):
             if compact:
                 yield Static("Console behavior", classes="destination-section")
+            yield from compose_agent_policies(self)
             yield Static("Start here", classes="destination-section")
-            yield Checkbox(
+            yield StateCheckbox(
                 self._show_model_thinking_label(),
                 value=self._loaded_show_model_thinking(),
                 id="settings-console-show-model-thinking",
@@ -18016,12 +19590,19 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-status-row",
             )
             yield Static("Local reasoning history", classes="destination-section")
-            yield Select(
-                REASONING_HISTORY_OPTIONS,
-                value=self._console_behavior_value("reasoning_history"),
-                allow_blank=False,
-                id="settings-console-reasoning-history",
-            )
+            # Parent AC#7 (TASK-33007): every Select on the card is one row.
+            with Horizontal(classes="settings-input-row settings-select-row"):
+                # Captures review note 9: the global default and the override
+                # below were both "Replay"; each label says which it is.
+                yield Static("Default replay", classes="settings-input-label")
+                yield Select(
+                    REASONING_HISTORY_OPTIONS,
+                    value=self._console_behavior_value("reasoning_history"),
+                    allow_blank=False,
+                    id="settings-console-reasoning-history",
+                    classes="settings-compact-select",
+                    compact=True,
+                )
             yield Static(
                 "These device-local controls refine Conversation Auto. Conversation "
                 "Include and Exclude override them, and Required continuation remains "
@@ -18033,22 +19614,32 @@ class SettingsScreen(BaseAppScreen):
             )
             self._reasoning_override_target = self._current_reasoning_target()
             target = self._reasoning_override_target
-            with Collapsible(title="Override current Console model", collapsed=True):
+            with Collapsible(title="Reasoning replay override", collapsed=True):
                 yield Static(
-                    f"{target[0]} / {target[2]} — {safe_endpoint_display(target[1])}"
+                    f"{provider_display_name(target[0], self._app_config_mapping())}"
+                    f" / {target[2]} — {safe_endpoint_display(target[1])}"
                     if target
                     else "Select a local model in Console to set a remembered override.",
                     markup=False,
                     classes="settings-detail-row",
                 )
-                yield Select(
-                    (("Use default", "inherit"), *REASONING_HISTORY_OPTIONS),
-                    value=self._reasoning_override_value(),
-                    allow_blank=False,
-                    disabled=target is None,
-                    id="settings-console-reasoning-override",
-                )
-                yield Checkbox(
+                # Capture finding 14: with no model named above, its controls
+                # and their "this ... model" help stay hidden.
+                with Horizontal(
+                    classes="settings-input-row settings-select-row"
+                ) as replay_row:
+                    replay_row.display = target is not None
+                    yield Static("This model's replay", classes="settings-input-label")
+                    yield Select(
+                        (("Use default", "inherit"), *REASONING_HISTORY_OPTIONS),
+                        value=self._reasoning_override_value(),
+                        allow_blank=False,
+                        disabled=target is None,
+                        id="settings-console-reasoning-override",
+                        classes="settings-compact-select",
+                        compact=True,
+                    )
+                native_tools = StateCheckbox(
                     "Native tool support",
                     value=self._reasoning_native_override_value(),
                     disabled=target is None,
@@ -18058,11 +19649,14 @@ class SettingsScreen(BaseAppScreen):
                         "server's native tool parser before enabling this preference."
                     ),
                 )
-                yield Static(
+                remembered = Static(
                     "Remembered for this normalized endpoint and model. Native tool "
                     "support is configured separately from reasoning replay.",
                     classes="settings-detail-row",
                 )
+                native_tools.display = remembered.display = target is not None
+                yield native_tools
+                yield remembered
             yield Static(
                 self._reasoning_policy_status(),
                 id="settings-console-reasoning-status",
@@ -18080,7 +19674,7 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-detail-row",
             )
             yield Static("Exchange capture", classes="destination-section")
-            yield Checkbox(
+            yield StateCheckbox(
                 "Capture future exchanges",
                 value=self._console_capture_policy.enabled,
                 id="settings-console-exchange-capture-enabled",
@@ -18095,7 +19689,7 @@ class SettingsScreen(BaseAppScreen):
             )
             legacy_detail.display = False
             yield legacy_detail
-            yield Checkbox(
+            yield StateCheckbox(
                 "Mask PII in future traces",
                 value=getattr(
                     self._console_capture_policy,
@@ -18138,19 +19732,22 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-status-row",
             )
             yield Static("Rail presentation", classes="destination-section")
-            yield Static("Rail layout scope", classes="settings-input-label")
-            yield Select(
-                (("Global", "global"), ("Per workspace", "workspace")),
-                value=self._console_rail_layout_scope(),
-                allow_blank=False,
-                id="settings-console-rail-layout-scope",
-            )
+            with Horizontal(classes="settings-input-row settings-select-row"):
+                yield Static("Rail layout scope", classes="settings-input-label")
+                yield Select(
+                    (("Global", "global"), ("Per workspace", "workspace")),
+                    value=self._console_rail_layout_scope(),
+                    allow_blank=False,
+                    id="settings-console-rail-layout-scope",
+                    classes="settings-compact-select",
+                    compact=True,
+                )
             yield Static(
                 "Global keeps one arrangement everywhere. Per workspace restores "
                 "and keeps each workspace's saved arrangement.",
                 classes="settings-help-copy",
             )
-            yield Checkbox(
+            yield StateCheckbox(
                 "Stack collapsed rail labels",
                 value=self._console_rail_labels_stacked(),
                 id="settings-console-stack-collapsed-rail-labels",
@@ -18172,52 +19769,44 @@ class SettingsScreen(BaseAppScreen):
                 "Where the Console status chips sit relative to the composer.",
                 id="settings-console-status-row-position-label",
             )
-            yield Button(
-                self._status_row_position_button_label(),
-                id="settings-console-status-row-position-toggle",
-                tooltip=(
-                    "Place the Provider/Model/Tools status row above or "
-                    "below the composer input. Takes effect when you "
-                    "return to Console."
-                ),
-            )
+            with Horizontal(classes="settings-input-row settings-select-row"):
+                yield Static("Status row", classes="settings-input-label")
+                yield Select(
+                    (("Above composer", "above"), ("Below composer", "below")),
+                    value=self._status_row_position_value(),
+                    allow_blank=False,
+                    id="settings-console-status-row-position-toggle",
+                    classes="settings-compact-select",
+                    compact=True,
+                    tooltip=(
+                        "Place the Provider/Model/Tools status row above or "
+                        "below the composer input. Takes effect when you "
+                        "return to Console."
+                    ),
+                )
             yield Static(
-                "Above keeps the chips directly under the conversation; "
-                "below closes the shell as a bottom status row.",
+                "Applies immediately. Above keeps the chips directly under the "
+                "conversation; below closes the shell as a bottom status row.",
                 id="settings-console-status-row-position-help",
                 classes="settings-help-copy",
             )
-            yield Static("Composer paste handling", classes="destination-section")
-            yield Static(
-                "Collapse large pasted chunks only when they exceed the threshold.",
-                id="settings-console-collapse-large-pastes-label",
+            from ...Widgets.Settings_Widgets.composer_paste_panel import (
+                ComposerPasteSettingsPanel,
             )
-            yield Checkbox(
-                "Collapse large pastes",
-                value=self._collapse_large_pastes_enabled(),
-                id="settings-console-collapse-large-pastes-toggle",
-                tooltip="Toggle compact display for large pasted Console chunks.",
-            )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Threshold (chars)", classes="settings-input-label")
-                yield Input(
-                    value=str(self._paste_collapse_threshold_value()),
-                    id="settings-console-paste-collapse-threshold",
-                    classes="settings-compact-input",
-                    placeholder=str(DEFAULT_CONSOLE_PASTE_COLLAPSE_THRESHOLD),
-                    restrict=r"^[0-9]*$",
-                )
-            yield Static(
-                "Normal typing stays literal. The canonical message payload is preserved.",
-                id="settings-console-collapse-large-pastes-help",
+
+            yield ComposerPasteSettingsPanel(
+                enabled=self._collapse_large_pastes_enabled(),
+                threshold=str(self._paste_collapse_threshold_value()),
+                default_threshold=DEFAULT_CONSOLE_PASTE_COLLAPSE_THRESHOLD,
             )
             yield Static("Chat images", classes="destination-section")
             yield Static(
                 "Render images linked in assistant replies (remote fetch).",
                 id="settings-console-remote-images-label",
             )
-            yield Button(
-                self._remote_images_button_label(),
+            yield StateCheckbox(
+                "Render linked images",
+                value=self._remote_images_enabled(),
                 id="settings-console-remote-images-toggle",
                 tooltip=(
                     "Fetch and render http(s) image links found in replies. "
@@ -18226,8 +19815,8 @@ class SettingsScreen(BaseAppScreen):
                 ),
             )
             yield Static(
-                "Off by default: fetching a model-suggested link reveals your "
-                "IP address to that host.",
+                "Applies immediately. Off by default: fetching a model-suggested "
+                "link reveals your IP address to that host.",
                 id="settings-console-remote-images-help",
             )
             yield Static("Parallel agent runs", classes="destination-section")
@@ -18253,7 +19842,7 @@ class SettingsScreen(BaseAppScreen):
             for budget_field in AGENT_BUDGET_FIELDS:
                 with Horizontal(classes="settings-input-row"):
                     yield Static(budget_field.label, classes="settings-input-label")
-                    yield Input(
+                    yield self._tracked_console_input(
                         value=str(self._agent_budget_value(budget_field)),
                         id=budget_field.widget_id,
                         classes=(f"settings-compact-input {AGENT_BUDGET_INPUT_CLASS}"),
@@ -18277,7 +19866,7 @@ class SettingsScreen(BaseAppScreen):
             yield Static("Agent tool-result display cap", classes="destination-section")
             with Horizontal(classes="settings-input-row"):
                 yield Static("Display cap (chars)", classes="settings-input-label")
-                yield Input(
+                yield self._tracked_console_input(
                     value=str(self._tool_result_display_chars_value()),
                     id="settings-console-tool-result-display-chars",
                     classes="settings-compact-input",
@@ -18292,13 +19881,14 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-console-tool-result-display-chars-help",
                 classes="settings-detail-row",
             )
-            # ADR-090: permission summaries. Instant-apply group (the
+            # ADR-332: permission summaries. Instant-apply group (the
             # model-catalog ADR-020/task-1341 pattern): the controls sit in a
             # bordered group, values initialize inline from the saved config,
             # and changes persist immediately via the handlers below -- the
             # disclosure copy is the consent surface, so there is no staged
             # Save step between opting in and the egress it enables.
             summary_values = self._permission_summary_form_payload()
+            from ..Settings_Modules import settings_field_rows
             with Vertical(
                 id="settings-permission-summary-group",
                 classes="settings-instant-apply-group",
@@ -18330,13 +19920,17 @@ class SettingsScreen(BaseAppScreen):
                         allow_blank=False,
                         compact=True,
                     )
-                with Horizontal(classes="settings-input-row"):
+                with Horizontal(classes="settings-input-row settings-select-row"):
                     yield Static("Provider", classes="settings-input-label")
-                    yield Input(
-                        value=summary_values["provider"],
+                    yield Select(
+                        settings_field_rows.permission_summary_provider_options(
+                            self, summary_values["provider"]
+                        ),
+                        value=summary_values["provider"] or Select.NULL,
+                        prompt="not set",
                         id="settings-permission-summary-provider",
-                        classes="settings-compact-input",
-                        placeholder="e.g. OpenAI",
+                        classes="settings-compact-select",
+                        compact=True,
                     )
                 with Horizontal(classes="settings-input-row"):
                     yield Static("Model", classes="settings-input-label")
@@ -18364,7 +19958,7 @@ class SettingsScreen(BaseAppScreen):
             )
             with Horizontal(classes="settings-input-row"):
                 yield Static("Side chat model", classes="settings-input-label")
-                yield Input(
+                yield self._tracked_console_input(
                     value=self._console_input_value(
                         self._console_behavior_value("sidechat_model")
                     ),
@@ -18374,7 +19968,7 @@ class SettingsScreen(BaseAppScreen):
                 )
             with Horizontal(classes="settings-input-row"):
                 yield Static("Prompt template", classes="settings-input-label")
-                yield Input(
+                yield self._tracked_console_input(
                     value=self._console_input_value(
                         self._console_behavior_value("sidechat_prompt_template")
                     ),
@@ -18400,7 +19994,10 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-detail-row",
             )
             with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Budget strategy", classes="settings-input-label")
+                yield Static(
+                    MODEL_FIELD_LABELS["conversation_budget_mode"],
+                    classes="settings-input-label",
+                )
                 yield Select(
                     [
                         ("Automatic", ContextBudgetMode.AUTOMATIC.value),
@@ -18424,7 +20021,10 @@ class SettingsScreen(BaseAppScreen):
                     restrict=r"^[0-9]*$",
                 )
             with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("When limit nears", classes="settings-input-label")
+                yield Static(
+                    MODEL_FIELD_LABELS["compaction_mode"],
+                    classes="settings-input-label",
+                )
                 yield Select(
                     [
                         ("Ask", ContextCompactionMode.ASK.value),
@@ -18480,7 +20080,8 @@ class SettingsScreen(BaseAppScreen):
                 )
             with Horizontal(classes="settings-input-row"):
                 yield Static(
-                    "Reduce context to (%)", classes="settings-input-label"
+                    MODEL_FIELD_LABELS["compaction_target_ratio"],
+                    classes="settings-input-label",
                 )
                 yield Input(
                     value=format_ratio_percent(
@@ -18525,18 +20126,12 @@ class SettingsScreen(BaseAppScreen):
                     compact=True,
                 )
             with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Keep after compaction", classes="settings-input-label")
+                yield Static(
+                    MODEL_FIELD_LABELS["compaction_carry_forward_mode"],
+                    classes="settings-input-label",
+                )
                 yield Select(
-                    [
-                        (
-                            "Memory + recent turns",
-                            ContextCarryForwardMode.MEMORY_WITH_RECENT_TURNS.value,
-                        ),
-                        (
-                            "Memory + latest exchange",
-                            ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE.value,
-                        ),
-                    ],
+                    CARRY_FORWARD_OPTIONS,
                     value=str(
                         self._console_behavior_value("compaction_carry_forward_mode")
                     ),
@@ -18545,11 +20140,13 @@ class SettingsScreen(BaseAppScreen):
                     allow_blank=False,
                     compact=True,
                 )
-            yield Button(
-                "Edit summary prompt…",
-                id="settings-console-context-edit-summary-prompt",
-                tooltip="Open the existing Internal Prompts editor filtered to the Console summary prompt.",
-            )
+            with Horizontal(classes="settings-input-row"):
+                yield Static("Summary prompt", classes="settings-input-label")
+                yield Button(
+                    "Edit in Internal Prompts…",
+                    id="settings-console-context-edit-summary-prompt",
+                    tooltip="Open the existing Internal Prompts editor filtered to the Console summary prompt.",
+                )
             yield Static(
                 "Text summary and Hybrid make one extra model call and store generated "
                 "memory with provenance. Visual pages are rendered on-device for one "
@@ -18566,9 +20163,8 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-detail-row",
             )
             with Horizontal(classes="settings-input-row"):
-                yield Static(
-                    "Default chat display name", classes="settings-input-label"
-                )
+                # Review note 10: 25 cells did not fit the 24-cell label.
+                yield Static("Chat display name", classes="settings-input-label")
                 yield Input(
                     value=self._console_input_value(
                         self._console_behavior_value("user_display_name")
@@ -18583,132 +20179,16 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-console-default-user-display-name-help",
                 classes="settings-detail-row",
             )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Streaming", classes="settings-input-label")
-                yield Checkbox(
-                    value=coerce_bool_setting(
-                        self._console_behavior_value("streaming"), True
-                    ),
-                    id="settings-console-default-streaming",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Temperature", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("temperature")
-                    ),
-                    id="settings-console-default-temperature",
-                    classes="settings-compact-input",
-                    placeholder="0.0 - 2.0",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Top P", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("top_p")
-                    ),
-                    id="settings-console-default-top-p",
-                    classes="settings-compact-input",
-                    placeholder="0.0 - 1.0",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Min P", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("min_p")
-                    ),
-                    id="settings-console-default-min-p",
-                    classes="settings-compact-input",
-                    placeholder="optional 0.0 - 1.0",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Top K", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("top_k")
-                    ),
-                    id="settings-console-default-top-k",
-                    classes="settings-compact-input",
-                    placeholder="optional whole number",
-                    restrict=r"^[0-9]*$",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Response max tokens", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("max_tokens")
-                    ),
-                    id="settings-console-default-max-tokens",
-                    classes="settings-compact-input",
-                    placeholder="optional whole number",
-                    restrict=r"^[0-9]*$",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Seed", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("seed")
-                    ),
-                    id="settings-console-default-seed",
-                    classes="settings-compact-input",
-                    placeholder="optional deterministic seed",
-                    restrict=r"^[0-9]*$",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Presence", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("presence_penalty")
-                    ),
-                    id="settings-console-default-presence-penalty",
-                    classes="settings-compact-input",
-                    placeholder="-2.0 - 2.0",
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Frequency", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("frequency_penalty")
-                    ),
-                    id="settings-console-default-frequency-penalty",
-                    classes="settings-compact-input",
-                    placeholder="-2.0 - 2.0",
-                )
-            yield Static(
-                "Reasoning and thinking controls are sent only to providers that support them.",
-                id="settings-console-reasoning-help",
-                classes="settings-detail-row",
+            # TASK-33007.7: the same rows, orders and streaming Select family
+            # as Model defaults; imported here so the Settings route's
+            # pre-import payload does not grow (ADR-097).
+            from ..Settings_Modules.settings_field_rows import (
+                compose_console_fallbacks,
             )
-            with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Reasoning", classes="settings-input-label")
-                yield self._console_default_enum_select("reasoning_effort")
-            with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Summary", classes="settings-input-label")
-                yield self._console_default_enum_select("reasoning_summary")
-            with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Verbosity", classes="settings-input-label")
-                yield self._console_default_enum_select("verbosity")
-            with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Thinking", classes="settings-input-label")
-                yield self._console_default_enum_select("thinking_effort")
-            with Horizontal(classes="settings-input-row"):
-                yield Static("Think budget", classes="settings-input-label")
-                yield Input(
-                    value=self._console_input_value(
-                        self._console_behavior_value("thinking_budget_tokens")
-                    ),
-                    id="settings-console-default-thinking-budget-tokens",
-                    classes="settings-compact-input",
-                    placeholder="optional tokens, min 1024",
-                    restrict=r"^[0-9]*$",
-                )
-            yield Static(
-                "chat_defaults.streaming is canonical; enable_streaming is read as fallback only.",
-                id="settings-console-streaming-compatibility",
-                classes="settings-status-row",
-            )
+
+            yield from compose_console_fallbacks(self)
             yield Static("Background effects", classes="destination-section")
-            yield Checkbox(
+            yield StateCheckbox(
                 "Enable background effects",
                 value=bool(self._console_background_effect_value("enabled")),
                 id="settings-console-background-effect-enabled",
@@ -18790,7 +20270,36 @@ class SettingsScreen(BaseAppScreen):
                         f"{MAX_CONSOLE_BACKGROUND_FPS} FPS."
                     ),
                 )
-            yield Static(
+            yield Static("OS notifications", classes="destination-section")
+            yield StateCheckbox(
+                "Enable OS notifications",
+                value=self._console_os_notification_value("enabled"),
+                id="settings-console-os-notifications-enabled",
+                tooltip=(
+                    "Desktop notifications for background Console events when "
+                    "the terminal is buried. Off by default; the body carries "
+                    "only the conversation name and outcome category."
+                ),
+            )
+            yield StateCheckbox(
+                "Notify: run finished",
+                value=self._console_os_notification_value("run_finished"),
+                id="settings-console-os-notifications-run-finished",
+                tooltip="OS notification when a background run finishes.",
+            )
+            yield StateCheckbox(
+                "Notify: run failed",
+                value=self._console_os_notification_value("run_failed"),
+                id="settings-console-os-notifications-run-failed",
+                tooltip="OS notification when a run fails.",
+            )
+            yield StateCheckbox(
+                "Notify: needs approval",
+                value=self._console_os_notification_value("needs_approval"),
+                id="settings-console-os-notifications-needs-approval",
+                tooltip="OS notification when a background run parks an approval.",
+            )
+            yield SettingsResultLine(
                 self._console_behavior_result_text(),
                 id="settings-console-behavior-result",
                 classes="settings-status-row",
@@ -19485,7 +20994,9 @@ class SettingsScreen(BaseAppScreen):
             yield Button("Backfill", id="settings-library-rag-index-backfill")
         with Horizontal(classes="settings-action-row"):
             yield Button("Review recovery", id="settings-library-rag-recovery-review")
-            yield Button("Reconcile / rebuild", id="settings-library-rag-recovery-reconcile")
+            yield Button(
+                "Reconcile / rebuild", id="settings-library-rag-recovery-reconcile"
+            )
         with Horizontal(classes="settings-action-row"):
             yield Button("Review local model", id="settings-library-rag-model-review")
 
@@ -19770,7 +21281,7 @@ class SettingsScreen(BaseAppScreen):
             )
             provider_mode_card.border_title = "Allowed Library access"
             with provider_mode_card:
-                yield Checkbox(
+                yield StateCheckbox(
                     "Use direct Library tools instead of Library RAG",
                     value=bool(values["direct_library_tools"]),
                     id="settings-library-rag-direct-library-tools",
@@ -19952,7 +21463,7 @@ class SettingsScreen(BaseAppScreen):
                     disabled=field_disabled,
                 )
             yield Static("Citation and snippets", classes="destination-section")
-            yield Checkbox(
+            yield StateCheckbox(
                 "Include citations",
                 value=bool(values["include_citations"]),
                 id="settings-library-rag-include-citations",
@@ -20125,7 +21636,7 @@ class SettingsScreen(BaseAppScreen):
                 "disabling it removes that config entirely.",
                 classes="settings-detail-row",
             )
-            yield Checkbox(
+            yield StateCheckbox(
                 "Enable reranking",
                 value=rerank_enabled,
                 id="settings-library-rag-enable-reranking",
@@ -20216,7 +21727,7 @@ class SettingsScreen(BaseAppScreen):
             "Profile", "the active RAG profile (rag_profiles/<id>.json)"
         )
         yield self._detail_row("Pointer", "the [rag.service].profile pointer")
-        yield Static(
+        yield SettingsResultLine(
             self._library_rag_result,
             id="settings-library-rag-save-result",
             classes="settings-status-row",
@@ -20246,9 +21757,7 @@ class SettingsScreen(BaseAppScreen):
     @staticmethod
     def _briefing_schedules_toggle_label(enabled: bool) -> str:
         return (
-            "Disable scheduled briefings"
-            if enabled
-            else "Enable scheduled briefings"
+            "Disable scheduled briefings" if enabled else "Enable scheduled briefings"
         )
 
     def _render_domain_category_detail(
@@ -20264,23 +21773,21 @@ class SettingsScreen(BaseAppScreen):
             id=f"settings-{category.value}-card", classes="settings-focus-card"
         ):
             if category is SettingsCategoryId.SCHEDULES:
-                briefing_schedules_enabled = (
-                    self._briefing_schedules_gate_enabled()
-                )
+                briefing_schedules_enabled = self._briefing_schedules_gate_enabled()
                 yield Static(
-                    self._briefing_schedules_gate_copy(
-                        briefing_schedules_enabled
-                    ),
+                    self._briefing_schedules_gate_copy(briefing_schedules_enabled),
                     id="settings-briefing-schedules-status",
                     classes="settings-status-row",
                 )
                 yield Button(
-                    self._briefing_schedules_toggle_label(
-                        briefing_schedules_enabled
-                    ),
+                    self._briefing_schedules_toggle_label(briefing_schedules_enabled),
                     id="settings-briefing-schedules-toggle",
                     compact=True,
                 )
+            if category is SettingsCategoryId.DREAMS:
+                yield from self._render_dreams_controls()
+            if category is SettingsCategoryId.GUARDIAN:
+                yield from self._render_guardian_controls()
             yield Static("How this page works", classes="destination-section")
             yield self._detail_row("Owner destination", contract.owner_destination)
             yield self._detail_row(
@@ -20321,7 +21828,9 @@ class SettingsScreen(BaseAppScreen):
         active = registry.get_active_workspace()
         active_id = active.workspace_id if active is not None else None
         yield Button("Create workspace…", id="settings-workspace-create", compact=True)
-        yield Checkbox(
+        yield Button("Retry removed-folder cache cleanup", id="settings-project-index-cleanup", compact=True)
+        yield Static("", id="settings-project-index-cleanup-result", classes="settings-status-row", markup=False)
+        yield StateCheckbox(
             "Show archived", show_archived, id="settings-workspaces-show-archived"
         )
         with Vertical(id="settings-workspaces-list"):
@@ -20340,7 +21849,9 @@ class SettingsScreen(BaseAppScreen):
                     compact=True,
                 )
         yield Static(
-            "" if self._current_workspace_lifecycle_result() else self._settings_workspaces_result,
+            ""
+            if self._current_workspace_lifecycle_result()
+            else self._settings_workspaces_result,
             id="settings-workspaces-result",
             classes="settings-status-row",
             markup=False,
@@ -20354,6 +21865,29 @@ class SettingsScreen(BaseAppScreen):
                     "View archived", id="settings-workspace-archive-view", compact=True
                 )
         yield from self._render_workspace_card(registry, active_id)
+
+    @on(Button.Pressed, "#settings-project-index-cleanup")
+    def _retry_removed_folder_index_cleanup(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._set_static_text("#settings-project-index-cleanup-result", "Checking removed-folder caches…")
+        app = self.app_instance
+
+        async def retry():
+            from tldw_chatbook.Workspaces.project_index.runtime import get_project_index_service
+
+            def owned():
+                return get_project_index_service(app).retry_detached_cleanup()
+
+            try:
+                result = await asyncio.to_thread(owned)
+                text = (f"Cache cleanup: {result['completed']} completed; {result['pending']} pending; "
+                        f"{result['refused']} could not be verified. Retry pending cleanup after current work finishes.")
+            except Exception:
+                text = "Cache cleanup unavailable. Restart Chatbook and retry; cached content may remain."
+            if self.is_attached:
+                self._set_static_text("#settings-project-index-cleanup-result", text)
+
+        self.run_worker(retry(), group="project-index-cleanup", exclusive=True, exit_on_error=False)
 
     def _render_workspace_card(
         self,
@@ -20439,6 +21973,9 @@ class SettingsScreen(BaseAppScreen):
             yield Button("Archive", id="settings-workspace-archive", compact=True)
             yield self._workspace_lifecycle_result_widget()
             yield from self._render_workspace_folder_bindings(
+                registry, record.workspace_id
+            )
+            yield from self._render_workspace_ssh_bindings(
                 registry, record.workspace_id
             )
             yield from self._render_workspace_change_review(
@@ -20540,9 +22077,7 @@ class SettingsScreen(BaseAppScreen):
             self._settings_workspace_persona_page = (workspace_id, 0)
         persona_offset = self._settings_workspace_persona_page[1]
         persona_options: list[Option] = []
-        highlight_persona = (
-            pending or {}
-        ).get("persona_id") or (
+        highlight_persona = (pending or {}).get("persona_id") or (
             effective.assistant_id if effective.status == "available" else None
         )
         try:
@@ -20627,7 +22162,7 @@ class SettingsScreen(BaseAppScreen):
             markup=False,
         )
 
-        store = self._settings_workspace_permission_store()
+        store = mcp_permission_store(self.app_instance)
         profile_options: list[Option] = []
         highlight_profile = (pending or {}).get("profile_id") or (
             getattr(defaults, "tool_policy_profile_id", None) if defaults else None
@@ -20680,7 +22215,7 @@ class SettingsScreen(BaseAppScreen):
                     preview_rules,
                     preview_payload,
                     str(highlight_profile or "default"),
-                    self._settings_workspace_preview_tool_names(),
+                    builtin_hub_tool_names(self.app_instance),
                 )
             ),
             id="settings-workspace-posture-preview",
@@ -20698,131 +22233,17 @@ class SettingsScreen(BaseAppScreen):
             return None
         return record if isinstance(record, dict) else None
 
-    def _settings_workspace_permission_store(self) -> Any:
-        """The unified service's permission store, or None (guarded)."""
-        service = getattr(self.app_instance, "unified_mcp_service", None)
-        return getattr(service, "permission_store", None)
-
-    def _settings_workspace_preview_tool_names(self) -> list[str]:
-        """Built-in hub tool names for the posture preview (guarded).
-
-        Reads the unified service's local inventory — the same builtin
-        catalog source the MCP workbench's hub list uses. Any missing
-        seam yields an empty list, which the preview renders as its
-        single "Tool catalog unavailable" degrade line.
-        """
-        service = getattr(self.app_instance, "unified_mcp_service", None)
-        local_service = getattr(service, "local_service", None)
-        get_inventory = getattr(local_service, "get_inventory", None)
-        if not callable(get_inventory):
-            return []
-        try:
-            inventory = get_inventory()
-        except Exception:  # noqa: BLE001 -- preview degrades, never blocks
-            return []
-        from ...MCP.hub_tool_catalog import builtin_tools_from_inventory
-
-        return [
-            tool.name for tool in builtin_tools_from_inventory(inventory or {})
-        ]
-
     def _render_workspace_folder_bindings(
         self,
         registry: LocalWorkspaceRegistryService,
         workspace_id: str,
     ) -> ComposeResult:
-        """Render the folder-bindings editor for the selected workspace (task 10).
+        """Compose folder controls through the workspace folder helper."""
+        from ..Settings_Modules.workspace_folder_bindings import (
+            render_workspace_folder_bindings,
+        )
 
-        One row per bound folder with its access level and freshness
-        (recomputed from disk by `list_folder_bindings`), a per-row
-        ro/rw toggle and remove button, then an add row. Below each
-        binding sit its exclusion rows (paths the agent cannot see) with
-        an Unexclude button each, plus a per-binding "Exclude" input row.
-        Toggle/remove buttons stash `binding_id` as a plain attribute at
-        compose time (mirrors the conversation browser's `conversation_id`
-        stash) so the handler never has to parse a uuid out of the button
-        id; exclusion buttons stash `exclusion_*` attributes instead (the
-        Unexclude button shares the folder-remove CSS class, and the
-        class-selected folder handler must stay a no-op on it).
-        """
-        yield Static("Folders (agent file-tool access)", classes="destination-section")
-        for binding in registry.list_folder_bindings(workspace_id):
-            access = binding.metadata.get("access", "ro")
-            freshness = (
-                "ready" if binding.status == RuntimeBindingStatus.READY else "missing"
-            )
-            yield Static(
-                f"{binding.locator} [{access}] {freshness}",
-                id=f"settings-workspace-folder-{binding.binding_id}",
-                classes="settings-detail-row",
-                markup=False,
-            )
-            with Horizontal(classes="settings-input-row"):
-                toggle_button = Button(
-                    "Allow write" if access != "rw" else "Read-only",
-                    id=f"settings-workspace-folder-toggle-{binding.binding_id}",
-                    classes="settings-workspace-folder-toggle",
-                    compact=True,
-                )
-                toggle_button.binding_id = binding.binding_id
-                yield toggle_button
-                remove_button = Button(
-                    "Remove",
-                    id=f"settings-workspace-folder-remove-{binding.binding_id}",
-                    classes="settings-workspace-folder-remove",
-                    compact=True,
-                )
-                remove_button.binding_id = binding.binding_id
-                yield remove_button
-            yield self._workspace_folder_result_widget(workspace_id, binding.binding_id)
-            # Defensive reader (never the raw metadata list): malformed
-            # persisted exclusions must render as "Excluded (0)" rather than
-            # crash pane composition.
-            exclusions = binding_exclusion_entries(binding)
-            yield Static(
-                f"  Excluded ({len(exclusions)}): agent cannot see these",
-                classes="settings-detail-row",
-            )
-            for index, entry in enumerate(exclusions):
-                with Horizontal(classes="settings-input-row"):
-                    yield Static(
-                        f"  {entry.path} ({entry.kind})",
-                        id=f"settings-workspace-excl-label-{binding.binding_id}-{index}",
-                        classes="settings-detail-row",
-                    )
-                    unexclude_button = Button(
-                        "Unexclude",
-                        id=f"settings-workspace-excl-remove-{binding.binding_id}-{index}",
-                        classes="settings-workspace-folder-remove",
-                        compact=True,
-                    )
-                    # ``exclusion_*`` rather than ``binding_id``: the legacy
-                    # folder-remove class handler also matches this class and
-                    # reads ``binding_id`` -- these attrs keep it a no-op here.
-                    unexclude_button.exclusion_binding_id = binding.binding_id
-                    unexclude_button.exclusion_path = str(entry.path)
-                    yield unexclude_button
-            with Horizontal(classes="settings-input-row"):
-                yield Input(
-                    placeholder="path/to/exclude (relative to folder)",
-                    id=f"settings-workspace-excl-path-{binding.binding_id}",
-                    classes="settings-compact-input",
-                )
-                add_exclusion_button = Button(
-                    "Exclude",
-                    id=f"settings-workspace-excl-add-{binding.binding_id}",
-                    compact=True,
-                )
-                add_exclusion_button.exclusion_binding_id = binding.binding_id
-                yield add_exclusion_button
-        with Horizontal(classes="settings-input-row"):
-            yield Input(
-                placeholder="~/path/to/folder",
-                id="settings-workspace-folder-path",
-                classes="settings-compact-input",
-            )
-            yield Button("Add folder", id="settings-workspace-folder-add", compact=True)
-        yield self._workspace_folder_result_widget(workspace_id)
+        yield from render_workspace_folder_bindings(self, registry, workspace_id)
 
     def _workspace_folder_result_widget(
         self, workspace_id: str, binding_id: str | None = None
@@ -20879,6 +22300,152 @@ class SettingsScreen(BaseAppScreen):
                 animate=False
             )
         except QueryError:
+            pass
+
+    def _render_workspace_ssh_bindings(
+        self,
+        registry: LocalWorkspaceRegistryService,
+        workspace_id: str,
+    ) -> ComposeResult:
+        """Render the SSH-remote folder-bindings editor (Task 20, Phase 5a).
+
+        Mirrors ``_render_workspace_folder_bindings`` row for row: one
+        row per bound remote root as ``locator [ro|rw] <live-status>``
+        with a per-row ro/rw toggle and remove button, then the add form
+        (target, absolute remote path, ro/rw choice, interpreter
+        override). The live status is RENDERED FROM THE STATUS CACHE only
+        (``Tools.remote_binding_status.cached_status_display``) — never
+        probed here; refreshes land via the advisory probe worker and
+        recompose. Toggle/remove buttons stash ``binding_id`` the same way
+        the folder rows do (plain attribute, never parsed from the dom
+        id).
+        """
+        from ...Tools.remote_binding_status import cached_status_display
+
+        yield Static(
+            "SSH folders (remote agent file-tool access)", classes="destination-section"
+        )
+        yield Static("Keyword indexing is unavailable for SSH folders.", classes="settings-detail-row")
+        for binding in registry.list_ssh_bindings(workspace_id):
+            access = binding.metadata.get("access", "ro")
+            status_word = cached_status_display(str(binding.binding_id))
+            yield Static(
+                f"{binding.locator} [{access}] {status_word}",
+                id=f"settings-workspace-ssh-{binding.binding_id}",
+                classes="settings-detail-row",
+                markup=False,
+            )
+            with Horizontal(classes="settings-input-row"):
+                toggle_button = Button(
+                    "Allow write" if access != "rw" else "Read-only",
+                    id=f"settings-workspace-ssh-toggle-{binding.binding_id}",
+                    classes="settings-workspace-ssh-toggle",
+                    compact=True,
+                )
+                toggle_button.binding_id = binding.binding_id
+                yield toggle_button
+                remove_button = Button(
+                    "Remove",
+                    id=f"settings-workspace-ssh-remove-{binding.binding_id}",
+                    classes="settings-workspace-ssh-remove",
+                    compact=True,
+                )
+                remove_button.binding_id = binding.binding_id
+                yield remove_button
+            yield self._workspace_ssh_result_widget(workspace_id, binding.binding_id)
+        with Horizontal(classes="settings-input-row"):
+            yield Input(
+                placeholder="user@host[:port] or alias",
+                id="settings-workspace-ssh-target",
+                classes="settings-compact-input",
+            )
+            yield Input(
+                placeholder="/absolute/remote/path",
+                id="settings-workspace-ssh-path",
+                classes="settings-compact-input",
+            )
+        with Horizontal(classes="settings-input-row"):
+            access_button = Button(
+                "Access: read-only"
+                if self._settings_workspace_ssh_access_choice != "rw"
+                else "Access: read-write",
+                id="settings-workspace-ssh-access",
+                compact=True,
+            )
+            yield access_button
+            yield Input(
+                placeholder="python3 (default)",
+                id="settings-workspace-ssh-python",
+                classes="settings-compact-input",
+            )
+            yield Button(
+                "Add SSH folder", id="settings-workspace-ssh-add", compact=True
+            )
+        yield self._workspace_ssh_result_widget(workspace_id)
+
+    def _workspace_ssh_result_widget(
+        self, workspace_id: str, binding_id: str | None = None
+    ) -> Static:
+        """Keep the latest SSH outcome next to the action that produced it."""
+        result = self._settings_workspace_ssh_result
+        text = result[2] if result and result[:2] == (workspace_id, binding_id) else ""
+        suffix = f"-{binding_id}" if binding_id else ""
+        return Static(
+            text,
+            id=f"settings-workspace-ssh-result{suffix}",
+            classes="settings-status-row settings-workspace-ssh-result",
+            markup=False,
+        )
+
+    def _set_workspace_ssh_result(
+        self, text: str, binding_id: str | None = None
+    ) -> None:
+        """Publish SSH-editor feedback without recomposing a rejected draft."""
+        workspace_id = self._settings_selected_workspace_id
+        if not workspace_id:
+            return
+        self._settings_workspace_ssh_result = (workspace_id, binding_id, text)
+        for result in self.query(".settings-workspace-ssh-result"):
+            result.update("")
+        suffix = f"-{binding_id}" if binding_id else ""
+        self._set_static_text(f"#settings-workspace-ssh-result{suffix}", text)
+
+    def _settings_workspace_ssh_probe_landed(
+        self, workspace_id: str, binding_id: str
+    ) -> None:
+        """Apply one advisory probe outcome (UI thread, via ``call_from_thread``)."""
+        from ...Tools.remote_binding_status import cached_status_display
+
+        if not self.is_attached or self._settings_selected_workspace_id != workspace_id:
+            return
+        self._set_workspace_ssh_result(
+            f"Probe: {cached_status_display(binding_id)}.", binding_id
+        )
+        self._refresh_settings_workspaces_pane()
+
+    @work(thread=True, exclusive=True, group="settings-ssh-probe")
+    def _probe_settings_workspace_ssh_binding(
+        self,
+        workspace_id: str,
+        binding_id: str,
+        locator: str,
+        python: str,
+        metadata: "Mapping[str, Any] | None" = None,
+    ) -> None:
+        """Probe one just-added SSH binding off the UI thread (advisory).
+
+        The save already happened; this worker only refreshes the cached
+        status (see ``_settings_ssh_advisory_probe``) and posts the
+        outcome back to the UI thread. Never blocks, never retries —
+        recovery is the cache plus the transport's own debounced probe.
+        """
+        _settings_ssh_advisory_probe(binding_id, locator, python, metadata)
+        try:
+            self.app.call_from_thread(
+                self._settings_workspace_ssh_probe_landed, workspace_id, binding_id
+            )
+        except RuntimeError:
+            # App shutting down; the cache write already landed.
             pass
 
     def _set_workspace_assistant_result(
@@ -20981,7 +22548,9 @@ class SettingsScreen(BaseAppScreen):
         )
         local = self._current_workspace_lifecycle_result()
         self._set_static_text("#settings-workspaces-result", "" if local else text)
-        self._set_static_text("#settings-workspace-lifecycle-result", text if local else "")
+        self._set_static_text(
+            "#settings-workspace-lifecycle-result", text if local else ""
+        )
         if local:
             self.call_after_refresh(self._reveal_workspace_lifecycle_result)
 
@@ -21171,7 +22740,13 @@ class SettingsScreen(BaseAppScreen):
         if href.startswith(("http://", "https://")):
             import webbrowser
 
-            webbrowser.open(href)
+            # TASK-34937: OS spawn off the UI thread.
+            self.run_worker(
+                partial(webbrowser.open, href),
+                thread=True,
+                exit_on_error=False,
+                name="open-link",
+            )
             self.notify(f"Opened in browser: {href}", timeout=4)
         else:
             self.notify(
@@ -21180,10 +22755,11 @@ class SettingsScreen(BaseAppScreen):
                 timeout=6,
             )
 
-    def _web_search_model(self) -> WebSearchSettings:
+    def _web_search_model(self) -> "WebSearchSettings":
+
         if self._web_search_settings is None:
             category = SettingsCategoryId.WEB_SEARCH
-            self._web_search_settings = WebSearchSettings(
+            self._web_search_settings = _settings_category_symbol("WebSearchSettings")(
                 lambda: self._settings_drafts.setdefault(
                     category, SettingsDraft(category)
                 ),
@@ -21201,9 +22777,86 @@ class SettingsScreen(BaseAppScreen):
         else:
             self._refresh_category_button_label(category)
 
+    @on(Button.Pressed, "#settings-response-rules")
+    async def _open_response_rules(self, event: Button.Pressed) -> None:
+        from ..Console_Modules.response_rules import open_profile_rules
+
+        event.stop()
+        await open_profile_rules(self)
+
+    def _tools_hub_pane(self) -> ToolsHubPanel | None:
+        try:
+            return self.query_one("#settings-tools-hub", ToolsHubPanel)
+        except QueryError:
+            return None
+
+    def _render_speech_tts_detail(self) -> ComposeResult:
+        """Speech & TTS's detail pane, rendered for its registered adapter."""
+        (
+            audio_cpp_observation,
+            provider_configuration_revisions,
+            provider_runtime_revisions,
+            provider_applied_configuration_revisions,
+        ) = self._speech_tts_cached_runtime_state()
+        try:
+            app_config = get_runtime_config_snapshot().values
+            speech_tts_config = (
+                app_config if isinstance(app_config, Mapping) else {}
+            )
+            speech_tts_state = load_global_speech_tts_state(speech_tts_config)
+        except (OSError, TypeError, ValueError):
+            speech_tts_config = {}
+            speech_tts_state = load_global_speech_tts_state({})
+        if not self._speech_tts_profile_choices_requested:
+            self._speech_tts_profile_choices_requested = True
+            self._load_speech_tts_default_profile_choices()
+        yield SpeechTTSSettingsPanel(
+            state=self._speech_tts_draft_state or speech_tts_state,
+            original_state=self._speech_tts_original_state,
+            configure_provider=self._speech_tts_configure_provider,
+            draft_snapshot=self._speech_tts_draft_snapshot,
+            profiles=self._speech_tts_profile_choices,
+            profiles_unavailable=self._speech_tts_profile_choices_unavailable,
+            config_snapshot=speech_tts_config,
+            audio_cpp_observation=audio_cpp_observation,
+            audio_cpp_configuration_revision=provider_runtime_revisions.get(
+                "audio_cpp"
+            ),
+            provider_configuration_revisions=provider_configuration_revisions,
+            provider_runtime_revisions=provider_runtime_revisions,
+            provider_applied_configuration_revisions=(
+                provider_applied_configuration_revisions
+            ),
+            runtime_status_store=speech_tts_runtime_status_store(self.app_instance),
+            provider_test_evidence=process_provider_test_evidence_store(
+                self.app_instance
+            ),
+            audio_cpp_result_cleanup_pending=(
+                self.audio_cpp_result_cleanup_pending
+            ),
+            audio_cpp_result_cleanup_mounted=(
+                self._mark_audio_cpp_result_panel_mounted
+            ),
+            id="settings-speech-tts-panel",
+        )
+
     def _render_detail_pane(self) -> ComposeResult:
         category = SettingsCategoryId(self.active_category)
-        if category is SettingsCategoryId.OVERVIEW:
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            yield from registered.render(self)
+        elif category is SettingsCategoryId.HOOKS:
+            yield Button(
+                "Response rules · this profile",
+                id="settings-response-rules",
+                classes="settings-action",
+            )
+            yield _hooks_settings_panel_class()(
+                self._settings_drafts.setdefault(category, SettingsDraft(category)),
+                self._hooks_snapshot,
+                id=_HOOKS_PANEL_ID,
+                disabled=self._hooks_saving,
+            )
+        elif category is SettingsCategoryId.OVERVIEW:
             yield from self._render_overview_detail()
         elif category is SettingsCategoryId.PERSONAL_CONTEXT:
             panel_class = _personal_context_settings_panel_class()
@@ -21212,6 +22865,11 @@ class SettingsScreen(BaseAppScreen):
                 service = self.app_instance.get_personal_context_service
             yield panel_class(
                 service,
+                current_service_getter=lambda: (
+                    self._personal_context_service_injection
+                    if self._personal_context_service_injection is not None
+                    else getattr(self.app_instance, "_personal_context_service", None)
+                ),
                 interview_launcher=getattr(
                     self.app_instance, "launch_personal_context_interview", None
                 ),
@@ -21223,62 +22881,18 @@ class SettingsScreen(BaseAppScreen):
                 ),
                 id="personal-context-settings-panel",
             )
-        elif category is SettingsCategoryId.PROVIDERS_MODELS:
-            yield from self._render_provider_detail()
-        elif category is SettingsCategoryId.SPEECH_TTS:
-            (
-                audio_cpp_observation,
-                provider_configuration_revisions,
-                provider_runtime_revisions,
-                provider_applied_configuration_revisions,
-            ) = self._speech_tts_cached_runtime_state()
-            try:
-                app_config = get_runtime_config_snapshot().values
-                speech_tts_config = (
-                    app_config if isinstance(app_config, Mapping) else {}
-                )
-                speech_tts_state = load_global_speech_tts_state(speech_tts_config)
-            except (OSError, TypeError, ValueError):
-                speech_tts_config = {}
-                speech_tts_state = load_global_speech_tts_state({})
-            if not self._speech_tts_profile_choices_requested:
-                self._speech_tts_profile_choices_requested = True
-                self._load_speech_tts_default_profile_choices()
-            yield SpeechTTSSettingsPanel(
-                state=self._speech_tts_draft_state or speech_tts_state,
-                original_state=self._speech_tts_original_state,
-                configure_provider=self._speech_tts_configure_provider,
-                draft_snapshot=self._speech_tts_draft_snapshot,
-                profiles=self._speech_tts_profile_choices,
-                profiles_unavailable=self._speech_tts_profile_choices_unavailable,
-                config_snapshot=speech_tts_config,
-                audio_cpp_observation=audio_cpp_observation,
-                audio_cpp_configuration_revision=provider_runtime_revisions.get(
-                    "audio_cpp"
-                ),
-                provider_configuration_revisions=provider_configuration_revisions,
-                provider_runtime_revisions=provider_runtime_revisions,
-                provider_applied_configuration_revisions=(
-                    provider_applied_configuration_revisions
-                ),
-                runtime_status_store=speech_tts_runtime_status_store(self.app_instance),
-                provider_test_evidence=process_provider_test_evidence_store(
-                    self.app_instance
-                ),
-                audio_cpp_result_cleanup_pending=(
-                    self.audio_cpp_result_cleanup_pending
-                ),
-                audio_cpp_result_cleanup_mounted=(
-                    self._mark_audio_cpp_result_panel_mounted
-                ),
-                id="settings-speech-tts-panel",
-            )
         elif category is SettingsCategoryId.TOOL_PROFILES:
             yield ToolProfilesPanel(
                 self._tool_profiles_listing,
                 result=self._tool_profiles_result,
                 result_profile_id=self._tool_profiles_result_profile_id,
                 id="settings-tool-profiles-panel",
+            )
+        elif category is SettingsCategoryId.TOOLS:
+            yield ToolsHubPanel(
+                self.app_instance,
+                initial_view_state=self._tools_hub_initial_view_state,
+                id="settings-tools-hub",
             )
         elif category is SettingsCategoryId.CONSOLE_BEHAVIOR:
             yield Static(
@@ -21287,43 +22901,11 @@ class SettingsScreen(BaseAppScreen):
             with Vertical(
                 id="settings-console-behavior-detail", classes="settings-focus-card"
             ):
+                # Captures review note 10: the read-only summary that followed
+                # the card restated its own rows and the Inspector's Override
+                # rules; its config keys now sit in the Inspector's closed
+                # "config key" disclosure.
                 yield from self._render_console_behavior_card(compact=False)
-                yield Static("Composer behavior", classes="destination-section")
-                yield self._detail_row(
-                    "Paste collapse",
-                    "pasted chunks over the threshold display as compact placeholders",
-                )
-                yield self._detail_row(
-                    "Threshold", self._paste_collapse_threshold_label()
-                )
-                yield self._detail_row(
-                    "Typing rule",
-                    "normal typing remains literal and never auto-collapses",
-                )
-                yield self._detail_row(
-                    "Current default", self._collapse_large_pastes_label()
-                )
-                yield Static("Global fallback defaults", classes="destination-section")
-                yield self._detail_row(
-                    "Fallback source",
-                    "[chat_defaults].streaming, temperature, top_p, max_tokens",
-                )
-                yield self._detail_row(
-                    "Compatibility",
-                    "streaming is canonical; enable_streaming is read only when streaming is absent",
-                )
-                yield self._detail_row(
-                    "Override order",
-                    "active Console session, then provider+model profile, then global fallback",
-                )
-                yield self._detail_row(
-                    "Save targets",
-                    "[console] paste settings and [chat_defaults] global fallbacks",
-                )
-                yield self._detail_row(
-                    "Console impact",
-                    "new/default sessions use these only when no narrower override applies",
-                )
         elif category is SettingsCategoryId.LIBRARY_RAG:
             yield from self._render_library_rag_detail()
         elif category is SettingsCategoryId.APPEARANCE:
@@ -21338,15 +22920,18 @@ class SettingsScreen(BaseAppScreen):
                     "Open the Theme category for full theme editing and deeper visual preview.",
                     classes="settings-detail-row",
                 )
-                with Horizontal(classes="settings-input-row settings-select-row"):
+                with Horizontal(classes="settings-input-row"):
                     yield Static("Theme", classes="settings-input-label")
-                    yield Select(
-                        self._appearance_theme_options(),
-                        value=str(values["default_theme"]),
-                        id="settings-appearance-theme",
-                        classes="settings-compact-select",
-                        allow_blank=False,
-                        compact=True,
+                    yield Static(
+                        self._appearance_theme_summary(),
+                        id="settings-appearance-theme-summary",
+                        classes="settings-detail-row",
+                        markup=False,
+                    )
+                    yield Button(
+                        "Open Theme",
+                        id="settings-appearance-open-theme",
+                        classes="theme-editor-action",
                     )
                 with Horizontal(classes="settings-input-row"):
                     yield Static(
@@ -21418,7 +23003,7 @@ class SettingsScreen(BaseAppScreen):
                 )
                 with Horizontal(classes="settings-input-row"):
                     yield Static("Animations", classes="settings-input-label")
-                    yield Checkbox(
+                    yield StateCheckbox(
                         value=bool(values["animations_enabled"]),
                         id="settings-appearance-animations-enabled",
                         tooltip="Toggle optional UI animation defaults.",
@@ -21429,8 +23014,8 @@ class SettingsScreen(BaseAppScreen):
                         self._appearance_bool_label("reduce_motion"),
                         id="settings-appearance-reduce-motion",
                         tooltip=(
-                            "Render the splash screen and Console setup backdrop "
-                            "and character expressions as static frames instead of animations."
+                            "Render the splash screen, character expressions and "
+                            "the Buddy as static frames instead of animations."
                         ),
                     )
                 with Horizontal(classes="settings-input-row"):
@@ -21545,7 +23130,7 @@ class SettingsScreen(BaseAppScreen):
                     "Current summary", self._appearance_summary_text()
                 )
                 yield self._detail_row(
-                    "Runtime preview", "applies safe values for this session only"
+                    "Preview", "checks the draft; try themes in Settings ▸ Theme"
                 )
                 yield self._detail_row(
                     "Open Theme",
@@ -21560,28 +23145,31 @@ class SettingsScreen(BaseAppScreen):
                     yield Button(
                         "Preview",
                         id="settings-preview-appearance",
-                        tooltip="Apply runtime-safe Appearance values for this session only.",
+                        tooltip="Check the Appearance draft; nothing is applied or saved.",
                     )
-                yield Static(
+                yield SettingsResultLine(
                     self._appearance_result,
                     id="settings-appearance-save-result",
                     classes="settings-status-row",
                 )
         elif category is SettingsCategoryId.THEME:
             yield Static("Theme", classes="destination-section settings-column-title")
-            yield SettingsThemeEditor(id="settings-theme-editor")
+            yield ThemePane(id="settings-theme-pane")
         elif category is SettingsCategoryId.SPLASH_SCREEN:
             yield Static(
                 "Splash Screen", classes="destination-section settings-column-title"
             )
-            yield SettingsSplashScreenViewer(id="settings-splash-screen-viewer")
+            yield _settings_category_symbol("SettingsSplashScreenViewer")(
+                id="settings-splash-screen-viewer"
+            )
         elif category is SettingsCategoryId.INTERNAL_PROMPTS:
             yield Static(
                 "Internal Prompts", classes="destination-section settings-column-title"
             )
             yield InternalPromptsPanel(id="settings-internal-prompts-panel")
         elif category is SettingsCategoryId.WEB_SEARCH:
-            yield WebSearchSettingsPanel(
+
+            yield _settings_category_symbol("WebSearchSettingsPanel")(
                 self._web_search_model(), id="settings-web-search-panel"
             )
         elif category is SettingsCategoryId.IMAGE_GENERATION:
@@ -21597,26 +23185,22 @@ class SettingsScreen(BaseAppScreen):
             )
             image_gen_overlay = self._image_gen_overlay_values()
             # TASK-32926: composes pending; config loads on a worker.
-            yield ImageGenSettingsPanel(
+            yield _settings_category_symbol("ImageGenSettingsPanel")(
                 id="settings-imagegen-panel",
                 overlay=image_gen_overlay,
             )
-            self.call_after_refresh(
-                self._start_image_gen_panel_load, image_gen_overlay
-            )
+            self.call_after_refresh(self._start_image_gen_panel_load, image_gen_overlay)
         elif category is SettingsCategoryId.VIDEO_GENERATION:
             yield Static(
                 "Video Gen", classes="destination-section settings-column-title"
             )
             video_gen_overlay = self._video_gen_overlay_values()
             # TASK-32926: composes pending; config loads on a worker.
-            yield VideoGenSettingsPanel(
+            yield _settings_category_symbol("VideoGenSettingsPanel")(
                 id="settings-videogen-panel",
                 overlay=video_gen_overlay,
             )
-            self.call_after_refresh(
-                self._start_video_gen_panel_load, video_gen_overlay
-            )
+            self.call_after_refresh(self._start_video_gen_panel_load, video_gen_overlay)
         elif category is SettingsCategoryId.STORAGE:
             values = self._storage_setting_values()
             try:
@@ -21662,7 +23246,7 @@ class SettingsScreen(BaseAppScreen):
                     id="settings-storage-check-result",
                     classes="settings-status-row settings-storage-check-result",
                 )
-                yield Static(
+                yield SettingsResultLine(
                     self._storage_result,
                     id="settings-storage-save-result",
                     classes="settings-status-row",
@@ -21722,14 +23306,20 @@ class SettingsScreen(BaseAppScreen):
                 "Privacy & Security",
                 classes="destination-section settings-column-title",
             )
+            # TASK-34100.4: the key-encryption lifecycle's Settings home (its
+            # own module, imported on first render to keep the screen's
+            # pre-import payload unchanged).
+            from .settings_encryption import EncryptionSettingsCard
+            from ...config import get_encryption_password
+
+            yield EncryptionSettingsCard(
+                enabled=posture.encryption_enabled,
+                unlocked=get_encryption_password() is not None,
+            )
             with Vertical(
                 id="settings-privacy-security-card", classes="settings-focus-card"
             ):
                 yield Static("Privacy posture", classes="destination-section")
-                yield self._detail_row(
-                    "Config encryption",
-                    "enabled" if posture.encryption_enabled else "disabled",
-                )
                 yield self._detail_row(
                     "Redaction",
                     "active; raw secret values hidden",
@@ -21745,7 +23335,7 @@ class SettingsScreen(BaseAppScreen):
                 yield Static("Credential sources", classes="destination-section")
                 yield self._detail_row(
                     "Provider env vars",
-                    env_var_summary(
+                    _settings_category_symbol("env_var_summary")(
                         present=posture.provider_env_present,
                         missing=posture.provider_env_missing,
                         configured=posture.provider_env_configured,
@@ -21761,9 +23351,13 @@ class SettingsScreen(BaseAppScreen):
                 )
                 yield self._detail_row(
                     "Skill trust",
-                    skill_trust_display(posture.skill_trust_status)
-                    if posture.skill_trust_enabled
-                    else "disabled",
+                    (
+                        _settings_category_symbol("skill_trust_display")(
+                            posture.skill_trust_status
+                        )
+                        if posture.skill_trust_enabled
+                        else "disabled"
+                    ),
                     identifier="settings-privacy-skill-trust",
                 )
                 yield self._detail_row(
@@ -21799,10 +23393,6 @@ class SettingsScreen(BaseAppScreen):
                 yield Static("Data boundary", classes="destination-section")
                 yield self._detail_row("Local data", posture.data_boundary)
                 yield self._detail_row("Server tokens", posture.server_boundary)
-                yield self._detail_row(
-                    "Credential mutation",
-                    "not available yet - password-gated flow required",
-                )
                 yield Static(
                     self._privacy_check_text(),
                     id="settings-privacy-check-result",
@@ -21810,9 +23400,7 @@ class SettingsScreen(BaseAppScreen):
                 )
             canvas_policy = self._loaded_canvas_policy()
             limits: CanvasLimits = canvas_policy.limits
-            with Vertical(
-                id="settings-canvas-card", classes="settings-focus-card"
-            ):
+            with Vertical(id="settings-canvas-card", classes="settings-focus-card"):
                 yield Static(
                     "Canvas",
                     classes="destination-section settings-column-title",
@@ -21823,16 +23411,17 @@ class SettingsScreen(BaseAppScreen):
                     "or the parent-page DOM.",
                     classes="settings-status-row",
                 )
-                yield Checkbox(
+                yield StateCheckbox(
                     "Enable Canvas tools, actions, and browser delivery",
                     value=self._canvas_draft_value(CANVAS_ENABLED_DRAFT_KEY),
                     id="settings-canvas-enabled",
                     tooltip=(
                         "Global kill switch. Turning it off preserves stored Canvas "
                         "artifacts while revoking execution and browser delivery."
+                        " In plain chat the assistant's Canvas tools also need Full agent tools on."
                     ),
                 )
-                yield Checkbox(
+                yield StateCheckbox(
                     "Open Canvas automatically after a successful create",
                     value=self._canvas_draft_value(CANVAS_AUTO_OPEN_DRAFT_KEY),
                     id="settings-canvas-auto-open",
@@ -21867,7 +23456,8 @@ class SettingsScreen(BaseAppScreen):
                     "Inline script", f"{limits.script_bytes // 1024} KiB"
                 )
                 yield self._detail_row(
-                    "Data assets", f"{limits.aggregate_asset_bytes // (1024 * 1024)} MiB aggregate"
+                    "Data assets",
+                    f"{limits.aggregate_asset_bytes // (1024 * 1024)} MiB aggregate",
                 )
                 yield self._detail_row("DOM nodes", f"{limits.dom_nodes:,}")
                 yield self._detail_row("CSS rules", f"{limits.css_rules:,}")
@@ -21904,7 +23494,7 @@ class SettingsScreen(BaseAppScreen):
                 )
                 for line in RAW_CLI_DISCLOSURE_LINES:
                     yield Static(line, classes="settings-raw-cli-disclosure")
-                yield Checkbox(
+                yield StateCheckbox(
                     "Allow raw CLI and Terminal access on this device",
                     value=self._raw_cli_draft_value(),
                     id="settings-raw-cli-permitted",
@@ -21958,8 +23548,6 @@ class SettingsScreen(BaseAppScreen):
                     terminal_button.disabled = terminal_disabled
                     yield terminal_button
 
-        elif category is SettingsCategoryId.NETWORK:
-            yield from self._render_network_detail()
         elif category is SettingsCategoryId.DIAGNOSTICS:
             yield Static(
                 "Diagnostics", classes="destination-section settings-column-title"
@@ -22021,8 +23609,8 @@ class SettingsScreen(BaseAppScreen):
             with Vertical(id="settings-about-card", classes="settings-focus-card"):
                 yield self._detail_row("Version", get_app_version())
                 yield self._detail_row("License", "AGPLv3+")
-                # open_links=False: clicks go through _handle_about_link so
-                # the policy (browser + notify) is explicit and testable.
+                yield Button("Report a bug…", id="settings-about-report-bug", action="app.report_bug")
+                # _handle_about_link keeps browser and notification policy testable.
                 yield Markdown(
                     ABOUT_MARKDOWN,
                     id="settings-about-markdown",
@@ -22030,14 +23618,17 @@ class SettingsScreen(BaseAppScreen):
                 )
         elif category is SettingsCategoryId.AGENTS:
             yield Static("Agents", classes="destination-section settings-column-title")
-            yield AgentsSettingsPanel(self.app_instance, id="settings-agents-panel")
+            yield _settings_category_symbol("AgentsSettingsPanel")(
+                self.app_instance, id="settings-agents-panel"
+            )
         elif category in DOMAIN_SETTINGS_CATEGORY_IDS:
             yield from self._render_domain_category_detail(category)
         else:
             yield Static(
                 "Advanced Config", classes="destination-section settings-column-title"
             )
-            yield AdvancedConfigPanel(
+
+            yield _settings_category_symbol("AdvancedConfigPanel")(
                 self._raw_config_model(),
                 ADVANCED_CONFIG_GUIDED_PATHS,
                 id="settings-advanced-config-card",
@@ -22058,7 +23649,7 @@ class SettingsScreen(BaseAppScreen):
             "Mode: <title>", with the runtime disclaimer only on Overview.
         """
         if summary.category is SettingsCategoryId.OVERVIEW:
-            return f"Mode: {summary.title} | Runtime controls stay in MCP and ACP"
+            return f"Mode: {summary.title} | Runtime controls are in Tools & MCP and ACP"
         return f"Mode: {summary.title}"
 
     def _render_impact_pane_header(self) -> ComposeResult:
@@ -22092,20 +23683,17 @@ class SettingsScreen(BaseAppScreen):
         # previously read-only categories showed it permanently disabled
         # (dim-on-dim noise) while five own-persistence categories omitted
         # it, with no stated rule. Mirrors the task-1580 footer gating.
-        if summary.category in GUIDED_SETTINGS_MUTATION_CATEGORIES:
+        if (
+            self._category_action_supported(summary.category, "save")
+            and self._category_action_supported(summary.category, "revert")
+        ):
             dirty = self._category_has_unsaved_changes(summary.category)
             save_button = Button(
                 self._guided_action_label("Save (s)", dirty=dirty),
                 id="settings-save-category",
                 tooltip="Save changes for the selected Settings category.",
             )
-            save_button.disabled = not self._guided_actions_enabled(
-                summary.category
-            ) or (
-                summary.category is SettingsCategoryId.PROVIDERS_MODELS
-                and self._vllm_default_recovery() is not None
-            )
-            yield save_button
+            save_button.disabled = not self._guided_actions_enabled(summary.category)
             revert_button = Button(
                 self._guided_action_label("Revert (r)", dirty=dirty),
                 id="settings-revert-category",
@@ -22113,39 +23701,16 @@ class SettingsScreen(BaseAppScreen):
             )
             revert_button.disabled = not self._guided_actions_enabled(
                 summary.category
-            ) or (
-                summary.category is SettingsCategoryId.PROVIDERS_MODELS
-                and self._vllm_default_recovery() is not None
             )
-            if (
-                summary.category is SettingsCategoryId.PROVIDERS_MODELS
-                and self._snapshot_preferences_unavailable
-                and self._vllm_default_recovery() is None
-            ):
-                revert_button.disabled = False
-                revert_button.label = "Revert (r) — reload preferences"
+            registered = CATEGORY_PANELS.get(summary.category)
+            following = (
+                registered.inspector_actions(self, save_button, revert_button)
+                if registered is not None
+                else ()
+            )
+            yield save_button
             yield revert_button
-            if summary.category is SettingsCategoryId.PROVIDERS_MODELS:
-                recovery = self._vllm_default_recovery()
-                recovery_status = Static(
-                    "Verified vLLM handoff cleanup needs attention. Retry cleanup "
-                    "to unlock provider actions.",
-                    id="settings-vllm-handoff-recovery-status",
-                    classes="settings-status-row",
-                )
-                recovery_status.display = recovery is not None
-                yield recovery_status
-                recovery_button = Button(
-                    "Retry vLLM handoff cleanup",
-                    id="settings-vllm-handoff-recovery",
-                    variant="warning",
-                    tooltip=(
-                        "Retry the application-owned release without saving any "
-                        "provider settings."
-                    ),
-                )
-                recovery_button.display = recovery is not None
-                yield recovery_button
+            yield from following
         elif summary.category is SettingsCategoryId.OVERVIEW:
             # task-1714 (critique r4 P1): this was a bare "Theme" noun-chip
             # whose verb lived in a mouse-only tooltip; the label now names
@@ -22153,9 +23718,9 @@ class SettingsScreen(BaseAppScreen):
             # compact contract requires a painted recovery action
             # (test_compact_overview_keeps_a_painted_recovery_action).
             yield Button(
-                "Open Theme editor",
+                "Open Theme picker",
                 id="settings-open-appearance",
-                tooltip="Open the dedicated Theme editor.",
+                tooltip="Open Settings ▸ Theme to pick, try, or clone a theme.",
             )
         # task-181 copy, task-1583 placement, task-1714 length: the full
         # reassurance paragraph reads once on Overview; everywhere else a
@@ -22167,7 +23732,7 @@ class SettingsScreen(BaseAppScreen):
             "server unless you run Manual sync yourself."
             if summary.category is SettingsCategoryId.OVERVIEW
             else (
-                "Local-only: Save stores a theme file; Set as launch default updates your config."
+                "Local-only: Save stores a theme file; Use updates your config."
                 if summary.category is SettingsCategoryId.THEME
                 else "Local-only: saves write your config file."
             ),
@@ -22178,29 +23743,29 @@ class SettingsScreen(BaseAppScreen):
         """Scrollable inspector remainder: guides, ownership, boundaries."""
         summary = self._active_summary()
         ownership = self._ownership_record(summary.category)
-        if summary.category is SettingsCategoryId.CONSOLE_BEHAVIOR:
+        registered = CATEGORY_PANELS.get(summary.category)
+        own_body = registered.inspector(self) if registered is not None else None
+        if own_body is None and summary.category is SettingsCategoryId.HOOKS:
+            yield Static("Hook permissions", classes="destination-section")
+            yield Static(
+                "Commands receive event data on stdin and run as an argument array. "
+                "Review binds to the exact event, arguments, matcher and timeout. "
+                "Editing an executable at the same path is outside this review. "
+                "Revoking permission prevents later launches; it does not stop a hook already running.",
+                classes="settings-detail-row",
+                markup=False,
+            )
+        if own_body is not None:  # a panel's body comes before any category arm
+            yield from own_body
+        elif summary.category is SettingsCategoryId.CONSOLE_BEHAVIOR:
             yield Static("Control guide", classes="destination-section")
             yield self._detail_row(
-                "Default chat display name",
+                "Chat display name",
                 "Speaker label and trusted character-template human name",
             )
-            yield self._detail_row(
-                "Streaming",
-                "Global fallback for streaming responses when no Console session "
-                "or provider+model profile overrides it",
-            )
-            yield self._detail_row(
-                "Temperature",
-                "Creativity fallback, 0.0 is focused and 2.0 is exploratory",
-            )
-            yield self._detail_row(
-                "Top P",
-                "Probability cutoff fallback; lower values narrow token choices",
-            )
-            yield self._detail_row(
-                "Response max tokens",
-                "Optional response cap for new/default Console sends",
-            )
+            for name in ("streaming", "temperature", "top_p", "max_tokens"):
+                spec = MODEL_CONFIG_FIELDS[name]
+                yield self._detail_row(spec.label, spec.help)
             yield self._detail_row(
                 "Paste collapse",
                 "Only pasted chunks over the threshold become compact placeholders; "
@@ -22211,44 +23776,46 @@ class SettingsScreen(BaseAppScreen):
                 "Minimum pasted chunk size before collapse",
             )
             yield Static("Focused field guide", classes="destination-section")
-            for index, (label, value) in enumerate(
+            shown, config_key = self._split_config_key_row(
                 self._console_behavior_field_guidance_rows()
-            ):
+            )
+            for index, (label, value) in enumerate(shown):
                 yield self._detail_row(
                     label,
                     value,
                     identifier=f"settings-console-behavior-field-guide-{index}",
                 )
+            # TASK-33007.7: the focused field's config key and the streaming
+            # key fact sit in the same closed "config key" disclosure
+            # Providers & Models has, not in the guide's own copy.
+            yield self._config_key_disclosure(
+                self._detail_row(
+                    CONFIG_KEY_ROW_LABEL,
+                    config_key,
+                    identifier="settings-console-behavior-config-key-saved-as",
+                ),
+                self._detail_row(
+                    MODEL_FIELD_LABELS["streaming"],
+                    STREAMING_CONFIG_KEY_FACT,
+                    identifier="settings-console-streaming-compatibility",
+                ),
+                self._detail_row(
+                    "Fallbacks",
+                    CONSOLE_FALLBACK_KEYS_FACT,
+                    identifier="settings-console-fallback-keys",
+                ),
+                identifier="settings-console-behavior-config-key",
+            )
             yield Static("Override rules", classes="destination-section")
             yield self._detail_row(
                 "Priority",
                 "active Console session, then provider+model profile, then these global fallbacks",
             )
-            yield self._detail_row(
-                "Scope",
-                "[chat_defaults] response fallbacks and [console] paste display settings",
-            )
+            # Capture finding 11: the card's own names, not config sections
+            # (those are in the config key disclosure above).
+            yield self._detail_row("Scope", "Global fallback defaults and paste collapse")
             yield self._detail_row("Save", STAGED_SAVE_BEHAVIOR_COPY)
             return
-        elif summary.category is SettingsCategoryId.PROVIDERS_MODELS:
-            yield Static(
-                "Affects Console and provider-backed generation.",
-                classes="destination-section",
-            )
-            yield Static(
-                self._provider_readiness_label(),
-                id="settings-provider-inspector-readiness",
-                classes="settings-detail-row",
-            )
-            yield Static("Focused field guide", classes="destination-section")
-            for index, (label, value) in enumerate(
-                self._provider_field_guidance_rows()
-            ):
-                yield self._detail_row(
-                    label,
-                    value,
-                    identifier=f"settings-provider-field-guide-{index}",
-                )
         elif summary.category is SettingsCategoryId.LIBRARY_RAG:
             # UX review item 9 (Scope Inspector clipping): a blank spacer
             # ahead of the RAG-specific guidance, separating it from the
@@ -22315,9 +23882,9 @@ class SettingsScreen(BaseAppScreen):
                 "full theme editing, custom colors, and deeper preview",
             )
             yield Button(
-                "Open Theme editor",
+                "Open Theme picker",
                 id="settings-open-appearance",
-                tooltip="Open the dedicated Theme editor.",
+                tooltip="Open Settings ▸ Theme to pick, try, or clone a theme.",
             )
         elif summary.category is SettingsCategoryId.THEME:
             yield Static(
@@ -22325,9 +23892,12 @@ class SettingsScreen(BaseAppScreen):
                 classes="destination-section",
             )
             yield Static("Focused field guide", classes="destination-section")
-            yield self._detail_row("Save target", f"{_display_path(_theme_save_target())}{os.sep}")
             yield self._detail_row(
-                "Save", "editor-owned - use the editor's Apply/Save/Reset buttons"
+                "Save target", f"{_display_path(_theme_save_target())}{os.sep}"
+            )
+            yield self._detail_row(
+                "Save",
+                "editor-owned - Use/Try switch themes; the editor's Save stores a file",
             )
             modified = "Yes" if self.theme_editor_modified else "No"
             yield self._detail_row(
@@ -22355,7 +23925,7 @@ class SettingsScreen(BaseAppScreen):
             )
             yield self._detail_row(
                 "Customized prompts",
-                str(self._get_internal_prompts_customized_count()),
+                self._internal_prompts_status(),
                 identifier="settings-internal-prompts-customized-count",
             )
         elif summary.category is SettingsCategoryId.STORAGE:
@@ -22390,24 +23960,31 @@ class SettingsScreen(BaseAppScreen):
         else:
             yield Static("Impact and boundaries", classes="destination-section")
             yield Static(summary.description)
+        guidance = self._inspector_guidance(summary.category)
+        # TASK-39170: Boundary leads the rows, so it is in view at rest at 140x42.
+        for k, v in guidance:
+            if k == "Boundary":
+                yield self._detail_row(k, v, identifier="settings-boundary-note")
         yield self._detail_row("Runtime owner", ownership.runtime_owner)
         yield self._detail_row(
             "Writes allowed",
             "Yes" if ownership.writes_allowed else "No",
         )
-        if ownership.owns_config_sections:
+        # Capture finding 18: a panel's own body keeps raw keys out of its
+        # open rows; each field's key is its config key disclosure's.
+        if ownership.owns_config_sections and own_body is None:
             yield self._detail_row(
                 "Owns",
                 "\n".join(ownership.owns_config_sections),
             )
         if ownership.read_only_reason:
             yield self._detail_row("Read-only", ownership.read_only_reason)
-        for label, value in self._inspector_guidance(summary.category):
-            yield self._detail_row(
-                label,
-                value,
-                identifier="settings-boundary-note" if label == "Boundary" else None,
-            )
+        yield from (self._detail_row(k, v) for k, v in guidance if k != "Boundary")
+
+    @on(Button.Pressed, "#settings-open-plugins")
+    def _open_plugins(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.post_message(NavigateToScreen("plugins"))
 
     def compose_content(self) -> ComposeResult:
         active_summary = self._active_summary()
@@ -22427,6 +24004,11 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-title",
                 classes="ds-destination-header",
             )
+            yield Button(
+                "Plugins — installation and marketplaces",
+                id="settings-open-plugins",
+                classes="form-button",
+            )
             with DestinationModeStrip(
                 id="settings-category-strip", classes="destination-mode-strip"
             ):
@@ -22435,6 +24017,19 @@ class SettingsScreen(BaseAppScreen):
                     id="settings-category-label",
                     classes="destination-section",
                 )
+            single = self._single_pane_now()
+            if single:
+                workbench_classes += " settings-workbench-single"
+                if self._single_pane_list_open:
+                    workbench_classes += " settings-single-list"
+            back = Button(
+                "< Categories" if ascii_glyph_mode() else "‹ Categories",
+                id="settings-single-pane-back",
+                classes="form-button",
+                compact=True,
+            )
+            back.display = single and not self._single_pane_list_open
+            yield back
             with Horizontal(id="settings-workbench", classes=workbench_classes):
                 with Vertical(
                     id="settings-category-pane",
@@ -22465,12 +24060,14 @@ class SettingsScreen(BaseAppScreen):
                 # which read the category's content).
                 detail_pane = SettingsRegion(
                     self._compose_detail_pane_region,
+                    stack_actions_below=SETTINGS_ACTION_ROWS_INLINE_MIN_WIDTH,
                     id="settings-detail-pane",
                     classes="destination-workbench-pane" + pane_class_suffix,
                 )
                 # Inline height: same bundle-collapse guard as the impact
                 # pane below.
                 detail_pane.add_class("h-full")
+                detail_pane.set_class(self._detail_holds_now(), "settings-detail-holds")
                 yield detail_pane
                 yield self._column_divider("settings-detail-impact-divider")
                 impact_pane = SettingsRegion(
@@ -22484,6 +24081,9 @@ class SettingsScreen(BaseAppScreen):
                 # this the 1fr body below collapses to zero (StyledSettings
                 # harness caught it; the plain harness cannot).
                 impact_pane.add_class("h-full")
+                impact_pane.set_class(
+                    self._inspector_floor_now(), "settings-inspector-floor"
+                )
                 yield impact_pane
             # task-2835: keyboard-reachable mirror of the focused control's
             # hover-only tooltip; updated by handle_descendant_focus.
@@ -22501,6 +24101,7 @@ class SettingsScreen(BaseAppScreen):
         region-scoped rebuilds a category switch now drives), so the pane can
         never render a stale category.
         """
+        self._detail_pane_category = self.active_category
         active_summary = self._active_summary()
         detail_pane_container = (
             Vertical
@@ -22511,7 +24112,8 @@ class SettingsScreen(BaseAppScreen):
         # category composed its own inside the scrollable content, so the
         # persistence badge (the save-contract carrier) scrolled away mid-task
         # (RAG showed no State line at all in evidence).
-        yield self._render_category_state_banner(active_summary.category)
+        if active_summary.category is not SettingsCategoryId.THEME:
+            yield self._render_category_state_banner(active_summary.category)
         detail_body = detail_pane_container(id="settings-detail-pane-body")
         detail_body.add_class("h-fill")
         detail_body.styles.scrollbar_size_vertical = 1
@@ -22527,6 +24129,9 @@ class SettingsScreen(BaseAppScreen):
         # (same guard as the image viewer modal).
         impact_body.add_class("h-fill")
         impact_body.styles.scrollbar_size_vertical = 1
+        self.watch(
+            impact_body, "scroll_y", self._update_inspector_overflow_hint, init=False
+        )
         with impact_body:
             yield from self._render_impact_pane_body()
         # task-1623: reserved fold-indicator row -- 8 of 26 critique captures
@@ -22574,6 +24179,8 @@ class SettingsScreen(BaseAppScreen):
         return isinstance(self._focused_widget(), (Input, TextArea))
 
     def _focus_category_search(self) -> None:
+        if self._single_pane_now():
+            self._sync_single_pane(list_open=True)  # TASK-38953: show the rail
         try:
             search = self.query_one("#settings-category-search", Input)
         except QueryError:
@@ -22586,8 +24193,13 @@ class SettingsScreen(BaseAppScreen):
         search.select_all()
 
     def _focus_category(self, category_value: str) -> None:
+        selector = f"#settings-category-{category_value}"
+        if self._single_pane_now() and not self._single_pane_list_open:
+            selector = "#settings-single-pane-back"  # TASK-38953: rail hidden
         try:
-            self.query_one(f"#settings-category-{category_value}", Button).focus()
+            # TASK-39169: at once, not `Button.focus()`, which defers to an app
+            # `call_later` and would override a key or click handled first.
+            self.set_focus(self.query_one(selector, Button))
         except QueryError:
             logger.debug("Unable to focus Settings category button: %s", category_value)
 
@@ -22603,11 +24215,79 @@ class SettingsScreen(BaseAppScreen):
         next_index = max(0, min(len(category_values) - 1, current_index + delta))
         self._focus_category(category_values[next_index])
 
-    def _jk_category_navigation_blocked(self) -> bool:
-        """Guard the screen-wide j/k category bindings (task-1373).
+    def action_focus_next_workbench_pane(self) -> None:
+        """F6: move focus to the next Settings pane (TASK-33001.4)."""
+        self._cycle_workbench_pane(1)
 
-        j/k are armed from any focus so power users can move between
-        categories without first focusing the rail, but they must never
+    def action_focus_previous_workbench_pane(self) -> None:
+        """Shift+F6: move focus to the previous Settings pane."""
+        self._cycle_workbench_pane(-1)
+
+    def _cycle_workbench_pane(self, direction: int) -> None:
+        """Focus the next (1) or previous (-1) pane, after any pending swap.
+
+        Mid-switch the detail and inspector panes still hold the OUTGOING
+        category's widgets (the TASK-2831 window), and the swap ends by moving
+        focus itself, so a press aimed now is undone. It queues behind the
+        swap instead; ``app.call_later`` runs it after the swap's own focus
+        lands, because ``Widget.focus`` defers through that same queue.
+        """
+
+        def cycle() -> None:
+            focus_relative_workbench_pane(
+                self, self._workbench_focus_targets(), direction=direction
+            )
+
+        if self._category_pane_swap_pending:
+            self._theme_list_focus_pending = False  # this press wins (TASK-33072)
+            self._after_category_panes(self.app.call_later, cycle)
+        else:
+            cycle()
+
+    def _workbench_focus_targets(self) -> tuple[WorkbenchPaneTarget, ...]:
+        """F6 pane targets, rebuilt on every press.
+
+        The rail lands on the ACTIVE category row (the filter when a search
+        hides that row); each category pane lands on its first focusable
+        control. Both change with the category, so a static tuple would aim
+        at the previous category. A pane's scroll body sorts after its
+        controls: it is the target only for a pane with no control (a
+        read-only inspector), where focus still lets the keys scroll it.
+
+        Returns:
+            The rail, detail and inspector targets, in F6 order.
+        """
+        targets = [
+            WorkbenchPaneTarget(
+                "settings-category-pane",
+                (
+                    f"settings-category-{self.active_category}",
+                    "settings-category-search",
+                ),
+            )
+        ]
+        chain = self.focus_chain
+        for pane_id in ("settings-detail-pane", "settings-impact-pane"):
+            try:
+                pane = self.query_one(f"#{pane_id}")
+            except QueryError:
+                continue
+            focusable = [
+                widget for widget in chain if widget.id and pane in widget.ancestors
+            ]
+            focusable.sort(key=lambda widget: type(widget) is VerticalScroll)
+            targets.append(
+                WorkbenchPaneTarget(pane_id, tuple(widget.id for widget in focusable))
+            )
+        return tuple(targets)
+
+    def _jk_category_navigation_blocked(self) -> bool:
+        """Guard the j/k category bindings (task-1373, narrowed by task-32944).
+
+        j/k work without first focusing a category button -- from the rail
+        or with nothing focused (landing on the screen) -- but not from the
+        detail or inspector panes: there they yanked focus out of the Theme
+        editor's Tree, preset swatches and buttons. They must also never
         steal keys from text editing or option search: Input/TextArea
         consume printable keys before this screen's on_key fires (the
         isinstance check is belt-and-braces for widgets that do not), a
@@ -22618,7 +24298,15 @@ class SettingsScreen(BaseAppScreen):
         focused = self._focused_widget()
         if isinstance(focused, (Input, TextArea, Select)):
             return True
-        return any(select.expanded for select in self.query(Select))
+        if any(select.expanded for select in self.query(Select)):
+            return True
+        if focused is None:
+            return False
+        try:
+            rail = self.query_one("#settings-category-pane")
+        except QueryError:
+            return True
+        return rail not in getattr(focused, "ancestors_with_self", ())
 
     def apply_navigation_context(self, context: Mapping[str, object]) -> None:
         """Apply destination-specific navigation context after cross-screen routing.
@@ -22667,10 +24355,31 @@ class SettingsScreen(BaseAppScreen):
             self._select_category(category_value, restore_focus=True)
             self._after_category_panes(self._apply_speech_tts_navigation_context)
             return
-        if category_value != SettingsCategoryId.PROVIDERS_MODELS.value:
+        if category_value == SettingsCategoryId.TOOLS.value:
+            # Bounds live in the hub module; None = reject, {} = no state.
+            view_state = parse_tools_navigation_context(context)
+            if view_state is None:
+                return
+            self._tools_hub_initial_view_state = view_state or None
             self._clear_navigation_provider_context()
             self._select_category(category_value, restore_focus=True)
+            if (pane := self._tools_hub_pane()) is not None:
+                pane.set_initial_view_state(self._tools_hub_initial_view_state)
             return
+        registered = CATEGORY_PANELS.get(category_value)
+        if registered is not None and registered.navigate(self, context):
+            return
+        self._clear_navigation_provider_context()
+        self._select_category(category_value, restore_focus=True)
+
+    def _route_to_provider_settings(self, context: Mapping[str, object]) -> None:
+        """Providers & Models' share of ``apply_navigation_context``.
+
+        Its panel's ``navigate`` calls this: a provider deep link or a
+        Console return target preselects the provider form when no unsaved
+        provider edit would be replaced.
+        """
+        category_value = SettingsCategoryId.PROVIDERS_MODELS.value
         return_target: ProviderSettingsNavigationTarget | None = None
         if "return_revision" in context:
             return_target = ProviderSettingsNavigationTarget.from_context(context)
@@ -22706,9 +24415,9 @@ class SettingsScreen(BaseAppScreen):
             current_provider = str(
                 self._provider_setting_values_mapping().get("provider") or ""
             )
-            same_provider = provider_config_key(current_provider) == provider_config_key(
-                provider
-            )
+            same_provider = provider_config_key(
+                current_provider
+            ) == provider_config_key(provider)
             if return_target is not None and same_provider:
                 self._provider_navigation_conflict_target = None
                 self._clear_navigation_provider_context()
@@ -22739,7 +24448,9 @@ class SettingsScreen(BaseAppScreen):
         self._provider_navigation_conflict_target = None
         self._navigation_provider = provider
         self._navigation_model = model
-        self._navigation_model_is_explicit = return_target is not None
+        self._navigation_model_is_explicit = (
+            return_target is not None and return_target.pins_model
+        )
         self._navigation_field = field
         self._select_category(category_value, restore_focus=True)
         self._after_category_panes(
@@ -22752,9 +24463,8 @@ class SettingsScreen(BaseAppScreen):
     ) -> None:
         """Focus a credential target without replacing its provider's draft."""
 
-        if (
-            self._provider_return_target != target
-            or self.active_category != SettingsCategoryId.PROVIDERS_MODELS.value
+        if self._provider_return_target != target or not (
+            PROVIDERS_MODELS_PANEL.showing(self)
         ):
             return
         current_provider = str(
@@ -22830,16 +24540,16 @@ class SettingsScreen(BaseAppScreen):
             None. This method updates mounted widgets only and does not create a
             SettingsDraft.
         """
-        if self.active_category != SettingsCategoryId.PROVIDERS_MODELS.value:
+        if not PROVIDERS_MODELS_PANEL.showing(self):
             return
         provider_value = str(provider or "").strip()
         if not provider_value:
             return
         if self._category_has_unsaved_changes(SettingsCategoryId.PROVIDERS_MODELS):
             return
-        provider_settings = self._provider_setting_values_mapping()
+        provider_settings = self._provider_display_setting_values()  # the shown pair
         model_value = (
-            str(model or "").strip()
+            str(model or self._navigation_model or "").strip()
             if self._navigation_model_is_explicit
             else str(model or provider_settings.get("model") or "").strip()
         )
@@ -22860,21 +24570,21 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             pass
         self._sync_provider_credential_widget(provider_value)
+        self._syncing_provider_model_value = True
         try:
-            self._syncing_provider_model_value = True
-            try:
-                model_input = self.query_one("#settings-model-value", Input)
-                # task-15673/15740: the flag misses the posted message; the
-                # echo staged the nav model as an edit, marking the category
-                # dirty so this method's own unsaved-changes guard refused
-                # the NEXT navigation apply.
-                with model_input.prevent(Input.Changed):
-                    model_input.value = model_value
-            finally:
-                self._syncing_provider_model_value = False
-        except QueryError:
-            pass
+            # task-15673/15740: a quiet write -- the posted echo staged the
+            # nav model as an edit, marking the category dirty so this
+            # method's own unsaved-changes guard refused the NEXT apply.
+            self._set_model_field_value(model_value, provider=provider_value)
+        finally:
+            self._syncing_provider_model_value = False
         self._sync_provider_model_profile_widgets(provider_value, model_value)
+        listed_for = self._model_picker_overlay_provider
+        if listed_for and provider_config_key(listed_for) != provider_config_key(
+            provider_value
+        ):
+            # The discovery listing is the provider's the form just left.
+            self._reset_provider_model_discovery_state(forget_pick=True)
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
         self._focus_navigation_provider_field(field or self._navigation_field or "")
@@ -22883,10 +24593,13 @@ class SettingsScreen(BaseAppScreen):
         field_selectors = {
             "api_key": "#settings-provider-api-key",
             "endpoint": "#settings-provider-endpoint-value",
+            "model": "#model-search-picker-input",
             "credential_env_var": "#settings-provider-credential-env-var",
             "reasoning": "#settings-model-profile-reasoning-effort",
         }
-        selector = field_selectors.get(str(field or "").strip())
+        from ..Settings_Modules.provider_return import route_focus
+
+        selector = route_focus(self, field_selectors.get(str(field or "").strip()))
         if not selector:
             return
         self._pending_navigation_focus_selector = selector
@@ -22920,7 +24633,13 @@ class SettingsScreen(BaseAppScreen):
                 panel = self.query_one(SpeechTTSSettingsPanel)
                 panel._fence_audio_cpp_result_cleanup()  # noqa: SLF001
             except QueryError:
-                pass
+                # TASK-34000.27: the panel normally writes "Finishing
+                # installed package review…" before this refusal; without
+                # the panel, say so here rather than refuse silently.
+                self.app.notify(
+                    "Finishing installed package review; staying in Settings.",
+                    severity="warning",
+                )
             self._speech_tts_model_library_route_token = None
             return False
         if (
@@ -23908,9 +25627,196 @@ class SettingsScreen(BaseAppScreen):
             self._speech_tts_leave_bypass = False
             self._speech_tts_leave_in_progress = False
 
+    async def confirm_navigation(self, *, quitting: bool = False) -> bool:
+        """Save / Discard / Stay before leaving Settings with an edited theme.
+
+        TASK-32949: the app awaits this before every screen switch -- tab
+        bar, command palette and shortcuts all post ``NavigateToScreen`` to
+        ``TldwCli.handle_screen_navigation`` -- and Settings is not a
+        reusable route, so leaving drops the editor's unsaved palette. Same
+        prompt and outcomes as a category switch (TASK-32941).
+
+        The prompt is awaited through ``await_quit_prompt`` (TASK-33622.10):
+        if a covered modal's own ``dismiss()`` pops it unanswered, this
+        answers Stay instead of waiting forever with the one-prompt latch
+        below still set.
+
+        Args:
+            quitting: True when the app's quit flow asks (``confirm_quit``);
+                a prompt that vanished unanswered then says the quit was
+                cancelled.
+
+        Returns:
+            True to let navigation proceed; False to stay on Settings ▸ Theme
+            (Stay, a Save that was refused or waits on its overwrite
+            confirmation, a theme leave prompt that is already open, or one
+            that vanished unanswered).
+        """
+        from ..Settings_Modules.settings_quit_guard import snapshot_save_settled
+
+        await snapshot_save_settled(self)  # as the theme's Save below (M-4)
+        try:
+            editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+        except QueryError:
+            return True
+        if not editor.is_modified:
+            return True
+        if editor.save_in_flight:
+            # Review M-4: these edits are being saved -- wait for that, not a
+            # prompt. A refused or failed Save (it said why) or one waiting
+            # on its overwrite confirmation keeps them: stay.
+            await editor.save_settled()
+            return not editor.is_modified
+        if self._theme_leave_in_progress or isinstance(
+            self.app.screen, ThemeLeaveModal
+        ):
+            # One prompt at a time: a category-leave (or earlier navigation)
+            # prompt is already asking about these edits; stay put.
+            return False
+        self._theme_leave_in_progress = True
+        try:
+            choice = await await_quit_prompt(
+                self.app,
+                ThemeLeaveModal(),
+                no_answer="cancel",
+                vanished_notice=QUIT_CANCELLED_NOTICE if quitting else None,
+            )
+        finally:
+            self._theme_leave_in_progress = False
+        if choice == "save":
+            await editor.save_theme()
+            return not editor.is_modified
+        if choice != "discard":
+            # Stay -- and fail closed: a prompt closed with no answer keeps
+            # the edits rather than dropping them (TASK-33622.10 review).
+            return False
+        # TASK-33060: Discard undoes the Try before the leave/quit proceeds;
+        # a clean leave relies on the editor's unmount (review I-1).
+        editor.discard_try()
+        return True
+
+    async def confirm_quit(self) -> bool:
+        """Ask before quitting with unsaved theme edits or staged changes.
+
+        ``TldwCli._confirm_and_quit`` consults ``confirm_quit``, not
+        ``confirm_navigation``: the staged-draft prompt first (it changes
+        nothing), then the theme prompt, whose Discard undoes a Try (TASK-33007).
+
+        Returns:
+            True to let the quit proceed; False to stay.
+        """
+        from ..Settings_Modules.settings_quit_guard import confirm_settings_quit
+
+        if not await confirm_settings_quit(self):
+            return False
+        return await self.confirm_navigation(quitting=True)
+
+    def _theme_editor_shown(self) -> bool:
+        try:
+            pane = self.query_one("#settings-theme-pane", ThemePane)
+        except QueryError:
+            return False
+        return pane.current == "settings-theme-editor-view"
+
+    @on(Button.Pressed, "#settings-theme-back")
+    def handle_theme_back(self, event: Button.Pressed) -> None:
+        """Editor -> picker; unsaved edits get the Save/Discard/Stay prompt (TASK-32948)."""
+        event.stop()
+        try:
+            editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+            pane = self.query_one("#settings-theme-pane", ThemePane)
+        except QueryError:
+            return
+        if not editor.is_modified:
+            pane.show_picker()
+            return
+        if editor.save_in_flight:
+            # Review M-4: the Save returns to the picker itself once written,
+            # or says why not and keeps the edits.
+            return
+        self.run_worker(
+            self._confirm_theme_back(pane, editor),
+            group="settings-theme-back",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
+    async def _confirm_theme_back(
+        self, pane: ThemePane, editor: SettingsThemeEditor
+    ) -> None:
+        choice = await self.app.push_screen_wait(ThemeLeaveModal())
+        if choice == "cancel":
+            return
+        if choice == "save":
+            await editor.save_theme()
+            if editor.is_modified:
+                return  # refused name or pending overwrite confirmation: stay
+        else:
+            # show_picker below undoes the Try (TASK-33060, review I-1).
+            editor.is_modified = False
+            self.theme_editor_modified = False
+            self._refresh_theme_modified_widgets()
+        pane.show_picker()
+
+    async def _confirm_theme_category_leave(
+        self,
+        category_value: str,
+        restore_focus: bool,
+    ) -> None:
+        """Save / Discard / Stay before an edited theme is remounted away (TASK-32941)."""
+
+        try:
+            try:
+                saving = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+            except QueryError:
+                saving = None
+            if saving is not None and saving.save_in_flight:
+                # Review M-4: wait for the Save, not a prompt; stay if it did
+                # not write (it said why).
+                await saving.save_settled()
+                choice = "cancel" if saving.is_modified else "discard"
+            else:
+                choice = await self.app.push_screen_wait(ThemeLeaveModal())
+            if choice == "cancel":
+                return
+            try:
+                editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+            except QueryError:
+                if choice == "save":
+                    return
+                editor = None
+            if choice == "save":
+                await editor.save_theme()
+                if editor.is_modified:
+                    # Save refused (bad name) or is waiting on its overwrite
+                    # confirmation: stay so the edit is not lost.
+                    return
+            # Discard: the editor's unmount undoes its Try (review I-1).
+            self._theme_leave_bypass = True
+            self._select_category(category_value, restore_focus=restore_focus)
+        finally:
+            self._theme_leave_bypass = False
+            self._theme_leave_in_progress = False
+
     def _select_category(
         self, category_value: str, *, restore_focus: bool = False
     ) -> None:
+        if (
+            self.active_category == SettingsCategoryId.THEME.value
+            and category_value != SettingsCategoryId.THEME.value
+            and self.theme_editor_modified
+            and getattr(self, "is_mounted", False)
+            and not self._theme_leave_bypass
+        ):
+            if not self._theme_leave_in_progress:
+                self._theme_leave_in_progress = True
+                self.run_worker(
+                    self._confirm_theme_category_leave(category_value, restore_focus),
+                    group="settings-theme-category-leave",
+                    exclusive=True,
+                    exit_on_error=False,
+                )
+            return
         if (
             self.active_category == SettingsCategoryId.SPEECH_TTS.value
             and category_value != SettingsCategoryId.SPEECH_TTS.value
@@ -23941,7 +25847,8 @@ class SettingsScreen(BaseAppScreen):
                 return
         self._discard_openai_reconnect_review()
         self._discard_local_model_review()
-        if category_value != SettingsCategoryId.PROVIDERS_MODELS.value:
+        target = CATEGORY_PANELS.get(category_value)
+        if target is None or not target.keeps_field_focus:
             self._active_settings_field_id = None
             self._clear_provider_suppression_queues()
         # Task 3 (541 v2 UX AC3): the remembered "last-expanded RAG group"
@@ -24018,16 +25925,28 @@ class SettingsScreen(BaseAppScreen):
             self._settings_selected_workspace_id = None
             self._discard_workspace_memory_confirmation()
         if (
+            self.active_category == SettingsCategoryId.TOOLS.value
+            and category_value != SettingsCategoryId.TOOLS.value
+        ):
+            # The pane swap below destroys the hub pane -- snapshot its
+            # live view state (target-guarded so a Tools->Tools deep-link
+            # that just set its own state is not clobbered).
+            if (tools_pane := self._tools_hub_pane()) is not None:
+                self._tools_hub_initial_view_state = tools_pane.get_view_state()
+        if (
             self.active_category == SettingsCategoryId.THEME.value
             and category_value != SettingsCategoryId.THEME.value
             and self.theme_editor_modified
         ):
             # TASK-31252: leaving Theme remounts the editor and drops the
             # in-progress edit, so the dirty displays must not outlive it.
+            # TASK-32941: reached only after the leave guard above resolved
+            # (Save or Discard) or on an unmounted screen.
             self.theme_editor_modified = False
             self._refresh_theme_modified_widgets()
         category_changed = category_value != self.active_category
         self.active_category = category_value
+        self._sync_single_pane(list_open=False)  # TASK-38953: show it
 
         # task-1565: keep the selection visible -- the rail does not follow
         # the active category on its own, so deep categories (Schedules,
@@ -24070,9 +25989,19 @@ class SettingsScreen(BaseAppScreen):
                 # focused widget; a call_after_refresh restore races it
                 # (task-1338: focus ended up <none>), so record an intent the
                 # swap consumes after the fresh children mount.
+                self._withdraw_pending_category_focus(keep_theme_list=True)
                 self._pending_category_focus_value = category_value
+                self._pending_category_focus_from = self.focused
+                self._pending_focus_reset_possible = bool(
+                    self.focused and self._in_category_panes(self.focused)
+                )
             else:
                 self.call_after_refresh(self._focus_category, category_value)
+            if category_value == SettingsCategoryId.THEME.value:
+                # TASK-33072: Theme's keys (c/t/e, j/k) act on its list, so
+                # land there -- queued behind the rail restore above.
+                self._theme_list_focus_pending = True
+                self._after_category_panes(self._focus_theme_list)
         if not category_changed:
             # task-1623: re-evaluate the fold indicator against the inspector's
             # content. Only on the no-switch path: a real switch runs a pane
@@ -24080,6 +26009,9 @@ class SettingsScreen(BaseAppScreen):
             # here too would fire first, against the pane the swap has not
             # rebuilt yet -- pre-swap geometry, and a wasted pass.
             self.call_after_refresh(self._update_inspector_overflow_hint)
+        # Enter and leave alike: the helper self-clears the "settings-tools"
+        # hint set for non-TOOLS categories; the pane re-registers on load.
+        self._refresh_tools_footer_shortcuts()
 
     async def recompose(self) -> None:
         """Restore a pending category focus after a WHOLE-screen rebuild.
@@ -24091,16 +26023,24 @@ class SettingsScreen(BaseAppScreen):
         """
         self._clear_provider_suppression_queues()
         await super().recompose()
-        if self._active_category_id() is SettingsCategoryId.PROVIDERS_MODELS:
-            self._refresh_provider_picker()
+        # As at mount: a no-op unless the provider picker is in the new tree.
+        self._refresh_provider_picker()
         category_value = self._pending_category_focus_value
         if category_value is None:
             return
-        self._pending_category_focus_value = None
+        self._withdraw_pending_category_focus(keep_theme_list=True)
         self._focus_category(category_value)
 
     @on(DescendantFocus)
     def handle_descendant_focus(self, event: DescendantFocus) -> None:
+        if (
+            self._pending_category_focus_value is not None
+            and self._in_category_panes(event.widget)
+            and not self._in_new_detail_pane(event.widget)
+        ):
+            # TASK-39135 review r12s-rev3: focus in the old panes may be reset
+            # once they go, so a later move no longer withdraws the landing.
+            self._pending_focus_reset_possible = True
         self._update_focus_help(event.widget)
         # Clear the pending navigation focus intent only when SATISFIED (the
         # intended widget landed focus). Clearing on any focus is too eager:
@@ -24110,6 +26050,16 @@ class SettingsScreen(BaseAppScreen):
         landed_id = str(getattr(event.widget, "id", "") or "")
         if pending and landed_id and f"#{landed_id}" == pending:
             self._pending_navigation_focus_selector = None
+        if any(
+            node.has_class("settings-config-key-disclosure")
+            for node in event.widget.ancestors_with_self
+        ):
+            # TASK-33007.4: opening the Inspector's "config key" disclosure
+            # must keep naming the field the user was on. Traced: without
+            # this, the title's MouseDown focus resets the guide to its
+            # no-focus copy, which wraps 2 rows taller and moves the title
+            # out from under the pointer, so the click never reaches it.
+            return
         active_category = self._active_category_id()
         widget_id = str(getattr(event.widget, "id", "") or "")
         if active_category is SettingsCategoryId.APPEARANCE:
@@ -24149,6 +26099,7 @@ class SettingsScreen(BaseAppScreen):
                 "settings-console-sidechat-prompt-template",
                 "settings-console-default-user-display-name",
                 *PERMISSION_SUMMARY_FIELD_IDS,
+                *CONSOLE_DEFAULT_FIELD_NAMES,
             }
             self._active_settings_field_id = (
                 widget_id if widget_id in console_behavior_field_ids else None
@@ -24156,14 +26107,9 @@ class SettingsScreen(BaseAppScreen):
             self._refresh_console_behavior_field_guidance()
             self._scroll_impact_pane_to_field_guide(active_category)
             return
-        if active_category is not SettingsCategoryId.PROVIDERS_MODELS:
+        registered = CATEGORY_PANELS.get(active_category)
+        if registered is None or not registered.focus(self, widget_id):
             self._active_settings_field_id = None
-            return
-        self._active_settings_field_id = self._guided_field_id(
-            active_category, widget_id
-        )
-        self._refresh_provider_field_guidance()
-        self._scroll_impact_pane_to_field_guide(active_category)
 
     def _guided_field_id(
         self, category: SettingsCategoryId, widget_id: str
@@ -24201,42 +26147,18 @@ class SettingsScreen(BaseAppScreen):
             self._active_settings_field_id = previous
 
     def _scroll_impact_pane_to_field_guide(self, category: SettingsCategoryId) -> None:
-        """Scroll the Scope Inspector so the Focused field guide is visible.
+        """Scroll the Scope Inspector so the whole Focused field guide shows.
 
-        Fleet-UX expert review F6 (task-1234): focusing a guided field
-        already refreshes the guide row TEXT in place (the ``_refresh_*_
-        field_guidance`` methods above, no recompose) but never moved the
-        pane's own scroll position, so the guide block could sit below
-        ``#settings-impact-pane``'s fold with only a thin scrollbar sliver
-        hinting at it -- reported live as "focusing Max parallel shows only
-        Purpose:". Same disease task-1140 fixed for the fleet line, in a
-        second location.
-
-        Qodo PR #1074 finding 2: scrolling to only the FIRST row was
-        insufficient on its own -- ``scroll_to_widget`` no-ops once its
-        target is already fully inside the viewport, so a prior scroll
-        position that happens to leave the first row sitting flush with
-        the pane's own bottom edge (fully visible, technically) short-
-        circuits the whole call, leaving every row after it (Consequences/
-        Saved as/Applies, etc.) below the fold. Two passes fix this:
-        first reveal the LAST row (pulls the whole guide into view when it
-        fits the viewport), then re-target the FIRST row with ``top=True``
-        to force-pin it to the pane's top edge regardless of whether
-        anything actually needed to move. When the guide is short enough
-        to fit the viewport this second pass is a no-op in effect (the
-        first pass already made the whole block visible); when the guide
-        is TALLER than the viewport, it deliberately re-prioritizes the
-        first rows -- Purpose/Focused setting, the most load-bearing
-        content -- over the tail, maximizing visible coverage starting
-        from the top rather than the bottom.
-
-        ``call_after_refresh`` + ``force=True`` mirrors the pattern proven
-        in ``library_screen.LibraryScreen._preserve_library_rail_scroll``:
-        an unforced ``scroll_to_widget`` clamps to 0 when a container's
-        scroll bounds haven't been (re)computed yet -- relevant here
-        because a CATEGORY switch recomposes ``#settings-impact-pane``
-        from scratch (``_render_impact_pane``), and focus can land on the
-        new category's first field before that layout has settled.
+        Fleet-UX review F6 (task-1234): the guide's text changes in place on
+        focus, so the pane must move to it; Qodo PR #1074: from its first row
+        to its last. #3057 capture round 2 (findings 1, 2): pinning the first
+        row to the top hid the guide's own heading and every section above
+        it ("Applies to", "Next new chat will use") even when all of them
+        fit, and a kept offset left a section's tail on top. So the pane
+        scrolls from its top no further than the guide's last row needs,
+        never past the guide's heading, and stops on a heading. Run after a
+        refresh with ``force``: a category switch recomposes the pane, and
+        unsettled bounds clamp a scroll to 0.
 
         Args:
             category: The Settings category whose "Focused field guide"
@@ -24250,38 +26172,41 @@ class SettingsScreen(BaseAppScreen):
 
         def _scroll() -> None:
             try:
-                pane = self.query_one("#settings-impact-pane-body")
+                pane = self.query_one("#settings-impact-pane-body", VerticalScroll)
                 first_row = self.query_one(f"#{row_id}")
-            except Exception:
+                fold = self.query_one("#settings-impact-overflow-hint")
+            except QueryError:
                 return
-            # Guide rows are a fixed-length, contiguous block of Static
-            # widgets rendered unconditionally (see the per-category
-            # ``*_field_guidance_rows`` methods) -- find the last one by
-            # probing sequential ids rather than hardcoding a row count a
-            # future guidance edit would silently drift out of sync with.
+            # Qodo PR #1139: a focus changes the body's height in place (a real
+            # entry's wrapped Consequences vs the short fallback), so re-check the
+            # fold row here too; mount/resize/category-switch alone leave it stale.
+            # It takes its row from the view one layout late (TASK-41057).
+            self._update_inspector_overflow_hint()
+            height = pane.scrollable_content_region.height
+            height += fold.region.height - int(fold.display)
+            # The guide's rows are contiguous ids; probe for the last one.
             last_row = first_row
             index = 1
             while True:
                 try:
                     last_row = self.query_one(f"#{row_prefix}-{index}")
-                except Exception:
+                except QueryError:
                     break
                 index += 1
-            # Pass 1: reveal the guide's tail. If the whole guide fits the
-            # viewport this already brings every row into view.
-            pane.scroll_to_widget(last_row, animate=False, force=True)
-            # Pass 2: force the first row to the pane's top edge -- see the
-            # docstring above for why this must run unconditionally (not
-            # only when pass 1 left it hidden) and why ``top=True`` beats a
-            # plain minimal-scroll re-target.
-            pane.scroll_to_widget(first_row, animate=False, force=True, top=True)
+            # ``region`` keeps the old offset when a shorter guide clamps scroll_y.
+            headings = [
+                child.virtual_region.y
+                for child in pane.children
+                if child.display and child.has_class("destination-section")
+            ]
+            first = first_row.virtual_region.y
+            guide_top = max((y for y in headings if y <= first), default=first)
+            y = min(guide_top, max(0, last_row.virtual_region.bottom - height))
+            if y:
+                y = min((top for top in headings if y <= top <= guide_top), default=y)
+            pane.scroll_to(y=y, animate=False, force=True, immediate=True)
 
         self.call_after_refresh(_scroll)
-        # Qodo PR #1139: focus-driven guidance refreshes change the body's
-        # height in place (a real entry's wrapped Consequences vs the short
-        # fallback), so the fold indicator must be re-evaluated here too --
-        # mount/resize/category-switch alone leave it stale.
-        self.call_after_refresh(self._update_inspector_overflow_hint)
 
     @on(Collapsible.Toggled)
     def handle_settings_library_rag_collapsible_toggled(
@@ -24315,28 +26240,144 @@ class SettingsScreen(BaseAppScreen):
     def handle_generation_defaults_toggled(self, event: Collapsible.Toggled) -> None:
         self._generation_defaults_collapsed = event.collapsible.collapsed
 
+    @on(Collapsible.Toggled, "#settings-model-sampling")
+    def handle_sampling_defaults_toggled(self, event: Collapsible.Toggled) -> None:
+        """Keep Sampling open or closed across a card rebuild (TASK-33007.5).
+
+        Args:
+            event: The Sampling disclosure's toggle.
+        """
+        self._sampling_defaults_collapsed = event.collapsible.collapsed
+
+    @on(Collapsible.Toggled, ".settings-advanced-disclosure")
+    def handle_advanced_disclosure_toggled(self, event: Collapsible.Toggled) -> None:
+        """Keep an Advanced disclosure open or closed across a card rebuild.
+
+        Args:
+            event: The toggle of one of the card's Advanced disclosures.
+        """
+        disclosure_id = str(event.collapsible.id)
+        if event.collapsible.collapsed:
+            self._advanced_disclosures_open.discard(disclosure_id)
+        else:
+            self._advanced_disclosures_open.add(disclosure_id)
+
     @on(Button.Pressed, "#settings-open-appearance")
     def open_appearance_settings(self) -> None:
         self.post_message(
             NavigateToScreen("settings", {"category": SettingsCategoryId.THEME})
         )
 
+    @on(ThemePicker.RenameRequested)
+    def handle_theme_rename_requested(self, event: ThemePicker.RenameRequested) -> None:
+        """Prompt for the new name, then rename through the editor's file API."""
+        event.stop()
+        old = event.theme_id
+        # TASK-33073: the list's name with its file ("'Mine' (mine.toml)").
+        label = (
+            self._with_theme_editor(lambda editor: editor.dialog_label(old))
+            or f"'{old}'"
+        )
+        self.app.push_screen(
+            RagProfileNameModal(
+                # R27 (7): [theme].name is hand-editable; x[/] must not crash.
+                title=f"Rename theme {escape_markup(label)}",
+                initial=old,
+                confirm_label="Rename",
+                # TASK-33070: a taken/invalid name is shown in the dialog.
+                validate=lambda new: self._with_theme_editor(
+                    lambda editor: editor.rename_refusal(old, new)
+                ),
+            ),
+            lambda new: self._handle_theme_rename_result(old, new),
+        )
+
+    def _with_theme_editor(
+        self, call: Callable[[SettingsThemeEditor], str | None]
+    ) -> str | None:
+        """Run a theme prompt's check or label on the editor (file checks
+        stay in that one instance); None once the pane is gone (R38)."""
+        try:
+            editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+        except QueryError:
+            return None
+        return call(editor)
+
+    def _handle_theme_rename_result(self, old: str, new: str | None) -> None:
+        if not new or new == old:
+            return
+        try:
+            editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+        except QueryError:
+            return  # R38: the pane was torn down while the prompt was up
+        # The editor's ThemesChanged(highlight=new) refreshes the picker.
+        editor.run_file_action(editor.rename_user_theme(old, new))
+
+    @on(ThemePicker.ImportRequested)
+    def handle_theme_import_requested(self, event: ThemePicker.ImportRequested) -> None:
+        """Prompt for a theme file path, then import it through the editor."""
+        event.stop()
+        self.app.push_screen(
+            RagProfileNameModal(
+                title="Import theme — full path to a .toml file",
+                initial="",
+                confirm_label="Import",
+                validate=lambda source: self._with_theme_editor(
+                    lambda editor: editor.import_refusal(source)
+                ),
+            ),
+            self._handle_theme_import_result,
+        )
+
+    def _handle_theme_import_result(self, source: str | None) -> None:
+        if not source:
+            return
+        try:
+            editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+        except QueryError:
+            return
+        # R37: the editor's ThemesChanged(highlight=) refreshes the picker.
+        editor.run_file_action(editor.import_theme(source))
+
+    @on(SettingsThemeEditor.SaveAsRequested)
+    def handle_theme_save_as_requested(
+        self, event: SettingsThemeEditor.SaveAsRequested
+    ) -> None:
+        """Prompt for the new name, then save the working palette under it."""
+        event.stop()
+        self.app.push_screen(
+            RagProfileNameModal(
+                title="Save theme as",
+                initial=f"{event.current_name}_copy",
+                confirm_label="Save",
+            ),
+            self._handle_theme_save_as_result,
+        )
+
+    def _handle_theme_save_as_result(self, new: str | None) -> None:
+        if not new:
+            return
+        try:
+            editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
+        except QueryError:
+            return
+        editor.run_file_action(editor.save_as(new))
+
     @on(SettingsThemeEditor.LaunchDefaultChanged)
     def handle_theme_launch_default_changed(
         self, event: SettingsThemeEditor.LaunchDefaultChanged
     ) -> None:
-        """Rebase Appearance on an instant launch-theme save without losing edits."""
+        """Mirror the editor's launch-default save into the in-memory config.
+
+        The editor's Save-as-launch-default writes the file directly (not
+        through ``use_theme``), so the in-memory copy is updated here.
+        Appearance no longer drafts ``default_theme`` (TASK-32948).
+        """
         event.stop()
         app_config = self._app_config_update_target()
         general = dict(app_config.get("general", {}))
         general["default_theme"] = event.theme_name
         app_config["general"] = general
-        draft = self._appearance_draft()
-        if draft is not None and "default_theme" in draft.values:
-            was_dirty = "default_theme" in draft.dirty_keys
-            draft.originals["default_theme"] = event.theme_name
-            if not was_dirty:
-                draft.values["default_theme"] = event.theme_name
         self._refresh_category_button_label(SettingsCategoryId.APPEARANCE)
 
     @on(SettingsThemeEditor.ThemeModifiedStatus)
@@ -24385,6 +26426,16 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             return
         hint.display = body.virtual_size.height > body.container_size.height
+        # #3057 capture round 2 (finding 1): say so when the rest is above.
+        above = round(body.scroll_y) > 0
+        below = round(body.scroll_y) < body.max_scroll_y
+        hint.update(
+            "▲ more above · ▼ more below"
+            if above and below
+            else "▲ more above — scroll the inspector"
+            if above
+            else "▼ more — scroll the inspector"
+        )
 
     def on_resize(self, event: Resize) -> None:
         """Re-resolve compact classes and the fold indicator on size changes.
@@ -24398,7 +26449,11 @@ class SettingsScreen(BaseAppScreen):
         self._reveal_settings_focus_after_refresh()
 
     def _reveal_settings_focus_after_refresh(self) -> None:
-        """Keep the same attached control visible after a layout change."""
+        """Keep the same attached control, and its field guide, visible after a layout change."""
+        # TASK-33003.9: a resize re-wraps the inspector but keeps its scroll
+        # offset, which slid the guide past the fold, and (#3057, focused or
+        # not) left a section's tail on top.
+        self._scroll_impact_pane_to_field_guide(self._active_category_id())
         focused = self.focused
         if focused is None:
             return
@@ -24416,7 +26471,8 @@ class SettingsScreen(BaseAppScreen):
         theme editor and wipe the very in-progress edit that raised this
         notification (see the theme_editor_modified reactive's comment).
         """
-        self._refresh_category_button_label(SettingsCategoryId.THEME)
+        # TASK-33063: the inspector header and rail marker, from the one flag.
+        self._update_draft_status_widgets(SettingsCategoryId.THEME)
         try:
             row = self.query_one("#settings-theme-unsaved-note", Static)
         except QueryError:
@@ -24435,6 +26491,10 @@ class SettingsScreen(BaseAppScreen):
         # whichever widgets currently show it. A recompose here would
         # unmount/remount the panel on every save/reset, wiping its search
         # text and scroll position.
+        self._internal_prompts_count_revision += 1
+        self._internal_prompts_count_identity = current_config_identity()
+        self._internal_prompts_count_pending = False
+        self._internal_prompts_count_failed = False
         self._internal_prompts_customized_count = event.customized_count
         self._refresh_internal_prompts_customized_widgets()
 
@@ -24451,17 +26511,50 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             pass
         else:
-            row.update(f"Customized prompts: {self._internal_prompts_customized_count}")
+            row.update(f"Customized prompts: {self._internal_prompts_status()}")
 
-    @on(Select.Changed, "#settings-appearance-theme")
-    def handle_appearance_theme_changed(self, event: Select.Changed) -> None:
+    @on(Button.Pressed, "#settings-appearance-open-theme")
+    def handle_appearance_open_theme(self, event: Button.Pressed) -> None:
         event.stop()
-        if self._syncing_appearance_defaults:
+        self._select_category(SettingsCategoryId.THEME.value, restore_focus=True)
+        # NOT call_after_refresh (see _after_category_panes's docstring): the
+        # category swap mounts the picker in a worker on the PANE's own
+        # message pump, which finishes after the screen's call_after_refresh
+        # queue -- the picker's own on_mount would already have highlighted
+        # the active theme by the time a screen-level callback ran, and
+        # silently overwrite this (spec §8: land on the launch default, not
+        # whatever's merely active right now).
+        self._after_category_panes(self._highlight_theme_launch_default)
+
+    def _focus_theme_list(self) -> None:
+        """Move focus from the Theme rail row to the picker's list.
+
+        Only while focus is still where the category switch put it (on the
+        rail, or nowhere) and no F6 was pressed mid-swap: those keep their
+        target.
+        """
+        if not self._theme_list_focus_pending:
             return
-        self._stage_appearance_value(
-            "default_theme", str(event.value or "textual-dark")
-        )
-        self._mark_appearance_settings_staged()
+        self._theme_list_focus_pending = False
+        focused = self.app.focused
+        try:
+            rail = self.query_one("#settings-category-pane")
+            pane = self.query_one("#settings-theme-pane", ThemePane)
+        except QueryError:
+            return
+        if focused is not None and rail not in focused.ancestors_with_self:
+            return
+        if pane.current == "settings-theme-picker":
+            pane.query_one(ThemePicker).focus_list()
+
+    def _highlight_theme_launch_default(self) -> None:
+        from ...css.Themes.theme_catalog import current_launch_default
+
+        try:
+            picker = self.query_one(ThemePicker)
+        except QueryError:
+            return
+        picker.refresh_catalog(highlight=current_launch_default())
 
     @on(Input.Changed, "#settings-appearance-palette-theme-limit")
     def handle_appearance_palette_theme_limit_changed(
@@ -24646,7 +26739,7 @@ class SettingsScreen(BaseAppScreen):
     ) -> None:
         """Stage the accepted shared and destination reader defaults."""
         event.stop()
-        defaults = SettingsAppearanceDefaults()
+        defaults = _settings_category_symbol("SettingsAppearanceDefaults")()
         for key in (
             "library_reader_library_open",
             "library_reader_custom_widths_enabled",
@@ -24665,113 +26758,6 @@ class SettingsScreen(BaseAppScreen):
             self._stage_appearance_value(key, getattr(defaults, key))
         self._sync_appearance_widgets()
         self._mark_appearance_settings_staged()
-
-    def _render_network_detail(self) -> ComposeResult:
-        from .settings_network_defaults import load_network_tls
-
-        values = load_network_tls(self._app_config_mapping())
-        # Seed the Select and CA Input from the EFFECTIVE (pending-aware)
-        # state, not the loaded config: `self._network_pending` survives a
-        # category hop, so seeding from the loaded values let a hop-away-and-
-        # back repaint the Select with the LOADED mode while `s` still saved
-        # the PENDING one. The invalid-row banner below stays keyed on the
-        # LOADED mode -- a hand-edited invalid config is a config-file fact,
-        # not a pending edit.
-        effective = self._network_effective_values()
-        yield Static("Network", classes="destination-section settings-column-title")
-        with Vertical(id="settings-network-card", classes="settings-focus-card"):
-            yield Static(
-                "TLS trust for outbound API traffic", classes="destination-section"
-            )
-            if values.mode == "invalid":
-                yield Static(
-                    f"Config has an invalid [network] ssl_verify value"
-                    f" ({values.raw!r}); default verification is in use until"
-                    " it is fixed.",
-                    id="settings-network-invalid-row",
-                    classes="settings-network-error",
-                )
-            with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Certificate verification", classes="settings-input-label")
-                yield Select(
-                    _NETWORK_TLS_MODE_OPTIONS,
-                    value=(
-                        effective.mode
-                        if effective.mode in _NETWORK_TLS_MODE_VALUES
-                        else "verify"
-                    ),
-                    id="settings-network-ssl-mode",
-                    classes="settings-compact-select",
-                    allow_blank=False,
-                    compact=True,
-                )
-            with Horizontal(classes="settings-input-row"):
-                yield Static("CA bundle path", classes="settings-input-label")
-                yield Input(
-                    value=(
-                        effective.ca_bundle_path
-                        if effective.mode == "custom-ca"
-                        else ""
-                    ),
-                    id="settings-network-ca-path",
-                    classes="settings-compact-input",
-                    placeholder="/path/to/corp-ca.pem (used by 'Custom CA bundle')",
-                )
-            yield Static(
-                self._network_warning_text(self._network_effective_mode()),
-                id="settings-network-warning",
-                classes="settings-network-warning",
-            )
-
-    def _network_effective_mode(self) -> str:
-        from .settings_network_defaults import load_network_tls
-
-        loaded = load_network_tls(self._app_config_mapping())
-        pending_mode = self._network_pending.get("mode")
-        return pending_mode if isinstance(pending_mode, str) else loaded.mode
-
-    @staticmethod
-    def _network_warning_text(mode: str) -> str:
-        if mode == "off":
-            return (
-                "Verification is DISABLED: API keys and conversation content"
-                " can be intercepted by anyone on the network path."
-            )
-        if mode == "custom-ca":
-            return (
-                "Verification additionally trusts your custom CA bundle"
-                " (corporate root CA)."
-            )
-        return ""
-
-    def _update_network_warning(self) -> None:
-        try:
-            widget = self.query_one("#settings-network-warning", Static)
-        except Exception:
-            return
-        widget.update(self._network_warning_text(self._network_effective_mode()))
-
-    @on(Select.Changed, "#settings-network-ssl-mode")
-    def handle_network_ssl_mode_changed(self, event: Select.Changed) -> None:
-        event.stop()
-        self._network_pending["mode"] = str(event.value or "verify")
-        self._update_network_warning()
-
-    @on(Input.Changed, "#settings-network-ca-path")
-    def handle_network_ca_path_changed(self, event: Input.Changed) -> None:
-        self._network_pending["ca_bundle_path"] = event.value
-
-    def _network_effective_values(self) -> "SettingsNetworkTLS":
-        from .settings_network_defaults import SettingsNetworkTLS, load_network_tls
-
-        loaded = load_network_tls(self._app_config_mapping())
-        mode = self._network_effective_mode()
-        if mode in ("verify", "off", "invalid"):
-            return SettingsNetworkTLS(mode, raw=loaded.raw)
-        path = str(
-            self._network_pending.get("ca_bundle_path", loaded.ca_bundle_path)
-        )
-        return SettingsNetworkTLS(mode, ca_bundle_path=path, raw=loaded.raw)
 
     @on(Button.Pressed, "#settings-preview-appearance")
     def handle_preview_appearance(self, event: Button.Pressed) -> None:
@@ -24829,7 +26815,6 @@ class SettingsScreen(BaseAppScreen):
         if not base_url:
             return
 
-
         if not validate_url(base_url):
             self.app.notify(
                 "Rejected server URL; nothing was changed.", severity="error"
@@ -24856,9 +26841,7 @@ class SettingsScreen(BaseAppScreen):
             return
 
         try:
-            refreshed_config = await asyncio.to_thread(
-                load_settings, force_reload=True
-            )
+            refreshed_config = await asyncio.to_thread(load_settings, force_reload=True)
         except Exception as exc:
             logger.warning(
                 "Saved server settings could not be loaded (exception_category=%s).",
@@ -24903,39 +26886,11 @@ class SettingsScreen(BaseAppScreen):
                         severity="warning",
                     )
 
-        sync_scope_service = getattr(app, "sync_scope_service", None)
-        prepare = getattr(sync_scope_service, "prepare_sync_v2_profile_mode", None)
-        if callable(prepare):
-            import platform
+        from ..Settings_Modules import manual_sync
 
-            try:
-                summary = await prepare(
-                    profile_mode="local_first_sync",
-                    server_profile_id=server_id,
-                    display_name=platform.node() or "tldw_chatbook",
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Sync v2 profile preparation failed "
-                    "(mode=local_first_sync, exception_category=%s).",
-                    type(exc).__name__,
-                )
-                self.app.notify(
-                    "Server activated, but Sync v2 setup could not be completed.",
-                    severity="warning",
-                )
-            else:
-                dataset = str(summary.get("dataset_id") or "unknown")
-                self.app.notify(
-                    f"Server activated; Sync v2 prepared (dataset {dataset}).",
-                    severity="information",
-                )
-        else:
-            self.app.notify(
-                "Server activated. Sync v2 service is unavailable in this runtime.",
-                severity="warning",
-            )
-        self._refresh_manual_sync_rows()
+        await manual_sync.prepare_after_activation(
+            self, server_id, approved=result.get("approve_server_trusted_sync") is True
+        )
 
     @on(Button.Pressed, "#settings-manual-sync-preview")
     def handle_manual_sync_preview(self, event: Button.Pressed) -> None:
@@ -24950,6 +26905,10 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-manual-sync-run")
     def handle_manual_sync_run(self, event: Button.Pressed) -> None:
         event.stop()
+        label, available = self._manual_sync_action()
+        if not available:
+            return
+        prepare_only = label == "Prepare Notes organization"
         # task-1367: this pushes pending Notes/Chat changes to a server, so
         # confirm first -- seeded with the pending counts the preview rows
         # already loaded; only the confirm path runs the sync.
@@ -24961,8 +26920,7 @@ class SettingsScreen(BaseAppScreen):
             ),
             "unknown",
         )
-        # task-1369: readable fallback when the preview counts have not
-        # loaded yet -- never interpolate "Loading"/"unknown" into the copy.
+        # task-1369: Keep placeholder counts out of confirmation copy.
         if pending_copy.strip().lower() in {"", "loading", "refreshing", "unknown"}:
             pending_line = "Sync will push all pending changes."
         else:
@@ -24981,7 +26939,12 @@ class SettingsScreen(BaseAppScreen):
                 ("Pending outgoing", "Refreshing"),
             )
             try:
-                self._manual_sync_run_worker(run_token)
+                if prepare_only:
+                    self._manual_sync_run_worker(
+                        run_token, prepare_notes_organization_only=True
+                    )
+                else:
+                    self._manual_sync_run_worker(run_token)
             except Exception:
                 # task-1369 (review): a synchronous raise at the call site
                 # (before the worker exists) must not strand the flag.
@@ -25003,12 +26966,13 @@ class SettingsScreen(BaseAppScreen):
 
         self.app.push_screen(
             ConfirmationDialog(
-                title="Run manual sync",
+                title=label,
                 message=(
-                    "Push pending Notes/Chat changes to the server now?\n\n"
-                    f"{pending_line}"
+                    "Set up Notes organization with this server and check for adoption conflicts?"
+                    if prepare_only
+                    else f"Push pending Notes/Chat changes to the server now?\n\n{pending_line}"
                 ),
-                confirm_label="Push to server",
+                confirm_label="Prepare" if prepare_only else "Push to server",
                 cancel_label="Cancel",
                 confirm_callback=_confirmed_run,
             )
@@ -25114,7 +27078,7 @@ class SettingsScreen(BaseAppScreen):
             ("Pending outgoing", "Refreshing"),
         )
         try:
-            self._manual_sync_run_worker(run_token)
+            self._manual_sync_run_worker(run_token, prepare_notes_organization_only=True)
         except Exception:
             self._manual_sync_run_in_flight = False
             logger.warning(
@@ -25220,7 +27184,9 @@ class SettingsScreen(BaseAppScreen):
         self.app.push_screen(
             WorkspaceCreateModal(
                 registry_service=registry,
-                persona_service=getattr(self.app_instance, "local_character_persona_service", None),
+                persona_service=getattr(
+                    self.app_instance, "local_character_persona_service", None
+                ),
                 description="Local workspace created from Settings.",
             ),
             _done,
@@ -25327,6 +27293,7 @@ class SettingsScreen(BaseAppScreen):
             storage_call,
             workspace_archive_refusal,
         )
+        from tldw_chatbook.UI.Settings_Modules.workspace_archive import show_receipt
 
         event.stop()
         workspace_id = self._settings_selected_workspace_id
@@ -25371,7 +27338,10 @@ class SettingsScreen(BaseAppScreen):
             async def _complete_archive() -> None:
                 try:
                     archived = await storage_call(
-                        registry, "archive_workspace", workspace_id
+                        registry,
+                        "archive_workspace",
+                        workspace_id,
+                        expected_archive_revision=record.archive_revision,
                     )
                 except WorkspaceRegistryServiceError as exc:
                     _failed(str(exc))
@@ -25391,11 +27361,7 @@ class SettingsScreen(BaseAppScreen):
                 self._settings_workspace_archive_receipt = archived
                 if not _current():
                     return
-                self._settings_selected_workspace_id = None
-                self._settings_workspaces_result = (
-                    f"Archived {record.name}. Saved conversations stay in Library."
-                )
-                self._refresh_settings_workspaces_pane()
+                show_receipt(self, record.name)
 
             async def _archive() -> None:
                 if not _current():
@@ -25487,88 +27453,11 @@ class SettingsScreen(BaseAppScreen):
         Args:
             event: The Undo archive button event.
         """
-        from tldw_chatbook.Chat.conversation_archive_actions import storage_call
+        from tldw_chatbook.UI.Settings_Modules.workspace_archive import (
+            undo_workspace_archive,
+        )
 
-        event.stop()
-        receipt = getattr(self, "_settings_workspace_archive_receipt", None)
-        registry = getattr(self.app_instance, "workspace_registry_service", None)
-        if receipt is None or registry is None:
-            return
-        request = object()
-        self._settings_workspace_undo_request = request
-        selected_id = self._settings_selected_workspace_id
-
-        def _owns_receipt() -> bool:
-            return (
-                self._settings_workspace_undo_request is request
-                and self._settings_workspace_archive_receipt is receipt
-            )
-
-        def _visible() -> bool:
-            return self.is_mounted and self.app.screen is self
-
-        async def _undo() -> None:
-            try:
-                current = await storage_call(
-                    registry, "get_workspace", receipt.workspace_id
-                )
-                if not _owns_receipt() or not _visible():
-                    return
-                if current != receipt:
-                    self._set_settings_workspaces_result(
-                        "Workspace changed since archive. Use View archived to review before restoring."
-                    )
-                    return
-            except WorkspaceRegistryServiceError as exc:
-                if _owns_receipt() and _visible():
-                    self._set_settings_workspaces_result(
-                        f"Could not restore workspace: {exc}. Retry Undo; use View archived "
-                        "and Restore as if the name is in use."
-                    )
-                return
-            operation = asyncio.create_task(_complete_undo())
-            operations = getattr(
-                self.app_instance, "_workspace_lifecycle_operations", None
-            )
-            if operations is None:
-                operations = self.app_instance._workspace_lifecycle_operations = set()
-            operations.add(operation)
-            operation.add_done_callback(operations.discard)
-            operation.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
-            await asyncio.shield(operation)
-
-        async def _complete_undo() -> None:
-            # Keep receipt completion coupled to a write even if a newer
-            # exclusive worker cancels its predecessor's await.
-            try:
-                restored = await storage_call(
-                    registry, "unarchive_workspace", receipt.workspace_id
-                )
-            except WorkspaceRegistryServiceError as exc:
-                if _owns_receipt() and _visible():
-                    self._set_settings_workspaces_result(
-                        f"Could not restore workspace: {exc}. Retry Undo; use View archived "
-                        "and Restore as if the name is in use."
-                    )
-                return
-            if self._settings_workspace_archive_receipt is not receipt:
-                return
-            self._settings_workspace_archive_receipt = None
-            self._settings_workspaces_result = (
-                f"Restored {restored.name}. Active workspace unchanged."
-            )
-            if _visible():
-                if self._settings_selected_workspace_id == selected_id:
-                    self._settings_selected_workspace_id = restored.workspace_id
-                    self._set_settings_workspaces_result(
-                        self._settings_workspaces_result,
-                        control_id="settings-workspace-set-active",
-                    )
-                self._refresh_settings_workspaces_pane()
-
-        self.app.run_worker(_undo(), group="settings-workspace-undo", exclusive=True)
+        undo_workspace_archive(self, event)
 
     @on(Button.Pressed, "#settings-workspace-unarchive")
     def handle_workspace_unarchive(self, event: Button.Pressed) -> None:
@@ -25735,6 +27624,198 @@ class SettingsScreen(BaseAppScreen):
             self._restore_category_pane_focus, "settings-workspace-folder-add"
         )
 
+    @on(Button.Pressed, "#settings-workspace-ssh-access")
+    def _settings_workspace_toggle_ssh_access_choice(
+        self, event: Button.Pressed
+    ) -> None:
+        """Flip the ADD FORM's staged ro/rw choice in place (no recompose)."""
+        event.stop()
+        choice = self._settings_workspace_ssh_access_choice
+        self._settings_workspace_ssh_access_choice = "ro" if choice == "rw" else "rw"
+        event.button.label = (
+            "Access: read-only"
+            if self._settings_workspace_ssh_access_choice != "rw"
+            else "Access: read-write"
+        )
+
+    @on(Button.Pressed, "#settings-workspace-ssh-add")
+    def _settings_workspace_add_ssh(self, event: Button.Pressed) -> None:
+        """Bind an SSH remote directory as a file-tool access root (Task 20).
+
+        The two typed fields compose into the registry's
+        ``ssh://[user@]host[:port]/absolute/path`` locator. The save is
+        immediate; the connectivity probe is ADVISORY and dispatched to a
+        thread worker after the pane recomposes (see
+        ``_probe_settings_workspace_ssh_binding``). Without an ``ssh``
+        binary on PATH the submit refuses inline with the feature-off
+        message (Task 21) — the feature is disabled, not broken.
+        """
+        event.stop()
+        workspace_id = self._settings_selected_workspace_id
+        if not workspace_id:
+            return
+        registry = getattr(self.app_instance, "workspace_registry_service", None)
+        if registry is None:
+            return
+        from ...Tools.remote_workspace_transport import (
+            SSH_UNAVAILABLE_MESSAGE,
+            ssh_available,
+        )
+
+        if not ssh_available():
+            self._set_workspace_ssh_result(SSH_UNAVAILABLE_MESSAGE)
+            return
+        target = self.query_one("#settings-workspace-ssh-target", Input).value.strip()
+        raw_path = self.query_one("#settings-workspace-ssh-path", Input).value.strip()
+        python = self.query_one("#settings-workspace-ssh-python", Input).value.strip()
+        if not target:
+            self._set_workspace_ssh_result(
+                "Enter a target (user@host[:port] or alias)."
+            )
+            return
+        if not raw_path.startswith("/"):
+            self._set_workspace_ssh_result(
+                "Remote path must be absolute (start with /)."
+            )
+            return
+        locator = f"ssh://{target}{raw_path}"
+        allow_write = self._settings_workspace_ssh_access_choice == "rw"
+        # add_ssh_binding runs ``ssh -G`` (up to its 10s timeout, and user
+        # ssh_config ``Match exec`` lines run commands), so it goes to a
+        # thread worker; the button stays disabled until it lands so a
+        # second click cannot race a duplicate add.
+        event.button.disabled = True
+        self._set_workspace_ssh_result("Adding SSH folder…")
+        self._add_settings_workspace_ssh_binding(
+            registry, workspace_id, locator, allow_write, python or "python3"
+        )
+
+    @work(thread=True, exclusive=True, group="settings-ssh-add", exit_on_error=False)
+    def _add_settings_workspace_ssh_binding(
+        self,
+        registry: Any,
+        workspace_id: str,
+        locator: str,
+        allow_write: bool,
+        python: str,
+    ) -> None:
+        """Register one SSH binding off the UI thread, then post the outcome."""
+        binding: Any = None
+        error: str | None = None
+        try:
+            binding = registry.add_ssh_binding(
+                workspace_id,
+                locator,
+                allow_write=allow_write,
+                python_interpreter=python,
+            )
+        except WorkspaceRegistryServiceError as exc:
+            error = str(exc)
+        except Exception:  # noqa: BLE001 - a worker must land, never kill the app
+            logger.warning("Adding an SSH folder failed", exc_info=True)
+            error = "Could not add the SSH folder."
+        try:
+            self.app.call_from_thread(
+                self._settings_workspace_ssh_add_landed,
+                workspace_id,
+                binding,
+                error,
+                allow_write,
+            )
+        except Exception:  # noqa: BLE001 - app shutting down; nothing to post to
+            pass
+
+    def _settings_workspace_ssh_add_landed(
+        self,
+        workspace_id: str,
+        binding: Any,
+        error: str | None,
+        allow_write: bool,
+    ) -> None:
+        """UI-thread tail of the add: re-enable, report, refresh, probe."""
+        if not self.is_attached:
+            return
+        for button in self.query("#settings-workspace-ssh-add"):
+            button.disabled = False
+        if self._settings_selected_workspace_id != workspace_id:
+            return
+        if error is not None or binding is None:
+            self._set_workspace_ssh_result(error or "Could not add the SSH folder.")
+            return
+        access_word = "read-write" if allow_write else "read-only"
+        self._set_workspace_ssh_result(
+            f"SSH folder added ({access_word}). Probing host…"
+        )
+        self._refresh_settings_workspaces_pane()
+        # Advisory probe: never awaited here; the worker posts its outcome
+        # back and the row re-renders from the status cache.
+        self._probe_settings_workspace_ssh_binding(
+            workspace_id,
+            str(binding.binding_id),
+            str(binding.locator),
+            str(binding.metadata.get("python") or "python3"),
+            dict(binding.metadata),
+        )
+
+    @on(Button.Pressed, ".settings-workspace-ssh-toggle")
+    def _settings_workspace_toggle_ssh_access(self, event: Button.Pressed) -> None:
+        """Flip an SSH binding between read-only and read-write (Task 20)."""
+        event.stop()
+        workspace_id = self._settings_selected_workspace_id
+        if not workspace_id:
+            return
+        registry = getattr(self.app_instance, "workspace_registry_service", None)
+        if registry is None:
+            return
+        binding_id = str(getattr(event.button, "binding_id", "") or "")
+        if not binding_id:
+            return
+        current = next(
+            (
+                binding
+                for binding in registry.list_ssh_bindings(workspace_id)
+                if binding.binding_id == binding_id
+            ),
+            None,
+        )
+        if current is None:
+            return
+        allow_write = current.metadata.get("access") != "rw"
+        try:
+            registry.set_ssh_binding_access(binding_id, allow_write=allow_write)
+        except WorkspaceRegistryServiceError as exc:
+            self._set_workspace_ssh_result(str(exc), binding_id)
+            return
+        self._set_workspace_ssh_result(
+            "SSH folder access: read-write."
+            if allow_write
+            else "SSH folder access: read-only.",
+            binding_id,
+        )
+        self._refresh_settings_workspaces_pane()
+
+    @on(Button.Pressed, ".settings-workspace-ssh-remove")
+    def _settings_workspace_remove_ssh(self, event: Button.Pressed) -> None:
+        """Unbind an SSH remote root from the selected workspace (Task 20)."""
+        event.stop()
+        registry = getattr(self.app_instance, "workspace_registry_service", None)
+        if registry is None:
+            return
+        binding_id = str(getattr(event.button, "binding_id", "") or "")
+        if not binding_id:
+            return
+        try:
+            registry.remove_runtime_binding(binding_id)
+        except WorkspaceRegistryServiceError as exc:
+            self._set_workspace_ssh_result(str(exc), binding_id)
+            return
+        self._set_workspace_ssh_result("SSH folder removed.")
+        self._refresh_settings_workspaces_pane()
+        # Same deferred-focus rule as the folder remove handler above.
+        self._after_category_panes(
+            self._restore_category_pane_focus, "settings-workspace-ssh-add"
+        )
+
     @on(Button.Pressed, "#settings-workspace-persona-previous")
     @on(Button.Pressed, "#settings-workspace-persona-next")
     def _change_workspace_persona_page(self, event: Button.Pressed) -> None:
@@ -25749,7 +27830,8 @@ class SettingsScreen(BaseAppScreen):
             return
         step = -1 if event.button.id == "settings-workspace-persona-previous" else 1
         self._settings_workspace_persona_page = (
-            workspace_id, max(0, offset + step * WORKSPACE_PERSONA_PAGE_SIZE)
+            workspace_id,
+            max(0, offset + step * WORKSPACE_PERSONA_PAGE_SIZE),
         )
         self._refresh_settings_workspaces_pane()
         self._after_category_panes(
@@ -26030,7 +28112,8 @@ class SettingsScreen(BaseAppScreen):
             except Exception:  # noqa: BLE001 - keep optional UI failure bounded
                 if review_is_current():
                     self._set_workspace_assistant_result(
-                        workspace_id, "Default assistant apply failed · operation_failed"
+                        workspace_id,
+                        "Default assistant apply failed · operation_failed",
                     )
                 return
         except WorkspaceRegistryServiceError as exc:
@@ -26121,9 +28204,11 @@ class SettingsScreen(BaseAppScreen):
                     pending.get("profile_id")
                     if pending is not None and pending.get("persona_id")
                     else getattr(defaults, "tool_policy_profile_id", None)
-                ) or None,
+                )
+                or None,
             )
-            if persona_id else None
+            if persona_id
+            else None
         )
         confirmation = self._settings_workspace_memory_armed
         if confirmation is not None:
@@ -26152,8 +28237,10 @@ class SettingsScreen(BaseAppScreen):
         if pending is not None and pending.get("persona_id"):
             if str(pending.get("memory_mode", "read_only")) == "read_write":
                 assert intended is not None
-                self._settings_workspace_memory_armed = _SettingsWorkspaceMemoryConfirmation(
-                    workspace_id, defaults, intended
+                self._settings_workspace_memory_armed = (
+                    _SettingsWorkspaceMemoryConfirmation(
+                        workspace_id, defaults, intended
+                    )
                 )
                 event.button.label = "Confirm read_write?"
                 self._set_workspace_assistant_result(
@@ -26185,8 +28272,10 @@ class SettingsScreen(BaseAppScreen):
                 )
             else:
                 assert intended is not None
-                self._settings_workspace_memory_armed = _SettingsWorkspaceMemoryConfirmation(
-                    workspace_id, defaults, intended
+                self._settings_workspace_memory_armed = (
+                    _SettingsWorkspaceMemoryConfirmation(
+                        workspace_id, defaults, intended
+                    )
                 )
                 event.button.label = "Confirm read_write?"
                 self._set_workspace_assistant_result(
@@ -26391,14 +28480,22 @@ class SettingsScreen(BaseAppScreen):
         self._console_capture_status = message
         self._set_static_text("#settings-console-exchange-capture-status", message)
 
-    @on(Checkbox.Changed, "#settings-console-collapse-large-pastes-toggle")
-    def handle_console_collapse_large_pastes_changed(
-        self, event: Checkbox.Changed
+    def on_composer_paste_settings_panel_edited(
+        self, event: "ComposerPasteSettingsPanel.Edited"
     ) -> None:
+        """Stage local widget edits through the category's existing draft owner."""
         event.stop()
-        if self._syncing_console_paste_toggle:
-            return
-        self._stage_console_large_paste_value(bool(event.value))
+        self._apply_console_paste_edit(event.key, event.value)
+
+    def _apply_console_paste_edit(self, key: str, value: object) -> None:
+        if key == "collapse_large_pastes":
+            self._stage_console_large_paste_value(bool(value))
+        else:
+            self._stage_console_paste_threshold_value(value)
+            self._console_behavior_result = "Console behavior settings staged."
+            self._set_static_text(
+                "#settings-console-behavior-result", self._console_behavior_result_text()
+            )
         self._update_console_paste_summary()
         self._update_draft_status_widgets(SettingsCategoryId.CONSOLE_BEHAVIOR)
 
@@ -26536,51 +28633,63 @@ class SettingsScreen(BaseAppScreen):
         )
         self._update_draft_status_widgets(SettingsCategoryId.CONSOLE_BEHAVIOR)
 
-    @on(Button.Pressed, "#settings-console-remote-images-toggle")
-    def handle_console_remote_images_toggle(self, event: Button.Pressed) -> None:
-        """Flip the remote-images toggle: immediate write, no category draft."""
+    @on(Checkbox.Changed, "#settings-console-remote-images-toggle")
+    def handle_console_remote_images_toggle(self, event: Checkbox.Changed) -> None:
+        """Apply the remote-images choice: immediate write, no category draft."""
         event.stop()
-        self._toggle_remote_images()
+        if event.value != self._remote_images_enabled():
+            self._toggle_remote_images()
 
-    @on(Button.Pressed, "#settings-console-status-row-position-toggle")
-    def handle_console_status_row_position_toggle(self, event: Button.Pressed) -> None:
-        """Flip the status-row placement: immediate write, no category draft."""
+    @on(Select.Changed, "#settings-console-status-row-position-toggle")
+    def handle_console_status_row_position_toggle(self, event: Select.Changed) -> None:
+        """Apply the status-row placement: immediate write, no category draft."""
         event.stop()
-        self._toggle_status_row_position()
+        if event.value != self._status_row_position_value():
+            self._toggle_status_row_position()
 
-    @on(Input.Changed, "#settings-console-paste-collapse-threshold")
     def handle_console_paste_threshold_changed(self, event: Input.Changed) -> None:
-        if self._syncing_console_threshold:
-            return
-        self._stage_console_paste_threshold_value(event.value)
-        self._console_behavior_result = "Console behavior settings staged."
-        self._set_static_text(
-            "#settings-console-behavior-result", self._console_behavior_result_text()
+        """Compatibility entry for callers outside the widget message path."""
+        self._apply_console_paste_edit("paste_collapse_threshold", event.value)
+
+    def _tracked_console_input(self, **kwargs: Any) -> Input:
+        """Remember edits synchronously, before their Changed message is delivered."""
+        control = Input(**kwargs)
+        self.watch(
+            control,
+            "value",
+            lambda value: self._pending_console_input_edits.setdefault(
+                control, []
+            ).append(value),
+            init=False,
         )
-        self._update_console_paste_summary()
-        self._update_draft_status_widgets(SettingsCategoryId.CONSOLE_BEHAVIOR)
+        return control
+
+    def _sync_console_input(self, control: Input, value: str) -> None:
+        # A refresh may precede the latest genuine edit's queued message.
+        if self._pending_console_input_edits.get(control):
+            return
+        with control.prevent(Input.Changed):
+            control.value = value
+        self._pending_console_input_edits.pop(control, None)
+
+    def _console_input_edit_is_current(self, event: Input.Changed, value: str) -> bool:
+        pending = self._pending_console_input_edits.get(event.input)
+        if pending and event.value == pending[0]:
+            pending.pop(0)
+            if not pending:
+                self._pending_console_input_edits.pop(event.input)
+        return event.value == event.input.value and event.value != value
 
     @on(Input.Changed, f".{AGENT_BUDGET_INPUT_CLASS}")
     def handle_console_agent_budget_changed(self, event: Input.Changed) -> None:
-        """One handler for all five budget inputs.
-
-        They share a CSS class and differ only by id, so a single
-        selector-matched handler replaces five near-identical decorated
-        methods. `_syncing_console_agent_budget` guards the same
-        write-back loop every other Console field guards against: the
-        revert/sync path assigns `.value`, which re-fires Input.Changed.
-
-        Args:
-            event: The Input.Changed carrying the edited text. Its input's
-                id selects which `AGENT_BUDGET_FIELDS` entry to stage.
-        """
-        if self._syncing_console_agent_budget:
-            return
+        """Stage the current user edit from one of the five budget inputs."""
         field = next(
             (f for f in AGENT_BUDGET_FIELDS if f.widget_id == event.input.id),
             None,
         )
-        if field is None:
+        if field is None or not self._console_input_edit_is_current(
+            event, str(self._agent_budget_value(field))
+        ):
             return
         self._stage_agent_budget_value(field, event.value)
         self._refresh_agent_budget_hints()
@@ -26591,12 +28700,7 @@ class SettingsScreen(BaseAppScreen):
         self._update_draft_status_widgets(SettingsCategoryId.CONSOLE_BEHAVIOR)
 
     def _refresh_agent_budget_hints(self) -> None:
-        """Re-render every budget field's live hint and the step warning.
-
-        All five are refreshed on any change, not just the edited one: the
-        step-floor warning is a function of TWO fields, so editing either
-        must update it.
-        """
+        """Refresh all hints: the step-floor warning depends on two budget fields."""
         for budget_field in AGENT_BUDGET_FIELDS:
             self._set_static_text(
                 f"#{budget_field.widget_id}-help",
@@ -26609,7 +28713,11 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Input.Changed, "#settings-console-max-parallel-runs")
     def handle_console_max_parallel_runs_changed(self, event: Input.Changed) -> None:
-        if self._syncing_console_max_parallel_runs:
+        # Mount-time initialization and stale queued values are not new edits.
+        if (
+            event.value != event.input.value
+            or event.value == str(self._console_max_parallel_runs_value())
+        ):
             return
         self._stage_console_max_parallel_runs_value(event.value)
         self._console_behavior_result = "Console behavior settings staged."
@@ -26622,7 +28730,9 @@ class SettingsScreen(BaseAppScreen):
     def handle_console_tool_result_display_chars_changed(
         self, event: Input.Changed
     ) -> None:
-        if self._syncing_console_tool_result_display_chars:
+        if not self._console_input_edit_is_current(
+            event, str(self._tool_result_display_chars_value())
+        ):
             return
         self._stage_tool_result_display_chars_value(event.value)
         self._console_behavior_result = "Console behavior settings staged."
@@ -26636,14 +28746,14 @@ class SettingsScreen(BaseAppScreen):
     def handle_console_sidechat_changed(self, event: Input.Changed) -> None:
         """Stage a selection side-chat string preference (phase 2 task-2)."""
         event.stop()
-        if self._syncing_console_sidechat:
-            return
         key_by_id = {
             "settings-console-sidechat-model": "sidechat_model",
             "settings-console-sidechat-prompt-template": "sidechat_prompt_template",
         }
         key = key_by_id.get(event.input.id or "")
-        if key is None:
+        if key is None or not self._console_input_edit_is_current(
+            event, self._console_input_value(self._console_behavior_value(key))
+        ):
             return
         self._stage_console_default_value(key, event.value)
         self._console_behavior_result = "Console behavior settings staged."
@@ -26761,12 +28871,19 @@ class SettingsScreen(BaseAppScreen):
         self._stage_console_default_value("user_display_name", event.value)
         self._mark_console_behavior_settings_staged()
 
-    @on(Checkbox.Changed, "#settings-console-default-streaming")
-    def handle_console_default_streaming_changed(self, event: Checkbox.Changed) -> None:
+    @on(Select.Changed, "#settings-console-default-streaming")
+    def handle_console_default_streaming_changed(self, event: Select.Changed) -> None:
+        """Stage the global streaming fallback as the bool the Checkbox staged.
+
+        Args:
+            event: The On/Off Select's change (TASK-33007.7).
+        """
         event.stop()
         if self._syncing_console_defaults:
             return
-        self._stage_console_default_value("streaming", bool(event.value))
+        self._stage_console_default_value(
+            "streaming", self._streaming_select_text(event.value) is True
+        )
         self._mark_console_behavior_settings_staged()
 
     @on(Input.Changed, "#settings-console-default-temperature")
@@ -26920,6 +29037,46 @@ class SettingsScreen(BaseAppScreen):
         if self._syncing_console_background_effects:
             return
         self._stage_console_background_effect_value("enabled", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-os-notifications-enabled")
+    def handle_console_os_notifications_enabled_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_os_notifications:
+            return
+        self._stage_console_os_notification_value("enabled", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-os-notifications-run-finished")
+    def handle_console_os_notifications_run_finished_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_os_notifications:
+            return
+        self._stage_console_os_notification_value("run_finished", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-os-notifications-run-failed")
+    def handle_console_os_notifications_run_failed_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_os_notifications:
+            return
+        self._stage_console_os_notification_value("run_failed", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-os-notifications-needs-approval")
+    def handle_console_os_notifications_needs_approval_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_os_notifications:
+            return
+        self._stage_console_os_notification_value("needs_approval", bool(event.value))
         self._mark_console_behavior_settings_staged()
 
     @on(Select.Changed, "#settings-console-background-effect-type")
@@ -27625,6 +29782,22 @@ class SettingsScreen(BaseAppScreen):
         self._openai_reconnect_token = None
 
     def on_screen_suspend(self) -> None:
+        self._suspended_under_theme_dialog = (
+            isinstance(self.app.screen, ModalScreen)
+            and self._active_category_id() is SettingsCategoryId.THEME
+        )
+        # ADR-240 port: under an overlay, clear the Tools & MCP hint set
+        # and invalidate an accepted recovery review's receipt.
+        self.clear_footer_shortcuts(source="settings-tools")
+        if (tools_pane := self._tools_hub_pane()) is not None:
+            tools_pane.suspend_recovery_review()
+        if self.query(".personal-context-provenance"):
+            from ...Widgets.Settings_Widgets.personal_context_provenance import (
+                PersonalContextProvenanceDetails,
+            )
+
+            for detail in self.query(PersonalContextProvenanceDetails):
+                detail.suspend()
         if self.app.screen is not self._tool_profile_review_modal:
             self._tool_profile_review_intent = None
         self._discard_workspace_memory_confirmation(
@@ -27642,7 +29815,8 @@ class SettingsScreen(BaseAppScreen):
 
     def _local_model_review_current(self, token) -> bool:
         return (
-            self.is_mounted and token is self._local_model_review_token
+            self.is_mounted
+            and token is self._local_model_review_token
             and self._active_category_id() == SettingsCategoryId.LIBRARY_RAG
             and not self._category_has_unsaved_changes(SettingsCategoryId.LIBRARY_RAG)
             and self._rag_preview_profile_id is None
@@ -27663,11 +29837,13 @@ class SettingsScreen(BaseAppScreen):
             return
         self.run_worker(
             self._prepare_local_model_review(token),
-            group="settings-local-model-preview", exit_on_error=False,
+            group="settings-local-model-preview",
+            exit_on_error=False,
         )
 
     async def _prepare_local_model_review(self, token) -> None:
-        from ...RAG_Search.model_recovery import preview_local_embedding
+        from ...RAG_Search.model_recovery import (
+            local_embedding_review_text, preview_local_embedding)
         from ...RAG_Search.simplified.active_config import resolve_active_rag_config
         from ...TTS._async_lifecycle import join_retained_task
 
@@ -27689,18 +29865,13 @@ class SettingsScreen(BaseAppScreen):
             return
         if not self._local_model_review_current(token) or self.app.screen is not self:
             return
-        message = (
-            f"Model directory: {review.model_path}\nFiles: {review.file_count}\n"
-            f"Generations: {', '.join(review.generations)}\n\n"
-            "Allow this local embedding model for the reviewed generation? "
-            "No model will load or download. RAG review and Reconcile / rebuild "
-            "are separate actions."
-        )
+        message = local_embedding_review_text(review)  # TASK-41301 copy
         self._local_model_review_prompt_open = True
         self.app.push_screen(
             ConfirmationDialog(
                 title="Review restored local embedding model",
-                message=message, confirm_label="Approve local model",
+                message=message,
+                confirm_label="Record review",
             ),
             lambda accepted: self._confirm_local_model_review(token, review, accepted),
         )
@@ -27715,7 +29886,8 @@ class SettingsScreen(BaseAppScreen):
         # Accepted native receipt writes belong to the app across view navigation.
         self.app.run_worker(
             self._record_local_model_review(review.fingerprint),
-            group="settings-local-model-confirm", exit_on_error=False,
+            group="settings-local-model-confirm",
+            exit_on_error=False,
         )
 
     async def _record_local_model_review(self, fingerprint: str) -> None:
@@ -27726,7 +29898,8 @@ class SettingsScreen(BaseAppScreen):
         def approve():
             return approve_local_embedding(resolve_active_rag_config(), fingerprint)
 
-        message = "Local model review recorded. No model loaded and no index rebuilt."
+        message = ("Local model review recorded. No model loaded and no index rebuilt. "
+                   "Approve model files in Backup & Restore > Restored profiles too, if pending.")
         try:
             task = asyncio.create_task(asyncio.to_thread(approve))
             await join_retained_task(task)
@@ -27739,8 +29912,9 @@ class SettingsScreen(BaseAppScreen):
 
     def _openai_reconnect_review_current(self, token) -> bool:
         if (
-            not self.is_mounted or token is not self._openai_reconnect_token
-            or self._active_category_id() != SettingsCategoryId.PROVIDERS_MODELS
+            not self.is_mounted
+            or token is not self._openai_reconnect_token
+            or not PROVIDERS_MODELS_PANEL.showing(self)
             or self._category_has_unsaved_changes(SettingsCategoryId.PROVIDERS_MODELS)
         ):
             return False
@@ -27752,7 +29926,10 @@ class SettingsScreen(BaseAppScreen):
         if self._openai_reconnect_busy:
             return
         if self._category_has_unsaved_changes(SettingsCategoryId.PROVIDERS_MODELS):
-            self.app.notify("Save or discard provider changes before reviewing reconnect.", severity="warning")
+            self.app.notify(
+                "Save or discard provider changes before reviewing reconnect.",
+                severity="warning",
+            )
             return
         token = self._openai_reconnect_token = object()
         if not self._openai_reconnect_review_current(token):
@@ -27760,7 +29937,8 @@ class SettingsScreen(BaseAppScreen):
             return
         self.run_worker(
             self._prepare_openai_reconnect_review(token),
-            group="settings-openai-reconnect-preview", exit_on_error=False,
+            group="settings-openai-reconnect-preview",
+            exit_on_error=False,
         )
 
     async def _prepare_openai_reconnect_review(self, token) -> None:
@@ -27774,9 +29952,15 @@ class SettingsScreen(BaseAppScreen):
         except (OSError, ValueError, RuntimeError):
             if self._openai_reconnect_review_current(token):
                 self._discard_openai_reconnect_review()
-                self.app.notify("OpenAI recovery review is unavailable or changed. Check connection setup and request a fresh review.", severity="warning")
+                self.app.notify(
+                    "OpenAI recovery review is unavailable or changed. Check connection setup and request a fresh review.",
+                    severity="warning",
+                )
             return
-        if not self._openai_reconnect_review_current(token) or self.app.screen is not self:
+        if (
+            not self._openai_reconnect_review_current(token)
+            or self.app.screen is not self
+        ):
             return
         message = (
             f"Endpoint: {review.endpoint}\nCredential source: {review.auth_source}\n"
@@ -27788,14 +29972,19 @@ class SettingsScreen(BaseAppScreen):
         self.app.push_screen(
             ConfirmationDialog(
                 title="Review restored OpenAI connection",
-                message=message, confirm_label="Allow OpenAI requests",
+                message=message,
+                confirm_label="Allow OpenAI requests",
             ),
-            lambda accepted: self._confirm_openai_reconnect_review(token, review, accepted),
+            lambda accepted: self._confirm_openai_reconnect_review(
+                token, review, accepted
+            ),
         )
 
     def _confirm_openai_reconnect_review(self, token, review, accepted: bool) -> None:
         self._openai_reconnect_prompt_open = False
-        current = self._openai_reconnect_review_current(token) and self.app.screen is self
+        current = (
+            self._openai_reconnect_review_current(token) and self.app.screen is self
+        )
         self._discard_openai_reconnect_review()
         if not accepted or not current or self._openai_reconnect_busy:
             return
@@ -27805,7 +29994,8 @@ class SettingsScreen(BaseAppScreen):
         # request cancels it; the owner rechecks actual sources in its worker.
         self.app.run_worker(
             self._record_openai_reconnect_review(review),
-            group="settings-openai-reconnect-confirm", exit_on_error=False,
+            group="settings-openai-reconnect-confirm",
+            exit_on_error=False,
         )
 
     async def _record_openai_reconnect_review(self, review) -> None:
@@ -27814,10 +30004,16 @@ class SettingsScreen(BaseAppScreen):
 
         message = "OpenAI reconnect review recorded. No connection test was run."
         try:
-            task = asyncio.create_task(asyncio.to_thread(confirm_openai_reconnect, review))
+            task = asyncio.create_task(
+                asyncio.to_thread(confirm_openai_reconnect, review)
+            )
             await join_retained_task(task)
         except (OSError, ValueError, RuntimeError):
-            message = "OpenAI connection changed or is unavailable. Request a fresh review."
+            message = (
+                "OpenAI connection changed or is unavailable. Request a fresh review."
+            )
+        else:
+            self._openai_reconnect_pending = False  # reviewed: the row goes
         finally:
             self._openai_reconnect_busy = False
         if self.is_mounted and self.app.is_running:
@@ -27840,11 +30036,13 @@ class SettingsScreen(BaseAppScreen):
                 review = preview_recovery_review(config, sources=sources)
                 self.app.call_from_thread(self._show_rag_recovery_review, review)
             else:
-                approve_recovery_review(config, fingerprint, sources=sources)
+                approved = approve_recovery_review(config, fingerprint, sources=sources)
                 self.app.call_from_thread(
                     self.app.notify,
-                    "RAG owner review approved. Local model setup remains separate. "
-                    "Use Reconcile / rebuild when prerequisites are ready.",
+                    f"Approved RAG owners: {approved.owner_names}. No index was rebuilt; "
+                    "local model setup remains separate. Use Reconcile / rebuild when "
+                    "prerequisites are ready.",
+                    markup=False,
                 )
         except (OSError, ValueError, RuntimeError):
             self.app.call_from_thread(
@@ -27860,19 +30058,24 @@ class SettingsScreen(BaseAppScreen):
             return
         message = (
             f"Model: {review.model}\nProvider host: {review.provider_host}\n"
-            f"Owners: {', '.join(review.owners)}\n"
+            f"Owners: {review.owner_names}\n"
             f"Prerequisites: {', '.join(review.prerequisites) or 'none reported'}\n"
-            "Sources:\n" + "\n".join(review.sources) +
-            "\nApprove these RAG owners for the displayed local generation? "
+            "Sources:\n"
+            + "\n".join(review.sources)
+            + "\nApprove these RAG owners for the displayed local generation? "
             "Approval does not rebuild the index or approve configuration or models."
         )
         self.app.push_screen(
             ConfirmationDialog(
-                title="Review restored RAG execution", message=message,
+                title="Review restored RAG execution",
+                message=message,
                 confirm_label="Approve RAG owners",
             ),
-            lambda accepted: self._rag_recovery_review_worker(review.fingerprint)
-            if accepted else None,
+            lambda accepted: (
+                self._rag_recovery_review_worker(review.fingerprint)
+                if accepted
+                else None
+            ),
         )
 
     @on(Button.Pressed, "#settings-library-rag-recovery-review")
@@ -27891,9 +30094,11 @@ class SettingsScreen(BaseAppScreen):
                 "permit execution. This can take a while for large libraries.",
                 confirm_label="Reconcile / rebuild",
             ),
-            lambda accepted: self._trigger_library_rag_index_backfill(
-                reconcile_for_recovery=True
-            ) if accepted else None,
+            lambda accepted: (
+                self._trigger_library_rag_index_backfill(reconcile_for_recovery=True)
+                if accepted
+                else None
+            ),
         )
 
     @on(Button.Pressed, "#settings-library-rag-index-backfill")
@@ -27909,7 +30114,9 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self._trigger_library_rag_index_backfill()
 
-    def _trigger_library_rag_index_backfill(self, *, reconcile_for_recovery: bool = False) -> None:
+    def _trigger_library_rag_index_backfill(
+        self, *, reconcile_for_recovery: bool = False
+    ) -> None:
         # task-13 (spec §10.3): the in-flight state is the SHARED bulk-RAG
         # slot guard -- the own-slot refusal reproduces the historical
         # "already running" behavior, and the other-slot refusal is the new
@@ -28164,7 +30371,7 @@ class SettingsScreen(BaseAppScreen):
             self._provider_loaded_setting_values().get("provider") or ""
         )
         previous_provider = str(
-            self._provider_setting_values_mapping().get("provider") or ""
+            self._provider_display_setting_values().get("provider") or ""
         )
         if provider and provider_config_key(provider) == provider_config_key(
             previous_provider
@@ -28173,6 +30380,7 @@ class SettingsScreen(BaseAppScreen):
             return
         self._clear_navigation_provider_context()
         self._snapshot_provider_api_mode_widget(previous_provider)
+        self._snapshot_provider_auth_source_widget(previous_provider)
         provider_changed = bool(provider) and provider_config_key(
             provider
         ) != provider_config_key(previous_provider)
@@ -28214,40 +30422,63 @@ class SettingsScreen(BaseAppScreen):
             finally:
                 self._syncing_provider_endpoint = False
         self._sync_provider_credential_widget(staged_provider)
+        if provider_changed and provider_config_key(staged_provider) == "openai":
+            from ..Settings_Modules.providers_models_card import (
+                refresh_openai_reconnect_pending,
+            )
+
+            refresh_openai_reconnect_pending(self)
         provider_default_model = (
             self._provider_model_default(staged_provider) if provider_changed else ""
         )
         if provider_changed:
             self._stage_provider_value("model", provider_default_model or None)
-            try:
-                default_model_input = self.query_one("#settings-model-value", Input)
-            except QueryError:
-                pass
-            else:
-                # task-15740: the model is staged explicitly one line up; the
-                # unguarded echo re-staged it a second time through the
-                # handler. Same class as the flagged sites, no flag at all.
-                with default_model_input.prevent(Input.Changed):
-                    default_model_input.value = provider_default_model
+            # task-15740: staged explicitly one line up, so the write is
+            # quiet; the picker re-scopes to the new provider (AC#6).
+            self._set_model_field_value(
+                provider_default_model, provider=staged_provider
+            )
         model = str(self._provider_setting_values_mapping().get("model") or "")
         self._sync_provider_model_profile_widgets(staged_provider, model)
-        self._reset_provider_model_discovery_state()
+        self._reset_provider_model_discovery_state(forget_pick=True)
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
 
     @on(Input.Changed, "#settings-provider-search")
     def handle_provider_search_changed(self, event: Input.Changed) -> None:
-        """Refresh only picker rows so provider connection drafts remain mounted."""
+        """Filter the provider list as the user types (TASK-33007.2 AC#3).
+
+        Only picker rows refresh, so provider connection drafts stay mounted.
+        The list opens only for typing in the focused control.
+        """
+        from ..Settings_Modules.providers_models_card import (
+            open_provider_list,
+            shown_provider_label,
+        )
 
         event.stop()
-        self._refresh_provider_picker(event.value)
+        label = shown_provider_label(self)
+        if event.value == label and not any(
+            picker.display for picker in self.query("#settings-provider-picker")
+        ):
+            # The name the control was built with, delivered after focus
+            # arrived (the '/' search lands here): nobody typed it.
+            return
+        if event.input.has_focus:
+            open_provider_list(self)
+        elif event.value != label:
+            self._refresh_provider_picker(event.value)
 
     @on(OptionList.OptionSelected, "#settings-provider-picker")
     def handle_provider_picker_selected(self, event: OptionList.OptionSelected) -> None:
         from ...Widgets.select_values import assign_select_value
+        from ..Settings_Modules.providers_models_card import close_provider_list
 
         event.stop()
         option = event.option
+        # The choice lands through the provider Select's handler, which then
+        # puts the chosen provider's name in the control.
+        close_provider_list(self)
         action = getattr(option, "action", None)
         provider_id = getattr(option, "provider_id", None)
         try:
@@ -28263,12 +30494,13 @@ class SettingsScreen(BaseAppScreen):
         if provider_id is None:
             return
         current_provider = str(
-            self._provider_setting_values_mapping().get("provider") or ""
+            self._provider_display_setting_values().get("provider") or ""
         )
         if provider_config_key(provider_id) == provider_config_key(current_provider):
             return
         select_value = self._provider_select_value_for_provider(provider_id)
-        if select_value == PROVIDER_MANUAL_SELECT_VALUE:
+        # A deep link's Select handler reads the saved default as "no change".
+        if select_value == PROVIDER_MANUAL_SELECT_VALUE or self._navigation_provider:
             self._apply_provider_value_change(provider_id)
             return
         # TASK-32533: the picker rows are rebuilt from a live catalog read on
@@ -28282,7 +30514,9 @@ class SettingsScreen(BaseAppScreen):
     @on(Select.Changed, "#settings-provider-value")
     def handle_provider_value_changed(self, event: Select.Changed) -> None:
         event.stop()
-        if self._syncing_provider_selection:
+        if self._syncing_provider_selection or (
+            event.value != event.select.value and event.value is not Select.NULL
+        ):  # TASK-38975 review: a stale mount echo (task-565's NULL still counts)
             return
         selected_value = self._select_value_text(event.value)
         provider = (
@@ -28322,35 +30556,71 @@ class SettingsScreen(BaseAppScreen):
             return
         self._apply_provider_value_change(select_value)
 
+    # Named handlers, not @on: @on would need the picker class imported with
+    # this module (ADR-097 pre-import payload).
+    def on_model_search_picker_model_selected(
+        self, event: "ModelSearchPicker.ModelSelected"
+    ) -> None:
+        """Stage a chosen model as the default for new chats (AC#3, C4).
+
+        Any listed id replaces a default that is already set; a discovered
+        one also joins the saved list on s (TASK-35011, ADR-002 amendment).
+
+        Args:
+            event: The picker's choice.
+        """
+        from ..Settings_Modules.saved_model_list import note_pick
+
+        event.stop()
+        note_pick(self, event.model_id)
+
+    def on_model_search_picker_model_value_changed(
+        self, event: "ModelSearchPicker.ModelValueChanged"
+    ) -> None:
+        """Stage a typed Custom ID; an invalid one holds no model (AC#5).
+
+        Args:
+            event: The picker's Custom ID edit, or its rollback.
+        """
+        from ..Settings_Modules.saved_model_list import note_pick
+
+        event.stop()
+        note_pick(self, event.model_id or "", custom=event.custom)
+
     @on(Input.Changed, "#settings-model-value")
     def handle_model_value_changed(self, event: Input.Changed) -> None:
-        if self._syncing_provider_model_value:
+        self._sync_model_picker()
+        if self._syncing_provider_model_value or event.value != event.input.value:
+            # TASK-38975: a stale echo (the mount echo, handled after a quiet
+            # write such as the vLLM handoff's) names a value the field no
+            # longer holds; a later edit posts its own Changed.
             return
         model_value = event.value.strip()
-        if self._navigation_model is not None and model_value == self._navigation_model:
+        if (
+            self._navigation_model is not None
+            and model_value == self._navigation_model
+            # The mount echo of a link; with a draft it is the user's choice.
+            and self._provider_draft() is None
+        ):
             return
         current_model = str(
-            self._provider_setting_values_mapping().get("model") or ""
+            self._provider_display_setting_values().get("model") or ""
         ).strip()
         if model_value == current_model:
             return
-        self._clear_navigation_provider_context()
+        # The link stays: it names the form's provider when the draft empties.
         self._stage_provider_value("model", model_value or None)
-        provider = str(self._provider_setting_values_mapping().get("provider") or "")
+        provider = str(self._provider_display_setting_values().get("provider") or "")
+        self._clear_provider_model_profile_draft_keys()  # first: rows read the draft
         self._sync_provider_model_profile_widgets(provider, model_value)
-        self._clear_provider_model_profile_draft_keys()
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
 
     @on(Input.Changed, "#settings-model-context-window")
     def handle_model_context_window_changed(self, event: Input.Changed) -> None:
-        queue = self._provider_context_window_suppress_queue
-        if queue and event.value == queue[0]:
-            queue.pop(0)
-            return
         if self._syncing_provider_context_window:
             return
-        if self._navigation_provider:
+        if self._navigation_provider and self._provider_draft() is None:
             navigation_window = self._provider_model_context_window(
                 self._navigation_provider,
                 self._navigation_model or "",
@@ -28376,21 +30646,16 @@ class SettingsScreen(BaseAppScreen):
             draft.values.pop("model_context_window_reset", None)
             draft.originals.pop("model_context_window_reset", None)
         self._stage_provider_value("model_context_window", value)
-        values = self._provider_setting_values_mapping()
-        self._set_static_text(
-            "#settings-model-context-window-status",
-            self._provider_model_context_window_status(
-                str(values.get("provider") or ""),
-                str(values.get("model") or ""),
-                value,
-            ),
+        values = self._provider_display_setting_values()
+        self._show_context_window_row(
+            str(values.get("provider") or ""), str(values.get("model") or ""), value
         )
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
 
     @on(Button.Pressed, "#settings-model-context-window-reset")
     def handle_model_context_window_reset(self, event: Button.Pressed) -> None:
         event.stop()
-        values = self._provider_setting_values_mapping()
+        values = self._provider_display_setting_values()
         provider = str(values.get("provider") or "")
         model = str(values.get("model") or "")
         state = model_context_window_state(self._app_config_mapping(), provider, model)
@@ -28410,15 +30675,8 @@ class SettingsScreen(BaseAppScreen):
         finally:
             self._syncing_provider_context_window = False
         event.button.disabled = True
-        detected_copy = (
-            f"{state.detected_tokens:,} tokens"
-            if state.detected_tokens is not None
-            else "unknown"
-        )
-        self._set_static_text(
-            "#settings-model-context-window-status",
-            f"Reset staged. Detected context window: {detected_copy}.",
-        )
+        # The staged Reset reads "edited *" beside "detected N".
+        self._show_context_window_row(provider, model, detected)
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
 
     @on(Input.Changed, "#settings-provider-endpoint-value")
@@ -28428,8 +30686,16 @@ class SettingsScreen(BaseAppScreen):
             queue.pop(0)
             self._update_provider_dynamic_widgets()
             return
+        if event.value != event.input.value:
+            return  # TASK-38975 review: a stale echo, as for the model field
+        # task-15673: a freshly MOUNTED Input posts Changed for its compose-time
+        # value, so a deep link's recompose delivers the linked provider's
+        # endpoint as if typed, and that dirt made the deferred nav-model apply
+        # refuse. With a draft the same text is the user's own (a character
+        # typed and deleted again): it is staged, so the draft can empty.
         if (
             self._navigation_provider
+            and self._provider_draft() is None
             and event.value.strip()
             == self._provider_endpoint_value(self._navigation_provider)
         ):
@@ -28438,28 +30704,38 @@ class SettingsScreen(BaseAppScreen):
         if self._syncing_provider_endpoint:
             self._update_provider_dynamic_widgets()
             return
-        # task-15673: a freshly MOUNTED Input posts Changed for its
-        # compose-time initial value (verified against Textual directly), so a
-        # navigation preselect's recompose delivers the nav provider's
-        # endpoint here as if the user typed it -- staged against the OLD
-        # provider's loaded original, that dirt made the deferred
-        # _apply_navigation_provider_context refuse to apply the nav model.
-        # Same nav-echo tolerance handle_model_value_changed already has.
-        if (
-            self._navigation_provider
-            and event.value.strip()
-            == self._provider_endpoint_value(self._navigation_provider)
-        ):
-            return
         if (
             event.value.strip()
             == str(
-                self._provider_setting_values_mapping().get("endpoint") or ""
+                self._provider_display_setting_values().get("endpoint") or ""
             ).strip()
         ):
             return
         self._stage_provider_value("endpoint", event.value.strip())
-        self._reset_provider_model_discovery_state()
+        self._reset_provider_model_discovery_state(forget_pick=True)
+        self._update_provider_dynamic_widgets()
+        self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
+
+    @on(Select.Changed, "#settings-provider-auth-source")
+    def handle_provider_auth_source_changed(self, event: Select.Changed) -> None:
+        """Stage Anthropic's sign-in choice as an ordinary unsaved edit.
+
+        Args:
+            event: The "Sign in with" select's change; its value is one of
+                ``_anthropic_auth_sources()``, and anything else is ignored.
+        """
+        event.stop()
+        if self._syncing_provider_auth_source:
+            return
+        provider = str(
+            self._provider_display_setting_values().get("provider") or ""
+        ).strip()
+        if provider_config_key(provider) != "anthropic":
+            return
+        value = self._select_value_text(event.value)
+        if value not in _anthropic_auth_sources():
+            return
+        self._stage_provider_auth_source(provider, value)
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
 
@@ -28470,7 +30746,7 @@ class SettingsScreen(BaseAppScreen):
         if self._syncing_provider_api_mode:
             return
         provider = str(
-            self._provider_setting_values_mapping().get("provider") or ""
+            self._provider_display_setting_values().get("provider") or ""
         ).strip()
         if provider_config_key(provider) != "qwencloud":
             return
@@ -28523,8 +30799,11 @@ class SettingsScreen(BaseAppScreen):
             queue.pop(0)
             self._update_provider_dynamic_widgets()
             return
+        # task-15673: see handle_provider_endpoint_changed -- the link's
+        # mount echo is no edit; with a draft the text is the user's own.
         if (
             self._navigation_provider
+            and self._provider_draft() is None
             and event.value.strip()
             == self._provider_credential_env_var(self._navigation_provider)
         ):
@@ -28533,23 +30812,15 @@ class SettingsScreen(BaseAppScreen):
         if self._syncing_provider_credential_env_var:
             self._update_provider_dynamic_widgets()
             return
-        # task-15673: see handle_provider_endpoint_changed -- the nav
-        # recompose's mount echo must not stage as a user edit.
-        if (
-            self._navigation_provider
-            and event.value.strip()
-            == self._provider_credential_env_var(self._navigation_provider)
-        ):
-            return
         if (
             event.value.strip()
             == str(
-                self._provider_setting_values_mapping().get("credential_env_var") or ""
+                self._provider_display_setting_values().get("credential_env_var") or ""
             ).strip()
         ):
             return
         self._stage_provider_value("credential_env_var", event.value.strip())
-        self._reset_provider_model_discovery_state()
+        self._reset_provider_model_discovery_state(forget_pick=True)
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
 
@@ -28574,9 +30845,69 @@ class SettingsScreen(BaseAppScreen):
         ):
             return
         self._stage_provider_value("api_key", event.value.strip())
-        self._reset_provider_model_discovery_state()
+        draft = self._provider_draft()
+        provider = str(
+            self._provider_setting_values_mapping().get("provider") or ""
+        ).strip()
+        cleared = self._provider_api_key_cleared
+        if (
+            draft is not None
+            and not event.value.strip()
+            # Identity, not ==: two drafts with the same values are equal.
+            and not (cleared and cleared[0] is draft and cleared[1] == provider)
+        ):
+            # An emptied field keeps the saved key; only Clear stages removal.
+            draft.values.pop("api_key", None)
+            draft.originals.pop("api_key", None)
+            if not draft.is_dirty:
+                self._settings_drafts.pop(SettingsCategoryId.PROVIDERS_MODELS, None)
+        self._reset_provider_model_discovery_state(forget_pick=True)
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
+
+    @on(Button.Pressed, "#settings-provider-edit-custom-endpoint")
+    async def handle_provider_edit_custom_endpoint(self, event: Button.Pressed) -> None:
+        """Open the registry default's entry in the Custom endpoints editor.
+
+        Qodo #2876: Providers & Models cannot save a registry id, so its
+        Connect fields are locked and this is the way to edit it.
+
+        Args:
+            event: The press on the "Edit this endpoint" button.
+        """
+        event.stop()
+        entry = self._provider_registry_entry(self._provider_widget_value())
+        if entry is None:
+            return
+        self._custom_endpoint_edit_slug = entry.slug
+        self._custom_endpoint_rename_slug = None
+        try:
+            region = self.query_one("#settings-custom-endpoints")
+        except QueryError:
+            return
+        # TASK-33007.6: the editor sits in the Custom endpoints disclosure.
+        for disclosure in self.query("#settings-advanced-custom-endpoints"):
+            disclosure.collapsed = False
+        await region.recompose()
+        target = region  # The editor lists the on-disk registry.
+        try:
+            target = self.query_one("#settings-cep-edit-url", Input)
+        except QueryError:
+            pass
+        else:
+            target.focus(scroll_visible=False)
+
+        def reveal() -> None:
+            # Focus alone left the editor below the fold: the fresh region's
+            # scroll bounds settle only after this refresh (see
+            # _focus_provider_return_continuation for the same pattern).
+            try:
+                body = self.query_one("#settings-detail-pane-body", VerticalScroll)
+            except QueryError:
+                return
+            body.scroll_to_widget(target, animate=False, force=True, top=True)
+
+        self.call_after_refresh(reveal)
 
     @on(Button.Pressed, "#settings-provider-api-key-clear")
     def handle_provider_api_key_clear_pressed(self, event: Button.Pressed) -> None:
@@ -28594,9 +30925,13 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             api_key_input = None
         self._stage_provider_value("api_key", "")
+        self._provider_api_key_cleared = (
+            self._provider_draft(),
+            str(self._provider_setting_values_mapping().get("provider") or "").strip(),
+        )
         if api_key_input is not None:
             self._set_provider_api_key_input_value(api_key_input, "")
-        self._reset_provider_model_discovery_state()
+        self._reset_provider_model_discovery_state(forget_pick=True)
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
 
@@ -28606,8 +30941,8 @@ class SettingsScreen(BaseAppScreen):
 
         event.stop()
         focus_by_key = {
-            "provider": "#settings-provider-value",
-            "model": "#settings-model-value",
+            "provider": "#settings-provider-search",
+            "model": "#model-search-picker-input",
             "endpoint": "#settings-provider-endpoint-value",
             "api_key": "#settings-provider-api-key",
             "credential_env_var": "#settings-provider-credential-env-var",
@@ -28616,7 +30951,7 @@ class SettingsScreen(BaseAppScreen):
         dirty_keys = sorted(draft.dirty_keys) if draft is not None else []
         selector = next(
             (focus_by_key[key] for key in dirty_keys if key in focus_by_key),
-            "#settings-provider-value",
+            "#settings-provider-search",
         )
         try:
             self.query_one(selector).focus()
@@ -28631,14 +30966,14 @@ class SettingsScreen(BaseAppScreen):
         target = self._provider_navigation_conflict_target
         if target is None:
             return
-        if self._category_has_unsaved_changes(SettingsCategoryId.PROVIDERS_MODELS):
-            self._revert_category(SettingsCategoryId.PROVIDERS_MODELS)
+        if PROVIDERS_MODELS_PANEL.has_unsaved_changes(self):
+            PROVIDERS_MODELS_PANEL.discard(self)
         if self._provider_navigation_conflict_target != target:
             return
         self._provider_navigation_conflict_target = None
         self._navigation_provider = target.provider
         self._navigation_model = target.model
-        self._navigation_model_is_explicit = True
+        self._navigation_model_is_explicit = target.pins_model
         self._navigation_field = target.field
         self._apply_navigation_provider_context(
             target.provider,
@@ -28658,8 +30993,10 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Button.Pressed, "#settings-provider-return")
     def handle_provider_return(self, event: Button.Pressed) -> None:
+        from ..Settings_Modules.provider_return import return_outcome
+
         event.stop()
-        outcome = self._provider_return_outcome
+        outcome = return_outcome(self)  # A Console return needs no save first.
         if outcome is not None:
             self._return_to_conversation_settings(outcome)
 
@@ -28671,6 +31008,7 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-provider-return-without-save")
     def handle_provider_return_without_saving(self, event: Button.Pressed) -> None:
         """Reuse the category discard guard before returning unsaved."""
+        from ..Settings_Modules.provider_return import discard_question
 
         event.stop()
         if (
@@ -28684,13 +31022,13 @@ class SettingsScreen(BaseAppScreen):
         async def _cancel_return() -> None:
             self._provider_return_confirmation_open = False
             self._update_provider_return_widgets()
+            # The fence above disabled this button, which took its focus.
+            self.query("#settings-provider-return-without-save").focus()
 
         async def _return_after_revert() -> None:
             try:
-                if self._category_has_unsaved_changes(
-                    SettingsCategoryId.PROVIDERS_MODELS
-                ):
-                    self._revert_category(SettingsCategoryId.PROVIDERS_MODELS)
+                if PROVIDERS_MODELS_PANEL.has_unsaved_changes(self):
+                    PROVIDERS_MODELS_PANEL.discard(self)
                 self._return_to_conversation_settings(
                     ConversationSettingsReturnOutcome.WITHOUT_SAVING,
                     confirmation_already_open=True,
@@ -28702,8 +31040,8 @@ class SettingsScreen(BaseAppScreen):
         try:
             self.app.push_screen(
                 ConfirmationDialog(
-                    title="Revert Settings changes",
-                    message="Discard all unsaved changes to Providers & Models?",
+                    title="Return without saving",
+                    message=discard_question(self),
                     confirm_label="Discard changes",
                     cancel_label="Keep editing",
                     confirm_callback=_return_after_revert,
@@ -28717,27 +31055,19 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Input.Changed, "#settings-model-profile-temperature")
     def handle_model_profile_temperature_changed(self, event: Input.Changed) -> None:
-        if self._syncing_provider_model_profile:
-            return
-        try:
-            value = self._normalise_model_profile_temperature(event.value)
-        except ValueError:
-            value = event.value
-        self._stage_provider_value("model_profile_temperature", value)
-        self._update_provider_dynamic_widgets()
-        self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
+        self._stage_model_profile_input(
+            "model_profile_temperature",
+            event.value,
+            self._normalise_model_profile_temperature,
+        )
 
     @on(Input.Changed, "#settings-model-profile-top-p")
     def handle_model_profile_top_p_changed(self, event: Input.Changed) -> None:
-        if self._syncing_provider_model_profile:
-            return
-        try:
-            value = self._normalise_model_profile_top_p(event.value)
-        except ValueError:
-            value = event.value
-        self._stage_provider_value("model_profile_top_p", value)
-        self._update_provider_dynamic_widgets()
-        self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
+        self._stage_model_profile_input(
+            "model_profile_top_p",
+            event.value,
+            self._normalise_model_profile_top_p,
+        )
 
     @on(Input.Changed, "#settings-model-profile-min-p")
     def handle_model_profile_min_p_changed(self, event: Input.Changed) -> None:
@@ -28848,10 +31178,31 @@ class SettingsScreen(BaseAppScreen):
     ) -> None:
         if self._syncing_provider_model_profile:
             return
+        current = self._provider_display_setting_values()
+        draft = self._provider_draft()
+        saved = (draft.originals if draft is not None else {}).get(
+            key, current.get(key)
+        )
         try:
             value = normalizer(raw_value)
         except ValueError:
-            value = raw_value
+            # An Input repeating a saved value its normaliser refuses (a
+            # hand-edited seed = -1, shown as a new chat reads it) is no edit.
+            value = (
+                saved if raw_value == self._profile_input_value(saved) else raw_value
+            )
+        else:
+            provider = str(current.get("provider") or "")
+            model = str(current.get("model") or "")
+            if (
+                value == ""
+                and key not in (draft.dirty_keys if draft is not None else ())
+                and self._unshown_model_profile_choice(provider, model, key) is not None
+            ):
+                # A blank Select over a saved choice it has no option for (a
+                # hand-edited "High") is how that value shows (mount, Revert),
+                # so is no edit; a blank chosen after an option is Inherit.
+                value = saved
         self._stage_provider_value(key, value)
         self._update_provider_dynamic_widgets()
         self._update_draft_status_widgets(SettingsCategoryId.PROVIDERS_MODELS)
@@ -28888,17 +31239,20 @@ class SettingsScreen(BaseAppScreen):
         """Expose an explicit retry after bounded automatic cleanup fails."""
 
         event.stop()
+        label = self._handoff_provider_label(self._vllm_default_recovery())
         if self.recover_vllm_default_handoff():
             self.app.notify(
-                "Verified vLLM handoff cleanup completed. Provider actions are "
+                f"Verified {label} handoff cleanup completed. Provider actions are "
                 "available again.",
                 severity="information",
+                markup=False,
             )
         else:
             self.app.notify(
-                "Verified vLLM handoff cleanup is still blocked. Retry again or "
+                f"Verified {label} handoff cleanup is still blocked. Retry again or "
                 "reopen Settings.",
                 severity="warning",
+                markup=False,
             )
 
     @on(Button.Pressed, "#settings-briefing-schedules-toggle")
@@ -28940,12 +31294,8 @@ class SettingsScreen(BaseAppScreen):
         if not self.is_attached:
             return
         try:
-            status = self.query_one(
-                "#settings-briefing-schedules-status", Static
-            )
-            button = self.query_one(
-                "#settings-briefing-schedules-toggle", Button
-            )
+            status = self.query_one("#settings-briefing-schedules-status", Static)
+            button = self.query_one("#settings-briefing-schedules-toggle", Button)
         except QueryError:
             return
         live_enabled = not enabled
@@ -28969,6 +31319,973 @@ class SettingsScreen(BaseAppScreen):
                 "not active in this run. Restart Chatbook to apply the saved gate."
             )
         button.label = self._briefing_schedules_toggle_label(live_enabled)
+
+    # ------------------------------------------------------------------
+    # Dreams (task-34792): the canonical enable path plus the interest
+    # profile's topic editor. Immediate-apply like the Schedules gate
+    # above; the list editor follows the workspace folder-bindings idioms
+    # (per-row attr-stashed buttons, add input + action, retained result).
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _dreams_enabled() -> bool:
+        """Read the persisted Dreams master switch."""
+        return bool(dreams_setting("enabled", False))
+
+    @staticmethod
+    def _dreams_gate_copy(enabled: bool) -> str:
+        """Describe the gate; the copy names when a change takes effect."""
+        if enabled:
+            return (
+                "Dreams is enabled. Cycles run while Chatbook is open; this "
+                "and the settings below apply on the next cycle or at boot."
+            )
+        # True at the moment of switching off too (review of #2921, round
+        # 3, item 5): a call already in flight is not recalled.
+        return (
+            "Dreams is disabled. It starts no cycle, check, search or model "
+            "call; work already under way finishes its current step. Your "
+            "stories and interest profile stay on disk."
+        )
+
+    @staticmethod
+    def _dreams_region_status() -> str:
+        """Say so when a region is stored but Dreams does not use it.
+
+        Every Dreams read of the region goes through ``dreams_region()``,
+        which treats a value that fails the text rule (hand-edited
+        ``config.toml``, Advanced Config) as no region. The field still
+        shows the stored text so it can be corrected; without this line it
+        looked as if that text were in use (review of #2921, round 3,
+        item 7).
+
+        Returns:
+            The status line, or an empty string when the stored region is
+            unset or in use.
+        """
+        from ...Dreams.settings import dreams_region
+
+        if not str(dreams_setting("region") or "").strip() or dreams_region():
+            return ""
+        return (
+            "The saved region is not being used: it does not pass the "
+            "text rule. Correct it above and press Enter, or clear it."
+        )
+
+    @staticmethod
+    def _dreams_toggle_label(enabled: bool) -> str:
+        return "Disable Dreams" if enabled else "Enable Dreams"
+
+    def _dreams_db(self):
+        """The app-owned Dreams DB handle, or None (ruling R2).
+
+        Raw attribute read, never ``app.get_dreams_db()``: that method
+        BOOTSTRAPS storage, and an off-by-default feature must not gain a
+        database just because Settings opened. The toggle handler is the
+        one place that may build it, and only after a successful enable.
+        """
+        return getattr(self.app_instance, "dreams_db", None)
+
+    def _dreams_provider_options(self) -> list[tuple[str, str]]:
+        """Catalog providers with a real "follow chat defaults" option first."""
+        options: list[tuple[str, str]] = [
+            (DREAMS_PROVIDER_FOLLOW_DEFAULTS_LABEL, DREAMS_PROVIDER_UNSET_VALUE)
+        ]
+        for label, value in self._provider_select_options():
+            # No Manual option: this picker has no manual-key input, so
+            # offering Manual would persist an unusable sentinel value.
+            if value == PROVIDER_MANUAL_SELECT_VALUE:
+                continue
+            options.append((label, value))
+        configured = str(dreams_setting("provider") or "").strip()
+        if configured and configured not in {value for _, value in options}:
+            # A hand-set provider key outside the catalog stays visible and
+            # selectable instead of the Select silently claiming "follow
+            # chat defaults" while config pins something else.
+            options.append((f"{configured} (from config.toml)", configured))
+        return options
+
+    def _dreams_provider_select_value(
+        self, options: list[tuple[str, str]]
+    ) -> str:
+        configured = str(dreams_setting("provider") or "").strip()
+        if configured and configured in {value for _, value in options}:
+            return configured
+        return DREAMS_PROVIDER_UNSET_VALUE
+
+    @staticmethod
+    def _format_dreams_value(value: object) -> str:
+        """Render one read-only [dreams] value the way TOML spells it."""
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, str):
+            return f'"{value}"'
+        return str(value)
+
+    def _render_dreams_controls(self) -> ComposeResult:
+        enabled = self._dreams_enabled()
+        yield Static(
+            self._dreams_gate_copy(enabled),
+            id="settings-dreams-status",
+            classes="settings-status-row",
+        )
+        yield Button(
+            self._dreams_toggle_label(enabled),
+            id="settings-dreams-toggle",
+            compact=True,
+        )
+        yield Static("Provider & model", classes="destination-section")
+        provider_options = self._dreams_provider_options()
+        with Horizontal(classes="settings-input-row settings-select-row"):
+            yield Static("Provider", classes="settings-input-label")
+            yield Select(
+                provider_options,
+                value=self._dreams_provider_select_value(provider_options),
+                id="settings-dreams-provider",
+                classes="settings-compact-select",
+                allow_blank=False,
+                compact=True,
+            )
+        yield Static(
+            "Unset follows your chat defaults (Providers & Models); provider "
+            "and model here override them for Dreams only.",
+            id="settings-dreams-provider-caption",
+            classes="settings-help-copy",
+            markup=False,
+        )
+        with Horizontal(classes="settings-input-row"):
+            yield Static("Model", classes="settings-input-label")
+            yield Input(
+                value=str(dreams_setting("model") or ""),
+                id="settings-dreams-model",
+                classes="settings-compact-input",
+                placeholder="Follow chat defaults",
+            )
+        with Horizontal(classes="settings-input-row"):
+            yield Static("Region", classes="settings-input-label")
+            yield Input(
+                value=str(dreams_setting("region") or ""),
+                id="settings-dreams-region",
+                classes="settings-compact-input",
+                placeholder="Sent with Dreams prompts and searches",
+            )
+        region_status = self._dreams_region_status()
+        if region_status:
+            yield Static(
+                region_status,
+                id="settings-dreams-region-status",
+                classes="settings-status-row",
+                markup=False,
+            )
+        yield Static(
+            # Which prompts (review of #2921, round 4, I7): the two that
+            # carry it -- query writing and each story. The judge prompt of
+            # a tracked question carries no region field.
+            "Model and region save when you press Enter. The region is "
+            "sent to the model when Dreams writes its search queries and "
+            "when it writes a story, and can appear in the searches Dreams "
+            "runs.",
+            id="settings-dreams-field-help",
+            classes="settings-help-copy",
+            markup=False,
+        )
+        yield Static(
+            self._settings_dreams_result,
+            id="settings-dreams-result",
+            classes="settings-status-row",
+            markup=False,
+        )
+        yield Static(
+            "Cycle shape & budgets (read-only; edit [dreams] in config.toml)",
+            classes="destination-section",
+            markup=False,
+        )
+        for key in _DREAMS_READ_ONLY_KEYS:
+            yield self._detail_row(
+                key, self._format_dreams_value(dreams_setting(key))
+            )
+        yield from self._render_dreams_topics()
+
+    def _render_dreams_topics(self) -> ComposeResult:
+        """The interest profile's topic rows (facet='topic' only).
+
+        Goals are deliberately absent (ruling R1): DreamsGoalsModal -- g on
+        any story -- owns them; the cross-link caption below points there.
+        """
+        yield Static("Your topics", classes="destination-section")
+        dreams_db = self._dreams_db()
+        if dreams_db is None:
+            yield Static(
+                "Dreams storage unavailable. Topics become editable once "
+                "Dreams is enabled and its database opens.",
+                id="settings-dreams-topics-unavailable",
+                classes="settings-status-row",
+                markup=False,
+            )
+            yield Static(
+                "Goals: press g on any Dreams story.",
+                id="settings-dreams-goals-crosslink",
+                classes="settings-help-copy",
+                markup=False,
+            )
+            return
+        topics = [
+            row for row in dreams_db.list_profile() if row.get("facet") == "topic"
+        ]
+        if not topics:
+            yield Static("No topics yet.", classes="settings-detail-row", markup=False)
+        for row in topics:
+            weight = float(row.get("weight") or 0.0)
+            source = str(row.get("source") or "")
+            badge = "yours" if source == "user" else f"from {source or 'signals'}"
+            with Horizontal(classes="settings-input-row"):
+                yield Static(
+                    f"{row.get('text')} — weight {weight:.2f} · {badge}",
+                    classes="settings-detail-row",
+                    markup=False,
+                )
+                remove_button = Button(
+                    "Remove",
+                    id=f"settings-dreams-topic-remove-{row.get('id')}",
+                    compact=True,
+                )
+                # Stash-at-compose idiom (workspace folder rows): the DB id
+                # rides the button, never parsed back out of its selector.
+                remove_button.dreams_topic_entry_id = row.get("id")
+                yield remove_button
+        with Horizontal(classes="settings-input-row"):
+            yield Input(
+                placeholder="A topic you care about",
+                id="settings-dreams-topic-text",
+                classes="settings-compact-input",
+            )
+            yield Select(
+                DREAMS_TOPIC_WEIGHT_OPTIONS,
+                value=DREAMS_TOPIC_DEFAULT_WEIGHT,
+                id="settings-dreams-topic-weight",
+                classes="settings-compact-select",
+                allow_blank=False,
+                compact=True,
+            )
+            yield Button("Add topic", id="settings-dreams-topic-add", compact=True)
+        yield Static(
+            "Added topics are yours: the cycle's signal refresh never "
+            "overwrites them. Goals: press g on any Dreams story.",
+            id="settings-dreams-topics-caption",
+            classes="settings-help-copy",
+            markup=False,
+        )
+
+    def _refresh_dreams_pane(self) -> None:
+        """Re-render the Dreams category through the standard pane rebuild."""
+        self.mutate_reactive(SettingsScreen.active_category)
+
+    # ------------------------------------------------------------------
+    # Guardian (task-33200, ADR-204): the canonical enable path plus the
+    # awareness-rules editor. Immediate-apply like the Dreams section
+    # above; rule rows follow the workspace folder-bindings idioms
+    # (per-row attr-stashed buttons, retained result). The toggle handler
+    # is the ONE caller of the app's ``get_guardian_db`` builder
+    # (contract 1, the Dreams R2 ruling replicated), and both the disable
+    # toggle and rule deactivation refuse while a cooldown is active
+    # (contract 6, anti-impulsive-disable).
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _guardian_enabled() -> bool:
+        """Read the persisted Guardian master switch."""
+        return bool(guardian_setting("enabled", False))
+
+    @staticmethod
+    def _format_guardian_value(value: object) -> str:
+        """Render one read-only [guardian] value the way TOML spells it."""
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, str):
+            return f'"{value}"'
+        return str(value)
+
+    @staticmethod
+    def _guardian_toggle_label(enabled: bool) -> str:
+        return "Disable Guardian" if enabled else "Enable Guardian"
+
+    @staticmethod
+    def _guardian_gate_copy(enabled: bool, cooldown: dict | None = None) -> str:
+        """Describe the gate; append the live cooldown while one binds."""
+        if enabled:
+            base = (
+                "Guardian is enabled. Your rules check every Console "
+                "message before it is sent; notices and the post-visit "
+                "summary surface in the Console."
+            )
+        else:
+            base = (
+                "Guardian is disabled. Nothing runs, nothing is recorded; "
+                "your rules and history stay on disk."
+            )
+        if cooldown is not None:
+            base += (
+                f" Cooldown active on '{cooldown.get('name')}': disabling "
+                "Guardian is available in "
+                f"{_guardian_cooldown_minutes_left(str(cooldown.get('until')))}"
+                " min."
+            )
+        return base
+
+    @staticmethod
+    def _guardian_cooldown_refusal_copy(cooldown: dict) -> str:
+        """The refusal notice for a disable during an active cooldown."""
+        return (
+            f"Guardian cooldown is active on rule '{cooldown.get('name')}' "
+            f"(an escalated hold): disabling is available in "
+            f"{_guardian_cooldown_minutes_left(str(cooldown.get('until')))} "
+            "min. You can still edit the rule, or override via [guardian] "
+            "in Advanced Config (logged as a bypass)."
+        )
+
+    def _guardian_db(self):
+        """The app-owned Guardian DB handle, or None.
+
+        Raw attribute read, never ``app.get_guardian_db()``: that method
+        BOOTSTRAPS storage, and an off-by-default feature must not gain a
+        database just because Settings opened. The toggle handler is the
+        one place that may build it, and only after a successful enable.
+        """
+        return getattr(self.app_instance, "guardian_db", None)
+
+    def _guardian_cooldown_blocker(
+        self, *, rule_id: int | None = None
+    ) -> dict | None:
+        """The active cooldown binding this action, read via the DB.
+
+        With ``rule_id``: that rule's own cooldown (rule deactivation);
+        without: the soonest-ending cooldown across all rules (the feature
+        toggle). Any store failure degrades to "no blocker" -- the config
+        write itself stays the source of truth for the gate.
+        """
+        db = self._guardian_db()
+        if db is None:
+            return None
+        try:
+            with db.connection() as conn:
+                if rule_id is not None:
+                    row = conn.execute(
+                        "SELECT r.id AS rule_id, r.name AS name,"
+                        " s.cooldown_until AS until"
+                        " FROM guardian_escalation_state AS s"
+                        " JOIN guardian_rules AS r ON r.id = s.rule_id"
+                        " WHERE s.rule_id = ? AND s.cooldown_until IS NOT NULL"
+                        " AND s.cooldown_until > ?",
+                        (rule_id, utc_now_iso()),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT r.id AS rule_id, r.name AS name,"
+                        " s.cooldown_until AS until"
+                        " FROM guardian_escalation_state AS s"
+                        " JOIN guardian_rules AS r ON r.id = s.rule_id"
+                        " WHERE s.cooldown_until IS NOT NULL"
+                        " AND s.cooldown_until > ?"
+                        " ORDER BY s.cooldown_until LIMIT 1",
+                        (utc_now_iso(),),
+                    ).fetchone()
+        except Exception:  # noqa: BLE001 - a broken read never blocks the gate
+            return None
+        return dict(row) if row is not None else None
+
+    def _note_guardian_cooldown_bypass(self) -> None:
+        """Detect + log a config-file disable during an active cooldown.
+
+        The config-file escape hatch works (contract 6), but it must be
+        visible: when the section renders with Guardian disabled while a
+        rule's cooldown is still in the future, log ONE
+        ``guardian_cooldown_bypassed`` record per distinct cooldown event
+        (deduped on the ``cooldown_until`` value, so a re-render never
+        duplicates the record and a later, separate cooldown logs again).
+
+        The record goes to LOGURU (ADR-204 contract 6 names it), not this
+        module's stdlib ``logger``: the module-scope name is
+        ``logging.getLogger`` and cannot take loguru brace-args -- and a
+        compose-time logging failure must never strand the pane.
+        """
+        blocker = self._guardian_cooldown_blocker()
+        if blocker is None:
+            self._guardian_bypass_logged_until = None
+            return
+        until = str(blocker.get("until"))
+        if self._guardian_bypass_logged_until == until:
+            return
+        self._guardian_bypass_logged_until = until
+        from loguru import logger as guardian_logger
+
+        guardian_logger.warning(
+            "guardian_cooldown_bypassed: Guardian was disabled via the "
+            "config file while rule '{}' had an active cooldown ({} min "
+            "left); per ADR-204 contract 6 the cooldown no longer binds "
+            "and no checks are running.",
+            blocker.get("name"),
+            _guardian_cooldown_minutes_left(until),
+        )
+
+    def _render_guardian_controls(self) -> ComposeResult:
+        enabled = self._guardian_enabled()
+        blocker = None
+        if enabled:
+            blocker = self._guardian_cooldown_blocker()
+        else:
+            # A disabled Guardian is not bound by cooldowns anymore -- but
+            # a store that still holds a future cooldown means the disable
+            # happened through the config file, which must be logged once.
+            self._note_guardian_cooldown_bypass()
+        yield Static(
+            self._guardian_gate_copy(enabled, blocker),
+            id="settings-guardian-status",
+            classes="settings-status-row",
+            markup=False,
+        )
+        yield Button(
+            self._guardian_toggle_label(enabled),
+            id="settings-guardian-toggle",
+            compact=True,
+        )
+        yield Static(
+            self._settings_guardian_result,
+            id="settings-guardian-result",
+            classes="settings-status-row",
+            markup=False,
+        )
+        yield from self._render_guardian_rules()
+        # Final-review T3-1: the Dreams read-only idiom -- config keys the
+        # section never mutates render as detail rows read live, with the
+        # hint matching the banner copy ("stay editable in config.toml").
+        yield Static(
+            "Trend thresholds & retention "
+            "(read-only; edit [guardian] in config.toml)",
+            classes="destination-section",
+            markup=False,
+        )
+        for key in _GUARDIAN_READ_ONLY_KEYS:
+            yield self._detail_row(
+                key, self._format_guardian_value(guardian_setting(key))
+            )
+
+    def _render_guardian_rules(self) -> ComposeResult:
+        """The rules table (name · topic · action · severity · crisis?)."""
+        yield Static("Your awareness rules", classes="destination-section")
+        db = self._guardian_db()
+        if db is None:
+            yield Static(
+                "Guardian storage unavailable. Rules become editable once "
+                "Guardian is enabled and its database opens.",
+                id="settings-guardian-rules-unavailable",
+                classes="settings-status-row",
+                markup=False,
+            )
+            return
+        try:
+            rules = db.list_rules()
+        except Exception:  # noqa: BLE001 - a broken read keeps the section
+            rules = []
+        if not rules:
+            yield Static("No rules yet.", classes="settings-detail-row",
+                         markup=False)
+        for rule in rules:
+            crisis = " · crisis" if int(rule.get("is_crisis") or 0) else ""
+            feeds = (
+                " · feeds Dreams"
+                if int(rule.get("feeds_discovery") or 0)
+                else ""
+            )
+            with Horizontal(classes="settings-input-row"):
+                yield Static(
+                    f"{rule.get('name')} · {rule.get('topic')} · "
+                    f"{rule.get('action')} · {rule.get('severity')}"
+                    f"{crisis}{feeds}",
+                    classes="settings-detail-row",
+                    markup=False,
+                )
+                edit_button = Button(
+                    "Edit",
+                    id=f"settings-guardian-rule-edit-{rule.get('id')}",
+                    compact=True,
+                )
+                # Stash-at-compose idiom (workspace folder rows): the DB id
+                # rides the button, never parsed back out of its selector.
+                edit_button.guardian_rule_id = rule.get("id")
+                yield edit_button
+        yield Button("Add rule", id="settings-guardian-rule-add", compact=True)
+        yield Static(
+            "Rules check your own typed Console prompts before sending. "
+            "Crisis-flagged rules always notify with crisis resources and "
+            "can never feed Dreams discovery; only rules opted in below "
+            "with 'feeds Dreams' contribute topic aggregates.",
+            id="settings-guardian-rules-caption",
+            classes="settings-help-copy",
+            markup=False,
+        )
+
+    def _refresh_guardian_pane(self) -> None:
+        """Re-render the Guardian category through the pane rebuild."""
+        self.mutate_reactive(SettingsScreen.active_category)
+
+    def open_guardian_rule_editor(self, rule_id: int | None = None) -> None:
+        """Push the rule editor modal for one rule (None = create)."""
+        self.app.push_screen(
+            GuardianRuleEditModal(
+                db_getter=self._guardian_db,
+                on_changed=self._refresh_guardian_pane,
+                rule_id=rule_id,
+            )
+        )
+
+    @on(Button.Pressed, "#settings-guardian-rule-add")
+    def handle_guardian_rule_add(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.open_guardian_rule_editor(None)
+
+    @on(Button.Pressed)
+    def handle_guardian_rule_edit_pressed(self, event: Button.Pressed) -> None:
+        """Dispatch per-row rule editing (id-prefix pattern).
+
+        Only ids starting with ``settings-guardian-rule-edit-`` are
+        consumed; every other press passes through untouched for the
+        screen's other handlers.
+        """
+        button_id = str(getattr(event.button, "id", "") or "")
+        if not button_id.startswith("settings-guardian-rule-edit-"):
+            return
+        event.stop()
+        rule_id = getattr(event.button, "guardian_rule_id", None)
+        if rule_id is None:
+            return
+        self.open_guardian_rule_editor(int(rule_id))
+
+    @on(Button.Pressed, "#settings-guardian-toggle")
+    def handle_guardian_toggle(self, event: Button.Pressed) -> None:
+        """Persist the Guardian master switch (cooldown-aware)."""
+        event.stop()
+        enabled = not self._guardian_enabled()
+        if not enabled:
+            blocker = self._guardian_cooldown_blocker()
+            if blocker is not None:
+                # Contract 6: an escalated hold must survive an impulsive
+                # disable; the config file remains the escape hatch.
+                self._settings_guardian_result = (
+                    self._guardian_cooldown_refusal_copy(blocker)
+                )
+                self._refresh_guardian_pane()
+                return
+        event.button.disabled = True
+        self.run_worker(
+            self._persist_guardian_toggle(enabled),
+            group="settings-guardian",
+            exclusive=True,
+        )
+
+    async def _persist_guardian_toggle(self, enabled: bool) -> None:
+        from ...Backup_Recovery.participants import run_finite_local_worker
+
+        try:
+            mutation = await asyncio.to_thread(
+                apply_settings_mutation_to_cli_config,
+                {"guardian": {"enabled": enabled}},
+            )
+        except Exception:  # noqa: BLE001 - fixed UI recovery copy
+            mutation = ConfigMutationResult(False, False, "before_replace")
+        if mutation.fully_applied and enabled:
+            builder = getattr(self.app_instance, "get_guardian_db", None)
+            if callable(builder):
+                # First enable: create the storage the rules editor needs
+                # through the app-owned builder (no-op while already
+                # built). This toggle is the builder's ONLY caller.
+                await asyncio.to_thread(run_finite_local_worker, builder)
+        if not self.is_attached:
+            return
+        if mutation.fully_applied:
+            self._settings_guardian_result = (
+                "Guardian enabled — checks start with your next Console "
+                "message."
+                if enabled
+                else "Guardian disabled — no checks run; rules and history "
+                "stay on disk."
+            )
+        else:
+            self._settings_guardian_result = (
+                "Guardian was not changed. Retry, or edit [guardian] "
+                "enabled in Advanced Config."
+            )
+        self._refresh_guardian_pane()
+
+    @on(Button.Pressed, "#settings-dreams-toggle")
+    def handle_dreams_toggle(self, event: Button.Pressed) -> None:
+        """Persist the Dreams master switch (immediate apply)."""
+        event.stop()
+        enabled = not self._dreams_enabled()
+        event.button.disabled = True
+        # Its own group (review of #2921, item 3c), as the provider, model
+        # and region saves have (TASK-41049): sharing one let any of them
+        # cancel a save that was mid-way, though not its write.
+        # And owned by the APP, not by this screen (round 3, T6): Textual
+        # cancels a screen's workers when it is unmounted, so leaving
+        # Settings while the config save was still on its thread hop left
+        # the switch saved and never applied. Everything this worker does
+        # to the screen afterwards is behind ``is_attached``.
+        self.app.run_worker(
+            self._persist_dreams_toggle(enabled),
+            group="settings-dreams-toggle",
+            exclusive=True,
+        )
+
+    async def _persist_dreams_toggle(self, enabled: bool) -> None:
+        """Save the master switch, then apply it to what Dreams scheduled.
+
+        Args:
+            enabled: The state to persist to ``[dreams] enabled``.
+        """
+        from ...Backup_Recovery.participants import run_finite_local_worker
+
+        builder = getattr(self.app_instance, "get_dreams_db", None)
+        dreams_db = None
+        if not enabled and callable(builder):
+            # Switching OFF: resolve the store while the gate is still
+            # open -- the app-owned builder only builds while Dreams is
+            # enabled, and the watches to suspend are read from it.
+            dreams_db = await asyncio.to_thread(run_finite_local_worker, builder)
+        try:
+            mutation = await asyncio.to_thread(
+                apply_settings_mutation_to_cli_config,
+                {"dreams": {"enabled": enabled}},
+            )
+        except Exception:  # noqa: BLE001 - fixed UI recovery copy
+            mutation = ConfigMutationResult(False, False, "before_replace")
+        if mutation.fully_applied and enabled and callable(builder):
+            # First enable: create the storage the topic editor needs
+            # through the app-owned builder (no-op while already built).
+            # The pane rebuild below then finds a real dreams_db.
+            dreams_db = await asyncio.to_thread(run_finite_local_worker, builder)
+        if mutation.fully_applied:
+            await self._switch_dreams_tracking(dreams_db)
+        if not self.is_attached:
+            return
+        if mutation.fully_applied:
+            self._settings_dreams_result = (
+                "Dreams enabled — applies on the next cycle or at boot; "
+                "tracked watches resume."
+                if enabled
+                else "Dreams disabled — no cycles run and tracked watches "
+                "are paused; stories stay on disk."
+            )
+        else:
+            self._settings_dreams_result = (
+                "Dreams was not changed. Retry, or edit [dreams] enabled in "
+                "Advanced Config."
+            )
+        self._refresh_dreams_pane()
+
+    async def _switch_dreams_tracking(self, dreams_db: Any) -> None:
+        """Apply the saved master switch to what Dreams scheduled elsewhere.
+
+        Qodo #5 (PR #2921): ``[dreams] enabled`` gates the Dreams
+        projection only. A page watch Dreams created is a watchlists
+        subscription and an event watch owns a reminder task; both sit in
+        queues that never read that flag, so a disabled Dreams kept
+        fetching pages and notifying. The track service owns the switch
+        (``reconcile_tracking``): it reads the flag just saved, runs as a
+        task of its own -- so it finishes even if this worker is
+        cancelled (review of #2921, item 3c) -- and, once settled, asks
+        the scheduler queue to reload, so work it had already loaded (a
+        suspended reminder, the cycle and check tasks) drops out now
+        rather than at the next periodic reload. Degrades, never raises:
+        the persisted switch is already truthful, and this worker exits
+        the app on an escaped error.
+
+        Args:
+            dreams_db: The app's Dreams DB, or None when Dreams has no
+                storage yet (nothing can be tracked then).
+        """
+        app = self.app_instance
+        request_reload = getattr(
+            getattr(app, "scheduler_loop", None), "request_reload", None
+        )
+        try:
+            if dreams_db is None:
+                if callable(request_reload):
+                    request_reload()
+                return
+            # Lazy Dreams import: the track chain loads on first use.
+            from ...Dreams.track_service import reconcile_tracking
+
+            await reconcile_tracking(
+                getattr(app, "local_watchlists_service", None),
+                dreams_db,
+                scheduling_db_getter=lambda: getattr(
+                    getattr(app, "scheduling_service", None), "db", None
+                ),
+                on_settled=request_reload if callable(request_reload) else None,
+            )
+        except Exception as error:  # noqa: BLE001 - the saved gate stands
+            logger.warning(
+                "Saved the Dreams gate but switching tracked watches "
+                "failed: %s",
+                type(error).__name__,
+            )
+
+    @on(Select.Changed, "#settings-dreams-provider")
+    def handle_dreams_provider_changed(self, event: Select.Changed) -> None:
+        event.stop()
+        if event.value is None or event.value is Select.NULL:
+            return
+        value = str(event.value).strip()
+        if value == str(dreams_setting("provider") or "").strip():
+            # Compose-time Changed or a re-pick of the current value: a
+            # no-op write would bounce the status row for nothing.
+            return
+        self.run_worker(
+            self._persist_dreams_provider(value),
+            group="settings-dreams-provider",
+            exclusive=True,
+        )
+
+    async def _persist_dreams_provider(self, value: str) -> None:
+        if value == DREAMS_PROVIDER_UNSET_VALUE:
+            try:
+                mutation = await asyncio.to_thread(
+                    apply_settings_mutation_to_cli_config,
+                    {"dreams": {}},
+                    delete_keys={"dreams": ["provider"]},
+                )
+            except Exception:  # noqa: BLE001 - fixed UI recovery copy
+                mutation = ConfigMutationResult(False, False, "before_replace")
+            saved_copy = "Provider unset — Dreams follows your chat defaults."
+        else:
+            try:
+                mutation = await asyncio.to_thread(
+                    apply_settings_mutation_to_cli_config,
+                    {"dreams": {"provider": value}},
+                )
+            except Exception:  # noqa: BLE001 - fixed UI recovery copy
+                mutation = ConfigMutationResult(False, False, "before_replace")
+            saved_copy = f"Provider saved: {value}."
+        if not self.is_attached:
+            return
+        if mutation.fully_applied:
+            from ..Settings_Modules.unsaved_state import note_saved
+
+            note_saved(self, "settings-dreams-provider", value)
+        self._settings_dreams_result = (
+            saved_copy
+            if mutation.fully_applied
+            else "Provider was not changed. Retry, or edit [dreams] provider "
+            "in Advanced Config."
+        )
+        self._set_static_text(
+            "#settings-dreams-result", self._settings_dreams_result
+        )
+
+    @on(Input.Submitted, "#settings-dreams-model")
+    def handle_dreams_model_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.run_worker(
+            self._persist_dreams_field("model", event.value.strip()),
+            group="settings-dreams-model",
+            exclusive=True,
+        )
+
+    @on(Input.Submitted, "#settings-dreams-region")
+    def handle_dreams_region_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.run_worker(
+            self._persist_dreams_field("region", event.value.strip()),
+            group="settings-dreams-region",
+            exclusive=True,
+        )
+
+    async def _persist_dreams_field(self, key: str, value: str) -> None:
+        """Save or clear one free-text [dreams] key (model/region)."""
+        typed = value
+        if key == "region" and value:
+            try:
+                # Review of #2921, item 8: the region is embedded in the
+                # synthesis prompt and in tracked-question searches, so
+                # it passes the same check as a topic or goal. A refusal
+                # writes nothing and leaves the typed text to be fixed.
+                # Checked BEFORE the unchanged-value shortcut below
+                # (round 3, item 7): pressing Enter on a stored region
+                # that Dreams ignores must say why, not say nothing.
+                value = validate_dreams_profile_text(value)
+            except ValueError as error:
+                self._settings_dreams_result = f"Region not saved: {error}"
+                self._set_static_text(
+                    "#settings-dreams-result", self._settings_dreams_result
+                )
+                return
+        # Unchanged means the stored value IS this text. A stored value
+        # that is not text at all -- ``region = 98101``, a ZIP code typed
+        # without quotes -- only LOOKS the same once it is shown in the
+        # field; Dreams ignores it, and Enter has to rewrite it as the
+        # string it can use (review of #2921, round 4, C5).
+        stored = dreams_setting(key)
+        if isinstance(stored, str) and value == stored.strip():
+            self._show_stored_dreams_text(key, typed, value)
+            return
+        if stored is None and not value:
+            return
+        try:
+            if value:
+                mutation = await asyncio.to_thread(
+                    apply_settings_mutation_to_cli_config,
+                    {"dreams": {key: value}},
+                )
+            else:
+                mutation = await asyncio.to_thread(
+                    apply_settings_mutation_to_cli_config,
+                    {"dreams": {}},
+                    delete_keys={"dreams": [key]},
+                )
+        except Exception:  # noqa: BLE001 - fixed UI recovery copy
+            mutation = ConfigMutationResult(False, False, "before_replace")
+        if not self.is_attached:
+            return
+        label = key.capitalize()
+        if mutation.fully_applied:
+            self._show_stored_dreams_text(key, typed, value)
+            self._settings_dreams_result = (
+                f"{label} saved." if value else f"{label} cleared."
+            )
+            if key == "region":
+                # A saved region passed the rule (or was cleared): the
+                # "not being used" line no longer applies.
+                for stale in self.query("#settings-dreams-region-status"):
+                    stale.remove()
+        else:
+            self._settings_dreams_result = (
+                f"{label} was not changed. Retry, or edit [dreams] {key} in "
+                "Advanced Config."
+            )
+        self._set_static_text(
+            "#settings-dreams-result", self._settings_dreams_result
+        )
+
+    def _show_stored_dreams_text(self, key: str, typed: str, stored: str) -> None:
+        """Put the stored text in its field, unless more was typed since."""
+        from ..Settings_Modules.unsaved_state import note_saved
+
+        for control in self.query(f"#settings-dreams-{key}").results(Input):
+            if control.value.strip() == typed:
+                control.value = stored
+        note_saved(self, f"settings-dreams-{key}", stored)
+
+    @on(Button.Pressed, "#settings-dreams-topic-add")
+    def handle_dreams_topic_add(self, event: Button.Pressed) -> None:
+        """Insert one ``source='user'`` topic row (the protected source)."""
+        event.stop()
+        dreams_db = self._dreams_db()
+        if dreams_db is None:
+            self._settings_dreams_result = (
+                "Topic not added: Dreams storage unavailable."
+            )
+            self._set_static_text(
+                "#settings-dreams-result", self._settings_dreams_result
+            )
+            return
+        try:
+            text_value = self.query_one(
+                "#settings-dreams-topic-text", Input
+            ).value.strip()
+        except QueryError:
+            return
+        if not text_value:
+            # Feedback without a pane rebuild: the half-typed input must
+            # survive the correction nudge.
+            self._settings_dreams_result = "Type a topic first."
+            self._set_static_text(
+                "#settings-dreams-result", self._settings_dreams_result
+            )
+            return
+        try:
+            # Qodo #8 (PR #2921): a topic joins the interest profile and
+            # from there query synthesis, so it is bounded and checked
+            # here rather than persisted after a bare strip(). Same
+            # no-rebuild feedback as the blank case: the typed text stays.
+            text_value = validate_dreams_profile_text(text_value)
+        except ValueError as error:
+            self._settings_dreams_result = f"Topic not added: {error}"
+            self._set_static_text(
+                "#settings-dreams-result", self._settings_dreams_result
+            )
+            return
+        try:
+            weight = float(
+                self.query_one("#settings-dreams-topic-weight", Select).value
+                or DREAMS_TOPIC_DEFAULT_WEIGHT
+            )
+        except (QueryError, TypeError, ValueError):
+            weight = float(DREAMS_TOPIC_DEFAULT_WEIGHT)
+        async def _apply_topic_add() -> None:
+            # task-34934: the fsync'd write runs off the loop; the result
+            # copy and pane refresh apply on completion, on the loop.
+            try:
+                await asyncio.to_thread(
+                    dreams_db.upsert_profile_entry,
+                    "topic",
+                    text_value,
+                    weight=weight,
+                    searchable=1,
+                    source="user",
+                )
+            except Exception as error:  # noqa: BLE001 - surfaced in the result row
+                self._settings_dreams_result = f"Topic not added: {error}"
+                self._set_static_text(
+                    "#settings-dreams-result", self._settings_dreams_result
+                )
+                return
+            self._settings_dreams_result = (
+                f"Added '{text_value}' — yours; the cycle never overwrites it."
+            )
+            self._refresh_dreams_pane()
+
+        self.run_worker(
+            _apply_topic_add,
+            exclusive=True,
+            group="settings-dreams-topic-write",
+        )
+
+    @on(Button.Pressed)
+    def handle_dreams_topic_remove_pressed(self, event: Button.Pressed) -> None:
+        """Dispatch per-row topic removal (id-prefix pattern).
+
+        Only ids starting with ``settings-dreams-topic-remove-`` are
+        consumed; every other press passes through untouched for the
+        screen's other handlers.
+        """
+        button_id = str(getattr(event.button, "id", "") or "")
+        if not button_id.startswith("settings-dreams-topic-remove-"):
+            return
+        event.stop()
+        entry_id = getattr(event.button, "dreams_topic_entry_id", None)
+        dreams_db = self._dreams_db()
+        if dreams_db is None or entry_id is None:
+            return
+        async def _apply_topic_remove() -> None:
+            # task-34934: the fsync'd write runs off the loop.
+            try:
+                await asyncio.to_thread(
+                    dreams_db.delete_profile_entry, int(entry_id)
+                )
+            except Exception as error:  # noqa: BLE001 - surfaced in the result row
+                self._settings_dreams_result = f"Topic not removed: {error}"
+                self._set_static_text(
+                    "#settings-dreams-result", self._settings_dreams_result
+                )
+                return
+            self._settings_dreams_result = "Topic removed."
+            self._refresh_dreams_pane()
+
+        self.run_worker(
+            _apply_topic_remove,
+            exclusive=True,
+            group="settings-dreams-topic-write",
+        )
 
     @on(Button.Pressed, "#settings-discover-provider-models")
     def handle_discover_provider_models(self, event: Button.Pressed) -> None:
@@ -29000,6 +32317,13 @@ class SettingsScreen(BaseAppScreen):
             self._model_discovery_selected_model_ids = {
                 str(model_id) for model_id in current_list.selected
             }
+            # TASK-33007.6 (AC#4): each row says in words whether it is
+            # selected; the options keep their order and values.
+            for index, (label, _value, _selected) in enumerate(
+                self._model_discovery_selection_options()
+            ):
+                current_list.replace_option_prompt_at_index(index, label)
+            self._refresh_advanced()
 
     @on(Button.Pressed, "#settings-clear-discovered-provider-models")
     def handle_clear_discovered_provider_models(self, event: Button.Pressed) -> None:
@@ -29026,6 +32350,17 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self._persist_model_catalog_settings()
 
+    @on(Checkbox.Changed, "#settings-session-summary-enabled")
+    @on(Input.Submitted, "#settings-session-summary-duration")
+    @on(Input.Blurred, "#settings-session-summary-duration")
+    def handle_session_summary_committed(
+        self, event: Checkbox.Changed | Input.Submitted | Input.Blurred
+    ) -> None:
+        """Save the quit summary: the checkbox at once, the duration when its
+        field is submitted or left (never per keystroke)."""
+        event.stop()
+        self._persist_session_summary_settings()
+
     @on(Select.Changed, "#settings-permission-summary-mode")
     def handle_permission_summary_mode_changed(self, event: Select.Changed) -> None:
         event.stop()
@@ -29036,8 +32371,8 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self._persist_permission_summary_settings(retry=True)
 
-    @on(Input.Changed, "#settings-permission-summary-provider")
-    def handle_permission_summary_provider_changed(self, event: Input.Changed) -> None:
+    @on(Select.Changed, "#settings-permission-summary-provider")
+    def handle_permission_summary_provider_changed(self, event: Select.Changed) -> None:
         event.stop()
         self._persist_permission_summary_settings()
 
@@ -29120,7 +32455,7 @@ class SettingsScreen(BaseAppScreen):
             self.app.push_screen(
                 ConfirmationDialog(
                     title="Arm raw CLI for this launch",
-                    message="\n\n".join(RAW_CLI_DISCLOSURE_LINES),
+                    message="\n\n".join(RAW_CLI_ARM_DISCLOSURE_LINES),
                     confirm_label="Arm host access",
                     cancel_label="Cancel",
                     confirm_callback=_confirmed_arm,
@@ -29226,7 +32561,9 @@ class SettingsScreen(BaseAppScreen):
             self.app.push_screen(
                 ConfirmationDialog(
                     title="Arm Terminal for this launch",
-                    message="\n\n".join(TERMINAL_DISCLOSURE_LINES),
+                    message="\n\n".join(
+                        _settings_category_symbol("TERMINAL_DISCLOSURE_LINES")
+                    ),
                     confirm_label="Arm full-user Terminal",
                     cancel_label="Cancel",
                     confirm_callback=_confirmed_arm,
@@ -29470,7 +32807,9 @@ class SettingsScreen(BaseAppScreen):
                 )
             candidate = None
 
-        logger.warning("Canvas runtime config generation did not stabilize; failing closed")
+        logger.warning(
+            "Canvas runtime config generation did not stabilize; failing closed"
+        )
         policy = build_canvas_config_policy(
             {"canvas": {"enabled": False, "auto_open_on_create": False}},
             environ={},
@@ -29645,8 +32984,7 @@ class SettingsScreen(BaseAppScreen):
         draft = self._settings_drafts.get(category)
         dirty_keys = set() if draft is None else draft.dirty_keys
         canvas_dirty = bool(
-            dirty_keys
-            & {CANVAS_ENABLED_DRAFT_KEY, CANVAS_AUTO_OPEN_DRAFT_KEY}
+            dirty_keys & {CANVAS_ENABLED_DRAFT_KEY, CANVAS_AUTO_OPEN_DRAFT_KEY}
         )
         raw_cli_dirty = RAW_CLI_PERMITTED_DRAFT_KEY in dirty_keys
         if not raw_cli_dirty and not canvas_dirty:
@@ -29701,41 +33039,25 @@ class SettingsScreen(BaseAppScreen):
             return
         if not allow_text_entry_focus and self._settings_text_entry_has_focus():
             return
-        category = self._active_category_id()
-        # Network sits ABOVE the GUIDED_SETTINGS_MUTATION_CATEGORIES guard on
-        # purpose: the category deliberately bypasses the SettingsDraft
-        # staging machinery (plain `self._network_pending` dict) with this
-        # self-contained validate/save/notify branch, so it must not join
-        # the mutation set -- and without membership the guard below would
-        # return before any category branch is reached.
-        if category is SettingsCategoryId.NETWORK:
-            from .settings_network_defaults import (
-                build_network_save_sections,
-                validate_network_tls,
-            )
-
-            values = self._network_effective_values()
-            validation = validate_network_tls(values)
-            if not validation.valid:
-                self.app.notify(validation.message, severity="error")
-                return
-            section_values = build_network_save_sections(values)
-            saved = SettingsConfigAdapter().save_sections(section_values)
+        if self.active_category == SettingsCategoryId.TOOLS.value:
+            # No draft state: `s` answers with guidance here (ADR-240 A3).
             self.app.notify(
-                "Network TLS setting saved."
-                if saved
-                else "Failed to save Network TLS setting.",
-                severity="information" if saved else "error",
+                "Tools & MCP applies changes immediately — nothing to save."
             )
-            if saved:
-                # Sync the app's in-memory config mapping so the next detail
-                # render (which seeds from _app_config_mapping, not the
-                # runtime config cache) shows the saved value -- same shape
-                # as _apply_appearance_save_result (qodo PR #2223, bug 5).
-                self._app_config_update_target().update(
-                    copy.deepcopy(dict(section_values))
+            return
+        category = self._active_category_id()
+        if category is SettingsCategoryId.HOOKS:
+            self._start_hooks_save()
+            return
+        # A registered panel owns its save (it may bypass the SettingsDraft
+        # machinery, as Network does), so it sits ABOVE the guard below.
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            if registered.commit_model.saves:
+                registered.request_save(self)
+            else:
+                self.app.notify(
+                    self._guided_action_message(category), severity="information"
                 )
-                self._network_pending = {}
             return
         if category is SettingsCategoryId.WEB_SEARCH:
             self.app.run_worker(
@@ -29744,7 +33066,7 @@ class SettingsScreen(BaseAppScreen):
                 exclusive=False,
             )
             return
-        if category not in GUIDED_SETTINGS_MUTATION_CATEGORIES:
+        if not self._category_action_supported(category, "save"):
             self.app.notify(
                 self._guided_action_message(category), severity="information"
             )
@@ -29752,518 +33074,6 @@ class SettingsScreen(BaseAppScreen):
         if category is SettingsCategoryId.PRIVACY_SECURITY:
             self._save_raw_cli_draft()
             return
-        if category is SettingsCategoryId.SPEECH_TTS:
-            try:
-                panel = self.query_one(
-                    "#settings-speech-tts-panel",
-                    SpeechTTSSettingsPanel,
-                )
-            except QueryError:
-                self.app.notify(
-                    "Speech & TTS Settings are not available.",
-                    severity="warning",
-                )
-                return
-            panel.request_save()
-            return
-        if category is SettingsCategoryId.PROVIDERS_MODELS:
-            if self._snapshot_preferences_saving:
-                return
-            if self._snapshot_preferences_dirty():
-                self._snapshot_preferences_saving = True
-                draft = self._settings_drafts.get(category)
-                self.run_worker(
-                    self._save_snapshot_preferences_draft(
-                        self._snapshot_preferences_raw,
-                        self._snapshot_preferences_loaded,
-                        bool(draft and draft.is_dirty),
-                    ),
-                    group="settings-snapshot-save",
-                    exclusive=True,
-                    exit_on_error=False,
-                )
-                return
-            current_provider = str(
-                self._provider_setting_values_mapping().get("provider") or ""
-            ).strip()
-            self._snapshot_provider_api_mode_widget(current_provider)
-            try:
-                values = self._provider_form_values_from_widgets()
-            except ValueError as exc:
-                self._provider_save_result = (
-                    str(exc) or "Model profile values are invalid."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            loaded_values = self._provider_loaded_setting_values()
-            chat_defaults_keys = {"provider", "model"}
-            provider = str(values.get("provider") or "").strip()
-            model = str(values.get("model") or "").strip()
-            endpoint = str(values.get("endpoint") or "").strip()
-            api_key = str(values.get("api_key") or "").strip()
-            credential_env_var = str(values.get("credential_env_var") or "").strip()
-            draft = self._settings_drafts.get(category)
-            provider_key = provider_config_key(provider)
-            if not provider_key:
-                self._provider_save_result = "Provider is required."
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            normalized_api_mode: str | None = None
-            if provider_key == "qwencloud":
-                if self._qwencloud_provider_table_is_malformed(provider):
-                    self._provider_save_result = QWENCLOUD_PROVIDER_TABLE_INVALID_COPY
-                    self._set_static_text(
-                        "#settings-provider-save-result", self._provider_save_result
-                    )
-                    try:
-                        self.query_one("#settings-provider-api-mode", Select).add_class(
-                            "settings-invalid-input"
-                        )
-                    except QueryError:
-                        pass
-                    self.app.notify(self._provider_save_result, severity="error")
-                    return
-                try:
-                    normalized_api_mode = normalize_qwencloud_api_mode(
-                        values.get("api_mode")
-                    )
-                except ChatConfigurationError:
-                    self._provider_save_result = QWENCLOUD_API_MODE_INVALID_COPY
-                    self._set_static_text(
-                        "#settings-provider-save-result", self._provider_save_result
-                    )
-                    try:
-                        self.query_one("#settings-provider-api-mode", Select).add_class(
-                            "settings-invalid-input"
-                        )
-                    except QueryError:
-                        pass
-                    self.app.notify(self._provider_save_result, severity="error")
-                    return
-                values["api_mode"] = normalized_api_mode
-            endpoint_touched = draft is not None and "endpoint" in draft.dirty_keys
-            loaded_endpoint = str(loaded_values.get("endpoint") or "").strip()
-            if (
-                loaded_values.get("provider") != provider
-                and not endpoint_touched
-                and endpoint == loaded_endpoint
-            ):
-                endpoint = self._provider_endpoint_value(provider)
-                values["endpoint"] = endpoint
-                try:
-                    self.query_one(
-                        "#settings-provider-endpoint-value", Input
-                    ).value = endpoint
-                except QueryError:
-                    pass
-            endpoint_validation_error = self._validate_provider_endpoint(endpoint)
-            if endpoint_validation_error:
-                self._provider_save_result = endpoint_validation_error
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(endpoint_validation_error, severity="error")
-                return
-            credential_validation_error = self._validate_credential_env_var(
-                credential_env_var
-            )
-            if credential_validation_error:
-                self._provider_save_result = credential_validation_error
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(credential_validation_error, severity="error")
-                return
-            api_key_validation_error = self._validate_provider_api_key(api_key)
-            if api_key_validation_error:
-                self._provider_save_result = api_key_validation_error
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(api_key_validation_error, severity="error")
-                return
-            dirty_values = {
-                key: value
-                for key, value in values.items()
-                if key in chat_defaults_keys
-                and draft is not None
-                and key in draft.dirty_keys
-                and loaded_values.get(key) != value
-            }
-            dirty_keys = draft.dirty_keys if draft is not None else set()
-            api_mode_draft_key = self._provider_api_mode_draft_key(provider)
-            api_mode_dirty = bool(
-                provider_key == "qwencloud"
-                and draft is not None
-                and api_mode_draft_key in dirty_keys
-                and normalized_api_mode != self._provider_saved_api_mode_value(provider)
-            )
-            selected_profile = self._provider_model_profile(provider, model)
-            model_profile_dirty = any(
-                key in dirty_keys
-                and self._model_profile_field_supported(provider, key)
-                and values.get(key, "") != selected_profile.get(profile_key, "")
-                for key, profile_key in PROVIDER_MODEL_PROFILE_FIELD_KEYS.items()
-            )
-            context_window_dirty = (
-                draft is not None
-                and "model_context_window" in dirty_keys
-                and values.get("model_context_window", "")
-                != loaded_values.get("model_context_window", "")
-            )
-            context_window_reset = bool(
-                draft is not None and draft.values.get("model_context_window_reset")
-            )
-            context_window_dirty = context_window_dirty or context_window_reset
-            provider_section_key, _provider_config = self._provider_config_entry(
-                provider
-            )
-            current_provider_endpoint = self._provider_endpoint_value(provider)
-            current_credential_env_var = self._provider_credential_env_var(provider)
-            api_key_dirty = draft is not None and "api_key" in draft.dirty_keys
-            endpoint_dirty = bool(
-                draft is not None
-                and "endpoint" in draft.dirty_keys
-                and endpoint != current_provider_endpoint
-            )
-            credential_dirty = bool(
-                draft is not None
-                and "credential_env_var" in draft.dirty_keys
-                and credential_env_var != current_credential_env_var
-            )
-            connection_dirty = bool(
-                dirty_values or endpoint_dirty or credential_dirty or api_key_dirty
-            )
-            credential_only_save = bool(
-                (credential_dirty or api_key_dirty)
-                and not dirty_values
-                and not endpoint_dirty
-                and not api_mode_dirty
-                and not model_profile_dirty
-                and not context_window_dirty
-            )
-            provider_return_outcome = (
-                ConversationSettingsReturnOutcome.CREDENTIAL_SAVED
-                if credential_only_save
-                else ConversationSettingsReturnOutcome.PROVIDER_SETTINGS_SAVED
-            )
-            if endpoint_dirty and not provider_key:
-                self._provider_save_result = (
-                    "Provider is required before saving an endpoint."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            if credential_dirty and not provider_key:
-                self._provider_save_result = (
-                    "Provider is required before saving a credential source."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            if api_key_dirty and not provider_key:
-                self._provider_save_result = (
-                    "Provider is required before saving an API key."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            if model_profile_dirty and not model:
-                self._provider_save_result = (
-                    "Model is required before saving a model default profile."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            if context_window_dirty and not model:
-                self._provider_save_result = (
-                    "Model is required before saving its context window."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            if (
-                context_window_dirty
-                and not context_window_reset
-                and not values.get("model_context_window")
-            ):
-                self._provider_save_result = (
-                    "Model context window must be a positive whole number."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            if model_profile_dirty and not provider_key:
-                self._provider_save_result = (
-                    "Provider is required before saving a model default profile."
-                )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-                return
-            retained_api_mode_draft = self._provider_api_mode_draft_snapshot(
-                excluding_provider=provider
-            )
-            if (
-                not dirty_values
-                and not endpoint_dirty
-                and not credential_dirty
-                and not api_key_dirty
-                and not api_mode_dirty
-                and not model_profile_dirty
-                and not context_window_dirty
-            ):
-                self._settings_drafts.pop(category, None)
-                self._restore_provider_api_mode_draft_snapshot(retained_api_mode_draft)
-                self._update_provider_dynamic_widgets()
-                self._update_draft_status_widgets(category)
-                self._provider_save_result = "Provider settings: no changes to save."
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify("No Settings changes to save.", severity="information")
-                return
-            alias_mode_sections = self._qwencloud_alias_mode_sections()
-            qwencloud_mode_requires_canonical_save = bool(
-                api_mode_dirty
-                and normalized_api_mode is not None
-                and (provider_section_key != "qwencloud" or alias_mode_sections)
-            )
-            next_model_defaults = None
-            if model_profile_dirty and provider_key and model:
-                next_model_defaults = self._updated_model_defaults_for_values(
-                    provider,
-                    model,
-                    values,
-                )
-            next_model_capabilities = None
-            delete_model_capabilities_entry = False
-            if context_window_dirty and model:
-                if context_window_reset:
-                    next_model_capabilities = model_context_window_reset_entry(
-                        self._app_config_mapping(), model
-                    )
-                    if next_model_capabilities is None:
-                        delete_model_capabilities_entry = True
-                else:
-                    try:
-                        next_model_capabilities = model_context_window_save_entry(
-                            self._app_config_mapping(),
-                            provider,
-                            model,
-                            values["model_context_window"],
-                        )
-                    except ValueError as exc:
-                        self._provider_save_result = str(exc)
-                        self._set_static_text(
-                            "#settings-provider-save-result",
-                            self._provider_save_result,
-                        )
-                        self.app.notify(self._provider_save_result, severity="error")
-                        return
-
-            tested_identity = (
-                self._provider_current_draft_identity() if connection_dirty else None
-            )
-            setup_mutation = None
-            section_values: dict[str, dict[str, object]] = {}
-            delete_keys: dict[str, list[str]] = {}
-            if connection_dirty:
-                credential_source = self._provider_current_credential_source(provider)
-                try:
-                    setup_mutation = build_provider_setup_mutation(
-                        ProviderSetupDraft(
-                            provider=provider,
-                            model=model,
-                            endpoint=endpoint,
-                            credential_source=credential_source,
-                            credential_revision=getattr(
-                                self, "_provider_credential_revision", 0
-                            ),
-                            draft_generation=getattr(
-                                self, "_provider_draft_generation", 0
-                            ),
-                            credential_value=(
-                                api_key if credential_source == "draft" else None
-                            ),
-                            credential_env_var=(
-                                credential_env_var
-                                if credential_source == "environment"
-                                else None
-                            ),
-                        ),
-                        self._app_config_mapping(),
-                    )
-                except ValueError:
-                    self._provider_save_result = (
-                        "Provider settings are invalid; review the endpoint and model."
-                    )
-                    self._set_static_text(
-                        "#settings-provider-save-result", self._provider_save_result
-                    )
-                    self.app.notify(self._provider_save_result, severity="error")
-                    return
-                section_values = {
-                    section: dict(section_data)
-                    for section, section_data in setup_mutation.section_values.items()
-                }
-                delete_keys = {
-                    section: list(keys)
-                    for section, keys in setup_mutation.delete_keys.items()
-                }
-                provider_section = next(
-                    section
-                    for section in section_values
-                    if section.startswith("api_settings.")
-                )
-            else:
-                provider_section = (
-                    f"api_settings.{provider_section_key or provider_key}"
-                )
-            if api_mode_dirty and normalized_api_mode is not None:
-                mode_section = (
-                    "api_settings.qwencloud"
-                    if qwencloud_mode_requires_canonical_save
-                    else provider_section
-                )
-                section_values.setdefault(mode_section, {})["api_mode"] = (
-                    normalized_api_mode
-                )
-                if qwencloud_mode_requires_canonical_save:
-                    for alias_section in alias_mode_sections:
-                        delete_keys.setdefault(
-                            f"api_settings.{alias_section}", []
-                        ).append("api_mode")
-            if next_model_defaults is not None:
-                section_values.setdefault(provider_section, {})["model_defaults"] = (
-                    next_model_defaults
-                )
-            if next_model_capabilities is not None:
-                section_values.setdefault("model_capabilities.models", {})[model] = (
-                    next_model_capabilities
-                )
-            elif delete_model_capabilities_entry:
-                delete_keys.setdefault("model_capabilities.models", []).append(model)
-
-            normalized_delete_keys = {
-                section: tuple(dict.fromkeys(keys))
-                for section, keys in delete_keys.items()
-                if keys
-            }
-            evidence_store = self._provider_evidence_store()
-            save_lease = (
-                evidence_store.begin_save(tested_identity)
-                if setup_mutation is not None and tested_identity is not None
-                else None
-            )
-            try:
-                mutation_result = persist_provider_settings_atomic(
-                    setup_mutation,
-                    provider=provider,
-                    model=model,
-                    section_values=section_values,
-                    delete_keys=normalized_delete_keys,
-                )
-            except ValueError:
-                mutation_result = ConfigMutationResult(
-                    False,
-                    False,
-                    "before_replace",
-                )
-            evidence_preserved = setup_mutation is None
-            if (
-                setup_mutation is not None
-                and save_lease is not None
-                and tested_identity is not None
-            ):
-                evidence_preserved = evidence_store.rebase_after_save(
-                    tested_identity,
-                    setup_mutation.semantic_identity,
-                    mutation_result,
-                    lease=save_lease,
-                )
-
-            if mutation_result.fully_applied:
-                _apply_sparse_config_mutation_in_memory(
-                    self._app_config_update_target(),
-                    section_values,
-                    normalized_delete_keys,
-                )
-                if (
-                    next_model_capabilities is not None
-                    or delete_model_capabilities_entry
-                ):
-                    reload_capabilities()
-                self._settings_drafts.pop(category, None)
-                self._restore_provider_api_mode_draft_snapshot(retained_api_mode_draft)
-                self._provider_save_result = "Provider settings saved."
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                if not evidence_preserved:
-                    self._mark_provider_test_result_stale()
-                self._sync_provider_credential_widget(provider)
-                self._sync_provider_context_window_widget(provider, model)
-                self._update_provider_dynamic_widgets()
-                self._update_draft_status_widgets(category)
-                conflict_target = self._provider_navigation_conflict_target
-                if conflict_target is not None:
-                    self._provider_navigation_conflict_target = None
-                    self._provider_return_outcome = None
-                    self._navigation_provider = conflict_target.provider
-                    self._navigation_model = conflict_target.model
-                    self._navigation_model_is_explicit = True
-                    self._navigation_field = conflict_target.field
-                    self._apply_navigation_provider_context(
-                        conflict_target.provider,
-                        conflict_target.model,
-                        conflict_target.field,
-                    )
-                elif self._provider_return_target is not None:
-                    self._provider_return_outcome = provider_return_outcome
-                self._update_provider_return_widgets()
-                if self._provider_return_outcome is not None:
-                    self.call_after_refresh(self._focus_provider_return_continuation)
-                self.app.notify(
-                    "Provider and model settings saved.", severity="information"
-                )
-            else:
-                if mutation_result.file_replaced:
-                    self._provider_save_result = (
-                        "Provider settings not fully applied: the file was written, "
-                        "but the app could not reload it. Draft retained; restart "
-                        "before retrying."
-                    )
-                else:
-                    self._provider_save_result = (
-                        "Provider settings not fully applied: the file was not "
-                        "written. Draft retained; check config access and retry."
-                    )
-                self._set_static_text(
-                    "#settings-provider-save-result", self._provider_save_result
-                )
-                self.app.notify(self._provider_save_result, severity="error")
-            return
-
         if category is SettingsCategoryId.STORAGE:
             if not self._category_has_unsaved_changes(category):
                 self.app.notify("No Settings changes to save.", severity="information")
@@ -30285,7 +33095,9 @@ class SettingsScreen(BaseAppScreen):
             )
             self._storage_result = "Storage defaults saving..."
             self._set_static_text("#settings-storage-save-result", self._storage_result)
-            self._settings_save_storage_worker(section_values)
+            self._settings_save_storage_worker(
+                section_values, self._staged_save_snapshot(SettingsCategoryId.STORAGE)
+            )
             return
 
         if category is SettingsCategoryId.LIBRARY_RAG:
@@ -30313,7 +33125,9 @@ class SettingsScreen(BaseAppScreen):
                 self.app.notify("No Settings changes to save.", severity="information")
                 return
             values = self._appearance_current_defaults()
-            validation = validate_appearance_defaults(values)
+            validation = _settings_category_symbol("validate_appearance_defaults")(
+                values
+            )
             if not validation.valid:
                 self._appearance_result = validation.message
                 self._set_static_text(
@@ -30323,7 +33137,9 @@ class SettingsScreen(BaseAppScreen):
                 self._update_draft_status_widgets(category)
                 self.app.notify(validation.message, severity="error")
                 return
-            section_values = build_appearance_save_sections(
+            section_values = _settings_category_symbol(
+                "build_appearance_save_sections"
+            )(
                 self._app_config_mapping(),
                 values,
             )
@@ -30331,7 +33147,10 @@ class SettingsScreen(BaseAppScreen):
             self._set_static_text(
                 "#settings-appearance-save-result", self._appearance_result
             )
-            self._settings_save_appearance_worker(section_values)
+            self._settings_save_appearance_worker(
+                section_values,
+                self._staged_save_snapshot(SettingsCategoryId.APPEARANCE),
+            )
             return
 
         draft = self._settings_drafts.get(category)
@@ -30340,12 +33159,20 @@ class SettingsScreen(BaseAppScreen):
             return
 
         if category is SettingsCategoryId.CONSOLE_BEHAVIOR:
+            from .settings_workflow_policy import (
+                AGENT_SETTING_KEYS,
+                normalize_agent_setting,
+            )
+
             dirty_values = {
                 key: draft.values[key]
-                for key in CONSOLE_BEHAVIOR_SAVE_ORDER
+                for key in (*AGENT_SETTING_KEYS, *CONSOLE_BEHAVIOR_SAVE_ORDER)
                 if key in draft.dirty_keys
             }
             try:
+                for key in AGENT_SETTING_KEYS:
+                    if key in dirty_values:
+                        dirty_values[key] = normalize_agent_setting(key, dirty_values[key])
                 if "user_display_name" in dirty_values:
                     dirty_values["user_display_name"] = normalize_chat_display_name(
                         dirty_values["user_display_name"], blank_means_none=False
@@ -30521,6 +33348,23 @@ class SettingsScreen(BaseAppScreen):
                         merged_background_effects
                     ).to_config()
                 )
+            os_notifications_dirty = any(
+                key.startswith("os_notifications.")
+                and key in CONSOLE_OS_NOTIFICATION_KEYS
+                for key in dirty_values
+            )
+            if os_notifications_dirty:
+                merged_os_notifications = self._loaded_console_os_notifications()
+                for key in CONSOLE_OS_NOTIFICATION_SAVE_ORDER:
+                    if key in dirty_values:
+                        merged_os_notifications[
+                            key.removeprefix("os_notifications.")
+                        ] = bool(dirty_values[key])
+                console_values["os_notifications"] = (
+                    normalize_console_os_notifications(
+                        merged_os_notifications
+                    ).to_config()
+                )
             chat_default_values = {
                 key: value
                 for key, value in dirty_values.items()
@@ -30535,6 +33379,12 @@ class SettingsScreen(BaseAppScreen):
                 dict(console_values),
                 dict(chat_default_values),
                 workbench_scope_fallback,
+                {
+                    key: dirty_values[key]
+                    for key in AGENT_SETTING_KEYS
+                    if key in dirty_values
+                },
+                self._staged_save_snapshot(SettingsCategoryId.CONSOLE_BEHAVIOR),
             )
             return
 
@@ -30549,6 +33399,15 @@ class SettingsScreen(BaseAppScreen):
             return
         if not allow_text_entry_focus and self._settings_text_entry_has_focus():
             return
+        if self.active_category == SettingsCategoryId.TOOLS.value:
+            # The pane-held `r` binding wins while focus is inside the pane;
+            # this branch keeps the advertised key working when focus is
+            # outside it (e.g. on the category rail) -- force-reload the
+            # workbench (ADR-240), not the draft revert path.
+            pane = self._tools_hub_pane()
+            if pane:
+                pane.refresh_now()
+            return
         category = self._active_category_id()
         if category is SettingsCategoryId.PRIVACY_SECURITY and getattr(
             self, "_raw_cli_save_pending", False
@@ -30557,42 +33416,20 @@ class SettingsScreen(BaseAppScreen):
                 "Raw CLI unlock save is still in progress.", severity="warning"
             )
             return
-        if (
-            category is SettingsCategoryId.PROVIDERS_MODELS
-            and self._snapshot_preferences_unavailable
-            and not self._category_has_unsaved_changes(category)
-        ):
-            self.run_worker(
-                self._revert_snapshot_preferences(),
-                group="settings-snapshot-revert",
-                exclusive=True,
-                exit_on_error=False,
-            )
-            return
         if category is SettingsCategoryId.WEB_SEARCH:
             self._web_search_model().capture_pending_input()
         if category is SettingsCategoryId.ADVANCED_CONFIG:
-            self.query_one(AdvancedConfigPanel).request_replacement("revert")
+
+            self.query_one(
+                _settings_category_symbol("AdvancedConfigPanel")
+            ).request_replacement("revert")
             return
-        if category is SettingsCategoryId.SPEECH_TTS:
-            try:
-                panel = self.query_one(
-                    "#settings-speech-tts-panel",
-                    SpeechTTSSettingsPanel,
-                )
-            except QueryError:
-                self.app.notify(
-                    "Speech & TTS Settings are not available.",
-                    severity="warning",
-                )
-                return
-            if not panel.has_unsaved_changes():
-                self.app.notify(
-                    "No Settings changes to revert.",
-                    severity="information",
-                )
-                return
-            self.run_worker(panel.revert_to_saved(), exclusive=False)
+        if (registered := CATEGORY_PANELS.get(category)) is not None:
+            # The panel owns its revert, and any confirmation it needs.
+            if registered.commit_model.reverts:
+                registered.revert(self)
+            else:
+                self.app.notify(NO_CHANGES_TO_REVERT_COPY, severity="information")
             return
         if category is SettingsCategoryId.IMAGE_GENERATION:
             # Unlike THEME/SPLASH_SCREEN/INTERNAL_PROMPTS below (which have
@@ -30637,12 +33474,27 @@ class SettingsScreen(BaseAppScreen):
                 "Return to the active profile to revert.", severity="warning"
             )
             return
-        if not self._category_has_unsaved_changes(category):
-            self.app.notify("No Settings changes to revert.", severity="information")
+        if (
+            not self._category_action_supported(category, "revert")
+            or not self._category_has_unsaved_changes(category)
+        ):
+            self.app.notify(NO_CHANGES_TO_REVERT_COPY, severity="information")
             return
-        # ADR-031 rule 3 (task-1340): revert discards every staged edit in
-        # the category, so a destructive single-letter key needs a
-        # confirmation guard before anything is thrown away.
+        self._confirm_category_revert(category, lambda: self._revert_category(category))
+
+    def _confirm_category_revert(
+        self, category: SettingsCategoryId, discard: Callable[[], None]
+    ) -> None:
+        """Ask before ``r`` discards the category's unsaved edits.
+
+        ADR-299 rule 3 (task-1340): revert discards every staged edit in the
+        category, so a destructive single-letter key needs a confirmation
+        guard before anything is thrown away.
+
+        Args:
+            category: The category whose edits would go.
+            discard: Discards them once confirmed.
+        """
         summary = self._category_summary_by_id(category)
 
         async def _confirmed_revert() -> None:
@@ -30650,7 +33502,7 @@ class SettingsScreen(BaseAppScreen):
             # revert already cleared the draft must not re-revert (which
             # would double the "changes reverted" toast).
             if self._category_has_unsaved_changes(category):
-                self._revert_category(category)
+                discard()
 
         self.app.push_screen(
             ConfirmationDialog(
@@ -30663,10 +33515,31 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _revert_category(self, category: SettingsCategoryId) -> None:
-        """Discard a dirty category's staged edits (post-confirmation)."""
+        """Discard a dirty category's staged edits (post-confirmation).
+
+        Raises:
+            ValueError: For a category served by a registered panel; its
+                ``revert`` owns the discard (popping the draft here would
+                toast "reverted" without repainting its widgets).
+        """
+        if category in CATEGORY_PANELS:
+            raise ValueError(f"{category} reverts through its registered panel")
+        if category is SettingsCategoryId.HOOKS:
+            if not self._hooks_saving:
+
+                async def reload_hooks() -> None:
+                    await self._load_hooks_settings(reset=True)
+
+                self.run_worker(
+                    reload_hooks, group="settings-hooks-load", exclusive=True
+                )
+            return
         if category is SettingsCategoryId.WEB_SEARCH:
+
             try:
-                panel = self.query_one(WebSearchSettingsPanel)
+                panel = self.query_one(
+                    _settings_category_symbol("WebSearchSettingsPanel")
+                )
             except QueryError:
                 self._web_search_model().revert()
             else:
@@ -30704,94 +33577,76 @@ class SettingsScreen(BaseAppScreen):
             self._sync_canvas_widgets()
             self._sync_raw_cli_widgets()
             self._update_draft_status_widgets(category)
-        elif category is SettingsCategoryId.PROVIDERS_MODELS:
-            from ...Widgets.select_values import assign_select_value
-
-            self.run_worker(
-                self._revert_snapshot_preferences(),
-                group="settings-snapshot-revert",
-                exclusive=True,
-                exit_on_error=False,
-            )
-            values = self._provider_setting_values()
-            try:
-                provider = str(values["provider"])
-                self._syncing_provider_selection = True
-                try:
-                    revert_select = self.query_one("#settings-provider-value", Select)
-                    # task-15740: prevent the posted echo the flag misses.
-                    with revert_select.prevent(Select.Changed):
-                        # TASK-32533: same catalog-vs-composed-options
-                        # disagreement as `_sync_provider_manual_widget`; a
-                        # refusal needs no handling here because the
-                        # `_sync_provider_manual_widget` call below falls the
-                        # select back to the manual spelling.
-                        assign_select_value(
-                            revert_select,
-                            self._provider_select_value_for_provider(provider),
-                        )
-                finally:
-                    self._syncing_provider_selection = False
-                self._sync_provider_manual_widget(provider)
-                self.query_one("#settings-model-value", Input).value = str(
-                    values["model"]
-                )
-                endpoint_input = self.query_one(
-                    "#settings-provider-endpoint-value", Input
-                )
-                endpoint_input.value = str(values["endpoint"])
-                endpoint_input.placeholder = self._provider_endpoint_placeholder(
-                    provider
-                )
-                api_key_input = self.query_one("#settings-provider-api-key", Input)
-                self._set_provider_api_key_input_value(
-                    api_key_input,
-                    str(values.get("api_key") or ""),
-                )
-                api_key_input.placeholder = self._provider_api_key_placeholder(provider)
-                credential_input = self.query_one(
-                    "#settings-provider-credential-env-var",
-                    Input,
-                )
-                credential_input.value = str(values["credential_env_var"])
-                credential_input.placeholder = self._provider_credential_placeholder(
-                    provider
-                )
-                for draft_key in PROVIDER_MODEL_PROFILE_FIELD_KEYS:
-                    profile_value = values[draft_key]
-                    selector = f"#settings-{draft_key.replace('_', '-')}"
-                    if draft_key in MODEL_PROFILE_SELECT_FIELD_KEYS:
-                        select = self.query_one(selector, Select)
-                        if draft_key == "model_profile_streaming":
-                            select.value = self._streaming_select_value(profile_value)
-                        else:
-                            select.value = self._select_option_value(
-                                profile_value,
-                                CLOSED_ENUM_SELECT_OPTIONS[
-                                    PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
-                                ],
-                            )
-                    else:
-                        self.query_one(
-                            selector,
-                            Input,
-                        ).value = self._profile_input_value(profile_value)
-                self._sync_provider_context_window_widget(
-                    provider, str(values["model"])
-                )
-            except QueryError:
-                pass
-            self._provider_save_result = (
-                "Provider settings reverted to last loaded values."
-            )
-            self._set_static_text(
-                "#settings-provider-save-result", self._provider_save_result
-            )
-            self._update_provider_dynamic_widgets()
-            self._update_draft_status_widgets(category)
         else:
             self._update_draft_status_widgets(category)
+        if category is self._active_category_id():
+            self._scroll_impact_pane_to_field_guide(category)  # rows above it went
         self.app.notify("Settings category changes reverted.", severity="information")
+
+    def _test_provider_settings(self) -> None:
+        """Providers & Models' ``t``: test the draft's readiness, probing when it can."""
+        live_probe_url = self._provider_live_probe_base_url()
+        detail, summary, passed = self._provider_readiness_test_report()
+        provider = self._provider_widget_value()
+        readiness = get_provider_readiness(
+            provider,
+            self._provider_test_staged_config(provider),
+            background_credentials=True,
+        )
+        key_check = not live_probe_url and self._provider_key_check_applies(
+            provider
+        )
+        unavailable = (
+            self._provider_key_check_unavailable(provider, readiness)
+            if key_check and readiness.ready
+            else None
+        )
+        if unavailable is not None:
+            self._show_provider_key_check_unavailable(unavailable)
+            return
+        if key_check:
+            # TASK-33005.4 (ADR-012 amendment 2026-09-26): the endpoint a
+            # send would use for this draft ("" lets the provider's own
+            # resolver name it, e.g. an engine preset's default).
+            live_probe_url = (
+                effective_provider_endpoint(
+                    provider_config_key(provider),
+                    str(
+                        self._provider_current_draft_values().get("endpoint") or ""
+                    ).strip(),
+                    self._provider_config(provider),
+                )
+                or ""
+            )
+        # task-191 / TASK-33005.4 (AC#11): a configured provider is
+        # listed even before a model is chosen -- that is how a first
+        # run finds one.
+        if readiness.ready and (live_probe_url or key_check):
+            identity = self._provider_current_draft_identity()
+            token = None
+            if identity is not None:
+                try:
+                    token = self._provider_evidence_store().begin(identity)
+                except ValueError:
+                    identity = None
+            self._provider_test_result = self._provider_readiness_test_report(
+                checking=True
+            )[0]
+            self._update_provider_test_result()
+            self._provider_endpoint_probe_worker(
+                live_probe_url,
+                provider_config_key(self._provider_widget_value()),
+                identity,
+                token,
+                getattr(self, "_provider_test_draft_generation", 0),
+                key_check=key_check,
+            )
+            return
+        self._provider_test_result = detail
+        self._update_provider_test_result()
+        self.app.notify(
+            summary, severity="information" if passed else "warning", markup=False
+        )
 
     def action_settings_test_category(
         self, *, allow_text_entry_focus: bool = False
@@ -30800,38 +33655,22 @@ class SettingsScreen(BaseAppScreen):
             return
         if not allow_text_entry_focus and self._settings_text_entry_has_focus():
             return
-        if self._active_category_id() is SettingsCategoryId.PROVIDERS_MODELS:
-            detail, summary, passed = self._provider_readiness_test_report()
-            probe_base_url = self._provider_live_probe_base_url() if passed else ""
-            if probe_base_url:
-                # task-191: readiness passed for a URL-based provider; run a
-                # short live probe in a worker and fold it into the toast.
-                self._provider_test_result = (
-                    f"{detail} | model listing checking | generation not tested"
-                )
-                self._update_provider_test_result()
-                identity = self._provider_current_draft_identity()
-                token = None
-                if identity is not None:
-                    try:
-                        token = self._provider_evidence_store().begin(identity)
-                    except ValueError:
-                        identity = None
-                self._provider_endpoint_probe_worker(
-                    probe_base_url,
-                    provider_config_key(self._provider_widget_value()),
-                    detail,
-                    summary,
-                    identity,
-                    token,
-                )
-                return
-            self._provider_test_result = detail
-            self._update_provider_test_result()
+        if self.active_category == SettingsCategoryId.TOOLS.value:
+            # The pane-held `t` binding wins while focus is inside the pane;
+            # this branch keeps the advertised key working outside it (e.g.
+            # the rail), not the stub toast (ADR-240, test_settings_tools_hub).
+            pane = self._tools_hub_pane()
+            if pane:
+                pane.test_selected_tool()
+            return
+        if not self._category_action_supported(self._active_category_id(), "test"):
             self.app.notify(
-                summary,
-                severity="information" if passed else "warning",
+                "No test action is available for this Settings category yet.",
+                severity="warning",
             )
+            return
+        registered = CATEGORY_PANELS.get(self._active_category_id())
+        if registered is not None and registered.test(self):
             return
         if self._active_category_id() is SettingsCategoryId.DIAGNOSTICS:
             self._diagnostics_validation_result = "Config validation: running"
@@ -30873,22 +33712,16 @@ class SettingsScreen(BaseAppScreen):
                 self._update_draft_status_widgets(SettingsCategoryId.APPEARANCE)
                 self.app.notify(validation.message, severity="error")
                 return
-            values = self._appearance_current_defaults()
-            preview_applied = False
-            try:
-                setattr(self.app_instance, "theme", str(values.default_theme))
-                preview_applied = True
-            except Exception:
-                preview_applied = False
+            # TASK-32948: the theme was the only runtime-applied value; it is
+            # now tried in Settings > Theme, so this is a validity check only.
             self._appearance_result = (
-                "Appearance preview applied for this session only."
-                if preview_applied
-                else "Appearance preview unavailable in this runtime; Save persists defaults."
+                "Appearance defaults are valid; Save persists them. "
+                "Try themes in Settings ▸ Theme."
             )
             self._set_static_text(
                 "#settings-appearance-save-result", self._appearance_result
             )
-            self.app.notify("Appearance preview complete.", severity="information")
+            self.app.notify("Appearance check complete.", severity="information")
             return
         if self._active_category_id() is SettingsCategoryId.LIBRARY_RAG:
             # UX review item 8: 't test category' previously fell all the
@@ -30932,23 +33765,35 @@ class SettingsScreen(BaseAppScreen):
         """
         if not allow_text_entry_focus and self._settings_text_entry_has_focus():
             return
-        if self._active_category_id() is SettingsCategoryId.PERSONAL_CONTEXT:
+        if self.active_category == SettingsCategoryId.TOOLS.value:
+            # The pane-held `a` binding wins while focus is inside the pane;
+            # this branch keeps the advertised key working when focus is
+            # outside it (e.g. on the category rail) -- open the hub's
+            # Add-server form (ADR-240), not the RAG set-active flow.
+            pane = self._tools_hub_pane()
+            if pane:
+                pane.add_server()
+            return
+        if self._category_action_supported(self._active_category_id(), "add_record"):
             self._dispatch_personal_context_action("add_record")
             return
-        if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
+        if not self._category_action_supported(self._active_category_id(), "set_active"):
             return
         self._trigger_library_rag_profile_set_active()
+
+    async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
+        """Forward runtime-backend changes to the Tools & MCP pane (ADR-240)."""
+        if (pane := self._tools_hub_pane()) is not None:
+            pane.handle_runtime_backend_change(runtime_backend)
 
     def _dispatch_personal_context_action(self, action_name: str) -> None:
         """Route a category-scoped shortcut to the mounted profile panel."""
 
-        if self._active_category_id() is not SettingsCategoryId.PERSONAL_CONTEXT:
+        if not self._category_action_supported(self._active_category_id(), action_name):
             return
         panel_class = _personal_context_settings_panel_class()
         try:
-            panel = self.query_one(
-                "#personal-context-settings-panel", panel_class
-            )
+            panel = self.query_one("#personal-context-settings-panel", panel_class)
         except QueryError:
             return
         action = getattr(panel, f"action_{action_name}", None)
@@ -30982,7 +33827,7 @@ class SettingsScreen(BaseAppScreen):
         """
         if not allow_text_entry_focus and self._settings_text_entry_has_focus():
             return
-        if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
+        if not self._category_action_supported(self._active_category_id(), "clone"):
             return
         self._trigger_library_rag_profile_clone()
 
@@ -30998,7 +33843,7 @@ class SettingsScreen(BaseAppScreen):
         """
         if not allow_text_entry_focus and self._settings_text_entry_has_focus():
             return
-        if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
+        if not self._category_action_supported(self._active_category_id(), "backfill"):
             return
         self._trigger_library_rag_index_backfill()
 
@@ -31006,8 +33851,11 @@ class SettingsScreen(BaseAppScreen):
     def _save_console_behavior_values(
         console_values: Mapping[str, object],
         chat_default_values: Mapping[str, object],
+        agents_values: Mapping[str, object] | None = None,
     ) -> bool:
         section_values = {}
+        if agents_values:
+            section_values["agents"] = dict(agents_values)
         if console_values:
             section_values["console"] = dict(console_values)
         if chat_default_values:
@@ -31133,38 +33981,33 @@ class SettingsScreen(BaseAppScreen):
                             "Library reader layout refresh failed after settings save."
                         )
 
+    def _staged_save_snapshot(self, category: SettingsCategoryId) -> dict[str, object]:
+        from ..Settings_Modules.staged_save_ack import capture_staged_values
+
+        return capture_staged_values(self, category)
+
     def _apply_appearance_save_result(
         self,
         saved: bool,
         section_values: Mapping[str, object],
+        submitted: Mapping[str, object] | None = None,
     ) -> None:
-        if saved:
-            self._app_config_update_target().update(copy.deepcopy(dict(section_values)))
-            self._signal_console_appearance_refresh()
-            self._signal_library_reader_layout_refresh()
-            self._settings_drafts.pop(SettingsCategoryId.APPEARANCE, None)
-            self._appearance_result = "Appearance defaults saved."
-            self._set_static_text(
-                "#settings-appearance-save-result", self._appearance_result
-            )
-            self._sync_appearance_widgets()
-            self.app.notify("Appearance defaults saved.", severity="information")
-            return
-        self._appearance_result = "Failed to save Appearance defaults."
-        self._set_static_text(
-            "#settings-appearance-save-result", self._appearance_result
-        )
-        self.app.notify(self._appearance_result, severity="error")
+        from ..Settings_Modules.staged_save_ack import apply_appearance_save_result
+
+        apply_appearance_save_result(self, saved, section_values, submitted)
 
     @work(exclusive=True, group="settings-save-appearance", thread=True)
     def _settings_save_appearance_worker(
-        self, section_values: Mapping[str, object]
+        self,
+        section_values: Mapping[str, object],
+        submitted: Mapping[str, object] | None = None,
     ) -> None:
         saved = self._save_appearance_sections(section_values)
         self.app.call_from_thread(
             self._apply_appearance_save_result,
             saved,
             dict(section_values),
+            submitted,
         )
 
     def _save_library_rag_category(self, action):
@@ -31205,7 +34048,6 @@ class SettingsScreen(BaseAppScreen):
         self._confirm_reindex_then_save(
             values, pending_activate, _definition_action=action
         )
-        return
 
     def _confirm_reindex_then_save(
         self,
@@ -31543,30 +34385,24 @@ class SettingsScreen(BaseAppScreen):
         self,
         saved: bool,
         section_values: Mapping[str, object],
+        submitted: Mapping[str, object] | None = None,
     ) -> None:
-        if saved:
-            self._app_config_update_target().update(copy.deepcopy(dict(section_values)))
-            self._settings_drafts.pop(SettingsCategoryId.STORAGE, None)
-            self._storage_result = (
-                "Storage defaults saved. Restart Chatbook to use saved paths."
-            )
-            self._set_static_text("#settings-storage-save-result", self._storage_result)
-            self._sync_storage_widgets()
-            self.app.notify("Storage defaults saved.", severity="information")
-            return
-        self._storage_result = "Failed to save Storage defaults."
-        self._set_static_text("#settings-storage-save-result", self._storage_result)
-        self.app.notify(self._storage_result, severity="error")
+        from ..Settings_Modules.staged_save_ack import apply_storage_save_result
+
+        apply_storage_save_result(self, saved, section_values, submitted)
 
     @work(exclusive=True, group="settings-save-storage", thread=True)
     def _settings_save_storage_worker(
-        self, section_values: Mapping[str, object]
+        self,
+        section_values: Mapping[str, object],
+        submitted: Mapping[str, object] | None = None,
     ) -> None:
         saved = self._save_storage_sections(section_values)
         self.app.call_from_thread(
             self._apply_storage_save_result,
             saved,
             dict(section_values),
+            submitted,
         )
 
     def _apply_console_behavior_save_result(
@@ -31575,52 +34411,22 @@ class SettingsScreen(BaseAppScreen):
         console_values: Mapping[str, object],
         chat_default_values: Mapping[str, object],
         workbench_scope_fallback: bool = False,
+        agents_values: Mapping[str, object] | None = None,
+        submitted: Mapping[str, object] | None = None,
     ) -> None:
-        if saved:
-            normalized_console_values = dict(console_values)
-            if "background_effects" in normalized_console_values:
-                self._console_settings()["background_effects"] = dict(
-                    normalized_console_values["background_effects"]
-                )
-                normalized_console_values = {
-                    key: value
-                    for key, value in normalized_console_values.items()
-                    if key != "background_effects"
-                }
-            self._console_settings().update(normalized_console_values)
-            self._chat_defaults().update(chat_default_values)
-            if "background_effects" in console_values:
-                self._signal_console_appearance_refresh()
-            if "user_display_name" in chat_default_values:
-                self._signal_console_identity_refresh()
-            self._settings_drafts.pop(SettingsCategoryId.CONSOLE_BEHAVIOR, None)
-            rail_result = (
-                f"Rail labels: {self._console_rail_label_style_name(loaded=True)}. "
-                "Return to Console to see the change."
-            )
-            if workbench_scope_fallback:
-                self._console_behavior_result = (
-                    f"Console behavior settings saved. {rail_result} "
-                    f"{CONSOLE_BACKGROUND_WORKBENCH_UNAVAILABLE_COPY}"
-                )
-            else:
-                self._console_behavior_result = (
-                    f"Console behavior settings saved. {rail_result}"
-                )
-            self._console_behavior_saved_this_session = True
-            self._sync_console_behavior_widgets()
-            self.app.notify("Console behavior settings saved.", severity="information")
-            return
-        self._console_behavior_result = (
-            "Failed to save Console behavior settings. Your draft is still here; "
-            "the active rail-label style is still "
-            f"{self._console_rail_label_style_name(loaded=True)}. Try again."
+        from ..Settings_Modules.staged_save_ack import (
+            apply_console_behavior_save_result,
         )
-        self._set_static_text(
-            "#settings-console-behavior-result",
-            self._console_behavior_result,
+
+        apply_console_behavior_save_result(
+            self,
+            saved,
+            console_values,
+            chat_default_values,
+            workbench_scope_fallback,
+            agents_values,
+            submitted,
         )
-        self.app.notify("Failed to save Console behavior settings.", severity="error")
 
     @work(exclusive=True, group="settings-save-console-behavior", thread=True)
     def _settings_save_console_behavior_worker(
@@ -31628,20 +34434,29 @@ class SettingsScreen(BaseAppScreen):
         console_values: Mapping[str, object],
         chat_default_values: Mapping[str, object],
         workbench_scope_fallback: bool = False,
+        agents_values: Mapping[str, object] | None = None,
+        submitted: Mapping[str, object] | None = None,
     ) -> None:
         # An admitted write may finish after Settings has been unmounted.
         # Retain its host before blocking; the detached screen has no app parent.
         host = self.app
-        saved = self._save_console_behavior_values(console_values, chat_default_values)
+        saved = self._save_console_behavior_values(
+            console_values, chat_default_values, agents_values
+        )
         host.call_from_thread(
             self._apply_console_behavior_save_result,
             saved,
             dict(console_values),
             dict(chat_default_values),
             workbench_scope_fallback,
+            agents_values,
+            submitted,
         )
 
     def _sync_console_behavior_widgets(self) -> None:
+        from .settings_workflow_policy import sync_agent_policies
+
+        sync_agent_policies(self)
         self._console_capture_policy = runtime_capture_policy()
         try:
             self.query_one(
@@ -31730,74 +34545,42 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             pass
         try:
-            self._syncing_console_paste_toggle = True
-            try:
-                self.query_one(
-                    "#settings-console-collapse-large-pastes-toggle", Checkbox
-                ).value = self._collapse_large_pastes_enabled()
-            finally:
-                self._syncing_console_paste_toggle = False
+            self.query_one("#settings-console-paste-panel").sync_values(
+                enabled=self._collapse_large_pastes_enabled(),
+                threshold=str(self._paste_collapse_threshold_value()),
+            )
         except QueryError:
             pass
         try:
-            self._syncing_console_threshold = True
-            try:
-                self.query_one(
-                    "#settings-console-paste-collapse-threshold", Input
-                ).value = str(self._paste_collapse_threshold_value())
-            finally:
-                self._syncing_console_threshold = False
-        except QueryError:
-            pass
-        try:
-            self._syncing_console_max_parallel_runs = True
-            try:
-                self.query_one(
-                    "#settings-console-max-parallel-runs", Input
-                ).value = str(self._console_max_parallel_runs_value())
-            finally:
-                self._syncing_console_max_parallel_runs = False
+            control = self.query_one("#settings-console-max-parallel-runs", Input)
+            with control.prevent(Input.Changed):
+                control.value = str(self._console_max_parallel_runs_value())
         except QueryError:
             pass
         for budget_field in AGENT_BUDGET_FIELDS:
             try:
-                self._syncing_console_agent_budget = True
-                try:
-                    self.query_one(f"#{budget_field.widget_id}", Input).value = str(
-                        self._agent_budget_value(budget_field)
-                    )
-                finally:
-                    self._syncing_console_agent_budget = False
+                self._sync_console_input(
+                    self.query_one(f"#{budget_field.widget_id}", Input),
+                    str(self._agent_budget_value(budget_field)),
+                )
             except QueryError:
                 pass
         self._refresh_agent_budget_hints()
         try:
-            self._syncing_console_tool_result_display_chars = True
-            try:
-                self.query_one(
-                    "#settings-console-tool-result-display-chars", Input
-                ).value = str(self._tool_result_display_chars_value())
-            finally:
-                self._syncing_console_tool_result_display_chars = False
+            self._sync_console_input(
+                self.query_one("#settings-console-tool-result-display-chars", Input),
+                str(self._tool_result_display_chars_value()),
+            )
         except QueryError:
             pass
-        try:
-            self._syncing_console_sidechat = True
+        for key in ("sidechat_model", "sidechat_prompt_template"):
             try:
-                self.query_one(
-                    "#settings-console-sidechat-model", Input
-                ).value = self._console_input_value(
-                    self._console_behavior_value("sidechat_model")
+                self._sync_console_input(
+                    self.query_one(f"#settings-console-{key.replace('_', '-')}", Input),
+                    self._console_input_value(self._console_behavior_value(key)),
                 )
-                self.query_one(
-                    "#settings-console-sidechat-prompt-template", Input
-                ).value = self._console_input_value(
-                    self._console_behavior_value("sidechat_prompt_template")
-                )
-            finally:
-                self._syncing_console_sidechat = False
-        except QueryError:
-            pass
+            except QueryError:
+                pass
         self._syncing_console_context_memory = True
         try:
             context_selects = {
@@ -31886,10 +34669,12 @@ class SettingsScreen(BaseAppScreen):
         self._syncing_console_defaults = True
         try:
             try:
-                self.query_one(
-                    "#settings-console-default-streaming", Checkbox
-                ).value = coerce_bool_setting(
-                    self._console_behavior_value("streaming"), True
+                self.query_one("#settings-console-default-streaming", Select).value = (
+                    "true"
+                    if coerce_bool_setting(
+                        self._console_behavior_value("streaming"), True
+                    )
+                    else "false"
                 )
             except QueryError:
                 pass
@@ -31902,8 +34687,11 @@ class SettingsScreen(BaseAppScreen):
                     pass
             for selector, (enum_key, value) in select_values.items():
                 try:
-                    self.query_one(selector, Select).value = self._select_option_value(
-                        value, CLOSED_ENUM_SELECT_OPTIONS[enum_key]
+                    # Only an exact option is shown (TASK-33007.7).
+                    self.query_one(selector, Select).value = (
+                        value
+                        if value in CLOSED_ENUM_SELECT_OPTIONS[enum_key]
+                        else Select.NULL
                     )
                 except QueryError:
                     pass
@@ -31944,6 +34732,25 @@ class SettingsScreen(BaseAppScreen):
                 pass
         finally:
             self._syncing_console_background_effects = False
+        self._syncing_console_os_notifications = True
+        try:
+            for key, selector in (
+                ("enabled", "#settings-console-os-notifications-enabled"),
+                ("run_finished", "#settings-console-os-notifications-run-finished"),
+                ("run_failed", "#settings-console-os-notifications-run-failed"),
+                (
+                    "needs_approval",
+                    "#settings-console-os-notifications-needs-approval",
+                ),
+            ):
+                try:
+                    self.query_one(selector, Checkbox).value = (
+                        self._console_os_notification_value(key)
+                    )
+                except QueryError:
+                    pass
+        finally:
+            self._syncing_console_os_notifications = False
         self._set_static_text(
             "#settings-console-behavior-result", self._console_behavior_result_text()
         )
@@ -31959,12 +34766,7 @@ class SettingsScreen(BaseAppScreen):
         self._refresh_character_expression_motion_help()
         self._syncing_appearance_defaults = True
         try:
-            try:
-                self.query_one("#settings-appearance-theme", Select).value = str(
-                    values["default_theme"]
-                )
-            except QueryError:
-                pass
+            self._refresh_appearance_theme_summary()
             try:
                 self.query_one(
                     "#settings-appearance-palette-theme-limit", Input
@@ -32101,12 +34903,13 @@ class SettingsScreen(BaseAppScreen):
             and isinstance(focused, (Input, TextArea))
             and not self._category_search_has_focus()
         ):
-            # task-1560: Esc releases field focus so the footer's advertised
-            # "Esc, s save category" chain is true for EVERY text-entry
-            # field -- previously only the filter input handled Esc, so
-            # keys after Esc kept feeding the field (the critique's silent
-            # no-op trap, one level deeper).
-            self.set_focus(None)
+            # task-1560: Esc releases field focus, so the footer's "Esc, s save
+            # category" chain holds for EVERY text field, not just the filter.
+            self.set_focus(None)  # no DescendantFocus follows, so reset here
+            self._update_focus_help(None)  # its focus-help line (task-2835)
+            self._active_settings_field_id = None  # TASK-33007.11: nor its guide
+            for k in ("provider", "appearance", "storage", "rag", "console_behavior"):
+                getattr(self, f"_refresh_{k}_field_guidance")()  # off-category: no-op
             self._register_footer_shortcuts()
             event.stop()
             event.prevent_default()
@@ -32125,6 +34928,13 @@ class SettingsScreen(BaseAppScreen):
                 event.stop()
                 event.prevent_default()
                 return
+        if event.key == "escape" and focused is None and self._theme_editor_shown():
+            # R26 / spec §6: with field focus already released (task-1560
+            # above), Esc leaves the editor exactly like "Back to themes".
+            self.query_one("#settings-theme-back", Button).press()
+            event.stop()
+            event.prevent_default()
+            return
         if event.key == "tab":
             if focused is None or getattr(focused, "has_class", lambda *_: False)(
                 "nav-button"
@@ -32168,3 +34978,67 @@ class SettingsScreen(BaseAppScreen):
                 self._select_category(category_value, restore_focus=True)
                 event.stop()
                 event.prevent_default()
+
+
+# Category exports stay lazy, with explicit assignments retaining their patch points.
+
+
+def _settings_category_symbol(name: str) -> Any:
+    "Resolve a category symbol while preserving explicit module patch points."
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
+
+
+def __getattr__(name: str) -> Any:
+    """Keep category imports lazy and retain their exact exported identities."""
+    from .settings_category_exports import resolve_category_symbol
+
+    return resolve_category_symbol(name)
+
+
+if TYPE_CHECKING:
+    from ...Terminal.contracts import (
+        TERMINAL_DISCLOSURE_LINES,  # noqa: F401 -- lazy static export
+    )
+    from ...Widgets.settings_agents_panel import (
+        AgentsSettingsPanel,  # noqa: F401 -- lazy static export
+    )
+    from ...Widgets.settings_image_gen_panel import ImageGenSettingsPanel
+    from ...Widgets.settings_image_gen_panel import (
+        _key_source_line as _image_gen_key_source_line,  # noqa: F401 -- lazy static export
+    )
+    from ...Widgets.settings_image_gen_panel import (
+        _secret_placeholder as _image_gen_secret_placeholder,  # noqa: F401 -- lazy static export
+    )
+    from ...Widgets.settings_splash_screen_viewer import (
+        SettingsSplashScreenViewer,  # noqa: F401 -- lazy static export
+    )
+    from ...Widgets.settings_video_gen_panel import VideoGenSettingsPanel
+    from .settings_appearance_defaults import (
+        SettingsAppearanceDefaults,
+        build_appearance_save_sections,  # noqa: F401 -- lazy static export
+        load_appearance_defaults,  # noqa: F401 -- lazy static export
+        validate_appearance_defaults,  # noqa: F401 -- lazy static export
+    )
+    from .settings_privacy_security import (
+        SettingsPrivacyPosture,
+        build_privacy_posture_rows,  # noqa: F401 -- lazy static export
+        build_settings_privacy_posture,  # noqa: F401 -- lazy static export
+        env_var_summary,  # noqa: F401 -- lazy static export
+        safe_skill_trust_status,  # noqa: F401 -- lazy static export
+        skill_trust_display,  # noqa: F401 -- lazy static export
+    )
+    from .settings_provider_view_model import (
+        CustomEndpointReferenceStore,
+        ProviderPickerGroup,
+        SettingsOverviewPresentation,
+        build_entry_edit_mutation,  # noqa: F401 -- lazy static export
+        build_provider_picker_groups,  # noqa: F401 -- lazy static export
+        build_settings_overview,  # noqa: F401 -- lazy static export
+        configured_provider_keys,  # noqa: F401 -- lazy static export
+        conversations_referencing_endpoint,  # noqa: F401 -- lazy static export
+        convert_slot_to_named_endpoint,  # noqa: F401 -- lazy static export
+        detach_and_delete_entry,  # noqa: F401 -- lazy static export
+        provider_picker_summary,  # noqa: F401 -- lazy static export
+    )

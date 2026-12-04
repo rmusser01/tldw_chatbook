@@ -17,10 +17,86 @@
 #   text-error, block-cursor-blurred-background, input-selection-background,
 #   footer-key-foreground, ...) DO override, and are gated for readability by
 #   Tests/UI/test_theme_contrast.py.
+# - TASK-33003.6: `GUARD_VARIABLES` are the app's own such names
+#   (`$ds-grid-line`/`$ds-column-line`/`$ds-control-edge` -> BOUNDARY_VARIABLE, `Button:focus`
+#   -> FOCUS_FILL_VARIABLE, the active top tab's outline -> ACTIVE_EDGE_VARIABLE),
+#   so EVERY theme must carry them (an undefined
+#   `$name` fails the stylesheet parse). ensure_readable_text_hues sets them
+#   on the shipped, built-in and user-theme load paths, and
+#   ThemeVariableDefaultsMixin supplies them for any theme that skipped it.
+# - TASK-38229: `CARET_VARIABLES` (Textual's `input-cursor-background` /
+#   `input-cursor-foreground`) are generated names too; the guard pins them
+#   per theme where the caret Textual paints falls under WCAG 1.4.11 on a
+#   focused field's fill. Zero CSS bytes: no sheet names them.
+import contextlib
+import copy
+import dataclasses
+import re
 from pathlib import Path
 
 from textual.theme import BUILTIN_THEMES, Theme
 from textual.color import Color
+from textual.css.constants import VALID_STYLE_FLAGS
+
+
+#: Longest slice of untrusted file text (a key or value) quoted in a message.
+PREVIEW_CHARS = 40
+
+#: The picker's id for an unreadable saved file: ``unreadable:<stem>``.
+UNREADABLE_ID_PREFIX = "unreadable:"
+
+#: Qodo 4104047299 / 4109320402: prefixes no saved theme may use. Apply
+#: registers the working palette as ``custom_<name>`` (process-only), and the
+#: picker lists a broken file as ``unreadable:<stem>``; a saved theme with
+#: either prefix would be hidden by, or hide, those.
+RESERVED_THEME_PREFIXES = ("custom_", UNREADABLE_ID_PREFIX)
+RESERVED_NAME_RULE = "names starting with 'custom_' or 'unreadable:' are reserved"
+
+
+def is_reserved_theme_name(name: str) -> bool:
+    """Whether ``name`` starts with a prefix the app keeps for itself.
+
+    Args:
+        name: A theme name, already stripped.
+
+    Returns:
+        True for ``custom_...`` and ``unreadable:...`` names.
+    """
+    return name.startswith(RESERVED_THEME_PREFIXES)
+
+
+_HEX_COLOUR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
+
+
+def is_hex_colour(value: object) -> bool:
+    """Whether ``value`` is a colour a theme file may hold (R41).
+
+    ``#RGB``, ``#RRGGBB`` and ``#RRGGBBAA`` are the only colours a theme file
+    or the editor's colour fields accept; ``#RRGGBBAA`` is what the editor
+    writes for a translucent colour (``Color.hex``).
+
+    Args:
+        value: Any parsed TOML value.
+
+    Returns:
+        True only for a ``str`` in one of those three forms.
+    """
+    return isinstance(value, str) and _HEX_COLOUR.fullmatch(value) is not None
+
+
+#: The base colours a theme file's ``[colors]`` may set (R32).
+THEME_COLOUR_KEYS = (
+    "primary",
+    "secondary",
+    "accent",
+    "warning",
+    "error",
+    "success",
+    "background",
+    "surface",
+    "panel",
+    "foreground",
+)
 
 
 # Helper to convert string dicts to Theme objects
@@ -30,36 +106,88 @@ def create_theme_from_dict(name: str, theme_dict: dict) -> Theme:
         if key == "dark":
             theme_args[key] = bool(value)
         # All other color keys are assumed to be color strings
-        elif key in [
-            "primary",
-            "secondary",
-            "accent",
-            "warning",
-            "error",
-            "success",
-            "background",
-            "surface",
-            "panel",
-            "foreground",
-        ]:
+        elif key in THEME_COLOUR_KEYS:
             try:
                 # Ensure value is a string before parsing, though it should be from the dict
                 theme_args[key] = Color.parse(str(value))
-            except Exception as e:
-                print(
-                    f"Warning: Could not parse color '{value}' for key '{key}' in theme '{name}'. Error: {e}"
-                )
-                # Fallback to a default color or skip if parsing fails
-                # For example, Color.parse("red") or continue
+            except Exception:  # noqa: BLE001 - skipped; file data is hex-checked first (R41)
+                from loguru import logger
+
+                logger.debug(f"Theme {printable(name)!r}: skipping unparseable colour {key!r}")
         else:  # For any other variables Textual's Theme constructor might support (e.g., 'variables' dict)
             theme_args[key] = value
     return ensure_readable_text_hues(Theme(**theme_args))
 
 
-#: Generated text tints the Console rail paints ordinary text with
-#: (TASK-31429: `$ds-active-fg` -> text-primary, `$ds-value-fg` -> text-accent).
-_READABLE_TEXT_HUES = ("text-primary", "text-accent")
+#: Generated text tints the app paints ordinary text with (TASK-31429:
+#: `$ds-active-fg` -> text-primary, `$ds-value-fg` -> text-accent). TASK-32947
+#: adds the three status tints: the Settings > Theme card labels Save / Reset /
+#: Delete with them, and the only other consumers are Textual's own text uses
+#: (syntax highlighting, flat buttons, `$ds-status-error-readable`), so pinning
+#: them can only raise contrast -- 21 themes failed AA on text-success, 27 on
+#: text-warning (textual-light among them), 5 built-ins on text-error.
+_READABLE_TEXT_HUES = (
+    "text-primary",
+    "text-accent",
+    "text-success",
+    "text-warning",
+    "text-error",
+)
 _AA_RATIO = 4.5
+
+#: TASK-33003.6: the colour grid lines and control edges paint with. No tcss
+#: defines it, so the theme's entry paints (mechanism note above).
+BOUNDARY_VARIABLE = "tldw-boundary"
+#: WCAG 1.4.11: component boundaries need 3:1 against adjacent colours.
+_NON_TEXT_RATIO = 3.0
+#: TASK-33003.6 AC#4: a focused default Button's fill (components/_buttons.tcss).
+#: The house focus tint ($block-cursor-blurred-background, primary at 30%)
+#: sat closer to a $panel card than the resting $surface fill on 14 themes.
+FOCUS_FILL_VARIABLE = "tldw-focus-fill"
+#: task-31284's floor: a focus fill shifts the pane it sits on at least 1.25x.
+_FOCUS_SHIFT = 1.25
+#: TASK-33641.1: the active top tab's outline (components/_navigation.tcss),
+#: 3:1 on the tab's $primary-darken-1 fill. $primary, which painted it,
+#: measured 1.19 to 1.34:1 there on every theme.
+ACTIVE_EDGE_VARIABLE = "tldw-active-edge"
+#: The names the guard generates that no tcss defines and the tcss references.
+GUARD_VARIABLES = (BOUNDARY_VARIABLE, FOCUS_FILL_VARIABLE, ACTIVE_EDGE_VARIABLE)
+
+#: TASK-38229 (WCAG 1.4.11): the caret Textual paints in every Input and
+#: TextArea (textual/widgets/_input.py `&>.input--cursor`): a block in
+#: CARET_BLOCK_VARIABLE with the letter under it in CARET_INK_VARIABLE. Both
+#: are generated names no tcss defines, so a theme's entry paints (mechanism
+#: note above); Textual defaults them to the theme's $foreground and
+#: $background, never measured against the fill a focused field takes here
+#: (components/_forms.tcss `Input:focus`: $ds-input-focus-bg, the house tint
+#: over the pane). On dev the block was under 3:1 on 7 of the 89 measurable
+#: themes (pastel_dreams 1.77:1 on $panel) and the letter under it under
+#: 4.5:1 on 4 (pastel_dreams 2.53:1); ensure_readable_text_hues fixes both.
+CARET_BLOCK_VARIABLE = "input-cursor-background"
+CARET_INK_VARIABLE = "input-cursor-foreground"
+CARET_VARIABLES = (CARET_BLOCK_VARIABLE, CARET_INK_VARIABLE)
+#: Textual's `Input:focus` tints the focused field's fill 5% toward $foreground
+#: (`background-tint: $foreground 5%`), applied to the fill colour before it
+#: composites over the pane (textual/widget.py `_get_styles_background`).
+_FOCUS_TEXT_TINT = 0.05
+
+#: Review finding #3: ensure_readable_text_hues records the keys it wrote on
+#: the Theme under this attribute. A key a theme set by hand (22 shipped
+#: themes set text-error) is not in it, so the editor keeps that one.
+_PINNED_ATTR = "_tldw_pinned_text_hues"
+
+
+def pinned_text_hues(theme: Theme) -> set[str]:
+    """The keys the guard generated for ``theme`` (text-* hues, GUARD_VARIABLES).
+
+    Args:
+        theme: A theme that may have passed through
+            ``ensure_readable_text_hues``.
+
+    Returns:
+        The generated variable names; empty when none were pinned.
+    """
+    return set(getattr(theme, _PINNED_ATTR, ()))
 
 
 def _relative_luminance(color: Color) -> float:
@@ -80,59 +208,463 @@ def _contrast_ratio(a: Color, b: Color) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def ensure_readable_text_hues(theme: Theme) -> Theme:
-    """Pin ``text-primary`` / ``text-accent`` to AA-readable values in place.
+def _clears(color: Color, surfaces: list[Color], ratio: float) -> bool:
+    return all(_contrast_ratio(color, s) >= ratio for s in surfaces)
 
-    Textual derives both as a 66% tint of the theme's contrast text toward
-    the hue; on mid-tone palettes (20 of the 70 shipped themes, and any
-    pastel a user saves from Settings ▸ Theme) that lands below 4.5:1 on the
-    theme's own surfaces. Where it does, blend further toward the text pole
-    (white on dark surfaces, black on light) until both ``surface`` and
-    ``panel`` clear AA. These are GENERATED names no tcss defines, so the
-    ``variables`` entry is honoured (mechanism note atop this module); an
-    explicit per-theme entry is left alone. Themes whose colours cannot be
-    resolved (ANSI palettes) are returned untouched.
+
+def _blend_until(color: Color, poles: tuple[Color, ...], ok, steps: int = 20) -> Color | None:
+    """The first step from ``color`` (itself first) toward any of ``poles`` that ``ok`` accepts."""
+    for step in range(steps + 1):
+        for pole in poles:
+            candidate = color.blend(pole, step / steps)
+            if ok(candidate):
+                return candidate
+    return None
+
+
+def _blend_to_floor(color: Color, pole: Color, surfaces: list[Color], ratio: float) -> str:
+    """The first 5% step from ``color`` (itself first) toward ``pole`` clearing ``ratio``."""
+    found = _blend_until(color, (pole,), lambda c: _clears(c, surfaces, ratio))
+    return (found or pole).hex
+
+
+def _parse(value: object) -> Color:
+    """``Color.parse``, plus '<colour> NN%' (Textual's own themes use it), as its CSS paints it."""
+    suffixed = _ALPHA_SUFFIX.fullmatch(str(value))
+    if suffixed is None:
+        return Color.parse(value)
+    return Color.parse(suffixed[1]).multiply_alpha(int(suffixed[2]) / 100)
+
+
+def _measured(key: str, generated: dict, defaults: dict) -> Color:
+    """``generated[key]``, or Textual's own value when the theme's entry has no colour ('auto NN%')."""
+    try:
+        return _parse(generated[key])
+    except Exception:  # noqa: BLE001 - an unmeasurable entry counts as absent
+        return _parse(defaults[key])
+
+
+def _ink(value: object, background: Color) -> Color:
+    """Text colour ``value`` painted on ``background``; 'auto NN%' is Textual's contrast pole."""
+    words = str(value).split()
+    if words and words[0] == "auto":
+        alpha = float(words[1].rstrip("%")) / 100 if len(words) > 1 else 1.0
+        return background + background.get_contrast_text(alpha)
+    return background + _parse(value)
+
+
+def _focus_fill(
+    variables: dict, generated: dict, defaults: dict, surface: Color, panel: Color
+) -> str | None:
+    """A focused default button's fill, or None when the theme's own entry holds.
+
+    It must sit at least as far from a $panel card as the resting $surface
+    fill does, shift a $surface pane by _FOCUS_SHIFT, and keep the focus
+    label AA on both (`Button:focus` drops Textual's 5% $foreground tint).
+    The house tint is kept where it holds; otherwise the tint composited on
+    panel moves toward white or black, whichever clears first.
+    """
+    text = generated["text"]  # the theme's entry, else Textual's
+    try:
+        _ink(text, panel)
+    except Exception:  # noqa: BLE001 - a text style has no colour: counts as absent
+        text = defaults["text"]
+    rest = _contrast_ratio(surface, panel)
+
+    def holds(fill: object) -> bool:
+        try:
+            painted = _parse(fill)
+        except Exception:  # noqa: BLE001 - absent or unmeasurable entry
+            return False
+        on_panel, on_surface = panel + painted, surface + painted
+        return (
+            _contrast_ratio(on_panel, panel) >= rest
+            and _contrast_ratio(on_surface, surface) >= _FOCUS_SHIFT
+            and all(
+                _contrast_ratio(_ink(text, bg), bg) >= _AA_RATIO
+                for bg in (on_panel, on_surface)
+            )
+        )
+
+    if holds(variables.get(FOCUS_FILL_VARIABLE)):
+        return None
+    house = _measured("block-cursor-blurred-background", generated, defaults)
+    if holds(house):
+        return house.hex
+    start = panel + house
+    found = _blend_until(start, (Color(255, 255, 255), Color(0, 0, 0)), holds, steps=40)
+    return (found or start).hex
+
+
+def _paints(value: object) -> bool:
+    """Whether ``value`` paints a colour: not transparent, not the terminal's default."""
+    try:
+        color = _parse(value)
+    except Exception:  # noqa: BLE001 - absent, 'auto NN%', a text style
+        return False
+    return color.a > 0 and color.ansi != -1
+
+
+def _opaque(value: object) -> Color | None:
+    try:
+        color = Color.parse(str(value))
+    except Exception:  # noqa: BLE001 - "auto 50%" etc. cannot be measured
+        return None
+    return color if color.a == 1 else None
+
+
+def _caret(generated: dict, defaults: dict, surfaces: list[Color], pole: Color) -> dict[str, str]:
+    """The caret entries ``theme`` needs, or {} when the ones it paints read.
+
+    TASK-38229. The block (CARET_BLOCK_VARIABLE) sits on a focused field's
+    fill: the house focus tint ($ds-input-focus-bg, the theme's
+    ``block-cursor-blurred-background``), tinted _FOCUS_TEXT_TINT toward
+    ``foreground`` as Textual's `Input:focus` does, over each pane fields
+    lay on (``surface``, ``panel``, ``background``). The block is kept where
+    it clears 3:1 (WCAG 1.4.11) on every one of them, else blended toward
+    white or black, whichever first clears; the theme's own entry, where it
+    has one, is the start. The letter under it (CARET_INK_VARIABLE) is kept
+    where it reads at 4.5:1 on the block, else blended toward the pole that
+    reads better on the block (one of them always clears 4.5:1).
+
+    Args:
+        generated: The theme's generated table, its own entries included.
+        defaults: Textual's table for the same theme without its entries.
+        surfaces: The theme's opaque ``surface`` and ``panel``.
+        pole: White on dark surfaces, black on light; the fallback block.
+
+    Returns:
+        The entries to pin, by variable name; empty when nothing changes.
+    """
+    tint = _measured("block-cursor-blurred-background", generated, defaults)
+    text = _measured("foreground", generated, defaults).with_alpha(_FOCUS_TEXT_TINT)
+    panes = list(surfaces)
+    background = _opaque(generated.get("background"))
+    if background is not None:
+        panes.append(background)
+    fills = [pane + tint.tint(text) for pane in panes]
+    white, black = Color(255, 255, 255), Color(0, 0, 0)
+    entries: dict[str, str] = {}
+    block = _measured(CARET_BLOCK_VARIABLE, generated, defaults)
+    if not _clears(block, fills, _NON_TEXT_RATIO):
+        found = _blend_until(block, (white, black), lambda c: _clears(c, fills, _NON_TEXT_RATIO))
+        block = found or pole
+        entries[CARET_BLOCK_VARIABLE] = block.hex
+    ink = _measured(CARET_INK_VARIABLE, generated, defaults)
+    if _contrast_ratio(ink, block) < _AA_RATIO:
+        ink_pole = white if _contrast_ratio(white, block) >= _contrast_ratio(black, block) else black
+        entries[CARET_INK_VARIABLE] = _blend_to_floor(ink, ink_pole, [block], _AA_RATIO)
+    return entries
+
+
+def ensure_readable_text_hues(theme: Theme) -> Theme:
+    """Pin the ``text-*`` tints to AA and the boundary colour to 3:1, in place.
+
+    Textual derives the text tints (_READABLE_TEXT_HUES) as a 66% tint of
+    the theme's contrast text toward the hue; on mid-tone palettes (20 of
+    the 70 shipped themes, and any pastel a user saves from Settings ▸
+    Theme) that lands below 4.5:1 on the theme's own surfaces. Where it
+    does, blend further toward the text pole (white on dark surfaces, black
+    on light) until both ``surface`` and ``panel`` clear AA. These are
+    GENERATED names no tcss defines, so the ``variables`` entry is honoured
+    (mechanism note atop this module); an explicit per-theme entry is left
+    alone.
+
+    TASK-33003.6: ``BOUNDARY_VARIABLE`` (grid lines, control edges) starts
+    from the theme's own entry or ``surface-lighten-2`` and blends the same
+    way until it clears 3:1 (WCAG 1.4.11) on both surfaces; an explicit
+    entry below that floor is replaced. ``FOCUS_FILL_VARIABLE`` is the house
+    focus tint wherever that keeps a focused default button at least as far
+    from its card as at rest (``_focus_fill``). TASK-33641.1:
+    ``ACTIVE_EDGE_VARIABLE`` (the active top tab's outline) starts from the
+    theme's own entry or ``primary`` and blends toward white or black,
+    whichever first reaches 3:1 on the tab's ``primary-darken-1`` fill.
+    TASK-38229: the caret's block (``CARET_BLOCK_VARIABLE``) and the letter
+    under it (``CARET_INK_VARIABLE``) are pinned by ``_caret`` only where
+    the ones the theme paints fall under 3:1 on a focused field's fill or
+    4.5:1 on the block; a theme whose caret already reads keeps it.
+    Themes whose surfaces cannot be resolved (ANSI palettes, an 'auto NN%'
+    surface) still get all three, because the tcss references them: the first
+    of the old values (``surface-lighten-2``, the focus tint, ``primary``) and
+    Textual's ANSI ``border-blurred`` and ``ansi-background`` that paints a
+    colour (Qodo #2937).
+    The entries the guard reads (``text``, the focus tint,
+    ``surface-lighten-2``) are measured as Textual paints them, the
+    '<colour> NN%' form included; one with no colour to measure ('auto NN%'
+    on a background, a text style) counts as absent (Task 6 review round 2).
 
     Args:
         theme: The theme to adjust; mutated and returned for chaining.
 
     Returns:
-        The same theme, with readable entries added to ``variables`` as needed.
+        The same theme, with the generated entries added to ``variables``.
     """
-    try:
+    variables = dict(theme.variables or {})
+    pinned = set(getattr(theme, _PINNED_ATTR, ()))
+    generated: dict = {}
+    defaults: dict = {}
+    surfaces: list[Color] = []
+    # A surface with no hex ('auto 50%', ANSI) keeps the generated values.
+    with contextlib.suppress(Exception):
         generated = theme.to_color_system().generate()
+        # Textual's values, for a name the theme set to something unmeasurable.
+        defaults = dataclasses.replace(theme, variables={}).to_color_system().generate()
         surfaces = [Color.parse(generated[key]) for key in ("surface", "panel")]
-    except Exception:  # noqa: BLE001 - ANSI/transparent palettes have no hex to measure
-        return theme
-    if any(surface.a < 1 for surface in surfaces):
+    if not surfaces or any(surface.a < 1 for surface in surfaces):
+        # First source that paints: the old ones, then Textual's ANSI resting
+        # edge and hover fill (an ANSI palette's old ones are transparent and
+        # the terminal's own background). Nothing paints only when Textual
+        # cannot generate the theme, and then it cannot apply it either.
+        sources = (
+            ("surface-lighten-2", "border-blurred"),
+            ("block-cursor-blurred-background", "ansi-background"),
+            ("primary",),
+        )
+        for name, keys in zip(GUARD_VARIABLES, sources):
+            if name not in variables:
+                values = (table.get(key) for key in keys for table in (generated, defaults))
+                variables[name] = next(filter(_paints, values), "transparent")
+                pinned.add(name)
+        theme.variables = variables
+        setattr(theme, _PINNED_ATTR, frozenset(pinned))
         return theme
     dark_surface = sum(s.brightness for s in surfaces) / len(surfaces) < 0.5
     pole = Color(255, 255, 255) if dark_surface else Color(0, 0, 0)
-    variables = dict(theme.variables or {})
     for token in _READABLE_TEXT_HUES:
         if token in variables:
             continue
         color = Color.parse(generated[token])
-        if all(_contrast_ratio(color, s) >= _AA_RATIO for s in surfaces):
+        if _clears(color, surfaces, _AA_RATIO):
             continue
-        for step in range(1, 21):
-            candidate = color.blend(pole, step / 20)
-            if all(_contrast_ratio(candidate, s) >= _AA_RATIO for s in surfaces):
-                variables[token] = candidate.hex
-                break
-        else:
-            variables[token] = pole.hex
+        pinned.add(token)
+        variables[token] = _blend_to_floor(color, pole, surfaces, _AA_RATIO)
+    edge = _opaque(variables.get(BOUNDARY_VARIABLE))
+    if edge is None or not _clears(edge, surfaces, _NON_TEXT_RATIO):
+        start = edge or surfaces[0] + _measured("surface-lighten-2", generated, defaults)
+        pinned.add(BOUNDARY_VARIABLE)
+        variables[BOUNDARY_VARIABLE] = _blend_to_floor(start, pole, surfaces, _NON_TEXT_RATIO)
+    fill = _focus_fill(variables, generated, defaults, *surfaces)
+    if fill is not None:
+        pinned.add(FOCUS_FILL_VARIABLE)
+        variables[FOCUS_FILL_VARIABLE] = fill
+    tab = surfaces[0] + _measured("primary-darken-1", generated, defaults)
+
+    def outlines(color: Color) -> bool:
+        return _contrast_ratio(color, tab) >= _NON_TEXT_RATIO
+
+    outline = _opaque(variables.get(ACTIVE_EDGE_VARIABLE))
+    if outline is None or not outlines(outline):
+        start = outline or surfaces[0] + _measured("primary", generated, defaults)
+        # White or black always clears 3:1 on any fill, so a step is found.
+        found = _blend_until(start, (Color(255, 255, 255), Color(0, 0, 0)), outlines)
+        pinned.add(ACTIVE_EDGE_VARIABLE)
+        variables[ACTIVE_EDGE_VARIABLE] = (found or pole).hex
+    for name, value in _caret(generated, defaults, surfaces, pole).items():
+        pinned.add(name)
+        variables[name] = value
     theme.variables = variables
+    setattr(theme, _PINNED_ATTR, frozenset(pinned))
     return theme
+
+
+def theme_variable_defaults(theme: Theme) -> dict[str, str]:
+    """The GUARD_VARIABLES values ``theme`` gets from the guard, without mutating it.
+
+    Args:
+        theme: Any theme, guarded or not.
+
+    Returns:
+        A mapping of each guard-generated variable name to its value.
+    """
+    probe = ensure_readable_text_hues(copy.copy(theme))
+    return {name: probe.variables[name] for name in GUARD_VARIABLES}
+
+
+class ThemeVariableDefaultsMixin:
+    """App mixin: the unconditional fallback for the guard's names (ruling 15).
+
+    Textual fills any variable the current theme lacks from
+    ``get_theme_variable_defaults``, so a theme registered without passing
+    ensure_readable_text_hues (a plugin, a bare ``Theme()``) gets the guard's
+    values instead of failing the stylesheet parse on apply.
+    """
+
+    def get_theme_variable_defaults(self) -> dict[str, str]:
+        """Textual's defaults, plus the guard's names for the current theme."""
+        return {
+            **super().get_theme_variable_defaults(),  # type: ignore[misc]
+            **theme_variable_defaults(self.current_theme),  # type: ignore[attr-defined]
+        }
+
+
+_VARIABLE_NAME = re.compile(r"[a-z0-9-]+")
+_TEXT_STYLES = frozenset({"bold", "italic", "underline", "reverse", "strike", "dim", "none"})
+_ALPHA_SUFFIX = re.compile(r"(.+) (\d{1,3})%")
+_GENERATED = Theme(name="_", primary="#000000").to_color_system().generate()
+#: TASK-33003.16: Textual's CSS takes 'auto NN%' as a text colour only; as a
+#: background or a border colour it is a stylesheet error. The names Textual
+#: itself sets to auto (text, text-muted, link-color, ...) are safe wherever
+#: a stylesheet uses them, and a name no stylesheet knows paints nothing.
+#: Every other name Textual generates, and the guard's own, drops auto. That is
+#: a safe superset: about 20 of them are only ever a text or scrollbar colour
+#: (footer-key-foreground, scrollbar, ...) and could paint it, but a list by
+#: use needs a scan of every stylesheet, and a miss is a crash at startup
+#: (this app paints text-primary as a fill and as a border).
+_NO_AUTO_NAMES = frozenset(GUARD_VARIABLES) | {
+    name for name, value in _GENERATED.items() if not str(value).startswith("auto")
+}
+#: TASK-33003.16 AC#4: the names Textual generates as a text style (link-style,
+#: block-cursor-text-style, ...) take no colour, and every other generated
+#: name, and the guard's own, takes no text style: `color: bold` and
+#: `link-style: #ff0000` are stylesheet errors too.
+_STYLE_NAMES = frozenset(
+    name for name, value in _GENERATED.items() if set(str(value).split()) <= VALID_STYLE_FLAGS
+)
+_COLOUR_NAMES = (frozenset(GUARD_VARIABLES) | _GENERATED.keys()) - _STYLE_NAMES
+
+
+def _is_safe_variable_value(name: str, value: object) -> bool:
+    # Color.parse accepts "#fff\n"; nothing non-printable is a CSS value.
+    if not isinstance(value, str) or not value or not value.isprintable():
+        return False
+    words = value.split(" ")
+    if all(word in _TEXT_STYLES for word in words):
+        # Textual takes `none` on its own only: "none bold" or "none none"
+        # ends the app when the style paints (StyleValueError).
+        return name not in _COLOUR_NAMES and (words == ["none"] or "none" not in words)
+    if name in _STYLE_NAMES:
+        return False
+    match = _ALPHA_SUFFIX.fullmatch(value)
+    if match and match.group(1) == "auto":
+        return name not in _NO_AUTO_NAMES
+    try:
+        Color.parse(match.group(1) if match else value)
+    except Exception:  # noqa: BLE001 - anything unparseable is dropped
+        return False
+    return True
+
+
+def sanitize_theme_variables(variables: object, source: str) -> dict[str, str]:
+    """Keep only ``[variables]`` entries Textual's CSS tokenizer can take.
+
+    Review finding #1: Textual tokenizes theme variables on the CSS refresh
+    AFTER ``app.theme = ...`` returns, so a value such as
+    ``"red; } Screen { display: none"`` or a bare number escapes every
+    try/except and kills the app (every launch, if it is the default theme).
+    Kept: lowercase-hyphen names whose value is a colour (optionally
+    ``" NN%"``), space-separated text-style keywords (``none`` only on its
+    own), or ``"auto NN%"`` on a
+    name that can take it (TASK-33003.16: not one a stylesheet may paint as
+    a background, ``_NO_AUTO_NAMES``). A value of the wrong kind for a name
+    Textual generates is dropped too: a text style on a colour name
+    (``_COLOUR_NAMES``), a colour on a text-style name (``_STYLE_NAMES``).
+
+    Args:
+        variables: The raw ``[variables]`` table from a theme file.
+        source: The file name, for the warning (never a full user path).
+
+    Returns:
+        The safe entries; every dropped one is logged as a warning.
+    """
+    from loguru import logger
+
+    if not isinstance(variables, dict):
+        return {}
+    safe: dict[str, str] = {}
+    for key, value in variables.items():
+        if isinstance(key, str) and _VARIABLE_NAME.fullmatch(key) and _is_safe_variable_value(key, value):
+            safe[key] = value
+        else:
+            # Name only (truncated), never the value: file content must not
+            # reach the persistent log verbatim.
+            logger.warning(f"Theme {printable(source)}: dropping invalid variable {str(key)[:PREVIEW_CHARS]!r}")
+    return safe
+
+
+def printable(text: object) -> str:
+    """``text`` with every non-printable character replaced by ``?`` (R39).
+
+    TOML ``\\u001b`` escapes yield real control characters; echoed into a
+    notice, card or title they reach the terminal (an OSC 52 clipboard
+    write, a reset). ``escape_markup`` does not remove them.
+    """
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+_DARK_FALSE = frozenset({"false", "0", "no", "off"})
+
+
+def theme_file_dark(value: object) -> bool:
+    """A theme file's ``[theme].dark``: R31, ``dark = "false"`` is light.
+
+    Args:
+        value: The raw ``[theme].dark`` value.
+
+    Returns:
+        A real bool as given; False for the strings false/0/no/off (any
+        case, surrounding space ignored); True for anything else, the
+        default.
+    """
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().casefold() not in _DARK_FALSE
+
+
+def theme_from_file_data(data: dict, fallback_name: str, file_label: str) -> Theme:
+    """Build a Theme from one saved theme file's parsed TOML.
+
+    Args:
+        data: The parsed file (``[theme] name/dark``, ``[colors]``, optional
+            ``[variables]``).
+        fallback_name: The name used when ``[theme].name`` is missing (the
+            file stem).
+        file_label: The file name, for the variable sanitiser's log line.
+
+    Returns:
+        The theme, as the startup loader registers it.
+
+    Raises:
+        ValueError: ``[colors]`` holds a key that is not a base colour or a
+            value that is not ``#RGB``/``#RRGGBB``/``#RRGGBBAA`` (R41), the name has
+            control characters (R39), or the name is reserved
+            (``is_reserved_theme_name``).
+            R32: ``variables``/``dark`` are real ``Theme`` arguments, so they
+            used to pass and then crash ``to_color_system().generate()``.
+    """
+    meta = data.get("theme", {}) or {}
+    raw_name = str(meta.get("name") or fallback_name)
+    if not raw_name.isprintable():
+        raise ValueError("name has control characters")  # R39
+    name = raw_name.strip() or fallback_name
+    if is_reserved_theme_name(name):
+        raise ValueError("reserved name")
+    colors = dict(data.get("colors", {}) or {})
+    for key, value in colors.items():
+        if key not in THEME_COLOUR_KEYS:
+            raise ValueError(f"{printable(str(key)[:PREVIEW_CHARS])} is not a theme colour")
+        # R41: create_theme_from_dict skips an unparseable colour, so an
+        # ESC-laden secondary used to load and reach Edit's colour Input.
+        if not is_hex_colour(value):
+            raise ValueError(f"invalid colour '{printable(key)}'")
+    colors["dark"] = theme_file_dark(meta.get("dark", True))
+    # TASK-32940: extra colour variables the editor carried over.
+    variables = sanitize_theme_variables(data.get("variables", {}) or {}, file_label)
+    if variables:
+        colors["variables"] = variables
+    return create_theme_from_dict(name, colors)
 
 
 def load_user_themes(themes_dir: str | Path) -> list[Theme]:
     """Read every ``*.toml`` under ``themes_dir`` into Theme objects.
 
-    The Settings theme editor writes ``[theme] name/dark`` + ``[colors]``.
+    The Settings theme editor writes ``[theme] name/dark`` + ``[colors]``
+    and, when the palette has any, ``[variables]``.
     Unreadable files, and files without the primary colour Textual requires,
     are skipped with a warning so one bad file cannot block startup
-    (TASK-31250).
+    (TASK-31250). So is a file that is not a regular single-link file (a
+    symlink, dangling symlink or hard link): R43, the same rule the Settings
+    listing and the backup layer apply, so startup never registers a theme
+    the picker shows as unreadable.
 
     Args:
         themes_dir: Directory holding the saved theme files (normally the
@@ -143,8 +675,12 @@ def load_user_themes(themes_dir: str | Path) -> list[Theme]:
     Returns:
         The successfully parsed themes, in file-name order.
     """
+    import stat
+
     import toml
     from loguru import logger
+
+    from ...Backup_Recovery.settings_file_participants import NOT_REGULAR
 
     themes: list[Theme] = []
     root = Path(themes_dir)
@@ -152,16 +688,15 @@ def load_user_themes(themes_dir: str | Path) -> list[Theme]:
         return themes
     for path in sorted(root.glob("*.toml")):
         try:
-            data = toml.load(path)
-            meta = data.get("theme", {}) or {}
-            name = str(meta.get("name") or path.stem).strip() or path.stem
-            colors = dict(data.get("colors", {}) or {})
-            colors["dark"] = bool(meta.get("dark", True))
-            themes.append(create_theme_from_dict(name, colors))
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                logger.warning(f"Skipping user theme {printable(path.name)}: {NOT_REGULAR}")
+                continue
+            themes.append(theme_from_file_data(toml.load(path), path.stem, path.name))
         except Exception as exc:  # noqa: BLE001 - one bad file must not block startup
             # Only the file name: the themes directory is a user path and this
             # warning reaches the persistent log (path-privacy policy).
-            logger.warning(f"Skipping unreadable user theme {path.name}: {exc}")
+            logger.warning(f"Skipping unreadable user theme {printable(path.name)}: {printable(exc)}")
     return themes
 
 
@@ -1936,7 +2471,8 @@ del _shipped_theme
 # textual-light's text-accent among them, and it is the only light theme in
 # the app's hard-coded list. The guard is idempotent and leaves an explicit
 # per-theme `variables` entry alone, so running it over shared Theme objects
-# is safe; ANSI palettes have no hex to measure and are returned untouched.
+# is safe; ANSI palettes have no hex to measure and get only the
+# GUARD_VARIABLES fallbacks the tcss needs.
 for _builtin_theme in BUILTIN_THEMES.values():
     ensure_readable_text_hues(_builtin_theme)
 del _builtin_theme

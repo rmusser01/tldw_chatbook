@@ -60,6 +60,8 @@ BUILTIN_TOOL_NAMES = [
     "create_note",
     "search_notes",
     "list_characters",
+    "create_character",
+    "update_character",
     "get_conversation_history",
     "export_conversation",
 ]
@@ -199,6 +201,9 @@ def _compose_server(
         "local_tools_exposure_enabled",
         lambda: local_registration is not None,
     )
+    monkeypatch.setattr(
+        local_server_tools, "character_tools_exposure_enabled", lambda: False
+    )
     if local_registration is not None:
         monkeypatch.setattr(
             local_server_tools, "resolve_server_workspace_root", lambda: tmp_path
@@ -206,7 +211,7 @@ def _compose_server(
         monkeypatch.setattr(
             local_server_tools,
             "build_server_local_provider",
-            lambda _root, _store: object(),
+            lambda _root, _store, **_options: object(),
         )
         monkeypatch.setattr(
             local_server_tools,
@@ -325,6 +330,7 @@ def _one_response(messages: list[Any]) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_constructor_finalizes_the_exact_default_standalone_surface(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -378,13 +384,30 @@ async def test_run_and_main_propagate_public_serve_stdio_status(
     with pytest.raises(NotImplementedError, match="Only stdio transport is supported"):
         await instance.run("http")
 
+    closed: list[str] = []
+
     class _Server:
+        # TASK-36947.7 (ADR-250 s6) and TASK-41045: main() closes the server's
+        # databases.
+        def close(self) -> None:
+            closed.append("storage")
+
         async def run(self, transport: str) -> int:
             assert transport == "stdio"
             return 41
 
     monkeypatch.setattr(server_module, "TldwMCPServer", _Server)
     assert await server_module.main() == 41
+    assert closed == ["storage"]
+
+    class _FailingServer(_Server):
+        async def run(self, transport: str) -> int:
+            raise RuntimeError("serve failed")
+
+    monkeypatch.setattr(server_module, "TldwMCPServer", _FailingServer)
+    with pytest.raises(RuntimeError, match="serve failed"):
+        await server_module.main()
+    assert closed == ["storage", "storage"]
 
 
 def test_module_entrypoint_propagates_status_without_mutating_path_or_stdout(
@@ -459,6 +482,7 @@ def test_module_entrypoint_emits_fixed_failure_diagnostics(
 
 @pytest.mark.parametrize("version", PROTOCOL_VERSIONS)
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_real_protocol_core_flow_and_revision_projection(
     version: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -923,6 +947,7 @@ def _isolated_subprocess_environment(profile: Path) -> dict[str, str]:
         {
             "APPDATA": str(config_home),
             "HOME": str(home),
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
             "HF_HUB_OFFLINE": "1",
             "HF_HUB_DISABLE_TELEMETRY": "1",
             "LOCALAPPDATA": str(data_home),
@@ -1397,6 +1422,46 @@ def test_real_module_import_failure_is_fixed_and_payload_free(tmp_path: Path) ->
     assert secret not in result.stderr
     assert str(invalid_config) not in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_construction_failure_after_the_databases_closes_their_storage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """TASK-36947.7: if construction fails after ``_init_databases``, the
+    storage it opened is closed; main() never gets a server to close."""
+    from tldw_chatbook.app_services import open_profile_storage
+    from tldw_chatbook.MCP import prompts, resources, tools
+    import tldw_chatbook.config as config
+
+    opened: list[Any] = []
+
+    def init_databases(instance: server_module.TldwMCPServer) -> None:
+        instance.storage = open_profile_storage(
+            client_id=CLI_APP_CLIENT_ID,
+            chachanotes=tmp_path / "chachanotes.db",
+            media=tmp_path / "media.db",
+        )
+        opened.append(instance.storage)
+        instance.chachanotes_db = instance.storage.chachanotes
+        instance.media_db = instance.storage.media
+        instance.notes_service = SimpleNamespace()
+
+    def refuse(_instance: server_module.TldwMCPServer) -> None:
+        raise RuntimeError("registration refused")
+
+    monkeypatch.setattr(config, "load_console_library_migration_seed", lambda: None)
+    monkeypatch.setattr(server_module.TldwMCPServer, "_init_databases", init_databases)
+    monkeypatch.setattr(server_module.TldwMCPServer, "_register_tools", refuse)
+    monkeypatch.setattr(tools, "MCPTools", lambda *_args: _FakeTools())
+    monkeypatch.setattr(resources, "MCPResources", lambda *_args: _FakeResources())
+    monkeypatch.setattr(prompts, "MCPPrompts", lambda *_args: _FakePrompts())
+
+    with pytest.raises(RuntimeError, match="registration refused"):
+        server_module.TldwMCPServer()
+
+    (storage,) = opened
+    assert getattr(storage.chachanotes._local, "conn", None) is None
+    assert getattr(storage.media._local, "conn", None) is None
 
 
 def test_database_init_failure_log_is_fixed_and_payload_free(

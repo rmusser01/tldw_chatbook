@@ -34,6 +34,8 @@ Five scenarios, matching the task-8 brief:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import (
@@ -46,13 +48,6 @@ from tldw_chatbook.Scheduling.services.server_client import (
     ServerClientValidationError,
     ServerUnavailableError,
 )
-
-
-class _FakeApp:
-    """Only ``active_server_id`` is read by the transfer facade."""
-
-    def __init__(self, active_server_id: str = "1") -> None:
-        self.active_server_id = active_server_id
 
 
 class _FakeTransferServerClient:
@@ -193,9 +188,11 @@ async def test_local_reminder_transfer_to_server(tmp_path):
     """
     db = ScheduledTasksDB(tmp_path / "db.db")
     fake = _FakeTransferServerClient()
-    app = _FakeApp()
     svc = SchedulingService(
-        db=db, server_client=fake, runtime_source="server:1", app_getter=lambda: app
+        db=db,
+        server_client=fake,
+        runtime_source="server:1",
+        active_server_id_getter=lambda: "1",
     )
     # task-3 (ruling 4): pre-seed the reachability probe verdict this
     # always-connected fake implies -- see test_scheduling_service.py's
@@ -253,9 +250,11 @@ async def test_local_definition_transfer_to_server_uses_server_vocabulary(tmp_pa
     the schedule the fake receives is in SERVER vocabulary."""
     db = ScheduledTasksDB(tmp_path / "db.db")
     fake = _FakeTransferServerClient()
-    app = _FakeApp()
     svc = SchedulingService(
-        db=db, server_client=fake, runtime_source="server:1", app_getter=lambda: app
+        db=db,
+        server_client=fake,
+        runtime_source="server:1",
+        active_server_id_getter=lambda: "1",
     )
     # task-3 (ruling 4): pre-seed the reachability probe verdict this
     # always-connected fake implies -- see test_scheduling_service.py's
@@ -316,9 +315,11 @@ async def test_server_definition_release_to_local(tmp_path, monkeypatch):
     )
     db = ScheduledTasksDB(tmp_path / "db.db")
     fake = _FakeTransferServerClient()
-    app = _FakeApp()
     svc = SchedulingService(
-        db=db, server_client=fake, runtime_source="server:1", app_getter=lambda: app
+        db=db,
+        server_client=fake,
+        runtime_source="server:1",
+        active_server_id_getter=lambda: "1",
     )
     # task-3 (ruling 4): pre-seed the reachability probe verdict this
     # always-connected fake implies -- see test_scheduling_service.py's
@@ -374,9 +375,11 @@ async def test_crash_recovery_reminder_ambiguous_timeout(tmp_path):
     conversion (spec §6.1.3)."""
     db = ScheduledTasksDB(tmp_path / "db.db")
     fake = _FakeTransferServerClient()
-    app = _FakeApp()
     svc = SchedulingService(
-        db=db, server_client=fake, runtime_source="server:1", app_getter=lambda: app
+        db=db,
+        server_client=fake,
+        runtime_source="server:1",
+        active_server_id_getter=lambda: "1",
     )
     # task-3 (ruling 4): pre-seed the reachability probe verdict this
     # always-connected fake implies -- see test_scheduling_service.py's
@@ -429,9 +432,11 @@ async def test_failed_definition_transfer_retries_and_succeeds(tmp_path):
     db = ScheduledTasksDB(tmp_path / "db.db")
     fake = _FakeTransferServerClient()
     fake.preview_valid = False
-    app = _FakeApp()
     svc = SchedulingService(
-        db=db, server_client=fake, runtime_source="server:1", app_getter=lambda: app
+        db=db,
+        server_client=fake,
+        runtime_source="server:1",
+        active_server_id_getter=lambda: "1",
     )
     # task-3 (ruling 4): pre-seed the reachability probe verdict this
     # always-connected fake implies -- see test_scheduling_service.py's
@@ -495,9 +500,12 @@ async def test_offline_cancel_of_a_release_reaches_the_server_never(tmp_path):
     """
     db = ScheduledTasksDB(tmp_path / "db.db")
     fake = _FakeTransferServerClient()
-    app = _FakeApp()
+    connection = SimpleNamespace(active_server_id="1")
     svc = SchedulingService(
-        db=db, server_client=fake, runtime_source="server:1", app_getter=lambda: app
+        db=db,
+        server_client=fake,
+        runtime_source="server:1",
+        active_server_id_getter=lambda: connection.active_server_id,
     )
     # task-3 (ruling 4): pre-seed the reachability probe verdict this
     # always-connected fake implies -- see test_scheduling_service.py's
@@ -517,13 +525,13 @@ async def test_offline_cancel_of_a_release_reaches_the_server_never(tmp_path):
     assert copy_id is not None
 
     # The connection drops: no server identity resolves any more.
-    app.active_server_id = None
+    connection.active_server_id = None
     cancel = await svc.cancel_transfer("reminder_task", copy_id)
     assert cancel.status == "cancelled"
     assert db.get_reminder_task(copy_id) is None
 
     # Reconnect and sync.
-    app.active_server_id = "1"
+    connection.active_server_id = "1"
     sync_outcome = await svc.sync_now()
 
     assert sync_outcome.status == "ok"
@@ -540,9 +548,12 @@ async def test_offline_cancel_of_a_to_server_move_reaches_the_server_never(tmp_p
     CAS-skipped every cycle and suppressing pull-apply for that row."""
     db = ScheduledTasksDB(tmp_path / "db.db")
     fake = _FakeTransferServerClient()
-    app = _FakeApp()
+    connection = SimpleNamespace(active_server_id="1")
     svc = SchedulingService(
-        db=db, server_client=fake, runtime_source="server:1", app_getter=lambda: app
+        db=db,
+        server_client=fake,
+        runtime_source="server:1",
+        active_server_id_getter=lambda: connection.active_server_id,
     )
     # task-3 (ruling 4): pre-seed the reachability probe verdict this
     # always-connected fake implies -- see test_scheduling_service.py's
@@ -559,10 +570,10 @@ async def test_offline_cancel_of_a_to_server_move_reaches_the_server_never(tmp_p
         await svc.begin_transfer_to_server("reminder_task", row_id)
     ).status == "pending"
 
-    app.active_server_id = None
+    connection.active_server_id = None
     assert (await svc.cancel_transfer("reminder_task", row_id)).status == "cancelled"
 
-    app.active_server_id = "1"
+    connection.active_server_id = "1"
     assert (await svc.sync_now()).status == "ok"
 
     assert fake.reminder_create_calls == [], "nothing may be sent after a cancel"

@@ -7,7 +7,7 @@ Mode: Operate. Disposition: ship after the finish-review and TASK-32191 lifecycl
 This is an ordinary extension of the incumbent Textual Settings surface. The main project’s `PRODUCT.md` and `DESIGN.md` at `/Users/macbook-dev/Documents/GitHub/tldw_chatbook` remain the product and visual authority. This record adds local guidance; it establishes no new visual world, tokens, or shared components. The implementation is the design artifact; no separate comp or concept card is required.
 
 - `tldw_chatbook/Widgets/settings_web_search_panel.py` owns the form and its direction contract.
-- `tldw_chatbook/UI/Screens/settings_web_search.py` owns the live session draft, selected backend, save state, and test-result validity across destination recreation. The panel is a disposable view.
+- `tldw_chatbook/UI/Settings_Modules/settings_web_search.py` owns the live session draft, selected backend, save state, and test-result validity across destination recreation. The panel is a disposable view.
 - `tldw_chatbook/UI/Screens/settings_screen.py` supplies category placement, the pinned save contract, and native Settings Save/Revert behavior.
 - `tldw_chatbook/css/features/_settings.tcss` supplies source styling, rebuilt into the lazy Settings sheet. Backend fields, setup requirements, notices, and guide links come from the shared `Web_Scraping/search_backend_settings.py` catalog.
 

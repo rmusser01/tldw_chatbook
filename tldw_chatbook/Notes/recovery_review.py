@@ -69,7 +69,7 @@ def _identity(path):
 @contextmanager
 def _scope(owner, paths):
     # This existing pure reader validates actual admission plus paired generations.
-    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses
+    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses_now as _witnesses
     from tldw_chatbook.Backup_Recovery.isolated_restore import installation_client_id
 
     with ExitStack() as stack:

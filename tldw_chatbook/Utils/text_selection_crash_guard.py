@@ -1,4 +1,19 @@
-"""App-level guard for Textual's text-selection MouseDown crash (task-14903).
+"""App-level guards for Textual defects, composed into ``TextualAppGuards``.
+
+Four App mixins live here, and ``TldwCli`` carries them through the one
+``TextualAppGuards`` base: ``TextSelectionCrashGuard`` (task-14903, this
+docstring), ``ThreadWorkerContextGuard`` (TASK-33264, see its class),
+``UserInputTap`` (TASK-33620.15.3: keeps the idle heap re-freeze off typing)
+and ``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must
+not swallow the next key).
+The aggregate also selects a resize-capable native Windows driver (TASK-40260),
+and on Windows ``ThreadWorkerContextGuard`` keeps Textual's timer sleeps off the
+default executor (TASK-38462, ``install_windows_timer_sleep``) and asks Windows
+not to power-throttle the app (TASK-40608, ``opt_out_of_windows_power_throttling``).
+It tracks clipboard write intent so older asynchronous copies cannot publish
+over a later user copy (TASK-37300).
+They share a module so a new App-level guard costs neither another ``app.py``
+line (size ratchet) nor another boot-path module (ADR-097 census).
 
 The bug (present in Textual 8.2.8, the newest 8.x at the time of writing --
 no fixed patch release exists inside this app's ``>=8.0.0,<9`` pin):
@@ -49,15 +64,37 @@ eating unknown errors. The pinned reproduction test breaks alongside it.
 
 from __future__ import annotations
 
+import asyncio
+import collections
+import contextvars
+import os
+import queue
+import sys
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from types import FrameType
-from typing import Optional
+from typing import Any, Callable, Optional
 
 from loguru import logger
-from textual import events
+from textual import constants, events
+from textual import timer as textual_timer
+from textual.driver import Driver
+from textual.message import Message
+from textual.screen import Screen
+
+from tldw_chatbook.Utils.ui_responsiveness import note_user_input
 
 __all__ = [
+    "DetachedFocusGuard",
+    "FreshContextExecutor",
     "TextSelectionCrashGuard",
+    "TextualAppGuards",
+    "ThreadWorkerContextGuard",
+    "UserInputTap",
+    "install_windows_timer_sleep",
     "match_selection_begin_container_crash",
+    "opt_out_of_windows_power_throttling",
 ]
 
 
@@ -136,3 +173,424 @@ class TextSelectionCrashGuard:
                 "parent). The click was not delivered; the app stays alive "
                 "(task-14903)."
             )
+
+
+class _MostRecentIdleFirst:
+    """A thread pool's work queue: items oldest first, idle threads newest first.
+
+    ``queue.SimpleQueue`` wakes whichever idle thread its lock picks, so work
+    done one piece after another moves from thread to thread (three threads
+    took turns in a pool of six idle ones; a Console turn used a dozen), and
+    whatever a thread keeps for itself is built once per thread: above all a
+    SQLite connection to each store (TASK-40608: one Console turn opened 21
+    connections that way). Here the thread that went idle last takes the next
+    item, so that work stays on the threads already warm. A burst still
+    spreads over as many threads as it needs, and items are still served in
+    the order they were put.
+
+    Nothing here holds a lock: every step is one atomic operation of a deque
+    or a list. ``ThreadPoolExecutor`` calls ``put`` from a weak-reference
+    callback, which may run at any point of another ``put`` or ``get`` on the
+    same thread, where a lock already held would never be released.
+    """
+
+    def __init__(self) -> None:
+        self._items: collections.deque[Any] = collections.deque()
+        #: One held lock per sleeping thread; the one that went idle last is last.
+        self._idle: list[Any] = []
+
+    def put(self, item: Any) -> None:
+        """Queue ``item`` and wake the thread that went idle last, if one sleeps."""
+        self._items.append(item)
+        self._wake()
+
+    def _wake(self) -> None:
+        try:
+            self._idle.pop().release()
+        except IndexError:
+            pass
+
+    def get(self, block: bool = True) -> Any:
+        """Take the oldest item; with ``block``, sleep until one is put.
+
+        Raises:
+            queue.Empty: Nothing is queued and ``block`` is false.
+        """
+        try:
+            return self._items.popleft()
+        except IndexError:
+            if not block:
+                raise queue.Empty from None
+        gate = threading.Lock()
+        gate.acquire()
+        while True:
+            self._idle.append(gate)
+            try:
+                # A put between the look above and going idle saw no sleeper.
+                item = self._items.popleft()
+            except IndexError:
+                gate.acquire()  # Sleep until a put releases this gate.
+                try:
+                    return self._items.popleft()
+                except IndexError:
+                    continue  # Another thread took it first: go idle again.
+            try:
+                self._idle.remove(gate)
+            except ValueError:
+                # A put chose this thread for its item meanwhile: pass that on.
+                self._wake()
+            return item
+
+    def get_nowait(self) -> Any:
+        """``get`` without sleeping."""
+        return self.get(block=False)
+
+    def qsize(self) -> int:
+        """Items queued and not yet taken."""
+        return len(self._items)
+
+    def empty(self) -> bool:
+        """Whether nothing is queued."""
+        return not self._items
+
+
+class FreshContextExecutor(ThreadPoolExecutor):
+    """A ThreadPoolExecutor whose jobs never share a ``contextvars`` context.
+
+    Its most recently idle thread takes the next job (``_MostRecentIdleFirst``).
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # ponytail: ``_work_queue`` is CPython's private name (3.12 to 3.14: a
+        # ``queue.SimpleQueue`` that ``submit``, the workers and ``shutdown``
+        # share). Any other shape keeps the stock queue, and
+        # Tests/App/test_thread_pool_reuses_warm_threads.py then fails, so an
+        # upgrade cannot drop this unnoticed.
+        if type(self._work_queue) is queue.SimpleQueue and not self._threads:
+            self._work_queue = _MostRecentIdleFirst()
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future:
+        """Schedule ``fn(*args, **kwargs)`` in a new, empty ``contextvars`` context.
+
+        Args:
+            fn: Callable to run on a pool thread.
+            *args: Positional arguments for ``fn``.
+            **kwargs: Keyword arguments for ``fn``.
+
+        Returns:
+            The future for the call. Context variables the job sets die with
+            its context instead of staying on the pool thread.
+        """
+        return super().submit(contextvars.Context().run, fn, *args, **kwargs)
+
+
+#: On Windows, a timer wait at least this long uses ``asyncio.sleep`` and holds
+#: no thread: the ~15.6 ms Windows timer tick is at most ~6% of it.
+_WINDOWS_COARSE_TIMER_WAIT = 0.25
+#: Shorter waits' own pool, made on the first Windows ``Load``. 32 is asyncio's
+#: own default-executor cap; at most 15 short waits ran at once in the GGUF
+#: keyboard tests under the TASK-38206 proxy.
+_windows_timer_pool: ThreadPoolExecutor | None = None
+
+
+async def _windows_timer_sleep(secs: float) -> None:
+    """Textual's timer sleep on Windows, kept off the loop's default executor.
+
+    Args:
+        secs: Seconds to wait.
+    """
+    if secs >= _WINDOWS_COARSE_TIMER_WAIT:
+        await asyncio.sleep(secs)
+        return
+    # Textual's allowances (_win_sleep.py): 1 ms of overhead, no wait under
+    # 0.5 ms -- but still a yield, as Textual's Windows sleep always gives one.
+    sleep_for = secs - 0.001
+    if sleep_for < 0.0005:
+        await asyncio.sleep(0)
+        return
+    # CPython 3.11+ time.sleep is a high-resolution waitable timer on Windows,
+    # the wait _win_sleep runs. A cancel returns at once; the thread finishes
+    # its sub-0.25 s sleep and rejoins this pool, so a cancel needs no job.
+    await asyncio.get_running_loop().run_in_executor(
+        _windows_timer_pool, time.sleep, sleep_for
+    )
+
+
+def install_windows_timer_sleep() -> None:
+    """Keep Textual's timer sleeps off the default executor on Windows (TASK-38462).
+
+    Textual 8.2.8's Windows sleep (``textual/_win_sleep.py``) runs each timer
+    wait as a blocking job on the loop's default executor and each cancel as a
+    second one. That pool has min(32, cores + 4) threads, so three 24 h timers
+    and a handful of minute timers park most of it, and ``thread=True``
+    workers and a recompose's timer cancels queue behind them for tens of
+    seconds (TASK-38206). Other platforms keep Textual's sleep untouched.
+    """
+    # ponytail: replaces a private Textual 8.2.8 seam (``textual.timer.sleep``,
+    # the global Timer._run awaits), and waits of 0.25 s or more keep only the
+    # Windows tick's precision. Tests/App/test_windows_timer_sleep.py fails
+    # when a Textual upgrade moves the seam or stops using the default executor
+    # on Windows; drop this function then (the upstream fix).
+    global _windows_timer_pool
+    if sys.platform != "win32":
+        return
+    if _windows_timer_pool is None:
+        _windows_timer_pool = ThreadPoolExecutor(
+            max_workers=32, thread_name_prefix="textual-timer"
+        )
+    textual_timer.sleep = _windows_timer_sleep
+
+
+#: Turns :func:`opt_out_of_windows_power_throttling` on (``1``) or off (``0``).
+POWER_THROTTLING_ENVIRONMENT_VARIABLE = "TLDW_POWER_THROTTLING_OPT_OUT"
+#: ``ProcessPowerThrottling`` in ``PROCESS_INFORMATION_CLASS``.
+_PROCESS_POWER_THROTTLING = 4
+#: ``PROCESS_POWER_THROTTLING_STATE``: version 1; the control mask names the
+#: policy this call decides (0x1, execution speed); the state mask is clear,
+#: which switches that policy off for the process.
+_NOT_THROTTLED = (1, 0x1, 0)
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _set_process_information(information_class: int, payload: bytes) -> bool:
+    """``SetProcessInformation`` for this process; True when Windows accepted it."""
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetProcessInformation.argtypes = (
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+    )
+    kernel.SetProcessInformation.restype = ctypes.c_int
+    return bool(
+        kernel.SetProcessInformation(
+            kernel.GetCurrentProcess(), information_class, payload, len(payload)
+        )
+    )
+
+
+def opt_out_of_windows_power_throttling() -> bool:
+    """Ask Windows not to slow this process down as background work (TASK-40608).
+
+    Windows 10 and later power-throttle a process they take for background
+    work, and on a CPU with performance and efficiency cores that means the
+    efficiency cores. Measured on 2026-11-28 (i5-14500, Windows 10 22H2, quiet
+    machine): every one of the 250 marks of two Console turns was made on an
+    efficiency core, and the turns took 4.4 and 5.8 s. With this request made
+    by the app's own process 228 of 250 were on performance cores and the turns
+    took 2.2 and 2.6 s. Above Normal priority changed nothing.
+
+    The request is the documented one for work a person is waiting for:
+    ``SetProcessInformation(ProcessPowerThrottling)`` with the execution-speed
+    control bit set and its state bit clear. It pins the process to nothing and
+    raises no priority: the scheduler still chooses the cores. A child process
+    does not inherit it.
+
+    On by default; off under pytest (``PYTEST_CURRENT_TEST``, the gate of the
+    idle heap re-freeze and the screen pre-import: how a test runner's process
+    is scheduled is the runner's business);
+    ``TLDW_POWER_THROTTLING_OPT_OUT`` decides either way when set.
+
+    Returns:
+        True when Windows accepted the request. False on another platform,
+        when switched off, and when Windows refused or lacks the call; the
+        process is then scheduled as before. Never raises.
+    """
+    switch = os.environ.get(POWER_THROTTLING_ENVIRONMENT_VARIABLE)
+    wanted = (
+        "PYTEST_CURRENT_TEST" not in os.environ
+        if switch is None
+        else switch.strip().lower() not in ("", "0", "false", "no")
+    )
+    if not wanted or not _is_windows():
+        return False
+    try:
+        return _set_process_information(
+            _PROCESS_POWER_THROTTLING,
+            b"".join(part.to_bytes(4, "little") for part in _NOT_THROTTLED),
+        )
+    except Exception:  # noqa: BLE001 - a scheduling request must never stop the app
+        return False
+
+
+class ThreadWorkerContextGuard:
+    """App mixin: stop thread workers pinning departed screens (TASK-33264).
+
+    Textual 8.2.8's ``Worker._run_threaded`` runs a sync callable as
+    ``active_worker.set(self); return work()`` on the loop's default executor
+    -- in the pool thread's OWN ``contextvars`` context -- and never resets it.
+    Each pool thread therefore keeps its last Worker alive, and the Worker
+    holds ``_node`` (the screen or widget that started it) and ``_work``. The
+    2026-09-27 audit measured 6 of 10 departed PersonasScreens retained this
+    way (~14 MB each); the ceiling is the pool size, and every
+    ``thread=True`` worker is exposed, not one call site.
+
+    So the fix sits where every thread worker routes through, the default
+    executor: :class:`FreshContextExecutor` runs each job in a new, empty
+    context -- what a job on a freshly started thread sees anyway -- and
+    whatever the job sets is dropped when it returns. ``asyncio.to_thread``
+    is unaffected: it already submits a ``Context.run`` partial carrying the
+    caller's copied context. ``Load`` is the first event an App dispatches on
+    its running loop, before any screen can start a worker -- or a timer, so
+    it also installs the Windows timer sleep that keeps timers off this pool,
+    and first of all asks Windows not to power-throttle the process.
+    """
+
+    def on_load(self) -> None:
+        """Install :class:`FreshContextExecutor` as the running loop's default executor.
+
+        An installed one is kept. A pool it replaces is shut down: the loop's
+        final ``shutdown_default_executor`` joins only the current default, so
+        a host's, a test fixture's or an earlier app's pool would otherwise
+        keep its threads (Qodo, #2897).
+        """
+        opt_out_of_windows_power_throttling()
+        install_windows_timer_sleep()
+        loop = asyncio.get_running_loop()
+        previous = getattr(loop, "_default_executor", None)
+        if isinstance(previous, FreshContextExecutor):
+            return
+        # "asyncio" keeps asyncio's own thread names (asyncio_0, ...), which
+        # the boot thread census allowlists.
+        loop.set_default_executor(FreshContextExecutor(thread_name_prefix="asyncio"))
+        if previous is not None:
+            previous.shutdown(wait=False)
+
+
+#: What counts as the user acting: typing, clicking, scrolling or pasting.
+_USER_INPUT = (events.InputEvent, events.Paste)
+
+
+class UserInputTap:
+    """App mixin: stamp each user input for the idle heap re-freeze (TASK-33620.15.3).
+
+    The re-freeze (ADR-198 amendment) must never land while the user types.
+    Every input event reaches the app twice: when the driver posts it to the
+    app's queue, and when ``App.on_event`` dispatches it to a screen or
+    modal. Both stamp. A refreezer timer can fire between the two, while the
+    key waits in the queue, so dispatch alone would miss it (TASK-33620.15.10).
+    """
+
+    def post_message(self, message: Message) -> bool:
+        if isinstance(message, _USER_INPUT):
+            note_user_input()
+        return super().post_message(message)  # type: ignore[misc]
+
+    async def on_event(self, event: events.Event) -> None:
+        if isinstance(event, _USER_INPUT):
+            note_user_input()
+        await super().on_event(event)  # type: ignore[misc]
+
+
+class DetachedFocusGuard:
+    """App mixin: a dead ``focused`` must not swallow the next key (TASK-34000.26).
+
+    ``App.on_event`` forwards every non-priority key to ``self.focused``
+    (textual/app.py:4137 in 8.2.8). If that widget was removed after a focus
+    write landed on it mid-prune, the key goes to a closed message pump: F1,
+    Ctrl+P, Tab and the screen's own bindings all die until a mouse click
+    (review finding S-10, ``verify/nl-v-s-10/textual-dead-focus-mechanism.out``).
+    The screen-side refusal (``BaseAppScreen.set_focus``) closes the writes
+    this app makes; this guard closes any route, Textual's own included: the
+    dead focus is cleared and the SAME key is forwarded to the screen, so Tab
+    moves, F1 opens help and Ctrl+P opens the palette. Nothing is re-focused
+    here on purpose: a key that found a corpse must never be delivered to a
+    widget the user did not choose (Enter would press it).
+
+    A strict no-op whenever ``focused`` is ``None`` or attached. The check is
+    one ``_pruning`` read plus ``is_attached``, which walks the ancestor chain
+    (O(depth): about 2 us per key at depth 30, a few percent of key dispatch)
+    and touches nothing else. Skipped once the app is exiting: Textual's
+    ``is_attached`` answers False for every node after ``App.exit()``, which
+    would otherwise log a false "removed widget" warning per key during
+    shutdown (fix round 1, M-1).
+    ``_pruning`` is private Textual state -- listed with its other readers in
+    ``lessons-textual.md`` (TASK-23025 entry).
+    """
+
+    async def on_event(self, event: events.Event) -> None:
+        if (
+            isinstance(event, events.Key)
+            and not event.is_forwarded
+            # M-1: after ``App.exit()`` every node reads as detached.
+            and not getattr(self, "_exit", False)
+        ):
+            try:
+                focused = self.focused  # type: ignore[attr-defined]
+                dead = focused is not None and (
+                    getattr(focused, "_pruning", False) or not focused.is_attached
+                )
+            except Exception:  # noqa: BLE001 - never let a guard break input
+                focused, dead = None, False
+            if dead:
+                # The widget id or class name only -- never the key: a healed
+                # press can be a typed character, and this line persists.
+                logger.warning(
+                    "Keyboard focus was on a removed widget ({}); cleared so the "
+                    "key reaches the screen (TASK-34000.26).",
+                    getattr(focused, "id", None) or type(focused).__name__,
+                )
+                try:
+                    # The BASE method on purpose: a screen's own ``set_focus``
+                    # override must not be able to refuse the ``None`` write.
+                    Screen.set_focus(self.screen, None)  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001
+                    logger.debug("Clearing a dead focus failed.", exc_info=True)
+        await super().on_event(event)  # type: ignore[misc]
+
+
+class TextualAppGuards(
+    DetachedFocusGuard, TextSelectionCrashGuard, UserInputTap, ThreadWorkerContextGuard
+):
+    """Every guard in this module; add BEFORE ``App`` in the base list."""
+
+    @property
+    def clipboard_revision(self) -> int:
+        """Return the revision of the latest in-app clipboard write intent."""
+        return getattr(self, "_clipboard_revision", 0)
+
+    def copy_to_clipboard(self, text: str) -> None:
+        """Copy text and invalidate earlier asynchronous clipboard requests.
+
+        Args:
+            text: Text to send through the existing clipboard transport.
+        """
+        self._clipboard_revision = self.clipboard_revision + 1
+        super().copy_to_clipboard(text)  # type: ignore[misc]
+
+    def get_driver_class(self) -> type[Driver]:
+        """Enable native Windows resize reporting while preserving custom drivers.
+
+        Returns:
+            The upstream driver, or its native Windows resize adapter.
+        """
+        driver_class = super().get_driver_class()  # type: ignore[misc]
+        if sys.platform != "win32" or constants.DRIVER is not None:
+            return driver_class
+
+        from textual.drivers import win32
+        from textual.drivers.windows_driver import WindowsDriver
+
+        if driver_class is not WindowsDriver:
+            return driver_class
+
+        class WindowsResizeDriver(WindowsDriver):
+            def start_application_mode(self) -> None:
+                # Textual 8.2.8 clears ENABLE_WINDOW_INPUT while enabling VT
+                # input, then waits for the resize records that flag admits.
+                # Reapply after EVERY start (including resume). Upstream close
+                # still owns restoration of the original console modes.
+                super().start_application_mode()
+                win32.set_console_mode(
+                    sys.__stdin__,
+                    win32.get_console_mode(sys.__stdin__) | win32.ENABLE_WINDOW_INPUT,
+                )
+
+        return WindowsResizeDriver

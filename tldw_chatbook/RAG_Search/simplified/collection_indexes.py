@@ -3,6 +3,7 @@
 Persistent-backend only. See
 Docs/superpowers/specs/2026-07-21-rag-index-isolation-design.md.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -33,6 +34,7 @@ def _close_client(client: Any) -> None:
 def _client(persist_directory) -> Any:
     import chromadb
     from chromadb.config import Settings
+
     # NOTE: chromadb (1.5.8) caches one client instance per persist path
     # within a process (SharedSystemClient) and raises ValueError on any
     # later PersistentClient(...) call at the same path whose Settings
@@ -187,12 +189,14 @@ def list_indexes(persist_directory) -> list[dict]:
         client = _client(persist_directory)
         for col in client.list_collections():
             meta = dict(col.metadata or {})
-            out.append({
-                "name": col.name,
-                "fp": meta.get("fp"),
-                "provenance": meta,
-                "count": col.count(),
-            })
+            out.append(
+                {
+                    "name": col.name,
+                    "fp": meta.get("fp"),
+                    "provenance": meta,
+                    "count": col.count(),
+                }
+            )
     except Exception as e:
         logger.error(f"list_indexes failed: {e}")
     finally:
@@ -218,15 +222,60 @@ def delete_index(persist_directory, name: str) -> bool:
         _close_client(client)
 
 
+@participant.sync_operation
+def delete_document_from_every_index(persist_directory, document_id: str) -> int:
+    """Delete one document's chunks from every collection on disk.
+
+    TASK-34000.29 (review R0, I-1): a note deleted for good leaves no
+    ``note_<id>`` chunk in ANY collection -- each embedding fingerprint keeps
+    its own, and a profile switch makes an older one searchable again. Never
+    creates a store: when ``chroma.sqlite3`` is absent there are no vectors
+    to delete. Nothing is embedded, so no embedding model is loaded.
+
+    Args:
+        persist_directory: The Chroma persist directory.
+        document_id: The ``doc_id`` metadata every chunk of the document
+            carries (``note_<id>`` for a note).
+
+    Returns:
+        The number of collections the delete ran in (0 when no store).
+
+    Raises:
+        Exception: Whatever Chroma raises; the caller decides what a failed
+            removal means.
+    """
+    validated = validate_chroma_persist_directory(persist_directory)
+    if not (validated / "chroma.sqlite3").is_file():
+        return 0
+    client = None
+    try:
+        client = _client(validated)
+        swept = 0
+        for listed in client.list_collections():
+            collection = client.get_collection(
+                listed.name, embedding_function=None, data_loader=None
+            )
+            collection.delete(where={"doc_id": document_id})
+            swept += 1
+        return swept
+    finally:
+        _close_client(client)
+
+
 def index_status(config: RAGConfig) -> dict:
     """Resolved-collection state for ``config``: absent | empty | built."""
-    if not (str(config.vector_store.type) == "chroma"
-            and config.vector_store.persist_directory is not None):
+    if not (
+        str(config.vector_store.type) == "chroma"
+        and config.vector_store.persist_directory is not None
+    ):
         return {"state": "absent", "count": 0, "provenance": {}}
     target = fingerprinted_collection_name(config)
     for entry in list_indexes(config.vector_store.persist_directory):
         if entry["name"] == target:
             state = "built" if entry["count"] > 0 else "empty"
-            return {"state": state, "count": entry["count"],
-                    "provenance": entry["provenance"]}
+            return {
+                "state": state,
+                "count": entry["count"],
+                "provenance": entry["provenance"],
+            }
     return {"state": "absent", "count": 0, "provenance": {}}

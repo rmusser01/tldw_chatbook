@@ -27,6 +27,7 @@ from tldw_chatbook.Library.library_ingest_jobs import (
     LibraryIngestJobRegistry,
 )
 from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_INGEST_MEDIA
+from tldw_chatbook.UI.Library_Modules import library_media_controller as library_media_controller_module
 from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 from Tests.Library.test_library_ingest_state import _skipped_job
 from Tests.UI.test_library_ingest_retry_last import _ingest_screen, _pilot_app
@@ -40,15 +41,26 @@ from Tests.UI.test_library_shell import (
 
 def _ready_provider(monkeypatch) -> None:
     monkeypatch.setattr(
-        library_screen_module, "analysis_unavailable_reason", lambda *_a, **_k: ""
+        library_media_controller_module, "analysis_unavailable_reason", lambda *_a, **_k: ""
     )
 
 
 def _unready_provider(monkeypatch) -> None:
     monkeypatch.setattr(
-        library_screen_module,
+        library_media_controller_module,
         "analysis_unavailable_reason",
         lambda *_a, **_k: "No analysis provider is configured.",
+    )
+
+
+def _run_settled(screen, *media_ids: str) -> bool:
+    """Whether the pressed run ended with an outcome for each of these ids.
+
+    "Not running" alone also holds before the press is handled (TASK-41772).
+    """
+    return (
+        screen._library_ingest_analyze_outcomes.keys() >= set(media_ids)
+        and screen._media_state.analyze_running is False
     )
 
 
@@ -56,6 +68,7 @@ def _unready_provider(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_skipped_action_absent_without_a_ready_provider(monkeypatch):
     """A skipped row alone is not enough -- Task 1's reason must be empty."""
     app = _pilot_app()
@@ -70,6 +83,7 @@ async def test_analyze_skipped_action_absent_without_a_ready_provider(monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_skipped_action_appears_with_skipped_items_and_ready_provider(
     monkeypatch,
 ):
@@ -92,6 +106,7 @@ async def test_analyze_skipped_action_appears_with_skipped_items_and_ready_provi
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_pressing_analyze_skipped_runs_the_worker_over_exactly_those_ids(
     monkeypatch,
 ):
@@ -112,7 +127,7 @@ async def test_pressing_analyze_skipped_runs_the_worker_over_exactly_those_ids(
         await pilot.pause()
 
         calls = []
-        screen._start_library_media_analyze = (
+        screen._media_controller._start_library_media_analyze = (
             lambda media_ids, **kwargs: calls.append((media_ids, kwargs))
         )
         button = await _wait_for_selector(
@@ -146,6 +161,7 @@ def _job_done_and_analyzed(**overrides) -> LibraryIngestJob:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_skipped_run_paints_per_item_outcomes_on_their_own_rows(
     monkeypatch,
 ):
@@ -174,8 +190,8 @@ async def test_analyze_skipped_run_paints_per_item_outcomes_on_their_own_rows(
         async def _one(media_id, *, resolution):
             return media_id == "7"
 
-        screen._library_media_unanalyzed_ids = _unanalyzed
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._library_media_unanalyzed_ids = _unanalyzed
+        screen._media_controller._analyze_one_library_media_item = _one
 
         button = await _wait_for_selector(
             screen, pilot, "#library-ingest-analyze-skipped"
@@ -185,7 +201,7 @@ async def test_analyze_skipped_run_paints_per_item_outcomes_on_their_own_rows(
 
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7", "9"),
             message="the run never settled",
         )
         await pilot.pause()
@@ -218,6 +234,7 @@ async def test_analyze_skipped_run_paints_per_item_outcomes_on_their_own_rows(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_second_analyze_skipped_press_while_running_gets_the_existing_notice(
     monkeypatch,
 ):
@@ -244,8 +261,8 @@ async def test_second_analyze_skipped_press_while_running_gets_the_existing_noti
             await release.wait()
             return True
 
-        screen._library_media_unanalyzed_ids = _unanalyzed
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._library_media_unanalyzed_ids = _unanalyzed
+        screen._media_controller._analyze_one_library_media_item = _one
         screen._update_library_ingest_dynamic_regions()
         await pilot.pause()
 
@@ -288,6 +305,7 @@ async def test_second_analyze_skipped_press_while_running_gets_the_existing_noti
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_pressing_analyze_skipped_does_not_toggle_media_select_mode(
     monkeypatch,
 ):
@@ -307,7 +325,7 @@ async def test_pressing_analyze_skipped_does_not_toggle_media_select_mode(
         async def _one(media_id, *, resolution):
             return True
 
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._analyze_one_library_media_item = _one
         button = await _wait_for_selector(
             screen, pilot, "#library-ingest-analyze-skipped"
         )
@@ -315,7 +333,7 @@ async def test_pressing_analyze_skipped_does_not_toggle_media_select_mode(
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7"),
             message="the run never settled",
         )
         assert screen._media_state.select_mode is False
@@ -329,6 +347,7 @@ async def test_pressing_analyze_skipped_does_not_toggle_media_select_mode(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_press_over_a_mixed_set_auto_skips_already_analysed_and_notifies(
     monkeypatch,
 ):
@@ -364,8 +383,8 @@ async def test_press_over_a_mixed_set_auto_skips_already_analysed_and_notifies(
             analyzed.append(media_id)
             return True
 
-        screen._library_media_unanalyzed_ids = _unanalyzed
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._library_media_unanalyzed_ids = _unanalyzed
+        screen._media_controller._analyze_one_library_media_item = _one
         screen._update_library_ingest_dynamic_regions()
         await pilot.pause()
 
@@ -376,7 +395,7 @@ async def test_press_over_a_mixed_set_auto_skips_already_analysed_and_notifies(
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7", "9"),
             message="the run never settled",
         )
         await pilot.pause()
@@ -392,6 +411,7 @@ async def test_press_over_a_mixed_set_auto_skips_already_analysed_and_notifies(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_press_over_an_entirely_already_analysed_set_notifies_and_runs_nothing(
     monkeypatch,
 ):
@@ -419,8 +439,8 @@ async def test_press_over_an_entirely_already_analysed_set_notifies_and_runs_not
             analyzed.append(media_id)
             return True
 
-        screen._library_media_unanalyzed_ids = _unanalyzed
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._library_media_unanalyzed_ids = _unanalyzed
+        screen._media_controller._analyze_one_library_media_item = _one
         screen._update_library_ingest_dynamic_regions()
         await pilot.pause()
 
@@ -439,6 +459,7 @@ async def test_press_over_an_entirely_already_analysed_set_notifies_and_runs_not
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_outcome_reports_a_raised_exceptions_own_message(monkeypatch):
     """I-1: a raised exception's own text is the reason, not the generic
     catch-all -- matching an import row's own "analysis failed: <reason>"
@@ -463,8 +484,8 @@ async def test_analyze_outcome_reports_a_raised_exceptions_own_message(monkeypat
         async def _one(media_id, *, resolution):
             raise RuntimeError("provider timeout")
 
-        screen._library_media_unanalyzed_ids = _unanalyzed
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._library_media_unanalyzed_ids = _unanalyzed
+        screen._media_controller._analyze_one_library_media_item = _one
         screen._update_library_ingest_dynamic_regions()
         await pilot.pause()
 
@@ -475,7 +496,7 @@ async def test_analyze_outcome_reports_a_raised_exceptions_own_message(monkeypat
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7"),
             message="the run never settled",
         )
         await pilot.pause()
@@ -488,6 +509,7 @@ async def test_analyze_outcome_reports_a_raised_exceptions_own_message(monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_import_run_that_dies_with_the_screen_names_the_import_run(
     monkeypatch,
 ):
@@ -528,8 +550,8 @@ async def test_import_run_that_dies_with_the_screen_names_the_import_run(
                 raise
             return True
 
-        screen._library_media_unanalyzed_ids = _unanalyzed
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._library_media_unanalyzed_ids = _unanalyzed
+        screen._media_controller._analyze_one_library_media_item = _one
         screen._update_library_ingest_dynamic_regions()
         await pilot.pause()
 
@@ -561,6 +583,7 @@ async def test_import_run_that_dies_with_the_screen_names_the_import_run(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_a_structural_change_during_a_no_fallback_repaint_still_repaints(
     monkeypatch,
 ):
@@ -613,6 +636,7 @@ def test_analyze_origin_values_are_named_constants():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_clear_finished_prunes_the_stale_outcome_for_a_reused_media_id(
     monkeypatch,
 ):
@@ -676,6 +700,7 @@ async def test_clear_finished_prunes_the_stale_outcome_for_a_reused_media_id(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_auto_skipped_ids_are_resolved_not_left_actionable_forever(
     monkeypatch,
 ):
@@ -706,8 +731,8 @@ async def test_auto_skipped_ids_are_resolved_not_left_actionable_forever(
         async def _one(media_id, *, resolution):
             return True
 
-        screen._library_media_unanalyzed_ids = _unanalyzed
-        screen._analyze_one_library_media_item = _one
+        screen._media_controller._library_media_unanalyzed_ids = _unanalyzed
+        screen._media_controller._analyze_one_library_media_item = _one
         screen._update_library_ingest_dynamic_regions()
         await pilot.pause()
 
@@ -718,7 +743,7 @@ async def test_auto_skipped_ids_are_resolved_not_left_actionable_forever(
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7", "9"),
             message="the run never settled",
         )
         await pilot.pause()

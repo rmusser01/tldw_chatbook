@@ -19,6 +19,7 @@ from tldw_chatbook.Skills_Interop.skill_trust_models import SkillTrustBlockedErr
 from Tests.console_provider_doubles import persisted_console_store
 from Tests.console_provider_doubles import provider_resolution
 from Tests.Skills.test_canvas_skill import _import_canvas_skill
+from Tests.Chat.console_controller_factory import bind_app
 
 
 class _Skills:
@@ -56,6 +57,8 @@ class _Skills:
             item["name"]: item
             for item in (*context["available_skills"], *context["blocked_skills"])
         }
+
+    _visible_records = _load_index
 
     def _summary_for_record(self, record):
         return dict(record)
@@ -112,8 +115,17 @@ class _RecordingGateway:
     async def resolve_for_send(self, selection):
         # `provider_resolution` rather than `_ReadyResolution()`: a26cdafd8
         # made the typed `resolved_destination` mandatory on a ready
-        # resolution, and a bare attribute-class cannot carry one.
-        return provider_resolution(provider="llama_cpp", model="m")
+        # resolution, and a bare attribute-class cannot carry one. A real
+        # resolution always has the routing fields too: without
+        # `execution_key` the project-instruction consent check raised and an
+        # agent run was cancelled before its first model call (TASK-41312).
+        return provider_resolution(
+            provider="llama_cpp",
+            model="m",
+            execution_key="llama_cpp",
+            continuation_protocol=None,
+            api_mode=None,
+        )
 
     async def stream_chat(self, resolution, messages, **kwargs):
         self.payloads.append(messages)
@@ -121,6 +133,8 @@ class _RecordingGateway:
         if self.fail:
             raise RuntimeError("stream failed")
 
+
+pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
 def _controller(skills):
     store = persisted_console_store()
@@ -223,7 +237,7 @@ async def test_submit_sends_rendered_payload_but_stores_raw_command():
         skills_service=skills,
     )
     # Runtime snapshots capture the app-owned skill catalog before dispatch.
-    controller.app = SimpleNamespace(local_skills_service=skills)
+    bind_app(controller, SimpleNamespace(local_skills_service=skills))
 
     result = await controller.submit_draft("$code-review fix it")
 
@@ -249,7 +263,7 @@ async def test_fork_survives_retry_by_re_rendering_fresh():
         skills_service=skills,
     )
     # Runtime snapshots capture the app-owned skill catalog before dispatch.
-    controller.app = SimpleNamespace(local_skills_service=skills)
+    bind_app(controller, SimpleNamespace(local_skills_service=skills))
     await controller.submit_draft("$code-review go")
     messages = store.messages_for_session(store.active_session_id)
     failed = next(
@@ -283,7 +297,7 @@ async def test_submit_refusal_appends_system_row_and_aborts_without_provider_cal
         skills_service=skills,
     )
     # Runtime snapshots capture the app-owned skill catalog before dispatch.
-    controller.app = SimpleNamespace(local_skills_service=skills)
+    bind_app(controller, SimpleNamespace(local_skills_service=skills))
 
     result = await controller.submit_draft("$code-review go")
 
@@ -327,7 +341,7 @@ async def test_submit_refusal_never_invokes_accepted_hook():
         skills_service=skills,
     )
     # Runtime snapshots capture the app-owned skill catalog before dispatch.
-    controller.app = SimpleNamespace(local_skills_service=skills)
+    bind_app(controller, SimpleNamespace(local_skills_service=skills))
     accepted_calls = []
     controller.on_submission_accepted = lambda: accepted_calls.append(True)
 
@@ -351,7 +365,7 @@ async def test_submit_success_invokes_accepted_hook_after_placeholder_before_pro
         skills_service=skills,
     )
     # Runtime snapshots capture the app-owned skill catalog before dispatch.
-    controller.app = SimpleNamespace(local_skills_service=skills)
+    bind_app(controller, SimpleNamespace(local_skills_service=skills))
     assistant_rows_seen_at_hook_time = []
     provider_calls_seen_at_hook_time = []
 
@@ -389,7 +403,7 @@ async def test_regenerate_refusal_after_skill_edit_keeps_prior_answer():
         skills_service=skills,
     )
     # Runtime snapshots capture the app-owned skill catalog before dispatch.
-    controller.app = SimpleNamespace(local_skills_service=skills)
+    bind_app(controller, SimpleNamespace(local_skills_service=skills))
     await controller.submit_draft("$code-review go")
     messages = store.messages_for_session(store.active_session_id)
     assistant = next(
@@ -974,3 +988,41 @@ async def test_real_canvas_skill_refusal_is_not_silently_substituted(
     assert refusal is None
     assert len(notes) == 1 and "canvas" in notes[0]
     assert bindings == () and block == ""
+
+
+@pytest.mark.parametrize("multimodal", [False, True])
+def test_evidence_prefix_preserves_host_plugin_budget_without_markers(multimodal):
+    from tldw_chatbook.Agents.agent_models import PluginContextText
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+    from tldw_chatbook.Plugins.context import check_send_context, instruction_block
+
+    block = instruction_block("install", "skill:test", "revision", "x" * 6800)
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+    content = [{"type": "text", "text": block}, image] if multimodal else block
+    source = [{"role": "user", "content": content}]
+    prefixed = ConsoleChatController._prepend_evidence_context(
+        source, "retrieved evidence"
+    )
+    carried = (
+        prefixed[0]["content"][0]["text"] if multimodal else prefixed[0]["content"]
+    )
+    assert isinstance(carried, PluginContextText)
+    assert (
+        len(check_send_context(prefixed + [{"role": "tool", "content": block}] * 3))
+        == 4
+    )
+    with pytest.raises(PluginUnavailable, match="send_too_large"):
+        check_send_context(prefixed + [{"role": "tool", "content": block}] * 4)
+    transport = check_send_context(prefixed)
+    plain = (
+        transport[0]["content"][0]["text"] if multimodal else transport[0]["content"]
+    )
+    assert type(plain) is str
+    assert source[0]["content"] is content
+    if multimodal:
+        assert transport[0]["content"][1] is image
+    # The same bytes from an ordinary user do not manufacture host attribution.
+    ordinary = ConsoleChatController._prepend_evidence_context(
+        [{"role": "user", "content": str(block) * 5}], "retrieved evidence"
+    )
+    assert check_send_context(ordinary) == ordinary

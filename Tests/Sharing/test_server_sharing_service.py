@@ -3,11 +3,10 @@ from unittest.mock import Mock
 
 import pytest
 
-import tldw_chatbook.Sharing.server_sharing_service as sharing_module
 import tldw_chatbook.Sharing_Interop.server_sharing_service as sharing_interop_module
-from tldw_chatbook.Sharing import ServerSharingService as PublicServerSharingService
-from tldw_chatbook.Sharing_Interop import ServerSharingService
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.runtime_policy.types import PolicyDecision, PolicyDeniedError
+from tldw_chatbook.Sharing_Interop import ServerSharingService
 
 
 class FakeSharingClient:
@@ -97,16 +96,11 @@ class ExplodingClientProvider:
         raise AssertionError("provider should not be used when direct client exists")
 
 
-async def _exercise_public_sharing(service):
-    return await service.list_share_tokens()
-
-
 async def _exercise_interop_sharing(service):
     return await service.list_links()
 
 
 SHARING_IMPORT_PATHS = [
-    (PublicServerSharingService, sharing_module, _exercise_public_sharing),
     (ServerSharingService, sharing_interop_module, _exercise_interop_sharing),
 ]
 
@@ -184,8 +178,11 @@ async def test_server_sharing_service_re_resolves_provider_without_service_local
         assert all(value is not built_client for value in vars(service).values())
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("service_cls", "_module", "_exercise"), SHARING_IMPORT_PATHS)
+@private_profile_test
 def test_server_sharing_service_from_config_returns_provider_backed_service(
+    request,
     service_cls,
     _module,
     _exercise,

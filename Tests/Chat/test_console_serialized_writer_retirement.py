@@ -9,6 +9,7 @@ from dataclasses import replace
 
 import pytest
 
+from Tests.Chat.test_automatic_work_lineage import _attach_runtime
 from Tests.Chat.test_console_first_send_atomicity import (
     _controller,
     _stage_first_send_settings,
@@ -30,6 +31,14 @@ from tldw_chatbook.Chat.console_settings_apply import (
 )
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+
+pytestmark = pytest.mark.bootstrap_profile
+
+
+def _writer_controller(tmp_path):
+    database, store, controller, _gateway = _controller(tmp_path)
+    return database, store, controller, _attach_runtime(controller)
 
 
 def _roleplay_plan(store):
@@ -65,7 +74,7 @@ def _roleplay_plan(store):
 async def test_original_serialized_writer_retires_its_new_native_handle(
     tmp_path, monkeypatch, kind, failure
 ):
-    database, store, controller, _gateway = _controller(tmp_path)
+    database, store, controller, runtime = _writer_controller(tmp_path)
     loop = asyncio.get_running_loop()
     executor = ThreadPoolExecutor(max_workers=1)
     loop.set_default_executor(executor)
@@ -108,7 +117,7 @@ async def test_original_serialized_writer_retires_its_new_native_handle(
         assert not _native_is_live(connections[0])
         assert database.registered_connection_count() == 1
     finally:
-        await controller.shutdown()
+        await runtime.dispose()
         # Retire baseline-owned leftovers only on the original single worker.
         await loop.run_in_executor(executor, database.close)
         executor.shutdown(wait=True)
@@ -120,7 +129,7 @@ async def test_original_serialized_writer_retires_its_new_native_handle(
 async def test_custom_persistence_preserves_original_unproven_native_owner(
     tmp_path, monkeypatch, kind
 ):
-    database, store, controller, _gateway = _controller(tmp_path)
+    database, store, controller, runtime = _writer_controller(tmp_path)
     loop = asyncio.get_running_loop()
     executor = ThreadPoolExecutor(max_workers=1)
     loop.set_default_executor(executor)
@@ -161,7 +170,7 @@ async def test_custom_persistence_preserves_original_unproven_native_owner(
             assert not result.failed_components
         assert len(connections) == 1 and _native_is_live(connections[0])
     finally:
-        await controller.shutdown()
+        await runtime.dispose()
         await loop.run_in_executor(executor, database.close)
         executor.shutdown(wait=True)
         database.close()
@@ -169,7 +178,7 @@ async def test_custom_persistence_preserves_original_unproven_native_owner(
 
 @pytest.mark.asyncio
 async def test_serialized_roleplay_preserves_memory_native_contract(tmp_path):
-    database, store, controller, _gateway = _controller(tmp_path)
+    database, store, controller, runtime = _writer_controller(tmp_path)
     memory = CharactersRAGDB(":memory:", client_id="memory")
     loop = asyncio.get_running_loop()
     executor = ThreadPoolExecutor(max_workers=1)
@@ -193,7 +202,7 @@ async def test_serialized_roleplay_preserves_memory_native_contract(tmp_path):
         assert result.persisted
         assert len(connections) == 1 and _native_is_live(connections[0])
     finally:
-        await controller.shutdown()
+        await runtime.dispose()
         await loop.run_in_executor(executor, memory.close)
         executor.shutdown(wait=True)
         memory.close()
@@ -294,7 +303,7 @@ async def test_materialized_system_and_greeting_plan_retains_native_source_throu
 async def test_frozen_roleplay_writes_and_retires_original_owner_after_source_swap(
     tmp_path, monkeypatch
 ):
-    database, store, controller, _gateway = _controller(tmp_path)
+    database, store, controller, runtime = _writer_controller(tmp_path)
     replacement = CharactersRAGDB(
         tmp_path / "replacement.sqlite", client_id="replacement"
     )
@@ -332,7 +341,7 @@ async def test_frozen_roleplay_writes_and_retires_original_owner_after_source_sw
         assert replacement_native.execute("SELECT 1").fetchone()[0] == 1
         assert len(connections) == 1 and not _native_is_live(connections[0])
     finally:
-        await controller.shutdown()
+        await runtime.dispose()
         await loop.run_in_executor(executor, database.close)
         executor.shutdown(wait=True)
         replacement.close()
@@ -342,7 +351,7 @@ async def test_frozen_roleplay_writes_and_retires_original_owner_after_source_sw
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["generation", "context", "roleplay"])
 async def test_serialized_writer_preserves_preexisting_worker_borrower(tmp_path, kind):
-    database, store, controller, _gateway = _controller(tmp_path)
+    database, store, controller, runtime = _writer_controller(tmp_path)
     loop = asyncio.get_running_loop()
     executor = ThreadPoolExecutor(max_workers=1)
     loop.set_default_executor(executor)
@@ -363,7 +372,7 @@ async def test_serialized_writer_preserves_preexisting_worker_borrower(tmp_path,
             executor, lambda: database.get_connection() is native
         )
     finally:
-        await controller.shutdown()
+        await runtime.dispose()
         await loop.run_in_executor(executor, database.close)
         executor.shutdown(wait=True)
         database.close()
@@ -373,7 +382,7 @@ async def test_serialized_writer_preserves_preexisting_worker_borrower(tmp_path,
 async def test_cancelled_roleplay_waits_for_original_callback_and_native_retirement(
     tmp_path, monkeypatch
 ):
-    database, store, controller, _gateway = _controller(tmp_path)
+    database, store, controller, runtime = _writer_controller(tmp_path)
     loop = asyncio.get_running_loop()
     executor = ThreadPoolExecutor(max_workers=1)
     loop.set_default_executor(executor)
@@ -413,7 +422,7 @@ async def test_cancelled_roleplay_waits_for_original_callback_and_native_retirem
         release.set()
         if pending is not None:
             await asyncio.gather(pending, return_exceptions=True)
-        await controller.shutdown()
+        await runtime.dispose()
         await loop.run_in_executor(executor, database.close)
         executor.shutdown(wait=True)
         database.close()

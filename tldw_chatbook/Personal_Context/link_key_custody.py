@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from tldw_profile_core.canonical import canonical_json_bytes
 
 from tldw_chatbook.runtime_policy.server_credentials import is_secure_keyring_backend
 
@@ -175,6 +176,36 @@ def _unwrap(private_key: rsa.RSAPrivateKey, blob: str, key_id: str) -> bytes:
     return _validate_integrity_key(plaintext)
 
 
+def _sign_purge_ack(
+    key: rsa.RSAPrivateKey, receipt: PersonalContextPurgeReceipt, applied_at: str,
+) -> str:
+    body = canonical_json_bytes({
+        "dataset_id": receipt.binding.dataset_id,
+        "device_id": receipt.binding.device_id,
+        "client_envelope_id": receipt.client_envelope_id,
+        "server_cursor": receipt.server_cursor,
+        "idempotency_key": receipt.ack_idempotency_key,
+        "applied_at": applied_at,
+    })
+    signature = key.sign(
+        b"tldw:personal-context:purge-ack:v1\n" + body,
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+        hashes.SHA256(),
+    )
+    return "rsa-pss-sha256:" + base64.urlsafe_b64encode(signature).decode("ascii")
+
+
+def sign_existing_device_purge_ack(
+    receipt: PersonalContextPurgeReceipt, applied_at: str,
+) -> str | None:
+    """Older confirmed-delete peers can still receive unsigned control ACKs."""
+
+    try:
+        return KeyringPersonalContextWrappingKeyProvider().sign_purge_ack(receipt, applied_at)
+    except ProfileLockedError:
+        return None
+
+
 class InMemoryPersonalContextWrappingKeyProvider:
     """Volatile wrapping-key provider for tests and memory-only operation."""
 
@@ -218,6 +249,11 @@ class InMemoryPersonalContextWrappingKeyProvider:
 
         return _unwrap(self._private_key, wrapped_key_blob, integrity_key_id)
 
+    def sign_purge_ack(self, receipt: PersonalContextPurgeReceipt, applied_at: str) -> str:
+        """Sign one exact replica application receipt."""
+
+        return _sign_purge_ack(self._private_key, receipt, applied_at)
+
 
 class KeyringPersonalContextWrappingKeyProvider:
     """Keep the device RSA private key only in a verified OS keyring."""
@@ -234,10 +270,12 @@ class KeyringPersonalContextWrappingKeyProvider:
             raise ProfileLockedError("No secure device keyring is available.")
         self._keyring = keyring_backend
 
-    def _private(self) -> rsa.RSAPrivateKey:
+    def _private(self, *, create: bool = True) -> rsa.RSAPrivateKey:
         try:
             stored = self._keyring.get_password(_KEYRING_SERVICE, _WRAPPING_KEY_NAME)
             if stored is None:
+                if not create:
+                    raise ProfileLockedError("The existing device key is unavailable.")
                 private_key = rsa.generate_private_key(
                     public_exponent=65537, key_size=2048
                 )
@@ -286,6 +324,11 @@ class KeyringPersonalContextWrappingKeyProvider:
             )
             .decode("ascii")
         )
+
+    def sign_purge_ack(self, receipt: PersonalContextPurgeReceipt, applied_at: str) -> str:
+        """Use existing device custody; recovery must never allocate a new key."""
+
+        return _sign_purge_ack(self._private(create=False), receipt, applied_at)
 
     def unwrap_integrity_key(
         self, wrapped_key_blob: str, *, integrity_key_id: str

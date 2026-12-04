@@ -6,14 +6,17 @@ from tldw_chatbook.LLM_Calls import recovery_review as _provider_recovery
 
 import asyncio
 import contextlib
+import functools
+import hashlib
 import inspect
 import json
 import math
 import os
+import sys as _copy_source_sys
 import threading
 import uuid
 import weakref
-from collections.abc import Awaitable, Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Iterator, Mapping, Sequence
 from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -26,14 +29,16 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 from loguru import logger
-from rich.markup import escape as escape_markup
+from rich.markup import escape as escape_markup  # noqa: F401 -- live recovery-copy dependency
 
-from tldw_chatbook.Chat.Chat_Deps import (
-    ChatAuthenticationError,
+from tldw_chatbook.Metrics.metrics_logger import log_counter
+
+from tldw_chatbook.Provider_Contract import (
+    ChatAPIError,
+    project_provider_error,
     ChatBadRequestError,
     ChatConfigurationError,
     ChatProviderError,
-    ChatRateLimitError,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_dispatch_checkpoint import ConsoleResolvedDestination
@@ -55,23 +60,34 @@ from tldw_chatbook.Chat.console_project_instructions import (
 )
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
 from tldw_chatbook.Chat.console_provider_endpoints import (
+    CONFIG_READING_LOCAL_EXECUTION_KEYS,
     URL_BASED_PROVIDER_KEYS,
+    adapter_api_base_url,
+    console_own_table_endpoint,
+    invalid_llamacpp_base_url_copy,
+    refuse_a_refused_endpoint,
     effective_provider_endpoint,
     generic_endpoint_differs,
-    normalize_generic_endpoint_for_compare,
+    meaningful_adapter_base_url,
     provider_uses_endpoint,
     unsaved_endpoint_copy,
 )
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
+    endpoint_refusal,
+    read_schemeless_loopback,
+)
 from tldw_chatbook.Chat.console_prepared_request import (
-    CONTINUATION_OWNER_KEY,
-    THINKING_OWNER_KEY,
+    CONTINUATION_OWNER_KEY as CONTINUATION_OWNER_KEY,
+    THINKING_OWNER_KEY as THINKING_OWNER_KEY,
     PreparedConsoleRequest,
     PreparedProviderRequest,
-    WireStyle,
-    attach_thinking_history,
-    build_console_request,
-    prepare_provider_request,
-    resolve_request_capacity,
+    WireStyle as WireStyle,
+    attach_thinking_history as attach_thinking_history,
+    build_console_request as build_console_request,
+    prepare_provider_request as prepare_provider_request,
+    estimated_window_reply_cap as estimated_window_reply_cap,
+    positive_token_cap as positive_token_cap,
+    resolve_request_capacity as resolve_request_capacity,
     thaw_json,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
@@ -82,6 +98,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceProvenanceAlignmentError,
     TraceProvenance,
     request_route_provenance,
+    stream_fallback_route_provenance,
 )
 from tldw_chatbook.Chat.console_trace_final_values import (
     ProviderOverlayProvenance,
@@ -100,6 +117,9 @@ from tldw_chatbook.Chat.console_trace_custom_pii import (
 from tldw_chatbook.Chat.console_trace_models import TraceCallState
 from tldw_chatbook.Chat.console_trace_errors import (  # ADR-097 boot ratchet
     TraceCallPersistenceError,
+    TraceReservationRefused,
+    TraceReservationUnconfirmed,
+    TraceSurfaceChangeRefused,
 )
 
 # ADR-097 boot ratchet: console_trace_settlement (which pulls the semantic-
@@ -115,43 +135,53 @@ from tldw_chatbook.Chat.local_reasoning import (
 )
 from tldw_chatbook.Chat.console_thinking_history import (
     ProviderThinkingSidecar,
-    ThinkingReplayTarget,
-    resolve_thinking_history,
+    ThinkingReplayTarget as ThinkingReplayTarget,
+    resolve_thinking_history as resolve_thinking_history,
 )
 from tldw_chatbook.Chat.console_history_budget import (
-    DEFAULT_PER_IMAGE_TOKENS,
+    DEFAULT_PER_IMAGE_TOKENS as DEFAULT_PER_IMAGE_TOKENS,
     ProviderContinuationSidecar,
-    is_deleted_history_value,
-    provider_continuation_owner_groups,
+    is_deleted_history_value as is_deleted_history_value,
+    provider_continuation_owner_groups as provider_continuation_owner_groups,
 )
-from tldw_chatbook.Chat.provider_continuation import (
-    ContinuationConflictError,
+from tldw_chatbook.Provider_Contract.provider_continuation import (
+    project_provider_continuation,
     ContinuationRestoreTarget,
     ProviderContinuationCheckpoint,
-    validate_continuation_restore,
+    validate_continuation_restore as validate_continuation_restore,
 )
 from tldw_chatbook.Chat.console_provider_support import (
+    CUSTOM_OPENAI_EXECUTION_KEYS,
+    ConsoleProviderIdentity,
     build_local_thinking_payload_fields,
     resolve_console_provider_identity,
 )
 from tldw_chatbook.Chat.console_session_settings import (
-    _custom_endpoint_missing_key_readiness,
+    CONSOLE_SEND_OUTCOMES,
+    custom_endpoint_missing_key_readiness,
+    configured_provider_model,
+    console_provider_settings,
 )
 from tldw_chatbook.Chat.custom_endpoint_registry import (
     custom_endpoint_provider_settings,
     entry_for,
     family_execution_key,
+    missing_custom_endpoint_copy,
     split_custom_endpoint_id,
     CustomEndpointEntry,
 )
 from tldw_chatbook.Chat.llamacpp_think_filter import StartAnchoredThinkSplitter
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_PROVENANCE_CHARS,
     MAX_THINKING_TEXT_BYTES,
     THINKING_ENVELOPE_VERSION,
     ThinkingHistoryPolicy,
 )
-from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+from tldw_chatbook.Chat.provider_catalog import provider_display_name
+from tldw_chatbook.Chat.provider_readiness import (
+    custom_endpoint_family_readiness,
+    get_provider_readiness,
+)
 from tldw_chatbook.Chat.provider_readiness import provider_config_key
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Chat.console_session_settings import reasoning_effort_hint_for_model
@@ -165,21 +195,26 @@ from tldw_chatbook.LLM_Calls.hosted_chat import (
 )
 from tldw_chatbook.LLM_Calls.moonshot import MoonshotFinishPolicy
 from tldw_chatbook.LLM_Calls.zai import ZAIFinishPolicy
-from tldw_chatbook.config import (
-    ProviderSettingsError,
-    provider_settings_for_key,
-)
-from tldw_chatbook.Utils.input_validation import validate_url
+from tldw_chatbook.config import ProviderSettingsError
+from tldw_chatbook.provider_registry import ENGINE_RECORDS, RECORDS_BY_KEY
+from tldw_chatbook.Utils.egress import capture_rate_limits_for
 from tldw_chatbook.Utils.sensitive_llm_logging import (
     is_sensitive_llm_request,
+    native_rule_transport_timeout,
     sensitive_llm_request,
 )
 from tldw_chatbook.Utils.tls_trust import build_httpx_async_client
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.response_rules.resources import RuleHelperLease
     from tldw_chatbook.Chat.console_context_window import (
         ContextWindowCache,
         ContextWindowResolution,
         ContextWindowTarget,
+    )
+    # Imported lazily in resolve_finish_policy: keeping the engine off the
+    # module scope keeps it out of the UI-ready census (ADR-097 ratchet).
+    from tldw_chatbook.LLM_Calls.hosted_provider_engine import (  # noqa: F401 - name is referenced by the _FinishPolicy string alias
+        HostedPresetFinishPolicy,
     )
     from tldw_chatbook.Chat.console_voice_trace_gateway import (
         ProvisionalTraceAttempt,
@@ -206,13 +241,24 @@ GENERATION_READ_TIMEOUT_SECONDS = 300.0
 Large local models routinely need 60-180s for a non-streamed completion, so
 the owned client must not cap reads at the old 30s ceiling.
 """
-INVALID_LLAMACPP_BASE_URL_COPY = (
-    "Provider blocked: invalid llama.cpp base URL. "
-    "Use an http(s) URL such as http://127.0.0.1:9099."
-)
 UNSUPPORTED_PROVIDER_RESPONSE_COPY = "Provider returned an unsupported response shape."
 NO_PROVIDER_CONTENT_COPY = "Provider returned no assistant content."
 MAX_TRACE_RESPONSE_ITEMS = 1_024
+
+
+def _capture_sanitizer_for(known_credentials: tuple[str, ...]) -> Any:
+    """Build one credential sanitizer per exchange flight (TASK-34957).
+
+    ``None`` on any construction failure: the per-chunk call site then
+    falls back to constructing from ``known_credentials`` exactly as
+    before, so capture never gains a new failure mode.
+    """
+    try:
+        from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
+
+        return CredentialSanitizer(known_credentials=known_credentials)
+    except Exception:  # noqa: BLE001 - capture is diagnostic, fail open
+        return None
 
 
 def _max_trace_accumulated_bytes() -> int:
@@ -224,16 +270,25 @@ def _max_trace_accumulated_bytes() -> int:
 
 _UNSUPPORTED_RESPONSE = object()
 _EMPTY_RESPONSE = object()
-_CUSTOM_CREDENTIAL_DECISION_PROVIDERS = frozenset(
-    {"custom-openai-api", "custom-openai-api-2"}
-)
+# ADR-179 Phase 2 Task 6: the whole custom execution family (including the
+# swapped engine key) decides credentials at the gateway and passes
+# ``api_key_resolved`` -- without membership here the swapped key's
+# ``api_key_resolved`` is never sent.
+_CUSTOM_CREDENTIAL_DECISION_PROVIDERS = CUSTOM_OPENAI_EXECUTION_KEYS
+# ADR-179 (Qodo finding 2): every engine-driven execution key (derived from
+# the registry, never a literal list) gets the resolution's effective base
+# URL forwarded as ``api_base_url`` -- the engine resolves the endpoint from
+# its record/settings only when the gateway resolved nothing, so without
+# this forwarding a session-selected or alias-configured URL silently lost
+# to the preset's shipped default.
+_ENGINE_EXECUTION_KEYS = frozenset(record.key for record in ENGINE_RECORDS)
 MAX_AUXILIARY_OUTPUT_TOKENS = 16_384
 """Application hard ceiling for one auxiliary completion's output allowance."""
 PROVIDER_ERROR_MODEL_ID_MAX_CHARS = 256
 """Maximum model-ID context included in user-visible provider error copy."""
 _CONTINUATION_PROTOCOLS = frozenset({"chat_completions", "responses"})
 _DISPLAYABLE_THINKING_EXECUTION_KEYS = frozenset(
-    {"llama_cpp", "local_llamacpp", "vllm", "local_vllm"}
+    {"llama_cpp", "local_llamacpp", "vllm", "local_vllm", "strata", "polystrata"}
 )
 _HOSTED_THINKING_FINISH_POLICIES = MappingProxyType(
     {
@@ -241,6 +296,93 @@ _HOSTED_THINKING_FINISH_POLICIES = MappingProxyType(
         "zai": ZAIFinishPolicy,
     }
 )
+_FinishPolicy = (
+    "type[MoonshotFinishPolicy] | type[ZAIFinishPolicy] | HostedPresetFinishPolicy"
+)
+_RESOLVED_FINISH_POLICIES: dict[str, _FinishPolicy] = {}
+
+
+def resolve_finish_policy(key: str) -> _FinishPolicy | None:
+    """Resolve one provider key's hosted thinking finish policy.
+
+    Generic gateway entry (ADR-179): hand-written provider policies win via
+    the static map; engine-driven registry presets resolve to a stateless
+    ``HostedPresetFinishPolicy`` built from their record; every other key
+    resolves to ``None`` (thinking disposition stays ``"ignored"``).
+    Resolved policies are cached per key because they are stateless.
+
+    Args:
+        key: Normalized (stripped, lowercased) provider execution key.
+
+    Returns:
+        The finish policy for hosted thinking round-trips, or ``None`` when
+        the key has no hosted thinking policy.
+    """
+    cached = _RESOLVED_FINISH_POLICIES.get(key)
+    if cached is not None:
+        return cached
+    policy = _HOSTED_THINKING_FINISH_POLICIES.get(key)
+    if policy is None:
+        record = RECORDS_BY_KEY.get(key)
+        if record is None or not record.engine_driven:
+            return None
+        from tldw_chatbook.LLM_Calls.hosted_provider_engine import (
+            HostedPresetFinishPolicy,
+        )
+
+        policy = HostedPresetFinishPolicy(record)
+    _RESOLVED_FINISH_POLICIES[key] = policy
+    return policy
+
+
+def _custom_endpoints_use_engine(app_config: Mapping[str, Any]) -> bool:
+    """Read the custom-endpoint engine kill switch (ADR-179 Phase 2 Task 6).
+
+    ``[console] custom_endpoints_use_engine`` (default ``True``) decides
+    whether ``openai_compatible`` custom-ep entries execute through the
+    strict hosted engine (``custom-hosted``). A missing value resolves to
+    the documented default. A present-but-malformed value (e.g. the string
+    ``"false"``) resolves to the legacy path with a warning: the switch is
+    a rollback control, so an operator's evident attempt to set it must
+    never leave the engine on. Both paths are known-good, so neither
+    direction bricks custom-endpoint sends.
+    """
+    console = app_config.get("console", {})
+    if not isinstance(console, Mapping):
+        return True
+    value = console.get("custom_endpoints_use_engine", True)
+    if type(value) is bool:
+        return value
+    logger.warning(
+        "[console] custom_endpoints_use_engine must be true or false; "
+        "using the legacy custom-endpoint path."
+    )
+    return False
+
+
+def apply_custom_endpoint_engine_swap(
+    identity: ConsoleProviderIdentity,
+    entry: CustomEndpointEntry,
+    app_config: Mapping[str, Any],
+) -> ConsoleProviderIdentity:
+    """Swap an openai_compatible custom-ep identity onto the engine key.
+
+    The swap is the single gateway seam of ADR-179 Phase 2 Task 6: with
+    the kill switch on, an ``openai_compatible`` entry's execution key
+    becomes ``custom-hosted`` (the strict engine preset) while
+    ``readiness_key``/``display_key`` keep the legacy ``custom``
+    spellings -- identity, readiness, saved sessions, and the persisted
+    endpoint contract are byte-identical on both paths. Other families
+    (llama_cpp/ollama/...) and a switched-off config keep
+    ``family_execution_key``'s untouched result.
+    """
+    if entry.family == "openai_compatible" and _custom_endpoints_use_engine(
+        app_config
+    ):
+        return replace(identity, execution_key="custom-hosted")
+    return identity
+
+
 _AdapterResult = TypeVar("_AdapterResult")
 
 
@@ -253,6 +395,17 @@ class _ProvisionalVoiceTraceRecord:
 
 class _ProviderAdapterEntryCancelled(Exception):
     """Internal signal that stream cancellation won the adapter-entry claim."""
+
+
+class _StreamFallbackRequired(Exception):
+    """A retried stream was refused, or ended, before anything arrived."""
+
+
+#: The stream-to-complete retry's trace overlay and capture marker. llama.cpp
+#: introduced them; since TASK-37421 every self-hosted server's one-time
+#: retry without streaming shares them, and the ``LLAMA_FALLBACK`` route.
+_STREAM_FALLBACK_OVERLAY = ProviderOverlayProvenance("llama_fallback_retry", "structural")
+_STREAM_FALLBACK_RETRY_OF = "stream refused or produced no content; retried non-streaming"
 
 
 class ConsoleProviderCallPurpose(str, Enum):
@@ -338,6 +491,15 @@ class _TraceAcceptedPreparation:
     construction_failure: TraceCallPersistenceError | None = field(
         default=None, repr=False
     )
+    #: TASK-33621.5/.6: what the provider did with this run's calls so far.
+    #: A rejection requires an observed HTTP error response, never a suggested
+    #: status synthesized from a local/transport failure. Every
+    #: call that passed its trace admission counts as dispatched, so a call
+    #: whose outcome no adapter path recorded is never read as a refusal.
+    provider_dispatches: int = 0
+    provider_rejections: int = 0
+    provider_answered: bool = False
+    last_rejection: object | None = None
 
 
 class _ProviderAdapterAdmission:
@@ -404,7 +566,10 @@ def _validate_request_trace_binding(
     if (
         route_descriptor is None
         or len(route_descriptors) != 1
-        or route_descriptors[0] != route_descriptor
+        # A child's turn is checked by the adapter; an action is checked by
+        # the trace runtime that plans it (TASK-42560).
+        or replace(route_descriptors[0], parent_revision_id=None, action=None)
+        != route_descriptor
     ):
         raise TraceProvenanceAlignmentError(
             "capture-on request route provenance is missing or mismatched"
@@ -423,7 +588,11 @@ def _thinking_stream_capability(
         disposition: ReasoningDisposition = (
             "displayable"
             if effort != "none"
-            and (bool(effort) or reasoning_effort_hint_for_model(model) is not None)
+            and (
+                key in {"strata", "polystrata"}
+                or bool(effort)
+                or reasoning_effort_hint_for_model(model) is not None
+            )
             else "ignored"
         )
         return {
@@ -432,7 +601,7 @@ def _thinking_stream_capability(
                 THINKING_ENVELOPE_VERSION if disposition == "displayable" else None
             ),
         }
-    policy = _HOSTED_THINKING_FINISH_POLICIES.get(key)
+    policy = resolve_finish_policy(key)
     disposition: ReasoningDisposition = (
         policy.reasoning_disposition if policy is not None else "ignored"
     )
@@ -554,9 +723,9 @@ def _normalize_deepseek_api_mode(provider_settings: Mapping[str, Any]) -> str:
     if not isinstance(candidate, str):
         raise ChatConfigurationError("DeepSeek API mode must be a string.")
     normalized = candidate.strip().lower()
-    if normalized not in _CONTINUATION_PROTOCOLS:
+    if normalized != "chat_completions":
         raise ChatConfigurationError(
-            "DeepSeek API mode must be 'responses' or 'chat_completions'."
+            "DeepSeek Responses is unsupported; select Chat Completions."
         )
     return normalized
 
@@ -565,7 +734,7 @@ def _custom_entry_credential(
     entry: CustomEndpointEntry,
     environ: Mapping[str, str] | None,
 ) -> tuple[str | None, str | None]:
-    """Resolve an entry-declared credential per ADR-146 precedence.
+    """Resolve an entry-declared credential per ADR-343 precedence.
 
     The ``api_key_env`` reference wins over the stored ``api_key``; both are
     validated so blank or placeholder values never authenticate a send. The
@@ -603,9 +772,21 @@ class ConsoleProviderStreamSignals:
         init=False,
         repr=False,
     )
+    provider_work_callback: (
+        Callable[[asyncio.Future[Any], Callable[[], Any]], bool] | None
+    ) = field(default=None, repr=False, kw_only=True)
     model_retry_callback: Callable[[], None] | None = field(
         default=None,
         repr=False,
+    )
+    # Called on the entering thread each time a provider call goes out.
+    provider_dispatch_callback: Callable[[], None] | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    # The agent bridge's primary calls pass it to the gateway until one runs
+    # it: a Retry response's move to dispatch_started (TASK-33621.209).
+    before_provider_dispatch: Callable[[], Awaitable[None]] | None = field(
+        default=None, repr=False, kw_only=True
     )
     # Usage for the provider call currently in flight. Key-merged, because a
     # single Anthropic call splits its usage across two SSE chunks
@@ -665,13 +846,13 @@ class ConsoleProviderStreamSignals:
     ) -> bool:
         """Expose real provider work to an owner that needs cleanup custody.
 
-        Ordinary Console streams have no attempt lifecycle, so their default
-        signal ignores this hook. Attempt-local signals override it without
-        widening this class's audited slot inventory.
+        The callback retains actual gateway futures; cancellation of a stream
+        consumer must not cancel those futures or imply their completion.
+        Attempt-local signals may override this hook with their existing owner.
         """
 
-        del completion, force_close
-        return False
+        callback = self.provider_work_callback
+        return callback(completion, force_close) if callback is not None else False
 
     def mark_synthetic_fallback(self) -> None:
         """Record that locally synthesized fallback copy was emitted."""
@@ -872,6 +1053,7 @@ class ConsoleProviderStreamSignals:
                     sanitized, omitted = sanitize_capture_value_with_omission(
                         items,
                         known_credentials=flight["known_credentials"],
+                        sanitizer=flight.get("credential_sanitizer"),
                     )
                     if omitted:
                         path = f"response.{key}"
@@ -994,8 +1176,12 @@ class ConsoleProviderCallSignals:
     # shared across every call this signals object ever makes; this one is
     # per-call and self-clearing, so only the ONE chunk actually generated
     # as fallback UI copy gets labeled, never a later real answer).
+    _retry_call: ConsoleProviderCallSignals | None = field(default=None, init=False, repr=False)
     _synthetic_pending: bool = field(default=False, init=False, repr=False)
     _synthetic_emitted: bool = field(default=False, init=False, repr=False)
+    # TASK-41636: the provider's whole reply arrived (the generic stream read
+    # its terminal item), so a later stop cannot make its usage unknown.
+    reply_received: bool = field(default=False, init=False, repr=False)
 
     @property
     def synthetic_fallback_emitted(self) -> bool:
@@ -1111,6 +1297,30 @@ class ConsoleProviderCallSignals:
             else:
                 self._aggregate._discard_scoped_usage_call(self._token)
 
+    def _new_retry_usage_call(self) -> "ConsoleProviderCallSignals":
+        return self._aggregate.new_usage_call()
+
+    def begin_retry_usage_call(self) -> "ConsoleProviderCallSignals":
+        """Finish this physical call and retain its single fallback's view.
+
+        Tokens and capture identities stay attached to their physical calls.
+        The bridge holds this original view; only its logical usage reader
+        follows the fallback. Trace and automatic-budget readers stay physical.
+        """
+        self.close_usage_call()
+        with self._usage_lock:
+            if self._retry_call is not None:
+                raise RuntimeError("a fallback call already exists")
+            self._retry_call = self._new_retry_usage_call()
+            return self._retry_call
+
+    def logical_usage_snapshots(self) -> tuple[dict[str, Any] | None, ...]:
+        """Return raw physical legs for strict normalization by the bridge."""
+        with self._usage_lock:
+            payload = dict(self._usage_payload) if self._usage_payload is not None else None
+            retry = self._retry_call
+        return (payload,) if retry is None else (payload, retry.usage_snapshot())
+
     def usage_snapshot(self) -> dict[str, Any] | None:
         """Return a defensive copy of this call's current usage.
 
@@ -1200,6 +1410,9 @@ class ConsoleProviderCallSignals:
                 "response_truncation_inventory": [],
                 "credential_omission_inventory": [],
                 "known_credentials": known_credentials,
+                # TASK-34957: one sanitizer per exchange flight; the
+                # per-chunk mutation path reuses it instead of rebuilding.
+                "credential_sanitizer": _capture_sanitizer_for(known_credentials),
                 "capture_detail": self.capture_detail,
                 "pii_redaction_enabled": self._aggregate.pii_redaction_enabled,
                 "pii_ruleset_revision_id": (self._aggregate.pii_ruleset_revision_id),
@@ -1293,9 +1506,9 @@ def _automatic_budget_tokens(
     for name in ("cache_read_input_tokens", "cache_creation_input_tokens"):
         if name in payload and (type(payload[name]) is not int or payload[name] < 0):
             return None
-    from tldw_chatbook.Agents.agent_service import _budget_weighted_tokens
+    from tldw_chatbook.Agents.agent_service import budget_weighted_tokens
 
-    return _budget_weighted_tokens(
+    return budget_weighted_tokens(
         {"usage": dict(payload)}, provider=provider, model=model
     )
 
@@ -1318,13 +1531,19 @@ def _automatic_generation(
         prepared.accounting.total_input_tokens,
         prepared.capacity.effective_response_tokens,
     )
+    from tldw_chatbook.LLM_Calls.provider_outcomes import PRE_EFFECT_ERRORS
+
     completed = False
+    pre_effect = False
     try:
         yield
         completed = True
+    except PRE_EFFECT_ERRORS:
+        pre_effect = True
+        raise
     finally:
-        actual = None
-        if completed and signals is not None:
+        actual = 0 if pre_effect else None
+        if signals is not None and (completed or signals.reply_received):
             try:
                 actual = _automatic_budget_tokens(
                     signals.usage_snapshot(),
@@ -1355,36 +1574,142 @@ def _cap_automatic_prepared(
     )
 
 
-def safe_provider_error_copy(provider: str, exc: BaseException) -> str:
+def safe_provider_error_copy(
+    provider: str,
+    exc: BaseException,
+    *,
+    known_credentials: tuple[str, ...] = (),
+) -> str:
     """Return safe user-visible provider failure copy.
 
     Args:
         provider: Provider name associated with the failed request.
         exc: Exception raised by the provider adapter.
+        known_credentials: The exact credentials the request carried; an
+            echo of one in the provider's reason is hidden.
 
     Returns:
         Redacted user-facing error text that categorizes the failure without
         including raw exception content.
     """
-    category = "unexpected provider error"
-    if isinstance(exc, ChatAuthenticationError):
-        category = "authentication failed"
-    elif isinstance(exc, ChatRateLimitError):
-        category = "rate limit exceeded"
-    elif isinstance(exc, ChatBadRequestError):
-        category = "bad request"
-    elif isinstance(exc, ChatConfigurationError):
-        category = "configuration error"
-    elif isinstance(exc, ChatProviderError):
-        category = "provider unavailable"
-    provider_copy = _sanitized_provider_diagnostic(provider or "unknown")
+    from tldw_chatbook.Chat.provider_error_reason import (
+        CONTEXT_OVERFLOW_FIX,
+        is_context_overflow_error,
+        provider_error_category,
+        provider_reason_for_exception,
+    )
+
+    category = provider_error_category(exc)
+    overflow = is_context_overflow_error(exc)
+    # The catalog name the user sees elsewhere ("NVIDIA NIM", not "nvidia");
+    # an unmapped or custom-endpoint id stays as given (TASK-33002.14).
+    provider_copy = _sanitized_provider_diagnostic(
+        provider_display_name(provider) if provider else "unknown"
+    )
     if provider_copy == _PROVIDER_REQUEST_FAILED_COPY:
         return provider_copy
     status_code = getattr(exc, "status_code", None)
+    field = getattr(exc, "field", None)
+    if (
+        isinstance(exc, ChatConfigurationError)
+        and status_code is None
+        and isinstance(field, str)
+        and field.isidentifier()
+    ):
+        # TASK-32369: a local check named the field it refused, so nothing
+        # reached the provider. Only the field name is shown, never the
+        # message. A status-less error without a field may be a reply that
+        # could not be read (task-32342), so it keeps the copy below.
+        return _sanitized_provider_diagnostic(
+            f"Request to {provider_copy} not sent: it failed a local check on {field}."
+        )
     status_copy = f" Status: {status_code}." if type(status_code) is int else ""
-    return _sanitized_provider_diagnostic(
-        f"Provider error from {provider_copy}: {category}.{status_copy}"
+    # TASK-34100.5 AC#4: the provider's own allowlisted sentence, and the fix.
+    reason = provider_reason_for_exception(exc, known_credentials=known_credentials)
+    action_copy = (
+        " Update the API key in Settings ▸ Providers & Models, or run "
+        "Ctrl+P ▸ Setup: Run setup wizard."
+        if category == "authentication failed"
+        else CONTEXT_OVERFLOW_FIX if overflow else ""
     )
+    head = f"Provider error from {provider_copy}: {category}.{status_copy}"
+    if reason:
+        # Review round 1 (F2): a reason the sanitizer rejects (a masked key
+        # fragment, a hex id) drops alone -- never the category or the fix.
+        # A reason with no final punctuation still ends its sentence before
+        # the fix ("... try increasing it”. Start the server ...").
+        quote_end = "”" if reason[-1:] in ".!?…" else "”."
+        with_reason = _sanitized_provider_diagnostic(
+            f"{head} {provider_copy} says: “{reason}{quote_end}{action_copy}",
+            known_credentials=known_credentials,
+        )
+        if with_reason != _PROVIDER_REQUEST_FAILED_COPY:
+            return with_reason
+    return _sanitized_provider_diagnostic(f"{head}{action_copy}")
+
+
+def _raise_if_context_overflow(
+    exc: httpx.HTTPStatusError, *, provider: str, api_key: str | None
+) -> None:
+    """Report a request longer than a llama.cpp server's context, once.
+
+    Review round 2 (V2-F3): the stream path's non-streaming fallback re-sent
+    the identical, still-too-long request, and the failure read "provider
+    returned HTTP 400 (...)" with no provider and no fix. An overflow is the
+    same with or without streaming, so it is raised here, before the
+    fallback, with the provider's sentence and the fix.
+
+    Raises:
+        ChatBadRequestError: When ``exc`` is a context-size refusal.
+    """
+    from tldw_chatbook.Chat.provider_error_reason import (
+        attach_provider_reason,
+        is_context_overflow_error,
+    )
+
+    if not is_context_overflow_error(exc):
+        return
+    credentials = (api_key or "",)
+    status = exc.response.status_code
+    error = ChatBadRequestError(provider=provider, status_code=status)
+    error.context_overflow = True  # type: ignore[attr-defined]
+    attach_provider_reason(error, exc.response, known_credentials=credentials)
+    raise _gateway_sentence(ChatBadRequestError(
+        safe_provider_error_copy(provider, error, known_credentials=credentials),
+        provider=provider,
+        status_code=status,
+    ), console=True) from None
+
+
+def _gateway_sentence(
+    error: ChatAPIError, *, console: bool = False, image_rejected: bool = False
+) -> ChatAPIError:
+    """Mark ``error``: its message is this gateway's finished sentence.
+
+    TASK-33621.11: describe_stream_failure then keeps it whole by type, not by
+    finding "Status: N." in it; ``console`` also hands it to the Console row.
+    """
+    error.gateway_sentence = True
+    error.image_input_rejected = image_rejected
+    if console:
+        error.console_copy = error.message
+    return error
+
+
+def _error_copy_for(copy_fn: Any, resolution: Any, exc: BaseException) -> str:
+    """Run ``copy_fn``, handing the default the credential the call carried.
+
+    Review round 1 (F3): an echo of the exact key is then hidden in place
+    rather than collapsing the whole line. An injected formatter keeps its
+    two-argument contract.
+    """
+    if copy_fn is safe_provider_error_copy:
+        return safe_provider_error_copy(
+            resolution.provider,
+            exc,
+            known_credentials=(getattr(resolution, "api_key", None) or "",),
+        )
+    return copy_fn(resolution.provider, exc)
 
 
 def adapter_wire_kwargs(kwargs: Mapping[str, Any]) -> dict[str, Any]:
@@ -1506,31 +1831,82 @@ def _flight_capture(
     )
 
 
+_PROVIDER_COPY_SOURCE = _copy_source_sys.modules[__name__]
+
+
+def _tool_definition_rejection_copy(
+    provider_message: str,
+    tools: Sequence[Mapping[str, Any]] | None,
+    *,
+    rejected_tool: str | None = None,
+) -> str | None:
+    """Delegate recovery copy while retaining the current defining dependencies."""
+    from .refused_stream import _tool_definition_rejection_copy as render
+
+    return render(
+        _PROVIDER_COPY_SOURCE,
+        provider_message,
+        tools,
+        rejected_tool=rejected_tool,
+    )
+
+
+def _record_send_failure(resolution: object, exc: BaseException) -> None:
+    """Record a failed send's HTTP status for readiness (TASK-34100.2 AC#2).
+
+    Only the status is read -- never the message -- and a status the ledger
+    does not keep (anything but 401 or 404) records nothing. A 403 is never
+    kept: only a 401 rejects a key (owner ruling, PR #2958).
+    """
+    status = getattr(exc, "status_code", None)
+    if type(status) is not int:
+        response = getattr(exc, "response", None)
+        status = getattr(response, "status_code", None)
+    try:
+        CONSOLE_SEND_OUTCOMES.record_status(
+            getattr(resolution, "provider", ""),
+            getattr(resolution, "model", None),
+            getattr(resolution, "api_key", None),
+            status,
+        )
+    except Exception:  # noqa: BLE001 - readiness bookkeeping never masks the failure
+        logger.debug("console_send_outcome_record_failed")
+
+
 def _provider_error_copy_with_model_recovery(
     copy: str,
     *,
     model: str | None,
     status_code: int | None,
+    provider_message: str = "",
+    tools: Sequence[Mapping[str, Any]] | None = None,
+    refused_stream: bool = False,
+    model_unavailable: bool = False,
+    rejected_tool: str | None = None,
 ) -> str:
-    """Add safe model-specific recovery to provider bad-request copy."""
-    if status_code != 400:
-        return copy
-    model_result = CredentialSanitizer().sanitize(model or "")
-    if (
-        not model_result.available
-        or model_result.redacted
-        or type(model_result.value) is not str
-    ):
-        return copy
-    model_id = "".join(
-        character for character in model_result.value.strip() if character.isprintable()
-    )[:PROVIDER_ERROR_MODEL_ID_MAX_CHARS]
-    if not model_id:
-        return copy
-    return (
-        f"{copy} Selected model: {escape_markup(model_id)}. "
-        "The provider rejected this request. Confirm the model is still "
-        "available, or choose another model from the model picker."
+    """Delegate recovery copy while retaining the current defining dependencies."""
+    from .refused_stream import _provider_error_copy_with_model_recovery as render
+
+    return render(
+        _PROVIDER_COPY_SOURCE,
+        copy,
+        model=model,
+        status_code=status_code,
+        provider_message=provider_message,
+        tools=tools,
+        refused_stream=refused_stream,
+        model_unavailable=model_unavailable,
+        rejected_tool=rejected_tool,
+    )
+
+
+def _safe_model_id(model: str | None) -> str:
+    """Delegate recovery copy while retaining the current defining dependencies."""
+    from .refused_stream import _safe_model_id as render
+
+    return render(
+        _PROVIDER_COPY_SOURCE,
+        model,
     )
 
 
@@ -1547,7 +1923,13 @@ def normalize_llamacpp_base_url(api_url: str | None) -> str:
     if not raw_url:
         return DEFAULT_LLAMACPP_BASE_URL
 
-    candidate = raw_url if "://" in raw_url else f"http://{raw_url}"
+    # TASK-40300: a query or fragment is never dropped by rebuilding the URL;
+    # the contract refuses the value, so every check after this one must too.
+    if "?" in raw_url or "#" in raw_url:
+        return raw_url
+    # TASK-39151: only a loopback spelling typed without a scheme is read as
+    # http://, the contract's rule; any other stays schemeless and invalid.
+    candidate = read_schemeless_loopback(raw_url)
     parsed = urlparse(candidate)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return raw_url.rstrip("/")
@@ -1870,14 +2252,29 @@ class _QueueItem:
     # "no real status available" (a bare RuntimeError, say), which the
     # consumer maps to ChatProviderError's own upstream-error default.
     status_code: int | None = None
+    adapter_error: BaseException | None = None
+    # TASK-32369: the failure never left the client (a status-less
+    # ChatConfigurationError), so the consumer must not report a provider 502.
+    local: bool = False
+    # TASK-33621.11: the provider refused the image input (classified from
+    # the original error's status and body, which the projection drops).
+    image_rejected: bool = False
 
     @classmethod
     def content(cls, text: str, *, synthetic: bool = False) -> "_QueueItem":
         return cls("content", text, synthetic=synthetic)
 
     @classmethod
-    def error(cls, text: str, status_code: int | None = None) -> "_QueueItem":
-        return cls("error", text, status_code=status_code)
+    def error(
+        cls, text: str, status_code: int | None = None, *,
+        typed_error: ChatAPIError | None = None,
+        local: bool = False,
+        image_rejected: bool = False,
+    ) -> _QueueItem:
+        return cls(
+            "error", text, status_code=status_code, payload=typed_error,
+            local=local, image_rejected=image_rejected,
+        )
 
     @classmethod
     def trace_verification_error(cls) -> "_QueueItem":
@@ -2057,6 +2454,31 @@ async def _settle_trace_response(
         try:
             handoff = preparer(envelope, outcome, usage)
             if handoff is not None:
+                if outcome is TraceCallState.ERROR and envelope is None:
+                    # An intermediate failed attempt has no canonical response
+                    # to link. Its assistant owner remains live across retries;
+                    # waiting for that owner's final save deadlocks admission.
+                    async def settle_failed_attempt() -> bool:
+                        if await asyncio.to_thread(handoff.settle, None):
+                            return True
+                        # Retain failed writes in the run's settlement custody
+                        # so terminal persistence and teardown can retry them.
+                        return (
+                            signals is not None
+                            and await signals.publish_trace_settlement(handoff)
+                        )
+
+                    completion = asyncio.create_task(settle_failed_attempt())
+                    owned = signals is not None and signals.register_provider_work(
+                        completion, lambda: None
+                    )
+                    try:
+                        settled_or_retained = await asyncio.shield(completion)
+                    finally:
+                        if not owned and not completion.done():
+                            await asyncio.shield(completion)
+                    if settled_or_retained:
+                        return
                 if signals is not None and await signals.publish_trace_settlement(
                     handoff
                 ):
@@ -2132,9 +2554,61 @@ def _provider_response_envelope(
     return envelope
 
 
-def _trace_response_item_bytes(item: ProviderStreamItem) -> int | None:
-    """Measure one normalized semantic item without retaining its raw value."""
+def _json_escaped_string_bytes(text: str) -> int | None:
+    """Length of ``text`` as a JSON string literal, without serializing.
 
+    TASK-34962: the per-token hot path must not build an envelope and run a
+    full ``json.dumps`` per chunk. With ``ensure_ascii=False`` only quotes,
+    backslashes and C0 control characters gain escape bytes (newline/tab/
+    carriage return -- the realistic ones in model text -- add exactly one
+    each); everything else serializes to its own UTF-8 bytes. ``+2`` covers
+    the surrounding quotes. Exotic control characters would undercount by
+    at most five bytes each -- immaterial for the accumulation bound.
+    Returns ``None`` for text JSON cannot encode.
+    """
+    try:
+        encoded = text.encode("utf-8")
+    except ValueError:
+        return None
+    escapes = (
+        text.count('"')
+        + text.count("\\")
+        + text.count("\n")
+        + text.count("\r")
+        + text.count("\t")
+    )
+    return len(encoded) + escapes + 2
+
+
+def _trace_response_item_bytes(item: ProviderStreamItem) -> int | None:
+    """Measure one normalized semantic item without retaining its raw value.
+
+    Text deltas (content and thinking -- the per-token cases) take the
+    cheap length-plus-escape path with a fixed envelope-wrapper allowance
+    (``{"content":...,"role":"assistant"}`` / the thinking evidence dict
+    keys). Structured items are rare per response and keep the exact
+    envelope serialization.
+    """
+    text_bytes: int | None
+    wrapper = 0
+    if isinstance(item, str):
+        text_bytes = _json_escaped_string_bytes(item)
+        wrapper = len('{"content":') + len(',"role":"assistant"}')  # 31
+    elif isinstance(item, ProviderThinkingDelta):
+        text_bytes = _json_escaped_string_bytes(item.text)
+        # thinking-evidence dict: fixed keys + the item's own short metadata
+        wrapper = (
+            len('{"role":"assistant","content":"","thinking":[{"text":')
+            + len(item.provider)
+            + len(item.model)
+            + len(item.protocol)
+            + len(item.source_format)
+            + len(',"provider":"","model":"","protocol":"","source_format":""}]}')
+        )
+    else:
+        text_bytes = None
+    if text_bytes is not None:
+        return text_bytes + wrapper
     try:
         envelope = _provider_response_envelope((item,))
         return len(
@@ -2605,6 +3079,33 @@ class _CleanupOwnedAsyncByteStream(httpx.AsyncByteStream):
         await await_stream_cleanup(self._close_completion)
 
 
+@contextlib.asynccontextmanager
+async def _owned_provider_stream[T](
+    source: AsyncGenerator[T, None],
+) -> AsyncIterator[AsyncGenerator[T, None]]:
+    """Settle the iterator's close before releasing the caller's scope."""
+    from tldw_chatbook.Chat.stream_stall_watchdog import await_stream_cleanup
+
+    try:
+        yield source
+    finally:
+        await await_stream_cleanup(source.aclose())
+
+
+def _adapter_api_base_url(resolution: ConsoleProviderResolution) -> str | None:
+    """The custom engine adds its route; legacy slots accept the full endpoint."""
+    return adapter_api_base_url(resolution.execution_key, resolution.base_url)
+
+
+def _meaningful_adapter_base_url(
+    resolution: ConsoleProviderResolution,
+) -> str | None:
+    """TASK-2117 conditional endpoint pin; see ``meaningful_adapter_base_url``."""
+    return meaningful_adapter_base_url(
+        resolution.execution_key, _adapter_api_base_url(resolution)
+    )
+
+
 class ConsoleProviderGateway:
     supports_provisional_voice = True
     """Resolve Console providers and stream chat responses.
@@ -2631,6 +3132,10 @@ class ConsoleProviderGateway:
     """
 
     deferred_dispatch_boundary = True
+
+    #: How long a projected ``ContextWindowTarget`` stays memoized for the
+    #: hot ``cached_context_window`` path (task-33081).
+    CONTEXT_WINDOW_TARGET_MEMO_TTL = 10.0
 
     def __init__(
         self,
@@ -2707,6 +3212,16 @@ class ConsoleProviderGateway:
         self._config_provider = config_provider or (lambda: {})
         self._context_windows: ContextWindowCache | None = None
         self._context_windows_lock = threading.Lock()
+        # task-33081: keeps background metadata refreshes referenced so
+        # asyncio cannot garbage-collect an in-flight task. The reasoning
+        # map is keyed by metadata key so overlapping sends reuse one
+        # refresh instead of racing an older probe against a newer one
+        # (Qodo round).
+        self._context_window_refreshes: set[asyncio.Task[None]] = set()
+        self._reasoning_metadata_refreshes: dict[str, asyncio.Task[None]] = {}
+        self._context_window_target_memo: dict[
+            tuple[str, str, str], tuple[float, "ContextWindowTarget"]
+        ] = {}
         self._environ = environ
         self._chat_api_call_fn = chat_api_call_fn
         self._safe_error_copy = safe_error_copy or safe_provider_error_copy
@@ -2889,6 +3404,7 @@ class ConsoleProviderGateway:
         if type(admission) is not _ProviderAdapterAdmission:
             raise TraceCallPersistenceError()
         _entry_gate = kwargs.pop("_console_adapter_entry_gate", None)
+        trace_signals = kwargs.pop("_console_trace_signals", None)
         if _entry_gate is not None:
             if type(_entry_gate) is not _ProviderAdapterEntryGate:
                 raise TraceCallPersistenceError()
@@ -2897,6 +3413,7 @@ class ConsoleProviderGateway:
                 self._adapter_admission_issuer,
             )
             record_send_stage("provider_entry")
+            self._note_provider_dispatch(trace_signals)
             return adapter(*args, **kwargs)
         # Consumption is owned by the gateway, not dynamically dispatched to
         # the presented object's method.  Otherwise a subclass can override
@@ -2909,6 +3426,7 @@ class ConsoleProviderGateway:
                 raise TraceCallPersistenceError()
             admission._consumed = True
         record_send_stage("provider_entry")
+        self._note_provider_dispatch(trace_signals)
         return adapter(*args, **kwargs)
 
     def _bind_trace_preparation(
@@ -2944,15 +3462,133 @@ class ConsoleProviderGateway:
             raise TraceCallPersistenceError()
         return scope
 
+    def _note_provider_dispatch(self, signals: object) -> None:
+        """Count one admitted provider call of a bound run (TASK-33621.6)."""
+        with contextlib.suppress(Exception):
+            run = getattr(signals, "_aggregate", signals)
+            if (callback := getattr(run, "provider_dispatch_callback", None)) is not None:
+                callback()
+        with contextlib.suppress(Exception):
+            scope = self._trace_preparation_scope(signals)
+            if scope is not None:
+                scope.provider_dispatches += 1
+                scope.last_rejection = None
+
+    def _note_provider_outcome(self, signals: object, rejection: object) -> None:
+        """Record one call's outcome for trace recovery (TASK-33621.5/.6).
+
+        ``rejection`` is its definitive HTTP refusal; ``None`` means it
+        answered, or failed without proof of refusal, which also retires an
+        earlier refusal as the run's last word. Bookkeeping only.
+        """
+        with contextlib.suppress(Exception):
+            scope = self._trace_preparation_scope(signals)
+            if scope is not None and rejection is None:
+                scope.provider_answered = True
+                scope.last_rejection = None
+            elif scope is not None:
+                scope.provider_rejections += 1
+                scope.last_rejection = rejection
+
+    def _note_provider_failure(
+        self, signals: object, provider: str, exc: BaseException,
+        *, api_key: str | None = None, direct_http: bool = False,
+    ) -> None:
+        from .console_trace_call_recovery import TraceProviderRejection
+        from .provider_error_reason import PROVIDER_STATUS_CATEGORIES, provider_error_category
+
+        # ChatAPIError.status_code is a suggested presentation status, including
+        # synthetic 5xx for transport timeouts. Only response-owned evidence can
+        # establish rejection. Do not cross a suppressed or non-API exception
+        # boundary to accidentally borrow an earlier request's response.
+        import requests
+        from urllib3.util.retry import RequestHistory, Retry
+
+        current: BaseException | None = exc
+        seen: set[int] = set()
+        status = None
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            response = getattr(current, "response", None)
+            if isinstance(response, requests.Response):
+                retries = getattr(getattr(response, "raw", None), "retries", None)
+                if response.history or not isinstance(retries, Retry) or any(
+                    not isinstance(attempt, RequestHistory)
+                    or attempt.error is not None
+                    or type(attempt.status) is not int
+                    or not 400 <= attempt.status <= 599
+                    or attempt.redirect_location is not None
+                    for attempt in retries.history
+                ):
+                    break
+                status = response.status_code
+                break
+            if direct_http and isinstance(response, httpx.Response):
+                # This gateway's local HTTP leg has exactly one request.
+                # SDK/manual retry loops cannot prove their earlier outcomes.
+                if response.history:
+                    break
+                status = response.status_code
+                break
+            if not isinstance(current, ChatAPIError):
+                break
+            current = current.__cause__ or (
+                current.__context__ if not current.__suppress_context__ else None
+            )
+        if status is None:
+            # Leave this dispatch unmatched: unknown delivery is not permission
+            # to replay, nor evidence for the card's "provider contacted: yes".
+            with contextlib.suppress(Exception):
+                scope = self._trace_preparation_scope(signals)
+                if scope is not None:
+                    scope.last_rejection = None
+            return
+        meaning = provider_error_category(exc)
+        if meaning == "unexpected provider error":
+            meaning = {
+                401: "authentication failed", 404: "model or endpoint not found",
+                429: "rate limit exceeded", **PROVIDER_STATUS_CATEGORIES,
+            }.get(status, "bad request" if 400 <= status < 500 else "provider unavailable")
+        self._note_provider_outcome(
+            signals,
+            None  # an observed non-error response, including an empty HTTP 200
+            if not 400 <= status <= 599
+            else TraceProviderRejection(
+                _sanitized_provider_diagnostic(
+                    provider_display_name(provider),
+                    known_credentials=(api_key or "",),
+                ),
+                status,
+                meaning,
+            ),
+        )
+
+    def trace_provider_contact(self, signals: object) -> tuple[bool, object] | None:
+        """Return ``(contacted, last_rejection)`` for a bound run, else ``None``."""
+        try:
+            scope = self._trace_preparation_scope(signals)
+        except TraceCallPersistenceError:
+            return None
+        if scope is None:
+            return None
+        contacted = scope.provider_answered or scope.provider_rejections > 0
+        return contacted, scope.last_rejection
+
     def _verify_trace_preparation_recovery(
         self,
         owner: object,
         boundary: object,
         signals: object = None,
         capture_mode: ConsoleTraceCaptureMode = ConsoleTraceCaptureMode.CAPTURE_ON,
-    ) -> None:
-        """Prove an owned reservation or consume first-call Capture Off proof."""
-        if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
+    ) -> object | None:
+        """Return an owned boundary, or consume proof of a first-call refusal."""
+        if (
+            capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF
+            or (
+                type(boundary) is TraceCallPersistenceError
+                and boundary.reservation_status == "not_established"
+            )
+        ):
             scope = self._trace_preparation_scope(signals)
             if (
                 scope is not None
@@ -2962,10 +3598,25 @@ class ConsoleProviderGateway:
             ):
                 # The first factory invocation failed before returning a boundary.
                 # Its reservation outcome may be unknown, but this live gateway
-                # has not entered the adapter. Consume that exact proof once;
-                # it does not authorize Capture On or a cold/foreign replay.
+                # has not entered the adapter. Capture On additionally needs
+                # proof no reservation exists; unknown outcomes only authorize
+                # explicit Capture Off. Neither permits cold/foreign replay.
                 scope.construction_failure = None
                 return
+        elif (
+            type(boundary) is TraceCallPersistenceError
+            and boundary.reservation_status == "unknown"
+        ):
+            scope = self._trace_preparation_scope(signals)
+            if (
+                scope is not None
+                and scope.owner is owner
+                and scope.construction_failure is boundary
+            ):
+                # TASK-33621.6: this call never entered the adapter, so its
+                # delivery is not unknown; only its reservation is. Keep the
+                # proof for an explicit Capture Off send or Cancel.
+                raise TraceReservationUnconfirmed()
         if (
             boundary is None
             or getattr(boundary, "_accepted_preparation", None) is not owner
@@ -2977,6 +3628,7 @@ class ConsoleProviderGateway:
         if not callable(verify):
             raise TraceCallPersistenceError(boundary=boundary)
         verify(boundary, owner)
+        return boundary
 
     def _trace_recovery_route_identity(self, signals: object) -> tuple[str, str] | None:
         """Restore an owned primary run before the bridge allocates new IDs."""
@@ -3028,6 +3680,19 @@ class ConsoleProviderGateway:
             and scope.boundary is None
             and route in {ConsoleRequestRoute.FRESH, ConsoleRequestRoute.AGENT_FIRST}
         )
+        # TASK-33621.6: the agent's in-place retry after the provider refused
+        # every call so far (HTTP 429/5xx) re-sends nothing the provider
+        # accepted, so its failed reservation may be recovered like a first
+        # call's. A run with any other outcome -- including a dispatched call
+        # whose outcome went unrecorded -- keeps the unknown-delivery path.
+        first_call = first_call or (
+            scope is not None
+            and scope.boundary is None
+            and route is ConsoleRequestRoute.TOOL_LOOP
+            and scope.provider_rejections > 0
+            and scope.provider_rejections == scope.provider_dispatches
+            and not scope.provider_answered
+        )
         if scope is not None:
             scope.reservation_attempted = True
             scope.construction_failure = None
@@ -3062,7 +3727,14 @@ class ConsoleProviderGateway:
             raise
         except Exception as exc:  # noqa: BLE001 - preserve content-free trace failure contract
             record_send_stage("trace_reservation", "failed", error=exc)
-            failure = TraceCallPersistenceError(reservation_status="unknown")
+            failure = TraceCallPersistenceError(
+                reservation_status=(
+                    "not_established"
+                    if type(exc) in (TraceSurfaceChangeRefused, TraceReservationRefused)
+                    and boundary is None
+                    else "unknown"
+                )
+            )
             if first_call and boundary is None:
                 scope.construction_failure = failure
             raise failure from None
@@ -3182,6 +3854,13 @@ class ConsoleProviderGateway:
         if client is not None:
             await client.aclose()
 
+    @staticmethod
+    def expand_provider_continuation(
+        checkpoint: ProviderContinuationCheckpoint,
+    ) -> list[dict[str, Any]]:
+        """Project validated recovery state after the host's explicit Resume gate."""
+        return project_provider_continuation(checkpoint)
+
     def prepare_chat_request(
         self,
         resolution: ConsoleProviderResolution,
@@ -3203,280 +3882,27 @@ class ConsoleProviderGateway:
         capture_mode: ConsoleTraceCaptureMode = ConsoleTraceCaptureMode.CAPTURE_OFF,
         ephemeral: bool = False,
     ) -> PreparedProviderRequest:
-        """Prepare the one immutable payload later consumed by dispatch.
+        from . import console_provider_request_preparation
 
-        Model capability facts are read once here.  Unknown models remain
-        explicitly unverified; an optional user override is enforced as a
-        bound but never labeled as provider-verified.
-        """
-
-        require_durable_capture_admission(
-            capture_mode=capture_mode,
-            ephemeral=ephemeral,
-        )
-        if isinstance(messages, PreparedConsoleRequest) and tools is not None:
-            raise ValueError("tools are already owned by PreparedConsoleRequest")
-        sidecar = tuple(continuation_sidecar)
-        thinking_sidecars = tuple(thinking_sidecar)
-        if sidecar and (continuation_target is None or not continuation_owner_key):
-            raise ValueError(
-                "continuation target and owner key are required for private history"
-            )
-        if thinking_sidecars and not thinking_owner_key:
-            raise ValueError("thinking owner key is required for thinking history")
-        if continuation_target is not None and (
-            continuation_target.provider,
-            continuation_target.model,
-            normalize_generic_endpoint_for_compare(continuation_target.api_base_url),
-        ) != (
-            provider_config_key(resolution.provider),
-            resolution.model or "",
-            normalize_generic_endpoint_for_compare(resolution.base_url),
-        ):
-            raise ContinuationConflictError(
-                "Continuation restore target mismatch."
-            ) from None
-        if (
-            continuation_target is not None
-            and resolution.continuation_protocol is not None
-            and continuation_target.protocol != resolution.continuation_protocol
-        ):
-            raise ContinuationConflictError(
-                "Continuation restore target mismatch."
-            ) from None
-        if isinstance(messages, PreparedConsoleRequest):
-            continuation_groups = (
-                tuple(
-                    group
-                    for unit in messages.compactable
-                    for group in unit.continuation_groups
-                )
-                + messages.active_continuation_groups
-            )
-            if continuation_groups and continuation_target is None:
-                raise ValueError(
-                    "continuation_target is required for provider continuation history"
-                )
-            if continuation_target is not None:
-                for group in continuation_groups:
-                    validate_continuation_restore(group.checkpoint, continuation_target)
-            semantic = (
-                replace(messages, effective_thinking_policy="required")
-                if continuation_groups
-                and messages.effective_thinking_policy != "required"
-                else messages
-            )
-            if thinking_sidecars:
-                assert thinking_owner_key is not None
-                selected_thinking_owner_ids = {
-                    message.get(thinking_owner_key)
-                    for message in semantic.flattened_messages()
-                    if type(message.get(thinking_owner_key)) is str
-                }
-                thinking = resolve_thinking_history(
-                    target=ThinkingReplayTarget(
-                        provider=resolution.execution_key or resolution.provider,
-                        model=resolution.model or "",
-                        protocol=_thinking_protocol(resolution),
-                        disposition=(
-                            "displayable"
-                            if resolution.local_structured_thinking
-                            else resolution.thinking_stream_disposition
-                        ),
-                        round_trip_version=(
-                            THINKING_ENVELOPE_VERSION
-                            if resolution.local_structured_thinking
-                            else resolution.thinking_round_trip_version
-                        ),
-                        reasoning_replay=resolution.reasoning_replay,
-                    ),
-                    policy=thinking_policy,
-                    sidecars=tuple(
-                        item
-                        for item in thinking_sidecars
-                        if item.owner_message_id in selected_thinking_owner_ids
-                    ),
-                    continuation_required=bool(continuation_groups),
-                )
-                semantic = attach_thinking_history(
-                    semantic,
-                    groups=thinking.groups,
-                    owner_key=thinking_owner_key,
-                    thinking_policy=thinking.saved_policy,
-                    effective_thinking_policy=thinking.effective_policy,
-                )
-        elif not sidecar and not thinking_sidecars:
-            if any("provider_continuation" in message for message in messages):
-                raise ValueError(
-                    "continuation_target is required for provider continuation history"
-                )
-            semantic = build_console_request(
-                messages,
-                tools=tools or (),
-                capture_mode=capture_mode,
-            )
-        else:
-            continuation_groups = ()
-            if sidecar:
-                assert continuation_target is not None
-                assert continuation_owner_key is not None
-                selected_owner_ids = {
-                    message.get(continuation_owner_key)
-                    for message in messages
-                    if not is_deleted_history_value(message.get("deleted"))
-                    and type(message.get(continuation_owner_key)) is str
-                }
-                continuation_groups = provider_continuation_owner_groups(
-                    tuple(
-                        item
-                        for item in sidecar
-                        if item.owner_message_id in selected_owner_ids
-                    ),
-                    target=continuation_target,
-                )
-            selected_thinking_owner_ids = {
-                message.get(thinking_owner_key)
-                for message in messages
-                if thinking_owner_key is not None
-                and not is_deleted_history_value(message.get("deleted"))
-                and type(message.get(thinking_owner_key)) is str
-            }
-            thinking = resolve_thinking_history(
-                target=ThinkingReplayTarget(
-                    provider=resolution.execution_key or resolution.provider,
-                    model=resolution.model or "",
-                    protocol=_thinking_protocol(resolution),
-                    disposition=(
-                        "displayable"
-                        if resolution.local_structured_thinking
-                        else resolution.thinking_stream_disposition
-                    ),
-                    round_trip_version=(
-                        THINKING_ENVELOPE_VERSION
-                        if resolution.local_structured_thinking
-                        else resolution.thinking_round_trip_version
-                    ),
-                    reasoning_replay=resolution.reasoning_replay,
-                ),
-                policy=thinking_policy,
-                sidecars=tuple(
-                    item
-                    for item in thinking_sidecars
-                    if item.owner_message_id in selected_thinking_owner_ids
-                ),
-                continuation_required=bool(continuation_groups),
-            )
-            continuation_owner_ids = {
-                group.owner_message_id for group in continuation_groups
-            }
-            thinking_owner_ids = {group.owner_message_id for group in thinking.groups}
-            visible_messages: list[dict[str, Any]] = []
-            for message in messages:
-                if is_deleted_history_value(message.get("deleted")):
-                    continue
-                row = dict(message)
-                if (
-                    continuation_owner_key is not None
-                    and continuation_owner_key == thinking_owner_key
-                ):
-                    shared_owner_id = row.pop(continuation_owner_key, None)
-                    continuation_owner_id = shared_owner_id
-                    thinking_owner_id = shared_owner_id
-                else:
-                    continuation_owner_id = (
-                        row.pop(continuation_owner_key, None)
-                        if continuation_owner_key is not None
-                        else None
-                    )
-                    thinking_owner_id = (
-                        row.pop(thinking_owner_key, None)
-                        if thinking_owner_key is not None
-                        else None
-                    )
-                row.pop("provider_continuation", None)
-                row.pop("deleted", None)
-                if (
-                    type(continuation_owner_id) is str
-                    and continuation_owner_id in continuation_owner_ids
-                ):
-                    row[CONTINUATION_OWNER_KEY] = continuation_owner_id
-                if (
-                    type(thinking_owner_id) is str
-                    and thinking_owner_id in thinking_owner_ids
-                ):
-                    row[THINKING_OWNER_KEY] = thinking_owner_id
-                visible_messages.append(row)
-            semantic = build_console_request(
-                visible_messages,
-                tools=tools or (),
-                continuation_groups=continuation_groups,
-                thinking_groups=thinking.groups,
-                thinking_policy=thinking.saved_policy,
-                effective_thinking_policy=thinking.effective_policy,
-                capture_mode=capture_mode,
-            )
-
-        _validate_request_trace_binding(
-            semantic,
+        return console_provider_request_preparation.prepare_chat_request(
+            self,
+            resolution,
+            messages,
+            tools=tools,
+            context_window_override_tokens=context_window_override_tokens,
+            apply_safety_window=apply_safety_window,
+            response_format=response_format,
+            continuation_target=continuation_target,
+            continuation_sidecar=continuation_sidecar,
+            continuation_owner_key=continuation_owner_key,
+            thinking_sidecar=thinking_sidecar,
+            thinking_policy=thinking_policy,
+            thinking_owner_key=thinking_owner_key,
             route=route,
             route_actor_id=route_actor_id,
             route_chain_id=route_chain_id,
             capture_mode=capture_mode,
-        )
-
-        capabilities: Mapping[str, Any] = {}
-        try:
-            from tldw_chatbook.model_capabilities import get_model_capabilities
-
-            capabilities = get_model_capabilities().get_model_capabilities(
-                resolution.provider,
-                resolution.model or "",
-            )
-        except Exception:
-            logger.debug("console_request_capability_lookup_failed")
-
-        def positive_cap(*names: str) -> int | None:
-            for name in names:
-                value = capabilities.get(name)
-                if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                    return value
-            return None
-
-        from tldw_chatbook.Utils.token_counter import resolve_context_window
-
-        context_window = resolution.context_window or resolve_context_window(
-            resolution.provider, resolution.model or ""
-        )
-        capacity = resolve_request_capacity(
-            context_window_tokens=context_window.tokens,
-            context_window_verified=context_window.verified,
-            provider_input_cap_tokens=positive_cap(
-                "max_input_tokens", "input_token_limit", "provider_input_cap"
-            ),
-            provider_output_cap_tokens=positive_cap(
-                "max_output_tokens", "output_token_limit", "provider_output_cap"
-            ),
-            requested_response_tokens=resolution.max_tokens,
-            context_window_override_tokens=context_window_override_tokens,
-        )
-        wire_style: WireStyle = (
-            "distinct_roles"
-            if resolution.provider in {"llama_cpp", "local_llamacpp"}
-            else "single_preamble"
-        )
-        return prepare_provider_request(
-            semantic,
-            reasoning_replay=resolution.reasoning_replay,
-            wire_style=wire_style,
-            model=resolution.model or "",
-            provider=resolution.provider,
-            capacity=capacity,
-            per_image_tokens=(
-                positive_cap("image_input_tokens", "image_tokens", "per_image_tokens")
-                or DEFAULT_PER_IMAGE_TOKENS
-            ),
-            apply_safety_window=apply_safety_window,
-            response_format=response_format,
+            ephemeral=ephemeral,
         )
 
     @staticmethod
@@ -3631,13 +4057,13 @@ class ConsoleProviderGateway:
         """
         model = config.explicit_model or config.configured_model
         base_url = normalize_llamacpp_base_url(config.base_url)
-        if not validate_url(base_url):
+        if refusal := endpoint_refusal("llama_cpp", base_url):  # TASK-40300
             return ConsoleProviderResolution(
                 provider="llama_cpp",
                 base_url=config.base_url,
                 model=model,
                 ready=False,
-                visible_copy=INVALID_LLAMACPP_BASE_URL_COPY,
+                visible_copy=invalid_llamacpp_base_url_copy(refusal),
                 readiness_key="llama_cpp",
                 execution_key="llama_cpp",
                 **self._resolution_settings(config),
@@ -3706,15 +4132,68 @@ class ConsoleProviderGateway:
         )
 
     def _context_window_target(self, settings: Any) -> ContextWindowTarget:
-        """Project only the selected metadata endpoint and its own credential."""
+        """Project only the selected metadata endpoint and its own credential.
+
+        task-33081: ``cached_context_window`` runs on hot UI paths (debounced
+        keystrokes, the 0.2s Console tick) and this projection resolves
+        provider identity, endpoints and -- for URL-based families --
+        credentials via ``get_provider_readiness``. Memoize it briefly instead
+        of re-resolving readiness per call; the key covers every settings
+        field that feeds the projection, and config-level edits go stale for
+        at most the TTL below.
+        """
+
+        # Qodo round: registry edits can change the projected endpoint and
+        # credential WITHOUT touching the selected settings, so fold the
+        # custom-endpoint identity (family, base URL, credential digest)
+        # into the memo key. Keyless families resolve from env/config
+        # tables whose edits are bounded by the TTL below.
+        config = self._config_provider() or {}
+        entry = entry_for(config, str(getattr(settings, "provider", "")))
+        if entry is not None:
+            entry_api_key, _ = _custom_entry_credential(entry, self._environ)
+            entry_identity = (
+                entry.family,
+                entry.base_url,
+                hashlib.sha256((entry_api_key or "").encode()).hexdigest(),
+            )
+        else:
+            entry_identity = None
+        memo_key = (
+            str(getattr(settings, "provider", "")),
+            str(getattr(settings, "model", "")),
+            str(getattr(settings, "base_url", "") or ""),
+            entry_identity,
+        )
+        now = monotonic()
+        memoized = self._context_window_target_memo.get(memo_key)
+        if memoized and memoized[0] > now:
+            return memoized[1]
+        target = self._project_context_window_target(settings)
+        if len(self._context_window_target_memo) > 32:
+            self._context_window_target_memo.clear()
+        self._context_window_target_memo[memo_key] = (
+            now + self.CONTEXT_WINDOW_TARGET_MEMO_TTL,
+            target,
+        )
+        return target
+
+    def _project_context_window_target(
+        self, settings: Any, *, _display_config: Mapping[str, Any] | None = None,
+    ) -> ContextWindowTarget:
         from tldw_chatbook.Chat.console_context_window import ContextWindowTarget
 
-        config = self._config_provider() or {}
+        config = (
+            self._config_provider() or {}
+            if _display_config is None else _display_config
+        )
         entry = entry_for(config, settings.provider)
         family = family_execution_key(entry.family) if entry else settings.provider
         identity = resolve_console_provider_identity(family)
         family = identity.readiness_key or family
-        provider_settings = _provider_settings(config, identity.readiness_key)
+        provider_settings = console_provider_settings(
+            config, identity.readiness_key, strict=True
+        )
         endpoint = (
             entry.base_url
             if entry
@@ -3732,13 +4211,25 @@ class ConsoleProviderGateway:
                 or endpoint
                 or DEFAULT_LLAMACPP_BASE_URL
             )
+        from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
+        from tldw_chatbook.config import is_encrypted_config_value
+
         api_key = None
+        stranded = False
         if entry:
             api_key, _ = _custom_entry_credential(entry, self._environ)
+            stranded = api_key is None and is_encrypted_config_value(entry.api_key)
         elif family in URL_BASED_PROVIDER_KEYS or family == "openrouter":
-            api_key = get_provider_readiness(
+            readiness = get_provider_readiness(
                 identity.readiness_key, config, environ=self._environ
-            ).api_key
+            )
+            api_key = readiness.api_key
+            stranded = readiness.reason == STILL_ENCRYPTED_REASON
+        if stranded:
+            # TASK-34100.4 review (F4): the server wants the key that is still
+            # `enc:`; a keyless metadata probe only earns a 401 for a target
+            # readiness already blocks. No endpoint, no probe.
+            endpoint = ""
         return ContextWindowTarget(
             settings.provider, family, endpoint or "", settings.model or "", api_key
         )
@@ -3768,11 +4259,35 @@ class ConsoleProviderGateway:
             )
         return cache.cached(self._context_window_target(settings))
 
+    def _cached_context_window_from_display(
+        self,
+        settings: Any,
+        config: Mapping[str, Any],
+        *,
+        cache: Any,
+        project_target: Callable,
+        read_cached: Callable | None,
+    ) -> ContextWindowResolution:
+        """Consume one checked display copy without retaining a live target."""
+        from tldw_chatbook.Utils.token_counter import resolve_context_window
+
+        if cache is None:
+            # Preserve first paint's original family/model fallback. Creating
+            # the serving cache or projecting credentials here would change it.
+            entry = entry_for(config, settings.provider)
+            family = family_execution_key(entry.family) if entry else settings.provider
+            identity = resolve_console_provider_identity(family)
+            return resolve_context_window(
+                identity.readiness_key or family, settings.model or ""
+            )
+        # This projection deliberately bypasses the live target memo. A detached
+        # display value cannot become an input to a later network/Send route.
+        return read_cached(project_target(settings, _display_config=config))
+
     async def resolve_context_window(self, settings: Any) -> ContextWindowResolution:
-        """Refresh optional serving metadata without running a generation."""
-        return await self._get_context_windows().resolve(
-            self._context_window_target(settings), self._active_http_client()
-        )
+        from .console_context_window import resolve_gateway_context_window
+
+        return await resolve_gateway_context_window(self, settings)
 
     async def _resolve_reasoning_history(
         self, resolution: ConsoleProviderResolution, app_config: Mapping[str, object]
@@ -3795,60 +4310,12 @@ class ConsoleProviderGateway:
         now = monotonic()
         template, native_tools = cached[1:] if cached else (None, False)
         if resolution.ready and (cached is None or now >= cached[0]):
-            from .local_reasoning import _LOCAL_FAMILIES
-
-            family = _LOCAL_FAMILIES.get(resolution.provider.lower())
-            # Ollama exposes Go templates; until reviewed, use its server default.
-            route = {"llama_cpp": "/props", "vllm": "/tokenizer_info"}.get(family)
-            if route:
-                base = resolution.base_url.rstrip("/").removesuffix("/chat/completions")
-                base = base.removesuffix("/v1")
-
-                async def read_template():
-                    async with self._active_http_client().stream(
-                        "GET",
-                        base + route,
-                        headers=self._authorization_headers(resolution.api_key),
-                        timeout=1.0,
-                    ) as response:
-                        response.raise_for_status()
-                        data = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            data.extend(chunk)
-                            if len(data) > 262144:
-                                raise ValueError(
-                                    "Template metadata exceeds size limit."
-                                )
-                        payload = json.loads(data)
-                        return payload if isinstance(payload, dict) else {}
-
-                try:
-                    metadata = await asyncio.wait_for(read_template(), timeout=1.0)
-                    raw_template = metadata.get("chat_template")
-                    template = raw_template if isinstance(raw_template, str) else None
-                    caps = metadata.get("chat_template_caps", {})
-                    native_tools = (
-                        family == "llama_cpp"
-                        and isinstance(caps, Mapping)
-                        and caps.get("supports_tool_calls") is True
-                        and caps.get("supports_tools") is True
-                    )
-                    ttl = REASONING_METADATA_TTL_SECONDS
-                except (httpx.HTTPError, ValueError, TimeoutError):
-                    # Back off missing routes and keep the last successful facts.
-                    # Preferences are reapplied below, never cached with metadata.
-                    ttl = REASONING_METADATA_RETRY_SECONDS
-                self._reasoning_metadata_cache[key] = (
-                    monotonic() + ttl,
-                    template,
-                    native_tools,
-                )
-                while (
-                    len(self._reasoning_metadata_cache) > REASONING_METADATA_CACHE_SIZE
-                ):
-                    self._reasoning_metadata_cache.pop(
-                        next(iter(self._reasoning_metadata_cache))
-                    )
+            # task-33081: template metadata is best-effort input to the
+            # reasoning policy -- a slow /props or /tokenizer_info must never
+            # block the send. Serve the last known facts (defaults on a cold
+            # cache, exactly what a failed fetch already produced) and
+            # refresh in the background; the next send picks up the facts.
+            self._schedule_reasoning_metadata_refresh(resolution, key)
         overrides = console.get("reasoning_native_tool_overrides", {})
         if isinstance(overrides, Mapping) and overrides.get(key) is True:
             native_tools = True
@@ -3874,25 +4341,133 @@ class ConsoleProviderGateway:
             ),
         )
 
+    def _schedule_reasoning_metadata_refresh(
+        self, resolution: ConsoleProviderResolution, key: str
+    ) -> None:
+        """Refresh /props or /tokenizer_info template facts off the send path."""
+        in_flight = self._reasoning_metadata_refreshes.get(key)
+        if in_flight is not None and not in_flight.done():
+            # An unfinished refresh for this exact target already holds the
+            # facts; a second concurrent probe could only finish out of
+            # order and clobber the newer result (Qodo round).
+            return
+        try:
+            task = asyncio.create_task(
+                self._refresh_reasoning_metadata(resolution, key)
+            )
+        except RuntimeError:  # no running loop -- the next call reschedules
+            return
+        self._reasoning_metadata_refreshes[key] = task
+
+        def _release(finished: asyncio.Task[None]) -> None:
+            if self._reasoning_metadata_refreshes.get(key) is finished:
+                self._reasoning_metadata_refreshes.pop(key, None)
+
+        task.add_done_callback(_release)
+
+    async def _refresh_reasoning_metadata(
+        self, resolution: ConsoleProviderResolution, key: str
+    ) -> None:
+        from .local_reasoning import _LOCAL_FAMILIES
+        from .local_reasoning_metadata import read_local_reasoning_metadata
+
+        family = _LOCAL_FAMILIES.get(resolution.provider.lower())
+        # Ollama exposes Go templates; until reviewed, use its server default.
+        route = {
+            "llama_cpp": "/props",
+            "vllm": "/tokenizer_info",
+            "strata": "/props",
+            "polystrata": "/props",
+        }.get(family)
+        if not route:
+            return
+        base = resolution.base_url.rstrip("/").removesuffix("/chat/completions")
+        base = base.removesuffix("/v1")
+        cached = self._reasoning_metadata_cache.get(key)
+        template, native_tools = cached[1:] if cached else (None, False)
+        try:
+            template, tools_supported = await read_local_reasoning_metadata(
+                self._active_http_client(),
+                base + route,
+                headers=self._authorization_headers(resolution.api_key),
+                model=resolution.model if family in {"strata", "polystrata"} else None,
+            )
+            native_tools = (
+                family in {"llama_cpp", "strata", "polystrata"} and tools_supported
+            )
+            ttl = REASONING_METADATA_TTL_SECONDS
+        except Exception:  # noqa: BLE001 -- background metadata must never raise
+            # Back off missing routes and keep the last successful facts.
+            # Preferences are reapplied per send, never cached with metadata.
+            ttl = REASONING_METADATA_RETRY_SECONDS
+        self._reasoning_metadata_cache[key] = (
+            monotonic() + ttl,
+            template,
+            native_tools,
+        )
+        while len(self._reasoning_metadata_cache) > REASONING_METADATA_CACHE_SIZE:
+            self._reasoning_metadata_cache.pop(
+                next(iter(self._reasoning_metadata_cache))
+            )
+
     async def resolve_for_send(
-        self, selection: ConsoleProviderSelection
+        self, selection: ConsoleProviderSelection, *,
+        _run_native: Callable[[Callable[[], Any]], Awaitable[Any]] | None = None,
     ) -> ConsoleProviderResolution:
         """Resolve readiness and attach the credential-free destination."""
         from tldw_chatbook.Chat.console_context_window import ContextWindowTarget
 
-        resolution = await self._resolve_for_send_unclassified(selection)
+        resolver = self._resolve_for_send_unclassified
+        original, code = _CONSOLE_PROVIDER_RESOLUTION_NATIVE_METHODS[1][1:]
+        if (
+            getattr(resolver, "__self__", None) is not self
+            or getattr(resolver, "__func__", None) is not original
+            or original.__code__ is not code
+        ):
+            _run_native = None
+        resolution = (
+            await resolver(selection)
+            if _run_native is None
+            else await resolver(selection, _run_native=_run_native)
+        )
         if resolution.ready:
-            window = await self._get_context_windows().resolve(
-                ContextWindowTarget(
-                    selection.provider,
-                    resolution.readiness_key or resolution.provider,
-                    resolution.base_url,
-                    resolution.model or "",
-                    resolution.api_key,
-                ),
-                self._active_http_client(),
+            target = ContextWindowTarget(
+                selection.provider,
+                resolution.readiness_key or resolution.provider,
+                resolution.base_url,
+                resolution.model or "",
+                resolution.api_key,
             )
-            resolution = replace(resolution, context_window=window)
+            # task-33081: sends must never wait on optional serving metadata
+            # -- a slow or unreachable metadata endpoint could add the full
+            # probe timeout to EVERY send. Attach the best cached window and
+            # refresh the cache in the background so the NEXT send picks up
+            # the verified value.
+            window = self._get_context_windows().cached(target)
+            self._schedule_context_window_refresh(target)
+            if window.source == "server metadata":
+                # TASK-34100.2 review round 2 (R2-3): every send path resolves
+                # here; the Agents path reaches prepare_chat_request only with
+                # trace capture on, so readiness never saw the server's window.
+                CONSOLE_SEND_OUTCOMES.record_window(
+                    target.family,
+                    target.model,
+                    window.tokens,
+                    window.verified,
+                    endpoint=target.endpoint,
+                )
+            resolution = replace(
+                resolution,
+                context_window=window,
+                # TASK-34100.2 review F1: capped once, here, so the Agents
+                # fit check, history bounding and the wire max_tokens all
+                # reserve the reply the send preflight and readiness use.
+                max_tokens=(
+                    min(resolution.max_tokens, estimated_window_reply_cap(window.tokens))
+                    if resolution.max_tokens is not None and not window.verified
+                    else resolution.max_tokens
+                ),
+            )
         resolution = replace(
             resolution,
             endpoint_provenance=selection.endpoint_provenance,
@@ -3902,8 +4477,29 @@ class ConsoleProviderGateway:
             resolved_destination=resolve_console_destination(resolution),
         )
 
+    def _schedule_context_window_refresh(self, target: "ContextWindowTarget") -> None:
+        """Warm serving metadata off the send path; never blocks the caller."""
+        cache = self._get_context_windows()
+        if not cache.needs_refresh(target):
+            return
+        try:
+            task = asyncio.create_task(self._refresh_context_window(target))
+        except RuntimeError:  # no running loop -- the next call reschedules
+            return
+        self._context_window_refreshes.add(task)
+        task.add_done_callback(self._context_window_refreshes.discard)
+
+    async def _refresh_context_window(self, target: "ContextWindowTarget") -> None:
+        try:
+            await self._get_context_windows().resolve(
+                target, self._active_http_client()
+            )
+        except Exception:  # noqa: BLE001 -- background metadata must never raise
+            logger.debug("Context-window metadata refresh failed", exc_info=True)
+
     async def _resolve_for_send_unclassified(
-        self, selection: ConsoleProviderSelection
+        self, selection: ConsoleProviderSelection, *,
+        _run_native: Callable[[Callable[[], Any]], Awaitable[Any]] | None = None,
     ) -> ConsoleProviderResolution:
         """Resolve the provider selected by Console before sending.
 
@@ -3935,32 +4531,49 @@ class ConsoleProviderGateway:
             )
 
         app_config = self._config_provider() or {}
-        # ADR-146 custom endpoint registry: a resolvable ``custom-ep:<slug>``
+        # ADR-343 custom endpoint registry: a resolvable ``custom-ep:<slug>``
         # id executes through its entry's family -- llama_cpp entry -> direct
         # llama path, openai_compatible -> generic custom path, ollama ->
         # ollama -- with the entry, not ``api_settings``, as the
-        # provider-settings and endpoint source. Unresolvable ids keep the
-        # generic fallback identity resolved by
-        # ``resolve_console_provider_identity``.
+        # provider-settings and endpoint source. A frozen execution family
+        # never substitutes for the raw registry entry's current authority.
         custom_entry = entry_for(app_config, selection.provider)
-        if custom_entry is not None:
+        if split_custom_endpoint_id(selection.provider) and custom_entry is None:
+            return self._blocked_resolution(
+                selection,
+                provider=selection.provider,
+                visible_copy=missing_custom_endpoint_copy(app_config, selection.provider),
+            )
+        if selection.execution_provider:
+            # ADR-200: a routed child freezes execution as well as its URL.
+            # The raw registry entry still resolves credentials and readiness.
+            frozen_execution = selection.execution_provider
             identity = resolve_console_provider_identity(
-                family_execution_key(custom_entry.family)
+                "custom" if frozen_execution == "custom-hosted" else frozen_execution
+            )
+            identity = replace(identity, execution_key=frozen_execution)
+        elif custom_entry is not None:
+            identity = apply_custom_endpoint_engine_swap(
+                resolve_console_provider_identity(
+                    family_execution_key(custom_entry.family)
+                ),
+                custom_entry,
+                app_config,
             )
         else:
             identity = resolve_console_provider_identity(selection.provider)
         entry_api_key: str | None = None
         entry_api_key_source: str | None = None
         if custom_entry is not None:
-            # ADR-146: an entry that declares a credential resolves it from
+            # ADR-343: an entry that declares a credential resolves it from
             # the entry, not the family readiness -- ``custom`` and
             # ``llama_cpp`` are keyless families, so without this override a
             # keyed entry sends unauthenticated (server 401) while the Task 3
             # UI gate says Ready. The missing-key gate reuses Task 3's
             # session-settings semantics so the UI and the gateway block
-            # identically; keyless entries (nothing declared) ride the plain
-            # family readiness unchanged.
-            missing_entry_key = _custom_endpoint_missing_key_readiness(
+            # identically. Entry presence owns the credential decision, including
+            # None: a keyless entry never borrows the ordinary family's key.
+            missing_entry_key = custom_endpoint_missing_key_readiness(
                 custom_entry, identity.readiness_key, self._environ
             )
             if missing_entry_key is not None:
@@ -3975,7 +4588,13 @@ class ConsoleProviderGateway:
                 custom_entry, self._environ
             )
         if identity.uses_direct_llama_path:
-            readiness = get_provider_readiness(
+            # TASK-34100.4 review (F3): an entry never blocks on the family
+            # slot's own stranded key; its credential was resolved above.
+            readiness = (
+                custom_endpoint_family_readiness
+                if custom_entry is not None
+                else get_provider_readiness
+            )(
                 identity.readiness_key,
                 app_config,
                 environ=self._environ,
@@ -3990,7 +4609,7 @@ class ConsoleProviderGateway:
                     api_key_source=readiness.api_key_source,
                 )
             if custom_entry is not None and not selection.base_url_is_pinned:
-                # ADR-146: the entry's base_url is the endpoint authority
+                # ADR-343: the entry's base_url is the endpoint authority
                 # for a custom-ep provider -- an edited entry re-resolves
                 # on the next send, so a stale session-pinned URL never
                 # outranks it. No UI path overrides a custom-ep URL (the
@@ -4007,12 +4626,12 @@ class ConsoleProviderGateway:
                     configured_model=selection.configured_model,
                     api_key=(
                         entry_api_key
-                        if entry_api_key is not None
+                        if custom_entry is not None
                         else readiness.api_key
                     ),
                     api_key_source=(
                         entry_api_key_source
-                        if entry_api_key is not None
+                        if custom_entry is not None
                         else readiness.api_key_source
                     ),
                     temperature=selection.temperature,
@@ -4068,8 +4687,8 @@ class ConsoleProviderGateway:
             )
         else:
             try:
-                provider_settings = _provider_settings(
-                    app_config, identity.readiness_key
+                provider_settings = console_provider_settings(
+                    app_config, identity.readiness_key, strict=True
                 )
             except ProviderSettingsError:
                 return self._blocked_resolution(
@@ -4085,9 +4704,7 @@ class ConsoleProviderGateway:
         model = _first_string(
             selection.explicit_model,
             selection.configured_model,
-            provider_settings.get("model"),
-            provider_settings.get("api_model"),
-            provider_settings.get("default_model"),
+            configured_provider_model(provider_settings),
         )
         if model is None:
             return self._blocked_resolution(
@@ -4149,7 +4766,9 @@ class ConsoleProviderGateway:
                 ):
                     effective_base_url = qwencloud_configured_base_url
                 else:
-                    effective_base_url = normalize_qwencloud_base_url(selected_base_url)
+                    effective_base_url = normalize_qwencloud_base_url(
+                        read_schemeless_loopback(selected_base_url)  # TASK-39042
+                    )
             except ChatConfigurationError:
                 return self._blocked_resolution(
                     selection,
@@ -4172,8 +4791,8 @@ class ConsoleProviderGateway:
                     provider=selection.provider,
                     model=model,
                     visible_copy=(
-                        "DeepSeek blocked: invalid API mode setting. Choose "
-                        "'responses' or 'chat_completions' in Settings."
+                        "DeepSeek blocked: API mode 'chat_completions' is supported; "
+                        "Responses is unsupported."
                     ),
                     readiness_key=identity.readiness_key,
                     execution_key=identity.execution_key,
@@ -4185,16 +4804,39 @@ class ConsoleProviderGateway:
                 provider_settings,
             )
         else:
-            # ADR-146: for a custom-ep provider the entry's base_url is the
+            # ADR-343: for a custom-ep provider the entry's base_url is the
             # endpoint authority (an edited entry re-resolves on the next
             # send), so a stale session-pinned URL never outranks the entry;
             # every other provider keeps session-selection precedence.
-            effective_base_url = effective_provider_endpoint(
-                identity.readiness_key,
-                custom_entry.base_url
-                if custom_entry is not None and not selection.base_url_is_pinned
-                else selection.base_url,
+            effective_base_url = console_own_table_endpoint(
+                identity.execution_key,
+                app_config,
+                effective_provider_endpoint(
+                    identity.readiness_key,
+                    custom_entry.base_url
+                    if custom_entry is not None and not selection.base_url_is_pinned
+                    else selection.base_url,
+                    provider_settings,
+                    custom_endpoint=custom_entry is not None,
+                ),
                 provider_settings,
+                selection.base_url,
+            )
+
+        # TASK-40300: the endpoint contract decides, before the unsaved guard,
+        # as readiness does; a refused custom entry never falls back to its
+        # raw value.
+        endpoint_error = effective_base_url and endpoint_refusal(
+            identity.readiness_key, effective_base_url, custom_endpoint=bool(custom_entry)
+        )
+        if endpoint_error:
+            return self._blocked_resolution(
+                selection,
+                provider=selection.provider,
+                model=model,
+                visible_copy=f"Provider blocked: {endpoint_error}",
+                readiness_key=identity.readiness_key,
+                execution_key=identity.execution_key,
             )
 
         if identity.execution_key == "qwencloud":
@@ -4211,6 +4853,7 @@ class ConsoleProviderGateway:
         # guard: their endpoint is config-backed by construction (the entry).
         if (
             selection.configured_endpoint_fallback_allowed
+            and not selection.base_url_is_pinned
             and custom_entry is None
             and provider_uses_endpoint(identity.readiness_key, provider_settings)
             and endpoint_differs
@@ -4226,11 +4869,18 @@ class ConsoleProviderGateway:
                 execution_key=identity.execution_key,
             )
 
-        readiness = await asyncio.to_thread(
-            get_provider_readiness,
+        readiness_call = functools.partial(
+            custom_endpoint_family_readiness
+            if custom_entry is not None
+            else get_provider_readiness,
             identity.readiness_key,
             app_config,
             environ=self._environ,
+        )
+        readiness = (
+            await asyncio.to_thread(readiness_call)
+            if _run_native is None
+            else await _run_native(readiness_call)
         )
         if not readiness.ready:
             return self._blocked_resolution(
@@ -4265,11 +4915,19 @@ class ConsoleProviderGateway:
             prompt_caching = bool(
                 _caching_config_value(app_config).get("anthropic_enabled", True)
             )
+        engine_record = RECORDS_BY_KEY.get(identity.execution_key)
+        # Engine-driven presets derive the protocol from their record
+        # (Qodo finding 3, ADR-179): without it the prepare-time restore
+        # check was skipped and checkpoints never round-tripped.
         continuation_protocol = (
             "chat_completions"
             if identity.execution_key in {"moonshot", "zai"}
             else api_mode
             if identity.execution_key == "deepseek"
+            else engine_record.continuation_protocol
+            if engine_record is not None
+            and engine_record.engine_driven
+            and engine_record.continuation_protocol is not None
             else None
         )
         request_timeout: float | None = None
@@ -4311,11 +4969,11 @@ class ConsoleProviderGateway:
                 else ""
             ),
             api_key=(
-                entry_api_key if entry_api_key is not None else readiness.api_key
+                entry_api_key if custom_entry is not None else readiness.api_key
             ),
             api_key_source=(
                 entry_api_key_source
-                if entry_api_key is not None
+                if custom_entry is not None
                 else readiness.api_key_source
             ),
             prompt_caching=prompt_caching,
@@ -4332,7 +4990,12 @@ class ConsoleProviderGateway:
             seed=selection.seed,
             presence_penalty=selection.presence_penalty,
             frequency_penalty=selection.frequency_penalty,
-            reasoning_effort=selection.reasoning_effort,
+            reasoning_effort=(
+                provider_settings.get("reasoning_effort")
+                if identity.execution_key == "deepseek"
+                and selection.reasoning_effort is None
+                else selection.reasoning_effort
+            ),
             reasoning_summary=selection.reasoning_summary,
             verbosity=selection.verbosity,
             thinking_effort=selection.thinking_effort,
@@ -4414,6 +5077,7 @@ class ConsoleProviderGateway:
         ) = None,
         _automatic_prepared: PreparedProviderRequest | None = None,
         _automatic_signals: ConsoleProviderCallSignals | None = None,
+        _trace_signals: object = None,
     ) -> AsyncIterator[ProviderStreamItem]:
         """Stream OpenAI-compatible chat completion chunks from llama.cpp.
 
@@ -4444,7 +5108,7 @@ class ConsoleProviderGateway:
             Assistant-visible content chunks.
         """
         normalized_base_url = normalize_llamacpp_base_url(base_url)
-        if not validate_url(normalized_base_url):
+        if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
 
         prepared = self._automatic_local_request(
@@ -4504,15 +5168,29 @@ class ConsoleProviderGateway:
                         request_url,
                         json=payload,
                         headers=headers,
+                        _console_trace_signals=_trace_signals,
                     )
                     stream_exit = contextlib.AsyncExitStack()
                     try:
                         response = await stream_exit.enter_async_context(stream_context)
                         response.stream = _CleanupOwnedAsyncByteStream(response.stream)
-                        response.raise_for_status()
+                        if getattr(response, "is_error", False) is True:
+                            await response.aread()  # the body says why (V2-F3)
+                        try:
+                            response.raise_for_status()
+                        except httpx.HTTPStatusError as exc:
+                            self._note_provider_failure(
+                                _trace_signals, provider, exc, api_key=api_key, direct_http=True
+                            )
+                            raise
+                        self._note_provider_outcome(_trace_signals, None)
                         async for line in response.aiter_lines():
                             _check_automatic_dispatch()
-                            if call_signals is not None and line.startswith("data:"):
+                            if line.startswith("data:"):
+                                # Parse independent of call_signals: the console
+                                # signal is UI bookkeeping, but the session
+                                # ledger must record even when signals are
+                                # absent (the native tap's precondition).
                                 try:
                                     usage_payload = json.loads(line[5:].strip())
                                 except (ValueError, TypeError):
@@ -4520,6 +5198,9 @@ class ConsoleProviderGateway:
                                 else:
                                     if isinstance(usage_payload, Mapping):
                                         _maybe_record_usage(usage_payload, call_signals)
+                                        # Gateway-native stream: record the bare
+                                        # usage dict, exactly once.
+                                        _record_gateway_native_usage(usage_payload)
                             if (
                                 thinking_stream_disposition == "displayable"
                                 or local_structured_thinking
@@ -4543,9 +5224,7 @@ class ConsoleProviderGateway:
                             if chunk:
                                 received_content = True
                                 split = (
-                                    think_splitter.feed(chunk)
-                                    if think_splitter
-                                    else None
+                                    think_splitter.feed(chunk) if think_splitter else None
                                 )
                                 if split is None:
                                     emitted_content = True
@@ -4570,6 +5249,8 @@ class ConsoleProviderGateway:
         except httpx.HTTPError as exc:
             if emitted_content:
                 raise
+            if isinstance(exc, httpx.HTTPStatusError):
+                _raise_if_context_overflow(exc, provider=provider, api_key=api_key)
             stream_error = exc
         finally:
             if call_signals is not None:
@@ -4652,6 +5333,7 @@ class ConsoleProviderGateway:
             thinking_stream_disposition=thinking_stream_disposition,
             include_thinking_events=True,
             adapter_admission=fallback_admission,
+            _trace_signals=_trace_signals,
             **(
                 {
                     "_automatic_prepared": prepared,
@@ -4728,6 +5410,7 @@ class ConsoleProviderGateway:
         adapter_admission: _ProviderAdapterAdmission | None = None,
         _automatic_prepared: PreparedProviderRequest | None = None,
         _automatic_signals: ConsoleProviderCallSignals | None = None,
+        _trace_signals: object = None,
     ) -> str | _LocalCompletionResult:
         """Request a non-streaming OpenAI-compatible chat completion.
 
@@ -4761,7 +5444,7 @@ class ConsoleProviderGateway:
             Assistant-visible completion text.
         """
         normalized_base_url = normalize_llamacpp_base_url(base_url)
-        if not validate_url(normalized_base_url):
+        if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
 
         prepared = self._automatic_local_request(
@@ -4817,7 +5500,8 @@ class ConsoleProviderGateway:
                 )
                 request_kwargs = {"json_payload": payload, "headers": headers}
                 if request_timeout is not None:
-                    request_kwargs["timeout"] = request_timeout
+                    timeout_key = "timeout" if sensitive_request else "request_timeout"
+                    request_kwargs[timeout_key] = request_timeout
                 async with physical_dispatch():
                     _check_automatic_dispatch()
                     response = await self._enter_provider_adapter(
@@ -4825,13 +5509,24 @@ class ConsoleProviderGateway:
                         request_call,
                         client,
                         request_url,
+                        _console_trace_signals=_trace_signals,
                         **request_kwargs,
                     )
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    self._note_provider_failure(
+                        _trace_signals, provider, exc, api_key=api_key, direct_http=True
+                    )
+                    raise
+                self._note_provider_outcome(_trace_signals, None)
                 if call_signals is not None:
                     payload_response = response.json()
                     if isinstance(payload_response, Mapping):
                         _maybe_record_usage(payload_response, call_signals)
+                        # Gateway-native one-shot response: record the bare
+                        # usage dict, exactly once.
+                        _record_gateway_native_usage(payload_response)
                 structured_event = (
                     _structured_local_thinking(
                         response.json(), provider=provider, model=model, protocol=protocol
@@ -4876,10 +5571,10 @@ class ConsoleProviderGateway:
         *,
         json_payload: Mapping[str, Any],
         headers: Mapping[str, str] | None = None,
-        timeout: float | None = None,
+        request_timeout: float | None = None,
     ) -> httpx.Response:
         """Preserve client middleware while owning completion EOF cleanup."""
-        timeout_kwargs = {"timeout": timeout} if timeout is not None else {}
+        timeout_kwargs = {"timeout": request_timeout} if request_timeout is not None else {}
         request = client.build_request(
             "POST", url, json=json_payload, headers=headers, **timeout_kwargs
         )
@@ -4925,6 +5620,66 @@ class ConsoleProviderGateway:
         request: AuxiliaryCompletionRequest,
         *,
         route: ConsoleRequestRoute | None = None,
+        rule_lease: RuleHelperLease | None = None,
+    ) -> AuxiliaryCompletionResult:
+        """Run a sensitive completion, optionally under native-rule custody."""
+        if rule_lease is None:
+            return await self._complete_auxiliary(request, route=route)
+        from .response_rules.models import MAX_HELPER_OUTPUT_TOKENS
+        from .response_rules.resources import RuleHelperLease
+
+        if not isinstance(rule_lease, RuleHelperLease):
+            raise TypeError("rule_lease")
+        try:
+            if not isinstance(request, AuxiliaryCompletionRequest):
+                raise TypeError("request must be an AuxiliaryCompletionRequest")
+            if route is not None:
+                raise TraceProvenanceAlignmentError(
+                    "native rule helper route must be capture-off"
+                )
+            if not rule_lease.acceptance_current:
+                raise asyncio.CancelledError
+            remaining = rule_lease.remaining_seconds
+            timeout = request.resolution.request_timeout
+            resolution = replace(
+                request.resolution,
+                request_timeout=min(
+                    remaining,
+                    timeout if timeout is not None and timeout > 0 else remaining,
+                ),
+                request_retries=0,
+            )
+            request = replace(
+                request,
+                resolution=resolution,
+                max_output_tokens=min(
+                    request.max_output_tokens,
+                    MAX_HELPER_OUTPUT_TOKENS,
+                    (
+                        resolution.max_tokens
+                        if resolution.max_tokens is not None
+                        else MAX_HELPER_OUTPUT_TOKENS
+                    ),
+                ),
+            )
+            async with asyncio.timeout(remaining):
+                result = await self._complete_auxiliary(request, rule_lease=rule_lease)
+            if not rule_lease.acceptance_current:
+                raise asyncio.CancelledError
+            return result
+        except BaseException:
+            rule_lease.cancel_acceptance("retired")
+            raise
+        finally:
+            rule_lease.release_unused()
+
+    async def _complete_auxiliary(
+        self,
+        request: AuxiliaryCompletionRequest,
+        *,
+        route: ConsoleRequestRoute | None = None,
+        rule_lease: RuleHelperLease | None = None,
+        native_accounting: bool = False,
     ) -> AuxiliaryCompletionResult:
         """Run exactly one sensitive, non-streaming completion.
 
@@ -4937,6 +5692,7 @@ class ConsoleProviderGateway:
 
         if not isinstance(request, AuxiliaryCompletionRequest):
             raise TypeError("request must be an AuxiliaryCompletionRequest")
+        refuse_a_refused_endpoint(request.resolution)
         if route not in {None, ConsoleRequestRoute.AUTO_COMPACTION}:
             raise TraceProvenanceAlignmentError(
                 "auxiliary completion route is not capture-off"
@@ -4965,13 +5721,23 @@ class ConsoleProviderGateway:
             list[Mapping[str, Any]], _thaw_auxiliary_value(request.messages)
         )
         prepared = None
-        call_signals = None
-        if automatic is not None:
-            prepared = self.prepare_chat_request(
+        call_signals = (
+            ConsoleProviderStreamSignals().new_usage_call()
+            if native_accounting
+            else None
+        )
+        if automatic is not None or rule_lease is not None or native_accounting:
+            prepare = functools.partial(
+                self.prepare_chat_request,
                 resolution,
                 messages,
                 apply_safety_window=False,
                 response_format=request.response_format,
+            )
+            prepared = (
+                await rule_lease.run_preparation(prepare)
+                if rule_lease is not None
+                else prepare()
             )
             if prepared.known_overflow:
                 raise ChatBadRequestError(
@@ -4985,65 +5751,139 @@ class ConsoleProviderGateway:
             )
             request = replace(request, max_output_tokens=resolution.max_tokens)
             call_signals = ConsoleProviderStreamSignals().new_usage_call()
+        if rule_lease is not None:
+            if not rule_lease.acceptance_current:
+                raise asyncio.CancelledError
+            resolution = replace(
+                resolution,
+                request_timeout=min(resolution.request_timeout, rule_lease.remaining_seconds),
+            )
         response: Any = _UNSUPPORTED_RESPONSE
         try:
             with sensitive_llm_request():
                 if resolution.provider in {"llama_cpp", "local_llamacpp"}:
-                    # Thinking controls follow ADR-066: level via
+                    # Thinking controls follow ADR-311: level via
                     # chat_template_kwargs, budget via top-level
                     # reasoning_budget_tokens. Auxiliary requests inherit session
                     # thinking settings (documented parity with cloud
                     # providers).
-                    text = await self.complete_llamacpp_chat(
-                        local_structured_thinking=resolution.local_structured_thinking,
-                        reasoning_replay=resolution.reasoning_replay,
-                        base_url=resolution.base_url,
-                        model=model,
-                        messages=messages,
-                        temperature=resolution.temperature,
-                        top_p=resolution.top_p,
-                        min_p=resolution.min_p,
-                        top_k=resolution.top_k,
-                        max_tokens=request.max_output_tokens,
-                        seed=resolution.seed,
-                        presence_penalty=resolution.presence_penalty,
-                        frequency_penalty=resolution.frequency_penalty,
-                        reasoning_effort=resolution.reasoning_effort,
-                        thinking_budget_tokens=resolution.thinking_budget_tokens,
-                        strict_response=True,
-                        api_key=resolution.api_key,
-                        **(
-                            {
-                                "_automatic_prepared": prepared,
-                                "_automatic_signals": call_signals,
-                            }
-                            if automatic is not None
-                            else {}
-                        ),
-                        request_timeout=resolution.request_timeout,
-                        thinking_stream_disposition=(
-                            resolution.thinking_stream_disposition
-                        ),
-                        include_thinking_events=True,
-                        adapter_admission=admission,
+                    async def complete_local():
+                        try:
+                            return await self.complete_llamacpp_chat(
+                                local_structured_thinking=resolution.local_structured_thinking,
+                                reasoning_replay=resolution.reasoning_replay,
+                                base_url=resolution.base_url,
+                                model=model,
+                                messages=messages,
+                                temperature=resolution.temperature,
+                                top_p=resolution.top_p,
+                                min_p=resolution.min_p,
+                                top_k=resolution.top_k,
+                                max_tokens=request.max_output_tokens,
+                                seed=resolution.seed,
+                                presence_penalty=resolution.presence_penalty,
+                                frequency_penalty=resolution.frequency_penalty,
+                                reasoning_effort=resolution.reasoning_effort,
+                                thinking_budget_tokens=resolution.thinking_budget_tokens,
+                                strict_response=True,
+                                api_key=resolution.api_key,
+                                **(
+                                    {
+                                        "_automatic_prepared": prepared,
+                                        "_automatic_signals": call_signals,
+                                    }
+                                    if call_signals is not None
+                                    else {}
+                                ),
+                                request_timeout=resolution.request_timeout,
+                                thinking_stream_disposition=(
+                                    resolution.thinking_stream_disposition
+                                ),
+                                include_thinking_events=True,
+                                adapter_admission=admission,
+                            )
+                        finally:
+                            if rule_lease is not None and call_signals is not None:
+                                call_signals.close_usage_call()
+                    text = (
+                        await rule_lease.run_async(
+                            complete_local,
+                            lambda _: ProviderUsage.from_provider_payload(
+                                call_signals.usage_snapshot(), provider=provider, model=model
+                            ) if call_signals is not None else None,
+                        )
+                        if rule_lease is not None else await complete_local()
                     )
                 else:
-                    kwargs = (self._chat_api_kwargs_from_prepared(resolution, prepared) if prepared is not None else self._auxiliary_chat_api_kwargs(request, resolution))
+                    kwargs = (
+                        self._chat_api_kwargs_from_prepared(resolution, prepared)
+                        if prepared is not None
+                        else self._auxiliary_chat_api_kwargs(request, resolution)
+                    )
+                    if rule_lease is not None:
+                        # Preparation must retain this helper's transport limits.
+                        kwargs.update(
+                            api_base_url=_adapter_api_base_url(resolution),
+                            request_timeout=resolution.request_timeout,
+                            request_retries=0,
+                            request_retry_delay=resolution.request_retry_delay,
+                        )
                     with _automatic_generation(prepared, call_signals):
                         context = copy_context()
-                        response = await asyncio.to_thread(
-                            context.run,
-                            self._complete_sensitive_sync,
-                            kwargs,
-                            admission,
-                        )
-                        if call_signals is not None and isinstance(response, Mapping):
-                            _maybe_record_usage(response, call_signals)
+                        if rule_lease is None:
+                            response = await asyncio.to_thread(
+                                context.run,
+                                self._complete_sensitive_sync,
+                                kwargs,
+                                admission,
+                                resolution.provider,
+                            )
+                            if call_signals is not None and isinstance(
+                                response, Mapping
+                            ):
+                                _maybe_record_usage(response, call_signals)
+                        else:
+
+                            def native_worker():
+                                try:
+                                    raw = context.run(
+                                        self._complete_sensitive_sync,
+                                        kwargs,
+                                        admission,
+                                        resolution.provider,
+                                        min(resolution.request_timeout, rule_lease.remaining_seconds),
+                                    )
+                                    if call_signals is not None and isinstance(
+                                        raw, Mapping
+                                    ):
+                                        _maybe_record_usage(raw, call_signals)
+                                    return raw
+                                finally:
+                                    if call_signals is not None:
+                                        call_signals.close_usage_call()
+
+                            response = await rule_lease.run_sync(
+                                native_worker,
+                                lambda raw: (
+                                    ProviderUsage.from_provider_payload(
+                                        raw.get("usage"), provider=provider, model=model
+                                    )
+                                    if isinstance(raw, Mapping)
+                                    else None
+                                ),
+                            )
         except AutomaticWorkRefused:
             raise
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            from tldw_chatbook.LLM_Calls.provider_outcomes import PRE_EFFECT_ERRORS
+
+            if isinstance(exc, PRE_EFFECT_ERRORS):
+                raise
+            typed_error = project_provider_error(exc, provider)
+            if typed_error is not None:
+                raise typed_error from None
             if isinstance(exc, ChatConfigurationError) and exc.status_code is None:
                 # task-32342: a status-less configuration error never reached
                 # the provider -- the request could not be built or its reply
@@ -5063,16 +5903,20 @@ class ConsoleProviderGateway:
                 status_code = exc.response.status_code
             else:
                 status_code = getattr(exc, "status_code", 502)
-            raise ChatProviderError(
-                safe_provider_error_copy(provider, exc),
+            raise _gateway_sentence(ChatProviderError(
+                _error_copy_for(safe_provider_error_copy, resolution, exc),
                 provider=provider,
                 status_code=status_code if isinstance(status_code, int) else 502,
-            ) from None
+            )) from None
         finally:
-            if call_signals is not None:
+            if call_signals is not None and rule_lease is None:
                 call_signals.close_usage_call()
 
         usage: ProviderUsage | None = None
+        if (native_accounting or rule_lease is not None) and call_signals is not None:
+            usage = ProviderUsage.from_provider_payload(
+                call_signals.usage_snapshot(), provider=provider, model=model
+            )
         if response is not _UNSUPPORTED_RESPONSE:
             text = self._auxiliary_response_text(response)
             if isinstance(response, Mapping):
@@ -5090,11 +5934,11 @@ class ConsoleProviderGateway:
         try:
             text = self._normalize_auxiliary_thinking(text, resolution)
         except ProviderThinkingCaptureError as exc:
-            raise ChatProviderError(
+            raise _gateway_sentence(ChatProviderError(
                 safe_provider_error_copy(provider, exc),
                 provider=provider,
                 status_code=502,
-            ) from None
+            )) from None
         return AuxiliaryCompletionResult(
             provider=provider,
             model=model,
@@ -5128,16 +5972,21 @@ class ConsoleProviderGateway:
         self,
         kwargs: Mapping[str, Any],
         admission: _ProviderAdapterAdmission,
+        provider: str = "",
+        native_timeout: float | None = None,
     ) -> Any:
-        """Invoke the final synchronous adapter under the sensitive policy."""
+        """Invoke the final synchronous adapter under the sensitive policy.
 
-        with sensitive_llm_request():
+        ``provider`` is the session-facing cost identity, not its handler (TASK-28229).
+        """
+        provider_key = provider_config_key(provider)
+        with (
+            sensitive_llm_request(),
+            capture_rate_limits_for(provider_key),
+            native_rule_transport_timeout(native_timeout),
+        ):
             _check_automatic_dispatch()
-            return self._enter_provider_adapter(
-                admission,
-                self._chat_api_call,
-                **dict(kwargs),
-            )
+            return self._enter_provider_adapter(admission, self._chat_api_call, **dict(kwargs))
 
     @staticmethod
     def _auxiliary_response_text(response: Any) -> str:
@@ -5183,7 +6032,7 @@ class ConsoleProviderGateway:
                 system_parts.append(content)
         kwargs: dict[str, Any] = {
             "api_endpoint": resolution.execution_key,
-            "api_base_url": resolution.base_url or None,
+            "api_base_url": _adapter_api_base_url(resolution),
             "system_message": "\n\n".join(system_parts) or None,
             "messages_payload": payload,
             "api_key": resolution.api_key,
@@ -5212,10 +6061,12 @@ class ConsoleProviderGateway:
             "request_retries": resolution.request_retries,
             "request_retry_delay": resolution.request_retry_delay,
         }
-        if resolution.execution_key == "qwencloud":
+        if resolution.execution_key in {"qwencloud", "deepseek"}:
             kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = resolution.base_url or None
-        elif resolution.execution_key in _CUSTOM_CREDENTIAL_DECISION_PROVIDERS:
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
+        elif resolution.execution_key in (
+            _CUSTOM_CREDENTIAL_DECISION_PROVIDERS | {"strata", "polystrata"}
+        ):
             kwargs["api_key_resolved"] = True
         return {key: value for key, value in kwargs.items() if value is not None}
 
@@ -5251,8 +6102,6 @@ class ConsoleProviderGateway:
                 returned native tool-calls, the final item is a
                 ``ProviderToolCalls`` instead of a str.
             signals: Optional out-of-band stream provenance signals.
-            emission_observer: Optional internal callback receiving the exact
-                synthetic flag immediately before each yielded item.
 
         Yields:
             Assistant-visible content chunks, and -- only when ``tools`` was
@@ -5278,6 +6127,7 @@ class ConsoleProviderGateway:
             capture_mode=capture_mode,
             ephemeral=ephemeral,
         )
+        refuse_a_refused_endpoint(resolution)
         if type(dispatch_purpose) is not ConsoleProviderCallPurpose:
             raise TraceProvenanceAlignmentError("provider purpose is invalid")
         if provisional_trace_attempt is not None and (
@@ -5287,8 +6137,8 @@ class ConsoleProviderGateway:
             or route is not ConsoleRequestRoute.FRESH
         ):
             raise TraceProvenanceAlignmentError("provisional trace admission failed")
-        # ONE invocation of this method == ONE provider call. A turn (agent
-        # runs especially) makes N of them through the SAME signals object,
+        # Each physical call owns a signal view; a local fallback gets a
+        # second view. Turns may share the SAME aggregate signals object,
         # so the in-flight usage payload is closed out here, at the only
         # seam that knows where a call ends -- never in the consumer, which
         # cannot see the boundary at all.
@@ -5319,12 +6169,17 @@ class ConsoleProviderGateway:
         # here a no-op), so this flag only decides "complete" vs "stopped".
         completed = False
         provider_failed = False
+        answer_noted = False
         trace_call_boundary: object | None = None
         response_accumulator = _TraceResponseAccumulator()
 
         def observe_response(
             item: ProviderStreamItem, *, synthetic: bool = False
         ) -> None:
+            nonlocal answer_noted
+            if not answer_noted:  # every adapter path, llama.cpp direct included
+                answer_noted = True
+                self._note_provider_outcome(call_signals, None)
             aggregate = getattr(call_signals, "_aggregate", call_signals)
             provisional_observer = getattr(aggregate, "observe_trace_response", None)
             first = (
@@ -5402,7 +6257,30 @@ class ConsoleProviderGateway:
                 ),
             )
             capture_off_admission: _ProviderAdapterAdmission | None = None
+            resuming_stream_fallback = False
             if capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
+                scope = self._trace_preparation_scope(call_signals)
+                pending = scope.boundary if scope is not None else None
+                if (
+                    pending is not None
+                    and not scope.claimed
+                    and provisional_trace_attempt is None
+                    and route in {ConsoleRequestRoute.FRESH, ConsoleRequestRoute.AGENT_FIRST}
+                    and resolution.execution_key
+                    and not (
+                        resolution.provider in {"llama_cpp", "local_llamacpp"}
+                        and not prepared.tools
+                    )
+                    and getattr(getattr(pending, "admission", None), "route_identity", None)
+                    in {ConsoleRequestRoute.LLAMA_FALLBACK.value, ConsoleRequestRoute.TOOL_LOOP.value}
+                ):
+                    # The original AGENT_FIRST request binding was validated
+                    # above. Resume only its reserved nonstreaming leg; the
+                    # factory still verifies the exact owner, request, incoming
+                    # resolution and route before granting adapter authority.
+                    effective_resolution = replace(effective_resolution, streaming=False)
+                    route = ConsoleRequestRoute.LLAMA_FALLBACK
+                    resuming_stream_fallback = True
                 if provisional_trace_attempt is not None:
                     trace_call_boundary = self._begin_provisional_voice_trace_call(
                         provisional_trace_attempt
@@ -5418,6 +6296,49 @@ class ConsoleProviderGateway:
                     _bind_legacy_capture_to_trace_call(call_signals, trace_call_boundary)
             else:
                 capture_off_admission = self._capture_off_admission(route)
+
+            # The stream-to-complete retry's two trace steps, shared by the
+            # llama.cpp path and every self-hosted server's retry (TASK-37421):
+            # the refused/empty streamed call settles as an error, then the
+            # retry reserves its own call on the LLAMA_FALLBACK route.
+            async def settle_failed_stream_call(_stream_failed: bool = True) -> None:
+                nonlocal trace_call_boundary
+                initial_boundary = trace_call_boundary
+                trace_call_boundary = None
+                await _settle_trace_response(
+                    initial_boundary,
+                    (),
+                    outcome=TraceCallState.ERROR,
+                    usage=call_signals.usage_snapshot() if call_signals is not None else None,
+                    signals=call_signals,
+                )
+
+            def reserve_stream_fallback_call() -> (
+                tuple[object, ProviderRequestProvenance] | None
+            ):
+                nonlocal trace_call_boundary
+                if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
+                    return None
+                fallback_resolution = replace(effective_resolution, streaming=False)
+                fallback_provenance = self._provenance_for_route(
+                    prepared.provenance,
+                    ConsoleRequestRoute.LLAMA_FALLBACK,
+                )
+                if provisional_trace_attempt is None:
+                    fallback_boundary = self._reserve_trace_call(
+                        prepared,
+                        fallback_resolution,
+                        ConsoleRequestRoute.LLAMA_FALLBACK,
+                        signals=call_signals,
+                    )
+                else:
+                    fallback_boundary = self._begin_provisional_voice_trace_call(
+                        provisional_trace_attempt
+                    )
+                    fallback_boundary.reserve()
+                trace_call_boundary = fallback_boundary
+                return fallback_boundary, fallback_provenance
+
             if (
                 resolution.provider in {"llama_cpp", "local_llamacpp"}
                 and not prepared.tools
@@ -5648,6 +6569,7 @@ class ConsoleProviderGateway:
                             _automatic_prepared=prepared if automatic is not None else None,
                             _automatic_signals=call_signals if automatic is not None else None,
                             before_adapter=commit_llama_dispatch,
+                            _trace_signals=call_signals,
                         )
                     except Exception:
                         if call_signals is not None:
@@ -5750,27 +6672,16 @@ class ConsoleProviderGateway:
                     endpoint: str,
                     wire_payload: Mapping[str, Any],
                 ) -> _ProviderAdapterAdmission:
-                    nonlocal trace_call_boundary
-                    if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
+                    reserved = reserve_stream_fallback_call()
+                    if reserved is None:
                         return self._capture_off_admission(
                             ConsoleRequestRoute.LLAMA_FALLBACK
                         )
+                    fallback_boundary, fallback_provenance = reserved
                     fallback_resolution = replace(
                         effective_resolution,
                         streaming=False,
                     )
-                    fallback_provenance = self._provenance_for_route(
-                        prepared.provenance,
-                        ConsoleRequestRoute.LLAMA_FALLBACK,
-                    )
-                    fallback_boundary = self._reserve_trace_call(
-                        prepared, fallback_resolution, ConsoleRequestRoute.LLAMA_FALLBACK,
-                    ) if provisional_trace_attempt is None else self._begin_provisional_voice_trace_call(
-                        provisional_trace_attempt
-                    )
-                    if provisional_trace_attempt is not None:
-                        fallback_boundary.reserve()
-                    trace_call_boundary = fallback_boundary
                     fallback_kwargs = self._trace_surface_kwargs(
                         fallback_boundary,
                         self._chat_api_kwargs_from_prepared(
@@ -5785,11 +6696,7 @@ class ConsoleProviderGateway:
                         literal_payload=wire_payload,
                         endpoint_identity=endpoint,
                         route=ConsoleRequestRoute.LLAMA_FALLBACK,
-                        extra_overlays=(
-                            ProviderOverlayProvenance(
-                                "llama_fallback_retry", "structural"
-                            ),
-                        ),
+                        extra_overlays=(_STREAM_FALLBACK_OVERLAY,),
                         trace_call_boundary=fallback_boundary,
                         provenance_override=fallback_provenance,
                     )
@@ -5798,20 +6705,6 @@ class ConsoleProviderGateway:
                         fallback_bundle,
                         fallback_provenance,
                         route=ConsoleRequestRoute.LLAMA_FALLBACK,
-                    )
-
-                async def _transition_to_llamacpp_fallback(
-                    _stream_failed: bool,
-                ) -> None:
-                    nonlocal trace_call_boundary
-                    initial_boundary = trace_call_boundary
-                    trace_call_boundary = None
-                    await _settle_trace_response(
-                        initial_boundary,
-                        (),
-                        outcome=TraceCallState.ERROR,
-                        usage=None,
-                        signals=call_signals,
                     )
 
                 try:
@@ -5846,7 +6739,7 @@ class ConsoleProviderGateway:
                             if isinstance(signals, ConsoleProviderStreamSignals)
                             else None
                         ),
-                        on_fallback_transition=_transition_to_llamacpp_fallback,
+                        on_fallback_transition=settle_failed_stream_call,
                         on_fallback_request=None,
                         before_fallback_adapter=_authorize_llamacpp_fallback,
                         on_fallback_retry=_capture_llamacpp_fallback,
@@ -5856,6 +6749,7 @@ class ConsoleProviderGateway:
                             else None
                         ),
                         before_adapter=commit_llama_dispatch,
+                        _trace_signals=call_signals,
                     )
                     try:
                         async for chunk in provider_stream:
@@ -5892,35 +6786,75 @@ class ConsoleProviderGateway:
                 completed = True
                 return
             if resolution.execution_key:
-                with _automatic_generation(prepared, call_signals):
-                    provider_stream = self._stream_generic_chat(
-                        effective_resolution,
-                        prepared,
-                        signals=call_signals,
-                        capture_mode=capture_mode,
-                        trace_call_boundary=trace_call_boundary,
-                        capture_off_admission=capture_off_admission,
-                        route=route,
-                        before_provider_dispatch=before_provider_dispatch,
-                        dispatch_purpose=dispatch_purpose,
-                    )
-                    try:
-                        async for emission in provider_stream:
-                            observe_response(
-                                emission.item, synthetic=emission.synthetic
-                            )
-                            observe_emission(emission.synthetic)
-                            yield emission.item
-                    finally:
-                        from tldw_chatbook.Chat.stream_stall_watchdog import (
-                            await_stream_cleanup,
-                        )
+                from tldw_chatbook.Chat.refused_stream import retries_refused_stream
 
-                        await await_stream_cleanup(provider_stream.aclose())
+                with _automatic_generation(prepared, call_signals):
+                    stream_refused = False
+                    try:
+                        source = self._stream_generic_chat(
+                            effective_resolution,
+                            prepared,
+                            signals=call_signals,
+                            capture_mode=capture_mode,
+                            trace_call_boundary=trace_call_boundary,
+                            capture_off_admission=capture_off_admission,
+                            route=route,
+                            before_provider_dispatch=before_provider_dispatch,
+                            dispatch_purpose=dispatch_purpose,
+                            stream_fallback=retries_refused_stream(effective_resolution),
+                            fallback_retry=resuming_stream_fallback,
+                        )
+                        async with _owned_provider_stream(source) as provider_stream:
+                            async for emission in provider_stream:
+                                observe_response(
+                                    emission.item, synthetic=emission.synthetic
+                                )
+                                observe_emission(emission.synthetic)
+                                yield emission.item
+                    except _StreamFallbackRequired:
+                        # The retry runs after this handler, so its own
+                        # failure is not chained to the internal signal.
+                        stream_refused = True
+                if stream_refused:
+                    # Each physical request owns its own admission, usage,
+                    # trace and exchange. The logical bridge observes both.
+                    if call_signals is not None:
+                        call_signals._aggregate.mark_model_retry()
+                        call_signals.close_exchange(status="error")
+                    await settle_failed_stream_call()
+                    reserved = reserve_stream_fallback_call()
+                    fallback_boundary = reserved[0] if reserved else None
+                    if call_signals is not None:
+                        call_signals = call_signals.begin_retry_usage_call()
+                    _bind_legacy_capture_to_trace_call(call_signals, fallback_boundary)
+                    with _automatic_generation(prepared, call_signals):
+                        source = self._stream_generic_chat(
+                            replace(effective_resolution, streaming=False),
+                            prepared,
+                            signals=call_signals,
+                            capture_mode=capture_mode,
+                            trace_call_boundary=fallback_boundary,
+                            capture_off_admission=None
+                            if reserved
+                            else self._capture_off_admission(ConsoleRequestRoute.LLAMA_FALLBACK),
+                            route=ConsoleRequestRoute.LLAMA_FALLBACK,
+                            dispatch_purpose=dispatch_purpose,
+                            fallback_retry=True,
+                        )
+                        async with _owned_provider_stream(source) as provider_stream:
+                            async for emission in provider_stream:
+                                observe_response(
+                                    emission.item, synthetic=emission.synthetic
+                                )
+                                observe_emission(emission.synthetic)
+                                yield emission.item
                 completed = True
                 return
-        except Exception:
+        except Exception as exc:
             provider_failed = True
+            # TASK-34100.2 AC#2: a 401 or 404 takes this key or model out of
+            # Ready on every surface until something changes (never a 403).
+            _record_send_failure(resolution, exc)
             await _settle_trace_response(
                 trace_call_boundary,
                 response_accumulator.items,
@@ -5935,6 +6869,10 @@ class ConsoleProviderGateway:
             )
             raise
         finally:
+            if completed:
+                CONSOLE_SEND_OUTCOMES.record_success(
+                    resolution.provider, resolution.model, resolution.api_key
+                )
             if not provider_failed:
                 await _settle_trace_response(
                     trace_call_boundary,
@@ -5974,15 +6912,34 @@ class ConsoleProviderGateway:
         route: ConsoleRequestRoute | None = None,
         before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
         dispatch_purpose: ConsoleProviderCallPurpose = ConsoleProviderCallPurpose.CONVERSATION,
-    ) -> AsyncIterator[_ProviderStreamEmission]:
-        """Bridge synchronous chat_api_call responses into async Console chunks."""
+        stream_fallback: bool = False,
+        fallback_retry: bool = False,
+    ) -> AsyncGenerator[_ProviderStreamEmission, None]:
+        """Bridge synchronous chat_api_call responses into async Console chunks.
+
+        ``stream_fallback`` (TASK-37421): the caller retries a refused or empty
+        stream without streaming, so one that delivers nothing ends in
+        ``_StreamFallbackRequired`` instead of failure or synthetic copy.
+        ``fallback_retry``: this call IS that retry, traced on the
+        stream-to-complete route the llama.cpp fallback uses.
+        """
+        from .console_preparation_reads import current_planning_preparation
+
+        planning = current_planning_preparation()
+        if planning is not None:
+            planning._admit_planning_primary(planning.planning_service)
+            if planning._planning_gateway is not self:
+                raise PermissionError("original planning gateway required")
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[_QueueItem] = asyncio.Queue()
         stop_event = threading.Event()
         adapter_entry_gate = _ProviderAdapterEntryGate()
         voice_bounded = dispatch_purpose is ConsoleProviderCallPurpose.VOICE_PROVISIONAL
+        # Include callbacks waiting to enter the event loop in the delivery bound.
+        # Voice releases one item only after its downstream sink resumes.
+        delivery_limit = 1 if voice_bounded else 16
+        queue: asyncio.Queue[_QueueItem] = asyncio.Queue(maxsize=delivery_limit)
         delivery_condition = threading.Condition()
-        delivery_pending = False
+        delivery_pending = 0
         response_lock = threading.Lock()
         retained_response: Any = None
         close_requested = False
@@ -6005,12 +6962,33 @@ class ConsoleProviderGateway:
         def call_response_close(close: Callable[[], Any]) -> None:
             nonlocal response_close_attempted, response_close_running
             try:
-                close()
-            except Exception:  # noqa: BLE001 - failed close is retried by its worker
-                # A generator executing next() rejects concurrent close. The
-                # provider worker must retry once iteration has unwound.
+                if planning is None:
+                    close()
+                else:
+                    from tldw_chatbook.Agents.activation import worker_guard
+                    from tldw_chatbook.Agents.goal_storage_lifetime import (
+                        owned_goal_storage,
+                    )
+
+                    @worker_guard(planning.phase._ledger)
+                    def close_owned():
+                        with (
+                            owned_goal_storage(planning.service),
+                            planning.activate_source(),
+                        ):
+                            close()
+
+                    with planning._planning_storage_return():
+                        close_owned()
+            except BaseException as exc:
+                # A concurrent generator close can fail; let its worker retry.
                 with response_lock:
                     response_close_attempted = False
+                if planning is not None:
+                    planning._planning_provider_failure = True
+                    raise
+                if not isinstance(exc, Exception):
+                    raise
             finally:
                 with response_lock:
                     response_close_running = False
@@ -6079,27 +7057,27 @@ class ConsoleProviderGateway:
             return response_close_completion
 
         def await_delivery() -> bool:
-            if voice_bounded:
-                with delivery_condition:
-                    delivery_condition.wait_for(
-                        lambda: not delivery_pending or stop_event.is_set()
-                    )
-            return not stop_event.is_set()
+            with delivery_condition:
+                delivery_condition.wait_for(
+                    lambda: delivery_pending < delivery_limit or stop_event.is_set()
+                )
+                return not stop_event.is_set()
 
         def acknowledge_delivery() -> None:
             nonlocal delivery_pending
-            if voice_bounded:
-                with delivery_condition:
-                    delivery_pending = False
-                    delivery_condition.notify_all()
+            with delivery_condition:
+                delivery_pending -= 1
+                delivery_condition.notify()
+
+        delivered = False
 
         def enqueue(item: _QueueItem) -> None:
-            nonlocal delivery_pending
+            nonlocal delivery_pending, delivered
+            delivered = delivered or item.kind in {"content", "thinking", "tool_calls"}
             if not await_delivery():
                 return
-            if voice_bounded:
-                with delivery_condition:
-                    delivery_pending = True
+            with delivery_condition:
+                delivery_pending += 1
             if stop_event.is_set():
                 return
             with contextlib.suppress(RuntimeError):
@@ -6139,12 +7117,25 @@ class ConsoleProviderGateway:
             try:
                 kwargs = self._chat_api_kwargs_from_prepared(resolution, request)
                 kwargs = self._trace_surface_kwargs(trace_call_boundary, kwargs)
+                provenance = request.provenance
+                fallback_shadow: dict[str, Any] = {}
+                if fallback_retry and capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
+                    provenance = self._provenance_for_route(
+                        request.provenance, ConsoleRequestRoute.LLAMA_FALLBACK,
+                        resolution=resolution, has_tools=bool(request.tools),
+                    )
+                    fallback_shadow = {
+                        "route": ConsoleRequestRoute.LLAMA_FALLBACK,
+                        "extra_overlays": (_STREAM_FALLBACK_OVERLAY,),
+                        "provenance_override": provenance,
+                    }
                 bundle = self._verify_trace_shadow(
                     resolution,
                     request,
                     kwargs,
                     capture_mode=capture_mode,
                     trace_call_boundary=trace_call_boundary,
+                    **fallback_shadow,
                 )
                 if signals is not None and signals.exchange_capture_enabled:
                     try:
@@ -6203,6 +7194,8 @@ class ConsoleProviderGateway:
                             omitted = tuple(
                                 sorted(set(omitted).union({"api_base_url", "endpoint"}))
                             )
+                        if fallback_retry:
+                            capture_request["retry_of"] = _STREAM_FALLBACK_RETRY_OF
                         signals.begin_exchange(
                             provider=str(resolution.provider or ""),
                             model=str(resolution.model or ""),
@@ -6226,7 +7219,7 @@ class ConsoleProviderGateway:
                 admission = self._trace_dispatch_admission(
                     trace_call_boundary,
                     bundle,
-                    request.provenance,
+                    provenance,
                     route=route,
                     capture_off_admission=capture_off_admission,
                 )
@@ -6257,6 +7250,7 @@ class ConsoleProviderGateway:
                         admission,
                         self._chat_api_call,
                         _console_adapter_entry_gate=adapter_entry_gate,
+                        _console_trace_signals=signals,
                         **adapter_wire_kwargs(kwargs),
                     )
                 except _ProviderAdapterEntryCancelled:
@@ -6277,13 +7271,15 @@ class ConsoleProviderGateway:
                 # tools= runs: fallback UI copy must never leak into agent
                 # history, so it is suppressed at GENERATION (not filtered
                 # by string equality — review minor m4: a real answer that
-                # happens to equal the copy text now flows through).
+                # happens to equal the copy text now flows through). A stream
+                # the caller retries (TASK-37421) has no copy either: an
+                # empty one is retried, not answered with "no content".
                 normalization_signals = (
                     signals or ConsoleProviderStreamSignals().new_usage_call()
                 )
                 normalized_response = self.normalize_provider_response(
                     response,
-                    suppress_fallback_copy=accumulator is not None,
+                    suppress_fallback_copy=accumulator is not None or stream_fallback,
                     signals=normalization_signals,
                 )
                 while not stop_event.is_set():
@@ -6373,7 +7369,13 @@ class ConsoleProviderGateway:
                     if signals is not None and calls:
                         signals.record_exchange_tool_calls(calls)
                     metadata = _provider_turn_metadata(provider_response)
-                    if calls or metadata is not None:
+                    if not calls and not delivered and stream_fallback:
+                        # A clean terminal turn (finish reason, usage) with
+                        # nothing in it is still an empty stream: the hosted
+                        # engine reports one for a named custom endpoint.
+                        self._note_provider_outcome(signals, None)
+                        enqueue(_QueueItem("stream_fallback"))
+                    elif calls or metadata is not None:
                         enqueue(_QueueItem.native_tool_calls(calls, metadata))
                     elif not emitted_content:
                         # PR #648 review Minor 1: the turn produced NEITHER
@@ -6387,6 +7389,7 @@ class ConsoleProviderGateway:
                             "Provider returned no content and no tool calls.",
                             provider=resolution.provider,
                         )
+                        self._note_provider_outcome(signals, None)  # it answered
                         if signals is not None:
                             signals.close_exchange(status="error")
                         try:
@@ -6404,6 +7407,9 @@ class ConsoleProviderGateway:
                                 status_code=no_content_exc.status_code,
                             )
                         )
+                elif not delivered and stream_fallback:
+                    self._note_provider_outcome(signals, None)
+                    enqueue(_QueueItem("stream_fallback"))
             except TraceCallPersistenceError as exc:
                 enqueue(_QueueItem.trace_persistence_error(exc.boundary))
             except TraceProvenanceAlignmentError:
@@ -6411,16 +7417,63 @@ class ConsoleProviderGateway:
                     signals.close_exchange(status="error")
                 enqueue(_QueueItem.trace_verification_error())
             except BaseException as exc:
+                from tldw_chatbook.LLM_Calls.provider_outcomes import PRE_EFFECT_ERRORS
+
+                if isinstance(exc, PRE_EFFECT_ERRORS):
+                    enqueue(_QueueItem("error", adapter_error=exc))
+                    return
+                from tldw_chatbook.Chat.refused_stream import (
+                    is_refused_stream,
+                    is_unreadable_stream,
+                )
+
+                refused_stream = (
+                    resolution.streaming and not delivered and is_refused_stream(exc)
+                )
+                if stream_fallback and (
+                    refused_stream or (not delivered and is_unreadable_stream(exc))
+                ):
+                    self._note_provider_failure(
+                        signals, resolution.provider, exc,
+                        api_key=resolution.api_key,
+                    )
+                    if signals is not None:
+                        signals.close_exchange(status="error")
+                    enqueue(_QueueItem("stream_fallback"))
+                    return
                 raw_status = getattr(exc, "status_code", None)
                 status_code = raw_status if type(raw_status) is int else None
                 try:
-                    raw_error_copy = self._safe_error_copy(resolution.provider, exc)
+                    raw_error_copy = _error_copy_for(
+                        self._safe_error_copy, resolution, exc
+                    )
                 except BaseException:  # failure context can contain credentials
                     raw_error_copy = _PROVIDER_REQUEST_FAILED_COPY
+                try:
+                    provider_message = str(exc)
+                except BaseException:  # noqa: BLE001 - classification is optional
+                    provider_message = ""
+                from tldw_chatbook.Provider_Contract import ChatModelUnavailableError
+                from tldw_chatbook.Chat.provider_error_reason import (
+                    is_image_input_rejection,
+                    rejected_sent_tool,
+                )
+
+                try:
+                    # TASK-33621.26: a background run's text is gone from
+                    # provider_message; its sent name is all that is kept.
+                    rejected_tool = rejected_sent_tool(exc, request.tools)
+                except Exception:  # noqa: BLE001 - classification is optional
+                    rejected_tool = None
                 error_copy = _provider_error_copy_with_model_recovery(
                     raw_error_copy,
                     model=resolution.model,
                     status_code=status_code,
+                    provider_message=provider_message,
+                    tools=request.tools,
+                    refused_stream=refused_stream,
+                    model_unavailable=isinstance(exc, ChatModelUnavailableError),
+                    rejected_tool=rejected_tool,
                 )
                 error_copy = _sanitized_provider_diagnostic(
                     error_copy,
@@ -6428,10 +7481,18 @@ class ConsoleProviderGateway:
                 )
                 if signals is not None:
                     signals.close_exchange(status="error")
+                local = isinstance(exc, ChatConfigurationError) and status_code is None
+                if not local:
+                    self._note_provider_failure(
+                        signals, resolution.provider, exc, api_key=resolution.api_key
+                    )
                 enqueue(
                     _QueueItem.error(
                         error_copy,
                         status_code=status_code,
+                        typed_error=project_provider_error(exc, resolution.provider),
+                        local=local,
+                        image_rejected=is_image_input_rejection(exc),
                     )
                 )
             finally:
@@ -6441,30 +7502,96 @@ class ConsoleProviderGateway:
         def worker() -> None:
             token = _local_reasoning_sink.set(capture_structured)
             try:
-                with sensitive_llm_request() if current_automatic_work() else contextlib.nullcontext():
-                    consume_provider()
+                # TASK-28229: record the provider's rate-limit headers for the
+                # whole consume -- a stream may send its request lazily.
+                with (
+                    sensitive_llm_request()
+                    if current_automatic_work()
+                    else contextlib.nullcontext()
+                ), capture_rate_limits_for(provider_config_key(resolution.provider)):
+                    if planning is None:
+                        consume_provider()
+                    else:
+                        from tldw_chatbook.Agents.goal_storage_lifetime import (
+                            owned_goal_storage,
+                        )
+
+                        with (
+                            owned_goal_storage(planning.service),
+                            planning.activate_source(),
+                        ):
+                            consume_provider()
             finally:
                 _local_reasoning_sink.reset(token)
+
+        automatic = current_automatic_work()
+        if automatic is not None and automatic.workflow is not None:
+            from tldw_chatbook.Agents.activation import worker_guard
+
+            guarded_worker = worker_guard(automatic.ledger)(worker)
+
+            def worker() -> None:
+                try:
+                    if planning is None:
+                        guarded_worker()
+                    else:
+                        with planning._planning_storage_return():
+                            guarded_worker()
+                except BaseException as exc:
+                    # Admission can refuse before consume_provider owns the queue.
+                    enqueue(_QueueItem("error", adapter_error=exc))
+                    enqueue(_QueueItem.done())
+                    if planning is not None:
+                        planning._planning_provider_failure = True
+                        raise
+
+        def run_provider_worker() -> None:
+            try:
+                worker()
+            finally:
                 publish_physical_completion(worker_completion)
 
-        worker_task = asyncio.create_task(asyncio.to_thread(worker))
+        worker_task = asyncio.create_task(asyncio.to_thread(run_provider_worker))
         provider_work_owned = bool(
             signals is not None
             and signals.register_provider_work(
                 worker_completion, close_response_off_loop
             )
         )
+        answer_noted = False
+        received = False
+        retry_pending = False
         try:
             while True:
-                acknowledge_delivery()
+                if received:
+                    acknowledge_delivery()
                 item = await queue.get()
+                received = True
                 if item.kind == "done":
+                    if signals is not None:
+                        signals.reply_received = True
                     break
+                if item.kind == "stream_fallback":
+                    retry_pending = True
+                    raise _StreamFallbackRequired()
                 if item.kind == "error":
+                    if item.adapter_error is not None:
+                        raise item.adapter_error
+                    if isinstance(item.payload, ChatAPIError):
+                        item.payload.console_copy = item.text
+                        item.payload.image_input_rejected = item.image_rejected
+                        raise item.payload
+                    if item.local:
+                        # TASK-32369: as the non-stream path does (task-32342), a
+                        # failure that never left the client stays status-less;
+                        # wrapping it as ChatProviderError(502) blamed the provider.
+                        raise ChatConfigurationError(
+                            item.text, provider=resolution.provider, status_code=None
+                        )
                     # F5: carry the real status the worker captured -- never
                     # re-derive it by parsing item.text back out (that text
                     # is redacted prose, not a machine-readable status).
-                    raise ChatProviderError(
+                    raise _gateway_sentence(ChatProviderError(
                         item.text
                         or safe_provider_error_copy(
                             resolution.provider, ChatProviderError()
@@ -6473,13 +7600,16 @@ class ConsoleProviderGateway:
                         status_code=item.status_code
                         if isinstance(item.status_code, int)
                         else 502,
-                    )
+                    ), console=True, image_rejected=item.image_rejected)
                 if item.kind == "trace_verification_error":
                     raise TraceProvenanceAlignmentError(
                         "provider request trace verification failed"
                     )
                 if item.kind == "trace_persistence_error":
                     raise TraceCallPersistenceError(boundary=item.payload)
+                if not answer_noted:  # the provider answered this call
+                    answer_noted = True
+                    self._note_provider_outcome(signals, None)
                 if item.kind == "tool_calls":
                     yield _ProviderStreamEmission(cast(ProviderToolCalls, item.payload))
                     continue
@@ -6495,21 +7625,46 @@ class ConsoleProviderGateway:
                     yield _ProviderStreamEmission(item.text, synthetic=item.synthetic)
         finally:
             adapter_entry_gate.cancel()
-            stop_event.set()
-            acknowledge_delivery()
             close_completion = close_response_off_loop()
-            if not provider_work_owned and not worker_task.done():
-                worker_task.cancel()
-            if close_completion is not None:
-                with contextlib.suppress(
-                    asyncio.CancelledError,
-                    asyncio.TimeoutError,
-                ):
-                    await asyncio.wait_for(
-                        asyncio.shield(close_completion), timeout=0
-                    )
-            with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
-                await asyncio.wait_for(asyncio.shield(worker_task), timeout=0)
+            if planning is not None:
+                cancellation = failure = None
+                for completion in (worker_task, response_close_task):
+                    if completion is None:
+                        continue
+                    while not completion.done():
+                        try:
+                            await asyncio.shield(completion)
+                        except asyncio.CancelledError as error:
+                            cancellation = error
+                        except BaseException:  # noqa: BLE001 - retain original uncertainty or inspect exact native failure.
+                            break  # Consume the actual original future below.
+                    try:
+                        completion.result()
+                    except BaseException as error:  # noqa: BLE001 - retain original uncertainty or inspect exact native failure.
+                        planning._planning_provider_failure = True
+                        failure = error
+                if failure is not None:
+                    raise failure
+                if cancellation is not None:
+                    raise cancellation
+            elif retry_pending:
+                from tldw_chatbook.Chat.stream_stall_watchdog import await_stream_cleanup
+
+                # The successor must not enter while its first leg is still closing.
+                await await_stream_cleanup(worker_completion)
+            else:
+                if not provider_work_owned and not worker_task.done():
+                    worker_task.cancel()
+                if close_completion is not None:
+                    with contextlib.suppress(
+                        asyncio.CancelledError,
+                        asyncio.TimeoutError,
+                    ):
+                        await asyncio.wait_for(
+                            asyncio.shield(close_completion), timeout=0
+                        )
+                with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(worker_task), timeout=0)
 
     @staticmethod
     def normalize_provider_response(
@@ -6717,6 +7872,7 @@ class ConsoleProviderGateway:
     def _provenance_for_route(
         provenance: ProviderRequestProvenance | None,
         route: ConsoleRequestRoute,
+        *, resolution: ConsoleProviderResolution | None = None, has_tools: bool = False,
     ) -> ProviderRequestProvenance:
         """Replace the single route descriptor for an internal provider call."""
 
@@ -6732,6 +7888,11 @@ class ConsoleProviderGateway:
                 if route_replaced:
                     raise TraceProvenanceAlignmentError(
                         "provider request trace verification failed"
+                    )
+                if route is ConsoleRequestRoute.LLAMA_FALLBACK and resolution is not None:
+                    descriptor = stream_fallback_route_provenance(
+                        item, provider=resolution.provider,
+                        execution_key=resolution.execution_key or "", has_tools=has_tools,
                     )
                 metadata.append(descriptor)
                 route_replaced = True
@@ -6858,6 +8019,17 @@ class ConsoleProviderGateway:
             ),
             "prompt_caching": resolution.prompt_caching,
         }
+        if request.semantic.clean_history_message_index is not None:
+            if (
+                resolution.execution_key == "anthropic"
+                and request.cache_boundary is not None
+            ):
+                kwargs["console_cache_boundary"] = request.cache_boundary
+            else:
+                log_counter(
+                    "console_clean_history_cache_unavailable",
+                    labels={"reason": "adapter_capability_or_mapping"},
+                )
         local = supports_local_reasoning(
             resolution.execution_key or resolution.provider, resolution.model or ""
         )
@@ -6867,13 +8039,22 @@ class ConsoleProviderGateway:
         if template_options:
             kwargs["chat_template_kwargs"] = template_options
         if local:
-            kwargs["api_base_url"] = resolution.base_url or None
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
             kwargs["api_key_resolved"] = True
-        elif resolution.execution_key == "qwencloud":
+        elif resolution.execution_key in {"qwencloud", "deepseek"}:
             kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = resolution.base_url or None
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
+        elif resolution.execution_key in (
+            _ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS
+        ):
+            # Engine-driven presets outside the custom family (ADR-179, Qodo
+            # finding 2): pin the resolved endpoint so the engine's
+            # record/settings defaults never shadow a session-selected or
+            # alias-configured URL. The custom family keeps its own branch
+            # below (it also pins the gateway credential decision).
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
         elif resolution.execution_key in {"moonshot", "zai"}:
-            kwargs["api_base_url"] = resolution.base_url or None
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
             kwargs["request_timeout"] = resolution.request_timeout
             kwargs["request_retries"] = resolution.request_retries
             kwargs["request_retry_delay"] = resolution.request_retry_delay
@@ -6883,14 +8064,12 @@ class ConsoleProviderGateway:
                 ]
         elif resolution.execution_key in {
             "anthropic",
-            "custom-openai-api",
-            "custom-openai-api-2",
             "mistral",
             "mistralai",
             "vllm",
             "local_vllm",
-        }:
-            kwargs["api_base_url"] = resolution.base_url or None
+        } | CUSTOM_OPENAI_EXECUTION_KEYS | CONFIG_READING_LOCAL_EXECUTION_KEYS:
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
             if resolution.execution_key in _CUSTOM_CREDENTIAL_DECISION_PROVIDERS:
                 kwargs["api_key_resolved"] = True
         elif (
@@ -6899,7 +8078,24 @@ class ConsoleProviderGateway:
             # Evaluator-only structured-output requests pin the endpoint that
             # was resolved and capability-checked. Ordinary Console sends have
             # no response_format and retain their existing adapter behavior.
-            kwargs["api_base_url"] = resolution.base_url or None
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
+        elif _meaningful_adapter_base_url(resolution) is not None:
+            # TASK-2117: the remaining first-party cloud adapters get the
+            # resolved endpoint pinned whenever it carries a configured or
+            # session-selected URL (unconditional forwarding would shadow the
+            # adapters' own fallbacks in the default case -- see helper).
+            kwargs["api_base_url"] = _meaningful_adapter_base_url(resolution)
+        if (
+            resolution.execution_key in _ENGINE_EXECUTION_KEYS
+            and request.continuation_groups
+        ):
+            # Engine-driven presets (ADR-179, Qodo finding 3): continuation
+            # checkpoints ride to the handler for every engine key (the
+            # custom-hosted branch above cannot carry them on its own), so a
+            # restored round-trip reaches the engine's continuation seam.
+            kwargs["provider_continuations"] = [
+                group.checkpoint for group in request.continuation_groups
+            ]
         return {key: value for key, value in kwargs.items() if value is not None}
 
     @staticmethod
@@ -6960,23 +8156,33 @@ class ConsoleProviderGateway:
             # for byte what they were before prompt caching existed.
             "prompt_caching": resolution.prompt_caching,
         }
-        if resolution.execution_key == "qwencloud":
+        if resolution.execution_key in {"qwencloud", "deepseek"}:
             kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = resolution.base_url or None
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
+        elif resolution.execution_key in (
+            _ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS
+        ):
+            # Engine-driven presets outside the custom family (ADR-179,
+            # Qodo finding 2): pin the resolved endpoint on the plain-message
+            # path too; the custom family keeps its branch below.
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
         elif resolution.execution_key in {
             "anthropic",
-            "custom-openai-api",
-            "custom-openai-api-2",
             "mistral",
             "mistralai",
-        }:
+        } | CUSTOM_OPENAI_EXECUTION_KEYS | CONFIG_READING_LOCAL_EXECUTION_KEYS:
             # These adapters otherwise consult process-global config after
             # Console has resolved a provider-scoped endpoint and credential.
             # Pinning the resolved base keeps that pair intact, including the
             # custom aliases and distinct mistral config owners.
-            kwargs["api_base_url"] = resolution.base_url or None
+            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
             if resolution.execution_key in _CUSTOM_CREDENTIAL_DECISION_PROVIDERS:
                 kwargs["api_key_resolved"] = True
+        elif _meaningful_adapter_base_url(resolution) is not None:
+            # TASK-2117: mirror the prepared-path conditional pin here so the
+            # three kwargs builders agree for these providers (the auxiliary
+            # path already pins unconditionally).
+            kwargs["api_base_url"] = _meaningful_adapter_base_url(resolution)
         return {key: value for key, value in kwargs.items() if value is not None}
 
     @staticmethod
@@ -7186,8 +8392,51 @@ def _maybe_record_usage(
     if signals is None:
         return
     usage = payload.get("usage")
+    if "usage" not in payload:
+        choices = payload.get("choices")
+        if (
+            isinstance(choices, list)
+            and len(choices) == 1
+            and isinstance(choices[0], Mapping)
+            and isinstance(choices[0].get("finish_reason"), str)
+            and choices[0]["finish_reason"]
+        ):
+            usage = choices[0].get("usage")
     if isinstance(usage, Mapping) and usage:
         signals.record_usage_payload(usage)
+
+
+def _record_gateway_native_usage(payload: Mapping[str, Any]) -> None:
+    """Session ledger boundary tap for gateway-NATIVE HTTP responses
+    (issue #365).
+
+    The ledger takes the BARE usage dict -- ``from_provider_payload`` does
+    not unwrap a nested "usage" key -- so this mirrors
+    ``_maybe_record_usage``'s extraction. Call ONLY where the gateway
+    parsed its OWN httpx response; generators relayed from
+    ``chat_api_call`` are recorded inside their providers and must not be
+    recorded again. Never raises. The import is deferred off the boot path
+    (UI-ready module census ratchets down, never up); usage lines are a
+    handful per response, so the sys.modules hit is noise.
+    """
+    from tldw_chatbook.Chat.session_usage import session_usage
+
+    usage = payload.get("usage")
+    if usage is None:
+        # Anthropic's message_start nests usage under "message" while
+        # message_delta carries output at the top level; the ledger sums
+        # both records, so input tokens no longer undercount on
+        # gateway-native Anthropic streams.
+        message = payload.get("message")
+        if isinstance(message, Mapping):
+            usage = message.get("usage")
+    elif isinstance(payload.get("delta"), Mapping) and isinstance(usage, Mapping):
+        # Anthropic message_delta: output-only usage. The normalizer needs
+        # an input anchor to recognize the shape, so provide a zero one --
+        # input arrived with message_start and was recorded there; only the
+        # output side of THIS record is real.
+        usage = {**usage, "input_tokens": usage.get("input_tokens", 0)}
+    session_usage().record_provider_payload(usage)
 
 
 def _content_from_provider_item(
@@ -7283,13 +8532,6 @@ def _content_from_provider_mapping(item: Mapping[str, Any]) -> str | object:
     return _UNSUPPORTED_RESPONSE
 
 
-def _provider_settings(
-    app_config: Mapping[str, object], provider_key: str
-) -> Mapping[str, object]:
-    api_settings = _mapping_value(app_config, "api_settings")
-    return provider_settings_for_key(api_settings, provider_key)
-
-
 def _hosted_transport_policy(
     settings: Mapping[str, object],
     *,
@@ -7304,7 +8546,7 @@ def _hosted_transport_policy(
         or not isinstance(timeout, (int, float))
         or not math.isfinite(float(timeout))
         or timeout <= 0
-        or type(retries) is not int
+        or type(retries) is not int  # noqa: E721 - booleans and coercible values are not retry counts
         or retries < 0
         or isinstance(retry_delay, bool)
         or not isinstance(retry_delay, (int, float))
@@ -7323,3 +8565,34 @@ def _first_string(*values: object) -> str | None:
         if stripped:
             return stripped
     return None
+
+
+# Defining callbacks for the existing finite native-read owner.
+_CONSOLE_PROVIDER_RESOLUTION_NATIVE_METHODS = tuple(
+    (name, method, method.__code__)
+    for name, method in (
+        ("resolve_for_send", ConsoleProviderGateway.resolve_for_send),
+        ("_resolve_for_send_unclassified", ConsoleProviderGateway._resolve_for_send_unclassified),
+    )
+)
+
+
+# Defining callbacks for the checked display-only metadata consumer.
+_CONTEXT_CAPACITY_DISPLAY_ORIGINALS = (
+    globals(),
+    ConsoleProviderGateway,
+    tuple(
+        (name, method, method.__code__)
+        for name, method in (
+            ("cached_context_window", ConsoleProviderGateway.cached_context_window),
+            (
+                "_project_context_window_target",
+                ConsoleProviderGateway._project_context_window_target,
+            ),
+            (
+                "_cached_context_window_from_display",
+                ConsoleProviderGateway._cached_context_window_from_display,
+            ),
+        )
+    ),
+)

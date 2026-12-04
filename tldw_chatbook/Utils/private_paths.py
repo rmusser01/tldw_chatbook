@@ -9,10 +9,10 @@ from __future__ import annotations
 import contextlib
 import errno
 import functools
-import secrets
 import stat
 import sys
-import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -435,7 +435,96 @@ def _trusted_directory_postcondition_holds(
     )
 
 
-def _open_verified_parent(
+#: TASK-40608 D1 (owner decisions O1, O3), Windows only. A pinned profile
+#: folder and every folder above it cannot be renamed, replaced or deleted
+#: while the pin is held, so once a full walk has checked the folders above a
+#: pin, a later walk below that pin may start at the pin for this long. Only an
+#: owner or permission change on a folder above the pin can go unseen, and only
+#: inside this window. The pinned folder and everything below it are checked
+#: on every walk, as before. Values: pin path -> (pin release generation,
+#: time.monotonic() when the full walk began).
+_PINNED_ANCESTORS_SECONDS = 1.0
+#: No lock guards these stamps. Each is one immutable tuple, read by one
+#: ``get`` and written by one assignment, and each is valid on its own. A lock
+#: here would be taken under the storage coordinator lock (the control-record
+#: walk is), and a finalizer that the collector runs while it is held may need
+#: that lock: a cycle (ADR-126, 2026-11-28 night note).
+_pinned_ancestors: dict[str, tuple[int, float]] = {}
+
+
+def _pinned_walk_start(selected: Path):
+    """The pin a checked walk to ``selected``'s parent passes through, if any.
+
+    Returns:
+        ``(pin path, components covered, release generation)`` when a held pin
+        is the parent or an ancestor of it under the same spelling, else None.
+    """
+    from .windows_files import pinned_walk_start
+
+    # None where this thread must look now (``windows_files.fresh_stats``).
+    found = pinned_walk_start(selected.parent)
+    if found is None:
+        return None
+    pin_path, covered, generation = found
+    if tuple(selected.parts[1 : 1 + len(covered)]) != covered:
+        return None
+    return pin_path, covered, generation
+
+
+#: The same rule for ``verify_trusted_directory``, kept apart because that
+#: walk checks more on each folder: once one of its full walks has checked the
+#: folders above a pin, a later one to that pin or below it may start at the
+#: folder holding the pin for ``_PINNED_ANCESTORS_SECONDS``. The pinned folder
+#: is then opened by name there and checked like every folder below it.
+#: Measured 2026-11-26: each SQLite connect verified its folder with a walk of
+#: 14 folders from the drive root (about 450 native calls), 23 times in the
+#: first Console turn. Values as in ``_pinned_ancestors``.
+_pinned_directory_walks: dict[str, tuple[int, float]] = {}
+
+
+def _pinned_directory_start(selected: Path):
+    """The pin a checked walk to ``selected`` itself passes through or ends at.
+
+    Returns:
+        ``(pin path, components covered, release generation)`` when a held pin
+        below the drive root's own folders is ``selected`` or a folder above
+        it under the same spelling, else None.
+    """
+    from .windows_files import pinned_walk_start
+
+    # None where this thread must look now (``windows_files.fresh_stats``).
+    found = pinned_walk_start(selected)
+    if found is None:
+        return None
+    pin_path, covered, generation = found
+    if len(covered) < 2 or tuple(selected.parts[1 : 1 + len(covered)]) != covered:
+        return None
+    return pin_path, covered, generation
+
+
+def _open_above_pin(selected: Path, pinned, started: float) -> int | None:
+    """Open the folder holding the pin a recent full walk passed, or None."""
+    known = _pinned_directory_walks.get(pinned[0])
+    if (
+        known is None
+        or known[0] != pinned[2]
+        or not started - known[1] < _PINNED_ANCESTORS_SECONDS
+    ):
+        return None
+    holder = Path(selected.anchor, *pinned[1][:-1])
+    try:
+        fd = _native_open(str(holder), _DIRECTORY_OPEN_FLAGS | _NOFOLLOW)
+    except OSError:
+        return None
+    # The pin must still be held: the folders above it stay put only while it
+    # is, and without it ``holder`` was just opened by name, unchecked.
+    if _pinned_directory_start(selected) != pinned:
+        _native_close(fd)
+        return None
+    return fd
+
+
+def _walk_verified_parent(
     selected: Path,
     *,
     missing_leaf_allowed: bool,
@@ -454,13 +543,41 @@ def _open_verified_parent(
         )
 
     euid = os.geteuid()
-    current_fd = (_open or _native_open)(
-        selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+    pinned = (
+        _pinned_walk_start(selected)
+        if _WINDOWS_PLATFORM and _open is None and _close is None
+        else None
     )
+    started = time.monotonic()
+    current_fd = None
+    skipped = 0
+    if pinned is not None:
+        known = _pinned_ancestors.get(pinned[0])
+        if (
+            known is not None
+            and known[0] == pinned[2]
+            and started - known[1] < _PINNED_ANCESTORS_SECONDS
+        ):
+            try:
+                current_fd = _native_open(pinned[0], _DIRECTORY_OPEN_FLAGS | _NOFOLLOW)
+                skipped = len(pinned[1])
+            except OSError:
+                current_fd = None  # walk from the drive root as before
+            # The pin must still be held, as in ``_open_above_pin`` and
+            # ``native_files._open_at_pin``: the folders above it stay put
+            # only while it is, and a released pin was just opened by name,
+            # unchecked.
+            if current_fd is not None and _pinned_walk_start(selected) != pinned:
+                _native_close(current_fd)
+                current_fd, skipped = None, 0
+    if current_fd is None:
+        current_fd = (_open or _native_open)(
+            selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+        )
     try:
         current_stat = os.fstat(current_fd)
-        pending = list(parts[1:-1])
-        traversed: list[str] = []
+        pending = list(parts[1 + skipped : -1])
+        traversed: list[str] = list(parts[1 : 1 + skipped])
         symlink_hops = 0
         while pending:
             component = pending.pop(0)
@@ -581,6 +698,9 @@ def _open_verified_parent(
                     offender_mode=_offender_mode(current_stat),
                 )
             )
+        if pinned is not None and not skipped and symlink_hops == 0:
+            # This walk checked every folder above the pin.
+            _pinned_ancestors[pinned[0]] = (pinned[2], started)
         return current_fd, parts[-1]
     except BaseException:
         close(current_fd)
@@ -623,7 +743,7 @@ def _open_leaf_for_create(parent_fd: int, leaf: str) -> int:
 
 def _runtime_operation(path=None):
     raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
-    return raw._runtime_operation(path) if raw is not None else None
+    return raw.runtime_operation(path) if raw is not None else None
 
 
 def _active_visual_source():
@@ -676,6 +796,10 @@ def _native_open(*args, _outcome: _NativeOpenOutcome | None = None, **kwargs):
             _outcome.descriptor = fd
         return fd
     operation = _runtime_operation()
+    return _allocate_native_descriptor(operation, args, kwargs, _outcome)
+
+
+def _allocate_native_descriptor(operation, args, kwargs, _outcome):
     open = os.open  # Pin the exact callable used at this native edge.
     try:
         fd = open(*args, **kwargs)
@@ -703,12 +827,316 @@ def _native_close(fd):
     visual, state = _visual_native_scope()
     if state is not None:
         return visual.native_close(fd)
+    raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
+    state = raw.owned_descriptor_retirement_state(fd) if raw is not None else None
+    if state is not None:
+        return raw.close_descriptor(state, fd)
     operation = _runtime_operation()
     if operation is None:
         os.close(fd)
     else:
         raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-        raw._close_descriptor(raw._states[operation], fd)
+        raw.close_descriptor(raw._states[operation], fd)
+
+
+# Capture definitions once; optional module metadata cannot restamp this witness.
+_PARENT_WALK_SOURCE = tuple(
+    (
+        name, function, getattr(function, "__code__", None),
+        getattr(function, "__defaults__", None),
+        None if getattr(function, "__kwdefaults__", None) is None else tuple(function.__kwdefaults__.items()),
+        getattr(function, "__globals__", None),
+        None if getattr(function, "__closure__", None) is None else tuple(cell.cell_contents for cell in function.__closure__),
+    )
+    for name, function in (
+        ("_walk_verified_parent", _walk_verified_parent),
+        ("_open_directory_component", _open_directory_component),
+        ("_follow_trusted_symlink", _follow_trusted_symlink),
+        ("_native_open", _native_open),
+        ("_native_close", _native_close),
+        ("_allocate_native_descriptor", _allocate_native_descriptor),
+        ("_runtime_operation", _runtime_operation),
+        ("_visual_native_scope", _visual_native_scope),
+        ("_voice_operation", _voice_operation),
+        ("_posix_guards_available", _posix_guards_available),
+        ("os.open", _ORIGINAL_NATIVE_OPEN),
+    )
+)
+
+
+def _bind_parent_walk(definition):
+    namespace = globals()
+    native_os = os
+    directory_flags = _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+
+    def source_current():
+        if namespace.get("_PARENT_WALK_SOURCE") is not definition or namespace.get("os") is not native_os:
+            return False
+        if _DIRECTORY_OPEN_FLAGS | _NOFOLLOW != directory_flags:
+            return False
+        for name, function, code, defaults, keywords, defining_globals, closure in definition:
+            actual = native_os.open if name == "os.open" else namespace.get(name)
+            if (
+                actual is not function or getattr(function, "__code__", None) is not code
+                or getattr(function, "__defaults__", None) is not defaults
+                or getattr(function, "__globals__", None) is not defining_globals
+            ):
+                return False
+            current_keywords = getattr(function, "__kwdefaults__", None)
+            if keywords is None:
+                if current_keywords is not None:
+                    return False
+            elif type(current_keywords) is not dict or len(current_keywords) != len(keywords) or any(
+                key not in current_keywords or current_keywords[key] is not value
+                for key, value in keywords
+            ):
+                return False
+            cells = getattr(function, "__closure__", None)
+            if closure is None:
+                if cells is not None:
+                    return False
+            elif cells is None or len(cells) != len(closure) or any(
+                cell.cell_contents is not value for cell, value in zip(cells, closure, strict=True)
+            ):
+                return False
+        return True
+
+    @contextlib.contextmanager
+    def _prepared_parent_walk(selected, open, close):
+        raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
+        selector = getattr(raw, "parent_walk_operation", None)
+        allocation_check = getattr(raw, "check_directory_allocation", None)
+        if (
+            open is not None or close is not None
+            or source_current.__code__ is not current_code
+            or source_current.__globals__ is not namespace
+            or source_current.__defaults__ is not None
+            or source_current.__kwdefaults__ is not None
+            or source_current.__closure__ is not current_cells
+            or any(cell.cell_contents is not value for cell, value in current_values)
+            or not source_current()
+            or not _posix_guards_available()
+            or _voice_operation() is not None
+            or _visual_native_scope()[1] is not None
+            or selector is None or allocation_check is None
+        ):
+            yield open, close, None
+            return
+        raw_callbacks = tuple(
+            (name, callback, callback.__code__, callback.__defaults__,
+             None if callback.__kwdefaults__ is None else tuple(callback.__kwdefaults__.items()),
+             callback.__globals__, callback.__closure__,
+             tuple((cell, cell.cell_contents) for cell in callback.__closure__ or ()))
+            for name, callback in (("parent_walk_operation", selector), ("check_directory_allocation", allocation_check))
+        )
+        owner = selector(selected)
+        if owner is None:
+            yield open, close, None
+            return
+        operation, state, source, participant, pin = owner
+        active, entered = True, False
+
+        def current():
+            if (
+                not active
+                or source_current.__code__ is not current_code
+                or source_current.__globals__ is not namespace
+                or source_current.__defaults__ is not None
+                or source_current.__kwdefaults__ is not None
+                or source_current.__closure__ is not current_cells
+                or any(cell.cell_contents is not value for cell, value in current_values)
+                or not source_current()
+                or sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants") is not raw
+                or _voice_operation() is not None
+                or _visual_native_scope()[1] is not None
+                or getattr(raw._local, "operation", None) is not operation
+            ):
+                raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+            for name, callback, code, defaults, keywords, defining_globals, cells, values in raw_callbacks:
+                if (
+                    vars(raw).get(name) is not callback or callback.__code__ is not code
+                    or callback.__defaults__ is not defaults or callback.__globals__ is not defining_globals
+                    or callback.__closure__ is not cells
+                    or any(cell.cell_contents is not value for cell, value in values)
+                ):
+                    raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+                actual = callback.__kwdefaults__
+                if (keywords is None and actual is not None) or (
+                    keywords is not None and (
+                        type(actual) is not dict or len(actual) != len(keywords)
+                        or any(key not in actual or actual[key] is not value for key, value in keywords)
+                    )
+                ):
+                    raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+
+        def directory_open(path, flags, *, dir_fd=None):
+            nonlocal entered
+            current()
+            if type(flags) is not int or flags != directory_flags:
+                raise raw.bootstrap.RecoveryRequired("raw_path_outside_scope")
+            if not entered:
+                if _runtime_operation() is not operation:
+                    raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+                entered = True
+            allocation_check(operation, state, source, participant)
+            current()
+            kwargs = {} if dir_fd is None else {"dir_fd": dir_fd}
+            return _allocate_native_descriptor(operation, (path, flags), kwargs, None)
+
+        def owned_close(fd):
+            # Keep creator cleanup independent of revoked source metadata.
+            if not active or raw.owned_descriptor_retirement_state(fd) is not state:
+                raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+            raw.close_descriptor(state, fd)
+
+        def finish(parent):
+            current()
+            checked = raw.check(operation, writing=True)
+            if checked is not state or state.source is not source or state.participant is not participant:
+                raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+            if type(state.pins.get(selected.parent)) is not int or state.pins[selected.parent] != pin:
+                raise raw.bootstrap.RecoveryRequired("raw_parent_identity_changed")
+            if type(parent) is not int or parent not in state.descriptors:
+                raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+            opened, pinned = os.fstat(parent), os.fstat(pin)
+            if (opened.st_dev, opened.st_ino) != (pinned.st_dev, pinned.st_ino):
+                raise raw.bootstrap.RecoveryRequired("raw_parent_identity_changed")
+            allocation_check(operation, state, source, participant)
+            current()
+            if type(state.pins.get(selected.parent)) is not int or state.pins[selected.parent] != pin:
+                raise raw.bootstrap.RecoveryRequired("raw_parent_identity_changed")
+            if type(parent) is not int or parent not in state.descriptors:
+                raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+
+        try:
+            current()
+            yield directory_open, owned_close, finish
+        finally:
+            active = False
+
+    def _open_verified_parent(
+        selected: Path,
+        *,
+        missing_leaf_allowed: bool,
+        _close: Callable[[int], None] | None = None,
+        _open: Callable[..., int] | None = None,
+    ) -> tuple[int, str]:
+        # Invalid input and changed preparation retain the original error route.
+        parts = selected.parts
+        if len(parts) < 2 or parts[0] != selected.anchor or any(
+            function.__code__ is not code or function.__defaults__ is not defaults
+            or function.__kwdefaults__ is not keywords or function.__globals__ is not defining_globals
+            or function.__closure__ is not cells
+            or any(cell.cell_contents is not value for cell, value in values)
+            for function, code, defaults, keywords, defining_globals, cells, values in preparation
+        ) or namespace.get("_prepared_parent_walk") is not _prepared_parent_walk:
+            return _walk_verified_parent(selected, missing_leaf_allowed=missing_leaf_allowed, _close=_close, _open=_open)
+        with _prepared_parent_walk(selected, _open, _close) as (open, close, finish):
+            parent, leaf = _walk_verified_parent(
+                selected, missing_leaf_allowed=missing_leaf_allowed, _close=close, _open=open,
+            )
+            try:
+                if finish is not None:
+                    finish(parent)
+                return parent, leaf
+            except BaseException:
+                (close or _native_close)(parent)
+                raise
+
+    current_code = source_current.__code__
+    current_cells = source_current.__closure__
+    current_values = tuple((cell, cell.cell_contents) for cell in current_cells or ())
+    preparation = tuple(
+        (function, function.__code__, function.__defaults__, function.__kwdefaults__,
+         function.__globals__, function.__closure__,
+         tuple((cell, cell.cell_contents) for cell in function.__closure__ or ()))
+        for function in (_prepared_parent_walk, _prepared_parent_walk.__wrapped__)
+    )
+    return _open_verified_parent, _prepared_parent_walk
+
+
+_open_verified_parent, _prepared_parent_walk = _bind_parent_walk(_PARENT_WALK_SOURCE)
+del _bind_parent_walk
+
+
+#: The folder walk one SQLite connect shares between its files, per thread:
+#: [folder, its descriptor or None, the walk's ``missing_leaf_allowed``].
+_artifact_parent_local = threading.local()
+
+
+def _ordinary_walk() -> bool:
+    """Whether no voice, visual or raw-source operation owns this thread's walks."""
+    return (
+        _runtime_operation() is None
+        and _voice_operation() is None
+        and _visual_native_scope()[1] is None
+    )
+
+
+@contextlib.contextmanager
+def _one_artifact_parent(selected: Path) -> Iterator[None]:
+    """Let the files of one SQLite database share one checked walk to their folder.
+
+    ``DB.private_sqlite`` prepares a database file and then its three sidecar
+    names, and each preparation walked to the same folder again: four checked
+    walks a few milliseconds apart, 124 of the 156 such walks in one Console
+    turn (TASK-40608, counted 2026-11-27). Inside this block the first
+    preparation walks as before and the later ones take its descriptor of the
+    folder from ``_artifact_parent``. Every file is still opened and checked
+    through that descriptor, never by name, so a folder put in its place under
+    the same name is not followed. What is no longer repeated is the check of
+    the folder chain itself, three times within one connect.
+
+    A voice, visual or raw-source operation counts its own descriptors, so
+    there every file keeps its own walk.
+
+    Args:
+        selected: The database file; its folder is the one shared.
+    """
+    if getattr(_artifact_parent_local, "shared", None) is not None:
+        yield  # A block is already open on this thread and owns the walk.
+        return
+    shared = _artifact_parent_local.shared = [selected.parent, None, False]
+    try:
+        yield
+    finally:
+        _artifact_parent_local.shared = None
+        if shared[1] is not None:
+            os.close(shared[1])
+
+
+def _artifact_parent(selected: Path, *, missing_leaf_allowed: bool) -> tuple[int, str]:
+    """``_open_verified_parent`` for one SQLite file, walking once per open block.
+
+    Outside ``_one_artifact_parent``, for a file in another folder, for a
+    stricter question than the block's walk answered, and inside a voice,
+    visual or raw-source operation, this is ``_open_verified_parent`` itself.
+
+    Returns:
+        The folder's descriptor and the file's name in it. Release the
+        descriptor with ``_release_artifact_parent``, never ``os.close``.
+    """
+    shared = getattr(_artifact_parent_local, "shared", None)
+    if (
+        shared is None
+        or selected.parent != shared[0]
+        or (shared[1] is not None and missing_leaf_allowed and not shared[2])
+        or not _ordinary_walk()
+    ):
+        return _open_verified_parent(selected, missing_leaf_allowed=missing_leaf_allowed)
+    if shared[1] is None:
+        shared[1], _leaf = _open_verified_parent(
+            selected, missing_leaf_allowed=missing_leaf_allowed
+        )
+        shared[2] = missing_leaf_allowed
+    return shared[1], selected.name
+
+
+def _release_artifact_parent(descriptor: int) -> None:
+    """Close a descriptor from ``_artifact_parent`` unless its block still shares it."""
+    shared = getattr(_artifact_parent_local, "shared", None)
+    if shared is None or shared[1] != descriptor:
+        os.close(descriptor)
 
 
 def _close_runtime_stream(operation, stream):
@@ -749,7 +1177,7 @@ def _admitted_file(function):
         operation = _runtime_operation(lexical_path(path))
         if operation is not None:
             raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-            state = raw._check(operation)
+            state = raw.check(operation)
             config = sys.modules.get("tldw_chatbook.config")
             if raw.mcp_sources.history_operation(state):
                 if not raw.mcp_sources.helper_allowed(state, function.__name__, path):
@@ -760,7 +1188,21 @@ def _admitted_file(function):
                 if function.__name__ == "atomic_private_write_bytes":
                     raw.mcp_sources.published(state, path)
                 return result
-            if config is not None and state.source is config:
+            if state.route == "hook_permissions":
+                selected = lexical_path(path)
+                allowed = (
+                    function.__name__ == "secure_private_directory"
+                    and selected == state.selected.parent
+                    or function.__name__ == "create_private_text"
+                    and selected
+                    == state.selected.with_name(state.selected.name + ".lock")
+                    or function.__name__ == "atomic_private_write_bytes"
+                    and selected == state.selected
+                    and state.temporary is not None
+                )
+                if not allowed:
+                    raise RuntimeError("raw_source_helper_not_supported")
+            elif config is not None and state.source is config:
                 selected = lexical_path(path)
                 allowed = (
                     function.__name__ == "secure_private_directory"
@@ -844,7 +1286,7 @@ class _ConfigStream:
         if self._retired:
             return
         raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-        raw._check(self._operation)
+        raw.check(self._operation)
         _close_runtime_stream(self._operation, self._stream)
         _native_close(self._fd)
         self._retired = True
@@ -861,7 +1303,7 @@ class _MCPAppendStream(_ConfigStream):
 
     def write(self, value):
         raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-        state = raw._check(self._operation, writing=True)
+        state = raw.check(self._operation, writing=True)
         state.mcp_effects = True
         return self._stream.write(value)
 
@@ -871,14 +1313,14 @@ class _MCPAppendStream(_ConfigStream):
         info = os.fstat(self._fd)
         super().close()
         raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-        state = raw._check(self._operation)
+        state = raw.check(self._operation)
         state.mcp_publications[state.selected] = (info.st_dev, info.st_ino)
         raw.mcp_sources.published(state, state.selected)
 
 
 def _operation_temporary(operation, selected):
     raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-    state = raw._check(operation, selected, writing=True)
+    state = raw.check(operation, selected, writing=True)
     return state.temporaries.get(selected, state.temporary)
 
 
@@ -890,16 +1332,16 @@ def _admitted_stream(function):
         operation = _runtime_operation()
         if operation is not None:
             raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-            state = raw._check(operation, lexical_path(path), writing=True)
+            state = raw.check(operation, lexical_path(path), writing=True)
             config = sys.modules.get("tldw_chatbook.config")
             if raw.mcp_sources.history_operation(state):
                 if not raw.mcp_sources.helper_allowed(state, function.__name__, path):
                     raise RuntimeError("raw_source_helper_not_supported")
                 raw.mcp_sources.check_destination(state, path)
                 return _MCPAppendStream(function(path, *args, **kwargs), operation)
-            if state.source is not config or lexical_path(
-                path
-            ) != (
+            if (
+                state.route != "hook_permissions" and state.source is not config
+            ) or lexical_path(path) != (
                 state.selected
                 if state.route == "config_data_lock"
                 else state.selected.with_name(state.selected.name + ".lock")
@@ -929,7 +1371,7 @@ def _admitted_reader(function):
         operation = _runtime_operation(lexical_path(path))
         if operation is not None:
             raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-            state = raw._check(operation)
+            state = raw.check(operation)
             config = sys.modules.get("tldw_chatbook.config")
             if raw.mcp_sources.history_operation(state):
                 if not raw.mcp_sources.helper_allowed(state, function.__name__, path):
@@ -1070,6 +1512,9 @@ def atomic_private_write_bytes(
 ) -> PrivatePathResult:
     """Atomically replace a private file without following its target."""
 
+    import secrets
+    import tempfile
+
     selected = lexical_path(path)
     operation = _runtime_operation(selected)
     raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
@@ -1105,7 +1550,7 @@ def atomic_private_write_bytes(
                         _PRIVATE_FILE_MODE,
                     )
                     info = os.fstat(fd)
-                    raw._check(operation).created_files[temporary] = (
+                    raw.check(operation).created_files[temporary] = (
                         info.st_dev,
                         info.st_ino,
                     )
@@ -1114,13 +1559,13 @@ def atomic_private_write_bytes(
             try:
                 with os.fdopen(fd, "wb", closefd=operation is None) as stream:
                     if operation is not None:
-                        raw._check(operation).files.append(stream)
+                        raw.check(operation).files.append(stream)
                     stream.write(payload)
                     stream.flush()
                 if operation is not None:
-                    raw._check(operation).files.remove(stream)
+                    raw.check(operation).files.remove(stream)
                     _native_close(fd)
-                    raw._replace(operation, temporary, selected)
+                    raw.replace(operation, temporary, selected)
                 else:
                     os.replace(temporary, selected)
             except BaseException:
@@ -1129,7 +1574,7 @@ def atomic_private_write_bytes(
                     if state.files or fd in state.descriptors:
                         state.uncertain = True
                     if not state.uncertain:
-                        raw._remove_temporary(operation, temporary)
+                        raw.remove_temporary(operation, temporary)
                 else:
                     try:
                         os.unlink(temporary)
@@ -1229,7 +1674,7 @@ def atomic_private_write_bytes(
         temporary_exists = True
         temporary_stat = os.fstat(temporary_fd)
         if operation is not None:
-            raw._check(operation).created_files[selected.parent / temporary_leaf] = (
+            raw.check(operation).created_files[selected.parent / temporary_leaf] = (
                 temporary_stat.st_dev,
                 temporary_stat.st_ino,
             )
@@ -1271,10 +1716,10 @@ def atomic_private_write_bytes(
             )
 
         if operation is not None:
-            raw._check_temporary_identity(
-                raw._check(operation), selected.parent / temporary_leaf
+            raw.check_temporary_identity(
+                raw.check(operation), selected.parent / temporary_leaf
             )
-            state = raw._check(operation)
+            state = raw.check(operation)
             if raw.mcp_sources.history_operation(state):
                 raw.mcp_sources.check_destination(state, selected)
         try:
@@ -1296,7 +1741,7 @@ def atomic_private_write_bytes(
         temporary_exists = False
         published = True
         if operation is not None:
-            raw._check(operation).created_files.pop(selected.parent / temporary_leaf)
+            raw.check(operation).created_files.pop(selected.parent / temporary_leaf)
         os.fsync(parent_fd)
         if not _private_file_postcondition_holds(
             temporary_fd,
@@ -1312,17 +1757,18 @@ def atomic_private_write_bytes(
                 )
             )
         if operation is not None and raw.mcp_sources.history_operation(
-            raw._check(operation)
+            raw.check(operation)
         ):
             raw._states[operation].mcp_publications[selected] = (
                 temporary_stat.st_dev,
                 temporary_stat.st_ino,
             )
         if operation is not None:
-            state = raw._check(operation)
+            state = raw.check(operation)
             if state.route == "config" and state.selected == selected:
                 state.config_publication = (
-                    selected, (temporary_stat.st_dev, temporary_stat.st_ino)
+                    selected,
+                    (temporary_stat.st_dev, temporary_stat.st_ino),
                 )
         if existing_stat is None:
             status = PrivatePathStatus.CREATED_PRIVATE
@@ -1346,7 +1792,7 @@ def atomic_private_write_bytes(
             if temporary_exists:
                 try:
                     if operation is not None:
-                        raw._remove_temporary(
+                        raw.remove_temporary(
                             operation, selected.parent / temporary_leaf
                         )
                     else:
@@ -1437,19 +1883,26 @@ def open_private_text_append_stream(
             selected.parent.mkdir(parents=True, exist_ok=True)
             operation = _runtime_operation(selected)
             if operation is None:
-                return selected.open("a", encoding=encoding, errors=errors, newline="\n")
+                return selected.open(
+                    "a", encoding=encoding, errors=errors, newline="\n"
+                )
             fd = _native_open(
                 selected, os.O_WRONLY | os.O_APPEND | os.O_CREAT, _PRIVATE_FILE_MODE
             )
             try:
                 stream = os.fdopen(
-                    fd, "a", encoding=encoding, errors=errors, newline="\n", closefd=False
+                    fd,
+                    "a",
+                    encoding=encoding,
+                    errors=errors,
+                    newline="\n",
+                    closefd=False,
                 )
             except BaseException:
                 _native_close(fd)
                 raise
             raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-            raw._check(operation).files.append(stream)
+            raw.check(operation).files.append(stream)
             return stream
         raise PrivatePathError(
             PrivatePathResult(
@@ -1527,7 +1980,7 @@ def open_private_text_append_stream(
         )
         if operation is not None:
             raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-            raw._check(operation).files.append(stream)
+            raw.check(operation).files.append(stream)
         file_fd = -1
         return stream
     except PrivatePathError:
@@ -1538,6 +1991,364 @@ def open_private_text_append_stream(
         if file_fd >= 0:
             _native_close(file_fd)
         _native_close(parent_fd)
+
+
+@_admitted_stream
+def open_private_lock_stream(
+    path: PathInput,
+    *,
+    application_owned_directory: PathInput | None = None,
+    encoding: str = "utf-8",
+    errors: str | None = None,
+) -> TextIO:
+    """Create or open a checked lock; retain the same native FD through close."""
+
+    lock_create = True
+
+    if lock_create:
+        "".encode(encoding)
+    selected = lexical_path(path)
+    _prepare_application_owned_parent(selected, application_owned_directory)
+
+    if not _posix_guards_available():
+        if _WINDOWS_PLATFORM:
+            if lock_create:
+                try:
+                    create_private_text(
+                        selected,
+                        "",
+                        application_owned_directory=application_owned_directory,
+                        encoding=encoding,
+                    )
+                except FileExistsError:
+                    pass
+            selected.parent.mkdir(parents=True, exist_ok=True)
+            operation = _runtime_operation(selected)
+            if operation is None:
+                return selected.open(
+                    "a", encoding=encoding, errors=errors, newline="\n"
+                )
+            fd = _native_open(
+                selected, os.O_WRONLY | os.O_APPEND | os.O_CREAT, _PRIVATE_FILE_MODE
+            )
+            try:
+                stream = os.fdopen(
+                    fd,
+                    "a",
+                    encoding=encoding,
+                    errors=errors,
+                    newline="\n",
+                    closefd=False,
+                )
+            except BaseException:
+                _native_close(fd)
+                raise
+            raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
+            raw.check(operation).files.append(stream)
+            return stream
+        raise PrivatePathError(
+            PrivatePathResult(
+                selected,
+                PrivatePathStatus.OPERATION_FAILED,
+                reason="required_posix_guards_unavailable",
+            )
+        )
+
+    parent_fd, leaf = _open_verified_parent(
+        selected,
+        missing_leaf_allowed=True,
+    )
+    file_fd = -1
+    created = False
+    created_stat = None
+    try:
+        if lock_create:
+            outcome = _NativeOpenOutcome()
+            try:
+                file_fd = _native_open(
+                    leaf,
+                    os.O_WRONLY
+                    | os.O_APPEND
+                    | os.O_CREAT
+                    | os.O_EXCL
+                    | _NOFOLLOW
+                    | _NONBLOCK
+                    | _NOCTTY,
+                    _PRIVATE_FILE_MODE,
+                    dir_fd=parent_fd,
+                    _outcome=outcome,
+                )
+                created = True
+            except FileExistsError:
+                if not outcome.rejected or outcome.descriptor is not None:
+                    raise
+            if created:
+                created_stat = os.fstat(file_fd)
+                rejected = _classify_private_file_stat(
+                    created_stat,
+                    expected_uid=os.geteuid(),
+                )
+                if rejected is not None:
+                    raise PrivatePathError(PrivatePathResult(selected, rejected))
+                os.fchmod(file_fd, _PRIVATE_FILE_MODE)
+                os.fsync(file_fd)
+            # Preserve the former append helper's fresh ancestor check after
+            # either actual creation/fsync or confirmed existing-file rejection.
+            reopened, reopened_leaf = _open_verified_parent(
+                selected,
+                missing_leaf_allowed=True,
+            )
+            try:
+                old_info, new_info = os.fstat(parent_fd), os.fstat(reopened)
+                if not _same_identity(old_info, new_info):
+                    raise PrivatePathError(
+                        PrivatePathResult(
+                            selected,
+                            PrivatePathStatus.OPERATION_FAILED,
+                            reason="target_parent_replaced",
+                        )
+                    )
+                if application_owned_directory is not None and (
+                    not stat.S_ISDIR(new_info.st_mode)
+                    or new_info.st_uid != os.geteuid()
+                    or stat.S_IMODE(new_info.st_mode) != _PRIVATE_DIRECTORY_MODE
+                ):
+                    raise PrivatePathError(
+                        PrivatePathResult(
+                            selected,
+                            PrivatePathStatus.UNSAFE_PARENT,
+                            reason="application_owned_parent_changed",
+                        )
+                    )
+            except BaseException:
+                _native_close(reopened)
+                raise
+            previous_parent, parent_fd = parent_fd, reopened
+            leaf = reopened_leaf
+            _native_close(previous_parent)
+        entry_stat = created_stat
+        if file_fd < 0:
+            try:
+                entry_stat = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                if lock_create:
+                    raise
+            else:
+                rejected = _classify_private_file_stat(
+                    entry_stat,
+                    expected_uid=os.geteuid(),
+                )
+                if rejected is not None:
+                    raise PrivatePathError(PrivatePathResult(selected, rejected))
+            file_fd = _native_open(
+                leaf,
+                os.O_WRONLY
+                | os.O_APPEND
+                | (0 if lock_create else os.O_CREAT)
+                | _NOFOLLOW
+                | _NONBLOCK
+                | _NOCTTY,
+                _PRIVATE_FILE_MODE,
+                dir_fd=parent_fd,
+            )
+        file_stat = os.fstat(file_fd)
+        rejected = _classify_private_file_stat(
+            file_stat,
+            expected_uid=os.geteuid(),
+        )
+        if rejected is not None:
+            raise PrivatePathError(PrivatePathResult(selected, rejected))
+        if entry_stat is not None and not _same_identity(file_stat, entry_stat):
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="target_replaced",
+                )
+            )
+        if not created:
+            os.fchmod(file_fd, _PRIVATE_FILE_MODE)
+        if not _private_file_postcondition_holds(
+            file_fd,
+            parent_fd,
+            leaf,
+            expected_identity=file_stat,
+        ):
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="private_file_postcondition_failed",
+                )
+            )
+        operation = _runtime_operation(selected)
+        stream = os.fdopen(
+            file_fd,
+            "a",
+            encoding=encoding,
+            errors=errors,
+            # Same LF contract as the Windows branch above. A no-op on this
+            # platform (``os.linesep`` is already LF), stated so the two
+            # branches cannot drift apart on the one property callers of
+            # this helper reason about in bytes.
+            newline="\n",
+            closefd=operation is None,
+        )
+        if operation is not None:
+            raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
+            raw.check(operation).files.append(stream)
+        file_fd = -1
+        return stream
+    except PrivatePathError:
+        raise
+    except OSError as exc:
+        raise _private_path_error_from_oserror(selected, exc) from None
+    finally:
+        if file_fd >= 0:
+            _native_close(file_fd)
+        _native_close(parent_fd)
+
+# These exact callable records select only the optional combined lock route.
+# They grant no native/source authority and never replace admission checks.
+_LOCK_STREAM_BINDING = tuple(
+    (
+        name,
+        function,
+        function.__code__,
+        function.__defaults__,
+        None if function.__kwdefaults__ is None else tuple(function.__kwdefaults__.items()),
+        None if function.__closure__ is None else tuple(cell.cell_contents for cell in function.__closure__),
+        function.__globals__,
+    )
+    for name, function in (
+        ("create_private_text", create_private_text),
+        ("create_private_text.__wrapped__", create_private_text.__wrapped__),
+        ("open_private_text_append_stream", open_private_text_append_stream),
+        ("open_private_text_append_stream.__wrapped__", open_private_text_append_stream.__wrapped__),
+        ("open_private_lock_stream", open_private_lock_stream),
+        ("open_private_lock_stream.__wrapped__", open_private_lock_stream.__wrapped__),
+    )
+)
+def _make_lock_stream_selector(original):
+    """Capture only this optional lock schedule's original collaborators."""
+    namespace = globals()
+    admitted = _admitted_stream
+    admitted_code = admitted.__code__
+
+    def current(caller, caller_binding):
+        if namespace.get("_LOCK_STREAM_BINDING") is not original:
+            return False
+        if namespace.get("_lock_stream_for_callbacks") is not _lock_stream_for_callbacks:
+            return False
+        if _lock_stream_for_callbacks.__code__ is not select_code or _lock_stream_for_callbacks.__globals__ is not namespace:
+            return False
+        if namespace.get("_admitted_stream") is not admitted or admitted.__code__ is not admitted_code:
+            return False
+        if caller is not None and (
+            caller.get("_LOCK_STREAM_SELECTOR_BINDING") is not caller_binding
+            or caller.get("_lock_stream_for_callbacks") is not _lock_stream_for_callbacks
+            or caller.get("create_private_text") is not original[0][1]
+            or caller.get("open_private_text_append_stream") is not original[2][1]
+            or caller.get("open_private_lock_stream") is not original[4][1]
+        ):
+            return False
+        if caller is not None:
+            # The caller captured this exact record before selecting us. Recheck
+            # that selected function after admission, before any leaf effects.
+            if type(caller_binding) is not tuple or len(caller_binding) != 4:
+                return False
+            selector, code, defining_globals, closure = caller_binding
+            if (
+                selector is not _lock_stream_for_callbacks
+                or code is not select_code
+                or defining_globals is not namespace
+                or selector.__defaults__ is not None
+                or selector.__kwdefaults__ is not None
+                or type(closure) is not tuple
+                or selector.__closure__ is None
+                or len(selector.__closure__) != len(closure)
+                or any(
+                    cell.cell_contents is not value
+                    for cell, value in zip(selector.__closure__, closure, strict=True)
+                )
+            ):
+                return False
+        for name, function, code, defaults, kwdefaults, closure, defining_globals in original:
+            live = namespace.get(name.split(".")[0])
+            if "." in name:
+                live = getattr(live, "__wrapped__", None)
+            if live is not function or function.__code__ is not code or function.__globals__ is not defining_globals:
+                return False
+            if function.__defaults__ is not defaults:
+                return False
+            keywords = function.__kwdefaults__
+            if kwdefaults is None:
+                if keywords is not None:
+                    return False
+            elif type(keywords) is not dict or len(keywords) != len(kwdefaults) or any(
+                key not in keywords or keywords[key] is not value for key, value in kwdefaults
+            ):
+                return False
+            cells = function.__closure__
+            if closure is None:
+                if cells is not None:
+                    return False
+            elif cells is None or len(cells) != len(closure) or any(
+                cell.cell_contents is not value for cell, value in zip(cells, closure, strict=True)
+            ):
+                return False
+        return True
+
+    def _lock_stream_for_callbacks(create, append, lock, caller):
+        if type(caller) is not dict:
+            return None
+        if (
+            current.__code__ is not current_code
+            or current.__globals__ is not namespace
+            or current.__defaults__ is not current_defaults
+            or current.__kwdefaults__ is not current_keywords
+            or current.__closure__ is not current_cells
+            or any(cell.cell_contents is not value for cell, value in current_values)
+        ):
+            return None
+        caller_binding = caller.get("_LOCK_STREAM_SELECTOR_BINDING")
+        if (
+            create is not original[0][1]
+            or append is not original[2][1]
+            or lock is not original[4][1]
+            or not current(caller, caller_binding)
+        ):
+            return None
+        body = original[5][1]
+
+        def finish(path, *args, **kwargs):
+            # The unchanged admitted wrapper has completed its real checks.
+            # Stale selection cannot invoke a mutable body or bypass callbacks.
+            if (
+                current.__code__ is not current_code
+                or current.__globals__ is not namespace
+                or current.__defaults__ is not current_defaults
+                or current.__kwdefaults__ is not current_keywords
+                or current.__closure__ is not current_cells
+                or any(cell.cell_contents is not value for cell, value in current_values)
+                or not current(caller, caller_binding)
+            ):
+                raise RuntimeError("private_lock_source_changed")
+            return body(path, *args, **kwargs)
+
+        return admitted(finish)
+
+    select_code = _lock_stream_for_callbacks.__code__
+    current_code = current.__code__
+    current_defaults = current.__defaults__
+    current_keywords = current.__kwdefaults__
+    current_cells = current.__closure__
+    current_values = tuple((cell, cell.cell_contents) for cell in current_cells or ())
+    return _lock_stream_for_callbacks
+
+
+_lock_stream_for_callbacks = _make_lock_stream_selector(_LOCK_STREAM_BINDING)
+
 
 
 def unlink_private_file(
@@ -1630,7 +2441,7 @@ def open_private_binary(path: PathInput) -> Iterator[PrivateBinaryFile]:
                     )
             else:
                 raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-                state = raw._check(operation)
+                state = raw.check(operation)
                 fd = _native_open(selected, os.O_RDONLY | getattr(os, "O_BINARY", 0))
                 try:
                     stream = os.fdopen(fd, "rb", closefd=False)
@@ -1723,7 +2534,7 @@ def open_private_binary(path: PathInput) -> Iterator[PrivateBinaryFile]:
             stream_fd = file_fd
             if operation is not None:
                 raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-                raw._check(operation).files.append(stream)
+                raw.check(operation).files.append(stream)
             file_fd = -1
         except PrivatePathError:
             raise
@@ -1882,7 +2693,9 @@ def secure_private_directory(
                     # open. Reopen without following links and apply the same
                     # owner/type/mode checks below; existence is not trust.
                     pass
-                next_fd = _open_directory_component(current_fd, component, **open_options)
+                next_fd = _open_directory_component(
+                    current_fd, component, **open_options
+                )
             except OSError as exc:
                 current_fd, symlink_hops = _follow_trusted_symlink(
                     current_fd=current_fd,
@@ -2057,7 +2870,7 @@ def verify_trusted_directory(
     operation = _runtime_operation()
     if operation is not None:
         raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-        state = raw._check(operation)
+        state = raw.check(operation)
         if selected != state.selected.parent and selected not in state.directories:
             raise RuntimeError("raw_source_helper_not_supported")
 
@@ -2103,13 +2916,22 @@ def verify_trusted_directory(
         )
 
     euid = os.geteuid()
-    current_fd = (_open or _native_open)(
-        selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+    pinned = (
+        _pinned_directory_start(selected)
+        if _WINDOWS_PLATFORM and _open is None and _close is None
+        else None
     )
+    started = time.monotonic()
+    current_fd = _open_above_pin(selected, pinned, started) if pinned is not None else None
+    skipped = 0 if current_fd is None else len(pinned[1]) - 1
+    if current_fd is None:
+        current_fd = (_open or _native_open)(
+            selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+        )
     try:
         current_stat = os.fstat(current_fd)
-        pending = list(parts[1:])
-        traversed: list[str] = []
+        pending = list(parts[1 + skipped :])
+        traversed: list[str] = list(parts[1 : 1 + skipped])
         symlink_hops = 0
         while pending:
             component = pending.pop(0)
@@ -2256,6 +3078,14 @@ def verify_trusted_directory(
                 if not transferred:
                     close(next_fd)
 
+        if pinned is not None and not skipped and symlink_hops == 0:
+            # This walk checked every folder above the pin, and checked more on
+            # each than ``_walk_verified_parent`` does, so it stands for that
+            # walk's folders above the pin as well (never the other way round).
+            # A SQLite connect makes this walk and then the files' walk: once
+            # the window had run out it went from the drive root twice.
+            _pinned_directory_walks[pinned[0]] = (pinned[2], started)
+            _pinned_ancestors[pinned[0]] = (pinned[2], started)
         return PrivatePathResult(
             selected,
             PrivatePathStatus.TRUSTED_DIRECTORY,

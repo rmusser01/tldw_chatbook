@@ -10,6 +10,7 @@ import pytest
 from textual.app import App
 from textual.widgets import Button, ListView, Select
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_destination_shells import _static_text
 from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Agents.agent_presets import AGENT_PRESETS
@@ -285,6 +286,12 @@ async def test_new_clears_child_time_cap(runs_db):
     panel = AgentsSettingsPanel(app_instance=None, runs_db=runs_db)
     async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
         panel.query_one("#agents-wall-seconds-input").value = "5"
+        # The button sits at the foot of the scrolling form: at 120x40 its
+        # centre row is just off the harness screen once the scope note
+        # wraps to a third line (TASK-34100.5.3.2), so bring it into view
+        # first, as the Save-button test above does.
+        panel.query_one("#agents-new-button").scroll_visible(animate=False)
+        await pilot.pause()
         await pilot.click("#agents-new-button")
         await pilot.pause()
         assert panel.query_one("#agents-wall-seconds-input").value == ""
@@ -306,7 +313,9 @@ async def test_preset_load_prefills_unsaved_editable_definition(runs_db, preset)
         assert panel.query_one("#agents-description-input").value == preset.description
         assert panel.query_one("#agents-instructions-area").text == preset.instructions
         assert panel.query_one("#agents-model-input").value == ""
-        assert panel.query_one("#agents-tools-input").value == ", ".join(preset.tool_allowlist)
+        assert panel.query_one("#agents-tools-input").value == ", ".join(
+            preset.tool_allowlist
+        )
         assert panel.query_one("#agents-wall-seconds-input").value == ""
         assert "save" in _static_text(panel.query_one("#agents-status")).lower()
         if preset.name == BULK_READER_NAME:
@@ -449,6 +458,22 @@ async def test_preset_actions_render_with_production_css(runs_db, size):
             instructions.content_region,
             instructions.virtual_size,
             instructions.scroll_offset,
+        )
+
+        fallback = panel.query_one("#agents-fallback-models-area")
+        fallback.text = "openai/alternate"
+        fallback.focus()
+        fallback.scroll_visible(animate=False)
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        assert fallback.content_region.height > 0
+        assert fallback.region.right <= size[0]
+        fallback_painted = " ".join(
+            _painted_text(pilot.app.export_screenshot(simplify=True)).split()
+        )
+        assert "openai/alternate" in fallback_painted, (
+            fallback.region,
+            fallback.content_region,
         )
 
         focused_values = (
@@ -627,6 +652,28 @@ async def test_panel_inputs_carry_the_compact_class_that_makes_them_paint(runs_d
 
 
 @pytest.mark.asyncio
+async def test_scope_note_says_plain_chat_needs_full_agent_tools(runs_db):
+    """TASK-34100.5.3 review: plain Console chat offers no sub-agents until
+    Full agent tools is on, so the note must not promise that a definition
+    simply "takes effect on the next reply"."""
+    from textual.widgets import Static
+
+    panel = AgentsSettingsPanel(app_instance=None, runs_db=runs_db)
+    async with PanelHarness(panel).run_test(size=(120, 40)):
+        notes = [
+            _static_text(static)
+            for static in panel.query(Static)
+            if _static_text(static).startswith("Named sub-agents")
+        ]
+    assert len(notes) == 1, notes
+    assert "Plain chat spawns them only with Full agent tools on" in notes[0]
+    assert "Tool gates" in notes[0]
+    # Review v5r1 (R1-6): a message that names a skill gets the full agent
+    # surface for that turn, so it can spawn them with Full agent tools off.
+    assert "or for one turn that names a skill" in notes[0]
+
+
+@pytest.mark.asyncio
 async def test_panel_without_db_shows_notice(tmp_path):
     panel = AgentsSettingsPanel(app_instance=None, runs_db=None)
     async with PanelHarness(panel).run_test(size=(120, 40)):
@@ -635,7 +682,8 @@ async def test_panel_without_db_shows_notice(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_agents_category_renders_in_settings_screen():
+@private_profile_test
+async def test_agents_category_renders_in_settings_screen(request):
     # The category sweep (test_settings_category_sweep.py) already visits
     # every category; this pins OUR panel specifically: selecting Agents
     # renders either the editor or the no-DB notice (test app runs with a

@@ -16,6 +16,8 @@ the app wrote through.
 """
 
 import sqlite3
+import threading
+from contextlib import contextmanager
 
 import pytest
 from loguru import logger
@@ -23,6 +25,9 @@ from textual.widgets import Button, Static
 
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.Media import LocalMediaReadingService, MediaReadingScopeService
+from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+    LibraryMediaController,
+)
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_shell import (
@@ -115,11 +120,14 @@ async def _run_bulk_delete(screen, media_ids: tuple[str, ...]) -> None:
     """Drive the worker body exactly as ``handle_library_media_bulk_delete_confirm``
     does: arm the interlock and open the mutation fence first."""
     screen._media_state.bulk_delete_in_flight = True
-    screen._begin_library_media_mutation()
-    await LibraryScreen._delete_library_media_selection(screen, media_ids)
+    screen._media_controller._begin_library_media_mutation()
+    await LibraryMediaController._delete_library_media_selection(
+        screen._media_controller, media_ids
+    )
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_bulk_delete_write_is_visible_to_a_fresh_reader_and_receipt_matches(
     tmp_path,
 ):
@@ -148,6 +156,7 @@ async def test_bulk_delete_write_is_visible_to_a_fresh_reader_and_receipt_matche
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_long_lived_reader_connection_can_miss_the_write_the_receipt_reports(
     tmp_path,
 ):
@@ -185,7 +194,42 @@ async def test_long_lived_reader_connection_can_miss_the_write_the_receipt_repor
         db.close_connection()
 
 
+@contextmanager
+def _writer_slot_held(other: MediaDatabase):
+    """Hold ``other``'s writer slot on a thread of its own.
+
+    Another app instance is another process. Here it must at least be another
+    thread: storage admission of an open ``transaction()`` is kept per thread
+    and task, so one held on the event loop's thread fails every other task's
+    config read with ``RecoveryRequired('operation_provenance_invalid')``
+    (TASK-41772).
+
+    Yields:
+        Whether the holder's connection really is inside its transaction.
+    """
+    entered, release = threading.Event(), threading.Event()
+    in_transaction: list[bool] = []
+
+    def hold() -> None:
+        with other.transaction(immediate=True) as held:
+            in_transaction.append(held.in_transaction)
+            entered.set()
+            release.wait(timeout=60)
+        other.close_connection()
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    try:
+        assert entered.wait(timeout=30), "The second instance never took the slot."
+        yield in_transaction[0]
+        assert holder.is_alive(), "The slot was not held to the end."
+    finally:
+        release.set()
+        holder.join(timeout=30)
+
+
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_contended_write_never_paints_a_success_receipt(tmp_path):
     """Finding 3: another instance holds the write lock -- no ✓, the per-item
     failure is logged and notified, and the interlock still releases.
@@ -208,15 +252,17 @@ async def test_contended_write_never_paints_a_success_receipt(tmp_path):
     sink = logger.add(
         lambda message: warnings.append(dict(message.record)),
         level="WARNING",
-        filter=lambda record: record["name"].endswith("library_screen"),
+        filter=lambda record: record["name"].endswith(
+            ("library_screen", "library_media_controller")
+        ),
     )
     try:
-        with other.transaction(immediate=True) as held:
+        with _writer_slot_held(other) as in_transaction:
             # The lock is genuinely held, not merely requested: only the
             # IMMEDIATE begin reserves the writer slot (control run: with
             # ``immediate=False`` the app's delete succeeds and paints
             # ``('local:media:2',)``).
-            assert held.in_transaction is True
+            assert in_transaction is True
             async with host.run_test(size=(235, 52)) as pilot:
                 await _browse_media(screen, pilot)
                 ids = screen_media_ids(screen)
@@ -251,6 +297,7 @@ async def test_contended_write_never_paints_a_success_receipt(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_rows_still_open_while_the_page_sits_behind_the_stale_gate(tmp_path):
     """task-31220: recovery is never gated by what it recovers from.
 
@@ -267,11 +314,11 @@ async def test_rows_still_open_while_the_page_sits_behind_the_stale_gate(tmp_pat
             target = screen_media_ids(screen)[1]
 
             # Exactly the state a committed bulk delete leaves behind.
-            screen._begin_library_media_mutation()
+            screen._media_controller._begin_library_media_mutation()
             controller.reconcile_committed_mutation(remove_ids=())
             screen._media_state.mutation_scope = None
             screen._media_state.mutation_authority = None
-            screen._sync_library_media_browse_state(None)
+            screen._media_controller._sync_library_media_browse_state(None)
             await pilot.pause()
 
             assert controller.freshness == "stale"
@@ -295,6 +342,7 @@ async def test_rows_still_open_while_the_page_sits_behind_the_stale_gate(tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_retry_paints_a_new_reason_every_time_the_refresh_fails(tmp_path):
     """Step 5's substitute for the live outage: a failing request seam.
 
@@ -312,28 +360,32 @@ async def test_retry_paints_a_new_reason_every_time_the_refresh_fails(tmp_path):
             controller = screen._library_media_browse_controller
 
             # Stale the page exactly as a committed mutation does.
-            screen._begin_library_media_mutation()
+            screen._media_controller._begin_library_media_mutation()
             controller.reconcile_committed_mutation(remove_ids=())
             screen._media_state.mutation_scope = None
             screen._media_state.mutation_authority = None
-            screen._sync_library_media_browse_state(None)
+            screen._media_controller._sync_library_media_browse_state(None)
             await pilot.pause()
             status = screen.query_one("#library-media-status", Static)
             assert "Media changed" in str(status.renderable)
 
             service = host.app_instance.media_reading_scope_service
 
+            outages: list[None] = []
+
             async def _times_out(**_kwargs):
+                outages.append(None)
                 raise TimeoutError
 
             service.search_media = _times_out
 
             painted: list[str] = []
-            for _ in range(2):
+            for attempt in (1, 2):
                 screen.query_one("#library-media-retry", Button).press()
+                # Not loading until the press is handled, too (TASK-41772).
                 await _wait_for_condition(
                     pilot,
-                    lambda: not controller.loading,
+                    lambda n=attempt: len(outages) == n and not controller.loading,
                     message="The failed retry never settled.",
                 )
                 await pilot.pause()
@@ -357,7 +409,20 @@ def _painted_rail_media_count(host, screen) -> str:
     return " ".join(_painted_text(host, row.region).split())
 
 
+async def _wait_for_painted_media_count(host, screen, pilot, count: int) -> None:
+    """Wait until the rail paints this count; the row may be remounting."""
+    await _wait_for_condition(
+        pilot,
+        lambda: f"Media ({count})" in _painted_rail_media_count(host, screen),
+        message=lambda: (
+            f"The rail painted {_painted_rail_media_count(host, screen)!r}, "
+            f"not Media ({count})."
+        ),
+    )
+
+
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_rail_media_count_returns_to_the_restored_total_after_undo(tmp_path):
     """task-31943 AC#1/#2: the rail's painted ``Media N`` after delete + Undo.
 
@@ -375,17 +440,22 @@ async def test_rail_media_count_returns_to_the_restored_total_after_undo(tmp_pat
             await _browse_media(screen, pilot)
             ids = screen_media_ids(screen)
             assert len(ids) == 3
-            assert "Media (3)" in _painted_rail_media_count(host, screen)
+            await _wait_for_painted_media_count(host, screen, pilot, 3)
 
             await _run_bulk_delete(screen, ids[:2])
             await pilot.pause()
             assert screen._media_state.delete_receipt_ids == ids[:2]
-            assert "Media (1)" in _painted_rail_media_count(host, screen)
+            await _wait_for_painted_media_count(host, screen, pilot, 1)
 
             screen.query_one("#library-media-bulk-delete-undo", Button).press()
+            # The flag is also clear until the press is handled; only a
+            # finished Undo has consumed the receipt (TASK-41772).
             await _wait_for_condition(
                 pilot,
-                lambda: not screen._media_state.bulk_delete_in_flight,
+                lambda: (
+                    not screen._media_state.bulk_delete_in_flight
+                    and screen._media_state.delete_receipt_ids == ()
+                ),
                 message="The bulk-delete Undo never settled.",
             )
             await pilot.pause()
@@ -394,6 +464,6 @@ async def test_rail_media_count_returns_to_the_restored_total_after_undo(tmp_pat
             for media_id in ids[:2]:
                 assert _fresh_is_trash(db_path, _backing(media_id)) == 0
             # ...and the rail says so, without leaving the screen.
-            assert "Media (3)" in _painted_rail_media_count(host, screen)
+            await _wait_for_painted_media_count(host, screen, pilot, 3)
     finally:
         db.close_connection()

@@ -80,6 +80,10 @@ The following constraints make that decision operational:
   record lifecycle states; conflicted context uses the last mutually
   acknowledged version or omits the record.
 - Privacy is expressed per record. `device_only` records never leave Chatbook.
+  [ADR-203](203-personal-context-provider-disclosure-authority.md) accepts the
+  future model-disclosure amendment and qualified on-device/export boundaries;
+  its deny migration and runtime enforcement remain unimplemented and gated.
+  Current Sync controls alone do not establish that future model-egress promise.
   `user_only` records may synchronize for the user but are excluded from every
   agent-facing path. Runtime enablement and `read_only`, `propose`, or
   `direct_write` agent grants are peer-local and never synchronize.
@@ -218,6 +222,38 @@ the Persona/User Profile inversion rejected by ADR-037.
   canaries; this is regression evidence, not proof that plaintext never
   existed in process memory or external snapshots.
 
+## Send-read lifetime amendment (2026-09-05, TASK-31504)
+
+Chatbook may reuse one lazily opened, hardened SQLite read connection for a
+synchronous authorized-view or Console tool-provider composition operation.
+The lifetime is thread-local, nested scopes borrow it, and the outer scope
+closes it on success or failure. Reuse stays in autocommit mode except for the
+existing short export snapshot transaction. Mutations retain independent write
+transactions. Every final manifest, policy, binding, and revocation fence still
+reads live state after the export snapshot ends.
+
+Every reused repository read retains trusted-directory verification and checks
+database identity, owner, permissions, and link count. Sidecar ownership and
+privacy are checked too. Replacing a database or its parent during the operation
+fails closed; a later operation starts with a new hardened open. This removes
+repeated SQLite opens and PRAGMAs, not the trusted-directory security walk.
+
+Only proven ABSENT status may be retained between sends. Its cache contains
+content-free database/WAL/journal identity and change metadata, never profile
+content or READY authority. Changed metadata, uncertain reads, setup (including
+failed setup), and Start Fresh discard the cached absence. External commits in
+WAL invalidate it even when the database file has not changed. SHM is validated
+for ownership/privacy but holds coordination rather than committed content;
+empty WAL/journal creation and retirement are equivalent to their absence.
+Locked facades continue to need no SQLite access; unlock installs an unlocked
+service with a fresh cache.
+
+The Console keeps both authorized views: its second view fences the identity
+and scope authority read between them. Removing that view would require a
+different authorization contract. Live tool invocations still obtain fresh
+authority; a connection lifetime is neither a permission cache nor a whole-run
+read transaction. No schema or dependency changes are involved.
+
 ## Migration/rollback
 
 tldw_server migrates one user at a time behind a legacy-write fence. It creates
@@ -238,6 +274,16 @@ Feature rollout remains gated and phased: contract and decision, Chatbook local
 profile, interview and controlled learning, server canonical store, Sync and
 multi-device behavior, then legacy retirement. An implementation may be
 disabled at runtime without deleting data or silently stopping synchronization.
+
+## 2026-11-10 note (TASK-39148, owner-approved)
+
+"`device_only` records never leave Chatbook" means they are never synced and never sent to a model. A user-made local backup includes device-only records, as **Export recovery copy** already does: the archive is the user's own copy (TASK-39148 decision 8).
+
+"Never sent to a model" is qualified by [ADR-203](203-personal-context-provider-disclosure-authority.md) (Accepted). The hard ceiling is Sync and automatic remote model egress. Qualified Chatbook-owned local model execution, and separately authorized owner exports, are distinguished from that ceiling, and this note does not narrow ADR-203.
+
+The profile key travels in a backup only inside an encrypted archive, as a credential record. There is still no plaintext-key fallback. A missing or changed key still locks the profile, and nothing silently replaces the key.
+
+Design: [Personal Context backup and key custody](../../Docs/superpowers/specs/2026-11-10-personal-context-backup-key-custody-design.md). Implementation: TASK-40133 to TASK-40136, TASK-40138 and TASK-40139.
 
 ## Links
 

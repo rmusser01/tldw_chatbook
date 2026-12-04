@@ -15,6 +15,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from tldw_chatbook.DB import declare_store
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 from tldw_chatbook.DB.recovery_sqlite import _validate_sqlite
 from tldw_chatbook.Utils.platform_files import os
@@ -26,11 +27,13 @@ from tldw_chatbook.Utils.private_paths import (
     secure_private_directory,
 )
 
-from .participants import _core_access, _register_core_connection
+from .participants import core_access, register_core_connection
 from .recovered_media_schema import SCHEMAS, migrate, schema_policy
 
 MAX_PAYLOAD_BYTES = 512 * 1024 * 1024
 _ASSET_ID = re.compile(r"^[0-9a-f]{32}$")
+#: Message ids bound per ``IN (...)`` query by ``message_references_exist``.
+_MESSAGE_LOOKUP_BATCH = 200
 
 
 def _recovered_alias_authorizer(read_authorizer):
@@ -553,6 +556,7 @@ def prepare_temporary_capture(
     )
 
 
+@declare_store("recovered.media")
 class RecoveredMedia:
     """A profile-scoped catalog; source identities never select file names."""
 
@@ -578,7 +582,7 @@ class RecoveredMedia:
 
     @contextmanager
     def _connection(self, *, must_exist=False, expected_identity=None):
-        _core_access(self)
+        core_access(self)
         with closing(
             connect_private_sqlite(
                 "recovered.media",
@@ -587,7 +591,7 @@ class RecoveredMedia:
                 expected_identity=expected_identity,
             )
         ) as connection:
-            _register_core_connection(self, connection)
+            register_core_connection(self, connection)
             connection.execute("PRAGMA foreign_keys=ON")
             yield connection
 
@@ -1661,6 +1665,38 @@ def message_reference_page(
         for message in result:
             _identity(profile, message, "page", "image/png")
         return result
+
+
+def message_references_exist(
+    root: Path, profile: str, message_ids: tuple[str, ...]
+) -> bool:
+    """Report whether any current-profile reference names these messages.
+
+    Passive, read-only inspection: a missing catalog means no references.
+
+    Args:
+        root: The recovered-media root whose catalog to inspect.
+        profile: The current profile id references are scoped to.
+        message_ids: Persisted message ids to look for.
+
+    Returns:
+        True when at least one reference names one of ``message_ids``.
+    """
+    for message in message_ids:
+        _identity(profile, message, "inspect", "image/png")
+    if not message_ids or list_recovered_media(root, limit=1) is None:
+        return False
+    with _inspect_catalog(_existing_store(root)) as connection:
+        for start in range(0, len(message_ids), _MESSAGE_LOOKUP_BATCH):
+            batch = message_ids[start : start + _MESSAGE_LOOKUP_BATCH]
+            slots = ",".join("?" for _ in batch)
+            if connection.execute(
+                "SELECT 1 FROM refs WHERE profile=? "
+                f"AND message IN ({slots}) LIMIT 1",  # nosec B608: placeholders only
+                (profile, *batch),
+            ).fetchone():
+                return True
+    return False
 
 
 def release_message_references(

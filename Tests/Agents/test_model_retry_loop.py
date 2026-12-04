@@ -23,7 +23,7 @@ from tldw_chatbook.Agents.agent_runtime import (
     LoopDeps,
     run_agent_loop,
 )
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatAuthenticationError,
     ChatRateLimitError,
 )

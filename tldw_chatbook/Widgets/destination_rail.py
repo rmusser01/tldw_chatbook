@@ -28,6 +28,7 @@ from textual.containers import Horizontal, Vertical
 from textual.message_pump import active_message_pump
 from textual.widgets import Button, Static
 
+from ..Utils.Utils import GLYPH_COLLAPSED, GLYPH_EXPANDED
 from .glyph_fallback import resolve_glyph
 
 
@@ -35,14 +36,10 @@ from .glyph_fallback import resolve_glyph
 #: selectors and tests keep resolving.
 RAIL_SECTION_TOGGLE_PREFIX = "console-rail-section-toggle-"
 
-#: Default collapse/expand affordance glyphs. Literals rather than an import
-#: from ``Chat.console_glyphs`` so this module stays free of the Chat layer;
-#: the values match that module exactly.
-#: Disclosure glyphs, owned here because this is the widget that renders
-#: them. `Chat/console_glyphs.py` re-exports both; non-Console destinations
-#: import them from here. See ADR-034.
-GLYPH_EXPANDED = "▾"
-GLYPH_COLLAPSED = "▸"
+#: The disclosure glyphs ``GLYPH_EXPANDED``/``GLYPH_COLLAPSED`` (imported
+#: above) are defined once in ``Utils/Utils.py``; this module re-exports them
+#: for non-Console destinations, and ``Chat/console_glyphs.py`` imports them
+#: from Utils too. See ADR-034 and its 2026-11-28 amendment.
 
 
 class DestinationRailHandle(Vertical):

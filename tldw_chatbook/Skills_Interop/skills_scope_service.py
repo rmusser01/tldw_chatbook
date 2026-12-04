@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 from tldw_chatbook.Library.library_content_evidence import LibraryContentEvidence
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Agents.goal_models import VerificationSpec
+
     # Deferred at runtime (mirrors local_skills_service.py's own TYPE_CHECKING
     # import of skill_script_runner): skills_scope_service is deliberately
     # thin and must not pull in the subprocess sandbox or the local service's
@@ -106,6 +108,11 @@ class SkillsScopeService:
         payload = dict(result)
         payload.setdefault("backend", mode.value)
         normalized_collection = False
+        if isinstance(payload.get("items"), list):
+            payload["items"] = [
+                self._with_record_id(mode, "skill", item) for item in payload["items"]
+            ]
+            normalized_collection = True
         if isinstance(payload.get("skills"), list):
             payload["skills"] = [
                 self._with_record_id(mode, "skill", item) for item in payload["skills"]
@@ -253,13 +260,14 @@ class SkillsScopeService:
         return int(result)
 
     async def get_skill(
-        self, skill_name: str, *, mode: SkillsBackend | str | None = None
+        self, skill_name: str, *, mode: SkillsBackend | str | None = None, **kwargs: Any
     ) -> dict[str, Any]:
         return await self._call(
             mode=mode,
             action_id="skills.detail.server",
             method_name="get_skill",
             args=(skill_name,),
+            kwargs=kwargs,
         )
 
     async def create_skill(
@@ -336,6 +344,8 @@ class SkillsScopeService:
         mode: SkillsBackend | str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
+        if self._normalize_mode(mode) is not SkillsBackend.LOCAL:
+            raise ValueError("Skill directory import is local-only. Use a skill file to import on the server.")
         return await self._call(
             mode=mode,
             action_id="skills.import.launch.server",
@@ -375,6 +385,7 @@ class SkillsScopeService:
         relative_path: str,
         *,
         mode: SkillsBackend | str | None = None,
+        plugin_admission: str | None = None,
     ) -> dict[str, Any]:
         """Read a bundled file of a LOCAL trusted skill (runtime skill_file seam).
 
@@ -409,7 +420,15 @@ class SkillsScopeService:
         service = self._require_service(SkillsBackend.LOCAL)
         self._enforce_policy("skills.read_file.launch.local")
         return await self._maybe_await(
-            service.read_skill_file(skill_name, relative_path)
+            service.read_skill_file(
+                skill_name,
+                relative_path,
+                **(
+                    {"plugin_admission": plugin_admission}
+                    if plugin_admission is not None
+                    else {}
+                ),
+            )
         )
 
     def enforce_install_remote(self) -> None:
@@ -465,6 +484,27 @@ class SkillsScopeService:
         self._enforce_policy("skills.run_script.launch.local")
         return await self._maybe_await(
             service.describe_skill_script(skill_name, script_path)
+        )
+
+    async def goal_verifier_invocation(self, verifier: VerificationSpec) -> dict:
+        """Resolve model-visible call data through the existing local trust owner."""
+        self._enforce_policy("skills.run_script.launch.local")
+        return await self._require_service(
+            SkillsBackend.LOCAL
+        ).goal_verifier_invocation(verifier)
+
+    async def goal_verifier_reference(
+        self,
+        skill_name: str,
+        script_path: str,
+        *,
+        arguments: tuple[str, ...],
+        input_paths: tuple[str, ...],
+    ) -> VerificationSpec:
+        """Describe a launch-bound local verifier without granting trust or execution."""
+        self._enforce_policy("skills.run_script.launch.local")
+        return await self._require_service(SkillsBackend.LOCAL).goal_verifier_reference(
+            skill_name, script_path, arguments=arguments, input_paths=input_paths
         )
 
     async def run_skill_script(

@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from functools import partial, wraps
 from pathlib import Path
 from threading import get_ident
-from typing import TYPE_CHECKING, Any, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Protocol
 
 from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
     ProducerLifetime,
@@ -22,7 +22,11 @@ from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
 import uuid
 
 from tldw_chatbook.Sync_Interop.sync_state import NOTES_ORGANIZATION_DOMAINS
-from tldw_chatbook.Sync_Interop.sync_state import SyncV2ProfileMode
+from tldw_chatbook.Sync_Interop.sync_state import (
+    SERVER_TRUSTED_SYNC_POLICY,
+    SyncV2EnrollmentError,
+    SyncV2ProfileMode,
+)
 from tldw_chatbook.Sync_Interop.validation import (
     validate_outgoing_envelope_scope,
     validate_pull_pagination_state,
@@ -42,6 +46,7 @@ def _bootstrap_attention_safe_blockers(blockers: tuple[str, ...]) -> bool:
         or blocker.startswith("personal_context_quota_incompatible:")
         for blocker in blockers
     )
+
 
 if TYPE_CHECKING:
     from ..Personal_Context.purge_journal import PurgeJournalVerifier
@@ -116,6 +121,36 @@ def _sync_call(method=None, *, delegate=False, local=False):
     return call
 
 
+class ServerSyncClient(Protocol):
+    """Client methods ServerSyncService calls (TASK-36953.1)."""
+
+    async def acknowledge_sync_v2_device_state(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def bootstrap_sync_v2_personal_context(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def bootstrap_sync_v2_profile(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def complete_sync_v2_personal_context_link(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def enroll_sync_v2_dataset(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_sync_changes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_sync_v2_capabilities(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_sync_v2_profile(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_sync_v2_restore_manifest(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_sync_v2_conflicts(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_sync_v2_key_recovery_bundles(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def pull_sync_v2_envelopes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def push_sync_v2_envelopes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def register_sync_v2_device(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def resolve_sync_v2_conflict(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def send_sync_changes(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def store_sync_v2_key_recovery_bundle(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+
+
 class ServerSyncService:
     """Policy-gated access to the server sync transport endpoints."""
 
@@ -133,17 +168,19 @@ class ServerSyncService:
 
     def __init__(
         self,
-        client: Optional[TLDWAPIClient],
+        client: Optional[ServerSyncClient],
         *,
         client_provider: Any | None = None,
         policy_enforcer: Any | None = None,
         state_repository: Any | None = None,
+        purge_ack_signer: Callable[[PersonalContextPurgeReceipt, str], str | None] | None = None,
     ) -> None:
         self._producer_lifetime = ProducerLifetime()
         self.client = client
         self.client_provider = client_provider
         self.policy_enforcer = policy_enforcer
         self.state_repository = state_repository
+        self._purge_ack_signer = purge_ack_signer
 
     @classmethod
     def from_config(
@@ -167,6 +204,7 @@ class ServerSyncService:
         *,
         policy_enforcer: Any | None = None,
         state_repository: Any | None = None,
+        purge_ack_signer: Callable[[PersonalContextPurgeReceipt, str], str | None] | None = None,
     ) -> "ServerSyncService":
         """Build a lazy Sync service over an application server provider.
 
@@ -174,6 +212,7 @@ class ServerSyncService:
             provider: Runtime provider used to resolve the current server client.
             policy_enforcer: Optional policy boundary for Sync operations.
             state_repository: Optional repository for Sync v2 profile and cursor state.
+            purge_ack_signer: Optional existing device key for purge control ACKs.
 
         Returns:
             A Sync service that retains the provider and repository without building
@@ -184,9 +223,10 @@ class ServerSyncService:
             client_provider=provider,
             policy_enforcer=policy_enforcer,
             state_repository=state_repository,
+            purge_ack_signer=purge_ack_signer,
         )
 
-    def _require_client(self) -> TLDWAPIClient:
+    def _require_client(self) -> ServerSyncClient:
         if self.client is not None:
             return self.client
         if self.client_provider is not None:
@@ -488,6 +528,7 @@ class ServerSyncService:
         metadata = dict(existing.get("dry_run_metadata") or {}) if existing else {}
         if bootstrap_identity:
             metadata["notes_organization_bootstrap_identity"] = bootstrap_identity
+        metadata["encryption_policy"] = dataset["encryption_policy"]
         state_repository.set_sync_v2_profile_state(
             server_profile_id=server_profile_id,
             authenticated_principal_id=authenticated_principal_id,
@@ -514,6 +555,7 @@ class ServerSyncService:
         scope_type: str = "personal",
         encryption_policy: str = "client_private_v1",
         profile_mode: str = SyncV2ProfileMode.LOCAL_FIRST_SYNC.value,
+        enrollment_only: bool = False,
     ) -> dict[str, Any]:
         """Negotiate Sync v2 state without sending or applying content envelopes.
 
@@ -527,6 +569,7 @@ class ServerSyncService:
             scope_type: Dataset scope type requested from the server.
             encryption_policy: Sync v2 encryption policy requested for the dataset.
             profile_mode: Sync v2 profile mode to persist with the negotiated state.
+            enrollment_only: Prepare the approved M1 profile without probing push or pull.
 
         Returns:
             Dry-run summary with negotiated device, dataset, domain, cursor, and key setup state.
@@ -583,6 +626,91 @@ class ServerSyncService:
             else SyncV2CapabilitiesResponse.model_validate(capabilities)
         )
         capabilities_record = self._dump(capabilities_model)
+        if enrollment_only:
+            encryption = capabilities_model.encryption
+            if (
+                encryption_policy != SERVER_TRUSTED_SYNC_POLICY
+                or encryption_policy not in capabilities_model.encryption_policies
+                or encryption.get("policy") != encryption_policy
+                or encryption.get("ready") is not True
+            ):
+                raise SyncV2EnrollmentError(
+                    "Manual Sync is unavailable. The server does not advertise "
+                    "ready server-trusted encryption, which Chatbook requires for setup."
+                )
+            if existing_dataset_id:
+                metadata = profile.get("dry_run_metadata") or {}
+                summary = None
+                verified_encryption_policy = None
+                bootstrap_identity = metadata.get(
+                    "notes_organization_bootstrap_identity"
+                )
+                if (
+                    existing_device_id
+                    and metadata.get("encryption_policy") == encryption_policy
+                    and metadata.get("enrollment_only") is True
+                ):
+                    summary = dict(metadata)
+                elif (
+                    existing_device_id
+                    and bootstrap_identity
+                    and metadata.get("encryption_policy", encryption_policy)
+                    == encryption_policy
+                ):
+                    response = self._dump(
+                        await client.get_sync_v2_profile(device_id=existing_device_id)
+                    )
+                    dataset = response.get("dataset")
+                    if (
+                        isinstance(dataset, Mapping)
+                        and dataset.get("dataset_id") == existing_dataset_id
+                        and self._response_device_matches(
+                            response,
+                            device_id=existing_device_id,
+                            client_profile_id=bootstrap_identity,
+                        )
+                    ):
+                        try:
+                            self._validate_notes_organization_capability(response)
+                            self._validate_notes_organization_dataset(dataset)
+                        except ValueError as exc:
+                            raise SyncV2EnrollmentError(
+                                "Manual Sync setup cannot verify the existing Notes "
+                                "organization dataset."
+                            ) from exc
+                        summary = {"dataset_id": existing_dataset_id}
+                        capabilities_record = response["capabilities"]
+                        verified_encryption_policy = encryption_policy
+                if summary is None:
+                    raise SyncV2EnrollmentError(
+                        "Manual Sync setup cannot change the trust policy of an "
+                        "existing Sync v2 dataset."
+                    )
+                if not self.state_repository.refresh_sync_v2_profile_capabilities(
+                    server_profile_id=server_profile_id,
+                    authenticated_principal_id=authenticated_principal_id,
+                    workspace_scope=workspace_scope,
+                    device_id=existing_device_id,
+                    dataset_id=existing_dataset_id,
+                    capabilities=capabilities_record,
+                    verified_encryption_policy=verified_encryption_policy,
+                ):
+                    raise SyncV2EnrollmentError(
+                        "The existing Sync v2 dataset changed during setup. Try again."
+                    )
+                return summary
+            if authenticated_principal_id is not None or workspace_scope is not None:
+                legacy_profile = self.state_repository.get_sync_v2_profile_state(
+                    server_profile_id=server_profile_id,
+                    authenticated_principal_id=None,
+                    workspace_scope=None,
+                )
+                if legacy_profile and legacy_profile.get("dataset_id"):
+                    raise SyncV2EnrollmentError(
+                        "Manual Sync setup cannot establish the account or trust "
+                        "policy of the existing Sync v2 dataset."
+                    )
+
         # M1 schema: model_dump() produces "domains"; fall back to "supported_domains"
         # for raw-dict responses (e.g. from test stubs that pre-date M1).
         supported_domains = (
@@ -595,6 +723,19 @@ class ServerSyncService:
         )
         if not sync_domains:
             raise ValueError("Server does not advertise any requested Sync v2 domains.")
+
+        if enrollment_only:
+            existing_device_id = self.state_repository.reserve_sync_v2_enrollment_device(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+                profile_mode=profile_mode,
+                proposed_device_id=str(uuid.uuid4()),
+            )
+            if existing_device_id is None:
+                raise SyncV2EnrollmentError(
+                    "The Sync v2 dataset changed during setup. Try again."
+                )
 
         device = await client.register_sync_v2_device(
             SyncV2DeviceRegisterRequest(
@@ -611,13 +752,17 @@ class ServerSyncService:
         )
         device_record = self._dump(device)
         device_id = str(device_record["device_id"])
+        if enrollment_only and device_id != existing_device_id:
+            raise SyncV2EnrollmentError(
+                "Manual Sync is unavailable. The server registered a different device."
+            )
 
         dataset = await client.enroll_sync_v2_dataset(
             SyncV2DatasetEnrollRequest(
                 dataset_id=existing_dataset_id,
                 device_id=device_id,
                 scope_type=scope_type,
-                workspace_id=workspace_scope,
+                workspace_id=None if enrollment_only else workspace_scope,
                 domains=sync_domains,
                 encryption_policy=encryption_policy,
                 metadata={"dry_run": True},
@@ -625,6 +770,54 @@ class ServerSyncService:
         )
         dataset_record = self._dump(dataset)
         dataset_id = str(dataset_record["dataset_id"])
+
+        if enrollment_only:
+            if (
+                dataset_record.get("encryption_policy") != encryption_policy
+                or dataset_record.get("scope_type") != scope_type
+                or dataset_record.get("key_setup_required") is not False
+                or set(dataset_record.get("domains") or ()) != set(sync_domains)
+            ):
+                raise SyncV2EnrollmentError(
+                    "Manual Sync is unavailable. The server returned a dataset "
+                    "that does not match the approved enrollment."
+                )
+            result = {
+                "dry_run": True,
+                "enrollment_only": True,
+                "server_profile_id": server_profile_id,
+                "workspace_scope": workspace_scope,
+                "device_id": device_id,
+                "dataset_id": dataset_id,
+                "domains": sync_domains,
+                "encryption_policy": encryption_policy,
+            }
+            if self.state_repository.finish_sync_v2_enrollment(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+                profile_mode=profile_mode,
+                device_id=device_id,
+                dataset_id=dataset_id,
+                capabilities=capabilities_record,
+                dry_run_metadata=result,
+            ):
+                return result
+            current = self.state_repository.get_sync_v2_profile_state(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            ) or {}
+            metadata = current.get("dry_run_metadata") or {}
+            if (
+                current.get("device_id") == device_id
+                and current.get("dataset_id") == dataset_id
+                and metadata.get("encryption_policy") == encryption_policy
+            ):
+                return result
+            raise SyncV2EnrollmentError(
+                "The Sync v2 dataset changed during setup. Try again."
+            )
 
         pushed = await client.push_sync_v2_envelopes(
             SyncV2PushRequest(dataset_id=dataset_id, device_id=device_id, envelopes=[])
@@ -1537,8 +1730,16 @@ class ServerSyncService:
             receipt, journal_verifier, sources
         )
         await validate_peer()
+        signer = self._purge_ack_signer
+        signature = None
+        if signer is not None:
+            signature = await self._purge_local(lambda: signer(receipt, journal.applied_at))
+            await validate_peer()
+            if self._purge_ack_signer is not signer:
+                raise PurgeJournalError()
         response = await self._send_personal_context_purge_ack(
-            client=peer[0], receipt=receipt, applied_at=journal.applied_at
+            client=peer[0], receipt=receipt, applied_at=journal.applied_at,
+            signature=signature,
         )
         await validate_peer()
         confirmed = await self._committed_purge_ack_journal(
@@ -1555,6 +1756,7 @@ class ServerSyncService:
         client: TLDWAPIClient,
         receipt: PersonalContextPurgeReceipt,
         applied_at: str,
+        signature: str | None = None,
     ) -> dict[str, Any]:
         """Reuse adapter-one ACK wire and exact echo checks, without admission."""
 
@@ -1577,7 +1779,11 @@ class ServerSyncService:
             device_id=binding.device_id,
             domain_acks=[ack],
         )
-        response = await client.acknowledge_sync_v2_device_state(request)
+        response = await (
+            client.acknowledge_sync_v2_device_state(request, purge_signature=signature)
+            if signature is not None
+            else client.acknowledge_sync_v2_device_state(request)
+        )
         confirmed = SyncDeviceAcknowledgmentsResponse.model_validate(
             self._dump(response)
         )

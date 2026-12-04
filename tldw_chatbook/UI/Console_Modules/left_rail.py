@@ -47,6 +47,7 @@ from dataclasses import dataclass
 
 from loguru import logger
 from rich.cells import cell_len
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches, QueryError
@@ -71,6 +72,8 @@ from ...Chat.console_settings_defaults import (
 )
 from ...Widgets.glyph_fallback import resolve_glyph
 from ...Chat.console_session_settings import ConsoleSettingsSummaryState
+from ...UI.Navigation.surface_swap_guard import finish_removal
+from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 from ...Widgets.Console import (
     ConsoleBoundedSection,
     ConsoleWorkspaceContextTray,
@@ -79,17 +82,25 @@ from ...Widgets.Console import (
     WorkspaceTreeExpansionChanged,
     WorkspaceTreeFocusRecoveryRequested,
 )
+from ...Widgets.Console.console_bounded_section import set_height_class
 from ...Widgets.Console.console_agent_steering_bar import (
     STEERING_BAR_ID,
     ConsoleAgentSteeringBar,
     ConsoleAgentSteeringState,
 )
 from ...Widgets.Console.console_image_viewer_modal import ClickableAvatarBox
+from ...Widgets.Console.portrait_radio import PortraitRadio
 from ...Widgets.Console.console_character_context import ConsoleCharacterContext
+from ...Widgets.Console.console_inspector_section import hold_paints
 from ...Widgets.Console.console_workspace_details import ConsoleWorkspaceDetailsTray
 from ...Widgets.destination_rail import (
     RAIL_SECTION_TOGGLE_PREFIX,
     DestinationRailSectionHeader,
+)
+from ...Widgets.recompose_capture_guard import (
+    family_position,
+    family_stand_in,
+    focus_identity,
 )
 from ...Workspaces.conversation_browser_state import (
     console_rail_section_height_budget,
@@ -114,6 +125,7 @@ from .rail_section_layout import (
 OUTER_SECTION_SCROLL_HINT = "▼ more sections — scroll"
 CONSOLE_RETRY_GENERATION_SETTINGS_ID = "console-retry-generation-settings"
 CONSOLE_RETRY_CONTEXT_SETTINGS_ID = "console-retry-context-settings"
+CONSOLE_RETRY_PROMPT_MIXINS_ID = "console-retry-prompt-mixins"
 CONSOLE_RETRY_DEFAULT_SAVE_ID = "console-retry-default-save"
 CONSOLE_DISCARD_DEFAULT_RETRY_ID = "console-discard-default-retry"
 CONSOLE_REFRESH_RUNNING_APP_ID = "console-refresh-running-app"
@@ -134,6 +146,38 @@ CharacterAvatarPrerenderJob = Callable[
 ]
 
 
+def rail_focus_shortcuts(
+    shortcuts: tuple[tuple[str, str], ...],
+    *,
+    home: str = "composer",
+) -> tuple[tuple[str, str], ...]:
+    """Return the Console footer hints for focus inside either rail.
+
+    TASK-32322: with focus inside a rail, Tab is region-locked -- the exits
+    are F6 and Esc, taught first (degradation drops from the END). That names
+    F6 and Esc, so their own hints go (a collapsed composer's Esc too), and
+    Ctrl+K/T trail the rail's Alt+I/A/C: a 211-column footer keeps all three
+    (TASK-33006.20).
+
+    Args:
+        shortcuts: The footer's ``(key label, description)`` hints, in the
+            order the footer shows them.
+        home: Where Esc lands -- ``"terminal"`` while the Console Terminal
+            owns the center and the composer is collapsed (TASK-33622.5).
+
+    Returns:
+        The rail-exit hint, then ``shortcuts`` without the F6/Esc hints and
+        with Ctrl+K/T moved after the last Alt+I/A/C hint (or to the end).
+    """
+    later = (("Ctrl+K", "switch session"), ("Ctrl+T", "new tab"))
+    gone = (("F6", "next pane"), ("Esc", "show composer"), *later)
+    rest = [p for p in shortcuts if p not in gone]
+    keys = ("Alt+I", "Alt+A", "Alt+C")
+    at = max([i + 1 for i, p in enumerate(rest) if p[0] in keys] or [len(rest)])
+    rest[at:at] = [p for p in shortcuts if p in later]
+    return (("Esc", f"{home} · F6 panes"), *rest)
+
+
 @dataclass(frozen=True, slots=True)
 class ContextSectionDescriptor:
     """Stable direct Context-section identity and rendered-content ceiling."""
@@ -143,12 +187,26 @@ class ContextSectionDescriptor:
     max_content_lines: int
 
 
+#: TASK-33621.12: focus recovery waits for a rebuild of the lost control's
+#: own container by polling at this interval, at most this many times (2 s).
+_FOCUS_RECOVERY_REBUILD_POLL_SECONDS = 0.02
+_FOCUS_RECOVERY_REBUILD_MAX_POLLS = 100
+
+
 @dataclass(frozen=True, slots=True)
 class _ContextFocusRecoveryIncident:
-    """Stable local-focus identity retained across one DOM mutation."""
+    """Stable local-focus identity retained across one DOM mutation.
+
+    ``target_family``/``family_index`` place a row control among its own kind
+    (``recompose_capture_guard.family_position``), so when its item leaves
+    the list the stand-in is the same kind of control -- the one the tray's
+    own restore picks too (Qodo #2932).
+    """
 
     target_id: str | None
     target_index: int | None
+    target_family: str | None = None
+    family_index: int | None = None
 
 
 CONTEXT_SECTION_DESCRIPTORS = (
@@ -222,6 +280,12 @@ class _ContextBoundedSection(ConsoleBoundedSection):
             return
         if self.desired_content_lines != previous_demand:
             self._allocation_owner.request_allocation_reconcile()
+
+
+def _reaction_caption(manual_label: str | None) -> str:
+    """The Character section's Reaction line for ``manual_label``."""
+
+    return "Reaction: " + (f"{manual_label} (manual)" if manual_label else "Automatic")
 
 
 class ConsoleLeftRail(Vertical):
@@ -489,11 +553,13 @@ class ConsoleLeftRail(Vertical):
         self._active_reveal_generation = 0
         self._pending_active_reveal: tuple[int, str, str | None, bool] | None = None
         self._allocation_reconcile_scheduled = False
+        # TASK-35970: opened Character renders still mounting the snapshot
+        # deferred while collapsed; allocation passes wait for all of them.
+        self._character_renders_pending = 0
         self._last_allocation_state: (
             tuple[bool, int, tuple[ConsoleBoundedSection, ...]] | None
         ) = None
         self._outer_hint_exists = False
-        self._outer_hint_text = ""
         self._workspace_tree_reflow_check_scheduled = False
         self._workspace_tree_reflow_state: tuple[object, ...] | None = None
         self._section_focus_history: dict[str, tuple[Widget, tuple[Widget, ...]]] = {}
@@ -525,7 +591,9 @@ class ConsoleLeftRail(Vertical):
             return
         widget.sync_state(state)
         header.title = self._character_context_title(state)
-        title.update(header.title)
+        # TASK-33620.15.7: most syncs during a run leave the title unchanged.
+        if type(title.content) is not str or title.content != header.title:
+            title.update(header.title)
         title.tooltip = header.title
         self.request_allocation_reconcile()
 
@@ -661,6 +729,48 @@ class ConsoleLeftRail(Vertical):
             f"{intent.literal_model_id} · fields: {scope}{endpoint_copy}"
         )
 
+    def sync_model_section_values(
+        self, summary_state: ConsoleSettingsSummaryState
+    ) -> None:
+        """Write the Model section's sampling values and readiness word.
+
+        Moved from ``ChatScreen._apply_console_settings_summary_state``
+        (TASK-33628.5.2). There, four screen-wide queries per post-action
+        sync walked every mounted transcript row; looked up from the rail by
+        id they walk none.
+
+        Args:
+            summary_state: The derived settings summary to show.
+        """
+        # TASK-32811.7: read the structured values (TASK-32338; `streaming`
+        # since TASK-33004.7) rather than regex-parse `sampling_row`, and query
+        # only composed ids: the Provider/Model rows TASK-23196 removed raised
+        # NoMatches on the FIRST lookup and froze the rest. Each row is guarded.
+        for section_id, value in (
+            ("console-model-section-temperature", summary_state.temperature),
+            ("console-model-section-max-tokens", summary_state.max_tokens),
+            ("console-model-section-streaming", summary_state.streaming),
+        ):
+            line = self.query_one_optional(f"#{section_id}")
+            if line is None:
+                continue
+            text = value or "—"
+            for row in line.query(".console-model-section-value"):
+                # TASK-33620.15.7: this runs on every 0.2 s run tick; an
+                # unchanged value must not request a whole-screen reflow.
+                if row.content != text:
+                    row.update(text)
+                break
+        # TASK-33005.3: the rail line shows the one word; red only when blocked.
+        word = summary_state.readiness_label
+        blocked = getattr(summary_state.readiness, "operability", "") == "not_ready"
+        recovery = self.query_one_optional("#console-model-section-recovery")
+        if isinstance(recovery, Static):
+            if recovery.content != word:  # Unchanged copy costs no layout pass.
+                recovery.update(word)
+            recovery.styles.display = "block" if word else "none"
+            recovery.set_class(blocked, "conversation-attention-error")
+
     def sync_model_recovery(
         self,
         *,
@@ -678,17 +788,35 @@ class ConsoleLeftRail(Vertical):
         self._default_durability_state = default_state
         generation = failures.get(ConsoleSettingsComponent.GENERATION_SETTINGS)
         context = failures.get(ConsoleSettingsComponent.CONTEXT_POLICY)
+        mixins = failures.get(ConsoleSettingsComponent.PROMPT_MIXINS)
         default_copy = self._default_recovery_copy(default_state)
         has_warning = (
-            generation is not None or context is not None or bool(default_copy)
+            generation is not None
+            or context is not None
+            or mixins is not None
+            or bool(default_copy)
         )
 
         try:
             title = self.query_one("#console-rail-section-title-model", Static)
-            title.update("Model ⚠" if has_warning else "Model")
+            # TASK-35028: per-write equality gates (same shape as
+            # `sync_model_section_values`' `recovery.content != word` guard
+            # two methods up) -- the tick path reaches this with unchanged
+            # copy, and each row is height:auto, so an unchanged write must
+            # not arm a layout pass. Comparing the widget's own stored
+            # content keeps the gate correct across a same-instance
+            # recompose (a fresh Static always differs or already matches).
+            title_copy = "Model ⚠" if has_warning else "Model"
+            self.query_one(
+                "#console-rail-section-header-model", DestinationRailSectionHeader
+            ).title = title_copy
+            if type(title.content) is not str or title.content != title_copy:
+                title.update(title_copy)
             generation_group = self.query_one("#console-generation-recovery-row")
             context_group = self.query_one("#console-context-recovery-row")
             default_group = self.query_one("#console-default-recovery-row")
+            mixin_group = self.query_one("#console-mixin-recovery-row")
+            mixin_button = self.query_one(f"#{CONSOLE_RETRY_PROMPT_MIXINS_ID}", Button)
             generation_button = self.query_one(
                 f"#{CONSOLE_RETRY_GENERATION_SETTINGS_ID}", Button
             )
@@ -719,13 +847,22 @@ class ConsoleLeftRail(Vertical):
             context_button.console_settings_revision = context.revision
             policy_label = context.policy_failure_label
             assert isinstance(policy_label, ConsoleSettingsPolicyFailureLabel)
-            self.query_one("#console-context-recovery-copy", Static).update(
-                f"Not saved: {policy_label.value}"
-            )
+            context_copy = f"Not saved: {policy_label.value}"
+            context_static = self.query_one("#console-context-recovery-copy", Static)
+            if context_static.content != context_copy:  # TASK-35028 gate
+                context_static.update(context_copy)
+        mixin_group.styles.display = "block" if mixins is not None else "none"
+        mixin_button.disabled = mixins is None
+        if mixins is not None:
+            mixin_button.console_settings_session_id = session_id
+            mixin_button.console_settings_revision = mixins.revision
+            mixin_button.console_settings_failure = mixins
         generation_button.disabled = generation is None
         context_button.disabled = context is None
 
-        self.query_one("#console-default-recovery-copy", Static).update(default_copy)
+        default_static = self.query_one("#console-default-recovery-copy", Static)
+        if default_static.content != default_copy:  # TASK-35028 gate
+            default_static.update(default_copy)
         generation_token = default_state.newest_intent_generation
         for button in (
             retry_default,
@@ -884,16 +1021,22 @@ class ConsoleLeftRail(Vertical):
 
     @staticmethod
     def _stable_focus_id(widget: Widget) -> str | None:
-        return widget.id or None
+        # A reordered list hands a row's positional id to another item, so a
+        # row control's own identity wins over its id -- the key the tray's
+        # rebuild restore uses too (Qodo #2932).
+        return focus_identity(widget)
 
     def _focus_recovery_incident(
         self,
         previous: Widget,
         controls: tuple[Widget, ...],
     ) -> _ContextFocusRecoveryIncident:
+        family, family_index = family_position(controls, previous)
         return _ContextFocusRecoveryIncident(
             target_id=self._stable_focus_id(previous),
             target_index=controls.index(previous) if previous in controls else None,
+            target_family=family,
+            family_index=family_index,
         )
 
     def _ensure_focus_recovery(
@@ -930,15 +1073,27 @@ class ConsoleLeftRail(Vertical):
         self,
         section_id: str,
         incident: _ContextFocusRecoveryIncident,
+        rebuild_polls: int = 0,
+        landing: Widget | None = None,
     ) -> None:
-        """Resolve one current incident against the section's current DOM."""
+        """Resolve one current incident against the section's current DOM.
+
+        Args:
+            section_id: The section whose focus is being recovered.
+            incident: The frozen identity of the control that lost focus.
+            rebuild_polls: How many times resolution has already waited for
+                an in-flight rebuild inside the section (TASK-33621.12).
+            landing: Where focus sat when that wait began -- Textual's
+                automatic reset target. Only read once ``rebuild_polls`` > 0.
+        """
 
         if self._pending_focus_recoveries.get(section_id) is not incident:
             return
         if not self.is_attached:
             self._pending_focus_recoveries.pop(section_id, None)
             return
-        if self._focus_is_valid_outside_rail(self.app.focused):
+        focused = self.app.focused
+        if self._focus_is_valid_outside_rail(focused):
             self._pending_focus_recoveries.pop(section_id, None)
             self._section_focus_history.pop(section_id, None)
             return
@@ -950,6 +1105,46 @@ class ConsoleLeftRail(Vertical):
             self._pending_focus_recoveries.pop(section_id, None)
             return
 
+        # TASK-33621.12: focus moved while this incident waited for a rebuild
+        # -- Tab, a click, or the rebuilt container restoring its own focus.
+        # That move is newer than the incident; recovering now would snap
+        # focus back to the old row.
+        if (
+            rebuild_polls
+            and focused is not None
+            and focused is not landing
+            and self._is_enabled_focus_target(focused)
+        ):
+            self._pending_focus_recoveries.pop(section_id, None)
+            self._section_focus_history.pop(section_id, None)
+            if self._section_for_owned_target(focused) == section_id:
+                self._record_section_focus(section_id, focused)
+            bounded._acknowledge_focus_recovery(focused)
+            return
+
+        # TASK-33621.12: the incident may come from a rebuild of the focused
+        # control's own container. Until that recompose has mounted the
+        # replacement, nothing matches the target's id and the index fallback
+        # strands focus on a neighbour -- live, "New conversation" after the
+        # Save .md prompt closed and the Conversations tray re-synced. Resolve
+        # once the rebuild is done. A same-section incident merges into this
+        # pending one; focus leaving the rail or moving on (above) ends the
+        # wait, and the poll is bounded so a rebuild that never finishes
+        # cannot hold it forever.
+        if (
+            rebuild_polls < _FOCUS_RECOVERY_REBUILD_MAX_POLLS
+            and self._section_rebuild_in_flight(bounded)
+        ):
+            wait_landing = landing if rebuild_polls else focused
+            self.set_timer(
+                _FOCUS_RECOVERY_REBUILD_POLL_SECONDS,
+                lambda: self._recover_pending_focus(
+                    section_id, incident, rebuild_polls + 1, wait_landing
+                ),
+                name="console-rail-focus-recovery-rebuild-wait",
+            )
+            return
+
         controls = self._focusable_body_controls(section_id)
         candidates: list[Widget] = []
         if incident.target_id is not None:
@@ -958,6 +1153,11 @@ class ConsoleLeftRail(Vertical):
                 for control in controls
                 if self._stable_focus_id(control) == incident.target_id
             )
+        stand_in = family_stand_in(
+            controls, incident.target_family, incident.family_index
+        )
+        if stand_in is not None:
+            candidates.append(stand_in)
         if incident.target_index is None:
             candidates.extend(controls)
         else:
@@ -1001,6 +1201,15 @@ class ConsoleLeftRail(Vertical):
         self._pending_focus_recoveries.pop(section_id, None)
         self._section_focus_history.pop(section_id, None)
         bounded._acknowledge_focus_recovery(None)
+
+    @staticmethod
+    def _section_rebuild_in_flight(bounded: ConsoleBoundedSection) -> bool:
+        """Whether a guarded container inside the section is mid-recompose."""
+
+        return any(
+            getattr(widget, "recompose_in_flight", False)
+            for widget in bounded.viewport.walk_children(Widget, with_self=True)
+        )
 
     def _commit_focus_recovery(
         self,
@@ -1269,7 +1478,8 @@ class ConsoleLeftRail(Vertical):
     def _prepare_allocation_reconcile(self) -> None:
         """Let every bounded body commit its own ceiling before outer geometry."""
 
-        if not self.is_mounted:
+        if not self.is_mounted or self._character_renders_pending:
+            # The settled render requests the pass this one would have been.
             self._allocation_reconcile_scheduled = False
             return
         # The two peer list sections grow to fill the rail: each gets half
@@ -1305,7 +1515,7 @@ class ConsoleLeftRail(Vertical):
                 section.max_content_lines = adaptive_budget
             section.set_allocation(None)
             if section.native_scroll_owner is None:
-                section.add_class("h-auto")
+                set_height_class(section, "h-auto")
             section.request_reconcile()
         self.call_after_refresh(self._run_allocation_reconcile)
 
@@ -1313,6 +1523,11 @@ class ConsoleLeftRail(Vertical):
         """Snapshot committed complete sections and reconcile the outer owner."""
 
         try:
+            if self._character_renders_pending:
+                # A pass measuring the half-mounted Character body read zero
+                # rows and moved the active section off it, dropping the
+                # open's reveal (TASK-35970). The settled render re-requests.
+                return
             self._reconcile_character_avatar_geometry()
             descriptors = self._mounted_descriptors()
             if not descriptors:
@@ -1424,8 +1639,36 @@ class ConsoleLeftRail(Vertical):
         complete_rows = max(0, body.virtual_region_with_margin.height)
         image_rows = max(0, frame.virtual_region_with_margin.height)
         measured_non_image_rows = max(0, complete_rows - image_rows)
-        available_rows = max(0, section.max_content_lines - measured_non_image_rows)
-        available_cols = max(0, body.content_region.width)
+        radio = self.query_one(PortraitRadio)
+        meter = radio.query_one("#console-character-voice-meter")
+        meter_rows = meter.outer_size.height if meter.display else 0
+        header_rows = self.query_one(
+            "#console-rail-section-header-character"
+        ).outer_size.height
+        viewport_rows = max(0, self._snapshot_outer_viewport_height() - header_rows)
+        compact_budget = (
+            min(section.max_content_lines, viewport_rows)
+            if viewport_rows
+            else section.max_content_lines
+        )
+        without_meter = (
+            compact_budget
+            - measured_non_image_rows
+            + meter_rows
+            - frame.styles.gutter.height
+        )
+        compact = without_meter < max(1, frame.styles.gutter.height * 2)
+        if compact != radio.has_class("voice-compact"):
+            radio.set_compact(compact)
+            self.call_after_refresh(self.request_allocation_reconcile)
+            return
+        available_rows = max(
+            0,
+            section.max_content_lines
+            - measured_non_image_rows
+            - frame.styles.gutter.height,
+        )
+        available_cols = max(0, body.content_region.width - frame.styles.gutter.width)
         controls_geometry = (available_cols, measured_non_image_rows)
         if controls_geometry != self._character_avatar_controls_geometry:
             self._character_avatar_controls_geometry = controls_geometry
@@ -1558,13 +1801,95 @@ class ConsoleLeftRail(Vertical):
             return None
         return prerendered
 
+    def sync_character_caption(
+        self, name: str | None, manual_label: str | None
+    ) -> None:
+        """Repaint the avatar caption and Reaction line after an avatar paint.
+
+        Every expression change of a run repaints both; unchanged copy must
+        not request a whole-screen layout (TASK-33620.15.7).
+
+        Args:
+            name: The character's display name, or None with no character.
+            manual_label: The manual reaction's label, or None when automatic.
+        """
+
+        name_copy = Text(
+            sanitize_character_display_label(name, max_characters=180)
+            or "No character in this chat"
+        )
+        for selector, copy in (
+            ("#console-character-name", name_copy),
+            ("#console-character-reaction-state", _reaction_caption(manual_label)),
+        ):
+            try:
+                widget = self.query_one(selector, Static)
+            except QueryError:
+                continue
+            if widget.content != copy:
+                # TASK-35970: the name caption is a hidden seam that is never
+                # displayed; its new copy needs no layout. The painter's
+                # first write of a session lands on its first send.
+                widget.update(copy, layout=widget.display)
+
+    @staticmethod
+    def character_avatar_spec_is_blank(spec: dict | None) -> bool:
+        """Whether ``spec`` builds the hidden blank: no character, no image.
+
+        Args:
+            spec: The cached avatar spec, or None.
+
+        Returns:
+            True when the screen's avatar builder mounts the zero-size,
+            display-none ``#console-character-avatar-empty`` Static.
+        """
+        if spec and spec.get("character_id") is not None:
+            return False
+        return not spec or (
+            spec.get("pil") is None
+            and spec.get("pixels") is None
+            and not spec.get("animation_bytes")
+        )
+
+    @staticmethod
+    def _avatar_holder_shows_blank(holder: Widget) -> bool:
+        """Whether ``holder``'s one child is the hidden no-character blank."""
+
+        children = list(holder.children)
+        if len(children) != 1:
+            return False
+        child = children[0]
+        return (
+            isinstance(child, Static)
+            and child.id == "console-character-avatar-empty"
+            and not child.display
+            and isinstance(child.content, str)
+            and not child.content
+        )
+
     async def replace_character_avatar_widget(
         self,
         widget_builder: Callable[[], Widget],
         *,
         is_current: Callable[[], bool],
+        keep_blank: bool = False,
     ) -> bool:
-        """Serialize one freshness-fenced replacement of the avatar child."""
+        """Serialize one freshness-fenced replacement of the avatar child.
+
+        Args:
+            widget_builder: Builds the new avatar child.
+            is_current: Whether this replacement is still the latest one.
+            keep_blank: The new child would be the hidden no-character blank
+                (``character_avatar_spec_is_blank``). With that blank already
+                mounted, keep it: with no character, every expression change
+                of a run re-mounted it, a whole-screen layout for a widget
+                that paints nothing (TASK-33620.15.7). Decided under the lock,
+                so an in-flight replacement that removes the blank first is
+                seen, and the blank is mounted again.
+
+        Returns:
+            True when the holder shows this replacement's child.
+        """
 
         async with self._character_avatar_mount_lock:
             if not is_current() or not self.is_mounted:
@@ -1573,7 +1898,10 @@ class ConsoleLeftRail(Vertical):
                 holder = self.query_one("#console-character-avatar", ClickableAvatarBox)
             except (NoMatches, QueryError):
                 return False
-            await holder.remove_children()
+            if keep_blank and self._avatar_holder_shows_blank(holder):
+                return True
+            # TASK-34982: the poll's sync reaches this in its timer's task.
+            await finish_removal(holder.remove_children())
             if not is_current() or not holder.is_mounted:
                 return False
             widget = widget_builder()
@@ -1583,7 +1911,7 @@ class ConsoleLeftRail(Vertical):
             if is_current():
                 return True
             if widget.parent is holder:
-                await widget.remove()
+                await finish_removal(widget.remove())
             return False
 
     def _snapshot_outer_viewport_height(self) -> int:
@@ -1801,10 +2129,35 @@ class ConsoleLeftRail(Vertical):
             if self._outer_hint_exists and hint.display and before_end
             else ""
         )
-        if text == self._outer_hint_text and str(hint.renderable) == text:
+        self._paint_outer_hint(hint, text)
+
+    @staticmethod
+    def _paint_outer_hint(hint: Static, text: str) -> None:
+        """Write the fold copy only when it actually changes, without layout.
+
+        TASK-21244: the left rail's copy of the TASK-21117 right-rail fix.
+        This is the rail's ONLY text writer for the hint slot, so the
+        unchanged check can read the live widget's own content rather than
+        a shadow copy held on the rail -- the shadow (``_outer_hint_text``)
+        this method replaces required its own invalidation at every writer,
+        and its dual check (shadow AND live renderable) was the shape
+        TASK-21117's AC3 forbade on the right rail. Here too the display
+        toggles travel through ``_apply_allocation_state``'s full
+        reconcile, never through this copy path.
+
+        ``layout=False`` because this slot's height is pinned to exactly
+        one row by INLINE styles at compose time (``min_height = 1`` /
+        ``max_height = 1``, which beat every stylesheet rule -- the
+        lessons-textual.md note that the pin may not live in a sheet), so
+        its copy can never resize it; the default ``Static.update`` would
+        schedule a view layout for a one-row repaint (the measured
+        two-extra-screen-layout-passes trap TASK-21117 recorded).
+        """
+
+        current = hint.content
+        if isinstance(current, str) and current == text:
             return
-        self._outer_hint_text = text
-        hint.update(text)
+        hint.update(text, layout=False)
 
     def _queue_pending_active_reveal(self) -> None:
         """Queue one deliberate reveal after complete geometry is committed."""
@@ -2207,11 +2560,7 @@ class ConsoleLeftRail(Vertical):
                 markup=False,
             )
             reaction_state = Static(
-                (
-                    f"Reaction: {self._manual_reaction_label} (manual)"
-                    if self._manual_reaction_label
-                    else "Reaction: Automatic"
-                ),
+                _reaction_caption(self._manual_reaction_label),
                 id="console-character-reaction-state",
                 markup=False,
             )
@@ -2229,9 +2578,10 @@ class ConsoleLeftRail(Vertical):
                     # Avatar painting is independent of the browser's data
                     # refresh/recompose lifecycle.  Keep its holder and
                     # private caption outside that replaceable subtree.
+                    character_identity,
                     avatar_frame,
                     character_name,
-                    character_identity,
+                    PortraitRadio(),
                     reaction_state,
                     reaction_button,
                     ConsoleCharacterContext(
@@ -2243,6 +2593,7 @@ class ConsoleLeftRail(Vertical):
                 character_content = Vertical(
                     avatar_frame,
                     character_name,
+                    PortraitRadio(),
                     reaction_state,
                     reaction_button,
                     Static("No character chats yet", markup=False),
@@ -2261,8 +2612,8 @@ class ConsoleLeftRail(Vertical):
                 owner=self,
             )
 
-            # Model (provider/model readout lines plus a
-            # Configure shortcut into the Console session settings).
+            # Model (sampling readout lines plus "Change  Alt+M", which
+            # opens Switch model, TASK-33004.7).
             yield self._section_header(
                 "model",
                 rail_state.model_open,
@@ -2273,9 +2624,6 @@ class ConsoleLeftRail(Vertical):
             # TASK-32338: structured fields on the summary state replace
             # regex-parsing of the formatted sampling_row (which rendered a
             # silent em-dash whenever the copy's wording shifted).
-            temperature_value = summary_state.temperature or "—"
-            max_tokens_value = summary_state.max_tokens or "—"
-
             # TASK-23196: the Provider and Model rows that stood here were
             # the third simultaneous rendering of the same two values -- the
             # persistent status bar and the Inspector's run recipe both
@@ -2283,46 +2631,42 @@ class ConsoleLeftRail(Vertical):
             # width where this rail is shown at all (below 100 columns the
             # rail force-collapses). This was the copy that cost scarce
             # vertical space, so it is the copy that went. What remains is
-            # what is NOT duplicated: the sampling parameters, the
-            # system-prompt row, and Configure.
-            model_rows = (
+            # what is NOT duplicated: the sampling parameters (Streaming
+            # back since TASK-33004.7, task-338), the system-prompt row, and
+            # the Change action.
+            model_rows = tuple(
                 Horizontal(
                     Static(
-                        "Temperature",
+                        label,
                         classes="console-model-section-label",
                         markup=False,
                     ),
                     Static(
-                        temperature_value,
+                        value or "—",
                         classes="console-model-section-value",
                         markup=False,
                     ),
-                    id="console-model-section-temperature",
+                    id=f"console-model-section-{row_id}",
                     classes="console-model-section-line",
-                ),
-                Horizontal(
-                    Static(
-                        "Max tokens",
-                        classes="console-model-section-label",
-                        markup=False,
-                    ),
-                    Static(
-                        max_tokens_value,
-                        classes="console-model-section-value",
-                        markup=False,
-                    ),
-                    id="console-model-section-max-tokens",
-                    classes="console-model-section-line",
-                ),
+                )
+                for row_id, label, value in (
+                    ("temperature", "Temperature", summary_state.temperature),
+                    ("max-tokens", "Max tokens", summary_state.max_tokens),
+                    ("streaming", "Streaming", summary_state.streaming),
+                )
             )
+            # TASK-33005.3: the readiness word, always (red only when blocked).
             readiness = (summary_state.readiness_label or "").strip()
             recovery = Static(
-                readiness or "",
+                readiness,
                 id="console-model-section-recovery",
-                classes="console-model-section-recovery",
                 markup=False,
             )
-            recovery.styles.display = "none"
+            recovery.styles.display = "block" if readiness else "none"
+            recovery.set_class(
+                getattr(summary_state.readiness, "operability", "") == "not_ready",
+                "conversation-attention-error",
+            )
             generation_recovery = Vertical(
                 Static(
                     "Not saved: generation settings",
@@ -2350,6 +2694,17 @@ class ConsoleLeftRail(Vertical):
                 ),
                 id="console-context-recovery-row",
             )
+            mixin_recovery = Vertical(
+                Static("Not saved: mix-in choices", markup=False),
+                Button(
+                    "Retry save",
+                    id=CONSOLE_RETRY_PROMPT_MIXINS_ID,
+                    classes="console-workspace-action",
+                    compact=True,
+                ),
+                id="console-mixin-recovery-row",
+            )
+            mixin_recovery.styles.display = "none"
             default_recovery = Vertical(
                 Static("", id="console-default-recovery-copy", markup=False),
                 Button(
@@ -2394,13 +2749,14 @@ class ConsoleLeftRail(Vertical):
             system_line.styles.text_wrap = "nowrap"
             system_line.styles.text_overflow = "ellipsis"
             system_line.set_class(self._system_line_dim, "console-rail-system-line-dim")
+            # The id predates the label; rail tests key on it.
             configure = Button(
-                "Configure",
+                "Change  Alt+M",
                 id="console-model-section-configure",
                 classes="console-workspace-action",
                 compact=True,
             )
-            configure.tooltip = "Configure Console session settings"
+            configure.tooltip = "Switch model: this chat's provider·model pair (Alt+M)"
             model_body = self._section_body(
                 "model",
                 rail_state.model_open,
@@ -2408,6 +2764,7 @@ class ConsoleLeftRail(Vertical):
                 recovery,
                 generation_recovery,
                 context_recovery,
+                mixin_recovery,
                 default_recovery,
                 system_line,
                 configure,
@@ -2494,8 +2851,17 @@ class ConsoleLeftRail(Vertical):
                 steering_bar,
                 back_button,
                 full_log_button,
-                *([Button("Progress: 0 queued", id="console-agent-progress", compact=True)]
-                  if self._open_agent_progress is not None else []),
+                *(
+                    [
+                        Button(
+                            "Progress: 0 queued",
+                            id="console-agent-progress",
+                            compact=True,
+                        )
+                    ]
+                    if self._open_agent_progress is not None
+                    else []
+                ),
                 classes="console-agent-section",
             )
             yield _ContextBoundedSection(
@@ -2545,28 +2911,23 @@ class ConsoleLeftRail(Vertical):
             self._progress_timer.stop()
 
     def _sync_progress_count(self) -> None:
-        try:
-            progress = self.query_one("#console-agent-progress", Button)
-        except NoMatches:
-            # A queued tick can outlive the descendants during recomposition.
-            return
         count, counts = (
             self._agent_progress_state() if self._agent_progress_state else (0, {})
         )
-        progress.label = f"Progress: {count} queued"
+        for progress in self.query("#console-agent-progress").results(Button):
+            progress.label = f"Progress: {count} queued"
         if counts != self._progress_counts:
             if self._refresh_progress_navigation is not None:
                 self._refresh_progress_navigation()
             self._progress_counts = counts
 
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Catch this rail's own section-toggle buttons; let everything else bubble.
 
-        Every other button inside this rail's subtree (Configure, the
-        agent drill-down Back/View-full-log buttons, the rail collapse
-        button) has a handler whose body reaches beyond this rail -- the
-        Console settings modal, the agent run-log viewer, a screen-wide
+        Every other button inside this rail's subtree (the Model section's
+        Change, the agent drill-down Back/View-full-log buttons, the rail
+        collapse button) has a handler whose body reaches beyond this rail --
+        Switch model, the agent run-log viewer, a screen-wide
         chat-UI sync, or Console rail preference persistence that also
         drives the Inspector rail. Those stay on ``ChatScreen`` and keep
         working unchanged: this method does not stop or otherwise touch
@@ -2579,7 +2940,10 @@ class ConsoleLeftRail(Vertical):
                 consulted here.
         """
         button_id = event.button.id or ""
-        if button_id == "console-agent-progress" and self._open_agent_progress is not None:
+        if (
+            button_id == "console-agent-progress"
+            and self._open_agent_progress is not None
+        ):
             event.stop()
             self._open_agent_progress()
             return
@@ -2611,6 +2975,14 @@ class ConsoleLeftRail(Vertical):
             opened = not header.open
         self.post_message(self.SectionToggled(section_id=section_id, opened=opened))
         self.call_after_refresh(self._restore_section_toggle_focus, button_id)
+
+    def _character_render_settled(self) -> None:
+        """Measure the opened Character section once its render has mounted."""
+
+        # A reopen before an earlier render settled has one still mounting.
+        self._character_renders_pending = max(0, self._character_renders_pending - 1)
+        if not self._character_renders_pending and self.is_mounted:
+            self.request_allocation_reconcile()
 
     def _restore_section_toggle_focus(self, button_id: str) -> None:
         """Retain pointer focus after the toggle's layout reconciliation."""
@@ -2702,6 +3074,23 @@ class ConsoleLeftRail(Vertical):
         # deliberately preserves scroll state while hidden, so reopening can
         # clamp the prior local offset against the newly measured geometry.
         if section_open:
+            if section_id == "character" and not body.display:
+                # TASK-35970: a collapsed browser kept its newest snapshot
+                # unrendered; start that render before the body shows, and
+                # hold allocation passes until it has mounted. TASK-38698:
+                # hold paints too, or a screen tick already woken in this
+                # loop pass paints the old rows before the render's task runs.
+                for browser in body.query(ConsoleCharacterContext):
+                    release = hold_paints(self.app)
+
+                    def rendered(release: Callable[[], None] = release) -> None:
+                        release()
+                        self._character_render_settled()
+
+                    if browser.render_deferred(on_rendered=rendered):
+                        self._character_renders_pending += 1
+                    else:
+                        release()
             body.styles.display = "block"
             bounded.set_presented(True)
         else:

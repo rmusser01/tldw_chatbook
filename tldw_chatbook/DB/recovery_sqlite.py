@@ -1,16 +1,83 @@
-"""Shared checks for literal, installed recovery SQLite call sites.
+"""Shared declarations and checks for literal, installed recovery SQLite call sites.
 
 These helpers neither choose an authority nor open/copy a database. Each owner
 retains its statically qualified private-SQLite calls and exact schema policy.
 """
 
-from contextlib import contextmanager
-from pathlib import Path
 import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
 from threading import Event
-from typing import Callable, Iterator
+from typing import Mapping
 
-from tldw_chatbook.Backup_Recovery.models import StorageItem
+from tldw_chatbook.Backup_Recovery.models import SchemaPolicy, StorageItem
+
+
+@dataclass(frozen=True)
+class _SQLiteDeclaration:
+    owner_id: str
+    setting_name: str | None
+    leaf: str
+    versions: tuple[int, ...]
+    schemas: tuple[tuple[int, tuple[str, ...]], ...]
+    dependencies: tuple[str, ...] = ()
+    activation_required: bool = True
+    optional_default: bool = False
+
+    def discover(self, config: Mapping[str, object]) -> tuple[StorageItem, ...]:
+        # Only backup discovery needs the installed catalogs and path policy.
+        from tldw_chatbook.DB.recovery_operations import _discover_sqlite_declaration
+
+        return _discover_sqlite_declaration(self, config)
+
+    def schema_policy(self) -> SchemaPolicy:
+        return SchemaPolicy(self.owner_id, self.versions, self.schemas, ())
+
+    def relocate(self, candidate: Path, mapping: Mapping[str, Path]) -> None:
+        """Validate immutable historical bytes, granting no execution authority.
+
+        Historical IDs, leases, pending states and paths are evidence, not local
+        claims. Staged restore and the durable activation ledger (tasks17/20/21)
+        own fresh local identities and reviewed bindings; this method never
+        starts a runtime constructor or rewrites history to look locally approved.
+        """
+        issues = self.validate(candidate)
+        if issues:
+            raise ValueError(issues[0])
+
+
+_STATISTICS = {
+    ("table", name, name, f"CREATE TABLE {name}({','.join(columns)})"): (
+        name,
+        tuple((i, col, "", 0, None, 0, 0) for i, col in enumerate(columns)),
+        (),
+    )
+    for name, columns in (
+        ("sqlite_stat1", ("tbl", "idx", "stat")),
+        ("sqlite_stat4", ("tbl", "idx", "neq", "nlt", "ndlt", "sample")),
+    )
+}
+
+
+def _split_statistics(rows):
+    """Separate only SQLite's exact engine-produced statistics table forms."""
+    stats = tuple(row for row in rows if row in _STATISTICS)
+    if len(stats) == 1 and stats[0][1] == "sqlite_stat4":
+        raise ValueError("unsupported_schema")
+    return tuple(row for row in rows if row not in _STATISTICS), stats
+
+
+def _statistics_metadata(metadata, stats):
+    if not stats:
+        return metadata
+    return tuple(
+        sorted(
+            (*metadata, *(_STATISTICS[row] for row in stats)),
+            key=lambda item: (len(item), item[0]),
+        )
+    )
 
 
 def _validate_sqlite(
@@ -19,6 +86,7 @@ def _validate_sqlite(
     schemas: tuple[tuple[int, tuple[str, ...]], ...],
     *,
     version_query: str = "PRAGMA user_version",
+    allow_statistics: bool = False,
 ) -> tuple[str, ...]:
     from tldw_chatbook.Backup_Recovery.sqlite_validation import (
         _canvas_payload_issues,
@@ -38,7 +106,10 @@ def _validate_sqlite(
             restrictions = _restrict_connection(connection)
     else:
         connection.execute("PRAGMA trusted_schema=OFF")
-    actual = tuple(row[3] for row in _catalog(connection) if row[3] is not None)
+    catalog = _catalog(connection)
+    if allow_statistics:
+        catalog, _stats = _split_statistics(catalog)
+    actual = tuple(row[3] for row in catalog if row[3] is not None)
     matched = tuple(known for known, schema in schemas if actual == schema)
     if not matched:
         return ("unsupported_schema",)

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+import unicodedata
+from types import SimpleNamespace
+from typing import Any, Callable, Mapping
 
 from ..runtime_policy.types import PolicyDeniedError
 from ..Utils.NotificationHelper import show_notification
@@ -23,6 +25,7 @@ class NotificationDispatchService:
         self,
         *,
         app: Any = None,
+        notify: Callable[..., Any] | None = None,
         category: str,
         title: str,
         message: str,
@@ -33,7 +36,11 @@ class NotificationDispatchService:
         payload: Mapping[str, Any] | None = None,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Write the local inbox row, then attempt transient delivery."""
+        """Write the local inbox row, then attempt transient delivery.
+
+        ``notify`` is the app's bound ``notify``, for a caller that holds only
+        its toast (ADR-250); ``app`` is for one that still holds the app.
+        """
         self._enforce_dispatch_allowed()
         settings = self._delivery_settings(category=category)
         if not bool(settings.get("enabled", True)):
@@ -59,6 +66,8 @@ class NotificationDispatchService:
                 source_entity_id=source_entity_id,
                 payload=payload,
             )
+        if app is None and notify is not None:
+            app = SimpleNamespace(notify=notify)
         if app is not None and bool(settings.get("toast_enabled", True)):
             self._try_transient_delivery(
                 app=app,
@@ -156,10 +165,22 @@ class NotificationDispatchService:
         severity: str,
         timeout: float | None,
     ) -> None:
-        display_message = f"{title}: {message}" if title else message
+        # The inbox shows the message without its title, so some messages open
+        # with the title; those are the whole toast (TASK-43108). "Checked 4
+        # sources" does not open with the title "Check".
+        # A letter, mark or number right after it continues the word.
+        after_title = message[len(title):len(title) + 1]
+        longer_word = after_title and unicodedata.category(after_title)[0] in "LMN"
+        if not title or (message.startswith(title) and not longer_word):
+            display_message = message
+        else:
+            display_message = f"{title}: {message}"
         try:
             show_notification(app, display_message, severity=severity, timeout=timeout)
         except Exception:
             notify = getattr(app, "notify", None)
             if callable(notify):
-                notify(display_message, severity=severity, timeout=timeout)
+                # Runtime text, never markup (TASK-34803): see the helper.
+                notify(
+                    display_message, severity=severity, timeout=timeout,
+                    markup=False)

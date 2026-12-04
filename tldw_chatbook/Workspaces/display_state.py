@@ -302,6 +302,43 @@ class LibraryWorkspaceDepthState:
     recovery_copy: str = ""
 
 
+#: TASK-36571.1: the workspace labels ``build_console_workspace_state`` gives
+#: a missing or unreadable registry, and a registry with no active workspace.
+CONSOLE_WORKSPACE_LABEL_UNAVAILABLE = "No workspace selected"
+CONSOLE_WORKSPACE_LABEL_LOCAL_DEFAULT = "Workspace: Local Default"
+
+
+def _console_active_workspace_label(active_workspace: WorkspaceRecord) -> str:
+    return f"Workspace: {active_workspace.name}"
+
+
+def console_workspace_label(registry_service: Any) -> str:
+    """Return ``build_console_workspace_state``'s workspace label alone.
+
+    TASK-36571.1: the label depends only on the registry's active workspace,
+    so the surfaces that show nothing else of the build (the rail badge and
+    the Inspector's conversation rows) read it with one display read instead
+    of the whole Conversations browser build. A raised read gets the
+    build's unreadable-registry label; the build logs that failure.
+
+    Args:
+        registry_service: The same registry service (or display-read view)
+            the build reads.
+
+    Returns:
+        The label the build would show for this registry right now.
+    """
+    if registry_service is None:
+        return CONSOLE_WORKSPACE_LABEL_UNAVAILABLE
+    try:
+        active_workspace = registry_service.get_active_workspace()
+    except Exception:  # noqa: BLE001 - the build's degraded label; it logs.
+        return CONSOLE_WORKSPACE_LABEL_UNAVAILABLE
+    if active_workspace is None:
+        return CONSOLE_WORKSPACE_LABEL_LOCAL_DEFAULT
+    return _console_active_workspace_label(active_workspace)
+
+
 def build_console_workspace_state(
     *,
     registry_service: Any,
@@ -348,7 +385,7 @@ def build_console_workspace_state(
         acp_state = _acp_handoff_state(acp_handoff_state)
         return ConsoleWorkspaceContextState(
             heading="Convos & Workspaces",
-            workspace_label="No workspace selected",
+            workspace_label=CONSOLE_WORKSPACE_LABEL_UNAVAILABLE,
             workspace_name="",
             scope_label=scope_label,
             scope_detail=scope_detail,
@@ -384,7 +421,7 @@ def build_console_workspace_state(
         acp_state = _acp_handoff_state(acp_handoff_state)
         return ConsoleWorkspaceContextState(
             heading="Convos & Workspaces",
-            workspace_label="No workspace selected",
+            workspace_label=CONSOLE_WORKSPACE_LABEL_UNAVAILABLE,
             workspace_name="",
             scope_label=scope_label,
             scope_detail=scope_detail,
@@ -417,7 +454,7 @@ def build_console_workspace_state(
         acp_state = _acp_handoff_state(acp_handoff_state)
         return ConsoleWorkspaceContextState(
             heading="Convos & Workspaces",
-            workspace_label="Workspace: Local Default",
+            workspace_label=CONSOLE_WORKSPACE_LABEL_LOCAL_DEFAULT,
             workspace_name="Local Default",
             scope_label=scope_label,
             scope_detail=scope_detail,
@@ -471,7 +508,7 @@ def build_console_workspace_state(
     acp_state = _acp_handoff_state(acp_handoff_state)
     return ConsoleWorkspaceContextState(
         heading="Convos & Workspaces",
-        workspace_label=f"Workspace: {active_workspace.name}",
+        workspace_label=_console_active_workspace_label(active_workspace),
         workspace_name=active_workspace.name,
         active_workspace_id=str(active_workspace.workspace_id),
         workspace_id=active_workspace.workspace_id,
@@ -606,6 +643,12 @@ def build_library_workspace_depth_state(
 
     workspace_name_cache: dict[str, str] = {}
     rows: list[LibraryWorkspaceSourceRow] = []
+    # TASK-34000.24: resolved BEFORE the row loop so every row's recovery
+    # copy names the workspace the same way the panel heading does.
+    workspace_display_name = library_workspace_display_name(active_workspace)
+    row_workspace_name = (
+        "" if workspace_display_name == NAMELESS_WORKSPACE_LABEL else workspace_display_name
+    )
     for source_type, records in source_records.items():
         for record in records:
             row = _library_workspace_source_row(
@@ -614,14 +657,10 @@ def build_library_workspace_depth_state(
                 source_type,
                 record,
                 workspace_name_cache,
+                active_workspace_name=row_workspace_name,
             )
             if row is not None:
                 rows.append(row)
-    workspace_display_name = (
-        "Local Default"
-        if active_workspace.workspace_id == DEFAULT_WORKSPACE_ID
-        else active_workspace.name
-    )
     if not rows:
         return LibraryWorkspaceDepthState(
             heading="Workspaces",
@@ -905,12 +944,43 @@ def _library_source_rows_without_workspace(
     return tuple(rows)
 
 
+#: What a workspace with no name is called in user-facing copy (fix round 1,
+#: M-5): a plain phrase, never the raw id. ``build_library_workspace_depth_
+#: state`` hands the eligibility copy ``""`` for such a record so the shared
+#: sentence reads "into the active workspace", not "into the the active
+#: workspace workspace".
+NAMELESS_WORKSPACE_LABEL = "the active workspace"
+
+
+def library_workspace_display_name(workspace: WorkspaceRecord) -> str:
+    """The name the Library shows for a workspace (TASK-34000.24).
+
+    The built-in default is "Local Default" everywhere the Library names it
+    (the depth-state heading, the hand-off receipts, the shared refusal
+    copy); any other workspace is its own ``name``. Hoisted from the depth
+    state builder so the link-on-use seam imports the rule instead of
+    copying it. Never the raw id: a nameless record is called
+    ``NAMELESS_WORKSPACE_LABEL``.
+
+    Args:
+        workspace: The workspace record.
+
+    Returns:
+        The display name.
+    """
+    if workspace.workspace_id == DEFAULT_WORKSPACE_ID:
+        return "Local Default"
+    return str(workspace.name or "").strip() or NAMELESS_WORKSPACE_LABEL
+
+
 def _library_workspace_source_row(
     registry_service: Any,
     active_workspace: WorkspaceRecord,
     source_type: str,
     record: Mapping[str, Any],
     workspace_name_cache: dict[str, str],
+    *,
+    active_workspace_name: str = "",
 ) -> LibraryWorkspaceSourceRow | None:
     item_type = _library_workspace_item_type(source_type)
     item_id = _library_source_record_id(record)
@@ -924,6 +994,7 @@ def _library_workspace_source_row(
         item_workspace_ids=workspace_ids,
         item_type=item_type,
         operation=WorkspaceOperation.STAGE_IN_CONSOLE,
+        active_workspace_name=active_workspace_name,
     )
     return LibraryWorkspaceSourceRow(
         item_type=item_type,
@@ -1007,12 +1078,21 @@ def library_item_context_handoff(
     return state.context_handoff_enabled, state.context_handoff_tooltip
 
 
-def _library_workspace_item_type(source_type: str) -> str:
+def library_workspace_item_type(source_type: str) -> str:
+    """Map a Library source type (``"notes"``, ``"media"``,
+    ``"conversations"``) onto the canonical membership item type.
+
+    Public since fix round 1 (I-2) so Search `u` uses this map rather than
+    its own copy.
+    """
     return {
         "notes": "note",
         "media": "media",
         "conversations": "conversation",
     }.get(source_type, source_type.rstrip("s") or "source")
+
+
+_library_workspace_item_type = library_workspace_item_type
 
 
 def _library_source_record_id(record: Mapping[str, Any]) -> str | None:
@@ -1247,3 +1327,26 @@ def _workspace_sync_label(active_workspace: WorkspaceRecord) -> str:
 
 def _plural(label: str, count: int) -> str:
     return label if count == 1 else f"{label}s"
+
+
+def normalized_console_workspace_id(
+    workspace_id: str | None, *, global_workspace_id: str
+) -> str:
+    """Fold the "no explicit workspace" sentinels onto one identity.
+
+    A Console session's default ``workspace_id`` (unset, or the explicit
+    ``CONSOLE_GLOBAL_WORKSPACE_ID`` sentinel) and the registry's built-in
+    Default workspace row (``DEFAULT_WORKSPACE_ID`` -- the resting state
+    ``ensure_default_workspace`` establishes at boot and switch seams, and
+    the id the read-only context resolution floors a missing active
+    workspace to, TASK-21118) are THE SAME state on two layers (task-15120
+    owner ruling, see ``_set_active_workspace_for_console_session``), not
+    two different workspaces that happen to share a session. Any comparison between a
+    session's ``workspace_id`` and a registry workspace id must normalize
+    through this before comparing, or an aligned "global"/Default session
+    reads as diverged purely because of which layer's spelling it carries.
+    """
+    normalized = str(workspace_id or "").strip()
+    if not normalized or normalized == global_workspace_id:
+        return DEFAULT_WORKSPACE_ID
+    return normalized

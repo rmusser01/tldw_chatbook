@@ -10,6 +10,7 @@ widgets to build and query successfully. The worker-thread generate path is
 exercised directly (off the Textual event loop, like the real `@work(thread=True)`
 callable is) with `run_generation` monkeypatched, so no backend is required.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -31,6 +32,7 @@ def _tiny_png_bytes() -> bytes:
     return buf.getvalue()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_demo_screen_lists_backends_and_generates(monkeypatch):
     from tldw_chatbook.Image_Generation.adapters.base import ImageGenResult
@@ -53,8 +55,6 @@ async def test_demo_screen_lists_backends_and_generates(monkeypatch):
         )
 
     monkeypatch.setattr(scr, "run_generation", fake_run_generation)
-
-    from textual.app import App
 
     # Load the consolidated widget CSS the real app loads (TASK-15450).
     from Tests.UI.consolidated_css import ConsolidatedCSSApp

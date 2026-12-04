@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import math
 import stat
+import sys
 import threading
 import time
 import uuid
@@ -22,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tldw_chatbook.Utils.platform_files import fcntl, os
 
+from . import bootstrap
 from .native_files import create_private_directory, flush_directory, pinned_directory
 from .native_platform import flush_file
 from .qualification import _qualified_identity, native_identity, qualified_for
@@ -66,6 +68,21 @@ _INTENT_LIMIT = 2 * _REGISTRY_LIMIT + 65536
 _INTENT_NAME = "registry.pending.json"
 _LOCK_POLL_INTERVAL_SECONDS = 0.01
 _local = threading.local()
+
+
+def _deleted_file_roots(registry: _Registry) -> set[Path]:
+    """TASK-42115's deleted file roots over a settled registry, else none.
+
+    While any remap is pending or proposed, every missing root stays strict.
+    """
+    from .effective_roots import deleted_file_roots
+
+    if any(entry.pending or entry.proposed for entry in registry.entries.values()):
+        return set()
+    return deleted_file_roots(
+        (root for entry in registry.entries.values() for root in entry.roots),
+        (entry.model_dump() for entry in registry.entries.values()),
+    )
 
 
 class Admission:
@@ -288,6 +305,7 @@ class Admission:
             os.close(fd)
 
     @staticmethod
+    @bootstrap.advances_admission_epoch
     def _write_new_record(parent: int, name: str, data: bytes) -> None:
         fd = os.open(
             name,
@@ -303,6 +321,7 @@ class Admission:
         finally:
             os.close(fd)
 
+    @bootstrap.advances_admission_epoch
     def _write(
         self, parent: int, registry: _Registry, *, initial: bool = False
     ) -> None:
@@ -385,7 +404,7 @@ class Admission:
                     (
                         "path:" + str(root),
                         "path:" + str(resolved),
-                        f"inode:{info.st_dev}:{info.st_ino}",
+                        bootstrap.inode_token(info),
                     )
                 )
         return result
@@ -416,29 +435,40 @@ class Admission:
                     profiles,
                 )
         tokens, missing = {}, {}
+        deleted = None
         for name, entry in registry.entries.items():
             roots = tuple(
                 Path(r) for r in entry.roots + entry.proposed if Path(r) not in omitted
             )
-            tokens[name] = set(entry.historical)
+            tokens[name] = bootstrap.identity_view(entry.historical)
             try:
                 if roots or not omitted.intersection(map(Path, entry.roots)):
                     # Malformed empty declarations remain invalid. Only a proved
                     # redundant alias contributes its unchanged history alone.
                     tokens[name].update(self._tokens(roots))
             except FileNotFoundError:
-                if recovery_journal is None:
-                    raise
+                if deleted is None:
+                    deleted = _deleted_file_roots(registry)
                 for root in roots:
                     try:
                         tokens[name].update(self._tokens((root,)))
                     except FileNotFoundError:
-                        missing.setdefault(root, set()).add(name)
+                        if recovery_journal is not None:
+                            # The journal proves the roots it moved first.
+                            missing.setdefault(root, set()).add(name)
+                        elif root not in deleted:
+                            raise
+                        # TASK-42115: a deleted file root holds nothing; its
+                        # history above still groups it.
         if recovery_journal is not None:
             from .replacement import _recovery_admission_aliases
 
             aliases = _recovery_admission_aliases(
-                recovery_journal, self.control_root, names, tuple(missing)
+                recovery_journal,
+                self.control_root,
+                names,
+                tuple(missing),
+                deleted=deleted or set(),
             )
             for root, (resolved, held) in aliases.items():
                 recovered = self._tokens(held) | {
@@ -488,27 +518,42 @@ class Admission:
         info = os.stat(root)
         if (
             "path:" + str(resolved) not in tokens
-            or f"inode:{info.st_dev}:{info.st_ino}" not in tokens
+            or bootstrap.inode_token(info) not in tokens
         ):
             raise AdmissionError("root_identity_unverified")
         return resolved, stat.S_ISDIR(info.st_mode)
 
-    def _publication_roots(self, roots, names, recovery_journal):
+    def _publication_roots(self, roots, names, recovery_journal, registry):
         """Retain selected publication scope across this session's native moves."""
         observed, missing = set(), []
+        deleted = None
         for root in roots:
             try:
                 observed.add(self._publication_root(root))
             except FileNotFoundError:
-                if recovery_journal is None:
+                if deleted is None:
+                    deleted = _deleted_file_roots(registry)
+                if recovery_journal is None and root not in deleted:
                     raise
                 missing.append(root)
-        if missing:
+        aliases = {}
+        if missing and recovery_journal is not None:
             from .replacement import _recovery_admission_aliases
 
+            # The journal proves the roots it moved first (TASK-42115).
             aliases = _recovery_admission_aliases(
-                recovery_journal, self.control_root, names, tuple(missing)
+                recovery_journal,
+                self.control_root,
+                names,
+                tuple(missing),
+                deleted=deleted,
             )
+        for root in missing:
+            if root not in aliases:
+                # TASK-42115: a deleted file root scopes exactly its own path,
+                # so it can be published again.
+                observed.add((root.parent.resolve(strict=True) / root.name, False))
+        if aliases:
             for resolved, held in aliases.values():
                 kinds = [self._publication_root(path)[1] for path in held]
                 # If a replacement changes kind, neither version can widen an
@@ -531,8 +576,13 @@ class Admission:
                 if registry.entries[namespace].roots != [str(r) for r in roots]:
                     raise AdmissionError("remap_required")
                 return
+            from .effective_roots import file_root_tokens
+
+            # TASK-42115: a file root also records the folder it sits in, so a
+            # later deletion is told apart from a missing folder.
             registry.entries[namespace] = _Entry(
-                roots=[str(r) for r in roots], historical=sorted(tokens)
+                roots=[str(r) for r in roots],
+                historical=sorted(tokens | file_root_tokens(roots)),
             )
             group = self._groups(registry, (namespace,))
             with ExitStack() as stack:
@@ -731,6 +781,7 @@ class Admission:
                             self._effective_publication_roots(current, group, recovery_journal),
                             names,
                             recovery_journal,
+                            current,
                         ),
                     )
                     try:
@@ -784,13 +835,39 @@ class Admission:
                 fcntl.flock(registry_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 return False
-            registry = self._read(parent)
-            group = self._groups(registry, names)
-            if any(registry.entries[name].pending for name in group):
-                raise AdmissionError("remap_recovery_required")
+            from . import storage_admission as storage
+
+            hold = storage._ordinary_hold(self)
+            key = ("pause", names, str(bootstrap.effective_config_path()))
+            before = storage._derived_before(hold, key)
+            stock = _pause_metadata_current(self)
+            reused, group = (
+                storage._derived_reuse(hold, key, before) if stock else (False, None)
+            )
+            stock = stock and _pause_metadata_current(self)
+            if not stock:
+                reused = False
+                storage._note_derived(hold, key, None, None, before)
+            if not reused:
+                registry = self._read(parent)
+                group = self._groups(registry, names)
+                if any(registry.entries[name].pending for name in group):
+                    raise AdmissionError("remap_recovery_required")
             previous = self._observed_groups.setdefault(names, group)
             if previous != group:
                 raise AdmissionError("admission_scope_changed")
+            if not reused:
+                evidence = storage._metadata_evidence(
+                    hold,
+                    registry={
+                        name: row.model_dump() for name, row in registry.entries.items()
+                    },
+                )
+                storage._note_derived(
+                    hold, key,
+                    evidence if stock and _pause_metadata_current(self) else None,
+                    group, before,
+                )
             contended = False
             for name in group:
                 fd = self._open(parent, self._key(name, "gate"), os.O_RDWR)
@@ -920,3 +997,92 @@ class Admission:
                         None,
                     )
                     self._write(parent, registry)
+
+
+# One direct stock-query witness. No native result or permission is retained.
+_ORDINARY_PAUSE_REQUEST_BINDING = (
+    sys.modules[__name__],
+    Admission,
+    Admission.pause_requested,
+    Admission.pause_requested.__code__,
+    Admission.pause_requested.__globals__,
+    Admission.pause_requested.__defaults__,
+    Admission.pause_requested.__kwdefaults__,
+    Admission.pause_requested.__closure__,
+    vars(Admission).get("__getattribute__"),
+    vars(Admission).get("__dict__"),
+)
+
+
+def _pause_metadata_current(authority):
+    """Decline optional metadata reuse when its original readers changed."""
+    if any(owner.get(name) is not value for owner, name, value in _PAUSE_METADATA_BINDINGS):
+        return False
+    for cls, lookup, dictionary in _PAUSE_METADATA_CLASSES:
+        if (vars(cls).get("__getattribute__") is not lookup
+                or vars(cls).get("__dict__") is not dictionary):
+            return False
+    if type(authority) is not _PAUSE_METADATA_BINDINGS[0][2]:
+        return False
+    values = vars(authority)
+    if type(values) is not dict or any(
+        name in values for name in ("_read", "_read_intent", "_groups", "_tokens", "_open")
+    ):
+        return False
+    for module, namespace, filename, spec, origin in _PAUSE_METADATA_MODULES:
+        if (sys.modules.get(namespace["__name__"]) is not module
+                or vars(module) is not namespace or namespace.get("__file__") != filename
+                or namespace.get("__spec__") is not spec or getattr(spec, "origin", None) != origin):
+            return False
+    for owner, name, descriptor, original, code, namespace, defaults, keywords, items, closure, values in _PAUSE_METADATA_READERS:
+        if (owner.get(name) is not descriptor or original.__code__ is not code
+                or original.__globals__ is not namespace or original.__defaults__ is not defaults
+                or original.__kwdefaults__ is not keywords or original.__closure__ is not closure
+                or keywords is not None and (len(keywords) != len(items)
+                    or any(key not in keywords or keywords[key] is not value for key, value in items))
+                or any(cell.cell_contents is not value for cell, value in values)):
+            return False
+    return True
+
+
+# Exact readers skipped by this owner's optional derivation; no native authority.
+_PAUSE_METADATA_BINDINGS = (
+    (globals(), "Admission", Admission),
+    (globals(), "bootstrap", bootstrap),
+    (globals(), "_Registry", _Registry),
+    (globals(), "_WriteIntent", _WriteIntent),
+    (globals(), "_Entry", _Entry),
+)
+_PAUSE_METADATA_CLASSES = tuple(
+    (cls, vars(cls).get("__getattribute__"), vars(cls).get("__dict__"))
+    for cls in (Admission,)
+)
+_PAUSE_METADATA_READERS = tuple(
+    (row_owner, row_name, descriptor, function, function.__code__, function.__globals__,
+     function.__defaults__, function.__kwdefaults__, tuple((function.__kwdefaults__ or {}).items()),
+     function.__closure__, tuple((cell, cell.cell_contents) for cell in function.__closure__ or ()))
+    for owner, names in (
+        (vars(Admission), ("_read", "_read_intent", "_groups", "_tokens", "_open")),
+        (globals(), ("pinned_directory", "_pause_metadata_current")),
+        (vars(bootstrap), (
+            "_records", "_control_records", "_registry", "_registry_read_lock",
+            "pinned_directory", "_read", "_strings", "_paths", "_key",
+            "_activation_witness", "_validate_ancestry_record",
+            "_open_verified_parent", "_native_close",
+            "effective_roots", "identity_view", "inode_token", "inode_token_for",
+        )),
+    )
+    for name in names
+    for original in (owner[name],)
+    for callback in (original.__func__ if type(original) is staticmethod else original,)
+    for row_owner, row_name, descriptor, function in (
+        (owner, name, original, callback),
+        *(((vars(callback), "__wrapped__", callback.__wrapped__, callback.__wrapped__),)
+          if hasattr(callback, "__wrapped__") else ()),
+    )
+)
+_PAUSE_METADATA_MODULES = tuple(
+    (module, vars(module), module.__file__, module.__spec__, getattr(module.__spec__, "origin", None))
+    for name in dict.fromkeys(row[5]["__name__"] for row in _PAUSE_METADATA_READERS)
+    for module in (sys.modules[name],)
+)

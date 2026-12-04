@@ -3,6 +3,7 @@
 Mirrors settings_appearance_defaults.py: pure functions over a config
 mapping so they unit-test without an app.
 """
+
 from __future__ import annotations
 
 import os
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ...Utils.path_validation import validate_path_simple
-from .settings_config_models import SettingsValidationResult
+from ...state.settings_config_models import SettingsValidationResult
 
 _TRUE_STRINGS = frozenset({"true", "1", "on"})
 _FALSE_STRINGS = frozenset({"false", "0", "no", "off"})
@@ -58,8 +59,15 @@ def load_network_tls(app_config: Mapping[str, Any]) -> SettingsNetworkTLS:
             return SettingsNetworkTLS("verify", raw=value)
         if lowered in _FALSE_STRINGS:
             return SettingsNetworkTLS("off", raw=value)
-        path = Path(value.strip()).expanduser()
-        if path.is_file():
+        try:
+            path = Path(value.strip()).expanduser()
+            found = path.is_file()
+        except (OSError, RuntimeError, ValueError):
+            # An unsearchable directory or over-long name (OSError), an unknown
+            # ~user (RuntimeError) or a NUL in it (ValueError). Settings' rail
+            # loads this value, so raising would take the whole screen down.
+            found = False
+        if found:
             return SettingsNetworkTLS("custom-ca", ca_bundle_path=str(path), raw=value)
         return SettingsNetworkTLS("invalid", ca_bundle_path=value.strip(), raw=value)
     return SettingsNetworkTLS("invalid", raw=value)
@@ -86,17 +94,14 @@ def validate_network_tls(values: SettingsNetworkTLS) -> SettingsValidationResult
             return SettingsValidationResult(
                 False, "Custom CA bundle requires a file path."
             )
-        path = Path(raw).expanduser()
         try:
             # Shared path validator (traversal/security checks) rather than
             # raw filesystem probes (qodo PR #2223, findings 3 and 6).
-            path = validate_path_simple(path, require_exists=True)
-        except (ValueError, OSError) as exc:
+            path = validate_path_simple(Path(raw).expanduser(), require_exists=True)
+        except (ValueError, OSError, RuntimeError) as exc:  # expanduser: RuntimeError
             return SettingsValidationResult(False, f"CA bundle path invalid: {exc}")
         if not path.is_file():
-            return SettingsValidationResult(
-                False, f"CA bundle file not found: {path}"
-            )
+            return SettingsValidationResult(False, f"CA bundle file not found: {path}")
         if not os.access(path, os.R_OK):
             return SettingsValidationResult(
                 False, f"CA bundle file is not readable: {path}"

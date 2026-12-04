@@ -6,6 +6,7 @@ from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 def _first_use_child(root, mode):
     import os
+    import signal
     import threading
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -64,6 +65,7 @@ def _first_use_child(root, mode):
             if mode == "fork":
                 pid = os.fork()
                 if pid == 0:
+                    signal.alarm(60)  # never outlive a killed parent (TASK-41030)
                     try:
                         storage.acquire_storage(selected)
                     except storage.bootstrap.RecoveryRequired as error:

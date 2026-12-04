@@ -13,6 +13,15 @@ from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentTraceRequestFact
 from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
 from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
 
+# The Console bridge reads the tool gates through config, which keeps the
+# collection-time profile only (TASK-41508; RecoveryRequired otherwise).
+# TASK-42155: every controller a test or its rig builds is shut down at
+# teardown (Tests/Chat/conftest.py).
+pytestmark = [
+    pytest.mark.bootstrap_profile,
+    pytest.mark.usefixtures("shut_down_console_controllers"),
+]
+
 
 def _privacy(app, enabled):
     app.controller.set_next_trace_privacy(
