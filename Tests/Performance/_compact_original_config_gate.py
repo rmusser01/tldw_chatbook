@@ -67,7 +67,7 @@ def coordinate_fixture_editor(source, selected, deadline):
         original = selected.read_text(encoding="utf-8")
         before = platform_files.os.stat(selected, follow_symlinks=False)
         with config_participants.operation(source) as active:
-            state = raw_participants._states[active]
+            state = raw_participants.operation_state(active)
             assert state.source is source and state.selected == selected
             leases = tuple(state.leases)
             result = private_paths.atomic_private_write_text(
@@ -645,9 +645,9 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             assert parent.f_code is self.wrapper.__code__
             assert parent.f_globals is self.participants.__dict__
             assert parent.f_locals.get("function") is self.body
-            operation = getattr(self.raw._local, "operation", None)
+            operation = self.raw.current_operation()
             assert operation is not None
-            state = self.raw._states[operation]
+            state = self.raw.operation_state(operation)
             assert state.source is self.config and state.selected == self.selected
             assert state.active and state.pinned and not state.uncertain
             assert state.thread is current_thread and state.task is current_task

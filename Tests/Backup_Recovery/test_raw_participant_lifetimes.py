@@ -1003,7 +1003,7 @@ async def test_portable_ordinary_service_reads_writes_and_retains_unqualified_le
     observed = []
 
     def observe(value, stream, *args, **kwargs):
-        state = raw._states[raw._local.operation]
+        state = raw.operation_state(raw.current_operation())
         assert state.participant is None and all(
             lease._key is None for lease in state.leases
         )
@@ -1096,7 +1096,7 @@ def test_portable_raw_retains_real_normal_lease_without_pause_authority(
     pause = None
     try:
         with raw.scope(service, "service", writing=True) as operation:
-            state = raw._states[operation]
+            state = raw.operation_state(operation)
             assert state.participant is None
             assert all(lease._key is not None for lease in state.leases)
             pause = storage._begin_local_pause()

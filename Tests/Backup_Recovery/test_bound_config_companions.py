@@ -227,7 +227,7 @@ if mode in ('foreign','alias','pending','cancel','uncertain'):
   try:
    with config_participants.operation(config) as operation:
     fd=os.open(selected,os.O_RDONLY)
-    raw._states[operation].descriptors.add(fd)
+    raw.operation_state(operation).descriptors.add(fd)
   except bootstrap.RecoveryRequired:pass
   else:raise AssertionError('unretired descriptor lost protection')
   assert operation in raw._states and storage._live_leases

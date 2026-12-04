@@ -96,7 +96,7 @@ class _OriginalVisit:
             self.leases = tuple(
                 lease
                 for operation in self.operations
-                for lease in raw._states[operation].leases
+                for lease in raw.operation_state(operation).leases
             )
         self.entered.set()
         assert self.release.wait(20), "original native visit was not released"

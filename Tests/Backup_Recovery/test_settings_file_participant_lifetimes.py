@@ -486,7 +486,7 @@ def test_actual_settings_writer_holds_independent_maintenance_until_close(
 
     def blocked(value, *args, **kwargs):
         # Metadata bootstrap serialization is outside the selected payload.
-        if raw._local.operation is not None:
+        if raw.current_operation() is not None:
             entered.set()
             assert finish.wait(5)
         return original(value, *args, **kwargs)
@@ -575,15 +575,15 @@ def pin(*args, **kwargs):
 def opened(*args, **kwargs):
     global fd_target
     fd = original_open(*args, **kwargs)
-    if args[0] == '/' and ((failure == 'ancestor' and raw._local.operation is not None) or (failure.startswith('preflight') and in_pin)):
+    if args[0] == '/' and ((failure == 'ancestor' and raw.current_operation() is not None) or (failure.startswith('preflight') and in_pin)):
         fd_target = fd
     return fd
 def writing(fd, value):
     global fd_target, replacement
-    if raw._local.operation is not None:
+    if raw.current_operation() is not None:
         fd_target = fd
         if failure == 'temporary_identity':
-            operation = raw._local.operation
+            operation = raw.current_operation()
             replacement = raw.check(operation).temporary
             replacement.rename(replacement.with_suffix('.unpublished'))
             replacement.write_bytes(b'new-owner')
@@ -1058,7 +1058,7 @@ def test_writeback_failure_does_not_wedge_the_operation_file_list(
     def refuse(fd):
         # Only this module's own writes: storage admission fsyncs its own
         # bookkeeping through the same module object during fixture setup.
-        if getattr(raw._local, "operation", None) is not None:
+        if raw.current_operation() is not None:
             raise OSError("writeback failed")
         return real_fsync(fd)
 

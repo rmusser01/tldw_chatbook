@@ -48,11 +48,11 @@ def _acquire(case):
             yield None
     else:
         with source.locked_hooks_config_snapshot():
-            parent = raw._local.operation
-            assert raw._states[parent].source is source
+            parent = raw.current_operation()
+            assert raw.operation_state(parent).source is source
             with owner._store_lock(path):
                 yield parent
-            assert raw._local.operation is parent
+            assert raw.current_operation() is parent
 
 
 def _assert_closed(fd):
@@ -115,8 +115,8 @@ def test_original_lock_acquisition_preserves_durability_stream_and_exclusion(
     def locking(stream, flags):
         # Only the owning integration call is recorded; contender uses real_lock.
         if sys._getframe(1).f_code is lock_code:
-            operation = raw._local.operation
-            state = raw._states[operation]
+            operation = raw.current_operation()
+            state = raw.operation_state(operation)
             fd = stream.fileno()
             assert state.source is owner and state.active
             assert operation in storage._raw_operations
@@ -143,7 +143,7 @@ def test_original_lock_acquisition_preserves_durability_stream_and_exclusion(
         with _acquire(lock_case) as parent:
             assert len(streams) == 1
             stream, fd, operation = streams[0]
-            assert raw._states[operation].source is owner
+            assert raw.operation_state(operation).source is owner
             if route == "hook":
                 assert parent is not operation and parent in raw._states
             if warm:
@@ -195,8 +195,8 @@ def test_lock_body_failure_unlocks_and_retires_original_stream(lock_case, monkey
     def locking(stream, flags):
         result = real_lock(stream, flags)
         if sys._getframe(1).f_code is lock_code:
-            operation = raw._local.operation
-            state = raw._states[operation]
+            operation = raw.current_operation()
+            state = raw.operation_state(operation)
             assert state.source is owner and stream._stream in state.files
             assert stream.fileno() in state.descriptors
             acquired.append((stream, stream.fileno(), operation))

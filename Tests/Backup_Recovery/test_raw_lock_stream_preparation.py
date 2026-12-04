@@ -115,7 +115,7 @@ def _original_lock_preparation(source, lock_path, lock_function):
             # The actual open stream distinguishes the held-lock boundary.
             if stream is None or stream.closed:
                 return
-            operation = getattr(raw._local, "operation", None)
+            operation = raw.current_operation()
             state = raw._states.get(operation)
             assert state is not None and state.source is source
             assert state.active and not state.uncertain

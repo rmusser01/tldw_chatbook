@@ -1368,13 +1368,13 @@ def test_permission_store_scope_retains_config_lease_and_rejects_other_files(hoo
     store = owner.snapshot().store_path
     before = set(raw._states)
     with config.locked_hooks_config_snapshot():
-        parent = raw._local.operation
+        parent = raw.current_operation()
         with owner._store_lock(store):
-            assert raw._local.operation is not parent
+            assert raw.current_operation() is not parent
             assert parent in raw._states
             with pytest.raises(bootstrap.RecoveryRequired, match="outside_scope"):
                 atomic_private_write_text(store.parent / "unrelated.json", "{}")
-        assert raw._local.operation is parent
+        assert raw.current_operation() is parent
         with pytest.raises(bootstrap.RecoveryRequired, match="outside_scope"):
             atomic_private_write_text(store, "{}")
     assert set(raw._states) == before

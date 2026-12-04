@@ -65,7 +65,7 @@ def test_lock_stream_syncs_only_actual_creation_and_keeps_that_fd(
                 closed_before_return.append(frame.f_locals["fd"])
 
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         sys.setprofile(observe)
         try:
             stream = private_paths.open_private_lock_stream(
@@ -109,10 +109,10 @@ def test_original_append_api_does_not_gain_lock_fsync(
             ),
         )
         fd = stream.fileno()
-        assert fd in raw._states[operation].descriptors
+        assert fd in raw.operation_state(operation).descriptors
         assert synced == []
         stream.close()
-        assert fd not in raw._states[operation].descriptors
+        assert fd not in raw.operation_state(operation).descriptors
     assert operation not in raw._states
     assert lock_path.read_bytes() == (b"" if cold else b"existing")
 

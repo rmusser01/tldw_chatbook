@@ -261,7 +261,7 @@ def test_dictionary_import_finishes_core_after_parser_pause(configured_db, monke
     def pause_after_parser(token, selected, mode):
         with original(token, selected, mode) as stream:
             yield stream
-            if raw._states[token].source is cdl and mode == "r" and not pauses:
+            if raw.operation_state(token).source is cdl and mode == "r" and not pauses:
                 pauses.append(storage._begin_local_pause())
 
     monkeypatch.setattr(raw, "file", pause_after_parser)
@@ -763,8 +763,8 @@ def test_native_pair_close_failure_retains_exclusion(
 
     def arm_after_publication(token, temporary, destination):
         result = real_replace(token, temporary, destination)
-        if raw._states[token].source is source:
-            target.append(raw._states[token].pins[source.history_store_path.parent])
+        if raw.operation_state(token).source is source:
+            target.append(raw.operation_state(token).pins[source.history_store_path.parent])
         return result
 
     def ambiguous_close(fd):
@@ -1426,7 +1426,7 @@ def test_library_external_copy_native_maintenance_lifetime(
     def parse_pause(token, path, mode):
         with real_file(token, path, mode) as stream:
             yield stream
-            if raw._states[token].source is cdl and mode == "r" and not pauses:
+            if raw.operation_state(token).source is cdl and mode == "r" and not pauses:
                 pauses.append(storage._begin_local_pause())
                 child = launch(
                     local_root / "admission", "maintenance", ("bootstrap.unbound",)

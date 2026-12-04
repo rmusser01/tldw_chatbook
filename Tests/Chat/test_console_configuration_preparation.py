@@ -634,7 +634,7 @@ async def test_unbound_mcp_store_is_no_mcp_source_on_the_runtime_route(
 
         monkeypatch.setattr(mcp_source_participants, "bind", bind_without_pinned_io)
         store = LocalMCPStore(tmp_path / "local_mcp_store.json")
-        assert store not in mcp_source_participants._BINDINGS
+        assert mcp_source_participants.installed_binding(store) is None
         monkeypatch.setattr(service.local_service, "store", store)
     if store_state == "replaced_reader":
         original = service.get_kill_switch

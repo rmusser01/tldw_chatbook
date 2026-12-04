@@ -376,13 +376,13 @@ def test_actual_native_uncertainty_retains_source_and_independent_lease(
 
     def published(token, temporary, destination):
         result = real_replace(token, temporary, destination)
-        state = raw._states[token]
+        state = raw.operation_state(token)
         if point == "permission_parent" and state.source is source:
             target.append(state.pins[source.path.parent])
         return result
 
     def stream_close(operation, stream):
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         mode = getattr(stream, "mode", "")
         if (
             state.source is source
@@ -839,7 +839,7 @@ def test_none_native_hold_does_not_grant_history_pause_authority(
         storage, "qualified_for", lambda *args: (False, "test_native_unavailable")
     )
     with raw.scope(source, raw.mcp_sources.ROUTE, writing=True) as operation:
-        assert all(hold is None for hold in raw._states[operation].holds)
+        assert all(hold is None for hold in raw.operation_state(operation).holds)
         pause = storage._begin_local_pause()
         try:
             with pytest.raises(

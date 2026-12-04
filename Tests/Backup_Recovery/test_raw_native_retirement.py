@@ -63,7 +63,7 @@ def _original_tracked_closes(source):
             previous(frame, event, result)
         if frame.f_code is native_close_code:
             if event == "call":
-                operation = getattr(raw._local, "operation", None)
+                operation = raw.current_operation()
                 state = raw._states.get(operation)
                 if (
                     state is not None
@@ -78,7 +78,7 @@ def _original_tracked_closes(source):
         elif frame.f_code is finite_close_code:
             if event == "call":
                 state = frame.f_locals["state"]
-                operation = getattr(raw._local, "operation", None)
+                operation = raw.current_operation()
                 if (
                     state.source is source
                     and raw._states.get(operation) is state
@@ -169,7 +169,7 @@ def test_original_config_parent_retirement_does_not_repeat_path_checks(
 @contextmanager
 def _owned_config_descriptor(source):
     with raw.scope(source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         fd = private_paths._native_open(state.selected, private_paths.os.O_RDONLY)
         assert fd in state.descriptors
         assert state.pins and state.leases
@@ -273,15 +273,15 @@ def test_foreign_or_inactive_actor_keeps_original_close_refusal(
         errors = []
 
         def attempt_close():
-            previous = getattr(raw._local, "operation", None)
-            raw._local.operation = operation
+            previous = raw.current_operation()
+            raw.set_current_operation(operation)
             try:
                 try:
                     private_paths._native_close(fd)
                 except BaseException as error:
                     errors.append(error)
             finally:
-                raw._local.operation = previous
+                raw.set_current_operation(previous)
 
         if actor == "foreign_thread":
             thread = threading.Thread(target=attempt_close)
@@ -308,7 +308,7 @@ def test_copied_operation_cannot_borrow_descriptor_retirement_ownership(
     with _owned_config_descriptor(configured_source) as (operation, state, fd):
         copied = copy.copy(operation)
         assert copied not in raw._states
-        raw._local.operation = copied
+        raw.set_current_operation(copied)
         try:
             assert raw.owned_descriptor_retirement_state(fd) is None
             # The ordinary unowned route remains separate; do not make a new
@@ -317,14 +317,14 @@ def test_copied_operation_cannot_borrow_descriptor_retirement_ownership(
             assert fd in state.descriptors
             os.fstat(fd)
         finally:
-            raw._local.operation = operation
+            raw.set_current_operation(operation)
     _assert_closed(fd)
     assert operation not in raw._states
 
 
 def test_untracked_descriptor_preserves_original_checked_close(configured_source):
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         fd = os.open(state.selected, os.O_RDONLY)
         closed = False
         try:
@@ -350,7 +350,7 @@ async def test_uncertain_owned_close_retains_native_resources_and_admission(
     # This existing private-profile wrapper owns interpreter termination. The
     # test must not turn uncertain native custody back into a successful close.
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         fd = private_paths._native_open(state.selected, private_paths.os.O_RDONLY)
         assert fd in state.descriptors
         pins, leases = dict(state.pins), tuple(state.leases)
@@ -379,7 +379,7 @@ async def test_uncertain_owned_close_retains_native_resources_and_admission(
         for pinned in pins.values():
             os.fstat(pinned)
     assert not state.active
-    assert raw._states[operation] is state
+    assert raw.operation_state(operation) is state
     assert operation in storage._raw_operations
     assert fd in state.descriptors
     assert all(lease in storage._live_leases for lease in leases)

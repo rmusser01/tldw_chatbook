@@ -247,7 +247,7 @@ class _OriginalColdRead(OriginalStorageUnitObserver):
                 assert state.leases and all(
                     lease in storage_admission._live_leases for lease in state.leases
                 )
-                assert raw_participants._local.operation is active
+                assert raw_participants.current_operation() is active
                 self.operation, self.leases = active, tuple(state.leases)
             self.thread = threading.current_thread()
             assert self.thread is not threading.main_thread()

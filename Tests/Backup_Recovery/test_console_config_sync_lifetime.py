@@ -74,7 +74,7 @@ screen._build_console_inspector_state=lambda context:SimpleNamespace(can_save_ch
 screen._current_console_rail_state=lambda **kwargs:None
 
 def read(context):
- operation=getattr(raw._local,'operation',None)
+ operation=raw.current_operation()
  operations.append(operation)
  first=config.get_cli_setting('general','users_name')
  if case=='config_error':fail_native_config_write()
@@ -85,9 +85,9 @@ def read(context):
  if case=='selector_inside':os.environ['TLDW_CONFIG_PATH']=str(home/'other.toml')
  if case=='database':
   assert db.add_note('Independent owner','Native content')
-  assert getattr(raw._local,'operation',None) is operation
+  assert raw.current_operation() is operation
  second=config.get_cli_setting('general','users_name')
- operations.append(getattr(raw._local,'operation',None))
+ operations.append(raw.current_operation())
  return first,second
 screen._build_console_control_state=read
 if case=='database':
@@ -156,7 +156,7 @@ finally:
  os.environ['TLDW_CONFIG_PATH']=str(selected)
  if case=='database':db.close_connection()
 assert not storage._raw_operations
-assert getattr(raw._local,'operation',None) is None
+assert raw.current_operation() is None
 assert all(operation not in raw._states for operation in operations)
 assert not list(parent.glob('*.tmp'))
 print('retired and reopened')
@@ -347,7 +347,7 @@ try:
  assert rendered==[('after canceled intent','after canceled intent')]
  assert fresh==[None]
  assert not scheduled
- assert not storage._raw_operations and getattr(raw._local,'operation',None) is None
+ assert not storage._raw_operations and raw.current_operation() is None
 finally:
  Admission.pause_requested=original_probe
  cancel.set()

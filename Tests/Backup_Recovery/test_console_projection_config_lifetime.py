@@ -9,12 +9,12 @@ _PROJECTION = _WORKER_RETRY.split("async def main():")[0] + r'''
 Admission.pause_requested=original_probe
 events=[];owners=[];visible=[]
 def rail(**kwargs):
- owner=getattr(raw._local,'operation',None)
+ owner=raw.current_operation()
  value=config.get_cli_setting('general','users_name')
  events.append(('rail',value));owners.append(owner)
  return value
 def summary():
- owners.append(getattr(raw._local,'operation',None))
+ owners.append(raw.current_operation())
  events.append(('summary',config.get_cli_setting('general','users_name')))
  if case=='config_error':fail_native_config_write()
  if case in {'ui_error','config_error'}:raise fail
@@ -30,7 +30,7 @@ def control(context):
  return original_read(context)
 screen._build_console_control_state=control
 async def tabs():
- assert getattr(raw._local,'operation',None) is None,'config retained across await'
+ assert raw.current_operation() is None,'config retained across await'
  assert not storage._raw_operations
  assert all(owner not in raw._states for owner in owners)
  assert config.save_setting_to_cli_config('general','users_name','after session change')
@@ -56,7 +56,7 @@ async def main():
   assert not rendered and not operations and not visible
   assert events==[('rail','fixture'),('summary','fixture')]
  assert not scheduled and not workers and not screen._console_sync_in_progress
- assert getattr(raw._local,'operation',None) is None and not storage._raw_operations
+ assert raw.current_operation() is None and not storage._raw_operations
  if case!='selector_change':
   participant=raw._raw_participant(config)
   participant.close_admission()

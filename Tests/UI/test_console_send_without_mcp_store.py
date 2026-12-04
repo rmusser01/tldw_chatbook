@@ -172,7 +172,7 @@ async def test_ordinary_send_reaches_the_provider_and_saves_the_reply(
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "test-model"
     app.console_provider_gateway_factory = lambda: gateway
-    bound = mcp_source_participants._BINDINGS.get(app.local_mcp_store) is not None
+    bound = mcp_source_participants.installed_binding(app.local_mcp_store) is not None
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(160, 48)) as pilot:
@@ -208,7 +208,7 @@ async def test_ordinary_send_reaches_the_provider_and_saves_the_reply(
         assert source.permission is app.unified_mcp_service._permission_store
         assert source.prospective_mcp_identity is None
         assert (
-            mcp_source_participants._BINDINGS.get(source.permission) is not None
+            mcp_source_participants.installed_binding(source.permission) is not None
         ) is bound
 
 
