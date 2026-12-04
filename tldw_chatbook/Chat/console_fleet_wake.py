@@ -1335,6 +1335,10 @@ class ConsoleFleetWakeCoordinator:
                         except AutomaticWorkRefused:
                             authorization.preflight_refused = True  # retried
                             return
+                        except asyncio.CancelledError:
+                            # Nothing has started: abort and retry, no review.
+                            authorization.preflight_refused = True
+                            raise
                     terminal = asyncio.get_running_loop().create_future()
 
                     def on_terminal(accepted):

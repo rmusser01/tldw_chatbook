@@ -2031,3 +2031,51 @@ async def test_a_wake_the_tools_check_outlasts_is_aborted_and_retried(tmp_path, 
         wake.dispose()
         db.close()
         chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_wake_cancelled_in_the_tools_check_hold_is_aborted_not_paused(
+    tmp_path, request, monkeypatch
+):
+    """TASK-43755: nothing started during the hold, so no review pause."""
+    from tldw_chatbook.DB import automatic_work
+
+    tasks, entered = [], asyncio.Event()
+    polls = []
+
+    async def hold():
+        tasks.append(asyncio.current_task())
+        polls.append(1)
+        entered.set()
+        await asyncio.Event().wait()
+
+    aborted = []
+    real_abort = automatic_work.AutomaticWorkLedger.abort_wake
+
+    def spy_abort(self, *a, **k):
+        aborted.append(a)
+        return real_abort(self, *a, **k)
+
+    monkeypatch.setattr(automatic_work.AutomaticWorkLedger, "abort_wake", spy_abort)
+    wake, submitted, (chacha, db) = await _held_wake_rig(tmp_path, hold)
+    pauses = []
+    real_pause = wake._pause
+
+    async def spy_pause(*a, **k):
+        pauses.append(a)
+        return await real_pause(*a, **k)
+
+    wake._pause = spy_pause
+    try:
+        await asyncio.wait_for(entered.wait(), 30)
+        assert polls == [1]
+        tasks[0].cancel()
+        assert await _settle(lambda: bool(wake._retry_after), 30.0)
+        assert aborted and submitted == []
+        assert not [p for p in pauses if "interrupted_work" in p]
+        assert wake._pending, "the wake's pending input was lost"
+    finally:
+        wake.dispose()
+        db.close()
+        chacha.close()
