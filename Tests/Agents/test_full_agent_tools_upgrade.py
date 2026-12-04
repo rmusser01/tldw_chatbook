@@ -1842,3 +1842,93 @@ async def test_a_check_that_does_not_land_in_time_refuses_the_send_by_name(
         "Agent tools are still being set up. Your draft was kept; send again in a moment."
     )
     assert not entered and runtime._first_send_sources == 0
+
+
+# Review round 2 (items 6 and 7): the routes that enter the scope without the
+# composer's own handler (queue, mobile/fleet submit, queue dispatch, change
+# revert) name the refusal too, with the draft / queue entry / changes kept.
+
+_SEND_COPY = "Agent tools are still being set up. Your draft was kept; send again in a moment."
+
+
+def _short_hold(monkeypatch):
+    from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
+
+    monkeypatch.setattr(upgrade, "SEND_HOLD_SECONDS", 0.2)
+
+
+@pytest.mark.asyncio
+async def test_a_queued_prompt_waiting_on_the_check_is_refused_by_name(monkeypatch) -> None:
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
+
+    _short_hold(monkeypatch)
+    controller = SimpleNamespace(
+        _hooks_v2_runtime=_scope_runtime(_boot_gate("in_flight")),
+        _maintenance_calls={},
+        _maintenance_paused=False,
+        prompt_queue_registry=SimpleNamespace(snapshot=lambda _session: None),
+    )
+    result = await ConsoleChatController.queue_prompt(
+        controller, "s", text="later", expected_revision=0
+    )
+    assert result.status is QueueMutationStatus.INVALID
+    assert result.detail == _SEND_COPY
+
+
+@pytest.mark.asyncio
+async def test_a_submit_from_a_wake_or_mobile_route_is_refused_by_name(monkeypatch) -> None:
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    _short_hold(monkeypatch)
+    controller = SimpleNamespace(
+        _hooks_v2_runtime=_scope_runtime(_boot_gate("in_flight")),
+        _maintenance_calls={},
+        _maintenance_paused=False,
+    )
+    result = await ConsoleChatController.submit_draft(controller, "hello")
+    assert (result.accepted, result.should_clear_draft) == (False, False)
+    assert result.visible_copy == _SEND_COPY
+
+
+@pytest.mark.asyncio
+async def test_a_queue_dispatch_waiting_on_the_check_is_refused_by_name(monkeypatch) -> None:
+    from tldw_chatbook.UI.Console_Modules.prompt_queue import (
+        ConsolePromptDispatchStatus,
+        ConsolePromptQueueUIController,
+    )
+
+    _short_hold(monkeypatch)
+    notices: list[str] = []
+    runtime = _scope_runtime(_boot_gate("in_flight"))
+    controller = SimpleNamespace(_hooks_v2_runtime=runtime)
+    ui = SimpleNamespace(
+        _launch_chain_async=None,
+        _commit_captured_draft=None,
+        _commit_queued_draft=None,
+        _guardian_checker_getter=None,
+        _blocked_reason_accessor=lambda: None,
+        _setup_blocked_reason_accessor=lambda: "",
+        _chat_controller_accessor=lambda: controller,
+        _notify=lambda message, severity: notices.append(message),
+    )
+    result = await ConsolePromptQueueUIController.dispatch(ui, "hello", session_id="s")
+    assert result.status is ConsolePromptDispatchStatus.REFUSED
+    assert result.detail == _SEND_COPY and notices == [_SEND_COPY]
+
+
+@pytest.mark.asyncio
+async def test_a_change_revert_waiting_on_the_check_says_the_changes_were_kept(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Workspaces.change_revert_ownership import _UndoConfirmation
+    from tldw_chatbook.Workspaces.change_tracking import RevertRefusedError
+
+    _short_hold(monkeypatch)
+    source = SimpleNamespace(runtime=_scope_runtime(_boot_gate("in_flight")))
+    with pytest.raises(RevertRefusedError) as refused:
+        await _UndoConfirmation._admit(source, applying=False)
+    assert str(refused.value) == (
+        "Agent tools are still being set up. Your changes were kept; undo again in a moment."
+    )
+    assert source.runtime._first_send_sources == 0

@@ -3282,12 +3282,23 @@ class ConsoleRuntime:
                 self._first_send_sources -= 1
             self._wake_first_send()
 
-    @contextlib.asynccontextmanager
-    async def _first_send_source_scope_async(self):
-        """Wait only before acquiring the original capture's metadata scope."""
-        from tldw_chatbook.Agents.full_agent_tools_upgrade import hold_send_until_checked
+    async def hold_for_tools_check(self, *, copy: str | None = None) -> None:
+        """Wait for the one-time tools check (TASK-43755).
 
-        await hold_send_until_checked(self._tools_check_pending)  # TASK-43755
+        Raises:
+            FullAgentToolsCheckPending: the check outlasted the hold. A route
+                that can show a refusal calls this first and shows ``str(error)``.
+        """
+        from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
+
+        await upgrade.hold_send_until_checked(
+            self._tools_check_pending, copy=copy or upgrade.CHECK_PENDING_COPY
+        )
+
+    @contextlib.asynccontextmanager
+    async def _first_send_source_scope_async(self, *, copy: str | None = None):
+        """Wait only before acquiring the original capture's metadata scope."""
+        await self.hold_for_tools_check(copy=copy)  # TASK-43755
         while True:
             with self._execution_capacity_lock:
                 if not self._first_send_publishing:

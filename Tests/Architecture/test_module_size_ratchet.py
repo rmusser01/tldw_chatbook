@@ -462,7 +462,11 @@ _BUDGETS: dict[str, int] = {
     # (+3), exact. A held press of a queued turn hands its trace refusal back.
     # 2026-12-04, review round 3: 29113 -> 29112 (-1), exact. A held press that
     # ends during its own start write drains it before restoring its card.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29112,
+    # 2026-12-04, TASK-43755 review round 2 (growth only, rebased onto round 31's
+    # dispatch-recovery branch, whose row is 29112): 29112 -> 29130
+    # (+18), exact measurement. queue_prompt and submit_draft name the tools
+    # check's refusal (9 lines each) instead of surfacing the raw exception.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29130,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1704,7 +1708,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
     # +5, a Console send waits for the one-time tools check, on a predicate
     # the app passes in (7,164 -> 7,169).
-    "tldw_chatbook/Chat/console_runtime.py": 7169,
+    # 2026-12-04, TASK-43755 review round 2 (growth only): 7169 -> 7180 (+11),
+    # exact measurement. hold_for_tools_check is the one hold every route calls.
+    "tldw_chatbook/Chat/console_runtime.py": 7180,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

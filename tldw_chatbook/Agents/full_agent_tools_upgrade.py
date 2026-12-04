@@ -181,11 +181,21 @@ CHECK_PENDING_COPY = (
 )
 
 
+#: The same refusal for a change revert, which the check's config write
+#: also refuses (``_UndoConfirmation.check_memory`` compares the runtime
+#: config generation).
+UNDO_CHECK_PENDING_COPY = (
+    "Agent tools are still being set up. Your changes were kept; undo again in a moment."
+)
+
+
 class FullAgentToolsCheckPending(RuntimeError):
     """A Console send's hold ran out before the one-time check landed."""
 
 
-async def hold_send_until_checked(pending: Callable[[], bool] | None) -> None:
+async def hold_send_until_checked(
+    pending: Callable[[], bool] | None, *, copy: str = CHECK_PENDING_COPY
+) -> None:
     """Hold a Console send until this launch's check has landed (TASK-43755).
 
     Owner decision 2026-12-03, "Hold until the check lands": the check's one
@@ -199,9 +209,11 @@ async def hold_send_until_checked(pending: Callable[[], bool] | None) -> None:
     Args:
         pending: Whether the check can still write config (the app's
             ``_full_agent_tools_check_pending``); ``None`` never holds.
+        copy: What the refusal says; a caller that is not a send (change
+            revert) names its own action.
 
     Raises:
-        FullAgentToolsCheckPending: ``CHECK_PENDING_COPY``, when the check has
+        FullAgentToolsCheckPending: ``copy``, when the check has
             not landed within ``SEND_HOLD_SECONDS``. The send is refused
             before it captures anything, so its draft stays.
     """
@@ -211,7 +223,7 @@ async def hold_send_until_checked(pending: Callable[[], bool] | None) -> None:
     deadline = loop.time() + SEND_HOLD_SECONDS
     while pending is not None and pending():
         if loop.time() >= deadline:
-            raise FullAgentToolsCheckPending(CHECK_PENDING_COPY)
+            raise FullAgentToolsCheckPending(copy)
         # ponytail: polls the loop-owned gate; await its completion if 50 ms matters.
         await asyncio.sleep(0.05)
 

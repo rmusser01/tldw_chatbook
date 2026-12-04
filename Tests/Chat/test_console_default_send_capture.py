@@ -112,6 +112,7 @@ async def exercise():
     app._cli_no_splash = True
     runtime = app.console_runtime
     held, write_release = threading.Event(), threading.Event()
+    parked = threading.Event()
     if MODE == "held_check":
         # TASK-43755: a workspace binding is the one-time Full agent tools
         # check's signal, so its boot worker writes the key; hold that write.
@@ -125,6 +126,13 @@ async def exercise():
             return original_write()
 
         patch.setattr(upgrade, "_write_full_agent_tools_on", held_write)
+        original_hold = upgrade.hold_send_until_checked
+
+        async def parked_hold(pending, **kwargs):
+            parked.set()  # the send is now waiting in the product's hold
+            await original_hold(pending, **kwargs)
+
+        patch.setattr(upgrade, "hold_send_until_checked", parked_hold)
         registry = app.workspace_registry_service
         registry.create_workspace(workspace_id="signal", name="Signal")
         project = Path(os.environ["XDG_DATA_HOME"]).parent / "project"
@@ -180,9 +188,12 @@ async def exercise():
                     assert await _until(held.is_set, 30), facts
                     notices = []
                     app.notify = lambda message, **_kwargs: notices.append(str(message))
+                    parked.clear()  # only this Enter's hold counts
                 _key(app, "enter", "\r")
                 if MODE == "held_check":
-                    await asyncio.sleep(1.5)
+                    # Positive signal, not a fixed sleep: under load the send
+                    # may not have reached the hold yet (r31 review 2).
+                    assert await _until(parked.is_set, 30), facts
                     facts["calls_while_held"] = list(facts["calls"])
                     facts["notices_while_held"] = list(notices)
                     write_release.set()
