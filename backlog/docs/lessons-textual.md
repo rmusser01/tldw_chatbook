@@ -10,6 +10,20 @@ decays into folklore, and folklore gets ignored. If you add one, bring the incid
 
 ---
 
+## A pushed modal's buttons are in the DOM before their first layout, so a click sent then hits (0, 0) (TASK-33910.5, 2026-11-30)
+
+**Incident.** A Roleplay frame B3 test of the leave guard waited until `#roleplay-draft-save-continue` existed on the pushed `RoleplayDraftNavigationDialog`, then called `pilot.click` on it. Under load (`-n 8`, load average 30-47, with other test loops and ten `yes` processes running) it failed 4 of 180 runs. Each failure had the button displayed, its region `(0, 0, 0, 0)`, and `get_widget_at(0, 0)` returning the dialog. A pushed modal becomes the active screen and its buttons can be queried before its first layout gives them a region. `pilot.click` aims at the region it reads at the moment it is called, so the click landed on the dialog and returned False. Two more B3 tests had the same shape: Keep Open after Edit, type, Escape, Escape, and the delete modal's buttons. Once the wait also required a displayed, non-empty region, the leave-guard test passed 180 of 180 under the same load and each of the other sites 30 of 30, with no zero-region aim.
+
+**What to do.** Before clicking a button on a modal the test just opened, wait until the button is displayed with a non-empty region, not just until it exists. `Tests/UI/test_roleplay_item_list_keys_app.py::_laid_out(screen, selector)` does this. Assert the click's return value, so a miss fails at the click and not three steps later. A `settle()` or pause between the existence wait and the click only hides the window under light load. Key presses do not aim at a region and are not affected. Dev's own `Tests/UI/test_roleplay_item_list_app.py` had two sites of this shape on 2026-11-30.
+
+## A focus rule on a one-row widget must set `outline: none`, or the global focus outline paints over its only line (TASK-33910.5, 2026-11-29)
+
+**Incident.** Roleplay frame B3 made the header's blocked chip (`#personas-header-blocked`, a one-row `FittedText`) a Tab stop. Its `:focus` rule set only `text-style`. The journey test read the focused chip's computed `text_style` and passed. B3's live capture then showed the focused chip painting `┌──…──┐` over its own words at 120x36, 160x45 and 220x55. The global `*:focus { outline: solid $ds-focus-accent; }` in `core/_reset.tcss` still applies to the chip. Textual paints an outline over a widget's outermost lines (that file's own comment warns of it), so on a one-row widget the outline's top edge replaces the only row.
+
+The fix added `outline: none;` to `#personas-header-blocked:focus`. The test now reads the chip's painted row while it is focused and requires "not ready" in it. Mutation M14-I, which drops the `outline: none`, turns that test red. B3's kind chips got the same `outline: none` in their own focus rule.
+
+**What to do.** For a one-row widget that is not a Button (a `Static`, a `FittedText`, a chip), the app-wide `*:focus` outline erases the content. Its `:focus` rule has to turn that outline off and give a cue that does not touch the perimeter. B3 used `outline: none` plus `text-style` (bold, underline, reverse). `core/_reset.tcss` asks you to prefer content-safe recolouring, as the TASK-1160 block in `components/_lists.tcss` does for `DataTable`, over adding another screen-local `outline: none`. Either way, the outline must not paint on a one-row widget. Assert focus styling on the painted row, not on the computed style: a computed-style assertion passes while the widget's text is gone.
+
 ## A widget `query_one` can find has not necessarily composed its own children
 
 **TASK-36382, 2026-10-23.** `test_unfed_remount_restores_depth_and_running_state`
