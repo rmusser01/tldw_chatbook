@@ -81,13 +81,10 @@ def _companion_record_calls(source):
     # Re-pinned 2026-11-23 (TASK-34100.16.1, ported onto dev b31e3e9241): only
     # RecoveryRequired's docstring changed (it names the path a subclass may
     # carry); _records is untouched.
-    # Re-pinned 2026-11-28 (TASK-40608): the file gained ``_control_snapshot``
-    # and the ``_snapshot_on_windows`` decorator, applied to
-    # ``_control_records`` and ``_registry``. On POSIX, where this test runs,
-    # the decorator returns the function it was given. _records is untouched
-    # and carries no decorator; the code-object comparison below proves it.
+    # TASK-40608 decorates the ordinary Windows control and registry readers.
+    # The integrated _records still passes the existing bounded read options.
     assert hashlib.sha256(defining_source).hexdigest() == (
-        "58537b9c5a39153d6094b9485cfc6462ec7d3ea53bcb2bfddf2ad09355ec99f9"
+        "69739e962ae552397dc6d44da34189fb0b86443cfbeeb989655c75358a14bbd0"
     )
     assert bootstrap.__spec__.name == bootstrap.__name__
     assert Path(bootstrap.__spec__.origin).resolve() == defining_path
@@ -116,7 +113,9 @@ def _companion_record_calls(source):
         expected_code.co_exceptiontable,
         expected_code.co_stacksize,
     )
-    assert records.__defaults__ is None and records.__kwdefaults__ is None
+    assert records.__defaults__ is None
+    assert records.__kwdefaults__ == {"_budget": None, "_custody": None}
+    records_keywords = records.__kwdefaults__
     assert records.__closure__ is None
     assert records_globals is vars(bootstrap)
     guard = config_participants.companion_guard
@@ -152,7 +151,9 @@ def _companion_record_calls(source):
         sys.setprofile(previous)
         assert bootstrap._records is records and records.__code__ is records_code
         assert records.__globals__ is records_globals
-        assert records.__defaults__ is None and records.__kwdefaults__ is None
+        assert records.__defaults__ is None
+        assert records.__kwdefaults__ is records_keywords
+        assert records.__kwdefaults__ == {"_budget": None, "_custody": None}
         assert records.__closure__ is None
         assert defining_path.read_bytes() == defining_source
         assert (

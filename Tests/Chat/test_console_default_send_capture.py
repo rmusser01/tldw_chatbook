@@ -39,6 +39,10 @@ async def exercise():
     from Tests.Performance._stock_private_app_creators import OriginalPrivateAppCreators
     from Tests.UI.test_console_hook_review_send_freeze import _key, _until
     from tldw_chatbook import app as app_source
+    from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+        FULL_AGENT_TOOLS_UPGRADE_MARKER,
+    )
+    from tldw_chatbook.Agents.plain_chat_tool_surface import light_surface_configured
     from tldw_chatbook.Chat import Chat_Functions
     from tldw_chatbook.Chat import console_ordinary_tree as ordinary
     from tldw_chatbook.Chat.console_configuration_preparation import (
@@ -112,9 +116,21 @@ async def exercise():
             screen = runtime.view
             controller = screen._ensure_console_chat_controller()
             store = controller.store
-            assert await _until(
-                lambda: screen._console_attach_reconciled
-                and not screen._console_attach_reconcile_running, 30)
+            def attached_with_boot_profile():
+                if not screen._console_attach_reconciled or screen._console_attach_reconcile_running:
+                    return False
+                if MODE != "writable":
+                    return True
+                # Let stock startup detect legacy tool use on the fresh profile,
+                # before the test adds its first writable workspace bindings.
+                gate = app._boot_worker_gate
+                return (
+                    gate is not None
+                    and not gate.is_closed
+                    and FULL_AGENT_TOOLS_UPGRADE_MARKER not in gate.pending + gate.in_flight
+                )
+
+            assert await _until(attached_with_boot_profile, 30)
 
             async def send(session, text):
                 prepared = await _precapture_turn_authority(screen, session.id)
@@ -125,6 +141,10 @@ async def exercise():
                         text, session_id=session.id, configuration=configuration), 60)
 
             if MODE == "writable":
+                assert app.local_workspace_db.is_agent_backfill_complete(
+                    FULL_AGENT_TOOLS_UPGRADE_MARKER
+                )
+                assert light_surface_configured()
                 registry = app.workspace_registry_service
                 registry.create_workspace(workspace_id="shared", name="Shared")
                 for name in ("project", "second-project"):
@@ -200,14 +220,7 @@ with user_fixture_default_owner():
     "surface",
     [
         "default",
-        pytest.param(
-            "writable",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="TASK-43748: red in every run on dev (OriginalSourceChanged, or no provider call)",
-            ),
-        ),
+        "writable",
         "full_tools",
     ],
 )

@@ -78,6 +78,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     _project_verified_provider_request_provenance,
 )
+from tldw_chatbook.Backup_Recovery.models import _TraceReadBudget
 from tldw_chatbook.Chat.console_trace_redaction import (
     CREDENTIAL_FILTER_VERSION,
     READABLE_CREDENTIAL_FILTER_VERSIONS,
@@ -1409,10 +1410,9 @@ class ConsoleTraceService:
     ) -> PostDispatchTraceImportResult:
         """Redeem one complete gateway manifest after its conversation pair commits.
 
-        A typed confirmed pre-commit failure releases the same manifest.  Every
-        other exception is uncertain, so the repository's deterministic importer
-        is invoked once more to reconcile before the capability is consumed or
-        abandoned.
+        A typed confirmed pre-commit failure releases the same manifest.  Every other
+        exception is uncertain, so the repository's deterministic importer is invoked
+        once more to reconcile before the capability is consumed or abandoned.
         """
         from tldw_chatbook.Chat.console_voice_trace_gateway import (
             _ClaimReleaseDisposition,
@@ -2538,50 +2538,27 @@ class ConsoleTraceService:
         deferred_refusals: list[Callable[[], None]] | None = None,
         retry: bool = False,
     ) -> tuple[SurfaceDeltaAdmission, object]:
-        """Plan an append, no-op, or one-item bounded surface replacement.
+        """Plan an append, no-op, or bounded one-item surface replacement.
 
-        A verified completed tool turn may instead replace its bounded suffix
-        with the saved assistant revision and append the next saved user.
+        A verified completed tool turn can replace its bounded suffix with the saved
+        assistant revision and append the next saved user. Resolve prior references in
+        the caller's transaction without copying a transcript into the admission or call
+        row.
 
-        The comparison resolves prior references inside the caller transaction;
-        no transcript-sized value is copied into the admission or call row.
-
-        Args:
-            cursor: Cursor for the caller-owned transaction.
-            owner_id: Trace owner whose durable references may be resolved.
-            segment_id: Segment containing the current surface.
-            route_identity: Frozen route identity for the provider call.
-            preparation_identity: Identity of the prepared provider request.
-            provenance: Descriptors aligned with the complete provider surface.
-            values: Provider values aligned with message and continuation
-                descriptors.
-            completed_tool_turn: Optional witness for a bounded completed
-                project/tool turn replacement; all evidence is revalidated.
-            current_turn_id: Saved user message that owns the incoming call.
-            current_policy_id: Frozen disclosure policy for the incoming call.
-            reserved_call: Existing live reservation when rebuilding an owned
-                retry, or None for an initial preparation.
-            known_credentials: Transient runtime secrets used only to compare
-                original provider artifacts with their filtered durable values.
-                They are never stored in the admission or trace ledger.
-            action_user_index: For the call of Edit & resend, Regenerate,
-                Continue or Retry, its turn's user row: the call re-records its
-                turn from there (ADR-337 amendment 2026-11-26). None otherwise.
-            after_action: For the send after such a call's run, the run's
-                evidence (``AfterActionCall``); its rows may be replaced.
-            deferred_refusals: For a send the caller may plan again as a
-                re-recorded turn (ADR-337 amendment 2026-11-30), and for that
-                plan: the refusal's record is kept here, and the caller writes
-                one such record when no plan succeeds.
-            retry: The action is a Retry, which removes only its own turn's
-                rows, in one link (ADR-337 amendment 2026-11-29).
+        Provenance descriptors and provider values align across messages and
+        continuations. The prepared route/request identities bind the call. Optional
+        completed-tool and retry witnesses are revalidated. The current saved user and
+        disclosure policy bind the incoming call. Transient credentials are used only
+        for filtered comparison and never stored in the admission or ledger. Edit and
+        resend, Regenerate, Continue and Retry recapture from the user row. Retry
+        removes only its own turn's rows in one link (ADR-337 amendment 2026-11-29). A
+        following send may replace those rows only with its own checked AfterActionCall
+        evidence. When re-recording, defer refusals and record one if every plan fails.
 
         Returns:
-            The admitted surface delta and its verification boundary.
-
+            The admitted delta and verification boundary.
         Raises:
-            ValueError: If provenance is misaligned or the surface change is
-                outside the supported append or bounded-replacement shapes.
+            ValueError: If provenance or the requested change is unsupported.
         """
 
         descriptors = tuple(provenance.messages_payload) + tuple(
@@ -3054,11 +3031,10 @@ class ConsoleTraceService:
                         compound_start, origin_head.sequence
                     )
                 )
-            # A rewritten tail wider than one replacement is stored as a chain
-            # of links (ADR-337 amendment 2026-11-06). Dead sequences an earlier
-            # replacement left inside a link count toward its span.
-            # A slot put back after the tail stays where it is: the links
-            # skip it (ADR-337 amendment 2026-11-25).
+            # A rewritten tail wider than one replacement is stored as a chain of links
+            # (ADR-337 amendment 2026-11-06). Dead sequences an earlier replacement left
+            # inside a link count toward its span. A slot put back after the tail stays
+            # where it is: the links skip it (ADR-337 amendment 2026-11-25).
             retained_slot = (
                 active[0][1] if prefix and active[0][2][0] == "rendered_system" else None
             )
@@ -3478,28 +3454,16 @@ class ConsoleTraceService:
         current_turn_id: str,
         preceding_descriptors: tuple[TraceProvenance, ...],
     ) -> tuple[str | None, tuple[tuple[str, str], ...]]:
-        """Find bounded, exact discarded owners through unsent follow-up users.
+        """Find bounded, exact discarded owners before the current saved user.
 
-        Args:
-            cursor: Cursor in the caller-owned transaction used for ledger and
-                message ownership reads.
-            conversation_id: Conversation that must own every linked message.
-            previous_turn_id: Original traced user message to reach.
-            current_turn_id: Current saved user message ending the chain.
-            preceding_descriptors: Provider-order descriptors before the current
-                user. Only the last MAX_SURFACE_REPLACEMENT_SPAN are inspected;
-                that window must include the original traced user.
+        Read message ownership in the caller's transaction. All linked messages
+        belong to the same conversation. The original traced user must be within
+        the last MAX_SURFACE_REPLACEMENT_SPAN descriptors.
 
-        Returns:
-            The original user's discarded assistant message ID and an
-            oldest-to-newest tuple of intervening (saved user revision ID,
-            discarded assistant message ID) pairs. The tuple is empty for a
-            direct link. Returns (None, ()) if exact ownership cannot be proven
-            within the window, including missing revisions or broken links;
-            no partial chain is returned.
-
-        Raises:
-            sqlite3.Error: If a revision or message ownership query fails.
+        Return the original discarded assistant ID and the oldest-to-newest
+        (saved user revision ID, discarded assistant ID) pairs. A direct link
+        has no pairs. Broken links, missing revisions or unproven ownership
+        return (None, ()) with no partial chain. Query errors propagate.
         """
         followups = []
         next_turn_id = current_turn_id
@@ -3539,23 +3503,12 @@ class ConsoleTraceService:
         previous_turn_id: str,
         current_turn_id: str,
     ) -> str | None:
-        """Find the exact durable discarded owner between two saved user turns.
+        """Find the exact discarded assistant between two saved users.
 
-        Args:
-            cursor: Cursor in the caller-owned transaction used for message
-                ownership and dispatch checkpoint reads.
-            conversation_id: Conversation that must own all three messages.
-            previous_turn_id: Saved user message parenting the discarded owner.
-            current_turn_id: Saved user message parented by the discarded owner.
-
-        Returns:
-            The intervening discarded assistant message ID when all three
-            messages are undeleted, the prior user has no other assistant child
-            (including deleted siblings), and no dispatch checkpoint remains
-            for that user. None means this exact ownership proof is unavailable.
-
-        Raises:
-            sqlite3.Error: If the ownership or checkpoint query fails.
+        Use the caller's transaction to require three live messages in the same
+        conversation, no other assistant child (including deleted siblings) and
+        no dispatch checkpoint for the prior user. Return None if that proof is
+        unavailable. Ownership and checkpoint query errors propagate.
         """
         return ConsoleTraceService._closed_turn_assistant(
             cursor,
@@ -3701,23 +3654,13 @@ class ConsoleTraceService:
     ) -> tuple[str | None, tuple[tuple[str, str, str | None], ...]]:
         """Find a bounded unanswered owner through exact untraced saved turns.
 
-        Only live saved revisions participate. Each skipped response must be
-        discarded or failed-empty; a complete response needs its own exact
-        assistant descriptor. No intermediate turn may own a captured call.
+        In the caller's transaction, look back from the incoming saved user over live
+        saved revisions in the same conversation. Each skipped response must be
+        discarded or failed-empty. A complete response needs its exact assistant
+        descriptor. Intermediate turns cannot own captured calls.
 
-        Args:
-            cursor: Cursor in the caller's ownership-validation transaction.
-            conversation_id: Conversation owning the saved chain.
-            previous_turn_id: User owning the earlier captured run.
-            current_turn_id: Incoming saved user turn.
-            preceding_descriptors: Provider-visible history before this turn.
-
-        Returns:
-            Original assistant owner and ordered follow-up triples, or
-            (None, ()) when any source, closure or parent is unproven.
-
-        Raises:
-            sqlite3.Error: If a saved-revision or ownership query fails.
+        Return the original assistant owner and ordered follow-up triples, or (None, ())
+        if any source, closure or parent is unproven. Query errors propagate.
         """
         remaining = list(preceding_descriptors[-MAX_SURFACE_REPLACEMENT_SPAN:])
         next_turn_id = current_turn_id
@@ -4124,38 +4067,24 @@ class ConsoleTraceService:
     ) -> _PreparedSurfaceBoundary:
         """Derive one full structural projection from an opaque parent and delta.
 
-        ``provenance`` is delta-only for a warm parent. Cold reconstruction
-        also verifies the retained prefix. Callers cannot bless an arbitrary
-        full prefix.
+        Use the caller's transaction to verify durable references and an optional
+        replacement witness. Provenance describes the incoming delta for a warm parent.
+        Cold reconstruction also verifies the retained prefix. A missing checkpoint
+        starts a new or cold surface. Callers cannot bless a prefix.
 
-        Args:
-            cursor: Cursor in the caller-owned transaction used to verify refs.
-            capability: Opaque parent checkpoint, or None for a new or cold
-                surface whose parent must be reconstructed from the ledger.
-            provenance: Descriptors for the incoming delta, including the
-                retained prefix when cold reconstruction requires it.
-            admission: Preparation-owned surface delta and optional replacement
-                witness to validate against the parent.
-            values: Original provider values aligned with provenance.
-            reserved_call: Existing live reservation for an owned retry, if any.
-            known_credentials: Transient runtime secrets used to compare raw
-                artifacts with their filtered durable projection; never stored.
-            retained_artifact_values: Optional original artifact values keyed
-                by active physical sequence. Each is independently verified;
-                saved revisions cannot be overridden. Values remain local to
-                the immutable dispatch boundary and are not persisted.
-            rendered_system: Optional leading provider-owned system slot and
-                its original row. The slot is revalidated independently and
-                the row is verified and persisted through the call header.
+        Align original provider values with their descriptors. An existing reservation
+        belongs to an owned retry. Transient credentials compare artifacts with their
+        filtered durable projection and never persist.
 
-        Returns:
-            An owned boundary with verified provenance and original dispatch
-            values that can extend the admitted parent surface.
+        Optional retained artifacts use active physical sequences as keys. Verify each
+        independently and never override saved revisions. These values stay local to the
+        immutable dispatch boundary. A rendered system tuple pairs the provider-owned
+        leading slot with the original row. Verify the slot independently and persist
+        the row in the call header.
 
-        Raises:
-            TypeError: If admission is not a SurfaceDeltaAdmission.
-            ValueError: If the parent, values, provenance or replacement witness
-                cannot be verified against the durable ledger.
+        Return an owned boundary with verified provenance and original dispatch values
+        to extend the admitted surface. A non-SurfaceDeltaAdmission raises TypeError.
+        Unverified parent, value, provenance or replacement evidence raises ValueError.
         """
 
         if type(admission) is not SurfaceDeltaAdmission:
@@ -5035,133 +4964,19 @@ class ConsoleTraceService:
         cursor: sqlite3.Cursor,
         segment_id: str,
         tail: SurfaceNodeRecord | None,
+        *,
+        _read_budget: _TraceReadBudget | None = None,
     ) -> _SurfaceProjection:
-        segment = self.repository.get_segment(cursor, segment_id)
-        if segment is None:
-            raise ValueError("surface_segment_unavailable")
-        inherited_projection: _SurfaceProjection | None = None
-        if (
-            segment.parent_segment_id is not None
-            and segment.inherited_surface_head_id is not None
-        ):
-            inherited_head = self.repository.get_surface_node(
-                cursor,
-                segment.inherited_surface_head_id,
-            )
-            if inherited_head is None:
-                raise ValueError("inherited_surface_head_unavailable")
-            inherited_projection = self._surface_projection(
-                cursor,
-                segment.parent_segment_id,
-                inherited_head,
-            )
-            if tail is None:
-                tail = inherited_head
-        head_id = None if tail is None else tail.node_id
-        cached = self._surface_ref_cache.get(segment_id)
-        if cached is not None and cached.head_id == head_id:
-            return cached
-        nodes: list[SurfaceNodeRecord] = []
-        continuation = None
-        while True:
-            page = self.repository.read_surface_nodes(
-                cursor,
-                segment_id,
-                after=continuation,
-            )
-            nodes.extend(page)
-            if page.next_cursor is None:
-                break
-            continuation = page.next_cursor
-        if tail is not None:
-            nodes = [node for node in nodes if node.sequence <= tail.sequence]
-        local_node_ids = {node.node_id for node in nodes}
-        replacements = tuple(
-            record
-            for record in self.repository.read_surface_replacements(
-                cursor,
-                segment_id,
-            )
-            if record.replacement.replacement_node_id in local_node_ids
+        """Bounded trace surface materialization for the owning trace service."""
+        from . import console_trace_projection
+
+        return console_trace_projection._surface_projection(
+            self,
+            cursor,
+            segment_id,
+            tail,
+            _read_budget=_read_budget,
         )
-        replacement_ids = {
-            item.replacement.replacement_node_id for item in replacements
-        }
-        root_node: _SequenceNode | None = None
-        active: dict[int, _SequenceNode] = {}
-        if inherited_projection is not None:
-            for sequence, key in inherited_projection.entries:
-                sequence_node = _SequenceNode(sequence, key)
-                root_node = _sequence_merge(root_node, sequence_node)
-                active[sequence] = sequence_node
-        for node in nodes:
-            if node.node_id in replacement_ids:
-                continue
-            sequence_node = _SequenceNode(
-                node.sequence,
-                self._node_reference_key(node),
-            )
-            root_node = _sequence_merge(root_node, sequence_node)
-            active[node.sequence] = sequence_node
-        by_id = {node.node_id: node for node in nodes}
-        for record in replacements:
-            replacement = record.replacement
-            span = replacement.end_sequence - replacement.start_sequence + 1
-            if span > MAX_SURFACE_REPLACEMENT_SPAN:
-                raise ValueError("surface_replacement_span")
-            node = by_id[replacement.replacement_node_id]
-            anchors = tuple(
-                active[sequence]
-                for sequence in range(
-                    replacement.start_sequence,
-                    replacement.end_sequence + 1,
-                )
-                if sequence in active
-            )
-            if not anchors:
-                raise ValueError("surface_replacement_target_inactive")
-            insert_at = min(_sequence_rank(anchor) for anchor in anchors)
-            for sequence in range(
-                replacement.start_sequence,
-                replacement.end_sequence + 1,
-            ):
-                removed = active.pop(sequence, None)
-                if removed is not None:
-                    root_node = _sequence_delete(root_node, removed)
-            if node.component_kind == SURFACE_REMOVAL_COMPONENT:
-                # A fallback rewrite's removal marker leaves nothing in place
-                # of the range (ADR-337 amendment 2026-11-24).
-                continue
-            sequence_node = _SequenceNode(
-                node.sequence,
-                self._node_reference_key(node),
-            )
-            root_node = _sequence_insert(root_node, insert_at, sequence_node)
-            active[node.sequence] = sequence_node
-        entries = _sequence_entries(root_node)
-        # A slot put back after the tail still leads (ADR-337, 2026-11-25):
-        # rendered-system rows first, in sequence order, then the rest.
-        entries = tuple(
-            sorted(entry for entry in entries if entry[1][0] == "rendered_system")
-        ) + tuple(entry for entry in entries if entry[1][0] != "rendered_system")
-        root = _ProjectionRoot(None, base=entries)
-        inherited_lineage = (
-            () if inherited_projection is None else inherited_projection.lineage_domains
-        )
-        projection = _SurfaceProjection(
-            head_id,
-            root,
-            lineage_domains=inherited_lineage
-            + tuple(
-                (
-                    node.sequence,
-                    _surface_reference_domain(self._node_reference_key(node)),
-                )
-                for node in nodes
-            ),
-        )
-        self._surface_ref_cache[segment_id] = projection
-        return projection
 
     @staticmethod
     def _updated_projection_entries(
@@ -5298,10 +5113,16 @@ class ConsoleTraceService:
         self,
         cursor: sqlite3.Cursor,
         header_id: str,
+        *,
+        _read_budget: _TraceReadBudget | None = None,
     ) -> ReconstructedRequestHeader:
         """Read the complete immutable header selected for a request."""
 
-        header = self.repository.get_request_header(cursor, header_id)
+        header = self.repository.get_request_header(
+            cursor,
+            header_id,
+            **({"_read_budget": _read_budget} if _read_budget is not None else {}),
+        )
         if header is None:
             raise ValueError("request_header_unavailable")
         components: list[ReconstructedHeaderComponent] = []
@@ -5313,6 +5134,9 @@ class ConsoleTraceService:
                 or artifact.normalization_version != TRACE_VALUE_NORMALIZATION_VERSION
             ):
                 raise ValueError("request_header_component_unavailable")
+            if _read_budget is not None:
+                _read_budget.container()
+                _read_budget.json(artifact.sanitized_bytes)
             try:
                 value = json.loads(artifact.sanitized_bytes)
             except (TypeError, ValueError, UnicodeDecodeError) as exc:
@@ -5325,6 +5149,8 @@ class ConsoleTraceService:
                 )
             )
         composition = self._resolve_system_composition(header)
+        if _read_budget is not None:
+            _read_budget.container(len(components) + len(composition))
         return ReconstructedRequestHeader(
             header.header_id,
             header.provider_name,
@@ -5503,14 +5329,13 @@ class ConsoleTraceService:
     ) -> dict[SurfaceReferenceKey, object]:
         """Resolve canonical provider values in bounded SQL batches.
 
-        This is the provider-surface verification path, not a trace-disclosure
-        reader. It deliberately returns live canonical values without applying
-        trace-only PII masks, because masking must never alter bytes sent to a
-        provider. Historical viewer/export code must instead resolve each call
-        with its frozen policy through
-        ``project_semantic_revision_trace_message``. Retired canonical locators
-        remain unavailable here rather than substituting a masked trace artifact
-        into a future provider request.
+        This is the provider-surface verification path, not a trace-disclosure reader.
+        It deliberately returns live canonical values without applying trace-only PII
+        masks, because masking must never alter bytes sent to a provider. Historical
+        viewer/export code must instead resolve each call with its frozen policy through
+        ``project_semantic_revision_trace_message``. Retired canonical locators remain
+        unavailable here rather than substituting a masked trace artifact into a future
+        provider request.
         """
 
         unique = tuple(dict.fromkeys(keys))

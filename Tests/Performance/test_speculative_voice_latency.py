@@ -46,8 +46,7 @@ def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
     # That commit left these pins at 30 and 26 and the gate's 1,000-row split
     # unchanged (TASK-42659). A new forbidden locator moves both pins and the
     # split in _locator_distribution; a new mandatory one moves only the first.
-    # While the history node below keeps its strict xfail, leave its own count
-    # pin alone: re-pinned under the marker it can XPASS, which fails the step.
+    # The enabled history test below checks the same inventory count.
     inventory = completed_pair_locator_inventory()
 
     assert inventory["count"] == 31
@@ -78,14 +77,6 @@ def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
     assert len(inventory["locators"]) == inventory["count"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "TASK-36510: eight message-locator columns have no leading index, "
-        "so the promotion scans them"
-    ),
-)
 def test_completed_pair_history_gate_meets_large_history_thresholds(
     tmp_path: Path,
 ) -> None:
@@ -100,7 +91,7 @@ def test_completed_pair_history_gate_meets_large_history_thresholds(
     assert report["measurement_order"] == "ABBA"
     assert report["scan_count"] == 0
     assert report["sqlite"]["pragmas_match"] is True
-    assert report["inventory"]["count"] == 30
+    assert report["inventory"]["count"] == 31
     assert all(
         locator["large_rows"] == locator["baseline_rows"] * 100
         for locator in report["distribution"]

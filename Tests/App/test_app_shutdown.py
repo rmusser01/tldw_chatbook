@@ -414,6 +414,74 @@ def test_the_superseded_20s_default_would_have_abandoned_that_write(
 # --- signal handling -------------------------------------------------------
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_requests", [0, 2])
+async def test_research_startup_shutdown_settles_the_issued_callback(
+    cancel_requests: int,
+) -> None:
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
+        ResearchStartupLifetime,
+        call_research_local as call_local,
+        drain_research_startup,
+        run_research_startup,
+    )
+
+    app = SimpleNamespace(
+        research_startup_lifetime=ResearchStartupLifetime(),
+        research_startup_is_closing=lambda: False,
+    )
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = threading.Event()
+    returned = threading.Event()
+    published = []
+
+    def read() -> None:
+        loop.call_soon_threadsafe(entered.set)
+        try:
+            assert release.wait(10), "test never released the native callback"
+        finally:
+            returned.set()
+
+    async def startup() -> None:
+        published.append(await call_local(read))
+
+    issued = asyncio.create_task(run_research_startup(app, startup))
+    drain = repeated_drain = None
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        drain = asyncio.create_task(drain_research_startup(app))
+        await asyncio.sleep(0)
+        assert app.research_startup_lifetime.closed
+        assert not drain.done()
+        repeated_drain = asyncio.create_task(drain_research_startup(app))
+        await asyncio.sleep(0)
+        assert not repeated_drain.done()
+        for _ in range(cancel_requests):
+            issued.cancel()
+            await asyncio.sleep(0)
+        assert not issued.done()
+        assert not drain.done()
+        assert not returned.is_set()
+
+        async def late_startup() -> None:
+            pytest.fail("shutdown admitted another startup worker")
+
+        await run_research_startup(app, late_startup)
+    finally:
+        release.set()
+        tasks = [task for task in (issued, drain, repeated_drain) if task is not None]
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=10)
+
+    assert issued.cancelled() and published == []
+    assert drain is not None and drain.result() is None
+    assert repeated_drain is not None and repeated_drain.result() is None
+    assert returned.is_set() and not app.research_startup_lifetime.reads
+    assert await call_local(lambda: "ordinary call") == "ordinary call"
+
+
 class _FakeApp:
     def __init__(self) -> None:
         self.exited = 0

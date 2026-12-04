@@ -1,13 +1,12 @@
 # ADR-244: Shared Console ownership and mobile agent supervision
 
-Status: Accepted 2026-10-25 (design only; written review and corrections complete)
+Status: Accepted (implemented)
 Date: 2026-10-25
 Related Task: [TASK-39433](../tasks/task-39433%20-%20Design-shared-Console-ownership-and-mobile-agent-supervision.md)
 Spec: [Shared Console ownership and mobile supervision](../../Docs/superpowers/specs/2026-10-25-shared-console-mobile-supervision-design.md)
 Plan: [Shared Console mobile supervision implementation](../../Docs/superpowers/plans/2026-10-25-shared-console-mobile-supervision-implementation.md)
 Supersedes: [ADR-234](234-served-mobile-companion-surface.md), its separate mobile execution/storage contract
-Amends: [ADR-236](236-served-desktop-approval-relay.md), its mounted-card, browser-lifetime and Canvas-coupled relay contract
-Implementation: Not started; existing production behavior remains until verified cutover
+Amends: [ADR-236](236-served-desktop-approval-relay.md), its mounted-card, browser-lifetime and Canvas-coupled relay contract; [ADR-251](251-served-terminal-page-isolation.md), terminal page authority over a retained Console child
 
 ## Context
 
@@ -18,18 +17,18 @@ Served mode is first; native process attachment follows later.
 
 The existing Console already supports viewless execution. `ConsoleRuntime` owns
 the store/controller/bridge and accepted turns above the screen lifetime. The
-current mobile service instead constructs a separate engine graph over three
-databases under `user_data_dir()/mobile`. That isolates phone-created chats,
+legacy mobile service instead constructed a separate engine graph over three
+databases under `user_data_dir()/mobile`. That isolated phone-created chats,
 workspace bindings and run history from the normal Console. Its partial desktop
-approval relay does not make those chats shared. Separately, served terminal
-WebSocket teardown stops the owning AppService child.
+approval relay did not make those chats shared. Separately, served terminal
+WebSocket teardown stopped the owning AppService child.
 
 `AgentRunsDB.reconcile_orphaned_runs` also assumes one app instance per data
 directory: its default constructor sweep can mark another process's live runs as
 errors. Consolidating paths without qualifying that recovery owner is unsafe.
 
-The private control broker also disconnects on event-queue overflow, while its
-relay drainer starts only on first mobile use. Applying owner-loss shutdown to
+The private control broker also disconnected on event-queue overflow, while its
+relay drainer started only on first mobile use. Applying owner-loss shutdown to
 that unchanged transport would stop healthy agents after ordinary event traffic.
 
 The storage split is an implementation divergence documented in ADR-234's
@@ -58,9 +57,9 @@ a second execution system behind an improved mobile UI.
    paste, cursor, alternate screen and sync) plus a full render on reattachment,
    without restarting the driver input thread or agent. Permit one terminal
    input/viewport attachment per Console at a time plus concurrent independent
-   phone views. Stale attachments
-   cannot mutate or tear down their successor. Server shutdown and explicit
-   native lifecycle actions retain their cancellation boundaries.
+   phone views. Stale attachments cannot mutate or tear down their successor.
+   Server shutdown and explicit native lifecycle actions retain their cancellation
+   boundaries.
 4. Extend the existing authenticated mobile API and bounded process transport
    with runtime-owned snapshots, events and explicit commands. Control transport
    availability is independent of Canvas enablement; Canvas capabilities retain
@@ -119,6 +118,38 @@ a second execution system behind an improved mobile UI.
    rows as remotely controllable or infer owner death from a timeout. Existing
    dispatch recovery and maintenance admission remain separate authorities.
 
+## Binding implementation contracts
+
+### Schema heads, migrations, and read-only preflight
+
+- **Installed schema heads:**
+  - ChaChaNotes **v91** (`DB/migrations/chachanotes_v90_to_v91_mobile_consolidation.sql`) installs the mobile consolidation receipt table after all native migrations (including v87 trace child segments, v88 message/mix-in locators, v89 index removal, and v90 trace-call run/sequence index).
+  - Workspaces **v11** (`DB/migrations/workspaces_v10_to_v11_mobile_consolidation.sql`) installs consolidation batch receipts and workspace binding authority holds.
+  - AgentRuns **v32** (`console_command_receipts`) and **v33** (`mobile_consolidation_batches`, `mobile_import_authority_holds`) store command deduplication receipts, passive imported command history, and execution-authority holds.
+- **Supported legacy capture range:** Exact native ChaChaNotes **v81–v90** (preserving exact predecessor catalogs, including empty v86–v90 prompt-mixin tables as unsupported-populated dispositions), Workspaces **v8–v10**, and AgentRuns **v24–v25** (retaining both ADR-147 and ADR-344 AgentRuns SQL catalog variants).
+- **Read-only preflight (`Backup_Recovery/profile_paths.py`, `DB/mobile_preview_lineage.py`):** Before any selected native owner opens for writing, read-only must-exist nonimmutable SQLite inspection (`db.workspaces.preflight` plus existing Chat/Runs read roles) refuses known incompatible unmerged preview stamps (receipt-bearing Chat v86–v90 previews) with retained-copy guidance. SQLite may coordinate SHM and create an empty WAL; main and pre-existing WAL bytes, identity, and modes remain unchanged.
+
+### Execution fencing and served terminal attachment (amends ADR-251)
+
+- **Physical execution lease (`Chat/console_execution_owner.py`):** Nonblocking OS lease on the secured physical `agent_runs.db` parent/leaf, acquired lazily before execution-capable opens, sweeps, or dispatch. Read-only handles (`open_read_only`) never migrate, sweep, or acquire execution ownership.
+- **Retained child & terminal reattachment (`Web_Server/served_console_hosts.py`, `Web_Server/console_web_driver.py`):** Terminal WebSocket upgrades validate the handshake and finish shared child startup before starting the 15 s heartbeat; stale or disconnected attachments detach without stopping the retained `TldwCli` child or input thread. The bounded terminal queue (64 frames / 1 MiB) yields once on enqueue to runnable consumers while still detaching stalled sockets. Explicit cold phone host bootstrap (`POST /api/v1/mobile/console/host`) waits up to 20 s for child control authentication; ordinary discovery/broker calls retain 5 s deadlines.
+- **Owner-loss shutdown & Canvas independence:** Genuine parent/control-channel loss closes admission/wakes, fences the installed controller, and drains project-index, view-worker, and image owners before releasing the execution lease (uncertain cleanup retains the lease until process exit). Disabling Canvas revokes Canvas launches/capabilities only and leaves Console control and terminals alive.
+- **Saved-session identity & cancellation isolation:** `ConsoleChatStore.resolve_saved_session` shares one shielded hydration operation across terminal, Buddy, Goal, and remote opens. Saved-session `CanvasScope` uses explicit boolean `ephemeral` state rather than ID equality. Native model-call cancellation binds exact `LoopDeps.should_cancel` per run actor so surviving fleet children retain independent Stop semantics.
+
+### Private control transport, projections, commands, and receipts
+
+- **Protocol separation:** Private loopback control protocol **v3** (methods `console.snapshot`, `console.events`, `console.ticket`, `console.command`, `console.receipt`) is independent of Canvas and public HTTP `/api/v1/mobile` protocol **v1**. Parent transport sequence (`ConsoleEventBuffer`, 64-frame cap) and native invalidation sequence remain distinct cursors; snapshot capture registers its parent boundary before native capture and only acknowledges a complete reconciled chain.
+- **Command tickets & receipts (`ConsoleRemoteCommands`, `ConsoleRemoteReceipts`):** Child-only HMAC command tickets bind an immutable 5-minute monotonic expiry, server/Console epochs, exact `ConsoleTarget`, action, and payload fingerprint. `console_command_receipts` is capped at 4,096 rows; at capacity, non-idempotent mutations refuse while authenticated exact-target Stop/subagent Stop still runs via the idempotent native path and reports `stop_requested_exit_unconfirmed_receipt_unavailable_capacity`.
+- **Command-owned input & refresh hints:** Phone Send uses `input_origin="command"` with all five confirmed target revisions (`settings`, `generation_settings`, `context_policy`, `identity`, `conversation_binding`), refuses cardless Ask compaction before durable acceptance, never clobbers desktop drafts/attachments/prefill, and preserves trace-Retry continuations. A flag-free `console.changed` event is a refresh hint that preserves confirmed gesture targets while `reset`, `reset_required: true`, disconnect, or failed refresh immediately revokes answerability.
+- **Bounded projections & answerability:** Snapshot/receipt pagination caps at 100 rows / 64 KiB (2,000-codepoint / 8 KiB latest-output window); answerability claims require a live registered subscription (64-client / 100-round caps) and exact rendered round identity.
+
+### Legacy consolidation, accounting bounds, and authority quarantine
+
+- **Maintenance admission & two-partition capture:** Exclusive ADR-126 maintenance wraps two fixed capture partitions (legacy source + canonical rollback). Required canonical owners must be explicitly initialized before preview/apply. Missing optional parents/databases use journaled exclusive temp-inode creation (`mobile_path_intended` → `mobile_path_staged` → `mobile_path_observed`) with no name-only adoption. All native readers retire before publication or owner writes; interrupted operations resume receipt-first (`consolidate-mobile` / `recover`) with one-time physical source claims and a durable `mobile_committed` terminal.
+- **Accounting bounds:** Cumulative materialization allowances bound work without promising universal profile fit: **4 GiB** public coordinator coupled to the **16 MiB** private native proof child, **64 MiB** ordinary `require_mobile_cutover` coordinator (using live read-only `recovery.mobile.completion.read` transactions so concurrent App writes do not fail cutover), and bounded 4 KiB single-entry rollback verification reads.
+- **Pre-write refusals & history custody:** Exact typed SQLite scalar row fingerprints and literal schema catalogs govern admission. Populated detached traces without a proved original conversation, `post_dispatch_promoted` voice calls, unresolved physical Git/worktree dependencies, and unsupported populated source portrait/review/prompt-mixin history refuse before any write. Imported `agents.history` files live under `agent_history/imports/<dest>/<source>`; passive `history.command` rows live in `mobile_consolidation_batches`.
+- **Immutable holds & preservation:** `mobile_import_authority_holds` fences imported runs, chains, goals, wakes, progress, chat-starts, and workspace bindings with no hold-release API. Explicit `Discard` on validated imported checkpoints and eligible Goal `remove_payloads` preserve holds and receipts. Present-marker Notes startup offers disjoint paused candidates only (`import_review_required` banner) without activating sync. Canonical-copy replacement preserves unchanged installed builtin artwork and proven-empty default `agents.history` directories via authenticated SafetyCopy capture and direct-restored-generation observation.
+
 ## Alternatives considered
 
 | Alternative | Reason rejected |
@@ -133,15 +164,14 @@ a second execution system behind an improved mobile UI.
 
 ## Consequences
 
-The implementation needs served-host lifecycle/attachment handling, a shared
-ownership registry, explicit-target native seams, authenticated projections and
-command receipts, and a recoverable legacy consolidation. This is more than a
-responsive stylesheet change. It does not replace the agent loop or invent a
-second runtime state machine.
+The implementation replaces the isolated mobile engine with served-host
+lifecycle/attachment handling, a shared ownership registry, explicit-target
+native seams, authenticated projections and command receipts, and recoverable
+legacy consolidation. It does not replace the agent loop or invent a second
+runtime state machine.
 
 Durable mapping/receipt changes require the normal schema version increments,
 executed SQL migrations, exact schema-catalog and backup/restore coverage.
-Legacy mobile backup coverage must be established rather than assumed.
 Consolidation cannot claim atomicity across three independent DB owners; the
 journal and startup fence govern partial progress.
 
@@ -151,7 +181,8 @@ instruction consent, capture/privacy policies and tool gates remain in force.
 Server/child crashes remain normal durable recovery boundaries. UI snapshots,
 timeouts and persisted run rows do not prove dispatch or external effects ended.
 
-The spec records targeted storage/runtime/API tests and real served-browser
-qualification. Full-suite execution remains opt-in. Written-spec review precedes
-the implementation plan and atomic implementation tasks; this ADR records the
-approved design direction without claiming shipped behavior.
+Release boundaries: phone control is scoped to single-host `--serve` mode;
+native-Console phone attachment is Phase 2. Automated storage, runtime, API,
+and served-browser UAT are qualified in software; physical iPhone/Android/VPN
+sessions and live-provider runs remain outside automated qualification (see the
+[qualification summary](../../Docs/superpowers/qa/2026-10-25-shared-console-mobile-supervision/README.md)).

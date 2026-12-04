@@ -234,6 +234,7 @@ async def test_media_lister_missing_seam_degrades_to_empty():
 # -- notes -----------------------------------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_notes_lister_list_page_and_list_ids_real_seam(lister_stack):
     app, _chachanotes_db, _media_db, notes_interop = lister_stack
@@ -254,6 +255,7 @@ async def test_notes_lister_list_page_and_list_ids_real_seam(lister_stack):
     assert page.total_matching == 2
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_notes_lister_paginates_client_side_over_fetch_window(lister_stack):
     app, _chachanotes_db, _media_db, notes_interop = lister_stack
@@ -271,6 +273,7 @@ async def test_notes_lister_paginates_client_side_over_fetch_window(lister_stack
     assert page1.total_matching == 3
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_notes_lister_tag_filter_restricts_to_tagged_notes(lister_stack):
     app, chachanotes_db, _media_db, notes_interop = lister_stack
@@ -287,6 +290,7 @@ async def test_notes_lister_tag_filter_restricts_to_tagged_notes(lister_stack):
     assert ids == (tagged,)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_notes_lister_tag_filter_issues_one_batched_keyword_lookup(
     lister_stack, monkeypatch
@@ -346,6 +350,7 @@ async def test_notes_lister_tag_filter_issues_one_batched_keyword_lookup(
     assert per_note_calls == [], per_note_calls
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_notes_lister_tag_filter_still_ands_against_text_query(
     lister_stack,
@@ -383,6 +388,7 @@ async def test_notes_lister_missing_seam_degrades_to_empty():
 # -- tags -----------------------------------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_keyword_tag_lister_unions_media_and_notes_vocabularies(lister_stack):
     app, chachanotes_db, media_db, notes_interop = lister_stack
@@ -435,6 +441,7 @@ async def test_keyword_tag_lister_missing_seams_returns_empty():
 # -- visibility/workspace filtering (plan-time verification #6) --------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_v6_listers_return_full_universe_with_no_visibility_wrapper(
     lister_stack,

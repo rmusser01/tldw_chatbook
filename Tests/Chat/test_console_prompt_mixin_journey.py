@@ -381,13 +381,19 @@ async def test_local_postdispatch_settlement_keeps_uncertain_recovery(
 async def test_local_body_bearing_tool_successor_reuses_one_attempt(
     local_journey, tmp_path, monkeypatch
 ):
+    from Tests.Chat.conftest import (
+        console_test_database_owners,
+        open_console_test_agent_runs,
+    )
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_prepared_request import thaw_json
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     h = local_journey
-    runs = AgentRunsDB(tmp_path / "agent.sqlite", client_id="journey")
-    try:
+    async with console_test_database_owners() as own_database:
+        runs, owner = open_console_test_agent_runs(
+            tmp_path / "agent.sqlite", client_id="journey"
+        )
+        own_database(runs, h.controller, execution_owner=owner)
         h.controller._agent_bridge = ConsoleAgentBridge(
             agent_runs_db=runs,
             store=h.store,
@@ -434,5 +440,3 @@ async def test_local_body_bearing_tool_successor_reuses_one_attempt(
                 .definition.body
                 == "A literal {{scene}}"
             )
-    finally:
-        runs.close()

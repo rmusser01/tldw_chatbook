@@ -280,9 +280,12 @@ async def until_settled(pilot, screen, predicate, what) -> None:
     """``until`` ``predicate`` holds on a settled Notes screen -- and still
     holds after one full message flush, which runs any callback that was
     about to queue another rebuild."""
-    for _ in range(2):
-        await until(pilot, lambda: predicate() and notes_settled(screen), what)
-        await pilot.pause()
+    def settled() -> bool:
+        return predicate() and notes_settled(screen)
+
+    await until(pilot, settled, what)
+    await pilot.pause()
+    await until(pilot, settled, what)
 
 
 def laid_out(host, widget) -> bool:
@@ -297,16 +300,24 @@ def laid_out(host, widget) -> bool:
     return under is widget
 
 
-async def click_settled(host, pilot, screen, selector, what, *, region=None) -> None:
+async def click_settled(
+    host, pilot, screen, selector, what, *, region=None, wait_for_bulk=False
+) -> None:
     """Click ``selector`` once Notes is settled and the control is painted
     where it is; fail at once if the click did not land on it.
 
     Args:
         region: The region the control must be back at first (after a
             terminal resize round trip), or ``None``.
+        wait_for_bulk: Wait for the last bulk action's in-place tree refresh.
     """
 
     def ready() -> bool:
+        if wait_for_bulk and any(
+            worker.group == "library_notes_bulk" and not worker.is_finished
+            for worker in screen.app.workers
+        ):
+            return False
         found = screen.query(selector)
         if not found:
             return False
@@ -349,7 +360,12 @@ async def enter_select_mode(host, pilot, screen) -> None:
     # with an empty region, and a click on it lands at (0, 0): the Home tab
     # (measured at load ~25, 2 runs in 6; focus ended on ``nav-home``).
     await click_settled(
-        host, pilot, screen, "#library-notes-select-toggle", "the Select toggle"
+        host,
+        pilot,
+        screen,
+        "#library-notes-select-toggle",
+        "the Select toggle",
+        wait_for_bulk=True,
     )
     # Settled, not merely painted: the toggle's own sync re-composes the list
     # pane, and a key sent mid-rebuild lands on a grip (``notes_settled``).

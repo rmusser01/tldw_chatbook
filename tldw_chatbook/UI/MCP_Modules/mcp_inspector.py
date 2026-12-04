@@ -462,16 +462,13 @@ def _arg_rule_summary(args_json: str, *, limit: int = _ARG_RULE_SUMMARY_LIMIT) -
     card that created this rule already ran `redact_mapping()` before
     ever showing the arguments (`chat_approval_card.py`'s redaction pass;
     `MCP/redaction.py` states the whole-subsystem invariant that secret-
-    shaped values never reach a display or log boundary unredacted), so
-    the stored row must too, or a secret argument that was hidden on the
-    approval card comes back unredacted here. `args_json` is the rule's
-    canonical argument rendering (`permission_store._canonical_args_
-    json()`'s output); re-parsed, redacted, and re-dumped rather than
-    string-matched, so nested secret-keyed values are caught too. Falls
-    back to the raw (still capped) string only when `args_json` doesn't
-    parse back to a mapping -- `rule_id`/removal never read this text,
-    only the raw canonical string, so a fallback here never affects
-    Remove.
+    shaped values never reach a display or log boundary unredacted), so the stored row must too,
+    or a secret argument that was hidden on the approval card comes back unredacted here.
+    `args_json` is the rule's canonical argument rendering (`permission_store._canonical_args_
+    json()`'s output); re-parsed, redacted, and re-dumped rather than string-matched, so nested
+    secret-keyed values are caught too. Falls back to the raw (still capped) string only when
+    `args_json` doesn't parse back to a mapping -- `rule_id`/removal never read this text, only
+    the raw canonical string, so a fallback here never affects Remove.
     """
     try:
         parsed = json.loads(args_json)
@@ -1785,17 +1782,14 @@ class MCPInspector(VerticalScroll):
     def _on_advanced_collapsible_toggled(self, event: Collapsible.Toggled) -> None:
         event.stop()
         collapsed = event.collapsible.collapsed
-        # Mount-echo guard (review fix): `Collapsible.collapsed` is
-        # `reactive(True, init=False)`, so constructing the widget
-        # already-expanded (`collapsed=False` differs from the reactive's
-        # own True default) fires the watcher during construction and posts
-        # ONE Toggled with zero user interaction. The same quirk is
-        # documented at library_screen.py's
-        # `sync_library_ingest_advanced_open`, where the handler is a
-        # harmless in-memory sync -- here it would be a real disk write
-        # (TOML read-modify-write) on every mount whenever the preference
-        # is open. Drop any event that merely re-asserts the state we
-        # already track; real toggles always change it.
+        # Mount-echo guard (review fix): `Collapsible.collapsed` is `reactive(True,
+        # init=False)`, so constructing the widget already-expanded (`collapsed=False` differs
+        # from the reactive's own True default) fires the watcher during construction and posts
+        # ONE Toggled with zero user interaction. The same quirk is documented at
+        # library_screen.py's `sync_library_ingest_advanced_open`, where the handler is a
+        # harmless in-memory sync -- here it would be a real disk write (TOML read-modify-write)
+        # on every mount whenever the preference is open. Drop any event that merely re-asserts
+        # the state we already track; real toggles always change it.
         if collapsed == self._advanced_last_collapsed:
             return
         self._advanced_last_collapsed = collapsed
@@ -3458,12 +3452,10 @@ class MCPInspector(VerticalScroll):
         except NoMatches:
             pass
         else:
-            # RAG-51 (task 5): `decision_note` and `interpretation` are
-            # independent facts (why the run dispatched vs. what the result
-            # means) that share this one Static -- stack them, decision_note
-            # first, when both are present; either alone renders bare; empty
-            # hides the widget exactly like the pre-Task-5 `interpretation`-
-            # only contract did.
+            # RAG-51 (task 5): `decision_note` and `interpretation` are independent facts (why
+            # the run dispatched vs. what the result means) that share this one Static -- stack
+            # them, decision_note first, when both are present; either alone renders bare; empty
+            # hides the widget exactly like the pre-Task-5 `interpretation`- only contract did.
             note_text = "\n".join(
                 line for line in (decision_note, interpretation) if line
             )

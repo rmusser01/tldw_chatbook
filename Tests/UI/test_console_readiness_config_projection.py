@@ -532,7 +532,15 @@ async def test_actual_mode_bar_defers_cold_config_and_uses_owned_presentation(
     screen._provider_readiness_app_config = (
         lambda: module.ChatScreen._provider_readiness_app_config(screen)
     )
-    mode_bar = SimpleNamespace(update=updates.append)
+    mode_bar = module.Static()
+    native_update = mode_bar.update
+
+    def record_update(copy, *, layout=True):
+        assert not layout
+        native_update(copy, layout=layout)
+        updates.append(copy)
+
+    monkeypatch.setattr(mode_bar, "update", record_update)
     chips = SimpleNamespace(sync_run_chip=lambda *_args: None)
     screen.query_one = (
         lambda selector, *_args: mode_bar if selector == "#console-mode-bar" else chips
@@ -544,6 +552,7 @@ async def test_actual_mode_bar_defers_cold_config_and_uses_owned_presentation(
     screen._console_mode_summary = lambda state: str(state["current"])
     screen._native_run_status_copy = lambda: "Streaming"
     screen._console_active_run_copy = lambda: "Streaming"
+    screen._show_console_rate = lambda: module.ChatScreen._show_console_rate(screen)
     screen._console_rate_reading = None
     screen._console_chat_controller = None
     # The same real body without its projection is the positive UI-IO control.
@@ -551,11 +560,18 @@ async def test_actual_mode_bar_defers_cold_config_and_uses_owned_presentation(
     assert reads == [threading.get_ident()] and updates == ["True | Run: Streaming"]
     reads.clear()
     updates.clear()
+    native_update("", layout=False)
     assert module.ChatScreen._sync_console_mode_bar(screen) is False
     assert not reads and not updates
+    assert mode_bar.content == ""
     await asyncio.gather(*tasks)
     for _ in range(6):
+        # Each actual update must use the owned presentation for stale copy.
+        native_update("", layout=False)
         assert module.ChatScreen._sync_console_mode_bar(screen) is True
+        assert mode_bar.content == "True | Run: Streaming"
+    # The unchanged presentation still reuses the config without requesting layout.
+    assert module.ChatScreen._sync_console_mode_bar(screen) is True
     assert len(reads) == 1 and reads[0] != threading.get_ident()
     assert updates == ["True | Run: Streaming"] * 6
 

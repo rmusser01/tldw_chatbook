@@ -9,7 +9,7 @@ Qualification keeps native identity and operation verdicts fresh on every call. 
 | Concern | File | Key symbols |
 | --- | --- | --- |
 | Service | `Backup_Recovery/recovery_service.py` | `RecoveryService` — one worker composing all engines: backup/restore previews, inspection, extraction, rollback, recovery-copies, profiles |
-| CLI + startup unlock | `Backup_Recovery/launcher.py` | `python -m tldw_chatbook.Backup_Recovery` (`inspect / extract / restore / recover / profiles / copies`); `startup_preflight` / `startup_unlock` (master-password prompt, rekey, reset); `minimal_recovery` host |
+| CLI + startup unlock | `Backup_Recovery/launcher.py` | `python -m tldw_chatbook.Backup_Recovery` (`inspect / extract / restore / recover / profiles / copies / consolidate-mobile`); `startup_preflight` / `startup_unlock` (master-password prompt, rekey, reset); `minimal_recovery` host |
 | Admission | `Backup_Recovery/storage_admission.py`, `admission.py` | `admit_startup()` (called before runtime imports — the fence), `MaintenanceSession`, capture scopes/leases; nested admission forbidden |
 | Participants | `Backup_Recovery/participants.py` | `run_finite_local_worker`, installed persistence participants, exact-repository-type → owner-id mapping, participant-coverage requirement |
 | Agent worktree directory | `Backup_Recovery/agent_worktree_storage.py` | `prepare_agent_worktrees_base` — ordinary fresh admission for the fixed profile directory while retaining and restoring an enclosing core DB operation |
@@ -20,7 +20,8 @@ Qualification keeps native identity and operation verdicts fresh on every call. 
 | Credentials & copies | `credentials.py`, `rollback_credentials.py`, `recovery_copies.py` | credential-aware staged copies, `--acknowledge-credential-issue`, retained rollback copies |
 | Post-restore gating | `activation.py`, `recovered_media*.py` | `execution_allowed` per-owner review gating (imported by app.py), recovered-media review (keep/delete) |
 | Profiles | `profile_catalog.py`, `profile_open.py`, `profile_paths.py` | restored-profile locators, open/acknowledge, effective path resolution |
-| Schema catalogs | `DB/recovery_core_schema.py`, `recovery_core.py`, `recovery_operations.py` | exact installed `sqlite_schema` SQL per core DB (validation compares actual schemas, not version labels); per-owner adapters; ~20 subsystem `recovery.py` modules feed inventory |
+| Schema catalogs | `DB/recovery_core_schema.py`, `DB/recovery_operations.py`, `DB/recovery_goal_schema.py` | exact installed catalogs and migration SQL remain DB-owned |
+| SQLite recovery adapters | `Backup_Recovery/core_adapters.py`, `sqlite_adapters.py`, `sqlite_validation.py` | installed discovery/capture/restore coordination and bounded semantic validation; old DB entry points retain compatibility without changing physical SQLite roles |
 | UI | `UI/Screens/backup_restore_screen.py` (+state), `app_lifecycle.py` | the in-app Backup & Restore screen; `action_backup_restore` entry (Settings Storage + Overview); `request_recovery_restart` guarded quit → CLI restart |
 | Legacy helpers | `Backup_Recovery/settings_backup_helpers.py` | the retired settings-backup UI's surviving contracts (named-DB manifest publication, character-card serialization) kept for tests/TTS-profile backup |
 
@@ -58,7 +59,7 @@ Interrupted operations recover through `recover <operation-id> --finish|--rollba
 
 ## Startup fence and unlock
 
-`admit_startup()` runs before runtime/config imports (literally the first lines of `app.py` and `Web_Server/serve.py`, and several package `__init__`s — `Web_Server`, `RAG_Search`, `TTS`); enrollment failure is a hard `SystemExit("Recovery required: …")`. When config encryption is enabled with a verifier, `startup_unlock` prompts pre-TUI: a wrong-but-readable password offers rekey; an empty one resets encrypted config values (keys removed; chats/notes untouched). Served children refuse the unlock with a plain-language error rather than hanging. Non-unlock recovery reasons get the minimal recovery host. A recovery restart (app → CLI handoff) checks no running operation and no unsaved editors, quits guarded, and spawns a fresh process into the minimal recovery host.
+`admit_startup()` runs before runtime/config imports in `app.py`, `config.py`, `Web_Server/serve.py`, and the `Web_Server` and `RAG_Search` package initializers. Importing the `TTS` package is inert; its `__getattr__` calls the same fence before resolving a requested runtime export. In these entry paths, enrollment failure is a hard `SystemExit("Recovery required: …")`. When config encryption is enabled with a verifier, `startup_unlock` prompts pre-TUI: a wrong-but-readable password offers rekey; an empty one resets encrypted config values (keys removed; chats/notes untouched). Served children refuse the unlock with a plain-language error rather than hanging. Non-unlock recovery reasons get the minimal recovery host. A recovery restart (app → CLI handoff) checks no running operation and no unsaved editors, quits guarded, and spawns a fresh process into the minimal recovery host.
 
 Same-process initialization followers wait on the existing `_changed` condition (TASK-35595). Initializer retirement/error, acquisition close and local-pause cancellation notify under the same lock. The original acquisition/path/provenance checks run at entry and after waking; native admission still follows before any dependent effect. Removing the 10 ms wake timer avoids repeating native path checks under the shared lock while the leader is unchanged. This does not change native cross-process lock polling, deadlines, source validation or lease retirement.
 
@@ -78,7 +79,7 @@ Creation-intent ancestry validation uses the internal visitor of `native_files.p
 
 ## Native workflow history
 
-AgentRunsDB schema 29 includes immutable plans, decisions, task results, native
+AgentRunsDB schema 33 includes immutable plans, decisions, task results, native
 verifier checkpoints, change-window references, reservations and active-time
 accounting. Complete profile capture carries these required records through
 the existing exact-SQL owner catalogs. Optional agent logs may be absent.
@@ -92,7 +93,7 @@ identify actual process boundaries, archives and source versions.
 
 ## Governing decisions
 
-ADR-126 (`126-complete-local-backup-and-recovery.md`, rev 4 with amendments), ADR-127 (`127-fresh-install-private-data-root-recovery.md`), ADR-125 (`125-lock-safe-private-sqlite-validation.md`). Specs/plans: the `2026-09-07-complete-local-backup-restore*` series, `2026-09-15-selectable-backup-groups*`, `2026-09-12-python-backup-encryption*` (under `Docs/superpowers/{specs,plans}/`). Tests: `Tests/Backup_Recovery/` (331 files).
+ADR-126 (`126-complete-local-backup-and-recovery.md`, rev 4 with amendments), ADR-127 (`127-fresh-install-private-data-root-recovery.md`), ADR-125 (`125-lock-safe-private-sqlite-validation.md`). Specs/plans: the `2026-09-07-complete-local-backup-restore*` series, `2026-09-15-selectable-backup-groups*`, `2026-09-12-python-backup-encryption*` (under `Docs/superpowers/{specs,plans}/`). Tests: `Tests/Backup_Recovery/`.
 
 ## Verified gotchas
 
@@ -101,6 +102,12 @@ ADR-126 (`126-complete-local-backup-and-recovery.md`, rev 4 with amendments), AD
 3. `settings_backup_helpers.py` documents a **retired** UI kept alive by tests and the TTS-profile backup contract — the user-facing surface is the Backup & Restore screen.
 4. Restoring an old DB does not auto-activate its contents — imported history stays inert until fresh live claims are allocated.
 5. The Settings Storage card warns that path changes apply on next launch (active DB handles keep current paths) — backup/restore works on the admitted set, not mid-flight handles.
+
+`Backup_Recovery/models.py::SchemaPolicy.__post_init__` checks primitive strings
+and integers inline and recurses only through exact tuple containers. Repeated
+installed policy construction still validates every value in its original order;
+no policy or validation verdict is cached. Exact catalogs, version checks,
+restricted SQLite connections and native ownership/durability remain unchanged.
 
 ## Related docs
 
@@ -256,3 +263,80 @@ a plugin root by name. The owner is activation-required:
 generation that lists `plugins` is unapproved, and `PluginService` approves it once
 its authority recovery completes. The keyring generation marker is never captured,
 so a restored profile without it reports `recovery_required`.
+
+## Legacy mobile history preview and consolidation (ADR-244)
+
+### Preflight and legacy observation
+
+`Backup_Recovery/profile_paths.py::preflight_selected_console_stores` owns
+full-cohort selection and read-only compatibility checks from one atomic config
+snapshot (retaining explicit owner overrides and `:memory:`). Known colliding
+unmerged preview stamps (receipt-bearing Chat v86–v90 previews) refuse before
+writer initialization via must-exist, nonimmutable read-only connections
+(`db.workspaces.preflight` plus existing Chat/Runs read roles). SQLite may
+coordinate SHM and allocate an empty WAL without altering main or pre-existing
+WAL bytes, identity, or modes. `DB/mobile_preview_lineage.py` retains canonical
+compatibility exports.
+
+`Backup_Recovery/mobile_consolidation.py` observes the three legacy files under
+`<user_data_dir>/mobile` independently of canonical DB overrides. Read-only
+private SQLite inspection validates exact legacy catalogs (ChaChaNotes v81–v90,
+Workspaces v8–v10, AgentRuns v24–v25 including both ADR-147 and ADR-344 SQL
+variants) against the installed canonical heads (**ChaChaNotes v91, Workspaces
+v11, AgentRuns v33**). Unknown content, unsupported schemas, unresolved artifact
+or physical Git/worktree dependencies, unsafe aliases, and unsupported populated
+source portrait/review/prompt-mixin tables refuse before any write. Historical
+note file locators remain admitted DB metadata without capturing external files
+or activating Notes Sync.
+
+### Service, CLI, and exclusive maintenance admission
+
+`RecoveryService.preview_mobile_consolidation` / `consolidate-mobile --preview`
+is strictly observational. `start_mobile_consolidation(...,
+destination_confirmed=True, rollback_password=...)` / `consolidate-mobile
+--apply` obtains a fresh preview, requires typed `consolidate` confirmation and
+an encrypted rollback-archive password, and runs under exclusive ADR-126
+maintenance (`MaintenanceSession.prepare_mobile_consolidation`). Required
+canonical owners must already be initialized and capturable; optional canonical
+Runs and missing parents use journaled exclusive temp-inode creation
+(`mobile_path_intended` → `mobile_path_staged` → `mobile_path_observed`) with no
+name-only adoption.
+
+Two fixed native capture partitions (legacy source + canonical rollback) run
+under one exclusive maintenance session. `session.mobile_consolidation_owner`
+yields one bound repository grant (`db.chachanotes.primary`, `db.workspaces`,
+`db.agent_runs`); for AgentRuns, `ConsoleExecutionOwner._acquire_consolidation`
+holds the OS execution lease through physical retirement and journals any
+required 0644→0600 transition before repository construction.
+
+### Planning, writers, and authority quarantine
+
+Inside `_CapturedMobile.consolidate` (`Backup_Recovery/mobile_native_operation.py`),
+all planning and qualification run in one call frame on one cumulative
+`_TraceReadBudget` before any file publication or owner write:
+
+- **Read & Plan (`mobile_captured_sqlite.py`, `mobile_plan_manifest.py`, `mobile_identity_plan.py`, `mobile_content_*.py`, `mobile_trace_*.py`, `mobile_sync_plan.py`, `mobile_runs_preflight.py`, `mobile_integrated_plan.py`):** Authenticates sealed captures and exact typed scalar row fingerprints, resolves primary/foreign-key identity mappings across Chat/Workspace/AgentRuns domains, verifies trace lineage (including proved detached-owner attach/replay/one-way-detach schedules and native child segments while refusing unproved populated detached traces and `post_dispatch_promoted` voice calls), validates RunLog framing and `agents.history` custody, and computes fixed-point closure over all owners.
+- **Reader retirement & atomic owner commits (`mobile_native_rows.py`, `mobile_native_receipts.py`, `mobile_native_history.py`, `mobile_native_sync.py`):** All native readers retire before publication or owner admission. Each Chat, Workspace, and AgentRuns transaction atomically commits mapped rows, typed identity maps, body-free provenance, passive `history.command` records, immutable `mobile_import_authority_holds`, and completion receipts (`DB/mobile_consolidation_receipts.py`).
+- **Imported history custody & SafetyCopy preservation (`mobile_history_files.py`, `mobile_builtin_preservation.py`, `mobile_canonical_copy.py`):** Imported `agents.history` trees publish under `agent_history/imports/<dest>/<source>` with pinned descriptors. Canonical-copy replacement preserves unchanged installed builtin artwork and proven-empty default `agents.history` directories via authenticated SafetyCopy capture and direct-restored-generation observation.
+
+### Recovery, cutover, and accounting bounds
+
+`start_recovery` / `recover OPERATION_ID --finish` resumes receipt-first: a
+valid committed owner receipt skips cleanly, an absent receipt writes once, and
+partial/mismatched state refuses. Pre-cutover `--rollback` authenticates the
+canonical rollback archive with the supplied password, restores the coherent
+SQLite snapshot and absence state, retains displaced objects, and leaves legacy
+source bytes untouched. `mobile_committed` binds owner receipts, captures, and
+targets before releasing the physical source claim and retiring the pending
+pointer.
+
+Materialization allowances bound work without promising universal profile fit:
+**4 GiB** public coordinator coupled to the **16 MiB** private native proof
+child, **64 MiB** ordinary `require_mobile_cutover` observer, and bounded 4 KiB
+single-entry rollback verification reads. Ordinary post-cutover completion
+checks (`require_mobile_cutover`) use the fixed `recovery.mobile.completion.read`
+role (must-exist `mode=ro` deferred read transactions) so concurrent `--serve`
+app writes do not fail cutover; preview and maintenance keep strict private copy
+checks. See the
+[qualification summary](../superpowers/qa/2026-10-25-shared-console-mobile-supervision/README.md)
+for verified software scope and release boundaries.

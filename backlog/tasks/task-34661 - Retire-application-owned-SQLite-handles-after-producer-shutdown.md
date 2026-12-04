@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@codex'
 created_date: 2026-10-07 14:42
-updated_date: 2026-10-22 01:51
+updated_date: 2026-12-03 01:26
 labels: []
 dependencies: []
 priority: high
@@ -86,6 +86,12 @@ Complete raw request_confirmation callback now uses existing exact Chat/AgentRun
 
 ### Newly pinned finite History page worker — 2026-10-21
 Required native census finds first actual History page read retains4SQLite descriptors;85later cases inherit them. Original modal-render control records0renders/four real service reads/new owning-worker handle; bodyPASS but processnativegateFAIL. Before source fix, add native cold/warm success/error/cancellation and memory/custom/async controls at ConsoleWorkspaceController.load_console_session_switcher_history. Reuse existing run_owned_db_call only for its existing file-backed synchronous finite callback, bound to alreadycaptured service.db; no new registry/globalclose, foreign-thread closure or source/lifetime/deadline expansion. Preserve actual query/result/degradation/awaitable semantics and warm transactions. ADR required:no new ADR; existing backlog/decisions/225-app-scoped-sqlite-retirement.md approved finite-owner contract. Run affected original History/service callers with strict native census, retain every failure, static/guards/safe evidence/localcommit/fresh qualification. This is remaining work, not completed retirement.
+
+The PR #3345 Dreams and Guardian lane reported an active WorkspaceDB operation after App shutdown. The hosted log identifies the owner and thread. Controlled recancel run 1948 held the original admitted Quick Notes WorkspaceDB operation and reproduced the original ownership assertion. Its exact Future completed only after the controlled release. Use the existing App-owned native read accounting for Research startup only, fence new admissions and late result publication at shutdown, and drain already issued callbacks before SQLite retirement. Retire only newly opened eligible handles on their owning thread. Preserve ordinary Research callers and the exact native connection owner. Verify the original recancel case with a separately controlled release during real shutdown, the observed source-association and readiness callbacks, normal and cancelled outcomes, existing Research and app shutdown contracts, and scoped CI under original limits.
+
+ADR required: no new ADR
+ADR path: backlog/decisions/225-app-scoped-sqlite-retirement.md
+Reason: Apply the existing rule that the App settles its actual finite producers before closing eligible SQLite handles.
 <!-- SECTION:PLAN:END -->
 ## Implementation Notes
 

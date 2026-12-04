@@ -452,7 +452,10 @@ async def test_legacy_claim_cannot_be_laundered_through_disable_enable(
 
 
 @private_profile_test
-async def test_real_app_shutdown_without_console_drains_index_writer(tmp_path, request):
+@pytest.mark.parametrize("cancel_close", [False, True])
+async def test_real_app_shutdown_without_console_drains_index_writer(
+    tmp_path, request, cancel_close
+):
     from tldw_chatbook.app import TldwCli
 
     scanner = BarrierScanner()
@@ -487,8 +490,18 @@ async def test_real_app_shutdown_without_console_drains_index_writer(tmp_path, r
         closing = asyncio.create_task(app._shutdown_app_owned_lifecycles())
         await asyncio.sleep(0.05)
         assert not closing.done() and not proof_reached.is_set()
+        if cancel_close:
+            for _ in range(2):
+                closing.cancel()
+                await asyncio.sleep(0)
+                assert not closing.done() and not proof_reached.is_set()
         scanner.release.set()
-        await closing
+        if cancel_close:
+            with pytest.raises(asyncio.CancelledError):
+                await closing
+            assert app._mcp_local_config_saves_closed
+        else:
+            await closing
         assert proof_reached.is_set()
         assert scanner.retired and scanner.pipes_closed
         assert all(not run.writer.is_alive() for run in rig.service._runs.values())

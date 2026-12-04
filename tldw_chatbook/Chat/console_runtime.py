@@ -1,114 +1,25 @@
-"""App-owned Console runtime holder (task-15860, headless wake — Task 1).
+"""App-owned Console runtime holder for headless wake (TASK-15860).
 
-**This module changes WHO constructs the Console runtime objects, and
-nothing else.** It is the "pure ownership move" the owner made a staging
-condition for design A (`.superpowers/sdd/2026-08-14-headless-wake/
-DECISIONS.md`, owner answer (3)): separately reviewable and separately
-revertable from the semantics work that follows it.
+One lazy runtime on `app.console_runtime` owns the chat store and persistence, provider gateway,
+agent bridge and its AgentRunsDB, and chat controller. Fleet attention registers beside bridge
+construction and wake coordination inside the controller. The process-memory raw CLI refusal stash
+survives screen and controller replacement. Read-only accessors never construct missing services.
 
-## What it owns
+Navigation detaches only the exact mounted view. Its timers stay view-owned, and its disposal clears
+the enumerated `CONSOLE_VIEW_HOOK_SLOTS`, never the turn or its pending decisions. Incoming screens
+attach before the outgoing screen unmounts, so stale detach calls leave the new claim intact.
+Visibility, including covering modals, controls decision answerability (TASK-31520).
 
-One `ConsoleRuntime` per app owns the four objects `ChatScreen` used to
-build for itself:
+A newly created or detached runtime uses the viewless hooks. The three
+non-None defaults retain the unseen wake mark, decline user priority without
+a composer, and supply a display name. An in-progress wake re-arms its
+delivery UI hook on the next attachment. App exit refuses new wakes, then
+retires the controller before closing the gateway. Explicit user cancellation
+keeps its own turn boundary.
 
-- the `ConsoleChatStore` (with its `ChatPersistenceService`),
-- the `ConsoleProviderGateway`,
-- the `ConsoleAgentBridge` and the sibling `AgentRunsDB` file it is keyed
-  off, together with the `register_fleet_attention` fan-out registration
-  that `FleetDrainFanout.register`'s contract requires to sit next to
-  bridge construction (the wake coordinator's own registration travels
-  inside `ConsoleChatController.__init__`, so it moves with the
-  controller),
-- the `ConsoleChatController`.
-
-It also owns the process-memory raw CLI refusal stash bank so an exact draft
-survives replacement of the screen/controller that received the refusal.
-
-Each is built lazily, on first `ensure_*` call, from parameters the
-calling view supplies — the same parameters, in the same order, the
-screen's own `_ensure_*` methods passed before this module existed.
-
-## The lifetime landing (this file's second half)
-
-The runtime now **survives the screen's unmount**, and teardown is split
-in two:
-
-| Call | When | What it does |
-|---|---|---|
-| `leave_console_runtime` | every navigation AWAY from Console | detaches only that exact view claim and clears its disposable projections |
-| `dispose_console_runtime` | app exit (`_shutdown_app_owned_lifecycles`) | the permanent form — `controller.shutdown()` then `gateway.aclose()`, exactly the order `on_unmount` used to run |
-
-No turn is cancelled by `leave_console`: runtime custody and pending
-decisions outlive navigation. App disposal and explicit user cancellation
-remain the domain shutdown boundaries.
-
-TASK-31520 reuses and suspends Console during ordinary navigation. Actual
-visibility, including covering modals, controls decision answerability.
-
-## The view seam
-
-`attach_view` / `detach_view` are the ONE place a screen's callables meet
-the runtime, over the single enumerated `CONSOLE_VIEW_HOOK_SLOTS` list —
-set on attach, restored to viewless defaults on detach, same list both
-ways. They **replace** Task 1's `ConsoleRuntime.view` stand-in, which
-"protected" the overlapping-screens window by building a second runtime
-(i.e. by reproducing dispose-at-unmount). The real ordering is now
-explicit: `_complete_screen_navigation` constructs and `restore_state`s
-the INCOMING screen before `switch_screen` unmounts the outgoing one, so
-the incoming screen's `attach_view` runs FIRST and claims the runtime, and
-the outgoing screen's later `detach_view`/`leave_console` finds a
-different claimant and does nothing at all.
-
-Screen-owned TIMERS (transcript sync, fleet survivor tick, cost TTL) are
-not runtime state and are not in that list: they stay screen-owned and
-stay stopped at unmount.
-
-## What "viewless" MEANS (Task 4)
-
-The lifetime landing made every slot CLEARABLE; this one makes each
-cleared value semantically right, and says why next to it (`why` on each
-`ConsoleViewHookSlot`). Three slots are not `None`:
-`wake_conversation_in_view` (whose read site reads unwired as IN VIEW and
-would clear the ◈ mark for a delivery nobody could have seen),
-`wake_user_priority_probe` (no composer, so no user claim) and
-`_global_user_display_name` (called with no guard). Everywhere else
-`None` is kept only because the production read site's own guard makes it
-inert — or, for the two skill confirms, fail-closed-at-once.
-
-A runtime is viewless in two ways, and both are covered: after a detach,
-and from BIRTH (`ensure_chat_controller` with nothing attached — the
-wake-at-launch shape). `delivery_ui_hook` gets a third guarantee: it is
-re-armed by the next attach if a wake is still delivering, because a
-Console opened mid-delivery would otherwise never repaint the turn.
-
-## Why an app attribute rather than a global
-
-`app.console_runtime` follows `app.console_image_edit_operations`
-(`app.py`, Phase 1 of `TldwCli.__init__`): constructed on the app, and
-re-created lazily by the screen when a test's app object never had one
-(`ChatScreen._h3_image_edit_registry` is the shape copied here). Screens
-are never cached (`app.py` `_create_navigation_screen`), so anything that
-must outlive a navigation cannot live on one.
-
-## The wake gate (was: "still deliberately unchanged")
-
-- `_attempt` gates on `_disposed`: app exit refuses a wake; navigation does
-  not mutate the controller's cancellation event or pending decisions.
-
-## Continuity (task-15860 Task 3, landed)
-
-The store this holds is now the SINGLE source of truth for Console message
-history. `ChatScreen`'s `ScreenStateStore` snapshot no longer carries
-`sessions`, `messages_by_session` or `active_session_id`: it carries view
-state only (image view modes, task-resume projection, RAG source scope,
-staged live-work launch). Task 0's P3b executed why — with the runtime
-app-owned but the snapshot still carrying history, a wake turn that ran
-while Console was unmounted persisted four rows to ChaChaNotes and the
-returning user saw the two that predated the snapshot.
-
-Concretely: `_restore_native_console_state` no longer calls
-`ConsoleChatStore.restore_state`, so a returning view reads the live store
-it left behind — tree, active leaf, drafts, pending attachments and all.
+The live ConsoleChatStore owns message history, trees, drafts and attachments.
+Screen snapshots restore view state only, so a returning screen sees rows
+written by headless wake while it was away (TASK-15860, Tasks 3 and 4).
 """
 
 from __future__ import annotations
@@ -144,7 +55,6 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleViewHookSlot as ConsoleViewHookSlot,
 )
 from tldw_chatbook.Chat.console_display_state import console_sent_source_count
-from tldw_chatbook.Chat.console_hook_review import HookReviewResult, screen_hook_review_projection
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -160,6 +70,7 @@ from . import console_attention_preparation as _attention_preparation
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.execution_capacity import RuntimeCapacity
+    from tldw_chatbook.Chat.console_hook_review import HookReviewResult
     from tldw_chatbook.Chat.console_voice_promotion import (
         VoicePromotionOwner,
         VoicePromotionQuitPermit,
@@ -171,7 +82,6 @@ if TYPE_CHECKING:
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.Provider_Contract.thinking_blocks import normalize_thinking_history_policy
 from tldw_chatbook.config import coerce_bool_setting
-from tldw_chatbook.Chat.console_capture_policy import runtime_capture_policy
 from tldw_chatbook.Persona_Buddy.console_adapter import PersonaBuddyConsoleAdapter
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -183,6 +93,19 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_worktree_recovery import ConsoleWorktreeRecovery
+
+
+def __getattr__(name: str) -> Any:
+    if name == "HookReviewResult":
+        from .console_hook_review import HookReviewResult
+
+        return HookReviewResult
+    if name == "runtime_capture_policy":
+        from .console_capture_policy import runtime_capture_policy
+
+        return runtime_capture_policy
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 #: The app attribute this module's helpers read and write. Named once so a
 #: test can assert on the protocol rather than on a string literal.
@@ -214,10 +137,9 @@ def _prepare_legacy_hook_import(runtime: ConsoleRuntime) -> None:
 #: always takes `CONSOLE_RUNTIME_ATTR`.
 _VIEW_RUNTIME_FALLBACK_ATTR = "_console_runtime_fallback"
 
-# Keep migration imports outside the first-interactive-frame window even on
-# slower runners where Textual can still be settling the mount after setting
-# ``_ui_ready``.  Match the app's deliberately post-startup media-cleanup
-# delay: legacy normalization is idle maintenance, never readiness work.
+# Keep migration imports outside the first-interactive-frame window even on slower runners where
+# Textual can still be settling the mount after setting ``_ui_ready``.  Match the app's deliberately
+# post-startup media-cleanup delay: legacy normalization is idle maintenance, never readiness work.
 LEGACY_TRACE_MAINTENANCE_READY_DELAY_SECONDS = 5.0
 LEGACY_TRACE_MAINTENANCE_RETRY_DELAY_SECONDS = 1.0
 TRACE_PHYSICAL_MAINTENANCE_INTERVAL_SECONDS = 60.0
@@ -437,10 +359,9 @@ class _ConsoleTurnCustodyRecord:
 class _ConsoleTurnRefusedError(RuntimeError):
     """A custodied turn refused before durable acceptance, with its reason.
 
-    TASK-33621.2: the refusal copy is the turn's OUTCOME, so it travels on
-    the task's terminal exception to `_finish_custodied_turn`, which hands
-    it to the recovery entry. It is not stored on the custody record: that
-    record holds lifetime handles only (pinned by
+    TASK-33621.2: the refusal copy is the turn's OUTCOME, so it travels on the task's terminal
+    exception to `_finish_custodied_turn`, which hands it to the recovery entry. It is not stored on
+    the custody record: that record holds lifetime handles only (pinned by
     `test_runtime_owned_custody_tracks_only_lifetime_handles`). The message
     stays the fixed diagnostic text; the copy is kept off `args` so a
     logged or re-raised exception does not repeat it.
@@ -735,21 +656,13 @@ def _library_provider_for_app(
 ) -> Any | None:
     """Build one Library provider from frozen authority and app services.
 
-    The single builder for both Console entry points.
-    `ConsoleLibraryActivityController.build_provider` used to hold a
-    byte-for-byte copy of this body and delegates here instead
-    (TASK-32892 P0-1): the copies drifted when 5dd1077df6 retired
-    `LocalLibraryToolService`'s `collections_service` parameter and updated only
-    one of them, and because `ensure_chat_controller` binds THIS function over
-    whatever the screen passed, the stale copy was the one every shipped run
-    called -- raising `TypeError` on the default configuration and costing the
-    agent all 24 Library tools behind one swallowed warning.
+    Both Console entry points use this builder. Sharing it prevents the
+    provider-signature drift that disabled the Library tools (TASK-32892 P0-1).
 
     Args:
         app: Application instance whose local service attributes are read live.
         turn_context: Immutable production turn context, if available.
-        **activity_kwargs: Provider activity-capture bindings, when a view owns
-            one (`activity_attempt_id` / `activity_sink`).
+        **activity_kwargs: View-owned activity attempt and sink bindings.
 
     Returns:
         Configured provider, or ``None`` without a turn context.
@@ -854,48 +767,26 @@ def viewless_user_display_name() -> str:
 
 
 def viewless_conversation_in_view(conversation_id: str, session_id: str) -> bool:
-    """A runtime with no view is watching nothing. Always `False`.
+    """Keep unattended wakes unseen (TASK-15860, TASK-15971).
 
-    task-15860 Task 4, and the reason this function exists rather than a
-    `None`: `ConsoleFleetWakeCoordinator._conversation_in_view` reads an
-    UNWIRED probe as **in view** (the pre-screen rig's documented
-    clear-on-delivery), so a viewless default of `None` makes a wake that
-    nobody could possibly have watched commit as "seen" and CLEARS the
-    `FLEET_UNSEEN` ◈ mark. task-15971's whole point is the opposite: the
-    user must be able to learn that a supervisor turn ran and landed
-    while they were elsewhere.
+    The wake coordinator treats an unwired probe as in view and clears its
+    unseen mark. Returning False preserves the mark with no displayed chat.
 
     Args:
-        conversation_id: The delivered conversation (unused — no view
-            means no conversation is displayed).
-        session_id: The session the wake turn ran in (unused, same
-            reason).
-
-    Returns:
-        False, always.
+        conversation_id: Delivered conversation, unused without a view.
+        session_id: Wake session, unused without a view.
     """
     return False
 
 
 def viewless_user_priority_probe(session_id: str) -> bool:
-    """A runtime with no view has no user claim. Always `False`.
+    """Decline a user-priority claim when no composer is attached.
 
-    `_attempt`'s user-wins-ties gate asks the view whether the user is
-    mid-thought (a non-empty composer draft). With no view there is no
-    composer, so no user can hold a claim and a wake must not defer.
-
-    `None` happens to produce the same outcome today, because `_attempt`
-    guards with `callable(probe)` — but only by accident of that guard's
-    direction. The sibling probe above uses the OPPOSITE convention for
-    an unwired slot (uncertainty defers toward the badge), so leaving
-    this one's correctness resting on a `callable()` check one line of
-    someone else's refactor away is not a default, it is a coincidence.
+    The wake's tie-break checks for a nonempty composer draft. Return False
+    explicitly so the default does not depend on the caller's callable check.
 
     Args:
-        session_id: The session a wake would fire into (unused).
-
-    Returns:
-        False, always.
+        session_id: Wake session, unused without a composer.
     """
     return False
 
@@ -982,9 +873,8 @@ CONSOLE_VIEW_HOOK_SLOTS: tuple[ConsoleViewHookSlot, ...] = (
         "archive_recovery",
         why="Typed receipts remain app-owned when their view detaches.",
     ),
-    # Only disposable screen projections belong here. Domain dependencies
-    # are frozen into custody or resolved through app-owned services before
-    # a turn task starts.
+    # Only disposable screen projections belong here. Domain dependencies are frozen into custody or
+    # resolved through app-owned services before a turn task starts.
     ConsoleViewHookSlot(
         "follow_watchlists_operations",
         "controller",
@@ -1199,9 +1089,12 @@ class ConsoleRuntime:
         self._response_rule_usage: dict[str, Any] = {}
         self._agent_bridge: Any | None = None
         self._worktree_recovery = None
+        self._execution_owner = None
+        self._remote_projection = None
+        self._remote_receipts = None
         self._agent_runs_db: Any | None = None
         self._activity_receipts: Any | None = None
-        self._activity_receipts_lock = Lock()
+        self._activity_receipts_lock = RLock()
         self._receipt_owner_thread_id = get_ident()
         self._activity_hydration_task: asyncio.Task[int] | None = None
         self._change_review_coordinator: Any | None = None
@@ -1228,10 +1121,9 @@ class ConsoleRuntime:
         self._canvas_policy_watch_task: asyncio.Task[None] | None = None
         self._canvas_policy_read_task: asyncio.Task[bool | None] | None = None
         self._legacy_trace_maintenance_task: asyncio.Task[None] | None = None
-        # One app-wide mutation lane for exact persisted-conversation opens.
-        # Individual ChatScreen workspaces are disposable views over this
-        # runtime, so a per-screen lock would allow their hydration/rollback
-        # sequences to interleave.
+        # One app-wide mutation lane for exact persisted-conversation opens. Individual ChatScreen
+        # workspaces are disposable views over this runtime, so a per-screen lock would allow their
+        # hydration/rollback sequences to interleave.
         self.character_conversation_activation_lock = asyncio.Lock()
         self.trace_compatibility_metrics = _LazyTraceCompatibilityMetrics()
         self._scratch_spaces = ConsoleScratchSpaceManager()
@@ -1356,9 +1248,8 @@ class ConsoleRuntime:
     def has_unsaved_attachment_stash(self) -> bool:
         """Whether ChatScreen's navigation stash holds unsent attachments.
 
-        For the backup probe (TASK-41049): the stash lives on the app, where
-        it can be the sole owner of clipboard bytes while there is neither a
-        view nor a restored store. Read only.
+        For the backup probe (TASK-41049): the stash lives on the app, where it can be the sole
+        owner of clipboard bytes while there is neither a view nor a restored store. Read only.
 
         Raises:
             TypeError: The stash is not what ChatScreen writes.
@@ -1721,11 +1612,10 @@ class ConsoleRuntime:
     def _project_staged_evidence_change(self) -> None:
         """Have the attached view redraw the active chat's staged evidence.
 
-        TASK-33620.7: the strip, Sources chip and Inspect cards project the
-        active chat's state, so a chat switch must redraw them. Posted to the
-        view's own pump: it may run off the turn's task or a store callback.
-        Display only: an exception in the pump would end the app, so a failed
-        redraw is logged and the next sync heals the surfaces.
+        TASK-33620.7: the strip, Sources chip and Inspect cards project the active chat's state, so
+        a chat switch must redraw them. Posted to the view's own pump: it may run off the turn's
+        task or a store callback. Display only: an exception in the pump would end the app, so a
+        failed redraw is logged and the next sync heals the surfaces.
         """
         provider = getattr(self.view, "console_view_hooks", None)
         sync = (provider() if callable(provider) else {}).get("staged_evidence")
@@ -1934,9 +1824,8 @@ class ConsoleRuntime:
             marks_known = False
             marks: tuple[tuple[str, str], ...]
             if not callable(list_marks):
-                # Apps without the durable local-mark service have no durable
-                # receipt source. This is a known-empty capability, unlike a
-                # configured reader that transiently fails.
+                # Apps without the durable local-mark service have no durable receipt source. This
+                # is a known-empty capability, unlike a configured reader that transiently fails.
                 marks = ()
                 marks_known = True
             else:
@@ -1984,10 +1873,9 @@ class ConsoleRuntime:
                 return self.console_needs_attention
 
             active_receipts = {receipt_id for _conversation_id, receipt_id in marks}
-            # A receipt in the visible, active tab is not "away" work: no '!'.
-            # The view's transcript poll can stop a tick before the receipt
-            # lands, so ask it to render (and thereby acknowledge) the row;
-            # otherwise the mark lingers and turns "hidden" on navigation.
+            # A receipt in the visible, active tab is not "away" work: no '!'. The view's transcript
+            # poll can stop a tick before the receipt lands, so ask it to render (and thereby
+            # acknowledge) the row; otherwise the mark lingers and turns "hidden" on navigation.
             hidden_marks = [
                 pair for pair in marks if not self._receipt_is_on_screen(pair[0])
             ]
@@ -2016,10 +1904,9 @@ class ConsoleRuntime:
 
                 def _publish() -> None:
                     with self._attention_lock:
-                        # Read revisions fence authority queries above. A
-                        # same-value query must not invalidate this sole queued
-                        # projection: only a newer opposite value makes the
-                        # captured boolean stale at actual UI delivery.
+                        # Read revisions fence authority queries above. A same-value query must not
+                        # invalidate this sole queued projection: only a newer opposite value makes
+                        # the captured boolean stale at actual UI delivery.
                         if needs_attention != self._console_needs_attention:
                             return
                         try:
@@ -2034,10 +1921,9 @@ class ConsoleRuntime:
                 call_later = getattr(self._app, "call_later", None)
                 if callable(call_later):
                     try:
-                        # Textual posts this callback thread-safely without
-                        # waiting for the UI. Recompute may be nested inside
-                        # attach/detach/ack's operation lock; a synchronous
-                        # call_from_thread here would deadlock that UI owner.
+                        # Textual posts this callback thread-safely without waiting for the UI.
+                        # Recompute may be nested inside attach/detach/ack's operation lock; a
+                        # synchronous call_from_thread here would deadlock that UI owner.
                         call_later(_publish)
                     except RuntimeError:
                         # A closing scheduler cannot accept projection work.
@@ -2154,6 +2040,9 @@ class ConsoleRuntime:
             self._retire_response_rules()
             self._response_rules = None
         self._chat_store = value
+        if value is not None:
+            value.on_persisted_identity = self.register_saved_conversation
+
         if value is not None and hasattr(value, "on_active_session_changed"):
             value.on_active_session_changed = self._on_active_session_changed
 
@@ -2626,6 +2515,145 @@ class ConsoleRuntime:
         sessions = store.sessions() if store is not None else ()
         return any(session.id == session_id for session in sessions)
 
+    def register_saved_conversation(self, session_id: str, conversation_id: str | None) -> None:
+        """Publish committed native identity without replacing a live reservation."""
+        identities = getattr(self, "_remote_saved_sessions", None)
+        if identities is None:
+            identities = self._remote_saved_sessions = {}
+        for saved, native in tuple(identities.items()):
+            if native == session_id and saved != conversation_id:
+                identities.pop(saved, None)
+        if conversation_id:
+            identities.setdefault(conversation_id, session_id)
+
+    async def open_remote_conversation(self, conversation_id: str):
+        """Open the one ready native saved owner, independently of desktop scope."""
+        from .console_conversation_hydration import (
+            _hydrate_console_session,
+            hydrate_console_generation_settings,
+            load_console_conversation_tree,
+        )
+        from .console_launch_wake import _ensure_launch_runtime
+
+        if self._workflow_closing:
+            raise RuntimeError("Console owner is shutting down.")
+        self._raise_if_disposed_or_session_fenced(None)
+        controller = _ensure_launch_runtime(self._app)
+        if controller is None:
+            raise RuntimeError("Console owner is unavailable.")
+        store = controller.store
+
+        async def hydrate(operation):
+            tree = await load_console_conversation_tree(self._app, conversation_id)
+            if self._workflow_closing:
+                raise RuntimeError("Console owner is shutting down.")
+            self._raise_if_disposed_or_session_fenced(None)
+            if tree is None:
+                raise ValueError("Saved conversation is unavailable.")
+            conversation = tree["conversation"]
+            try:
+                app_config = self._app.app_config
+            except AttributeError:
+                app_config = {}
+            settings = hydrate_console_generation_settings(
+                app_config or {}, conversation
+            )
+            session = await _hydrate_console_session(
+                app=self._app,
+                store=store,
+                conversation_id=conversation_id,
+                tree=tree,
+                settings=settings.settings,
+                generation_durable_snapshot=settings.durable_snapshot,
+                generation_metadata_status=settings.metadata_status,
+                target_scope_type="workspace"
+                if conversation.get("workspace_id")
+                else "global",
+                target_workspace_id=conversation.get("workspace_id"),
+                activate=False,
+                _operation=operation,
+            )
+            self.register_saved_conversation(session.id, conversation_id)
+            return session
+
+        return await store.resolve_saved_session(conversation_id, hydrate)
+
+    def ensure_remote_projection(self, host_identity):
+        """Bind private served projection to the authenticated parent incarnation."""
+        from tldw_chatbook.Chat.console_remote_models import ConsoleEventBuffer
+
+        from .console_remote_projection import ConsoleRemoteProjection
+
+        if self._disposed or self._workflow_closing:
+            raise RuntimeError("Console owner is shutting down.")
+        if self._remote_projection is None:
+            self._remote_projection = ConsoleRemoteProjection(
+                self, host_identity, ConsoleEventBuffer()
+            )
+        elif self._remote_projection.host_identity != host_identity:
+            raise ValueError("Console host identity changed.")
+        return self._remote_projection
+
+    def ensure_remote_receipts(
+        self, host_identity, *, configuration_metadata_loader: Callable[[], object]
+    ):
+        """Use the canonical native run store after its normal lazy admission."""
+        from .console_remote_commands import ConsoleRemoteCommands
+        from .console_remote_receipts import ConsoleRemoteReceipts
+
+        if self._disposed or self._workflow_closing or self._agent_runs_db is None:
+            raise RuntimeError("Console receipt owner is unavailable.")
+        self._agent_runs_db._require_execution_owner()
+        if self._remote_receipts is None:
+            self._remote_receipts = ConsoleRemoteReceipts(
+                ConsoleRemoteCommands(
+                    self,
+                    host_identity,
+                    configuration_metadata_loader=configuration_metadata_loader,
+                ),
+                self._agent_runs_db.command_receipts,
+                host_identity,
+            )
+        elif self._remote_receipts.host_identity != host_identity:
+            raise ValueError("Console host identity changed.")
+        return self._remote_receipts
+
+    def _observe_remote_custody(self, turn_id, *, state, native_id=None, reason=None):
+        receipts = self._remote_receipts
+        if receipts is None:
+            return
+        try:
+            receipts.observe(turn_id, state=state, native_id=native_id, reason=reason)
+            if self._remote_projection is not None:
+                sequence = self._remote_projection.events.publish("console.changed", {})
+                self._remote_projection.events.note_changed(sequence)
+        except Exception as error:  # noqa: BLE001 - a failed observer cannot retract native acceptance.
+            logger.warning(
+                "Console receipt observation failed (exception_type={})",
+                type(error).__name__,
+            )
+
+    def remote_project_decisions(self, session_id: str) -> tuple[dict, ...]:
+        """Expose retained reviews that require the terminal without leaking bodies."""
+        with self._project_decision_lock:
+            return tuple(
+                {
+                    "kind": kind,
+                    "round_id": decision.decision_id,
+                    "run_id": None,
+                    "supported": False,
+                    "answerable": False,
+                    "reason": "Open terminal to review project instructions.",
+                    "action": "open_terminal",
+                }
+                for kind, decisions in (
+                    ("project_instruction_binding", self._project_binding_decisions),
+                    ("project_instruction_dispatch", self._project_dispatch_decisions),
+                )
+                for decision in decisions.values()
+                if decision.session_id == session_id and not decision.completed.is_set()
+            )
+
     def resolve_project_instruction_binding(
         self, decision_id: str, action: str, binding_id: str | None
     ) -> bool:
@@ -2992,43 +3020,17 @@ class ConsoleRuntime:
         received_intent: Any = None,
     ) -> _ConsoleTurnCustodyRecord:
         """Retain one request before its task may begin running."""
-        identity = request if request is not None else received_intent
-        if identity.turn_id in self._turn_custody:
-            raise RuntimeError("Console turn is already in runtime custody.")
-        record = _ConsoleTurnCustodyRecord(
-            turn_id=identity.turn_id,
-            session_id=identity.session_id,
-            request=request,
-            store=store if store is not None else self._chat_store,
+        from .console_send_start import _register_custody
+
+        return _register_custody(
+            self,
+            request,
+            attachments,
+            staged_evidence_revision,
+            store=store,
             received_claim=received_claim,
             received_intent=received_intent,
-            inputs=_ConsoleTurnCustodyInputs(
-                attachments=attachments,
-                staged_evidence_revision=staged_evidence_revision,
-            ),
         )
-        self._turn_custody[record.turn_id] = record
-        self._clear_staged_evidence_receipt(record.session_id)
-        if self._app is not None and self._chat_store is not None:
-            session = next(
-                (
-                    item
-                    for item in self._chat_store.sessions()
-                    if item.id == identity.session_id
-                ),
-                None,
-            )
-            record.archive_conversation_id = (
-                session.persisted_conversation_id if session is not None else None
-            )
-            if record.archive_conversation_id:
-                reservations = getattr(self._app, "_conversation_send_inflight", None)
-                if reservations is None:
-                    reservations = self._app._conversation_send_inflight = {}
-                reservations[record.archive_conversation_id] = (
-                    reservations.get(record.archive_conversation_id, 0) + 1
-                )
-        return record
 
     def has_custodied_turns(self, session_id: str | None = None) -> bool:
         """Whether accepted work is in custody, even before its run starts.
@@ -3045,34 +3047,17 @@ class ConsoleRuntime:
             record.session_id == session_id for record in self._turn_custody.values()
         )
 
-    def _release_custody(self, turn_id: str) -> None:
-        """Drop the runtime's final references to an accepted turn."""
-        record = self._turn_custody.pop(turn_id, None)
-        if record is not None:
-            if (record.store is not None and record.received_claim is not None) and (
-                record.store.release_received_turn(record.received_claim)
-            ):
-                self._note_received_admission_changed(record.store, record.session_id)
-            record.store = None
-            record.received_claim = None
-            record.received_intent = None
-            if record.archive_conversation_id:
-                reservations = self._app._conversation_send_inflight
-                remaining = reservations.get(record.archive_conversation_id, 1) - 1
-                if remaining:
-                    reservations[record.archive_conversation_id] = remaining
-                else:
-                    reservations.pop(record.archive_conversation_id, None)
-                record.archive_conversation_id = None
-            if self._archive_recovery is not None and record.request is not None:
-                self._archive_recovery.release_user_proof(
-                    record.request.recovery_user_origin
-                )
-            record.request = None
-            record.inputs.attachments = ()
-            record.inputs.staged_evidence_revision = None
-            record.task = None
-            self._wake_first_send()
+    def _release_custody(
+        self, turn_id: str, *, user_proof_transferred: bool = False
+    ) -> None:
+        """Release turn inputs, preserving provenance already owned by the queue."""
+        from .console_send_start import _release_custody
+
+        return _release_custody(
+            self,
+            turn_id,
+            user_proof_transferred=user_proof_transferred,
+        )
 
     def _note_received_admission_changed(self, store, session_id: str) -> None:
         """Publish activity revision without copying the store's admission state."""
@@ -3147,7 +3132,6 @@ class ConsoleRuntime:
             and (not unpromoted_only or record.request is None)
             for record in self._turn_custody.values()
         )
-
 
     def cancel_received_intents(self, session_id: str | None = None) -> bool:
         """Cancel intake custody that is not yet durably accepted (TASK-33621.22)."""
@@ -3245,6 +3229,7 @@ class ConsoleRuntime:
         hook_read: Any = None,
         first_send_source: tuple,
     ) -> Any:
+        """Run one screen-free turn using only its frozen custody record."""
         from . import console_received_dispatch
 
         return await console_received_dispatch._run_custodied_turn(
@@ -3350,10 +3335,9 @@ class ConsoleRuntime:
 
         TASK-33940.4 (Qodo #1 on PR #2975): the live seam is called as
         ``provider(draft, turn_context)`` for turns that did not freeze an
-        evidence decision at admission -- queued prompts and non-custodied
-        callers. This runtime used to wire its three-argument frozen capture
-        there, so every such call raised TypeError. Mirrors the retrieval
-        owner's live capture: consume the launch staged now, and release it
+        evidence decision at admission -- queued prompts and non-custodied callers. This runtime
+        used to wire its three-argument frozen capture there, so every such call raised TypeError.
+        Mirrors the retrieval owner's live capture: consume the launch staged now, and release it
         once it produced context.
         """
         session_id = getattr(turn_context, "session_id", None)
@@ -3420,10 +3404,9 @@ class ConsoleRuntime:
     ) -> tuple[ConsoleTurnRecoveryEntry, ...]:
         """Return the offered recoveries in admission-failure order.
 
-        TASK-33621.20 review: an unsent turn whose paused send is being sent
-        again (by its card, or otherwise live and no longer paused) is not
-        offered: restoring it would send the message twice, and discarding it
-        would not stop it.
+        TASK-33621.20 review: an unsent turn whose paused send is being sent again (by its card, or
+        otherwise live and no longer paused) is not offered: restoring it would send the message
+        twice, and discarding it would not stop it.
         """
         return tuple(
             entry
@@ -3584,11 +3567,10 @@ class ConsoleRuntime:
     ) -> ConsoleTurnRecoveryEntry | None:
         """Put a cancelled send's unsent turn back as the draft, attachments too.
 
-        TASK-33621.20 review: the card's Cancel used to refill the composer's
-        text only; the attachments the send had taken stayed with the dropped
-        shelf entry. The store's synchronous cancellation receipt must still
-        own the exact session draft before either text or attachments moves.
-        A newer draft keeps this turn available for explicit shelf recovery.
+        TASK-33621.20 review: the card's Cancel used to refill the composer's text only; the
+        attachments the send had taken stayed with the dropped shelf entry. The store's synchronous
+        cancellation receipt must still own the exact session draft before either text or
+        attachments moves. A newer draft keeps this turn available for explicit shelf recovery.
 
         Returns:
             The returned unsent turn, or None when the send had none.
@@ -3673,66 +3655,15 @@ class ConsoleRuntime:
         terminal_callback: Callable[[bool], None] | None,
     ) -> None:
         """Consume a task result and release its retained sensitive inputs."""
-        record = self._turn_custody.get(turn_id)
-        if record is not None and record.task is not task:
-            record = None
-        accepted = False
-        try:
-            result = task.result()
-            accepted = bool(getattr(result, "accepted", False))
-        except asyncio.CancelledError:
-            if (
-                record is not None
-                and recover_before_acceptance
-                and not record.inputs.durable_accepted
-                and self._chat_store is not None
-                and any(
-                    item.id == record.session_id for item in self._chat_store.sessions()
-                )
-            ):
-                self._record_turn_recovery(record)
-        except BaseException as exc:
-            if (
-                record is not None
-                and recover_before_acceptance
-                and not record.inputs.durable_accepted
-            ):
-                refused = isinstance(exc, _ConsoleTurnRefusedError)
-                self._record_turn_recovery(
-                    record,
-                    reason=exc.reason if refused else "",
-                    preparation_id=exc.preparation_id if refused else None,
-                    card_held=refused and exc.card_held,
-                )
-                if refused and exc.returned_draft_revision is not None:
-                    # TASK-33621.59: its attachments follow the text back.
-                    self.return_turn_recovery_to_draft(
-                        exc.preparation_id,
-                        expected_draft_revision=exc.returned_draft_revision,
-                    )
-            logger.warning(
-                "Console runtime turn ended with exception_type={}",
-                type(exc).__name__,
-            )
-        finally:
-            accepted = accepted or bool(
-                record is not None and record.inputs.durable_accepted
-            )
-            if record is not None:
-                self._release_custody(record.turn_id)
-            if terminal_callback is not None:
-                try:
-                    terminal_callback(accepted)
-                except Exception as exc:  # noqa: BLE001 -- terminal cleanup is final
-                    logger.warning(
-                        "Console runtime terminal callback failed "
-                        "(exception_type={})",
-                        type(exc).__name__,
-                    )
-            # Terminal rows and their exact unseen marks are committed by the
-            # store before the controller returns. Recompute once per turn,
-            # never from streaming/token callbacks.
-            self.request_console_attention_refresh()
+        from .console_send_start import _finish_custodied_turn
+
+        return _finish_custodied_turn(
+            self,
+            task,
+            turn_id=turn_id,
+            recover_before_acceptance=recover_before_acceptance,
+            terminal_callback=terminal_callback,
+        )
 
     def _ensure_canvas_profile_snapshot(self) -> Any:
         """Share one lazy process owner with an early served-child handshake."""
@@ -3887,6 +3818,7 @@ class ConsoleRuntime:
         return CanvasScope(
             session_id=session_id,
             conversation_id=session.persisted_conversation_id or session_id,
+            ephemeral=session.ephemeral,
             active_message_ids=active_ids,
             selected_canvas_id=None,
             selected_revision_id=None,
@@ -4010,11 +3942,10 @@ class ConsoleRuntime:
     ) -> Any:
         """Bind an immutable hook session on the application's running loop.
 
-        The admitted H4 session owner supplies definitions and captured current
-        authority. Re-entry reuses that snapshot; replacement is explicit close
-        and a new session identity. Native preparation, result and signature
-        publish together after a memory-only source check inside the lock.
-        This does not publish lifecycle events.
+        The admitted H4 session owner supplies definitions and captured current authority. Re-entry
+        reuses that snapshot; replacement is explicit close and a new session identity. Native
+        preparation, result and signature publish together after a memory-only source check inside
+        the lock. This does not publish lifecycle events.
         """
         from tldw_chatbook.Agents.hooks_v2.budgets import HookBudgetOwner
         from tldw_chatbook.Agents.hooks_v2.engine import HookEngine
@@ -4097,10 +4028,9 @@ class ConsoleRuntime:
         the ``v2_configuration()`` re-read only when the answer is "no v2 hook
         to prepare": a ready review whose section configures no v2 handler
         (not even an invalid batch), no plugin-owned skill that could add
-        native definitions, and a session holding no hook engine, lifecycle
-        or configured signature. Each clause is one of the fresh path's own
-        early-return conditions, checked at least as strictly, so the answer
-        is the one a fresh read of the same state gives.
+        native definitions, and a session holding no hook engine, lifecycle or configured signature.
+        Each clause is one of the fresh path's own early-return conditions, checked at least as
+        strictly, so the answer is the one a fresh read of the same state gives.
 
         Anything else -- building, keeping or replacing an engine -- reads
         fresh. A handler captured from an earlier read may have been disabled
@@ -4429,6 +4359,7 @@ class ConsoleRuntime:
         """
         if self._chat_store is not None or self._disposed:
             return self._chat_store
+        console_runtime = _maintenance_source_sys.modules[__name__]
         from tldw_chatbook.Chat.chat_persistence_service import (
             ChatPersistenceService,
         )
@@ -4520,12 +4451,9 @@ class ConsoleRuntime:
         self._canvas_controller = ConsoleCanvasController(
             durable_service=durable_canvas_service, profile_snapshot=snapshot
         )
-        # No Sync v2 producer (sync_v2_chat_producer) on purpose: TASK-33628.4.
-        # With one, each Delete then Undo is a server delete_update_conflict (a
-        # queued upsert never supersedes a queued tombstone; chat.message has no
-        # undelete). Blocked on its open choice: a server-side undelete, or hold
-        # deletes until Undo expires. Pinned by
-        # Tests/Architecture/test_console_store_sync_producer_unwired.py.
+        # Keep sync_v2_chat_producer unwired (TASK-33628.4). Delete then Undo would cause a server
+        # delete_update_conflict. An upsert cannot replace its tombstone. The task must choose
+        # server-side undelete or hold the delete until Undo expires.
         self.set_chat_store(ConsoleChatStore(
             persistence=persistence,
             assistant_defaults_provider=self._resolve_new_console_assistant,
@@ -4540,10 +4468,10 @@ class ConsoleRuntime:
                         read_normalized_calls if legacy_normalization_enabled else None
                     ),
                     normalized_reads_enabled=lambda: (
-                        runtime_capture_policy().normalized_reads_enabled
+                        console_runtime.runtime_capture_policy().normalized_reads_enabled
                     ),
                     normalized_writes_enabled=lambda: (
-                        runtime_capture_policy().normalized_writes_enabled
+                        console_runtime.runtime_capture_policy().normalized_writes_enabled
                     ),
                     compatibility_metrics=self.trace_compatibility_metrics,
                 )
@@ -4638,9 +4566,8 @@ class ConsoleRuntime:
     ) -> Any:
         """Return the Console provider gateway, creating it lazily.
 
-        Moved verbatim from `ChatScreen._ensure_console_provider_gateway`,
-        including the `console_provider_gateway_factory` test-injection
-        seam read off the app.
+        Moved verbatim from `ChatScreen._ensure_console_provider_gateway`, including the
+        `console_provider_gateway_factory` test-injection seam read off the app.
 
         Args:
             config_provider: Fresh-config source handed to a
@@ -4659,6 +4586,7 @@ class ConsoleRuntime:
         if callable(factory):
             self._provider_gateway = factory()
         else:
+            console_runtime = _maintenance_source_sys.modules[__name__]
             from tldw_chatbook.Chat.console_provider_gateway import (
                 ConsoleProviderGateway,
             )
@@ -4686,11 +4614,26 @@ class ConsoleRuntime:
                 ),
                 trace_call_boundary_factory=trace_call_boundary_factory,
                 normalized_writes_enabled=lambda: (
-                    runtime_capture_policy().normalized_writes_enabled
+                    console_runtime.runtime_capture_policy().normalized_writes_enabled
                 ),
                 trace_compatibility_metrics=self.trace_compatibility_metrics,
             )
         return self._provider_gateway
+
+    def ensure_execution_owner(self, run_store: Path):
+        """Lazily own execution for the canonical sibling run store."""
+        from tldw_chatbook.DB.console_execution_owner import (
+            ConsoleExecutionOwner,
+            ConsoleExecutionUnavailable,
+        )
+
+        with self._activity_receipts_lock:
+            if self._disposed:
+                raise ConsoleExecutionUnavailable("runtime_disposed")
+            if self._execution_owner is None:
+                self._execution_owner = ConsoleExecutionOwner.acquire(run_store)
+            self._execution_owner.require_current(run_store)
+            return self._execution_owner
 
     def ensure_activity_receipt_service(self) -> Any | None:
         """Create local result storage without constructing Console or a provider.
@@ -4712,9 +4655,21 @@ class ConsoleRuntime:
             db_path = getattr(db, "db_path", None) if db is not None else None
             if not db_path or str(db_path) == ":memory:":
                 return None
+            from tldw_chatbook.config import preflight_selected_console_stores
             from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-            runs_db = AgentRunsDB(Path(db_path).parent / "agent_runs.db")
+            try:
+                workspace_db = self._app.local_workspace_db
+            except AttributeError:
+                workspace_db = None
+            preflight_selected_console_stores(
+                chat_path=db_path,
+                workspace_path=getattr(workspace_db, "db_path", None),
+            )
+            run_store = Path(db_path).parent / "agent_runs.db"
+            runs_db = AgentRunsDB(
+                run_store, execution_owner=self.ensure_execution_owner(run_store)
+            )
             try:
                 service = _LazyConsoleActivityReceiptService(
                     runs_db,
@@ -4746,13 +4701,11 @@ class ConsoleRuntime:
 
         Moved verbatim from
         `ConsoleAgentController._ensure_console_agent_bridge`, ordering
-        included: the durable-DB probe runs FIRST and returns `None` (no
-        agent runtime) before the store or the gateway is touched, so an
-        in-memory harness still builds neither.
+        included: the durable-DB probe runs FIRST and returns `None` (no agent runtime) before the
+        store or the gateway is touched, so an in-memory harness still builds neither.
 
-        Factories remain in this compatibility signature to preserve the
-        durable-DB probe ordering. The bridge's stored native-tools gate is
-        always app-owned and never retains a view callback.
+        Factories remain in this compatibility signature to preserve the durable-DB probe ordering.
+        The bridge's stored native-tools gate is always app-owned and never retains a view callback.
 
         Args:
             store_factory: Returns the chat store the bridge should use.
@@ -4843,11 +4796,10 @@ class ConsoleRuntime:
             change_finalization_coordinator=change_coordinator,
             change_review_native=change_native,
             change_revert_native=self._change_revert_native,
-            # run-hooks (Task 5): hand the bridge this runtime's engine
-            # accessor so per-turn fire sites (PostToolUse today; PreToolUse
-            # and the settle events in later tasks) resolve the app-owned
-            # singleton through the same runtime a mounted Console uses --
-            # never a view, so headless wake runs reach it identically.
+            # run-hooks (Task 5): hand the bridge this runtime's engine accessor so per-turn fire
+            # sites (PostToolUse today; PreToolUse and the settle events in later tasks) resolve the
+            # app-owned singleton through the same runtime a mounted Console uses -- never a view,
+            # so headless wake runs reach it identically.
             ensure_run_hooks=self.ensure_run_hooks,
             get_hooks_v2=self.get_hooks_v2,
             # TASK-34100.5.3: plain chat's light tool surface unless the user
@@ -4937,7 +4889,6 @@ class ConsoleRuntime:
         self._activity_hydration_task = task
         return task
 
-
     async def _drain_activity_hydration(self) -> bool:
         """Join the exact hydration owner, retaining cancellation until it settles."""
         task = self._activity_hydration_task
@@ -4970,10 +4921,9 @@ class ConsoleRuntime:
     def ensure_chat_controller(self, **kwargs: Any) -> "ConsoleChatController":
         """Return the Console chat controller, creating it lazily.
 
-        Selection values are passed through from the custody-producing view.
-        Every callable needed after custody is replaced here by an app-owned
-        service or runtime-owned frozen-input accessor; only disposable UI
-        projections are rebound on attach.
+        Selection values are passed through from the custody-producing view. Every callable needed
+        after custody is replaced here by an app-owned service or runtime-owned frozen-input
+        accessor; only disposable UI projections are rebound on attach.
 
         Returns:
             ConsoleChatController: The runtime's controller.
@@ -4984,10 +4934,9 @@ class ConsoleRuntime:
             ConsoleChatController,
         )
 
-        # Run hooks (spec 2026-09-11, Task 7): hand the controller this
-        # runtime's engine accessor exactly as `ensure_agent_bridge` hands
-        # it to the bridge (Task 5) -- the production path always wires it,
-        # while the optional param's `None` default keeps every direct
+        # Run hooks (spec 2026-09-11, Task 7): hand the controller this runtime's engine accessor
+        # exactly as `ensure_agent_bridge` hands it to the bridge (Task 5) -- the production path
+        # always wires it, while the optional param's `None` default keeps every direct
         # (controller-only) construction, tests included, unchanged.
         kwargs.setdefault("ensure_run_hooks", self.ensure_run_hooks)
         kwargs.setdefault("hook_permissions_accessor", self.ensure_hook_permissions)
@@ -5023,12 +4972,10 @@ class ConsoleRuntime:
                 self._select_project_instruction_binding
             ),
         }
-        # TASK-34667: everything in ``runtime_owned`` overwrites whatever a
-        # caller passed. Surface that at debug level instead of swallowing
-        # it -- an always-overwritten caller copy is the
-        # ``_library_provider_for_app`` drift precedent, where a stale copy
-        # silently shadowed (and differed from) the live binding and cost
-        # 24 Library tools behind one swallowed warning.
+        # TASK-34667: everything in ``runtime_owned`` overwrites whatever a caller passed. Surface
+        # that at debug level instead of swallowing it -- an always-overwritten caller copy is the
+        # ``_library_provider_for_app`` drift precedent, where a stale copy silently shadowed (and
+        # differed from) the live binding and cost 24 Library tools behind one swallowed warning.
         ignored = runtime_owned.keys() & kwargs.keys()
         if ignored:
             logger.debug(
@@ -5051,19 +4998,15 @@ class ConsoleRuntime:
         self._chat_controller._archive_recovery_runtime = self._archive_recovery
         self._chat_controller.prompt_history = self.ensure_prompt_history()
         if self.view is None:
-            # task-15860 Task 4: a runtime can be VIEWLESS FROM BIRTH, not
-            # only after a detach — nothing about the caller that supplies
-            # these constructor parameters makes it an attached view, and
-            # the wake-at-launch case (Console never opened) has no view at
-            # all. Without this the fresh controller would keep the
-            # constructor's own `None`s, and `wake_conversation_in_view`'s
-            # read site reads that as IN VIEW: the ◈ mark cleared for a
-            # delivery nobody could have seen. `only="controller"` because
-            # the STORE's one slot (`on_scope_flushed`) is a constructor
-            # parameter its own caller just supplied, and nulling it in the
-            # restore-before-attach window would drop scope flushes.
-            # Production attaches one line later
-            # (`ChatScreen._ensure_console_chat_controller`), so this costs
+            # task-15860 Task 4: a runtime can be VIEWLESS FROM BIRTH, not only after a detach —
+            # nothing about the caller that supplies these constructor parameters makes it an
+            # attached view, and the wake-at-launch case (Console never opened) has no view at all.
+            # Without this the fresh controller would keep the constructor's own `None`s, and
+            # `wake_conversation_in_view`'s read site reads that as IN VIEW: the ◈ mark cleared for
+            # a delivery nobody could have seen. `only="controller"` because the STORE's one slot
+            # (`on_scope_flushed`) is a constructor parameter its own caller just supplied, and
+            # nulling it in the restore-before-attach window would drop scope flushes. Production
+            # attaches one line later (`ChatScreen._ensure_console_chat_controller`), so this costs
             # a mounted Console nothing.
             self._clear_view_hooks(only="controller")
             self._clear_view_hooks(only="wake")
@@ -5103,7 +5046,6 @@ class ConsoleRuntime:
         )
         return await asyncio.shield(answer)
 
-
     def _hook_review_presentation_current(
         self,
         review_id: str,
@@ -5115,6 +5057,8 @@ class ConsoleRuntime:
             return False
         # The owning modal suspends the Console and clears reconciliation.
         # Its current token and attachment still identify an answerable review.
+        from .console_hook_review import screen_hook_review_projection
+
         try:
             projection = screen_hook_review_projection(view.app.screen)
         except (AttributeError, RuntimeError):
@@ -5126,7 +5070,6 @@ class ConsoleRuntime:
             and projection.presentation_token is token
             and projection.attachment_generation == self._attached_generation
         )
-
 
     @staticmethod
     async def _await_hook_review_work(task):
@@ -5144,7 +5087,6 @@ class ConsoleRuntime:
                 task.exception()
             raise cancelled
         return task.result()
-
 
     async def _execute_hook_review_operation(self, host, operation, expected, keys):
         snapshot = None
@@ -5202,7 +5144,6 @@ class ConsoleRuntime:
                     snapshot = producer.result()
             host.finish_hook_review_operation(operation, snapshot, error=error)
 
-
     def _start_hook_review_operation(self, host, operation, expected, keys):
         coroutine = self._execute_hook_review_operation(host, operation, expected, keys)
         try:
@@ -5226,7 +5167,6 @@ class ConsoleRuntime:
 
         task.add_done_callback(finished)
         return task
-
 
     async def apply_hook_review_action(
         self,
@@ -5258,7 +5198,6 @@ class ConsoleRuntime:
         task = self._start_hook_review_operation(host, operation, expected, keys)
         return await self._await_hook_review_work(task)
 
-
     def resolve_initial_hook_review(
         self,
         review_id: str,
@@ -5285,7 +5224,6 @@ class ConsoleRuntime:
             review_id, generation, result, presentation_token=presentation_token
         )
 
-
     async def _drain_hook_review_operations(self, session_id=None) -> bool:
         controller = self._chat_controller
         host = getattr(controller, "_interrupt_host", None)
@@ -5304,7 +5242,6 @@ class ConsoleRuntime:
                         ) from None
                     cancelled = True
         return cancelled
-
 
     def ensure_hook_permissions(self) -> HookPermissions:
         """Return the app-owned consent owner, independent of any view."""
@@ -5504,6 +5441,8 @@ class ConsoleRuntime:
                 derive = getattr(controller, "pending_decision_projection", None)
                 if callable(derive):
                     projection = derive(session_id)
+        from .console_hook_review import screen_hook_review_projection
+
         try:
             app = self.view.app
             visible_hook_review = any(
@@ -5662,11 +5601,10 @@ class ConsoleRuntime:
         regression 15664 AC#2 forbids), and a raising hook is logged, never
         propagated into the attach.
 
-        Deliberately NOT gated on "the view actually changed": `attach_view`
-        runs on every `_ensure_console_chat_controller()` call, and the
-        production hook is idempotent (`_start_console_transcript_sync_
-        timer` early-returns when a timer already exists), so an extra
-        re-arm costs one pump hop while a MISSED one costs the freeze.
+        Deliberately NOT gated on "the view actually changed": `attach_view` runs on every
+        `_ensure_console_chat_controller()` call, and the production hook is idempotent
+        (`_start_console_transcript_sync_ timer` early-returns when a timer already exists), so an
+        extra re-arm costs one pump hop while a MISSED one costs the freeze.
         """
         wake = self._hook_target("wake")
         if wake is None:
@@ -5711,22 +5649,18 @@ class ConsoleRuntime:
         from its own `_task_resume_state`, which a FRESH screen starts
         empty — and screens are never cached. So a round armed headlessly
         (a risk-tagged tool in a wake turn) would sit registered,
-        announced app-wide, and still invisible the moment the user acted
-        on that announcement and opened Console. `switch_session`'s
-        identical re-derive would eventually mount it, but only if the
-        user switched sessions — which they have no reason to do, never
-        having seen a card.
+        announced app-wide, and still invisible the moment the user acted on that announcement and
+        opened Console. `switch_session`'s identical re-derive would eventually mount it, but only
+        if the user switched sessions — which they have no reason to do, never having seen a card.
 
         Gated on successful full reconciliation, not run on every
         `_ensure_console_chat_controller()`: re-pushing the payload rebuilds
-        the card's rows, so an unconditional re-derive would discard a
-        half-made decision (a chosen Select, not yet submitted) on any tick
-        that happens to touch the controller.
+        the card's rows, so an unconditional re-derive would discard a half-made decision (a chosen
+        Select, not yet submitted) on any tick that happens to touch the controller.
 
-        MCP, skill-install, and skill-script payloads remain controller-owned;
-        this method only asks their existing registries for the active
-        session's head. Best-effort: a raising seam is logged, never
-        propagated into the attach.
+        MCP, skill-install, and skill-script payloads remain controller-owned; this method only asks
+        their existing registries for the active session's head. Best-effort: a raising seam is
+        logged, never propagated into the attach.
         """
         controller = self._chat_controller
         if controller is None:
@@ -6147,11 +6081,10 @@ class ConsoleRuntime:
                 fleet_waiters.append(waiter)
                 tasks.add(waiter)
 
-        # Once the controller issues a close ticket the operation is
-        # irreversible: queue/wake/fleet admission is already terminally
-        # fenced. Keep the bounded drain alive if the UI worker that invoked
-        # close is cancelled (for example by navigation), finalize deletion,
-        # and only then re-deliver cancellation to that caller.
+        # Once the controller issues a close ticket the operation is irreversible: queue/wake/fleet
+        # admission is already terminally fenced. Keep the bounded drain alive if the UI worker that
+        # invoked close is cancelled (for example by navigation), finalize deletion, and only then
+        # re-deliver cancellation to that caller.
         drain_task = asyncio.create_task(
             self._bounded_wait(tasks, timeout_seconds=timeout_seconds),
             name=f"console-close-drain-{ticket.close_id[:8]}",
@@ -6205,10 +6138,9 @@ class ConsoleRuntime:
         self._staged_evidence.pop(ticket.session_id, None)
         hook_drain_succeeded = hook_engine is None or not hook_engine.cleanup_pending
         if not pending and fleet_drain_succeeded and hook_drain_succeeded:
-            # The fence was provisional while this exact session scope
-            # drained. With every task and delegated child terminal, no stale
-            # producer remains, so a later resume of the saved conversation
-            # may create a fresh fleet. Timeout keeps ``pending`` non-empty and
+            # The fence was provisional while this exact session scope drained. With every task and
+            # delegated child terminal, no stale producer remains, so a later resume of the saved
+            # conversation may create a fresh fleet. Timeout keeps ``pending`` non-empty and
             # intentionally leaves this generation latched for the process.
             release_fences = getattr(controller, "release_session_close_fences", None)
             if callable(release_fences):
@@ -6272,10 +6204,9 @@ class ConsoleRuntime:
                     for causal_id in dict.fromkeys((session_id, conversation_id)):
                         if fence_fleet(causal_id, generation=provisional_generation):
                             acquired_fences.append(causal_id)
-            # Reservation observers publish before the fleet fence can take
-            # the coordinator lock. Rechecking here closes the dialog-to-
-            # shutdown race while the provisional fence prevents another
-            # child admission from appearing behind this snapshot.
+            # Reservation observers publish before the fleet fence can take the coordinator lock.
+            # Rechecking here closes the dialog-to- shutdown race while the provisional fence
+            # prevents another child admission from appearing behind this snapshot.
             if expected_revision is not None and controller is not None:
                 impact = controller.lifecycle_impact()
                 if impact.revision != expected_revision:
@@ -6331,25 +6262,15 @@ class ConsoleRuntime:
         *,
         timeout_seconds: float = CONSOLE_RUNTIME_SHUTDOWN_GRACE_SECONDS,
     ) -> None:
-        """Destroy the runtime. The permanent, app-exit form.
+        """Permanently retire the app-owned runtime at app exit.
 
-        Keeps the pre-15860 `ChatScreen.on_unmount` order exactly:
-        `await controller.shutdown()` (which tombstones the queue, sets the
-        cancellation Event permanently, and cancels/awaits EVERY session's
-        stream task) and then `await gateway.aclose()`. Reached from
-        `TldwCli._shutdown_app_owned_lifecycles`.
+        Keep the original order (TASK-15860): shut down the controller, which tombstones the queue,
+        latches cancellation and awaits every stream, then close the gateway.
 
-        **The built objects are NOT dropped, and `_disposed` latches.**
-        `_shutdown_app_owned_lifecycles` runs BEFORE Textual closes screen
-        state, so a Console screen -- and its timers -- can still be live
-        while this runs, and there are ~75 `_ensure_console_chat_*` call
-        sites reachable from those. Dropping the references would let one
-        of them BUILD A FRESH CONTROLLER during quit, which nothing would
-        ever shut down; returning `None` instead would crash a tick that
-        has never had to handle it. Keeping the torn-down objects is the
-        only option that does neither: a shut-down controller already
-        refuses work through its permanently-set cancellation Event, which
-        is exactly the right answer at exit.
+        App lifecycle shutdown runs before Textual closes the Console and its timers. Keep the
+        retired instances and latch _disposed so those callbacks can only reach the closed
+        controller. Clearing references could rebuild a live controller during quit, while returning
+        None would break existing timer callers.
         """
         controller = self._chat_controller
         recovery_owner = None
@@ -6385,6 +6306,8 @@ class ConsoleRuntime:
                         recovery_owner.dispose()
                     except BaseException as error:  # noqa: BLE001 - a failed fence cannot skip already-owned physical cleanup.
                         wake_fence_error = error
+            if self._remote_projection is not None:
+                self._remote_projection.close()
             coordinator = getattr(self, "_workflow_coordinator", None)
             if coordinator is not None:
                 from .console_workflow_runs import WorkflowShutdownRetained
@@ -6530,7 +6453,6 @@ class ConsoleRuntime:
             if cancelled:
                 raise asyncio.CancelledError
 
-
     async def _dispose_owned(
         self,
         *,
@@ -6539,7 +6461,6 @@ class ConsoleRuntime:
     ) -> None:
         """Run the existing teardown once under its original shared deadline."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + max(0.0, float(timeout_seconds))
         if self._change_review_consent_service is not None:
             self._change_review_consent_service.begin_close()
         if self._rule_helper_pool is not None:
@@ -6576,6 +6497,16 @@ class ConsoleRuntime:
         with self._execution_capacity_lock, self._canvas_native_lock:
             self._disposed = True
             self._canvas_native_view_binding = None
+        saved_cancelled = False
+        close_saved_operations = getattr(
+            self._chat_store, "close_saved_session_operations", None
+        )
+        if callable(close_saved_operations):
+            try:
+                await close_saved_operations()
+            except asyncio.CancelledError:
+                saved_cancelled = True
+        deadline = loop.time() + max(0.0, float(timeout_seconds))
         self._seal_hooks_v2()
         hook_host = getattr(self._chat_controller, "_interrupt_host", None)
         if hook_host is not None:
@@ -6795,7 +6726,7 @@ class ConsoleRuntime:
             self._bounded_wait(drain_tasks, timeout_seconds=remaining_seconds()),
             name="console-dispose-drain",
         )
-        cancel_requested = recovery_shutdown_cancelled
+        cancel_requested = saved_cancelled or recovery_shutdown_cancelled
         while True:
             try:
                 pending = await asyncio.shield(drain)
@@ -6897,9 +6828,10 @@ class ConsoleRuntime:
         # coordinator. Only after every trusted producer is tombstoned may
         # the shared Buddy sink release its remaining owner tokens.
         self._persona_buddy_sink.dispose()
+        coordinator_retired = coordinator is None
         if coordinator is not None:
             try:
-                await asyncio.to_thread(coordinator.shutdown, 2.0)
+                coordinator_retired = await asyncio.to_thread(coordinator.shutdown, 2.0)
             except Exception:  # noqa: BLE001 - quit must not die on teardown
                 logger.opt(exception=True).warning(
                     "Console runtime: Change Review shutdown failed at dispose."
@@ -6909,30 +6841,34 @@ class ConsoleRuntime:
 
         receipt_retirement_incomplete = not await retire_agent_runs_db(runs_db)
 
-        async def dispose_scratch() -> None:
+        async def dispose_scratch() -> bool:
             try:
-                await asyncio.to_thread(self._scratch_spaces.dispose)
+                return await asyncio.to_thread(self._scratch_spaces.dispose) is True
             except Exception as exc:  # noqa: BLE001 - quit must continue
                 logger.warning(
                     "Console runtime: scratch cleanup failed at dispose category={}",
                     type(exc).__name__,
                 )
+                return False
 
-        async def close_gateway() -> None:
+        async def close_gateway() -> bool:
             close = getattr(gateway, "aclose", None)
             if not callable(close):
-                return
+                return True
             try:
                 if inspect.iscoroutinefunction(close):
-                    await close()
-                    return
-                result = await asyncio.to_thread(close)
-                if inspect.isawaitable(result):
-                    await result
+                    result = await close()
+                else:
+                    result = await asyncio.to_thread(close)
+                    if inspect.isawaitable(result):
+                        result = await result
+                return result is not False
             except Exception:  # noqa: BLE001 - quit must continue
                 logger.opt(exception=True).warning(
                     "Console runtime: provider gateway close failed at dispose."
                 )
+                return False
+
         try:
             totals = self.trace_compatibility_snapshot()
             logger.info(
@@ -6970,6 +6906,28 @@ class ConsoleRuntime:
         for task in cleanup_pending:
             task.cancel()
             task.add_done_callback(self._consume_task_outcome)
+        # A bounded timeout is not proof that a thread/provider callback retired.
+        # Uncertain owners stay strongly retained until process exit (ADR-244).
+        if (
+            self._execution_owner is not None
+            and not pending
+            and not cleanup_pending
+            and coordinator_retired
+            and not receipt_retirement_incomplete
+            and all(
+                not task.cancelled()
+                and task.exception() is None
+                and task.result() is True
+                for task in cleanup_tasks
+            )
+            and all(
+                not task.cancelled()
+                and task.exception() is None
+                and task.result() is not False
+                for task in drain_tasks
+            )
+        ):
+            self._execution_owner.close()
         if (
             maintenance_cancelled
             or cancel_requested
@@ -7029,20 +6987,15 @@ def _attach(app: Any, runtime: ConsoleRuntime | None) -> None:
 def ensure_console_runtime(app: Any, *, view: Any | None = None) -> ConsoleRuntime:
     """Return `app`'s Console runtime, creating and attaching one if needed.
 
-    The app normally builds this in `__init__`; bare test app objects may
-    need lazy construction.
+    The app normally builds this in `__init__`; bare test app objects may need lazy construction.
 
     Args:
-        app: The app object to read/attach the runtime on. `None` is
-            tolerated — a detached runtime is returned rather than raising,
-            because the screen's own accessors are reached from bare
-            `ChatScreen.__new__` fixtures.
-        view: The `ChatScreen` asking. The SAME runtime is shared across
-            views now (it outlives every one of them); a new view simply
-            claims it through `attach_view`, which opens a fresh visit.
+        app: App that owns the runtime. Bare-screen fixtures may pass None and
+            use a detached fallback.
+        view: Optional screen to claim the shared runtime for a new visit.
 
     Returns:
-        ConsoleRuntime: The runtime `view` should use.
+        The runtime for this app and view.
     """
     runtime = getattr(app, CONSOLE_RUNTIME_ATTR, None)
     try:
@@ -7103,9 +7056,8 @@ async def leave_console_runtime(
 async def dispose_console_runtime(app: Any, *, view: Any | None = None) -> None:
     """Dispose `app`'s Console runtime, retaining its exit fence. **App exit only.**
 
-    Registered in `TldwCli._shutdown_app_owned_lifecycles`. Ordinary
-    navigation away from Console goes through `leave_console_runtime`
-    instead — that is the whole teardown split.
+    Registered in `TldwCli._shutdown_app_owned_lifecycles`. Ordinary navigation away from Console
+    goes through `leave_console_runtime` instead — that is the whole teardown split.
 
     Args:
         app: The app object holding the runtime. A missing or foreign

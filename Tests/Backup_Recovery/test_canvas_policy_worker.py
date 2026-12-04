@@ -142,6 +142,13 @@ def test_native_policy_poll_does_not_block_ui_while_config_writer_is_active(tmp_
 _RETAINED = (
     _RESPONSIVE.split("async def main():")[0]
     + r"""
+# A warm native read can return while the config writer is still held.
+def read():
+ entered.set()
+ enabled=original()
+ assert release.wait(20)
+ return enabled
+runtime._canvas_enabled_reader=read
 async def main():
  worker.start();assert await asyncio.to_thread(held.wait,10)
  watchdog=threading.Timer(15,unblock);watchdog.start()
@@ -213,7 +220,9 @@ _RESTART = (
 reads=[]
 def read():
  reads.append(threading.get_ident());entered.set()
- return original()
+ enabled=original()
+ assert release.wait(20)
+ return enabled
 runtime._canvas_enabled_reader=read
 async def main():
  worker.start();assert await asyncio.to_thread(held.wait,10)
@@ -376,6 +385,7 @@ async def test_stock_canvas_poll_leaves_the_retired_read_callback_handoff(
         with eager_tasks():
             console, _composer = await ready_console(host, pilot, gateway)
             projection = await _fresh_display(console)
+            draft_refresh = console._console_draft_spend_refresh
             # Attach can leave a refresh queued even when no FULL is running.
             # Drain that refresh and its coalesced replay before taking over delivery.
             async with asyncio.timeout(30):
@@ -383,9 +393,8 @@ async def test_stock_canvas_poll_leaves_the_retired_read_callback_handoff(
                 await console.wait_for_refresh()
                 await until(
                     lambda: not (
-                        console._console_sync_in_progress
-                        or getattr(console, "_console_control_bar_sync_scheduled", False)
-                        or getattr(console, "_console_control_bar_replay_whole_sync", False)
+                        console.console_pending_startup_work()
+                        or draft_refresh.timer is not None
                     ),
                     timeout=30,
                 )
@@ -397,7 +406,6 @@ async def test_stock_canvas_poll_leaves_the_retired_read_callback_handoff(
             )
             assert not runtime.canvas_disabled()
             previous_proof = projection._display_proof
-            projection.at = 0.0
             held, release, expired = (
                 threading.Event(),
                 threading.Event(),
@@ -518,12 +526,32 @@ async def test_stock_canvas_poll_leaves_the_retired_read_callback_handoff(
                 holder.start()
                 assert await asyncio.to_thread(held.wait, 5)
                 with starts:
-                    worker = console.run_worker(
-                        console._sync_native_console_chat_ui(),
-                        exclusive=True,
-                        group="console-sync",
+                    # Deliver the stock draft refresh with the real rebuild
+                    # lock held. Its refused presentation owes a whole replay.
+                    projection.at = 0.0
+                    draft_refresh.refresh()
+                    assert console._console_control_bar_replay_whole_sync and queued
+                    queued.clear()
+
+                    # The recorder withholds timer callbacks. Deliver this
+                    # replay through its native coalescer to admit the FULL.
+                    prior = set(console.workers)
+                    console._run_coalesced_control_bar_sync()
+                    (worker,) = (
+                        active
+                        for active in console.workers
+                        if active not in prior
+                        and active.node is console
+                        and active.group == "console-sync"
                     )
-                    await until(preparation_entered.is_set, timeout=30)
+                    await until(
+                        lambda: preparation_entered.is_set() or worker.is_finished,
+                        timeout=30,
+                    )
+                    assert preparation_entered.is_set(), (
+                        f"the replay worker ended {worker.result!r} before preparation "
+                        f"with replay still owed={console._console_control_bar_replay_whole_sync}"
+                    )
                     assert console._console_sync_in_progress
                     assert console._console_control_bar_replay_whole_sync and queued
                     assert starts.counts["core_push"] == 0
@@ -632,9 +660,8 @@ async def test_identity_releases_unissued_read_and_accepts_unchanged_install(
                 assert logical is not None
                 token = logical.begin(projection)
                 assert token is not None and token.active
-                projection.run(
-                    lambda: None, life=0.0
-                )  # Existing checked-read owner/API.
+                # Establish READY with one real off-loop read before testing refusal.
+                projection.run(lambda: None, life=0.0, _wait_for_config=True)
                 await until(lambda: not projection.pending, timeout=30)
                 assert projection.value == old_value
                 assert spend._same_readiness_key(projection.key, old_key)
