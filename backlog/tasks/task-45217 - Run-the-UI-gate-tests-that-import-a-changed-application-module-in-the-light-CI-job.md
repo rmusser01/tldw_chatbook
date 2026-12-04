@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-04T21:04:00Z'
-updated_date: '2026-12-04T21:54:00Z'
+updated_date: '2026-12-04T23:29:00Z'
 labels:
   - ci
   - tests
@@ -28,9 +28,9 @@ The UI lane protects the gated tests only against changes to UI source. A gated 
 - [x] #1 The selector rule that kept PR 3878's CI from running the gated Study contract test is named from the code and from that run's logs
 - [x] #2 The gap is measured over the pull requests merged into dev from 2026-11-20 to 2026-12-04: how many changed an application module that a UI-gate test file imports directly while their run executed none of those files, with the counting method and what was not counted
 - [x] #3 Each candidate fix is costed in added files and seconds per pull request over the same pull requests (median and worst case), from the UI lane's recorded seconds and real light-job times, with whether it catches PR 3878
-- [ ] #4 A dev pull request that changes an application module without UI source runs, in the light job, UI-gate test files that import the module, within a fixed budget of recorded seconds, and the plan's reason says how many ran
-- [ ] #5 The change of PR 3878 selects Tests/UI/test_study_flashcards_real_service_contract.py on the real tree, pinned by a test
-- [ ] #6 A change with UI source, a tree without a UI gate and a tree whose recording cannot be read select what they selected before
+- [x] #4 A dev pull request that changes an application module without UI source runs, in the light job, UI-gate test files that import the module, within a fixed budget of recorded seconds, and the plan's reason says how many ran
+- [x] #5 The change of PR 3878 selects Tests/UI/test_study_flashcards_real_service_contract.py on the real tree, pinned by a test
+- [x] #6 A change with UI source, a tree without a UI gate and a tree whose recording cannot be read select what they selected before
 - [x] #7 No required check, time cap or file cap is changed, and no job is added
 <!-- AC:END -->
 
@@ -48,7 +48,7 @@ The UI lane protects the gated tests only against changes to UI source. A gated 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The light job now runs, within a 120 s budget, the UI-gate test files that import a changed application module. The measurements behind it are below. No required check, time cap or file cap changed, and no job was added. Criteria 4 to 6 are implemented and pass locally, but they stay unticked and the task stays In Progress: the new tests have not run on Linux, and the pull request is a draft awaiting the owner's decision. Selector change in `scripts/ci/tier_policy.py`, tests in `Tests/CI/test_tiered_ci.py`, rule recorded in `scripts/ci/README.md` and as an amendment to ADR-366.
+The light job now runs, within a 120 s budget, the UI-gate test files that import a changed application module. The measurements behind it are below. No required check, time cap or file cap changed, and no job was added. Criteria 4 to 6 are ticked since the new tests passed on Linux in the pull request's first ready run (below). The task stays In Progress until the owner decides whether to take the rule and at what budget. Selector change in `scripts/ci/tier_policy.py`, tests in `Tests/CI/test_tiered_ci.py`, rule recorded in `scripts/ci/README.md` and as an amendment to ADR-366.
 
 **1. The incident, from the code and the logs.**
 - PR 3878's "CI preflight" job (run 47012632624, attempt 2, job 143934171919) printed its plan: `"full": false`, `"ui": false`, `"ui_reason": "No UI source change"`, and five targets: the three smoke files and the PR's own `Tests/Study_Interop/test_study_scope_service.py` and `test_typed_quiz_and_deck_contract.py`. "UI Fast Lane" was `skipped`; "Dev smoke and affected contracts" passed.
@@ -141,9 +141,10 @@ Over the 76 pull requests merged under today's policy. Seconds are recorded seco
 - `ruff check` (0.16.6, the version CI pins) passes on both changed Python files. `ruff format --diff` reports the same number of hunks on each file as on dev (5 and 18): nothing new.
 - `git merge-tree --write-tree` of this branch with dev and with each open pull request that edits the selector or its tests (3802, 3815, 3817) and with 3998: no conflict.
 - `./scripts/preflight.sh` on the branch with this task file in place: 12 of 13 checks pass. "Canvas Mermaid generated assets" fails on this machine because it needs Python 3.12.11 and 3.12.10 is installed; the change touches no Canvas file.
+- Linux, the pull request's first ready run (Derived Artifacts run 47443571444 on head 3fed3b96cf, dev d08564259a): the light job ran all of `Tests/CI` with `-n 4` on Python 3.12.16, 2,364 passed and 3 skipped, none failed. The 3 skips are outside the selector's file (the Canvas rebuild needs Python 3.12.11, and two child processes of the deadline tests). The log's slowest-test list shows the two real-tree tests ran: `test_the_change_of_pr_3878_runs_the_study_contract_test` (8.05 s) and `test_real_gate_importers_stay_within_the_budget_and_the_file_cap` (3.30 s). The three hybrid deadline tests that fail on Windows passed there. The required check and Lint passed too. That run's own plan (`ui: false`, three smoke targets) did not use the new rule: this pull request changes no application module.
 
 **Not verified.**
-- Nothing had run on Linux when these notes were written: a draft pull request gets no CI since PR 3997. The owner then answered "Mark ready" (2026-12-04), so the first Linux run of the new tests is the light job of the pull request's first ready run.
+- The rule has not yet chosen files for a real pull request in CI: this one changes no application module, so its plan could not exercise it. The first such plan will be the first product pull request after a merge.
 - The replay computes plans; it does not run the added test files. That the Study contract test fails on PR 3878's tree rests on the nightlies and on TASK-45071's reproduction, not on a run of mine.
 - The 120 s is recorded time, not a measured wall time of the added files. The calibration above is from other sessions of gated files.
 - How the added files behave beside the light job's extra plugins (`hypothesis`, `pytest-xdist`) beyond the 69 green sessions.
