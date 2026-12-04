@@ -5,6 +5,7 @@ import inspect
 import sys
 import threading
 from contextlib import contextmanager
+from contextvars import copy_context
 
 import pytest
 
@@ -166,7 +167,6 @@ async def test_cancel_during_native_admission_drains_before_return(
 
 
 async def test_task_scopes_refuse_copies_and_reuse_only_the_idle_thread(tmp_path):
-    from contextvars import copy_context
 
     async with controlled_stdio_client(tmp_path) as client:
         service = await controlled_service(tmp_path, client)
@@ -199,6 +199,31 @@ async def test_task_scopes_refuse_copies_and_reuse_only_the_idle_thread(tmp_path
         assert native_threads[0] is not native_threads[1]
         assert native_threads[1] is native_threads[2]
         assert all(not state.live for state in states)
+
+
+async def test_hook_source_observations_belong_to_the_issuing_task(tmp_path):
+    from tldw_chatbook.Agents import activation as agents
+
+    source = ("db.agent_runs", tmp_path / "original.sqlite")
+
+    def admit():
+        return agents.execution(sources=(source,))
+
+    with agents._guard.worker_isolation():
+        async with activation.tool_io_scope(admit, bindings=(agents._guard.context,)):
+            observed = await activation.tool_io(agents.captured_sources, None)
+            assert source in observed
+            assert source not in agents.captured_sources(None)
+            assert not agents.sources_changed(observed)
+            assert agents.sources_changed(tuple(item for item in observed if item != source))
+
+            async def compare_on_child():
+                return agents.sources_changed(observed)
+
+            assert await asyncio.create_task(compare_on_child())
+            retained = copy_context()
+        assert agents.sources_changed(observed)
+        assert retained.run(agents.sources_changed, observed)
 
 
 async def test_concurrent_ask_calls_share_one_pending_approval(tmp_path):
