@@ -43,6 +43,7 @@ from tldw_chatbook.runtime_policy.types import RuntimeSourceState
 from tldw_chatbook.tldw_api.client import TLDWAPIClient
 
 
+pytestmark = pytest.mark.bootstrap_profile
 SIZES = ((160, 50), (120, 35), (100, 30), (80, 24))
 
 
