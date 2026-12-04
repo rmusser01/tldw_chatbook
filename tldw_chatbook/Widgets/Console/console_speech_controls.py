@@ -547,12 +547,33 @@ def sync_full_width_composer_voice_presentation(
     for control in controls:
         control.styles.display = "none" if active else "block"
     attachment_visible = not active and self._pending_attachment_label is not None
-    attachment_indicator.styles.display = "block" if attachment_visible else "none"
+    raw_active_label = ""
+    if (
+        not active
+        and getattr(self, "_raw_cli_prefix_typed", False)
+        and self.draft_text().startswith("! ")
+    ):
+        raw_active_label = self._raw_cli_status_label()
+    if attachment_visible and hasattr(self, "_inline_advisory_caps"):
+        _show_raw, show_att, att_cap = self._inline_advisory_caps(
+            active_raw_label=raw_active_label,
+            has_attachment=True,
+        )
+    else:
+        show_att = attachment_visible
+        att_cap = getattr(self, "ATTACHMENT_INDICATOR_MAX_WIDTH", 28) if show_att else 0
+    attachment_indicator.styles.display = "block" if (attachment_visible and show_att) else "none"
+    _owner._swap_size_class(
+        attachment_indicator, "w-", "w-auto" if (attachment_visible and show_att) else "w-0"
+    )
+    attachment_indicator.styles.max_width = att_cap
     clear_attachment.styles.display = "block" if attachment_visible else "none"
     self._set_actions_row_width(
         actions,
         self._actions_row_width(attachment_visible=attachment_visible),
     )
+    if not active and hasattr(self, "_sync_raw_cli_state"):
+        self._sync_raw_cli_state()
     self._sync_collapsed_presentation()
     self._sync_send_disabled_reason(
         self._send_disabled_reason,

@@ -21444,6 +21444,18 @@ class ChatScreen(BaseAppScreen):
             or bool(held_reason)
         )
 
+        store = self._console_chat_store
+        pendings: list[Any] = []
+        if store is not None and store.active_session_id is not None:
+            try:
+                pendings = store.pending_attachments(store.active_session_id)
+            except KeyError:
+                pendings = []
+        queue_owned = bool(
+            queue_presentation is not None
+            and queue_presentation.send_label in {"Queue", "Queue full"}
+        )
+
         composer.sync_action_state(
             has_draft=composer.has_sendable_payload(),  # TASK-33620.15.22
             run_active=run_active,
@@ -21471,6 +21483,11 @@ class ChatScreen(BaseAppScreen):
             # setup slot and painted as "finish provider setup"; the flag
             # makes the composer name the wake instead.
             wake_turn_active=self._fleet._console_wake_turn_active(active_session_id),
+            has_pending_attachments=bool(pendings),
+            has_staged_evidence=self._has_staged_console_evidence(),
+            emergency_stop_held=bool(held_reason),
+            queue_count=(queue_presentation.count if queue_presentation is not None else 0),
+            queue_owned=queue_owned,
         )
         run_controls.sync_stop_affordances(self)
         run_controls.sync_dictation_presentation(self, composer)
@@ -21485,13 +21502,6 @@ class ChatScreen(BaseAppScreen):
         # the rendered indicator reads exactly "📎 {N} files". The full
         # per-file name list is surfaced via the "<name> attached" toast
         # each staged file already fires, not a composer tooltip.
-        store = self._console_chat_store
-        pendings: list[Any] = []
-        if store is not None and store.active_session_id is not None:
-            try:
-                pendings = store.pending_attachments(store.active_session_id)
-            except KeyError:
-                pendings = []
         if not pendings:
             attachment_label = None
         elif len(pendings) == 1:
@@ -21910,11 +21920,13 @@ class ChatScreen(BaseAppScreen):
                 return True
 
             # Enter, Send and the Workbench send converge here (TASK-33620.15):
-            # an idle chat send is painted "Sending…" first (TASK-33620.5;
-            # commands dispatch unchanged), then sent in a task no pump
-            # awaits; a hook review or a slash command still goes on in a
-            # worker (TASK-33621.28, TASK-33622.16).
-            _send_acknowledgement().request_visible_send(self, guard=send_action_ready)
+            # the single-source dispatch gate governs readiness/refusal while
+            # an idle chat send is painted "Sending…" first (TASK-33620.5).
+            from ..Console_Modules.composer_dispatch_gate import (
+                enter_console_composer_dispatch,
+            )
+
+            enter_console_composer_dispatch(self, composer, send_action_ready)
             return
         if event.key in {"pageup", "pagedown"}:
             # TASK-348: scrollback must be keyboard-reachable. The composer

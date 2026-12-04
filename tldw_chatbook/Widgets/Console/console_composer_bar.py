@@ -60,11 +60,14 @@ from ...Chat.console_display_state import (
     QUEUE_REASON_PREPARING,
     QUEUE_REASON_RECEIVED_PREPARING,
     ConsoleBlockedReason,
-    build_console_disabled_reason,
-    console_blocked_reason,
-    console_blocker_opens_setup,
 )
 from ...Chat.console_glyphs import GLYPH_VOICE_RECORDING, GLYPH_VOICE_WORKING  # noqa: F401 -- late-bound owner seam used by console_speech_controls
+from ...UI.Console_Modules.composer_dispatch_gate import (
+    DEFAULT_QUEUE_CAP,
+    SEND_READY_TOOLTIP as _GATE_SEND_READY_TOOLTIP,
+    apply_composer_action_state,
+    compute_inline_advisory_caps,
+)
 
 # TASK-22504: the dictation STATE_* constants are loaded on first voice
 # use (this widget rides the Chat first-paint leg and `console_voice_input`
@@ -467,7 +470,7 @@ _RAW_CLI_PRESENTATION = {
     "locked": (
         "RAW CLI · LOCKED",
         "Locked",
-        "Raw CLI is Locked. Unlock it in Settings > Privacy & Security.",
+        "Raw CLI is Locked. Unlock it in Settings > Privacy & Security, then arm it for this launch.",
     ),
 }
 
@@ -883,13 +886,24 @@ class ConsoleComposerBar(Horizontal):
         # syncs. `None` never equals a real value, so the first pass after
         # mount always runs in full.
         self._improvement_recovery_visible: bool | None = None
-        self._raw_cli_status_visible: str | None = None
+        self._raw_cli_status_visible: tuple[str, bool] | None = None
+        self._attachment_render_key: tuple[object, ...] | None = None
         self._hidden_input_mirror: str | None = None
         self._send_button_width = 6
         self._send_label = "Send"
         self._send_blocked = False
+        self._caller_send_blocked = False
         self._dispatch_recovery_blocked = False
         self._setup_blocked_reason = ConsoleBlockedReason()
+        self._has_pending_attachments = False
+        self._has_staged_evidence = False
+        self._emergency_stop_held = False
+        self._queue_count = 0
+        self._queue_cap = DEFAULT_QUEUE_CAP
+        self._queue_owned: bool | None = None
+        self._raw_cli_inline_collapsed = False
+        self._last_attachment_args: tuple[str | None, int, int] = (None, 0, 0)
+        self._ready_action_tooltip = _GATE_SEND_READY_TOOLTIP
         #: Last rendered `#console-send-disabled-reason` copy, tracked so a
         #: reason change can re-window the draft at its new width.
         self._send_disabled_reason = ""
@@ -1228,29 +1242,42 @@ class ConsoleComposerBar(Horizontal):
         self.set_class(active, "console-raw-cli-danger")
         self._sync_collapsed_presentation()
         label = self._raw_cli_status_label() if active else ""
+        show_raw, _show_att, _att_cap = self._inline_advisory_caps(
+            active_raw_label=label,
+            has_attachment=self._pending_attachment_label is not None,
+        )
+        previous_collapsed = self._raw_cli_inline_collapsed
+        self._raw_cli_inline_collapsed = bool(active and not show_raw)
+        render_key = (label, show_raw)
         # task-24453: `active` is False for every keystroke that is not part of
         # a raw-CLI draft, which is nearly all of them. The status row's
-        # content and geometry below are a pure function of it, so re-asserting
-        # them per keypress only bought a `Static.update` and four style writes
-        # on an already-hidden row.
-        if label == self._raw_cli_status_visible:
+        # content and geometry below are a pure function of it and row width,
+        # so re-asserting them per keypress only bought a `Static.update` and
+        # four style writes on an already-hidden row.
+        if render_key == self._raw_cli_status_visible:
             return
         try:
             status = self.query_one("#console-raw-cli-status", Static)
         except NoMatches:
             return
-        self._raw_cli_status_visible = label
+        self._raw_cli_status_visible = render_key
+        shown = bool(active and show_raw)
         status.set_class(active, "console-raw-cli-danger")
-        status.update(Content(label))
-        status.styles.display = "block" if active else "none"
+        status.update(Content(label if shown else ""))
+        status.styles.display = "block" if shown else "none"
         status.remove_class(*(name for name in status.classes if name.startswith("w-")))
         status.set_styles(width=None)
-        status.add_class("w-auto" if active else "w-0")
+        status.add_class("w-auto" if shown else "w-0")
         status.styles.min_width = 0
         status.remove_class(*(name for name in status.classes if name.startswith("h-")))
         status.set_styles(height=None)
-        status.add_class("h-1" if active else "h-0")
-        status.styles.min_height = 1 if active else 0
+        status.add_class("h-1" if shown else "h-0")
+        status.styles.min_height = 1 if shown else 0
+        if self._pending_attachment_label is not None:
+            att_label, att_count, att_total = self._last_attachment_args
+            self.set_pending_attachment_label(att_label, count=att_count, total=att_total)
+        if previous_collapsed != self._raw_cli_inline_collapsed:
+            self._sync_current_action_state()
 
     def _canonical_draft_text(self) -> str:
         """Return the full payload represented by composer segments."""
@@ -2288,7 +2315,7 @@ class ConsoleComposerBar(Horizontal):
             run_active=self._run_active,
             stop_available=self._stop_available,
             can_save_chatbook=self._can_save_chatbook,
-            send_blocked=self._send_blocked,
+            send_blocked=self._caller_send_blocked,
             dispatch_recovery_blocked=self._dispatch_recovery_blocked,
             setup_blocked_reason=self._setup_blocked_reason,
             queue_blocked_reason=self._queue_blocked_reason,
@@ -2296,6 +2323,31 @@ class ConsoleComposerBar(Horizontal):
             ephemeral=self._ephemeral,
             send_label=self._send_label,
             wake_turn_active=self._wake_turn_active,
+            has_pending_attachments=self._has_pending_attachments,
+            has_staged_evidence=self._has_staged_evidence,
+            emergency_stop_held=self._emergency_stop_held,
+            queue_count=self._queue_count,
+            queue_cap=self._queue_cap,
+            queue_owned=self._queue_owned,
+        )
+
+    def _inline_advisory_caps(
+        self,
+        *,
+        active_raw_label: str,
+        has_attachment: bool,
+    ) -> tuple[bool, bool, int]:
+        """Protect ``DRAFT_MIN_RENDER_WIDTH`` from inline raw-CLI and attachment badges."""
+        return compute_inline_advisory_caps(
+            row_width=self._expanded_row_width(),
+            left_cluster_width=self.LEFT_CLUSTER_WIDTH,
+            actions_width=self._actions_row_width(attachment_visible=has_attachment),
+            advisory_margin_allowance=self.ADVISORY_MARGIN_ALLOWANCE,
+            draft_min_render_width=self.DRAFT_MIN_RENDER_WIDTH,
+            attachment_min_legible_width=self.ATTACHMENT_INDICATOR_MIN_LEGIBLE_WIDTH,
+            attachment_max_width=self.ATTACHMENT_INDICATOR_MAX_WIDTH,
+            active_raw_label=active_raw_label,
+            has_attachment=has_attachment,
         )
 
     def _send_reason_width_cap(self) -> int:
@@ -2514,7 +2566,7 @@ class ConsoleComposerBar(Horizontal):
         send_button.tooltip = (
             self._derive_send_price_tooltip()
             if self._pointer_is_on_send(send_button)
-            else self.SEND_READY_TOOLTIP
+            else self._ready_action_tooltip
         )
 
     def on_enter(self, event: Enter) -> None:
@@ -2604,6 +2656,12 @@ class ConsoleComposerBar(Horizontal):
         queue_blocked_reason: str = "",
         stop_available: bool | None = None,
         attachment_block: ConsoleAttachmentBlock | None = None,
+        has_pending_attachments: bool = False,
+        has_staged_evidence: bool = False,
+        emergency_stop_held: bool = False,
+        queue_count: int | None = None,
+        queue_cap: int = DEFAULT_QUEUE_CAP,
+        queue_owned: bool | None = None,
     ) -> None:
         """Refresh composer action priority and disabled state.
 
@@ -2629,169 +2687,47 @@ class ConsoleComposerBar(Horizontal):
                 machine-injected auto-wake turn (task-15862 AC#3) -- the
                 blocked copy then names the wake, not the queue's wait (a
                 chainless wake is never queue-accepted) or provider setup.
+            has_pending_attachments: Whether staged attachments block queueing.
+            has_staged_evidence: Whether staged Library evidence blocks queueing.
+            emergency_stop_held: Whether emergency stop holds sends/queues.
+            queue_count: Current queued prompt count for queue-cap gating.
+            queue_cap: Maximum queue capacity.
+            queue_owned: Explicit queue-ownership flag when known by the screen.
         """
-        has_draft = bool(has_draft)
-        run_active = bool(run_active)
-        can_save_chatbook = bool(can_save_chatbook)
-        send_blocked = bool(send_blocked)
-        setup_blocked_reason = console_blocked_reason(setup_blocked_reason)
-        queue_blocked_reason = queue_blocked_reason.strip()
-        ephemeral = bool(ephemeral)
-        setup_reason_changed = (
-            self._setup_blocked_reason != setup_blocked_reason
-            or self._queue_blocked_reason != queue_blocked_reason
-            or self._attachment_block != attachment_block
-        )
-        self._run_active = run_active
-        self._stop_available = (
-            run_active if stop_available is None else bool(stop_available)
-        )
-        self._send_blocked = send_blocked
-        self._dispatch_recovery_blocked = bool(dispatch_recovery_blocked)
-        self._setup_blocked_reason = setup_blocked_reason
-        # Replayed by `_sync_current_action_state` (keystrokes, resize).
-        self._queue_blocked_reason = queue_blocked_reason
-        self._attachment_block = attachment_block
-        self._wake_turn_active = bool(wake_turn_active)
-        self._can_save_chatbook = can_save_chatbook
-        self._ephemeral = ephemeral
-        self._sync_collapsed_presentation()
-
-        try:
-            send_button = self.query_one("#console-send-message", Button)
-            stop_button = self.query_one("#console-stop-generation", Button)
-            actions = self.query_one("#console-composer-actions", Horizontal)
-        except NoMatches:
-            return
-
-        normalized_send_label = send_label.strip() or "Send"
-        self._send_label = normalized_send_label
-        raw_cli_ready = self._raw_cli_prefix_typed and self.draft_text().startswith(
-            "! "
-        )
-        effective_send_blocked = send_blocked and not raw_cli_ready
-        send_ready = has_draft and not effective_send_blocked
-        # TASK-23018: this used to call the TOOLTIP provider, which re-derives
-        # the entire next request (whole-session provider projection + token
-        # count) -- measured at 5.85 ms per keypress on a 400-message session
-        # against a 0.37 ms baseline, scaling with conversation length, on a
-        # method reached from `insert_text` for every printable key. Only the
-        # cheap availability question is asked here now; the rendered tooltip
-        # is derived in `_refresh_send_price_for_pointer` when it reaches
-        # Send, which is the only moment a tooltip can be seen.
-        price_available = (
-            send_ready
-            and not raw_cli_ready
-            and self._send_price_tooltip_provider is not None
-        )
-        if price_available:
-            price_available = self._send_price_is_available()
-        self._send_price_available = price_available
-        raw_presentation = (
-            _RAW_CLI_PRESENTATION[self.raw_cli_draft_authority() or "locked"]
-            if raw_cli_ready
-            else None
-        )
-        displayed_send_label = (
-            raw_presentation[1] if raw_presentation else normalized_send_label
-        )
-        if price_available:
-            displayed_send_label = f"{normalized_send_label} | $"
-
-        self._send_button_width = send_button_width_for(displayed_send_label)
-        send_button.label = displayed_send_label
-        send_button.remove_class(*(name for name in send_button.classes if name.startswith("w-")))
-        # ds-runtime: Current send-label text is measured in terminal cells, including price text.
-        send_button.set_styles(width=self._send_button_width)
-        send_button.styles.min_width = self._send_button_width
-        send_button.styles.max_width = self._send_button_width
-        # TASK-33625.1: decided BEFORE the row width below, because Redirect
-        # is paid for by the row budget rather than squeezed out of Stop.
-        self._redirect_budgeted = self._redirect_fits()
-        redirect_visible = run_active and self._redirect_budgeted
-        if not self._voice_full_width_preparing:
-            self._set_actions_row_width(actions, self._actions_row_width())
-
-        # TASK-2154.6 (FR-04): Send now carries a REAL disabled state instead
-        # of the old CSS-classes-only subdual -- a hover tooltip was the sole
-        # pre-click affordance, and an empty draft did not even get that.
-        # The keyboard path does not go through this flag's event gating:
-        # `on_key`'s Enter branch ignores the disabled flag and hands the send
-        # to `request_visible_send` (TASK-33620.15), so the blocked-attempt
-        # feedback (toast + transcript system row) survives the flag.
-        send_button.disabled = not send_ready
-        if raw_presentation:
-            send_button.tooltip = raw_presentation[2]
-        elif effective_send_blocked and dispatch_recovery_blocked:
-            send_button.tooltip = "Resolve the response recovery above before sending."
-        elif effective_send_blocked and wake_turn_active:
-            # task-15862 AC#3: a wake turn's blocked state names itself --
-            # the queue tooltip riding `setup_blocked_reason` mid-wake read
-            # as a provider-setup problem.
-            send_button.tooltip = (
-                "A background sub-agent result is being delivered. "
-                "Wait for it to finish."
-            )
-        elif effective_send_blocked and (
-            setup_blocked_reason or attachment_block or queue_blocked_reason
-        ):
-            send_button.tooltip = setup_blocked_reason.text or (
-                attachment_block.reason if attachment_block else queue_blocked_reason
-            )
-        elif effective_send_blocked:
-            send_button.tooltip = (
-                "Wait for the active Console run to finish before sending."
-            )
-        elif price_available and self._pointer_is_on_send(send_button):
-            # The pointer is already parked on Send (typing with the mouse at
-            # rest, or a re-sync mid-hover). Textual re-reads `.tooltip` from
-            # the setter while a tooltip is displayed, so re-deriving here is
-            # what keeps a VISIBLE price honest as the draft changes.
-            send_button.tooltip = self._derive_send_price_tooltip()
-        elif has_draft:
-            send_button.tooltip = self.SEND_READY_TOOLTIP
-        else:
-            send_button.tooltip = "Type a message to send."
-        # TASK-33620.15.8: one restyle for the six readiness classes; six
-        # `set_class` calls restyled the button once per changed class, on
-        # every readiness flip (a Send's acceptance, the first keystroke).
-        # TASK-36571: the variant joins them (its watcher paid two more).
-        _restyle_button_once(
-            send_button,
-            "primary" if send_ready else "default",
-            {
-                "console-action-primary": send_ready,
-                "console-action-subdued": not send_ready,
-                "console-action-disabled": not send_ready,
-                "console-send-ready": send_ready,
-                "console-send-inactive": not has_draft,
-                "console-send-blocked": effective_send_blocked,
-            },
-        )
-        # TASK-33625.1: a queue state arrives as `queue_blocked_reason`, never
-        # as setup copy, so it cannot become a link into the setup wizard.
-        self.set_class(
-            effective_send_blocked
-            # TASK-33621.11: by the blocker's code; an image refusal is not setup.
-            and console_blocker_opens_setup(setup_blocked_reason)
-            and not wake_turn_active
-            # Recovery is resolved at its own controls, not the setup wizard.
-            and not dispatch_recovery_blocked,
-            "console-composer-setup-blocked",
-        )
-        reason = build_console_disabled_reason(
-            action_id="send",
+        applied = apply_composer_action_state(
+            self,
             has_draft=has_draft,
-            send_blocked=effective_send_blocked,
+            run_active=run_active,
+            can_save_chatbook=can_save_chatbook,
+            send_blocked=send_blocked,
             setup_blocked_reason=setup_blocked_reason,
-            queue_blocked_reason=queue_blocked_reason,
-            attachment_block=attachment_block,
+            ephemeral=ephemeral,
+            send_label=send_label,
             wake_turn_active=wake_turn_active,
             dispatch_recovery_blocked=dispatch_recovery_blocked,
-            send_label=normalized_send_label,
+            queue_blocked_reason=queue_blocked_reason,
+            stop_available=stop_available,
+            attachment_block=attachment_block,
+            has_pending_attachments=has_pending_attachments,
+            has_staged_evidence=has_staged_evidence,
+            emergency_stop_held=emergency_stop_held,
+            queue_count=queue_count,
+            queue_cap=queue_cap,
+            queue_owned=queue_owned,
+            send_button_width_fn=send_button_width_for,
+            restyle_button_fn=_restyle_button_once,
+            raw_cli_presentation=_RAW_CLI_PRESENTATION,
         )
-        reason_changed = reason != self._send_disabled_reason
-        self._send_disabled_reason = reason
+        if applied is None:
+            return
+        (
+            stop_button,
+            reason,
+            reason_changed,
+            effective_send_blocked,
+            setup_reason_changed,
+        ) = applied
+        redirect_visible = bool(run_active) and self._redirect_budgeted
         self._sync_send_disabled_reason(reason, muted=not effective_send_blocked)
 
         stop_button.disabled = False
@@ -4372,6 +4308,7 @@ class ConsoleComposerBar(Horizontal):
         self._collapsed_presentation_signature = None
         self._improvement_recovery_visible = None
         self._raw_cli_status_visible = None
+        self._attachment_render_key = None
         self._hidden_input_mirror = None
         self._cursor_blink_timer = self.set_interval(
             self.CURSOR_BLINK_INTERVAL,
@@ -4416,6 +4353,10 @@ class ConsoleComposerBar(Horizontal):
             # TASK-33625.1: whether the row reserves Redirect's cells is a
             # function of the live row width; re-derive it before the strips.
             self._sync_current_action_state()
+        self._sync_raw_cli_state()
+        if self._pending_attachment_label is not None:
+            att_label, att_count, att_total = self._last_attachment_args
+            self.set_pending_attachment_label(att_label, count=att_count, total=att_total)
         self._sync_send_disabled_reason(
             self._send_disabled_reason, muted=not self._send_blocked
         )
@@ -6719,7 +6660,9 @@ class ConsoleComposerBar(Horizontal):
                 tooltip; ``0`` omits the cap.
         """
         normalized = label.strip() if label else None
+        prev_has_attachment = self._pending_attachment_label is not None
         self._pending_attachment_label = normalized
+        self._last_attachment_args = (normalized, count, total)
         self._sync_collapsed_presentation()
         try:
             indicator = self.query_one("#console-attachment-indicator", Static)
@@ -6727,6 +6670,29 @@ class ConsoleComposerBar(Horizontal):
             actions = self.query_one("#console-composer-actions", Horizontal)
         except NoMatches:
             return
+        raw_active_label = (
+            self._raw_cli_status_label()
+            if (self._raw_cli_prefix_typed and self.draft_text().startswith("! "))
+            else ""
+        )
+        _show_raw, show_att, att_max_width = self._inline_advisory_caps(
+            active_raw_label=raw_active_label,
+            has_attachment=normalized is not None,
+        )
+        effective_show_att = bool(
+            normalized and show_att and not self._voice_full_width_preparing
+        )
+        effective_max_width = att_max_width if effective_show_att else 0
+        render_key = (
+            normalized,
+            count,
+            self._voice_full_width_preparing,
+            effective_show_att,
+            effective_max_width,
+        )
+        if render_key == self._attachment_render_key:
+            return
+        self._attachment_render_key = render_key
         # The Attach button moved into the composer Menu, so the count-aware
         # "Attach +" relabel it used to carry moved with it -- the staged
         # count now reads off the indicator beside this row, which is where
@@ -6738,13 +6704,24 @@ class ConsoleComposerBar(Horizontal):
         text = escape(resolve_glyph_text(f"📎 {normalized}")) if normalized else ""
         if indicator.content != text:
             indicator.update(text)
-        if normalized:
+        if effective_show_att:
             indicator.styles.display = "block"
             _swap_size_class(indicator, "w-", "w-auto")
-            indicator.styles.max_width = 28
-            clear_button.styles.display = "block"
+            indicator.styles.max_width = effective_max_width
+        else:
+            indicator.styles.display = "none"
+            _swap_size_class(indicator, "w-", "w-0")
+            indicator.styles.max_width = 0
+
+        if normalized:
+            clear_button.styles.display = (
+                "none" if self._voice_full_width_preparing else "block"
+            )
             self._set_actions_row_width(
-                actions, self._actions_row_width(attachment_visible=True)
+                actions,
+                self._actions_row_width(
+                    attachment_visible=not self._voice_full_width_preparing
+                ),
             )
             # CN-04 (TASK-2154.13): one phrase with the compose-time tooltip
             # ("Remove the pending attachment."), not a second "Clear" verb.
@@ -6753,14 +6730,17 @@ class ConsoleComposerBar(Horizontal):
             else:
                 clear_button.tooltip = "Remove the pending attachment."
         else:
-            indicator.styles.display = "none"
-            _swap_size_class(indicator, "w-", "w-0")
             clear_button.styles.display = "none"
             self._set_actions_row_width(
                 actions, self._actions_row_width(attachment_visible=False)
             )
         if self._voice_full_width_preparing:
             self._sync_full_width_voice_presentation(True)
+        elif prev_has_attachment != (normalized is not None) and self._raw_cli_prefix_typed:
+            self._sync_raw_cli_state()
+
+    ATTACHMENT_INDICATOR_MIN_LEGIBLE_WIDTH = 12
+    ATTACHMENT_INDICATOR_MAX_WIDTH = 28
 
     #: TASK-24620: the voice chip's own legibility floor, mirroring
     #: `SEND_REASON_MIN_LEGIBLE_WIDTH` -- below it the chip hides (the
@@ -6788,6 +6768,16 @@ class ConsoleComposerBar(Horizontal):
     _queue_blocked_reason: str = ""
     _wake_turn_active: bool = False
     _attachment_block: ConsoleAttachmentBlock | None = None  # TASK-33620.2
+    _has_pending_attachments: bool = False
+    _has_staged_evidence: bool = False
+    _emergency_stop_held: bool = False
+    _queue_count: int = 0
+    _queue_cap: int = DEFAULT_QUEUE_CAP
+    _queue_owned: bool | None = None
+    _raw_cli_inline_collapsed: bool = False
+    _attachment_render_key: tuple[object, ...] | None = None
+    _last_attachment_args: tuple[str | None, int, int] = (None, 0, 0)
+    _ready_action_tooltip: str = _GATE_SEND_READY_TOOLTIP
 
     #: TASK-24620: last `set_voice_status` inputs, replayed from
     #: `on_resize` so the chip's row-width budget is re-derived on resize. A
