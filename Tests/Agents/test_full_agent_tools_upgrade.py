@@ -2122,17 +2122,31 @@ async def test_a_remaining_workflow_phase_waits_for_the_check_then_proceeds(
     runtime = _scope_runtime(gate)
     polls = _counting(runtime)
     monkeypatch.setattr(runs, "read_console_runtime", lambda _app: runtime)
-    controller = SimpleNamespace(app=object())  # no _agent_bridge: ends past the hold
+    class _PastTheHold(Exception):
+        """Raised by the first line after the hold: the stub's named stop."""
+
+    reached: list[bool] = []
+
+    class _Controller:
+        app = object()
+
+        @property
+        def _agent_bridge(self):
+            reached.append(True)
+            raise _PastTheHold
+
+    controller = _Controller()
     task = asyncio.create_task(
         runs._accept_remaining_workflow_phase(
             controller, _workflow_decision(), command_id="c", session_id="s", binding=None
         )
     )
     await _until(lambda: len(polls) >= 2)
-    assert not task.done(), "proceeded while the check could still write"
+    assert not task.done() and reached == [], "proceeded while the check could write"
     gate.complete(_CHECK)
-    with pytest.raises(AttributeError):  # the first line after the hold
+    with pytest.raises(_PastTheHold):
         await asyncio.wait_for(task, 30)
+    assert reached == [True]
 
 
 @pytest.mark.asyncio
@@ -2173,3 +2187,136 @@ async def test_a_goal_iteration_the_check_outlasts_is_refused_before_it_captures
             runtime, "handoff", session_id="s", goal_authorization=None
         )
     assert refused.value.reason == "tools_check_pending"
+
+
+# Chat start's skill-capture branch accepts its turn straight into the runtime
+# (``accept_turn``), so it holds first. The other branch goes through
+# ``submit_draft``, which holds.
+
+
+class _SpyLedger:
+    def __init__(self):
+        self.aborted = []
+
+    def abort_chat_start(self, attempt_id, *, owner_id):
+        self.aborted.append(attempt_id)
+        return True
+
+    def _clear_chat_start_restriction(self, *a, **k):
+        pass
+
+    def _restrict_cleanup(self, *a, **k):  # pragma: no cover - not expected
+        raise AssertionError("restriction retained")
+
+
+def _chat_start_rig(monkeypatch, runtime):
+    import asyncio
+    import contextlib
+
+    from tldw_chatbook.Chat import console_chat_start as start
+
+    async def inline(_db, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(start, "run_owned_db_call", inline)
+    accepted: list[str] = []
+    runtime.accept_turn = lambda *a, **k: accepted.append("turn") or "turn-1"
+
+    async def wait_for_turn(_turn):
+        return None
+
+    runtime.wait_for_turn = wait_for_turn
+    ledger = _SpyLedger()
+    controller = SimpleNamespace(
+        _agent_wake_turn_sessions=set(),
+        _hooks_v2_runtime=runtime,
+        app=SimpleNamespace(console_runtime=runtime),
+        store=SimpleNamespace(preparation_for_session=lambda _s: None),
+        _abandon_preparation=lambda _p: None,
+        run_state_for=lambda _s: None,
+    )
+    request = SimpleNamespace(
+        session_id="s",
+        conversation_id="c",
+        attempt_id="a1",
+        opening_prompt="hi",
+        configuration=SimpleNamespace(skill_capture_pending=True),
+    )
+    item = SimpleNamespace(
+        request=request,
+        withdrawn=False,
+        running=False,
+        accepted=False,
+        receipted=False,
+        context=SimpleNamespace(scope=contextlib.nullcontext, chain_id="chain"),
+        ledger=ledger,
+        database=object(),
+        runtime_owner_id="o",
+        commit_worker=None,
+        provider_worker=None,
+        withdrawal_reason=None,
+        store=controller.store,
+        preparation_id=None,
+        validating_state=None,
+        token=object(),
+        capacity_owner=SimpleNamespace(
+            drain_automatic_primary=lambda _c: _noop(),
+            release_automatic_primary=lambda *_a: None,
+        ),
+    )
+    item.outcome = asyncio.get_running_loop().create_future()
+    coordinator = object.__new__(start.ConsoleChatStartCoordinator)
+    coordinator._controller = controller
+    coordinator._active = {}
+
+    async def prepare(_item):
+        return True
+
+    outcomes: list[tuple] = []
+
+    async def resolve(_item, status, reason=None):
+        outcomes.append((status, reason))
+        _item.outcome.set_result(None)
+
+    coordinator._prepare = prepare
+    coordinator._resolve = resolve
+    return start, coordinator, item, accepted, ledger, outcomes
+
+
+async def _noop():
+    return None
+
+
+@pytest.mark.asyncio
+async def test_a_chat_start_with_skill_capture_waits_for_the_check_then_accepts(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    gate = _boot_gate("in_flight")
+    runtime = _scope_runtime(gate)
+    polls = _counting(runtime)
+    start, coordinator, item, accepted, _ledger, _out = _chat_start_rig(
+        monkeypatch, runtime
+    )
+    task = asyncio.create_task(coordinator._run(item))
+    await _until(lambda: len(polls) >= 2)
+    assert accepted == [], "accepted while the check could still write"
+    gate.complete(_CHECK)
+    await asyncio.wait_for(task, 30)
+    assert accepted == ["turn"]
+
+
+@pytest.mark.asyncio
+async def test_a_chat_start_the_check_outlasts_settles_through_the_refund_path(
+    monkeypatch,
+) -> None:
+    _short_hold(monkeypatch)
+    runtime = _scope_runtime(_boot_gate("in_flight"))
+    start, coordinator, item, accepted, ledger, outcomes = _chat_start_rig(
+        monkeypatch, runtime
+    )
+    await coordinator._run(item)
+    assert accepted == []
+    assert ledger.aborted == ["a1"]  # the abort-and-refund branch
+    assert outcomes == [(start.HANDOFF_LAUNCH_NOT_STARTED, "preparation_refused")]
