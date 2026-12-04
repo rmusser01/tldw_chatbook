@@ -226,11 +226,14 @@ def after_action_call(
     The run's first call wrote its turn's user row as the first row of a
     replacement that started at that turn's earlier user row: an action's
     call does. A normal send's user row is appended, or replaces earlier
-    project or tool rows; a send's one-item replacement of a deleted
-    message's user row or of a Continue's instruction (TASK-33621.222, .221)
-    reads as an action's run too, and the rewritten tail proves the send
-    after it all the same. Every call after it belongs to the run, and the
-    latest call is settled.
+    project or tool rows. On the agent path (an ``agent_first`` send), a
+    one-item replacement of a deleted message's user row or of a Continue's
+    instruction (TASK-33621.222, .221) reads as an action's run too, and the
+    send after it is proven here (a rewritten tail, or an append when
+    nothing needs replacing). A plain-path ``fresh`` send is read here only
+    for a re-record; the send after it is proven by the completed-turn
+    transition, or is an append. Every call after it belongs to the run,
+    and the latest call is settled.
 
     Args:
         service: The trace service.

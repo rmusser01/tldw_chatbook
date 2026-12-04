@@ -1130,8 +1130,9 @@ unchanged: Retry is TASK-42555's; Impersonate never adds to the transcript.
    or an action route) wrote its pinned user row as the first row of a
    replacement that started at a user row (or at a chain's placeholders),
    which a normal send's own call does only when its one-item replacement
-   removed a deleted message's user row (2026-12-03; the rewritten tail then
-   proves the next send as here); every call after it belongs to
+   removed a deleted message's user row or a Continue's instruction (an
+   `active_request` artifact), on the agent path (2026-12-03; the rewritten
+   tail then proves the next send as here); every call after it belongs to
    the run (or is a llama.cpp resend of one of its calls); the latest call is
    settled. Engineering clarification (2026-11-26, after review): a later
    call of the run the trace refused and marked not dispatched before it
@@ -1776,12 +1777,19 @@ Within the rules above; no new kind of row, no schema change.
      run's turn and policy).
    - The send after an action's run (2026-11-26, point 5) is recognised by a
      replacement that started at a user row, a transformed (`active_request`
-     or `prompt_mixins`) row included. A send's one-item replacement of a
+     or `prompt_mixins`) row included, and takes a send's run only on the
+     agent path (`agent_first`; a plain-path `fresh` run only for a
+     re-record). On the agent path a send's one-item replacement of a
      deleted message's user row, or of a Continue's instruction (an
      `active_request` artifact), therefore reads as an action's run, and the
-     rewritten tail proves the next send. After a stopped Continue that
-     proof's oldest row, the run's user, hangs off the stopped Continue's
-     empty reply, which owner decision 15 (below) admits. A first build
+     next send is proven there: by the rewritten tail with prompt mix-ins
+     (after a stopped Continue its oldest row, the run's user, hangs off the
+     stopped Continue's empty reply, which owner decision 15 below admits),
+     or as an append in a bare chat. With AGENTS.md on the agent path the
+     first message is itself a rewritten tail (or a re-record), not a
+     one-item replacement. On the plain path the next send is proven by the
+     completed-turn transition (prompt mix-ins) or is an append (measured in
+     16 shapes, review round 4). A first build
      named the instruction by its stored text so that this send went to the
      completed-turn transition instead; with decision 15 that clause decided
      no measured journey, and review round 3 removed it.
