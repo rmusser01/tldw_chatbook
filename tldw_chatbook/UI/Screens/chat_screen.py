@@ -1918,6 +1918,9 @@ class ChatScreen(BaseAppScreen):
         entered; with nothing focused at all, Tab lands on the composer --
         the Console's keyboard home base.
         """
+        composer = self._console_composer_or_none()
+        if composer is not None and self.app.focused is composer:
+            self._ensure_console_command_popup_current()
         if self._accept_console_command_popup():
             return
         if self._focus_console_setup_modal_if_blocking():
@@ -1934,10 +1937,14 @@ class ChatScreen(BaseAppScreen):
     def action_focus_previous(self) -> None:
         """Move focus to the previous widget within the focused Console region.
 
-        Mirrors ``action_focus_next`` for the reverse direction.
+        Mirrors ``action_focus_next`` for the reverse direction, hiding any
+        open slash-command popup before stepping focus backward.
         """
         if self._focus_console_setup_modal_if_blocking():
             return
+        popup = self._console_command_popup_or_none()
+        if popup is not None and popup.is_open:
+            popup.hide()
         focused = self.app.focused
         if focused is None:
             self._focus_console_workbench_target("console-native-composer")
@@ -4807,17 +4814,6 @@ class ChatScreen(BaseAppScreen):
                 return mapped
             current = getattr(current, "parent", None)
         return None
-
-    def _console_tab_region_selector(self, focused: object | None) -> str | None:
-        """Return a CSS selector scoping Tab to the focused widget's region."""
-        region_roots = run_controls.tab_region_roots_for_widget(
-            focused, CONSOLE_TAB_REGIONS
-        )
-        if region_roots is None:
-            return None
-        return ", ".join(
-            selector for root in region_roots for selector in (f"#{root}", f"#{root} *")
-        )
 
     def _focus_console_workbench_target(self, widget_id: str) -> None:
         """Focus a visible, enabled Console Workbench target if available."""
@@ -21184,8 +21180,10 @@ class ChatScreen(BaseAppScreen):
         )
         return True
 
-    def _accept_console_command_popup(self) -> bool:
-        """Insert the highlighted suggestion into the draft. True when accepted.
+    def _accept_console_command_popup(
+        self, suggestion: CommandSuggestion | None = None
+    ) -> bool:
+        """Insert the chosen or highlighted suggestion into the draft.
 
         TASK-24416: the replacement routes through
         `replace_draft_via_completion` so the pre-accept draft stays
@@ -21194,15 +21192,27 @@ class ChatScreen(BaseAppScreen):
         popup = self._console_command_popup_or_none()
         if popup is None or not popup.is_open:
             return False
-        suggestion = popup.accept_selected()
-        if suggestion is None:
+        chosen = popup.accept_selected() if suggestion is None else suggestion
+        if chosen is None:
             return False
         composer = self._console_composer_or_none()
         if composer is None:
             return False
-        composer.replace_draft_via_completion(suggestion.insert_text)
+        popup.hide()
+        composer.replace_draft_via_completion(chosen.insert_text)
         self._sync_console_workbench_actions_from_draft()
         return True
+
+    @on(ConsoleCommandPopup.SuggestionSelected)
+    def _accept_clicked_console_command_suggestion(
+        self, event: ConsoleCommandPopup.SuggestionSelected
+    ) -> None:
+        """Accept a clicked command-popup suggestion and restore composer focus."""
+        event.stop()
+        if self._accept_console_command_popup(event.suggestion):
+            composer = self._console_composer_or_none()
+            if composer is not None:
+                composer.focus()
 
     def on_resize(self, event: Resize) -> None:
         """Keep an open command popup anchored above the composer."""
@@ -21738,6 +21748,18 @@ class ChatScreen(BaseAppScreen):
         focused = (
             event.widget if isinstance(event, DescendantFocus) else self.app.focused
         )
+        composer = self._console_composer_or_none()
+        if (
+            composer is not None
+            and (
+                (isinstance(event, DescendantBlur) and event.widget is composer)
+                or (isinstance(event, DescendantFocus) and event.widget is not composer)
+            )
+            and focused is not composer
+        ):
+            popup = self._console_command_popup_or_none()
+            if popup is not None and popup.is_open:
+                popup.hide()
         sync_console_focus_paint(self, focused)
         run_controls.sync_transcript_keys_footer(self, focused)
 
@@ -22738,6 +22760,9 @@ class ChatScreen(BaseAppScreen):
           leave running/installed across a suspend.
         """
         self._console_attach_visit_generation += 1
+        popup = self._console_command_popup_or_none()
+        if popup is not None and popup.is_open:
+            popup.hide()
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950
         self._console_discovery_rearm_pending = True
