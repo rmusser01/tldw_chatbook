@@ -1389,8 +1389,11 @@ async def test_literal_history_restore_keeps_kind_definition_and_guards(
             else:
                 await _wait_for_condition(
                     pilot,
-                    lambda: bool(screen.query("#library-prompt-block-editor")),
-                    message="Restored block editor did not mount",
+                    lambda: (
+                        bool(screen.query("#library-prompt-block-editor"))
+                        and bool(screen.query("#library-prompt-history-collapsible"))
+                    ),
+                    message="Restored block editor and history disclosure did not mount",
                 )
                 assert not screen.query(PromptMixinEditor)
                 screen.query_one(
