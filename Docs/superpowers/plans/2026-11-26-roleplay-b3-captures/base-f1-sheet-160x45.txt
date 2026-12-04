@@ -1,0 +1,45 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+──────────────────────────────────────────╭──────────────────────────────────────────────────────────────────────────╮──────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm    │                                                                          │   No chat provider · Settings ›   Local
+Characters — who the AI plays · 28        │  PersonasScreen Shortcuts                                                │
+ Modes:    Characters    Personas    Dicti│  Shortcuts:                                                              │
+┌─────────────────────────────────────────│  - tab: Focus Next                                                       │─────────────────────────────────────────┐
+│                                         │  - shift+tab: Focus Previous                                             │                                         │
+│ ╭─ Characters 28 ─────────────────────╮╭│  - ctrl+c,super+c: Copy selected text                                    │╮┌─────────────────────────────────────┐ │
+│ │  Library                 Import… <  │││  - f6: Next pane                                                         │││                                     │ │
+│ │ │ Search…            Name Tag + New │││  - shift+f6: Previous pane                                               │││  Inspector                       >  │ │
+│ │     Ada (Debugging Partner)         │││  - ctrl+n: New                                                           │││ Selected: Brother Anselm            │ │
+│ │     ARIA-7                          │││  - ctrl+f: Search                                                        │││ Type: character                     │ │
+│ │  ▸  Brother Anselm                  │││  - ctrl+enter: Send to Console draft                                     │││ Validation: OK                      │ │
+│ │     Captain Isolde Varga            │││  - ctrl+s: Save                                                          │││ Conversations (0)                   │ │
+│ │     Chef Auguste                    │││  - esc: Back                                                             │││   Search this character's chats     │ │
+│ │     Coach Pemberton                 │││  - c: Characters                                                         │││  No saved conversations.            │ │
+│ │     Default Assistant               │││  - p: Personas                                                           │││                                     │ │
+│ │     Detective Rosa Calderón         │││  - d: Dictionaries                                                       │││ Readiness                           │ │
+│ │     Dungeon Master Vex              │││  - l: Lore                                                               │││ Chat now blocked: openai is not     │ │
+│ │     Grumpy Barista Bot              │││  - [: Prev mode                                                          │││ ready: Missing API key. Set         │ │
+│ │     Hana Kobayashi                  │││  - ]: Next mode                                                          │││ OPENAI_API_KEY or add api_key under │ │
+│ │     Kestrel                         │││  │                                                                    │  │││ [api_settings.openai].              │ │
+│ │     Lady Evangeline Thornwood       │││  │                                                                    │  │││              Chat now               │ │
+│ │     Luna — Night Marke…une Teller   │││  │                                                                    │  │││        Send to Console draft        │ │
+│ │     Marisol the Herbalist           │││  │                                                                    │  │││             Export JSON             │ │
+│ │     Mo                              │││  │                                                                    │  │││             Export PNG              │ │
+│ │     Nyx                             │││  │                                                                    │  │││          Export Actor Pack          │ │
+│ │     Old Man Willow                  │││  │                                                                    │  │││              Duplicate              │ │
+│ │     Pip the Courier                 │││  │                                                                    │  │││               Delete                │ │
+│ │     pixel-migu                      │││  │                                                                    │  │││            Manage Buddy             │ │
+│ │     Professor Bartholo…th Archive   │││  │                                                                    │  │││             Show Buddy              │ │
+│ │     Samira “Sammy” Vadem            │││  │                                                                    │  │││             Close Buddy             │ │
+│ │     Ser Corwin of the Ashen Vale    │││  │                                                                    │  │││            Disable Buddy            │ │
+│ │     Sir Reginald the Unready        │││  │                                                                    │  │││                                     │ │
+│ │     Spanish Tutor Elena             │││  │                                                                    │  │││                                     │ │
+│ │     The Lighthouse Keeper           │││  │                                                                    │  │││                                     │ │
+│ │     Wren Halloway                   │││  └────────────────────────────────────────────────────────────────────┘  │││                                     │ │
+│ │     Zed, the Retired Assassin       │││                                                                          │││                                     │ │
+│ │                                     │││       Close                                                              │││                                     │ │
+│ │                                     │││                                                                          │││                                     │ │
+│ ╰────────────────────────── #3 of 28 ─╯╰╰──────────────────────────────────────────────────────────────────────────╯╯└─────────────────────────────────────┘ │
+│                                                                                                                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  ctrl+n new | ctrl+f search | ctrl+enter Send to Console draft | f6 pane | c/p/d/l mode | [ ] mode | s sort | F1 help · Ctrl+P palette · Ctrl+Q quit
