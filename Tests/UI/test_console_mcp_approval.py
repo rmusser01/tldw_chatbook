@@ -1689,8 +1689,9 @@ async def _wait_for_production_console_ready(app, pilot) -> ChatScreen:
     # A drained callback does not complete a refresh deferred to its timer.
     # TASK-41530: the attach chain (first sync, its coalesced re-run, the
     # reconciliation worker, the runtime's view reconciliation) can outlast
-    # what the waits above leave of one shared 30 s (it failed so at load
-    # ~90), so this wait has its own deadline and names what is pending.
+    # what the waits above leave of one shared deadline (it failed so at
+    # load ~90, when those waits were 10 s); 30 s is now only the hang guard,
+    # and this wait has its own deadline and names what is pending.
     started = time.monotonic()
     deadline = started + 30.0
 
