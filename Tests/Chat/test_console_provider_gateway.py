@@ -129,6 +129,8 @@ async def _settle_gateway_metadata(gateway):
     if tasks:
         await asyncio.gather(*tasks)
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _SettlementBoundary:
     def __init__(self) -> None:
@@ -8616,7 +8618,13 @@ class _FakeMistralPostResponse:
 
     def json(self) -> dict:
         return {
-            "choices": [{"message": {"content": "ok"}}],
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                }
+            ],
             "usage": {},
         }
 
@@ -8662,14 +8670,6 @@ async def test_console_send_keeps_each_mistral_credential_on_its_own_endpoint(
         raising=False)
     monkeypatch.setattr(hosted_chat, "create_pooled_default_session", lambda *a, **k: _CapturedMistralSession(calls),
         raising=False)
-    # Pooled seam (task-34387): patch BOTH names so either production
-    # session seam is intercepted.
-    monkeypatch.setattr(
-        hosted_chat,
-        "create_pooled_default_session",
-        lambda *a, **k: _CapturedMistralSession(calls),
-        raising=False,
-    )
     monkeypatch.setattr(
         mistral,
         "get_runtime_config_snapshot",
@@ -11738,7 +11738,10 @@ class TestLlamaCppExchangeCapture:
         """
         import json as _json
 
-        class _EmptyStreamResponse:
+        class _EmptyStreamResponse(httpx.Response):
+            def __init__(self):
+                super().__init__(200, stream=httpx.ByteStream(b""))
+
             def raise_for_status(self):
                 return None
 
@@ -11816,7 +11819,10 @@ class TestLlamaCppExchangeCapture:
     async def test_llamacpp_failed_fallback_capture_records_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        class _EmptyStreamResponse:
+        class _EmptyStreamResponse(httpx.Response):
+            def __init__(self):
+                super().__init__(200, stream=httpx.ByteStream(b""))
+
             def raise_for_status(self):
                 return None
 
@@ -11880,7 +11886,10 @@ class TestLlamaCppExchangeCapture:
     async def test_llamacpp_stream_to_complete_fallback_emits_retry_signal(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        class _EmptyStreamResponse:
+        class _EmptyStreamResponse(httpx.Response):
+            def __init__(self):
+                super().__init__(200, stream=httpx.ByteStream(b""))
+
             def raise_for_status(self):
                 return None
 

@@ -1,0 +1,73 @@
+{
+  "integrity_key_id": "personal-context-integrity-v1",
+  "profile_id": "profile-1",
+  "response": {
+    "dataset_id": "dataset-a",
+    "envelopes": [
+      {
+        "adapter_version": 1,
+        "applied_at": "2026-09-26T19:33:30.024808+00:00",
+        "apply_error_code": null,
+        "apply_error_message": null,
+        "apply_status": "applied",
+        "authority": null,
+        "base_object_hash": null,
+        "base_object_revision": null,
+        "base_server_cursor": null,
+        "client_envelope_id": "ae01bda5-b303-57f6-aca3-471b7e1f2958",
+        "client_profile_id": null,
+        "client_sequence": null,
+        "created_at_client": null,
+        "dataset_id": "dataset-a",
+        "deleted": true,
+        "dependencies": [],
+        "device_id": "server-origin",
+        "domain": "personal_context.purge",
+        "encryption_metadata": {
+          "policy": "server_trusted_v1"
+        },
+        "entity_version": 1,
+        "envelope_id": "srv_env_000000000001",
+        "mutation_group_id": null,
+        "mutation_plan_hash": null,
+        "mutation_step": null,
+        "mutation_step_count": null,
+        "object_id": "profile-1",
+        "object_revision": 1,
+        "operation": "tombstone",
+        "parent_id": null,
+        "payload": {
+          "profile_id": "profile-1",
+          "purge_generation": 1,
+          "schema_version": 1
+        },
+        "payload_ciphertext": null,
+        "payload_hash": "hmac-sha256-v1:f4fed03748ad3628eb8f79d70d00f64f907d37a6d46279209a38fbdcc42eb898",
+        "payload_size_bytes": 66,
+        "received_at_server": "2026-09-26T19:33:30.016067+00:00",
+        "routing_metadata": {
+          "authority_envelope_tag": "hmac-sha256-v1:740052c4786532aeefbc4ae0e30f7a90b42b83a128642654d9aa505f72feecb7",
+          "integrity_key_id": "personal-context-integrity-v1",
+          "personal_context_authority": {
+            "batch_ordinal": 0,
+            "batch_size": 1,
+            "profile_publication_sequence": 2,
+            "publication_batch_id": "42495ac5-14c0-505e-b70a-6463f14682eb",
+            "role": "home_authority"
+          },
+          "profile_id": "profile-1",
+          "purge_generation": 1
+        },
+        "schema_version": 1,
+        "server_cursor": 1,
+        "stable_key": null,
+        "status": "accepted"
+      }
+    ],
+    "has_more": false,
+    "next_cursor": null
+  },
+  "server_revision": "d47a545c4b",
+  "test_integrity_key_base64": "e49g8DhC2kqcD36wqtvZd1NI6CxTQe8UhfNnkeyfmlM=",
+  "provenance": "Disposable AuthorityHarness -> canonical everywhere purge -> real relay/store pull -> API envelope serializer; not HTTP peer interoperability proof. Key is test-only."
+}

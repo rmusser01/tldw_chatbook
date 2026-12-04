@@ -4435,6 +4435,149 @@ widget's region with the scroll body's `scrollable_content_region` (the painted
 window), not with the outer pane. `test_settings_boundary_note_is_fully_visible_at_rest`
 does that next to the contract.
 
+## A caught setup error can make a privacy negative pass
+
+**TASK-33000.34, 2026-10-03.** A stale interview negative used nonexistent
+`SyncMode.LOCAL_ONLY`; the coordinator caught the resulting setup exception
+before provider dispatch, so zero calls looked like success. Use the real
+`DEVICE_ONLY` conversion and assert mutation completion outside the caught
+boundary. Record intercepted requests only after their mutation callbacks finish.
+An inherited held gate had the same problem: its release assertion could time
+out before original admission. Observe reaching that admission and require the
+bounded canonical refusal, with main-thread release in `finally`.
+
+The >256 coordinator control also timed out in original per-record collection
+admission, reproduced on exact BASE before capture/dispatch. Isolate the new
+service/provider boundary on genuinely committed records, compare every selected
+metadata/body identity, and invalidate the tail beyond256; do not call that bulk
+coordinator performance qualification. Native helper readiness failure and
+fail-closed lifecycle unavailability in a frozen run are not privacy RED or
+automatically fixed by a later pass. Preserve failed reports and validate exact
+unchanged input hashes when reporting split qualification. This incident closed
+with252unique scoped cases, not a single252pass run or global native guarantee.
+
+## Captured context needs selected-record authority and a final clock check
+
+**TASK-33000.33, 2026-10-03.** Original automatic sends reached the provider
+after selected records became private, inactive, missing, corrupt or expired.
+A head-only privacy edit left the manifest version unchanged, so a manifest
+revision is not selected-record authority. Capture record/version/scope/expiry
+only where whole records actually enter JSON; different record IDs can share
+a version string, and overridden or overbudget records are not selected.
+Authenticate those exact current heads under the existing read admission.
+
+Both original wrappers also yielded after identity verification advanced the
+clock to expiry. Check current UTC after SQL/worker settlement on the actual
+continuation before yield, not only in the verifier. Expiry fixtures must use
+working-context records and the original service's UTC millisecond clock;
+invalid preference expiry and timestamp precision failures are setup errors,
+not RED evidence. A zero-budget authorized snapshot can retain its reference
+with an empty record selection; do not turn a mistaken test expectation into
+a rendering or ownership change.
+
+## Preparation time is not a dispatch admission signal
+
+**TASK-33000.32, 2026-10-03.** The frozen ten-module policy regression passed
+170 cases but the existing interview-removal control failed `held.wait(3)` before
+its dispatch gate. The immutable baseline passed the isolated control; that is
+not a reproduction of the combined-run failure. Draft and eligible-record
+preparation precede the gate, and no new automatic-policy checks execute there.
+Wait for the actual event while surfacing an already completed worker's error,
+then commit removal before releasing dispatch. Keep release in `finally`, join
+the original worker and retain the overall test timeout. A short startup deadline
+is not evidence that the admission contract failed, and an expiring held gate
+must not let a request escape while the main thread is still changing its owner.
+
+## Stop intent and native checkpoint proof are separate facts
+
+**TASK-33000.27, 2026-10-03.** Actual accepted-before-provider submissions
+failed ordinary terminal settlement; Stop also missed the accepted owner.
+Review disproved using `Task.cancel(msg=...)` to distinguish Stop: a reasonless
+cancellation can coalesce before the task observes the later message. Keep
+authenticated intent in the captured continuation keyed by the exact task,
+register before warmup, and never let same-task re-entry or a Discard prerequisite
+erase the outer request. Arbitrary cancellation text is not user authority.
+
+A typed settlement failure also does not prove CAS rollback. Original CAS
+commit-then-raise and unavailable-read controls require conservative recovery.
+Only the original persisted read matching the exact ACCEPTED checkpoint can
+authorize accepted-safe handling of that error. After atomic Discard, retire
+activity before queue/view projection: genuine marker, state and queue-notification
+failures otherwise leave an already discarded turn pinned.
+
+## Green test bodies can still retain unrelated native creators
+
+**TASK-33000.28/.29, 2026-10-03.** An expanded cancellation run passed 1,054
+test bodies but the unchanged FD sentinel reported growth285. The new cancellation
+module contributed zero; older added durable modules retained their test creators.
+Original-constructor/native census distinguished MainThread creators, shared-path
+reopened borrowers, explicit test workers and three production serialized writer
+sites. A strict creator fixture refused the production leftovers rather than
+force-closing them. Fix those finite callbacks on their actual worker using the
+existing ownership helper; frozen roleplay plans must retain their original
+database source, not use whichever persistence is current at execution time.
+Unknown/custom ownership retains the original callback contract without probing
+unsupported metadata.
+
+Teardown must attempt every started worker before reporting a join failure.
+A real two-thread held-retirement control showed the first timeout assertion
+skipped the publisher join. Attempt all exact joins, aggregate failures, and
+preserve affected creators; do not change FD limits, collect garbage, clear
+registries or close foreign handles to qualify the run. Read-only census that
+retains owners can affect implicit collection, so pair it with the original
+uninstrumented reproduction, not an ownership claim inferred from filenames.
+
+## Producer evidence is not mutation-sink ownership
+
+**TASK-33000.30, 2026-10-03.** A frozen regression exposed stale structural
+writer owners and an immutable Personal Context tuple composition that the guard
+could not prove. Review then reproduced literal/local-shadow sink retargets that
+kept producer evidence unchanged. Pin the reviewed sink AST as well as connected
+literal producers, and require positive scope-aware iteration of the actual
+module binding. Never classify canonical-capable staged reconstruction as a
+non-chat exemption; retain its exact sites/source and conservative census.
+
+A separate global-import control bypassed an `ast.Name`-only rebinding audit.
+Import aliases, function names and exception/pattern captures also bind names.
+Six rebinding negatives and two harmless local imports failed before the
+scope-aware repair. Preserve local shadowing without overlooking module writes.
+The full module also caught an old fixed-count assertion omitted from focused
+tests; update exact counts without dropping bidirectional census enforcement.
+
+## A finite callback can create a later worker's borrowed handle
+
+**TASK-33000.26, 2026-10-03.** Agent dispatch qualification passed 772 cases but
+retained 234 descriptors. An immutable baseline repeated disposable database
+growth, and a real persisted Console probe left one `asyncio_0` AgentRuns handle
+after creator-thread close. The later agent worker already used the correct
+ownership guard: it preserved the handle opened by the earlier unowned ledger
+callback. Real chain-create success/failure, fleet-wake snapshot and cancelled
+waiter tests reproduced missing native closure. Route that finite callback
+through the existing owning boundary; do not revoke the later worker's borrower
+or use garbage collection as retirement evidence. Hold cancellation until the
+actual callback returns, then require positive native closure.
+
+A held-child/test-body-exception control also caught premature creator close
+after a second turn reset `AgentService._fleet_threads`. The last turn's map is
+not an inventory of surviving owned workers. Test teardown retains exact actual
+thread references across original turn calls and joins them before native close;
+it refuses foreign handles and preserves preexisting borrowed caches.
+Independent review then reproduced two cleanup short-circuits: an earlier
+foreign-owner refusal skipped a later safe native close, and an earlier join
+timeout skipped a later service. Attempt remaining owned joins and safe closes,
+retain owners associated with failed joins, and report all cleanup failures.
+
+Expanded qualification then found the actual Context preview's unowned
+Workspace executor handle and a legacy test root's unowned chain-create handle.
+The preview reuses the existing retained agent worker boundary; the legacy
+helper's owning guard encloses chain creation as well as the reply. Capture
+native handles inside the original callback, not after that owning guard has
+already cleared its cache. Review also held native close open after a cancelled
+preview's callback returned: failure-path creator cleanup could start first.
+Callback-return events do not prove owning-guard retirement. Await the exact
+retained worker or a positively observed post-close signal even when an earlier
+test assertion fails.
+
 ## Executable QA documentation can retain removed production imports
 
 **TASK-32882, 2026-09-21.** A native MCP launch stopped before app startup because
@@ -27152,3 +27295,94 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 - When a CI-only race will not reproduce locally, stretch its window rather
   than looping more. Delay whatever lands late, and hold the gesture until
   the state the race needs.
+
+## Immutable purge fences must cover SQLite replacement, not only UPDATE/DELETE (TASK-33000.8, 2026-09-27)
+
+**Incident.** Canonical schema-9 purge fences had UPDATE and DELETE guards, but an independent review found that REPLACE and INSERT OR REPLACE substituted the receipt/generation when recursive_triggers was off (SQLite's default). The four-case regression produced two missing-refusal failures with that setting and two passing controls with recursive triggers on. A BEFORE INSERT guard when a fence exists fixes both replacement forms without relying on a connection-local setting; the original authenticated receipt still completes recovery afterward.
+
+**What to do.** Test persistent immutability against all replacement forms with recursive triggers both off and on. UPDATE/DELETE coverage alone cannot prove it. Keep duplicate recovery idempotent by checking existing exact identity before inserting, not by replacing the authority row.
+
+The same checkpoint's legacy-NULL inventory test initially failed during setup: fresh first-link rows require a key-record ID. The real v7-to-v8 migration adds a nullable column. Rebuilding that historical shape and reopening through the actual migration produced the intended missing-refusal RED (1 failure, 5.41s), then all 13 inventory/guard controls passed. Do not count fixture errors as behavioral RED, or weaken fresh constraints to model legacy state. Before erasing a last recovery-key reference, compare it with authenticated custody inventory; a structurally complete journal flag alone does not cover an unknown owner reference.
+
+## Current custody must include canonical epoch and failure retirement (TASK-33000.12, 2026-09-27)
+
+**Incident.** Three genuine-owner regressions showed that an old complete/runtime/attention
+link could borrow a newer key epoch after a same-profile, same-generation rebaseline.
+One independent review then found interrupted recovery read an obsolete staged key,
+failure retirement ran after releasing serialization, and changing the owned dataset tag
+stranded the previous cached key. Four real-owner reproductions failed before the fixes;
+all seven core cases then passed in 51.38s. Two further storage-get failures showed a
+matching plan ID did not cover a contradictory key-record commit marker. Its pre-custody
+check and the valid v7 completed-marker caller passed together with recovery controls.
+
+**What to do.** Match canonical identity and key epoch, not profile/generation alone.
+Before loading interrupted custody, classify existing content-free freeze/commit evidence
+against the current canonical metadata without creating or migrating either database.
+Keep cache failure retirement inside the same installation serialization as publication,
+including failed admission; after an await, retire only the captured publication, not a
+newer reload. Retire the previous explicitly owned dataset before replacing its tag.
+Do not hold SQL across keyring I/O or lifecycle admission across network awaits. Pure
+secret-store backends remain separate from ordinary admission so proof-checked purge
+deletion can still run. These checks do not establish memory zeroization or full purge
+inventory/composition/ACK parity.
+
+## Physical request freshness and underlying close need their own evidence
+
+**TASK-33000.35, 2026-10-03.** The original AgentService/adapter/gateway made
+its second actual llama HTTP request at/after captured selected-record expiry:
+two original negatives failed and the before-expiry control passed. Trace
+admission alone was not fresh canonical admission. Hand original preparation
+ownership to a fresh canonical lease per explicit physical request; release it
+only after actual response close and before fallback can acquire again. Keep
+exact source identity and check automatic revocation after awaited admission.
+
+Ordinary HTTPX completion also marked its response closed before underlying EOF
+cleanup finished. Three real consumer cancellations interrupted native close in
+both first and fallback completion negatives. Attach the existing owned stream
+before consuming the body and await owned cleanup; preserve auth, cookies,
+hooks and redirects rather than replacing client middleware. A wrapper held
+after the original identity read had already closed SQL did not prove live SQL
+cancellation: the replacement Agent control holds the original creator's actual
+BEGIN transaction, settles repeated cancellation and requires native closure on
+that creator before lease release. Aggregate concurrent counts similarly do not
+prove source isolation; correlate each original reference with its invocation.
+
+The old 0.2s transport-close test then expired before fresh admission/HTTP.
+Phase observation established that cause; its real timeout now arms at actual
+body entry, with separate fresh-admission timeout coverage. Production deadlines
+and native guards are unchanged. Green bodies plus teardown errors are not a
+passing run: observe shutdown callback completion/failure and retire only owned
+creator handles. Final qualification is31+102+75=208 unique cases across three
+frozen passing runs, not one208pass run. A prior27pass+1snapshot setup failure
+has an unavailable historical swallowed cause; later passes do not establish a
+global native-availability or leak fix. Preserve failures and current input hashes.
+
+## Capability Fixtures Must Preserve Domain Semantics (TASK-33000.41)
+
+The real HTTP purge checkpoint rejected bootstrap because Chatbook required both
+operations on every Personal Context domain. Unit fixtures advertised both
+universally, masking the server's actual contract: manifest/scope/proposal upsert,
+record upsert+tombstone, purge tombstone. Match fixtures to the independently read
+server contract and remove each required operation in negative controls. Passing
+mocked capability tests alone does not establish interoperability.
+
+## Random Fixture Credentials Must Satisfy Real Policy (TASK-33000.40)
+
+A random hexadecimal password suffix intermittently contained a forbidden
+three-character sequence or repetition, causing real registration HTTP400 before
+the purge test ran. Separate those random characters rather than weakening the
+server's validation. Record only the content-free registration error code in
+assertions; a setup failure is not a privacy result.
+
+## Partial Link Fixtures Must Capture Both Custody Origins (TASK-33000.40)
+
+Real HTTP diagnostics10/12 reached purge but refused ACK because fixture setup
+staged integrity custody and skipped the original storage-key admission step.
+The inventory correctly retained an unproved storage target. Reuse the original
+custody operation for both keys before completion; never write guessed custody
+descriptors or weaken cleanup guards. Partial setup is not full convergence.
+
+Expanded original imports also touched reference files despite private HOME and
+cwd. Pin each existing import-time data-path control before app import; unrelated
+MediaWiki file logging has its own disable flag. Compare ignored file metadata
+after teardown as well as Git status, and preserve failed isolation evidence.

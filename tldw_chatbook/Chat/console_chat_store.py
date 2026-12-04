@@ -32,6 +32,7 @@ from typing import (
 from uuid import uuid4
 
 from loguru import logger
+from tldw_chatbook.DB.base_db import run_owned_db_call
 
 from tldw_chatbook.Chat.console_prompt_mixins import (
     MixinAttemptWrite,
@@ -723,6 +724,7 @@ class ConsoleRoleplayProjectionPersistencePlan:
     message_writes: tuple[_RoleplayMessageProjectionWrite, ...]
     fork_transition_token: str | None = None
     context_write: _RoleplayContextWrite | None = None
+    database_owner: Any = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -7383,6 +7385,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             system_prompt_write=None,
             message_writes=(),
             context_write=context_write,
+            database_owner=self._original_persistence_database(self.persistence),
         )
         result = await self.persist_roleplay_projection_plan_serialized(plan)
         if result is None:
@@ -12823,6 +12826,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     system_prompt_write=None,
                     message_writes=(),
                     context_write=context_write,
+                    database_owner=self._original_persistence_database(self.persistence),
                 )
             else:
                 plan = replace(plan, context_write=context_write)
@@ -13360,6 +13364,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             conversation_binding_revision=session.conversation_binding_revision,
             system_prompt_write=system_prompt_write,
             message_writes=tuple(message_writes),
+            database_owner=self._original_persistence_database(self.persistence),
         )
 
     def _snapshot_roleplay_system_prompt_write(
@@ -13505,6 +13510,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             == plan.conversation_binding_revision
         )
 
+    @staticmethod
+    def _original_persistence_database(source: Any) -> Any:
+        """Capture only the known source that supplies original Notes writers."""
+        from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+
+        return source.db if type(source) is ChatPersistenceService else None
+
     async def persist_roleplay_projection_plan_serialized(
         self,
         plan: ConsoleRoleplayProjectionPersistencePlan,
@@ -13527,7 +13539,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     return None
                 rebased = self.rebase_roleplay_projection_plan_sync(plan)
                 persistence_task = asyncio.create_task(
-                    asyncio.to_thread(
+                    run_owned_db_call(
+                        rebased.database_owner,
                         ConsoleChatStore.persist_roleplay_projection_plan,
                         rebased,
                     )

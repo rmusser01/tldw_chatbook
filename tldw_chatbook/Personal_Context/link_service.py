@@ -2,17 +2,258 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Mapping
+from pathlib import Path
+from typing import Any
 
+from .key_protector import ProfileLockedError
 from .reconciliation import (
     CanonicalBootstrapSnapshot,
     ReconciliationPlan,
     build_reconciliation_plan,
     canonical_snapshot_heads,
 )
-from .key_protector import ProfileLockedError
 from .repository import ProfileKeyActivationPendingError
+
+
+@contextmanager
+def link_custody_operation(
+    profile: Any,
+    state_repository: Any,
+    state: Mapping[str, Any] | None,
+    *,
+    provisional: bool = False,
+    server_profile_id: str | None = None,
+    authenticated_principal_id: str | None = None,
+    runtime: Any | None = None,
+    key_custodian: Any | None = None,
+    record_key_kind: str | None = None,
+) -> Iterator[Mapping[str, Any]]:
+    """Admit exact current custody through synchronous canonical/cache work."""
+
+    from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
+
+    from .repository import PersonalContextRepository
+    from .service import PersonalContextService
+
+    if not isinstance(profile, PersonalContextService):
+        raise ProfileLockedError("personal_context_link_owner_stale")
+    repository = profile._repository
+    if repository is None and runtime is not None:
+        cached_profile = runtime.personal_context_service
+        if isinstance(cached_profile, PersonalContextService):
+            repository = cached_profile._repository
+    if not isinstance(repository, PersonalContextRepository):
+        raise ProfileLockedError("personal_context_link_owner_stale")
+    # Retire failed publication before serialization releases, even if admission fails.
+    with repository._lifecycle.mutation(repository._owner):
+        try:
+            if (
+                profile._repo() is not repository
+                or not isinstance(state_repository, SyncStateRepository)
+                or state_repository.db_path
+                != repository._lifecycle.state_repository.db_path
+            ):
+                raise ProfileLockedError("personal_context_link_owner_stale")
+            with repository._operation():
+                if state is None:
+                    state = state_repository.get_personal_context_link_state(
+                        server_profile_id=server_profile_id,
+                        authenticated_principal_id=authenticated_principal_id,
+                    )
+                    if state is None:
+                        raise ValueError("personal_context_link_incomplete")
+                else:
+                    _require_current_link(state_repository, state)
+                freeze_owner = repository.first_link_freeze_plan_id()
+                marker_owner = repository.first_link_rebaseline_commit_plan_id()
+                if freeze_owner not in {None, state["plan_id"]} or marker_owner not in {
+                    None,
+                    state["plan_id"],
+                }:
+                    raise ProfileLockedError("personal_context_link_owner_stale")
+                manifest = repository.get_manifest()
+                current = (
+                    manifest is not None
+                    and (manifest.profile_id, manifest.purge_generation)
+                    == (state["profile_id"], state["purge_generation"])
+                    and repository.current_key_version() == state["rebaseline_version"]
+                )
+                phase = state["state"]
+                if (
+                    phase in {"review_required", "applying"}
+                    or not current
+                    or marker_owner
+                ):
+                    recovery_state, recovery_version = (
+                        repository.first_link_apply_recovery_state(
+                            plan_id=str(state["plan_id"]),
+                            target_profile_id=str(state["profile_id"]),
+                            target_integrity_key_id=str(state["integrity_key_id"]),
+                            target_key_record_id=str(state["key_record_id"]),
+                            target_purge_generation=int(state["purge_generation"]),
+                        )
+                    )
+                    if not (
+                        (
+                            current
+                            and phase not in {"review_required", "applying"}
+                            and (
+                                (recovery_state, recovery_version)
+                                == ("committed", state["rebaseline_version"])
+                                or repository.legacy_first_link_rebaseline_commit_matches(
+                                    plan_id=str(state["plan_id"]),
+                                    target_profile_id=str(state["profile_id"]),
+                                    target_integrity_key_id=str(
+                                        state["integrity_key_id"]
+                                    ),
+                                    target_purge_generation=int(
+                                        state["purge_generation"]
+                                    ),
+                                    rebaseline_version=int(state["rebaseline_version"]),
+                                )
+                            )
+                        )
+                        or (phase == "applying" and recovery_state == "committed")
+                        or (
+                            provisional
+                            and phase
+                            in {"review_required", "applying", "attention_required"}
+                            and freeze_owner == state["plan_id"]
+                            and recovery_state == "uncommitted"
+                        )
+                    ):
+                        raise ProfileLockedError("personal_context_link_owner_stale")
+                if record_key_kind is not None:
+                    _record_link_custody(
+                        repository, state, key_custodian, record_key_kind
+                    )
+                yield state
+        except BaseException:
+            if runtime is not None:
+                runtime.invalidate_personal_context_runtime()
+            raise
+
+
+def _record_link_custody(
+    repository: Any, state: Mapping[str, Any], custodian: Any, kind: str
+) -> None:
+    """Capture origin inside genuine link admission, before secret-store I/O."""
+
+    from .link_key_custody import (
+        InMemoryPersonalContextLinkKeyCustodian,
+        KeyringPersonalContextLinkKeyCustodian,
+        link_key_custodian_id,
+        link_key_reference,
+    )
+    from .purge_models import (
+        PersonalContextOwner,
+        PersonalContextPurgeBinding,
+        PersonalContextPurgeCustodyTarget,
+    )
+
+    if not isinstance(
+        custodian,
+        (
+            InMemoryPersonalContextLinkKeyCustodian,
+            KeyringPersonalContextLinkKeyCustodian,
+        ),
+    ):
+        raise ProfileLockedError("link_key_custody_unproven")
+    binding = PersonalContextPurgeBinding(
+        owner=PersonalContextOwner(str(repository.db_path), state["profile_id"]),
+        **PersonalContextLinkService._key_binding(state),
+        authority_id=state["authority_id"],
+        authenticated_principal_id=state.get("authenticated_principal_id"),
+        linked_generation=state["purge_generation"],
+    )
+    bound = isinstance(custodian, InMemoryPersonalContextLinkKeyCustodian)
+
+    def descriptor(owner_kind: str) -> PersonalContextPurgeCustodyTarget:
+        return PersonalContextPurgeCustodyTarget(
+            owner_kind,
+            binding.owner,
+            binding=binding,
+            key_reference=link_key_reference(
+                owner_kind, **PersonalContextLinkService._key_binding(state)
+            )
+            if bound
+            else None,
+            key_protector_id=link_key_custodian_id(custodian) if bound else None,
+        )
+
+    store = repository._lifecycle.state_repository
+    if kind == "link_storage":
+        known = {
+            t.owner_kind: t
+            for t in store.list_personal_context_link_custody()
+            if t.binding == binding
+        }
+        if "link_integrity" not in known:
+            return  # Legacy links stay usable, but never acquire guessed origin.
+        if known["link_integrity"] != descriptor("link_integrity"):
+            raise ProfileLockedError("link_key_custody_unproven")
+        if state["state"] != "local_rebaseline_complete":
+            if known.get("link_storage") != descriptor("link_storage"):
+                raise ProfileLockedError("link_key_custody_unproven")
+            return
+    elif kind != "link_integrity" or state["state"] != "review_required":
+        raise ProfileLockedError("link_key_custody_unproven")
+    store._record_personal_context_link_custody(descriptor(kind))
+
+
+def _require_current_link(state_repository: Any, state: Mapping[str, Any]) -> None:
+    current = state_repository.get_personal_context_link_state(
+        server_profile_id=str(state["server_profile_id"]),
+        authenticated_principal_id=state.get("authenticated_principal_id"),
+    )
+    if current != state:
+        raise ProfileLockedError("personal_context_link_binding_stale")
+
+
+@contextmanager
+def staged_link_recovery_operation(
+    db_path: str | Path,
+    state_repository: Any,
+    state: Mapping[str, Any],
+    *,
+    receipt_passphrase_provider: Callable[[], str | None] | None = None,
+) -> Iterator[None]:
+    """Discover path-first fences before reading interrupted staged custody."""
+
+    from tldw_chatbook.runtime_policy.server_parity_state import SYNC_STATE_DB_FILENAME
+    from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
+
+    from .repository import (
+        _standalone_operation,
+        first_link_apply_recovery_state_for_custody,
+    )
+
+    if (
+        not isinstance(state_repository, SyncStateRepository)
+        or state_repository.db_path
+        != Path(db_path).absolute().with_name(SYNC_STATE_DB_FILENAME)
+        or state.get("state") != "applying"
+    ):
+        raise ProfileLockedError("personal_context_link_recovery_stale")
+    with _standalone_operation(
+        db_path, receipt_passphrase_provider=receipt_passphrase_provider
+    ):
+        _require_current_link(state_repository, state)
+        recovery_state, _version = first_link_apply_recovery_state_for_custody(
+            db_path,
+            plan_id=str(state["plan_id"]),
+            target_profile_id=str(state["profile_id"]),
+            target_integrity_key_id=str(state["integrity_key_id"]),
+            target_key_record_id=str(state["key_record_id"]),
+            target_purge_generation=int(state["purge_generation"]),
+            receipt_passphrase_provider=receipt_passphrase_provider,
+        )
+        if recovery_state not in {"committed", "uncommitted"}:
+            raise ProfileLockedError("personal_context_link_recovery_stale")
+        yield
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,15 +583,48 @@ class PersonalContextLinkService:
         if not plan.can_approve or set(decisions) != set(plan.required_decision_ids):
             raise ValueError("personal_context_link_decisions_incomplete")
 
+        with link_custody_operation(
+            self._profile,
+            self._state,
+            state,
+            provisional=True,
+            key_custodian=self._custodian,
+            record_key_kind="link_integrity",
+        ):
+            locally_complete = self._apply_local(state, plan, remote, decisions)
+        return await self._complete(locally_complete)
+
+    def _apply_local(
+        self,
+        state: Mapping[str, Any],
+        plan: ReconciliationPlan,
+        remote: CanonicalBootstrapSnapshot,
+        decisions: Mapping[str, str],
+    ) -> Mapping[str, Any]:
+        """Keep staged custody and its canonical activation in one admission."""
+
         applying = self._state.set_personal_context_link_state(
             **self._scope,
-            **{key: state[key] for key in (
-                "device_id", "dataset_id", "authority_id", "profile_id",
-                "integrity_key_id", "key_record_id", "purge_generation",
-                "bootstrap_cursor", "sync_transport_cursor", "plan_id", "rebaseline_version",
-                "bootstrap_heads", "expected_heads", "reviewed_lineage",
-                "attention_code",
-            )},
+            **{
+                key: state[key]
+                for key in (
+                    "device_id",
+                    "dataset_id",
+                    "authority_id",
+                    "profile_id",
+                    "integrity_key_id",
+                    "key_record_id",
+                    "purge_generation",
+                    "bootstrap_cursor",
+                    "sync_transport_cursor",
+                    "plan_id",
+                    "rebaseline_version",
+                    "bootstrap_heads",
+                    "expected_heads",
+                    "reviewed_lineage",
+                    "attention_code",
+                )
+            },
             state="applying",
             expected_states=("review_required",),
         )
@@ -398,12 +672,22 @@ class PersonalContextLinkService:
             raise
         locally_complete = self._state.set_personal_context_link_state(
             **self._scope,
-            **{key: applying[key] for key in (
-                "device_id", "dataset_id", "authority_id", "profile_id",
-                "integrity_key_id", "key_record_id", "purge_generation",
-                "bootstrap_cursor", "sync_transport_cursor", "plan_id",
-                "bootstrap_heads",
-            )},
+            **{
+                key: applying[key]
+                for key in (
+                    "device_id",
+                    "dataset_id",
+                    "authority_id",
+                    "profile_id",
+                    "integrity_key_id",
+                    "key_record_id",
+                    "purge_generation",
+                    "bootstrap_cursor",
+                    "sync_transport_cursor",
+                    "plan_id",
+                    "bootstrap_heads",
+                )
+            },
             state="local_rebaseline_complete",
             rebaseline_version=int(result["rebaseline_version"]),
             expected_heads=self._expected_heads(result),
@@ -411,7 +695,7 @@ class PersonalContextLinkService:
             attention_code=None,
             expected_states=("applying",),
         )
-        return await self._complete(locally_complete)
+        return locally_complete
 
     async def resume(self) -> PersonalContextLinkReceipt:
         """Resume only the safe server-completion half of an interrupted link."""
@@ -442,6 +726,15 @@ class PersonalContextLinkService:
         state = self._state.get_personal_context_link_state(**self._scope)
         if state is None or state["state"] != "applying":
             raise ValueError("personal_context_link_recovery_stale")
+        with link_custody_operation(self._profile, self._state, state):
+            locally_complete = self._confirm_local_activation(state, rebaseline_version)
+        return await self._complete(locally_complete)
+
+    def _confirm_local_activation(
+        self, state: Mapping[str, Any], rebaseline_version: int
+    ) -> Mapping[str, Any]:
+        """Commit the authenticated recovery transition in the same admission."""
+
         if self.authenticated_committed_rebaseline_version() != rebaseline_version:
             raise ValueError("personal_context_link_recovery_unconfirmed")
         self._clear_stale_destination(state)
@@ -470,7 +763,7 @@ class PersonalContextLinkService:
             attention_code=None,
             expected_states=("applying",),
         )
-        return await self._complete(locally_complete)
+        return locally_complete
 
     def _clear_stale_destination(self, state: Mapping[str, Any]) -> None:
         """Idempotently discard only stale pending PC copies for this binding."""
@@ -673,18 +966,21 @@ class PersonalContextLinkService:
     ) -> None:
         """Best-effort cleanup after the durable link state is already safe."""
 
-        if not self._delete_staged_key(state, original_error=original_error):
-            return
         try:
-            self._release_freeze(str(state["plan_id"]))
+            with link_custody_operation(
+                self._profile, self._state, state, provisional=True
+            ):
+                if not self._delete_staged_key(state, original_error=original_error):
+                    return
+                self._release_freeze(str(state["plan_id"]))
+                self._plans.pop(str(state["plan_id"]), None)
+                self._clear_rebaseline_marker(state)
         except Exception:
             if original_error is not None:
                 original_error.add_note(
-                    "Personal Context review freeze release remains pending."
+                    "Personal Context review artifact cleanup remains pending."
                 )
             return
-        self._plans.pop(str(state["plan_id"]), None)
-        self._clear_rebaseline_marker(state)
 
     def _delete_staged_key(
         self,
@@ -695,7 +991,10 @@ class PersonalContextLinkService:
         """Attempt cleanup without undoing an already durable safe state."""
 
         try:
-            self._custodian.delete(**self._key_binding(state))
+            with link_custody_operation(
+                self._profile, self._state, state, provisional=True
+            ):
+                self._custodian.delete(**self._key_binding(state))
         except Exception:
             if original_error is None:
                 return False
@@ -717,22 +1016,46 @@ class PersonalContextLinkService:
                 rebaseline_version=int(state["rebaseline_version"]),
             )
 
-    async def _complete(
-        self, state: Mapping[str, Any]
-    ) -> PersonalContextLinkReceipt:
+    async def _complete(self, state: Mapping[str, Any]) -> PersonalContextLinkReceipt:
+        publication_owner = None
+        published_dispatcher = None
         try:
-            self._ensure_sync_runtime(state)
-            if state["state"] == "local_rebaseline_complete":
-                storage_key = self._custodian.load_or_create_storage_key(
-                    **self._key_binding(state)
-                )
-            else:
-                storage_key = self._custodian.load_storage_key(
-                    **self._key_binding(state)
-                )
-            activate = getattr(self._first_link_sync, "activate_storage_key", None)
-            if callable(activate):
-                activate(str(state["dataset_id"]), storage_key)
+            with link_custody_operation(
+                self._profile,
+                self._state,
+                state,
+                runtime=self._local_first_sync,
+                key_custodian=self._custodian,
+                record_key_kind="link_storage",
+            ):
+                if self._local_first_sync is not None:
+                    if self._local_first_sync.personal_context_dataset_id not in {
+                        None,
+                        str(state["dataset_id"]),
+                    }:
+                        self._local_first_sync.invalidate_personal_context_runtime()
+                        self._first_link_sync = None
+                    publication_owner = getattr(self._profile, "_repository", None)
+                self._ensure_sync_runtime(state)
+                if state["state"] == "local_rebaseline_complete":
+                    storage_key = self._custodian.load_or_create_storage_key(
+                        **self._key_binding(state)
+                    )
+                else:
+                    storage_key = self._custodian.load_storage_key(
+                        **self._key_binding(state)
+                    )
+                if self._local_first_sync is not None:
+                    self._local_first_sync.personal_context_dataset_id = str(
+                        state["dataset_id"]
+                    )
+                activate = getattr(self._first_link_sync, "activate_storage_key", None)
+                if callable(activate):
+                    activate(str(state["dataset_id"]), storage_key)
+                if self._local_first_sync is not None:
+                    published_dispatcher = (
+                        self._local_first_sync.personal_context_outbox_dispatcher
+                    )
             if state["state"] == "local_rebaseline_complete":
                 await self._server.complete_personal_context_link(
                     device_id=str(state["device_id"]),
@@ -813,18 +1136,42 @@ class PersonalContextLinkService:
             )
             complete = self._state.set_personal_context_link_state(
                 **self._scope,
-                **{key: state[key] for key in (
-                    "device_id", "dataset_id", "authority_id", "profile_id",
-                    "integrity_key_id", "key_record_id", "purge_generation",
-                    "bootstrap_cursor", "sync_transport_cursor", "plan_id", "rebaseline_version",
-                    "expected_heads", "bootstrap_heads", "reviewed_lineage",
-                )},
+                **{
+                    key: state[key]
+                    for key in (
+                        "device_id",
+                        "dataset_id",
+                        "authority_id",
+                        "profile_id",
+                        "integrity_key_id",
+                        "key_record_id",
+                        "purge_generation",
+                        "bootstrap_cursor",
+                        "sync_transport_cursor",
+                        "plan_id",
+                        "rebaseline_version",
+                        "expected_heads",
+                        "bootstrap_heads",
+                        "reviewed_lineage",
+                    )
+                },
                 state="complete",
                 confirmed_cursor=confirmed_cursor,
                 attention_code=None,
                 expected_states=("reconciling",),
             )
-        except (RuntimeError, ValueError) as exc:
+        except Exception as exc:
+            if self._local_first_sync is not None:
+                self._first_link_sync = None
+                if publication_owner is not None and published_dispatcher is not None:
+                    with publication_owner._lifecycle.mutation(
+                        publication_owner._owner
+                    ):
+                        if (
+                            self._local_first_sync.personal_context_outbox_dispatcher
+                            is published_dispatcher
+                        ):
+                            self._local_first_sync.invalidate_personal_context_runtime()
             attention_code = self._completion_attention_code(exc)
             if attention_code is None:
                 raise
@@ -902,20 +1249,25 @@ class PersonalContextLinkService:
             original_error=original_error,
         )
 
-    def _cleanup_complete(
-        self, state: Mapping[str, Any]
-    ) -> PersonalContextLinkReceipt:
+    def _cleanup_complete(self, state: Mapping[str, Any]) -> PersonalContextLinkReceipt:
         """Retry exception-safe local cleanup after a durable complete receipt."""
 
-        key_binding = self._key_binding(state)
-        self._custodian.load_storage_key(**key_binding)
-        authenticate_legacy_completed_link_artifacts(
-            self._profile, self._custodian, state
-        )
-        cleanup_completed_link_artifacts(self._profile, state)
-        self._custodian.delete(**key_binding)
-        self._plans.pop(str(state["plan_id"]), None)
-        return self._receipt(state)
+        try:
+            with link_custody_operation(
+                self._profile, self._state, state, runtime=self._local_first_sync
+            ):
+                key_binding = self._key_binding(state)
+                self._custodian.load_storage_key(**key_binding)
+                authenticate_legacy_completed_link_artifacts(
+                    self._profile, self._custodian, state
+                )
+                cleanup_completed_link_artifacts(self._profile, state)
+                self._custodian.delete(**key_binding)
+                self._plans.pop(str(state["plan_id"]), None)
+                return self._receipt(state)
+        except BaseException:
+            self._first_link_sync = None
+            raise
 
     @staticmethod
     def _receipt(state: Mapping[str, Any]) -> PersonalContextLinkReceipt:

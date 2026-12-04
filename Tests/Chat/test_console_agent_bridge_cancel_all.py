@@ -41,6 +41,7 @@ from Tests.Chat.test_console_agent_bridge import (
     _run,
     _second_turn_message,
 )
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 from tldw_chatbook.Agents import agent_service
 from tldw_chatbook.Agents.agent_models import RUN_DONE
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge

@@ -133,6 +133,11 @@ class ServerRuntimeService:
         self._enforce("server.runtime.config.list.server")
         return await self.probe_docs_info()
 
+    async def probe_authentication(self) -> dict[str, Any]:
+        """Verify the session without retaining private account profile data."""
+        await self._require_client().get_current_user_profile()
+        return {}
+
     async def probe_health(self) -> dict[str, Any]:
         return self._dump(await self._require_client().get_server_health())
 

@@ -32,6 +32,9 @@ from Tests.Chat.test_console_first_send_atomicity import (
     _CheckpointObservingGateway,
     _controller,
 )
+from Tests.fixtures.console_durable_resources import (
+    owned_console_databases,  # noqa: F401
+)
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleDispatchRecoveryKind,
     ConsoleRunStatus,

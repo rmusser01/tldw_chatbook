@@ -10,7 +10,7 @@ import hashlib
 import json
 import stat
 import zipfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace as _replace
 from pathlib import Path
 from threading import Event
@@ -48,6 +48,11 @@ from .publication import (
     _recorded_config_scopes,
     _rollback_sources,
     _safety_source_matches,
+)
+from .purge_preservation import (
+    guard_replacement,
+    verify_incoming_proof,
+    verify_rollback_proof,
 )
 from .restore_plan import RestorePlan, recheck_targets
 from .sqlite_validation import validated_schema_version
@@ -1656,9 +1661,10 @@ def replace(
             "manifest_digest": proof.manifest_digest,
         }
     journal.record_candidate(candidate, plan, archive)
-    register_pending(root, operation, names, control_root, selectors)
-    authority = admission_authority(root)
-    with authority.maintenance((*names, UNBOUND_NAMESPACE), 30) as session:
+    with (
+        authority.maintenance((*names, UNBOUND_NAMESPACE), 30) as session,
+        ExitStack() as guards,
+    ):
         reader._check(cancel)
         reader.verify_sealed(archive, cancel)
         recheck_targets(plan)
@@ -1675,7 +1681,21 @@ def replace(
             generation=operation,
             replacement_profiles=identities,
             incoming_credentials=incoming,
+            defer_pending=True,
         )
+        with journal._locked(exclusive=False) as parent:
+            prepared = _Prepared.model_validate(
+                next(
+                    row.evidence for row in journal._records(parent)
+                    if row.event == "prepared"
+                )
+            )
+        guards.enter_context(guard_replacement(plan, prepared, session))
+        verify_incoming_proof(prepared, cancel)
+        reader._check(cancel)
+        # The held gates and lifecycle locks cover preflight through publication.
+        # Fence startup only after proof validation, before any live mutation.
+        register_pending(root, operation, names, control_root, selectors)
         rollback = capture_verify_rollback(
             candidate,
             plan,
@@ -2431,7 +2451,7 @@ def recover_replacement(
     candidate = Path(records[0].evidence["stage"]["path"])
     with _existing_admission_authority(root)._replacement_recovery(
         journal, 30, cancel=cancel
-    ) as session:
+    ) as session, guard_replacement(plan, prepared, session, recovering=True):
         with journal._locked(exclusive=False) as parent:
             config_scopes = _recorded_config_scopes(
                 journal, journal._records(parent), plan=plan
@@ -2442,6 +2462,9 @@ def recover_replacement(
         with _unlock_recovery(
             journal, prepared, rollback_password, session, cancel
         ) as check_credentials:
+            verify_rollback_proof(check_credentials, cancel)
+            if action == "finish":
+                verify_incoming_proof(prepared, cancel)
             _recover_activation_pairs(journal, prepared, session)
             if action == "rollback":
                 _rollback_replacement(

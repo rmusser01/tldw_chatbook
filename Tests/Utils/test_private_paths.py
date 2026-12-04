@@ -44,6 +44,150 @@ def test_private_path_result_classifies_posture(status, verified_private, usable
     assert result.usable is usable
 
 
+@pytest.mark.parametrize("present", [True, False])
+def test_durable_unlink_synchronizes_parent_for_existing_or_missing_file(
+    tmp_path, monkeypatch, present
+):
+    target = tmp_path / "private.keys"
+    if present:
+        create_private_text(target, "wrapped")
+    events = []
+    real_fsync = os.fsync
+
+    def synchronize(fd):
+        assert stat.S_ISDIR(os.fstat(fd).st_mode)
+        assert not target.exists()
+        events.append("directory")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", synchronize)
+    assert private_paths.unlink_private_file(target, synchronize_parent=True) is present
+    assert events == ["directory"]
+
+
+def test_default_unlink_does_not_require_directory_sync(tmp_path, monkeypatch):
+    target = tmp_path / "private.keys"
+    create_private_text(target, "wrapped")
+
+    def unexpected_sync(fd):
+        pytest.fail("default unlink added a durability requirement")
+
+    monkeypatch.setattr(os, "fsync", unexpected_sync)
+    assert private_paths.unlink_private_file(target) is True
+    assert private_paths.unlink_private_file(target) is False
+
+
+@pytest.mark.parametrize("preexisting", [True, False])
+def test_durable_directory_syncs_child_then_parent_even_on_retry(
+    tmp_path, monkeypatch, preexisting
+):
+    create_private_text(tmp_path / "admission-probe", "probe")
+    target = tmp_path / "owned" / "receipts"
+    if preexisting:
+        target.mkdir(parents=True, mode=0o700)
+    events = []
+    real_sync = os.fsync
+
+    def sync(fd):
+        metadata = os.fstat(fd)
+        events.append((metadata.st_dev, metadata.st_ino))
+        real_sync(fd)
+
+    monkeypatch.setattr(os, "fsync", sync)
+    result = secure_private_directory(
+        target, create=True, application_owned=True, synchronize_parents=True
+    )
+    child = os.stat(target)
+    parent = os.stat(target.parent)
+    assert result.verified_private
+    assert events[-2:] == [(child.st_dev, child.st_ino), (parent.st_dev, parent.st_ino)]
+
+
+def test_directory_sync_failure_does_not_become_success_on_existing_retry(
+    tmp_path, monkeypatch
+):
+    create_private_text(tmp_path / "admission-probe", "probe")
+    target = tmp_path / "receipts"
+    target.mkdir(mode=0o700)
+
+    def fail(fd):
+        raise OSError("sync failed")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(PrivatePathError):
+        secure_private_directory(
+            target, create=True, application_owned=True, synchronize_parents=True
+        )
+
+
+def test_default_private_directory_does_not_require_sync(tmp_path, monkeypatch):
+    create_private_text(tmp_path / "admission-probe", "probe")
+
+    def fail(fd):
+        pytest.fail("default directory helper added a sync requirement")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    assert secure_private_directory(
+        tmp_path / "ordinary", create=True, application_owned=True
+    ).verified_private
+
+
+def test_durable_directory_rejects_unverified_platform_before_creation(
+    tmp_path, monkeypatch
+):
+    create_private_text(tmp_path / "admission-probe", "probe")
+    target = tmp_path / "receipts"
+    monkeypatch.setattr(private_paths, "_posix_guards_available", lambda: False)
+    monkeypatch.setattr(private_paths, "_WINDOWS_PLATFORM", True)
+    with pytest.raises(PrivatePathError):
+        secure_private_directory(
+            target, create=True, application_owned=True, synchronize_parents=True
+        )
+    assert not target.exists()
+
+
+def test_durable_unlink_refuses_public_file(tmp_path):
+    target = tmp_path / "private.keys"
+    create_private_text(target, "wrapped")
+    target.chmod(0o644)
+    with pytest.raises(PrivatePathError):
+        private_paths.unlink_private_file(target, synchronize_parent=True)
+    assert target.read_text() == "wrapped"
+
+
+def test_durable_unlink_refuses_unverified_guards_without_removing_file(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "private.keys"
+    create_private_text(target, "wrapped")
+    monkeypatch.setattr(private_paths, "_atomic_posix_guards_available", lambda: False)
+    with pytest.raises(PrivatePathError):
+        private_paths.unlink_private_file(target, synchronize_parent=True)
+    assert target.read_text() == "wrapped"
+
+
+def test_durable_missing_unlink_requires_existing_parent(tmp_path):
+    with pytest.raises(PrivatePathError):
+        private_paths.unlink_private_file(
+            tmp_path / "missing" / "private.keys", synchronize_parent=True
+        )
+
+
+@pytest.mark.parametrize("durable", [True, False])
+def test_parent_open_failure_is_not_durable_absence(tmp_path, monkeypatch, durable):
+    def missing_parent(*args, **kwargs):
+        raise FileNotFoundError("injected parent-open failure")
+
+    monkeypatch.setattr(private_paths, "_open_verified_parent", missing_parent)
+    if durable:
+        with pytest.raises(OSError):
+            private_paths.unlink_private_file(
+                tmp_path / "private.keys", synchronize_parent=True
+            )
+    else:
+        assert private_paths.unlink_private_file(tmp_path / "private.keys") is False
+
+
 def test_private_path_error_exposes_bounded_result_without_original_exception():
     result = PrivatePathResult(
         Path("/tmp/config.toml"),

@@ -140,6 +140,7 @@ def _prepare_native_reply(
     | None = None,
     profile_context_service: native_host.Any | None = None,
     personal_context_snapshot: native_host.ProfileContextSnapshot | None = None,
+    canonical_repository: native_host.PersonalContextRepository | None = None,
     accepted_turn_id: str | None = None,
     parent_budget_deadline: float | None = None,
     on_primary_budget_settled: native_host.Callable[
@@ -2177,6 +2178,7 @@ def _prepare_native_reply(
         worktree_repo_authority=worktree_repo_authority,
         clock=self._clock,
         app_config=self._app_config,
+        canonical_repository=canonical_repository,
         on_step=on_step,
         on_resolved_target=on_resolved_target,
         on_tool_activity=on_tool_activity,

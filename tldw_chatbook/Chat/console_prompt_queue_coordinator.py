@@ -1397,6 +1397,7 @@ class ConsolePromptQueueCoordinator:
         queue_entry_id: str,
         preparation_id: str,
         terminal_status: ConsoleRunStatus,
+        resume_waiting: bool = True,
     ) -> PromptQueueMutationResult:
         """Release one settled owner and advance later work at most once."""
 
@@ -1418,6 +1419,8 @@ class ConsolePromptQueueCoordinator:
         while len(self._settled_dispatch_recoveries) > 256:
             self._settled_dispatch_recoveries.popitem(last=False)
         snapshot = self.registry.snapshot(session_id)
+        if not resume_waiting:
+            return PromptQueueMutationResult(QueueMutationStatus.UNCHANGED, snapshot)
         if snapshot.total_count == 0:
             return PromptQueueMutationResult(QueueMutationStatus.UNCHANGED, snapshot)
         resumed = self.resume(session_id)

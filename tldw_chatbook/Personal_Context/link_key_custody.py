@@ -6,14 +6,23 @@ import base64
 import hashlib
 import json
 import secrets
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from tldw_profile_core.canonical import canonical_json_bytes
 
 from tldw_chatbook.runtime_policy.server_credentials import is_secure_keyring_backend
 
 from .key_protector import ProfileLockedError
+
+if TYPE_CHECKING:
+    from .lifecycle import PersonalContextLifecycle
+    from .purge_journal import PurgeJournalVerifier
+    from .purge_models import (
+        PersonalContextPurgeCustodyTarget,
+        PersonalContextPurgeReceipt,
+    )
 
 
 _KEYRING_SERVICE = "tldw_chatbook.personal_context.link"
@@ -137,6 +146,11 @@ class PersonalContextLinkKeyCustodian(Protocol):
 
         ...
 
+    def delete_storage_key(self, **binding: str) -> None:
+        """Delete existing dataset staging custody; missing keys are idempotent."""
+
+        ...
+
 
 def _validate_integrity_key(value: bytes) -> bytes:
     if not isinstance(value, bytes) or len(value) != 32:
@@ -162,6 +176,36 @@ def _unwrap(private_key: rsa.RSAPrivateKey, blob: str, key_id: str) -> bytes:
     return _validate_integrity_key(plaintext)
 
 
+def _sign_purge_ack(
+    key: rsa.RSAPrivateKey, receipt: PersonalContextPurgeReceipt, applied_at: str,
+) -> str:
+    body = canonical_json_bytes({
+        "dataset_id": receipt.binding.dataset_id,
+        "device_id": receipt.binding.device_id,
+        "client_envelope_id": receipt.client_envelope_id,
+        "server_cursor": receipt.server_cursor,
+        "idempotency_key": receipt.ack_idempotency_key,
+        "applied_at": applied_at,
+    })
+    signature = key.sign(
+        b"tldw:personal-context:purge-ack:v1\n" + body,
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+        hashes.SHA256(),
+    )
+    return "rsa-pss-sha256:" + base64.urlsafe_b64encode(signature).decode("ascii")
+
+
+def sign_existing_device_purge_ack(
+    receipt: PersonalContextPurgeReceipt, applied_at: str,
+) -> str | None:
+    """Older confirmed-delete peers can still receive unsigned control ACKs."""
+
+    try:
+        return KeyringPersonalContextWrappingKeyProvider().sign_purge_ack(receipt, applied_at)
+    except ProfileLockedError:
+        return None
+
+
 class InMemoryPersonalContextWrappingKeyProvider:
     """Volatile wrapping-key provider for tests and memory-only operation."""
 
@@ -178,10 +222,14 @@ class InMemoryPersonalContextWrappingKeyProvider:
             PEM-encoded RSA public key.
         """
 
-        return self._private_key.public_key().public_bytes(
-            serialization.Encoding.PEM,
-            serialization.PublicFormat.SubjectPublicKeyInfo,
-        ).decode("ascii")
+        return (
+            self._private_key.public_key()
+            .public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            .decode("ascii")
+        )
 
     def unwrap_integrity_key(
         self, wrapped_key_blob: str, *, integrity_key_id: str
@@ -201,6 +249,11 @@ class InMemoryPersonalContextWrappingKeyProvider:
 
         return _unwrap(self._private_key, wrapped_key_blob, integrity_key_id)
 
+    def sign_purge_ack(self, receipt: PersonalContextPurgeReceipt, applied_at: str) -> str:
+        """Sign one exact replica application receipt."""
+
+        return _sign_purge_ack(self._private_key, receipt, applied_at)
+
 
 class KeyringPersonalContextWrappingKeyProvider:
     """Keep the device RSA private key only in a verified OS keyring."""
@@ -217,10 +270,12 @@ class KeyringPersonalContextWrappingKeyProvider:
             raise ProfileLockedError("No secure device keyring is available.")
         self._keyring = keyring_backend
 
-    def _private(self) -> rsa.RSAPrivateKey:
+    def _private(self, *, create: bool = True) -> rsa.RSAPrivateKey:
         try:
             stored = self._keyring.get_password(_KEYRING_SERVICE, _WRAPPING_KEY_NAME)
             if stored is None:
+                if not create:
+                    raise ProfileLockedError("The existing device key is unavailable.")
                 private_key = rsa.generate_private_key(
                     public_exponent=65537, key_size=2048
                 )
@@ -245,7 +300,9 @@ class KeyringPersonalContextWrappingKeyProvider:
                 raise ValueError("invalid RSA key")
             return loaded
         except Exception as exc:
-            raise ProfileLockedError("The secure device keyring is unavailable.") from exc
+            raise ProfileLockedError(
+                "The secure device keyring is unavailable."
+            ) from exc
 
     @property
     def public_key_pem(self) -> str:
@@ -258,10 +315,20 @@ class KeyringPersonalContextWrappingKeyProvider:
             ProfileLockedError: If the secure device keyring is unavailable.
         """
 
-        return self._private().public_key().public_bytes(
-            serialization.Encoding.PEM,
-            serialization.PublicFormat.SubjectPublicKeyInfo,
-        ).decode("ascii")
+        return (
+            self._private()
+            .public_key()
+            .public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            .decode("ascii")
+        )
+
+    def sign_purge_ack(self, receipt: PersonalContextPurgeReceipt, applied_at: str) -> str:
+        """Use existing device custody; recovery must never allocate a new key."""
+
+        return _sign_purge_ack(self._private(create=False), receipt, applied_at)
 
     def unwrap_integrity_key(
         self, wrapped_key_blob: str, *, integrity_key_id: str
@@ -303,20 +370,34 @@ def _binding_name(binding: dict[str, str]) -> str:
 def _storage_name(binding: dict[str, str]) -> str:
     _binding_name(binding)
     payload = json.dumps(
-        {
-            key: binding[key]
-            for key in ("server_profile_id", "dataset_id", "device_id")
-        },
+        {key: binding[key] for key in ("server_profile_id", "dataset_id", "device_id")},
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
     return "storage:" + hashlib.sha256(payload).hexdigest()
 
 
+def link_key_reference(owner_kind: str, **binding: str) -> str:
+    """Derive an exact existing staged/storage address, never a caller path."""
+    if owner_kind == "link_integrity":
+        return _binding_name(binding)
+    if owner_kind == "link_storage":
+        return _storage_name(binding)
+    raise ValueError("personal_context_purge_custody_invalid")
+
+
+def link_key_custodian_id(custodian: PersonalContextLinkKeyCustodian) -> str:
+    """Identify explicit volatile custody without secret I/O or native claims."""
+    if isinstance(custodian, InMemoryPersonalContextLinkKeyCustodian):
+        return "link-key-memory-v1:" + custodian._custody_id
+    raise ProfileLockedError("link_key_custody_unproven")
+
+
 class InMemoryPersonalContextLinkKeyCustodian:
     """Volatile staged custody used only by explicit tests."""
 
     def __init__(self) -> None:
+        self._custody_id = secrets.token_hex(32)
         self._staged: dict[str, bytes] = {}
         self._storage: dict[str, bytes] = {}
 
@@ -362,6 +443,10 @@ class InMemoryPersonalContextLinkKeyCustodian:
         """
 
         self._staged.pop(_binding_name(binding), None)
+
+    def delete_storage_key(self, **binding: str) -> None:
+        """Delete only the dataset/device staging key, without creating one."""
+        self._storage.pop(_storage_name(binding), None)
 
     def load_or_create_storage_key(self, **binding: str) -> bytes:
         """Load or create a volatile dataset staging key.
@@ -449,7 +534,9 @@ class KeyringPersonalContextLinkKeyCustodian:
         """
 
         try:
-            stored = self._keyring.get_password(_KEYRING_SERVICE, _binding_name(binding))
+            stored = self._keyring.get_password(
+                _KEYRING_SERVICE, _binding_name(binding)
+            )
             if not isinstance(stored, str) or not stored.startswith(_STAGED_PREFIX):
                 raise ValueError("staged_integrity_key_binding_mismatch")
             return _validate_integrity_key(
@@ -472,9 +559,18 @@ class KeyringPersonalContextLinkKeyCustodian:
         """
 
         name = _binding_name(binding)
+        self._delete(name)
+
+    def delete_storage_key(self, **binding: str) -> None:
+        """Delete only existing staging custody; backend failures remain pending."""
+        self._delete(_storage_name(binding))
+
+    def _delete(self, name: str) -> None:
         try:
             if self._keyring.get_password(_KEYRING_SERVICE, name) is not None:
                 self._keyring.delete_password(_KEYRING_SERVICE, name)
+            if self._keyring.get_password(_KEYRING_SERVICE, name) is not None:
+                raise ProfileLockedError("Link key deletion is not confirmed.")
         except Exception as exc:
             raise ProfileLockedError("The secure link keyring is unavailable.") from exc
 
@@ -505,9 +601,7 @@ class KeyringPersonalContextLinkKeyCustodian:
                 return key
             if not isinstance(stored, str) or not stored.startswith(_STORAGE_PREFIX):
                 raise ValueError("personal_context_staging_key_invalid")
-            key = base64.b64decode(
-                stored.removeprefix(_STORAGE_PREFIX), validate=True
-            )
+            key = base64.b64decode(stored.removeprefix(_STORAGE_PREFIX), validate=True)
             if len(key) != 32:
                 raise ValueError("personal_context_staging_key_invalid")
             return key
@@ -535,9 +629,7 @@ class KeyringPersonalContextLinkKeyCustodian:
             stored = self._keyring.get_password(_KEYRING_SERVICE, name)
             if not isinstance(stored, str) or not stored.startswith(_STORAGE_PREFIX):
                 raise ValueError("personal_context_staging_key_unavailable")
-            key = base64.b64decode(
-                stored.removeprefix(_STORAGE_PREFIX), validate=True
-            )
+            key = base64.b64decode(stored.removeprefix(_STORAGE_PREFIX), validate=True)
             if len(key) != 32:
                 raise ValueError("personal_context_staging_key_unavailable")
             return key
@@ -545,3 +637,53 @@ class KeyringPersonalContextLinkKeyCustodian:
             raise
         except Exception as exc:
             raise ProfileLockedError("The secure link keyring is unavailable.") from exc
+
+
+def delete_purge_link_key(
+    *,
+    receipt: PersonalContextPurgeReceipt,
+    target: PersonalContextPurgeCustodyTarget,
+    custodian: PersonalContextLinkKeyCustodian,
+    lifecycle: PersonalContextLifecycle,
+    journal_verifier: PurgeJournalVerifier,
+) -> None:
+    """Delete one exact inventoried key under committed proof and owner serialization.
+
+    No SQL transaction spans keyring I/O. A failed deletion raises and never
+    confirms inventory/phase/ACK; retries use the same sealed reference.
+    """
+    from .lifecycle import PersonalContextLifecycle
+    from .purge_journal import PurgeJournalError
+    from .purge_models import PersonalContextPurgeReceipt
+
+    if not isinstance(receipt, PersonalContextPurgeReceipt) or not isinstance(
+        lifecycle, PersonalContextLifecycle
+    ):
+        raise PurgeJournalError()
+    with lifecycle.mutation(receipt.binding.owner):
+        binding = lifecycle.state_repository.require_personal_context_purge_link_target(
+            receipt=receipt,
+            target=target,
+            lifecycle=lifecycle,
+            journal_verifier=journal_verifier,
+        )
+        key_binding = {
+            key: getattr(binding, key)
+            for key in (
+                "server_profile_id",
+                "dataset_id",
+                "device_id",
+                "profile_id",
+                "integrity_key_id",
+                "key_record_id",
+            )
+        }
+        # A key name alone cannot identify its original store, even in memory.
+        if target.key_reference != link_key_reference(
+            target.owner_kind, **key_binding
+        ) or target.key_protector_id != link_key_custodian_id(custodian):
+            raise ProfileLockedError("link_key_custody_unproven")
+        if target.owner_kind == "link_integrity":
+            custodian.delete(**key_binding)
+        else:
+            custodian.delete_storage_key(**key_binding)

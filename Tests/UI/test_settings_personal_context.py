@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -30,7 +33,7 @@ from Tests.UI.test_destination_shells import (
     _visible_text,
 )
 from Tests.UI.test_personal_context_provenance import until as _until
-from Tests.UI.test_screen_navigation import _build_test_app
+from Tests.UI.test_screen_navigation import _build_test_app as _build_app
 from Tests.UI.test_settings_category_sweep import (
     _click_settings_category,
     _settle_settings,
@@ -41,7 +44,9 @@ from tldw_chatbook.Personal_Context.key_protector import (
     InMemoryProfileKeyProtector,
     ProfileLockedError,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.runtime_policy import AgentAuthority
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextService,
@@ -62,8 +67,10 @@ from tldw_chatbook.Widgets.Settings_Widgets.personal_context_panel import (
     RecoveryPassphraseDialog,
 )
 
-# Real config getters retain the private source selected at collection.
+# Real app imports bind config at collection; retain its hermetic test profile.
 pytestmark = pytest.mark.bootstrap_profile
+
+_build_test_app = partial(_build_app, provision_profile_registry=True)
 
 NOW = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
 
@@ -109,6 +116,17 @@ class _ProfileServiceStub:
 class _ExplodingProfileService:
     def settings_snapshot(self):
         raise RuntimeError("private-value-that-must-never-render")
+
+
+class _ProfileProjectionHost(ConsolidatedCSSApp):
+    """View fixture only; injected snapshots are not app admission authority."""
+
+    def __init__(self, service) -> None:
+        super().__init__()
+        self.service = service
+
+    def compose(self):
+        yield PersonalContextSettingsPanel(self.service)
 
 
 class _ConflictProfileService(_ProfileServiceStub):
@@ -296,6 +314,23 @@ async def _wait_for_record_rows(panel, pilot, count: int) -> None:
         if len(panel.query(".personal-context-record-row")) == count:
             return
     assert len(panel.query(".personal-context-record-row")) == count
+
+
+async def _wait_for_profile_snapshot(
+    panel: PersonalContextSettingsPanel,
+    pilot,
+    predicate: Callable[[PersonalContextSettingsSnapshot], bool],
+) -> None:
+    """Wait for the mutation's follow-up reload and its UI recomposition."""
+    deadline = monotonic() + 15.0
+    while True:
+        await pilot.pause(0.02)
+        assert not panel.load_failed, "Profile snapshot reload failed"
+        if panel.snapshot is not None and predicate(panel.snapshot):
+            await pilot.pause()
+            return
+        if monotonic() >= deadline:
+            raise AssertionError("Updated profile snapshot never reached the panel")
 
 
 def test_my_profile_is_registered_in_data_privacy_and_settings_contracts() -> None:
@@ -826,16 +861,12 @@ async def test_my_profile_named_states_are_safe_and_actionable(
     state: ProfileOperationalState, label: str, expected_action: str | None
 ) -> None:
     snapshot = PersonalContextSettingsSnapshot(status=_status(state))
-    app = _build_test_app()
-    app._personal_context_service = _ProfileServiceStub(snapshot)
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(_ProfileServiceStub(snapshot))
 
     async with host.run_test(size=(100, 30)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
-        screen = _active_destination_screen(host)
         await host.workers.wait_for_complete()
         await pilot.pause()
+        screen = host.screen
 
         assert str(screen.query_one("#personal-context-status").renderable) == label
         if expected_action is not None:
@@ -898,16 +929,12 @@ async def test_locked_profile_says_why_and_offers_only_what_a_locked_profile_all
 
 @pytest.mark.asyncio
 async def test_profile_load_error_is_content_free() -> None:
-    app = _build_test_app()
-    app._personal_context_service = _ExplodingProfileService()
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(_ExplodingProfileService())
 
     async with host.run_test(size=(100, 30)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
-        screen = _active_destination_screen(host)
         await host.workers.wait_for_complete()
         await pilot.pause()
+        screen = host.screen
 
         assert str(screen.query_one("#personal-context-status").renderable) == "Error"
         assert "private-value-that-must-never-render" not in _visible_text(screen)
@@ -1033,8 +1060,9 @@ async def test_working_context_retention_defaults_can_be_overridden_and_are_pres
         panel.query_one("#personal-context-value", Input).value = "draft"
         await pilot.pause()
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: len(snapshot.records) == 1
+        )
         bounded = service.settings_snapshot().records[0]
         assert bounded.expires_at == bounded.created_at + timedelta(days=30)
         assert bounded.no_expiry is False
@@ -1051,8 +1079,11 @@ async def test_working_context_retention_defaults_can_be_overridden_and_are_pres
         )
         panel.query_one("#personal-context-value", Input).value = "revised"
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].payload.value == "revised",
+        )
         preserved = service.settings_snapshot().records[0]
         assert preserved.expires_at == bounded.expires_at
         await _wait_profile_record(pilot, panel, preserved)
@@ -1067,7 +1098,9 @@ async def test_working_context_retention_defaults_can_be_overridden_and_are_pres
         panel.query_one("#personal-context-value", Input).value = "keep"
         panel.query_one("#personal-context-retention", Select).value = "no_expiry"
         panel._save_editor()
-        await host.workers.wait_for_complete()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: len(snapshot.records) == 2
+        )
         records = service.settings_snapshot().records
         forever = next(
             record for record in records if record.payload.subject == "long term"
@@ -1393,8 +1426,9 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
         panel.query_one("#personal-context-subject", Input).value = "response.detail"
         panel.query_one("#personal-context-value", Input).value = "brief"
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: len(snapshot.records) == 1
+        )
         record = service.settings_snapshot().records[0]
         assert record.payload.value == "brief"
         await _wait_profile_record(pilot, panel, record)
@@ -1408,8 +1442,11 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
         panel.query_one("#personal-context-sync-mode", Select).value = "device_only"
         panel.query_one("#personal-context-visibility", Select).value = "user_only"
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].payload.value == "detailed",
+        )
         record = service.settings_snapshot().records[0]
         assert record.payload.value == "detailed"
         assert record.controls.sync_mode is SyncMode.DEVICE_ONLY
@@ -1420,8 +1457,11 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
             "#personal-context-settings-panel", PersonalContextSettingsPanel
         )
         panel._archive_or_restore()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].state is RecordState.ARCHIVED,
+        )
         assert service.settings_snapshot().records[0].state is RecordState.ARCHIVED
         await _until(
             pilot, lambda: panel._selected_record().state is RecordState.ARCHIVED
@@ -1431,8 +1471,11 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
             "#personal-context-settings-panel", PersonalContextSettingsPanel
         )
         panel._archive_or_restore()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].state is RecordState.ACTIVE,
+        )
         assert service.settings_snapshot().records[0].state is RecordState.ACTIVE
         await _until(
             pilot, lambda: panel._selected_record().state is RecordState.ACTIVE
@@ -1446,8 +1489,9 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
         await pilot.pause()
         assert isinstance(host.screen, ConfirmationDialog)
         await pilot.click("#confirm-button")
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: not snapshot.records
+        )
         assert not service.settings_snapshot().records
 
 
@@ -1508,8 +1552,11 @@ async def test_runtime_and_scope_authority_controls_show_exact_state_and_persist
             panel.query_one("#personal-context-runtime").label
         )
         panel._toggle_runtime()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.status.state is ProfileOperationalState.DISABLED,
+        )
         assert service.status().state is ProfileOperationalState.DISABLED
         await _until(
             pilot,
@@ -1523,13 +1570,11 @@ async def test_runtime_and_scope_authority_controls_show_exact_state_and_persist
         authority = panel.query_one("#personal-context-authority-0", Select)
         assert authority.value == AgentAuthority.PROPOSE.value
         authority.value = AgentAuthority.READ_ONLY.value
-        await pilot.pause()
-        await host.workers.wait_for_complete()
-        await _until(
+        await _wait_for_profile_snapshot(
+            panel,
             pilot,
-            lambda: panel.snapshot.scopes[0].authority is AgentAuthority.READ_ONLY,
+            lambda snapshot: snapshot.scopes[0].authority is AgentAuthority.READ_ONLY,
         )
-        await pilot.pause()
         assert (
             service.get_scope_authority(service.list_scopes()[0].scope_id)
             is AgentAuthority.READ_ONLY
@@ -1793,15 +1838,12 @@ async def test_local_removal_is_confirmed_and_only_start_fresh_recreates_storage
     tmp_path,
 ) -> None:
     service = _real_service(tmp_path, with_record=True)
-    app = _build_test_app()
-    app._personal_context_service = service
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(service)
 
     async with host.run_test(size=(120, 35)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
-        screen = _active_destination_screen(host)
         await host.workers.wait_for_complete()
+        await pilot.pause()
+        screen = host.screen
         panel = screen.query_one(
             "#personal-context-settings-panel", PersonalContextSettingsPanel
         )
@@ -1814,6 +1856,11 @@ async def test_local_removal_is_confirmed_and_only_start_fresh_recreates_storage
         await host.workers.wait_for_complete()
         await pilot.pause()
         assert service.status().state is ProfileOperationalState.REMOVED
+        deadline = monotonic() + 15
+        while not screen.query("#personal-context-start-fresh"):
+            assert monotonic() < deadline
+            await host.workers.wait_for_complete()
+            await pilot.pause(0.02)
         assert screen.query("#personal-context-start-fresh")
         assert not screen.query("#personal-context-delete-everywhere")
 
@@ -1823,6 +1870,11 @@ async def test_local_removal_is_confirmed_and_only_start_fresh_recreates_storage
         await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         await pilot.pause()
+        deadline = monotonic() + 15
+        while service.status().state is not ProfileOperationalState.DISABLED:
+            assert monotonic() < deadline
+            await host.workers.wait_for_complete()
+            await pilot.pause(0.02)
         assert service.status().state is ProfileOperationalState.DISABLED
 
 
@@ -1904,16 +1956,12 @@ async def test_removed_state_can_finish_secure_removal_without_starting_fresh() 
     service = _ProfileServiceStub(
         PersonalContextSettingsSnapshot(status=_status(ProfileOperationalState.REMOVED))
     )
-    app = _build_test_app()
-    app._personal_context_service = service
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(service)
 
     async with host.run_test(size=(100, 30)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
         await host.workers.wait_for_complete()
         await pilot.pause()
-        screen = _active_destination_screen(host)
+        screen = host.screen
 
         assert "retry deletion of the old encryption keys" in _visible_text(screen)
         assert screen.query("#personal-context-finish-removal")

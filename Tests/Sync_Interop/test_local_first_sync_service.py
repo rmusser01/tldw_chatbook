@@ -27,7 +27,9 @@ from tldw_chatbook.Personal_Context.reconciliation import (
     CanonicalBootstrapSnapshot,
     build_reconciliation_plan,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextService,
     RecordMutation,
@@ -2709,7 +2711,7 @@ async def test_unlinked_workspace_edit_stays_local_until_explicitly_mapped(
         expires_at=updated.updated_at + timedelta(days=90),
     )
     profile_repository.commit_proposal(proposal)
-    sync_repository = SyncStateRepository(tmp_path / "sync-state.db")
+    sync_repository = profile_repository._lifecycle.state_repository
     sync_repository.set_sync_v2_profile_state(
         server_profile_id="server-a",
         authenticated_principal_id="user-a",

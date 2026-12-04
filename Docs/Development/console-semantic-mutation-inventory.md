@@ -24,9 +24,9 @@ that coordinator.
   generation provenance, legacy exchange capture, or trajectory diagnostics.
   These values do not change the provider-neutral message envelope.
 
-The structural test records 45 live SQL sink identities and 66 boundary call
-identities: 67 model-visible, 14 visibility/ownership-only, and 30
-presentation-only identities in total. These are route-layer identities, not 111
+The structural test records 56 live SQL sink identities and 66 boundary call
+identities: 71 model-visible, 15 visibility/ownership-only, and 36
+presentation-only identities in total. These are route-layer identities, not 122
 distinct user actions; a public action appears once at its boundary and again at
 the SQL sink it reaches.
 
@@ -46,6 +46,7 @@ user-facing ownership chain and must be reviewed when a route changes.
 | Attachment mutation and selected image variant | model-visible | `ConsoleChatStore.append_generation_variant`, `keep_generation_variant`; `ChatPersistenceService.append_message_attachment`, `keep_message_attachment` | attachment append or scalar/attachment swap; generation metadata re-key is presentation-only |
 | Console fork and temporary promotion | model-visible | `ConsoleSessionController._commit_durable_console_chat_fork`; `ConsoleChatStore.promote_ephemeral_session`; `ChatPersistenceService.fork_console_conversation_bundle`, `promote_console_conversation_bundle` | creates each canonical message and its attachments in the destination conversation |
 | Canvas conversation hard purge | visibility/ownership-only | `CanvasRepository.hard_purge_conversation` | materializes semantic revisions children-before-parents through `SemanticRevisionCoordinator`, then deletes the conversation owner and cascading message/Canvas rows in the same transaction |
+| Credential-excluded recovery reconstruction | model-visible plus visibility and presentation | `Backup_Recovery.credentials._rewrite_database` on validated private staged output only | conservative possible INSERT/DELETE canonical-table and sidecar routes; not a live-store mutation or a non-chat SQL exemption |
 | Classic character create/post/edit | model-visible | `Character_Chat_Lib.create_conversation`, `start_new_chat_session`, `add_message_to_conversation`, `post_message_to_conversation`, `edit_message_content` | `add_message` or semantic `update_message` |
 | Character API create/update | model-visible | `LocalCharacterPersonaService.create_character_chat_message`, `update_character_chat_message` | `add_message` or semantic `update_message` |
 | Console character-greeting projection and repair | model-visible | `ConsoleChatStore.persist_roleplay_projection_plan`; producer `_snapshot_roleplay_message_projection_write` | frozen `_RoleplayMessageProjectionWrite.writer` invokes `ChatPersistenceService.update_message_content` |
@@ -119,10 +120,10 @@ instead of being silently ignored; this includes a dynamic schema in
 `UPDATE {schema}.messages`, which is not assumed safe merely because the final
 table component is literal.
 
-The test contains an exact, self-checking allowlist for 54 dynamic
+The test contains an exact, self-checking allowlist for 55 existing dynamic
 executor call sites. Each review pins the normalized call template and source,
 its proven non-chat domain, and an exact target set that the test mechanically
-re-derives from the current production AST. The 54 sites form 42 target-evidence
+re-derives from the current production AST. The 55 sites form 43 target-evidence
 families. Their deliberately narrow evidence forms are literal arguments at
 private helper call sites, literal list/tuple/map table producers, local or
 imported string constants (including a literal f-string derived from an imported
@@ -145,6 +146,27 @@ Personal Context damaged-record cleanup pins exactly `object_heads`,
 `encrypted_outbox`, and `quarantine` in its literal table loop (TASK-40140).
 Restored Sync identity cleanup pins `remote_pull_cursors`,
 `sync_v2_remote_heads`, and `personal_context_link_state` (TASK-40139).
+
+Immutable module tuples may compose other proved literal module tuples. The
+guard audits every connected producer and consumer for a single immutable
+binding, mutation and escape, and fingerprints the complete composition,
+including proved inline read iterators. Cycles, mutable/unknown components and
+forwarded aliases fail. At the reviewed mutation function, the iterator must be
+the exact declared table owner; an inline expansion there refuses even if its
+original module declarations and SQL template remain unchanged.
+For composed owners, the evidence additionally pins the normalized reviewed
+mutation function AST and requires positive scope-aware use of its actual
+module binding. A literal replacement iterator, locally shadowed name, or
+reassigned SQL target cannot retain the original non-chat review.
+
+Credential-excluded reconstruction has a separate reviewed dynamic-SQL contract,
+not a non-chat exemption. Its two exact staged-copy executor sites and normalized
+full function AST are pinned to the reviewed installed-schema validation,
+private destination, row-copy and staged-publication contract. The census
+conservatively emits possible canonical INSERT/DELETE actions (including
+conversation cascade deletion) and separately classifies envelope, ownership
+and presentation sinks. A source/destination change, extra or altered site, or
+removed reviewed function fails closed. Literal actions still remain visible.
 
 This evidence check is a deterministic structural contract, not general
 interprocedural dataflow. It follows only the explicitly declared literal helper
@@ -233,15 +255,25 @@ deliberately updated in the same change. Historical
 `_migrate_from_*` bodies, schema DDL/triggers, and SQL
 migration files are excluded because they are not live application mutation
 routes and have their own migration/packaging tests. The backup archive staging
-rewrite `credentials._rewrite_database` is excluded for the same reason: it
-copies one staged member's whole catalog (for ChaChaNotes, `messages` included)
-into a fresh uuid-named private file that then replaces the staged member, and
-opens no live profile database. Its two dynamic sites stay pinned exactly, and
-each must execute on the connection the function opened on that destination.
+rewrite `credentials._rewrite_database` is not a live-store writer, but its
+possible canonical actions are included as described above. In addition to the
+exact function and site pins, the test checks that both dynamic sites write to
+the connection opened on the fresh UUID-named staging destination.
 FTS and Sync-log triggers are derived indexes/logs, not canonical semantic owners.
 
 ## Exact live SQL sink census
 
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:conversations(cascades-messages)` — visibility/ownership-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_attachments` — model-visible
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_exchanges` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_generation_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_trajectory_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:messages` — model-visible
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_attachments` — model-visible
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_exchanges` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_generation_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_trajectory_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:messages` — model-visible
 - `tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._reconcile_checkpoint_row_uncoordinated::sql:update:messages` — model-visible
 - `tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._cas_state_uncoordinated::sql:update:messages` — model-visible
 - `tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._handoff_to_provider_continuation_uncoordinated::sql:update:messages` — model-visible

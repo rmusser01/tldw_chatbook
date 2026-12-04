@@ -11,8 +11,8 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 from tldw_profile_core import (
     AgentVisibility,
-    ConventionPayload,
     ConstraintPayload,
+    ConventionPayload,
     GoalPayload,
     IdentityPayload,
     InterviewAudience,
@@ -40,7 +40,6 @@ from .interview_provider import (
     InterviewProviderRequest,
     InterviewQuestionProvider,
 )
-
 
 _MAX_QUESTION_ATTEMPTS = 20
 _PROFILE_PAYLOAD_ADAPTER = TypeAdapter(ProfilePayload)
@@ -113,6 +112,13 @@ class ProfileInterviewCoordinator:
     ) -> None:
         self._service = service
         self._drafts = drafts
+        self._draft_owner = drafts._owner
+        self._draft_generation = drafts._generation
+        self._draft_binding = (
+            {"owner": self._draft_owner, "generation": self._draft_generation}
+            if self._draft_owner is not None
+            else {}
+        )
         self._fixed = fixed_provider
         self._adaptive = adaptive_provider
         self._clock = clock
@@ -420,7 +426,7 @@ class ProfileInterviewCoordinator:
             pass
         draft_cleanup_succeeded = True
         try:
-            self._drafts.delete(session_id)
+            self._drafts.delete(session_id, **self._draft_binding)
         except Exception:
             draft_cleanup_succeeded = False
         return InterviewCommitReceipt(
@@ -456,11 +462,11 @@ class ProfileInterviewCoordinator:
     def retry_draft_cleanup(self, session_id: str) -> bool:
         """Retry destruction after a separately reported post-commit failure."""
 
-        self._drafts.delete(session_id)
+        self._drafts.delete(session_id, **self._draft_binding)
         return True
 
     def discard(self, session_id: str) -> None:
-        self._drafts.delete(session_id)
+        self._drafts.delete(session_id, **self._draft_binding)
 
     def _provider(self, mode: str) -> InterviewQuestionProvider:
         if mode == "fixed":
@@ -494,18 +500,31 @@ class ProfileInterviewCoordinator:
             return
         state["question_attempts"] += 1
         self._save(state)
-        request = InterviewProviderRequest(
-            pack=self._fixed.pack,
-            scope_id=state["scope_id"],
-            question_attempt=(
-                state["fixed_question_index"] + 1
-                if state["mode"] == "fixed"
-                else state["question_attempts"]
-            ),
-            turns=self._turns(state),
-            existing_records=self._eligible_existing(state["scope_id"]),
-        )
         try:
+            existing_records = self._eligible_existing(state["scope_id"])
+            dispatch_reference = (
+                self._service.capture_interview_dispatch_reference(
+                    scope_id=state["scope_id"],
+                    audience=InterviewAudience(state["kind"]),
+                    owner=self._draft_owner,
+                    generation=self._draft_generation,
+                    existing_records=existing_records,
+                )
+                if state["mode"] == "adaptive" and self._draft_owner is not None
+                else None
+            )
+            request = InterviewProviderRequest(
+                pack=self._fixed.pack,
+                scope_id=state["scope_id"],
+                question_attempt=(
+                    state["fixed_question_index"] + 1
+                    if state["mode"] == "fixed"
+                    else state["question_attempts"]
+                ),
+                turns=self._turns(state),
+                existing_records=existing_records,
+                dispatch_reference=dispatch_reference,
+            )
             question = provider.next_question(request)
         except InterviewProviderError as exc:
             if exc.reason_code == "question_pack_complete":
@@ -621,11 +640,12 @@ class ProfileInterviewCoordinator:
             payload,
             expires_at=datetime.fromisoformat(state["expires_at"]),
             expected_revision=state.get("_draft_revision"),
+            **self._draft_binding,
         )
         state["_draft_revision"] = stored.revision
 
     def _load(self, session_id: str) -> dict[str, Any]:
-        stored = self._drafts.require_active(session_id)
+        stored = self._drafts.require_active(session_id, **self._draft_binding)
         state = dict(stored.payload)
         pinned_pack = (
             state.get("pack_id"),

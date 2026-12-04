@@ -2,7 +2,7 @@
 
 Importing opens no store. The repository is ordinary SQLite with ciphertext
 columns, so it is captured as it is, without its key, through the SQLite backup
-route, and validated against the exact v9 catalogs below. The profile key
+route, and validated against the exact Dev v9 and combined catalogs below. The profile key
 travels only as an encrypted credential record (``Backup_Recovery.credentials``).
 A replace restore publishes it and always rewrites its key reference, to a
 fresh account holding a key that authenticated it or to a marker naming why it
@@ -33,6 +33,7 @@ import sqlite3
 import zipfile
 from contextlib import closing, suppress
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from threading import Event
 
@@ -120,6 +121,65 @@ REPOSITORY_SCHEMAS = (
 )
 
 
+@lru_cache(maxsize=1)
+def canonical_storage_catalogs() -> frozenset[tuple[int, tuple[str, ...]]]:
+    """Exact release layouts, including both unrelated v9 catalogs."""
+    from .repository import (
+        SCHEMA_VERSION, _CANONICAL_KEY_CUSTODY_SCHEMA, _CANONICAL_PURGE_FENCE_SCHEMA,
+        _canonical_key_custody_triggers, _canonical_purge_triggers,
+    )
+
+    def ordered(definitions: tuple[str, ...]) -> tuple[str, ...]:
+        def key(sql: str) -> tuple[str, str]:
+            words = sql.split()
+            ddl = 2 if words[1] == "UNIQUE" else 1
+            return words[ddl], words[ddl + 1]
+
+        return tuple(sorted((sql.strip() for sql in definitions), key=key))
+
+    fence = (_CANONICAL_PURGE_FENCE_SCHEMA, *_canonical_purge_triggers().values())
+    custody = (_CANONICAL_KEY_CUSTODY_SCHEMA, *_canonical_key_custody_triggers().values())
+    catalogs = set(REPOSITORY_SCHEMAS)
+    for _, named in REPOSITORY_SCHEMAS:
+        fixed = tuple(
+            sql.replace(",\n        key_account TEXT NOT NULL DEFAULT ''", "")
+            .replace(", key_account TEXT NOT NULL DEFAULT ''", "")
+            for sql in named
+        )
+        catalogs.update((
+            (8, fixed),
+            (9, ordered((*fixed, *fence))),
+            (10, ordered((*fixed, *fence, *custody))),
+            (SCHEMA_VERSION, ordered((*named, *fence, *custody))),
+        ))
+    return frozenset(catalogs)
+
+
+def purge_replacement_issues(path: Path) -> tuple[str, ...]:
+    """Check the live owner catalog and purge fence in one read transaction."""
+
+    from tldw_chatbook.Backup_Recovery.purge_preservation import canonical_purge_issue
+    from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+    from tldw_chatbook.DB.recovery_sqlite import _validate_sqlite
+
+    catalogs = tuple(sorted(canonical_storage_catalogs()))
+    with closing(
+        connect_private_sqlite(
+            "recovery.personal_context.repository", path, read_only=True
+        )
+    ) as connection:
+        connection.execute("BEGIN")
+        issues = _validate_sqlite(
+            connection,
+            tuple(sorted({version for version, _ in catalogs})),
+            catalogs,
+            version_query=VERSION_QUERY,
+        )
+        if not issues and (issue := canonical_purge_issue(connection)):
+            return (issue,)
+        return issues
+
+
 class _Repository(_SQLiteDeclaration):
     def _state(self, connection) -> tuple[str, ...]:
         from tldw_chatbook.DB.recovery_sqlite import _validate_sqlite
@@ -129,6 +189,9 @@ class _Repository(_SQLiteDeclaration):
         )
         if issues:
             return issues
+        if connection.execute(VERSION_QUERY).fetchone()[0] != REPOSITORY_SCHEMA_VERSION:
+            if connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone():
+                return ("personal_context_purge_fenced",)
         # Mid-link state is never captured (decision 7).
         if connection.execute(
             "SELECT 1 FROM first_link_freeze UNION ALL "
@@ -308,9 +371,16 @@ def approve_restore_review(db_path: Path) -> None:
 
 
 def recovery_adapters() -> tuple[OwnerAdapter, ...]:
+    from .repository import SCHEMA_VERSION
+
     return (
         _Repository(
-            OWNER, None, LEAF, (REPOSITORY_SCHEMA_VERSION,), REPOSITORY_SCHEMAS,
+            OWNER, None, LEAF, (REPOSITORY_SCHEMA_VERSION, SCHEMA_VERSION),
+            tuple(sorted(
+                item for item in canonical_storage_catalogs()
+                if item[0] in (REPOSITORY_SCHEMA_VERSION, SCHEMA_VERSION)
+                and any("key_account TEXT" in sql for sql in item[1])
+            )),
             optional_default=True,
         ),
     )

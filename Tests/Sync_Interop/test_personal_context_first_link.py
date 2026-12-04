@@ -1,28 +1,33 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 from tldw_profile_core import ProfileManifest, ProfileScope, ScopeKind
 
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
+from Tests.Personal_Context.installation import receipt_passphrase
 from tldw_chatbook.Personal_Context import link_service as link_service_module
+from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
 from tldw_chatbook.Personal_Context.link_key_custody import (
     InMemoryPersonalContextLinkKeyCustodian,
 )
 from tldw_chatbook.Personal_Context.link_service import PersonalContextLinkService
-from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
 from tldw_chatbook.Personal_Context.reconciliation import (
     CanonicalBootstrapSnapshot,
     build_reconciliation_plan,
 )
 from tldw_chatbook.Personal_Context.repository import (
-    PersonalContextRepository,
     ProfileKeyActivationPendingError,
     release_first_link_freeze_for_recovery,
 )
 from tldw_chatbook.Personal_Context.service import PersonalContextService
-from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 from tldw_chatbook.Sync_Interop.sync_readiness import (
     PERSONAL_CONTEXT_MINIMUM_QUOTAS,
 )
+from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 from tldw_chatbook.tldw_api import SyncV2Envelope
 from tldw_chatbook.tldw_api.exceptions import (
     PersonalContextBootstrapAttentionError,
@@ -32,7 +37,6 @@ from tldw_chatbook.tldw_api.sync_schemas import (
     SyncPersonalContextQuotaAttention,
     SyncPersonalContextSchemaAttention,
 )
-
 
 SCOPE = {
     "server_profile_id": "server-config-1",
@@ -308,6 +312,23 @@ class FakeProfileService:
         return 2
 
 
+@pytest.fixture(autouse=True)
+def isolate_fake_profile_protocol_tests(monkeypatch):
+    """Fake coordinators test protocol, not the real privacy admission boundary."""
+
+    real_operation = link_service_module.link_custody_operation
+
+    @contextmanager
+    def operation(profile, state_repository, state, **kwargs):
+        if isinstance(profile, FakeProfileService):
+            yield state
+        else:
+            with real_operation(profile, state_repository, state, **kwargs) as current:
+                yield current
+
+    monkeypatch.setattr(link_service_module, "link_custody_operation", operation)
+
+
 class FakeServerSync:
     def __init__(self, *, max_batch_size: int | None = None) -> None:
         self.bootstrap_calls = []
@@ -556,7 +577,6 @@ async def test_restart_releases_orphaned_persisted_freeze_without_link_state(
 ) -> None:
     protector = InMemoryProfileKeyProtector()
     profile_path = tmp_path / "profile.db"
-    sync_path = tmp_path / "sync.db"
     repository = PersonalContextRepository(
         profile_path,
         key_protector=protector,
@@ -579,6 +599,7 @@ async def test_restart_releases_orphaned_persisted_freeze_without_link_state(
         plan_id=orphan.plan_id,
         snapshot_token=orphan.local_snapshot_token,
     )
+    sync_path = repository._lifecycle.state_repository.db_path
     initial_state = SyncStateRepository(sync_path)
     assert initial_state.get_personal_context_link_state(**SCOPE) is None
     initial_state.close()
@@ -637,13 +658,19 @@ async def test_locked_restart_releases_only_the_exact_content_free_freeze(
 
     assert (
         release_first_link_freeze_for_recovery(
-            profile_path, plan_id="different-plan"
+            profile_path,
+            plan_id="different-plan",
+            receipt_passphrase_provider=receipt_passphrase,
         )
         is False
     )
     assert profile.first_link_freeze_plan_id() == plan.plan_id
     assert (
-        release_first_link_freeze_for_recovery(profile_path, plan_id=plan.plan_id)
+        release_first_link_freeze_for_recovery(
+            profile_path,
+            plan_id=plan.plan_id,
+            receipt_passphrase_provider=receipt_passphrase,
+        )
         is True
     )
     assert profile.first_link_freeze_plan_id() is None

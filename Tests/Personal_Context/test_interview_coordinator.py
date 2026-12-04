@@ -23,22 +23,36 @@ from tldw_profile_core import (
     WorkingContextPayload,
 )
 
+from Tests.Personal_Context.installation import (
+    ProvisionedInterviewDraftRepository as InterviewDraftRepository,
+)
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
+from Tests.Personal_Context.test_purge_canonical_admission import (
+    canonical as _configured_canonical,
+)
+from Tests.Personal_Context.test_purge_canonical_admission import (
+    installation as _installation,
+)
+from Tests.Personal_Context.test_purge_snapshot_identity import reference
 from tldw_chatbook.Personal_Context.interview_coordinator import (
     InterviewCommitOutcomeUnknownError,
     ProfileInterviewCoordinator,
 )
 from tldw_chatbook.Personal_Context.interview_draft_repository import (
     InterviewDraftConflictError,
-    InterviewDraftRepository,
 )
 from tldw_chatbook.Personal_Context.interview_provider import (
     ConfiguredModelQuestionProvider,
     FixedQuestionProvider,
     InterviewProviderError,
+    InterviewProviderRequest,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
 from tldw_chatbook.Personal_Context.service import PersonalContextService
 
+configured_canonical = _configured_canonical
+installation = _installation
 
 NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
@@ -200,7 +214,7 @@ def test_session_discloses_memory_only_and_durable_draft_storage(
     durable = ProfileInterviewCoordinator(
         service=_ServiceSpy(),
         drafts=InterviewDraftRepository(
-            tmp_path / "interview-drafts.db",
+            tmp_path / "tldw_chatbook_personal_context_interviews.db",
             key_protector=memory_protector,
             clock=lambda: NOW,
         ),
@@ -511,7 +525,9 @@ def test_protected_session_resumes_with_question_turns_and_disclosure(tmp_path) 
 
     protector = InMemoryProfileKeyProtector()
     drafts = InterviewDraftRepository(
-        tmp_path / "interviews.db", key_protector=protector, clock=lambda: NOW
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
+        key_protector=protector,
+        clock=lambda: NOW,
     )
     first = ProfileInterviewCoordinator(
         service=_ServiceSpy(),
@@ -526,7 +542,7 @@ def test_protected_session_resumes_with_question_turns_and_disclosure(tmp_path) 
     resumed = ProfileInterviewCoordinator(
         service=_ServiceSpy(),
         drafts=InterviewDraftRepository(
-            tmp_path / "interviews.db",
+            tmp_path / "tldw_chatbook_personal_context_interviews.db",
             key_protector=protector,
             clock=lambda: NOW,
         ),
@@ -614,7 +630,30 @@ def test_resume_revalidates_target_before_exposing_records_or_calling_provider()
     assert service.list_calls == []
 
 
-def test_configured_provider_uses_pinned_model_structured_output_and_no_tools() -> None:
+def _configured_request(repository, record):
+    from tldw_chatbook.Personal_Context.service import PersonalContextService
+
+    identity = reference(repository)
+    return InterviewProviderRequest(
+        pack=_pack(),
+        scope_id=record.scope_id,
+        question_attempt=1,
+        dispatch_reference=PersonalContextService(
+            repository
+        ).capture_interview_dispatch_reference(
+            scope_id=record.scope_id,
+            audience=_pack().audience,
+            owner=identity.owner,
+            generation=identity.generation,
+            existing_records=(),
+        ),
+    )
+
+
+def test_configured_provider_uses_pinned_model_structured_output_and_no_tools(
+    configured_canonical,
+) -> None:
+    repository, _service, _registry, _protector, record = configured_canonical
     calls = []
 
     def call(
@@ -641,20 +680,9 @@ def test_configured_provider_uses_pinned_model_structured_output_and_no_tools() 
         provider_label="OpenAI",
         model_id="gpt-profile",
         call=call,
+        canonical_repository=repository,
     )
-    question = provider.next_question(
-        request=type(
-            "Request",
-            (),
-            {
-                "pack": _pack(),
-                "turns": (),
-                "existing_records": (),
-                "scope_id": "scope-global",
-                "question_attempt": 1,
-            },
-        )()
-    )
+    question = provider.next_question(_configured_request(repository, record))
 
     assert question.question_id == "q-1"
     assert calls[0]["api_endpoint"] == "openai"
@@ -673,33 +701,28 @@ def test_configured_provider_uses_pinned_model_structured_output_and_no_tools() 
     )
 
 
-def test_configured_provider_rejects_malformed_structured_output() -> None:
+def test_configured_provider_rejects_malformed_structured_output(
+    configured_canonical,
+) -> None:
+    repository, _service, _registry, _protector, record = configured_canonical
     provider = ConfiguredModelQuestionProvider(
         provider_id="openai",
         provider_label="OpenAI",
         model_id="gpt-profile",
         call=lambda **_kwargs: '{"question_id":"missing-fields"}',
+        canonical_repository=repository,
     )
 
     with pytest.raises(InterviewProviderError) as failure:
-        provider.next_question(
-            type(
-                "Request",
-                (),
-                {
-                    "pack": _pack(),
-                    "turns": (),
-                    "existing_records": (),
-                    "scope_id": "scope-global",
-                    "question_attempt": 1,
-                },
-            )()
-        )
+        provider.next_question(_configured_request(repository, record))
 
     assert failure.value.reason_code == "invalid_question"
 
 
-def test_configured_provider_extracts_openai_shaped_chat_api_response() -> None:
+def test_configured_provider_extracts_openai_shaped_chat_api_response(
+    configured_canonical,
+) -> None:
+    repository, _service, _registry, _protector, record = configured_canonical
     provider = ConfiguredModelQuestionProvider(
         provider_id="openai",
         provider_label="OpenAI",
@@ -719,21 +742,10 @@ def test_configured_provider_extracts_openai_shaped_chat_api_response() -> None:
                 }
             ]
         },
+        canonical_repository=repository,
     )
 
-    question = provider.next_question(
-        type(
-            "Request",
-            (),
-            {
-                "pack": _pack(),
-                "turns": (),
-                "existing_records": (),
-                "scope_id": "scope-global",
-                "question_attempt": 1,
-            },
-        )()
-    )
+    question = provider.next_question(_configured_request(repository, record))
 
     assert question.question_id == "q-openai"
 

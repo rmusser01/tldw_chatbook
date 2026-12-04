@@ -5,7 +5,9 @@ from datetime import UTC, datetime
 import pytest
 from tldw_profile_core import ProposalState, SyncMode
 
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextService,
     RecordMutation,

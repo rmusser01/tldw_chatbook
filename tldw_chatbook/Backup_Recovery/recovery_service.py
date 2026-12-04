@@ -224,6 +224,17 @@ _ISSUE_MESSAGES = {
     "shared_target_split": "Review the destinations: shared database content must stay together in one local profile.",
     "target_unverified": "Choose an existing local configuration whose stored-data locations can be verified.",
     "target_changed": "The selected destination changed. Review restore again.",
+    "personal_context_purge_proof_present": (
+        "This operation cannot replace or import Personal Context purge proof. "
+        "Leave the affected data group out of the backup, restore, or rollback."
+    ),
+    "personal_context_purge_proof_unavailable": (
+        "Chatbook could not verify Personal Context purge state under storage exclusion. "
+        "Recovery stopped to protect that state."
+    ),
+    "personal_context_restore_lifecycle_busy": (
+        "Personal Context is still in use. Wait for the current operation to finish, then review the restore again."
+    ),
     "archive_unlock_failed": "Check the backup password and inspect again.",
     "insufficient_space": "Choose a location with more free space and review again.",
     "permission_denied": "Choose a local folder you can read and write.",

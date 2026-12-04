@@ -1186,6 +1186,14 @@ class AgentRunTools:
         THIS (the resuming) primary; `resumed_from_run_id` records
         the old run.
         """
+        reference = self.config.personal_context_dispatch_reference
+        retained_reference = retained.personal_context_dispatch_reference
+        if retained_reference is not None:
+            # A saved reference may authorize the retained transcript, but not
+            # a different profile block selected for the current parent.
+            if self.config.personal_context_block and retained_reference != reference:
+                return ToolResult(ok=False, error="personal_context_unavailable")
+            reference = retained_reference
         managed_resume_ceiling = None
         try:
             if retained.managed_required and (
@@ -1358,6 +1366,7 @@ class AgentRunTools:
             ),
             workspace_context_note=self.config.workspace_context_note,
             personal_context_block=self.config.personal_context_block,
+            personal_context_dispatch_reference=reference,
             response_reserve_tokens=self.config.response_reserve_tokens,
             # Snapshot-owned routing (ADR-344, Task 8); both sit at
             # their AgentConfig defaults on the legacy miss branch.

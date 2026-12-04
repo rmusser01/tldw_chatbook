@@ -13,6 +13,7 @@ from Tests.Chat.console_controller_factory import bind_app
 pytestmark = pytest.mark.bootstrap_profile
 
 import tldw_chatbook.Chat.console_agent_bridge as bridge_module
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Agents import agent_service
 from tldw_chatbook.Agents.agent_service import AgentService, count_model_messages

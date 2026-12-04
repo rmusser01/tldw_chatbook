@@ -1768,6 +1768,7 @@ class Journal:
         generation,
         replacement_profiles=(),
         incoming_credentials=None,
+        defer_pending=False,
     ):
         """Bind an explicit local publication context; never infer its scope."""
         from .publication import _prepare
@@ -1782,6 +1783,7 @@ class Journal:
             generation,
             replacement_profiles=replacement_profiles,
             incoming_credentials=incoming_credentials,
+            defer_pending=defer_pending,
         )
 
     def record_candidate(self, stage, plan, archive):

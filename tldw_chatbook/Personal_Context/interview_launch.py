@@ -16,7 +16,7 @@ from .interview_provider import (
     FixedQuestionProvider,
 )
 from .key_protector import KeyringProfileKeyProtector
-from .paths import get_personal_context_db_path
+from .purge_models import PersonalContextOwner
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,23 +94,35 @@ def _pack(kind: Literal["personal", "workspace"]) -> InterviewPack:
     )
 
 
-def _draft_repository() -> InterviewDraftRepository:
+def _draft_repository(service: Any) -> InterviewDraftRepository:
     """Use encrypted resumable drafts when secure custody is available."""
 
-    try:
-        protector = KeyringProfileKeyProtector()
-        probe_ref = "personal-context-interview-draft-probe-v1"
-        protector.load_or_create(probe_ref)
-        protector.delete(probe_ref)
-        path = get_personal_context_db_path().with_name(
+    canonical = service._repo()
+    with canonical._operation():
+        manifest = service.get_manifest()
+        owner = PersonalContextOwner(str(canonical.db_path), manifest.profile_id)
+
+        def current_identity() -> tuple[str, int]:
+            current = service.get_manifest()
+            return current.profile_id, current.purge_generation
+
+        binding = {
+            "owner": owner,
+            "generation": manifest.purge_generation,
+            "lifecycle": canonical._lifecycle,
+            "identity_provider": current_identity,
+        }
+        try:
+            protector = KeyringProfileKeyProtector()
+            probe_ref = "personal-context-interview-draft-probe-v1"
+            protector.load_or_create(probe_ref)
+            protector.delete(probe_ref)
+        except Exception:  # noqa: BLE001 - custody failure alone permits memory fallback.
+            return InterviewDraftRepository.memory_only(**binding)
+        path = canonical.db_path.with_name(
             "tldw_chatbook_personal_context_interviews.db"
         )
-        return InterviewDraftRepository(
-            path,
-            key_protector=protector,
-        )
-    except Exception:  # noqa: BLE001 - memory-only is the specified safe fallback.
-        return InterviewDraftRepository.memory_only()
+        return InterviewDraftRepository(path, key_protector=protector, **binding)
 
 
 def build_profile_interview_screen(
@@ -123,11 +135,11 @@ def build_profile_interview_screen(
     from tldw_chatbook.Chat.console_session_settings import (
         build_default_console_session_settings,
     )
+    from tldw_chatbook.Chat.provider_readiness import provider_config_key
+    from tldw_chatbook.config import get_runtime_config_snapshot
     from tldw_chatbook.UI.Screens.profile_interview_screen import (
         ProfileInterviewScreen,
     )
-    from tldw_chatbook.config import get_runtime_config_snapshot
-    from tldw_chatbook.Chat.provider_readiness import provider_config_key
 
     service = app.get_personal_context_service(retry_locked=True)
     fixed = FixedQuestionProvider(_pack(request.kind))
@@ -147,10 +159,11 @@ def build_profile_interview_screen(
             provider_label=str(defaults.provider or provider_id),
             model_id=model_id,
             call=chat_api_call,
+            canonical_repository=service._repo(),
         )
     coordinator = ProfileInterviewCoordinator(
         service=service,
-        drafts=_draft_repository(),
+        drafts=_draft_repository(service),
         fixed_provider=fixed,
         adaptive_provider=adaptive,
     )

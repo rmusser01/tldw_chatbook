@@ -86,10 +86,13 @@ import inspect
 import logging
 import logging.handlers
 import random
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Optional, Any, Dict, List, Callable, Iterable, Mapping
 from textual.widget import Widget
 
@@ -356,6 +359,7 @@ from tldw_chatbook.runtime_policy.bootstrap import (  # noqa: E402
     load_runtime_policy_for_app,
     set_authoritative_runtime_source,
 )
+from tldw_chatbook.runtime_policy.server_context import ServerContextError  # noqa: E402
 from tldw_chatbook.runtime_policy.engine import PolicyEngine  # noqa: E402
 from tldw_chatbook.runtime_policy.enforcement import ServicePolicyEnforcer  # noqa: E402
 from tldw_chatbook.runtime_policy.registry import CAPABILITY_REGISTRY  # noqa: E402
@@ -409,6 +413,11 @@ if TYPE_CHECKING:
     from tldw_chatbook.Terminal.backend import TerminalBackend
     from tldw_chatbook.Terminal.session_manager import TerminalSessionManager
     from tldw_chatbook.Model_Artifacts.service import ArtifactRef
+    from .Personal_Context.purge_service import PersonalContextPurgeService
+    from .Personal_Context.purge_settings import PurgeSettingsControls
+    from .Widgets.Settings_Widgets.personal_context_panel import (
+        PersonalContextSettingsPanel,
+    )
 else:
     TerminalBackend = Any
 
@@ -687,6 +696,19 @@ _HOME_EVAL_RUN_QUERY_LIMIT = 50
 
 
 # Early logging configuration removed - handled by configure_application_logging() during app initialization
+
+
+@dataclass(frozen=True)
+class _PersonalContextPurgeIntent:
+    """Original Settings visit and source observations, never purge authority."""
+
+    panel: Any
+    visit: object
+    screen: Any
+    action: str
+    sources: tuple | None
+    sync_sources: tuple | None
+    runtime_observation: tuple | None
 
 
 # --- Main App ---
@@ -1965,6 +1987,469 @@ class TldwCli(
             target_route=target_route,
         )
 
+    def _capture_personal_context_purge_sync_sources(self) -> None:
+        """Capture app-owned Sync collaborators once at their composition boundary."""
+
+        server = self.server_sync_service
+        provider = server.client_provider
+        self._personal_context_purge_sync_sources = (
+            server,
+            self.local_first_sync_service,
+            provider,
+            getattr(provider, "runtime_context", None),
+        )
+
+    def _require_personal_context_purge_sources(self, *, require_sync: bool) -> None:
+        from .Personal_Context.purge_journal import PurgeJournalError
+        from .Personal_Context.purge_registry import PersonalContextPurgeRegistry
+
+        registry = getattr(self, "_personal_context_purge_registry", None)
+        originals = getattr(self, "_personal_context_purge_sources", None)
+        if not isinstance(registry, PersonalContextPurgeRegistry) or originals is None:
+            raise PurgeJournalError()
+        current = (
+            registry,
+            registry.state_repository,
+            registry.lifecycle,
+            registry.receipt_protector,
+            getattr(self, "_personal_context_purge_db_path", None),
+        )
+        if (
+            any(
+                now is not before
+                for now, before in zip(current, originals, strict=True)
+            )
+            or getattr(self, "sync_state_repository", None)
+            is not registry.state_repository
+            or registry.lifecycle.state_repository is not registry.state_repository
+            or registry.state_repository._require_purge_custody()
+            is not registry.receipt_protector
+        ):
+            raise PurgeJournalError()
+        if require_sync:
+            from .Sync_Interop.local_first_sync_service import LocalFirstSyncService
+            from .Sync_Interop.server_sync_service import ServerSyncService
+
+            server = getattr(self, "server_sync_service", None)
+            runtime = getattr(self, "local_first_sync_service", None)
+            if not isinstance(server, ServerSyncService) or not isinstance(
+                runtime, LocalFirstSyncService
+            ):
+                raise PurgeJournalError()
+
+            provider = server.client_provider
+            current_sync = (
+                server,
+                runtime,
+                provider,
+                getattr(provider, "runtime_context", None),
+            )
+            originals_sync = getattr(self, "_personal_context_purge_sync_sources", None)
+            if originals_sync is None or any(
+                now is not before
+                for now, before in zip(current_sync, originals_sync, strict=True)
+            ):
+                raise PurgeJournalError()
+            if (
+                server.state_repository is not registry.state_repository
+                or runtime.state_repository is not registry.state_repository
+            ):
+                raise PurgeJournalError()
+
+    def _personal_context_purge_admission_veto(self) -> bool:
+        """Add installation refusal without granting ordinary owner admission."""
+
+        from .Personal_Context.key_protector import ProfileLockedError
+        from .Personal_Context.purge_bootstrap import discover_purge_journal
+
+        try:
+            TldwCli._require_personal_context_purge_sources(self, require_sync=False)
+            journal = discover_purge_journal(
+                self._personal_context_purge_registry,
+                canonical_db_path=self._personal_context_purge_db_path,
+            )
+            TldwCli._require_personal_context_purge_sources(self, require_sync=False)
+            return journal is not None
+        except (ProfileLockedError, OSError, sqlite3.Error, ValueError):
+            return True
+
+    def _compose_personal_context_purge(self):
+        """Return an explicit control-only recovery service or bounded local status.
+
+        Call from a finite worker; no ordinary Personal Context bootstrap,
+        content keys, cursor changes or network requests occur here.
+        """
+
+        from .Personal_Context.key_protector import ProfileLockedError
+        from .Personal_Context.purge_bootstrap import (
+            compose_purge_service,
+            discover_purge_journal,
+            local_purge_status,
+        )
+        from .Personal_Context.purge_models import PersonalContextPurgeResult
+
+        try:
+            self._require_personal_context_purge_sources(require_sync=False)
+            journal = discover_purge_journal(
+                self._personal_context_purge_registry,
+                canonical_db_path=self._personal_context_purge_db_path,
+            )
+            self._require_personal_context_purge_sources(require_sync=False)
+            if journal is not None and journal.phase == "acknowledged":
+                return local_purge_status(journal)
+            self._require_personal_context_purge_sources(require_sync=True)
+            originals = self._personal_context_purge_sources
+            sync_originals = self._personal_context_purge_sync_sources
+
+            def require_current() -> None:
+                if (
+                    self._personal_context_purge_sources is not originals
+                    or self._personal_context_purge_sync_sources is not sync_originals
+                ):
+                    raise ValueError("personal_context_purge_context_changed")
+                self._require_personal_context_purge_sources(require_sync=True)
+
+            return compose_purge_service(
+                self._personal_context_purge_registry,
+                canonical_db_path=self._personal_context_purge_db_path,
+                server_service=self.server_sync_service,
+                runtime=self.local_first_sync_service,
+                require_current=require_current,
+            )
+        except (
+            ProfileLockedError,
+            ServerContextError,
+            OSError,
+            sqlite3.Error,
+            ValueError,
+        ):
+            return PersonalContextPurgeResult(
+                "attention_required", reason="personal_context_purge_proof_required"
+            )
+
+    def get_personal_context_purge_controls(self) -> "PurgeSettingsControls":
+        """Return only the bounded presentation; original peer proof stays private."""
+        return self._prepare_personal_context_purge_controls()[0]
+
+    def _prepare_personal_context_purge_controls(
+        self,
+    ) -> "tuple[PurgeSettingsControls, PersonalContextPurgeService | None]":
+        """Discover local receipt status before peer or old integrity custody.
+
+        Run only from a finite worker. Pending/terminal status is offline and
+        requires no content owner construction, selected peer, key or HTTP.
+        """
+
+        from .Personal_Context.key_protector import ProfileLockedError
+        from .Personal_Context.purge_bootstrap import (
+            discover_purge_journal,
+            local_purge_status,
+        )
+        from .Personal_Context.purge_models import PersonalContextPurgeResult
+        from .Personal_Context.purge_service import PersonalContextPurgeService
+        from .Personal_Context.purge_settings import PurgeSettingsControls
+        from .runtime_policy.server_event_scope import event_principal_id_from_active_context
+
+        try:
+            self._require_personal_context_purge_sources(require_sync=False)
+            journal = discover_purge_journal(
+                self._personal_context_purge_registry,
+                canonical_db_path=self._personal_context_purge_db_path,
+            )
+            self._require_personal_context_purge_sources(require_sync=False)
+            if journal is not None:
+                return PurgeSettingsControls(
+                    local_purge_status(journal),
+                    "finish" if journal.phase != "acknowledged" else None,
+                ), None
+            self._require_personal_context_purge_sources(require_sync=True)
+            provider = self.server_sync_service.client_provider
+            snapshot = getattr(provider.runtime_context, "snapshot", None)
+            if not callable(snapshot):
+                raise TypeError("personal_context_purge_observation_required")
+            state, revision = snapshot()
+            if not isinstance(state, RuntimeSourceState):
+                raise TypeError("personal_context_purge_observation_required")
+            if (
+                state.active_source != "server"
+                or not state.server_configured
+                or state.server_auth_state != "authenticated"
+            ):
+                return PurgeSettingsControls(
+                    PersonalContextPurgeResult("no_barrier")
+                ), None
+            principal = event_principal_id_from_active_context(
+                provider.get_active_context()
+            )
+            link = self.sync_state_repository.get_personal_context_link_state(
+                server_profile_id=state.active_server_id,
+                authenticated_principal_id=principal,
+            )
+            self._require_personal_context_purge_sources(require_sync=True)
+            if provider.runtime_context.snapshot() != (state, revision):
+                raise ValueError("personal_context_purge_context_changed")
+            if link is None:
+                return PurgeSettingsControls(
+                    PersonalContextPurgeResult("no_barrier")
+                ), None
+            service = self._compose_personal_context_purge()
+            if not isinstance(service, PersonalContextPurgeService):
+                return PurgeSettingsControls(service), None
+            status = service.check_local_integrity()
+            return PurgeSettingsControls(
+                status,
+                "check"
+                if status.state == "no_barrier"
+                else (
+                    "finish"
+                    if status.state == "retry_required"
+                    and status.generation is not None
+                    else None
+                ),
+            ), service
+        except (
+            ProfileLockedError,
+            ServerContextError,
+            OSError,
+            sqlite3.Error,
+            TypeError,
+            ValueError,
+        ):
+            return PurgeSettingsControls(
+                PersonalContextPurgeResult(
+                    "attention_required", reason="personal_context_purge_proof_required"
+                )
+            ), None
+
+    @staticmethod
+    def _personal_context_purge_visit_owned(
+        intent: _PersonalContextPurgeIntent,
+    ) -> bool:
+        """Observe only the originally mounted Settings visit."""
+        panel = intent.panel
+        return (
+            panel.is_attached
+            and panel._purge_visit is intent.visit
+            and panel.screen is intent.screen
+        )
+
+    @staticmethod
+    def _personal_context_purge_visit_current(
+        intent: _PersonalContextPurgeIntent,
+    ) -> bool:
+        """Publication requires the original visit to remain foreground."""
+        return (
+            TldwCli._personal_context_purge_visit_owned(intent)
+            and intent.panel.app.screen is intent.screen
+            and getattr(intent.screen, "active_category", "personal-context")
+            == "personal-context"
+        )
+
+    def _personal_context_purge_intent_current(
+        self, intent: _PersonalContextPurgeIntent, *, peer_required: bool
+    ) -> bool:
+        """Pure visit/source veto; no credential, SQL or network resolution."""
+
+        if (
+            getattr(self, "_personal_context_purge_intent", None) is not intent
+            or not self._personal_context_purge_visit_current(intent)
+            or getattr(self, "_personal_context_purge_sources", None)
+            is not intent.sources
+        ):
+            return False
+        try:
+            self._require_personal_context_purge_sources(require_sync=peer_required)
+            if peer_required:
+                if (
+                    getattr(self, "_personal_context_purge_sync_sources", None)
+                    is not intent.sync_sources
+                ):
+                    return False
+                context = intent.sync_sources[3]
+                snapshot = getattr(context, "snapshot", None)
+                if (
+                    intent.runtime_observation is None
+                    or not callable(snapshot)
+                    or snapshot() != intent.runtime_observation
+                ):
+                    return False
+        except ValueError:
+            return False
+        return True
+
+    def launch_personal_context_purge(
+        self, panel: "PersonalContextSettingsPanel", action: str
+    ) -> Worker | None:
+        """Admit one finite worker; duplicate clicks never cancel accepted cleanup."""
+
+        from .Personal_Context.purge_models import PersonalContextPurgeResult
+        from .Personal_Context.purge_settings import PurgeSettingsControls
+
+        if action not in {"status", "check", "finish"} or not panel.is_attached:
+            return None
+        if getattr(self, "_personal_context_purge_intent", None) is not None:
+            if action == "status" and not panel.purge_busy:
+                panel.apply_purge_controls(
+                    PurgeSettingsControls(
+                        PersonalContextPurgeResult(
+                            "retry_required", reason="personal_context_purge_busy"
+                        )
+                    )
+                )
+            return None
+        sync_sources = getattr(self, "_personal_context_purge_sync_sources", None)
+        context = sync_sources[3] if sync_sources is not None else None
+        snapshot = getattr(context, "snapshot", None)
+        observation = snapshot() if callable(snapshot) else None
+        intent = _PersonalContextPurgeIntent(
+            panel,
+            panel._purge_visit,
+            panel.screen,
+            action,
+            getattr(self, "_personal_context_purge_sources", None),
+            sync_sources,
+            observation,
+        )
+        self._personal_context_purge_intent = intent
+        panel._purge_operation = action
+        panel.purge_busy = True
+        if action == "status":
+            panel.purge_controls = None
+        else:
+            panel.apply_purge_controls(
+                PurgeSettingsControls(
+                    PersonalContextPurgeResult(
+                        "retry_required", reason="personal_context_purge_running"
+                    )
+                )
+            )
+        worker = panel.run_worker(
+            partial(self._run_personal_context_purge_check, panel, action, intent),
+            name="personal-context-purge",
+            description="Personal Context purge recovery",
+            group="personal-context-purge",
+            exclusive=False,
+            exit_on_error=False,
+        )
+        panel._purge_workers.add(worker)
+        # The coroutine's finally cannot run if Textual cancels before entry.
+        worker._task.add_done_callback(
+            lambda _task: self._retire_personal_context_purge(intent, worker)
+        )
+        return worker
+
+    def _retire_personal_context_purge(
+        self, intent: _PersonalContextPurgeIntent, worker: Worker | None
+    ) -> None:
+        """Retire only the exact settled task; never clear a successor's state."""
+        if worker is not None:
+            intent.panel._purge_workers.discard(worker)
+        if getattr(self, "_personal_context_purge_intent", None) is not intent:
+            return
+        self._personal_context_purge_intent = None
+        if self._personal_context_purge_visit_owned(intent):
+            intent.panel.purge_busy = False
+
+    async def _run_personal_context_purge_check(
+        self,
+        panel: "PersonalContextSettingsPanel",
+        action: str,
+        intent: _PersonalContextPurgeIntent,
+    ) -> None:
+        """Publish bounded results only to the original still-current visit."""
+
+        from .Personal_Context.purge_models import PersonalContextPurgeResult
+        from .Personal_Context.purge_service import PersonalContextPurgeService
+        from .Personal_Context.purge_settings import (
+            PurgeSettingsControls,
+            settle_purge_settings_call,
+        )
+
+        peer_required = action != "status"
+        try:
+            if not self._personal_context_purge_intent_current(
+                intent, peer_required=peer_required
+            ):
+                return
+            if action == "status":
+                controls, status_service = await settle_purge_settings_call(
+                    self._prepare_personal_context_purge_controls
+                )
+                peer_required = controls.action == "check"
+                if peer_required:
+                    if status_service is None or status_service._peer is None:
+                        raise ValueError("personal_context_purge_proof_required")
+                    status_service._require_revision(status_service._peer)
+            else:
+                service = await settle_purge_settings_call(
+                    self._compose_personal_context_purge
+                )
+                if not self._personal_context_purge_intent_current(
+                    intent, peer_required=True
+                ):
+                    return
+                if not isinstance(service, PersonalContextPurgeService):
+                    controls = PurgeSettingsControls(service)
+                else:
+                    peer = service._peer
+                    service._require_revision(peer)
+                    result = await (
+                        service.check_server_deletion()
+                        if action == "check"
+                        else service.resume()
+                    )
+                    if not self._personal_context_purge_intent_current(
+                        intent, peer_required=True
+                    ):
+                        return
+
+                    def final_controls() -> "PurgeSettingsControls":
+                        service._require_peer(peer)
+                        local = service.check_local_integrity()
+                        if local.state == "acknowledged":
+                            return PurgeSettingsControls(local)
+                        if (
+                            local.state == "retry_required"
+                            and local.generation is not None
+                        ):
+                            return PurgeSettingsControls(local, "finish")
+                        if local.state != "no_barrier":
+                            return PurgeSettingsControls(local)
+                        return PurgeSettingsControls(
+                            result,
+                            "check"
+                            if result.state == "no_barrier"
+                            and local.state == "no_barrier"
+                            else None,
+                        )
+
+                    controls = await settle_purge_settings_call(final_controls)
+                    service._require_revision(peer)
+            if self._personal_context_purge_intent_current(
+                intent, peer_required=peer_required
+            ):
+                panel.apply_purge_result(controls)
+        except (ServerContextError, OSError, sqlite3.Error, ValueError):
+            if self._personal_context_purge_intent_current(
+                intent, peer_required=peer_required
+            ):
+                panel.apply_purge_controls(
+                    PurgeSettingsControls(
+                        PersonalContextPurgeResult(
+                            "attention_required",
+                            reason="personal_context_purge_proof_required",
+                        )
+                    )
+                )
+        finally:
+            from textual.worker import NoActiveWorker, get_current_worker
+
+            try:
+                worker = get_current_worker()
+            except NoActiveWorker:
+                worker = None  # Direct calls do not own a Textual worker.
+            self._retire_personal_context_purge(intent, worker)
+
     def _resolve_initial_media_runtime_backend(self) -> str:
         """Default media backend to local when no valid runtime value is available."""
         for candidate in (
@@ -2657,31 +3142,42 @@ class TldwCli(
             PersonalContextLinkService,
             authenticate_legacy_completed_link_artifacts,
             cleanup_completed_link_artifacts,
+            link_custody_operation,
         )
         from .Personal_Context.recovery import require_sync_allowed
         require_sync_allowed()  # TASK-40134: no unreviewed restore resumes sync
 
-        link = self.sync_state_repository.get_personal_context_link_state(
+        service = self.get_personal_context_service(retry_locked=True)
+        with link_custody_operation(
+            service,
+            self.sync_state_repository,
+            None,
             server_profile_id=server_profile_id,
             authenticated_principal_id=authenticated_principal_id,
-        )
-        if link is None or link["state"] != "complete":
-            raise ValueError("personal_context_link_incomplete")
-        custodian = KeyringPersonalContextLinkKeyCustodian()
-        storage_key = custodian.load_storage_key(
-            **PersonalContextLinkService._key_binding(link)
-        )
-        service = self.get_personal_context_service(retry_locked=True)
-        authenticate_legacy_completed_link_artifacts(service, custodian, link)
-        cleanup_completed_link_artifacts(service, link)
-        custodian.delete(**PersonalContextLinkService._key_binding(link))
-        dispatcher = service.build_personal_context_outbox_dispatcher(
-            state_repository=self.sync_state_repository,
-            integrity_key_id=str(link["integrity_key_id"]),
-        )
-        self.sync_v2_dataset_keys[str(link["dataset_id"])] = storage_key
-        self.local_first_sync_service.personal_context_outbox_dispatcher = dispatcher
-        self.local_first_sync_service.personal_context_service = service
+            runtime=self.local_first_sync_service,
+        ) as link:
+            self.local_first_sync_service.invalidate_personal_context_runtime()
+            if link["state"] != "complete":
+                raise ValueError("personal_context_link_incomplete")
+            custodian = KeyringPersonalContextLinkKeyCustodian()
+            storage_key = custodian.load_storage_key(
+                **PersonalContextLinkService._key_binding(link)
+            )
+            authenticate_legacy_completed_link_artifacts(service, custodian, link)
+            cleanup_completed_link_artifacts(service, link)
+            custodian.delete(**PersonalContextLinkService._key_binding(link))
+            dispatcher = service.build_personal_context_outbox_dispatcher(
+                state_repository=self.sync_state_repository,
+                integrity_key_id=str(link["integrity_key_id"]),
+            )
+            self.local_first_sync_service.personal_context_service = service
+            self.local_first_sync_service.personal_context_dataset_id = str(
+                link["dataset_id"]
+            )
+            self.sync_v2_dataset_keys[str(link["dataset_id"])] = storage_key
+            self.local_first_sync_service.personal_context_outbox_dispatcher = (
+                dispatcher
+            )
 
     async def _run_personal_context_link(self) -> None:
         return await _destinations()._run_personal_context_link(self)
@@ -2689,6 +3185,14 @@ class TldwCli(
     def get_personal_context_service(self, *, retry_locked: bool = False):
         """Return the app-owned service, explicitly retrying a locked facade."""
 
+        from .Personal_Context.service import PersonalContextService
+
+        if TldwCli._personal_context_purge_admission_veto(self):
+            service = PersonalContextService.locked(
+                "personal_context_purge_proof_required", profile_present=False
+            )
+            self._personal_context_service = service
+            return service
         service = getattr(self, "_personal_context_service", None)
         status = getattr(service, "status", None)
         if service is not None and not (
@@ -2696,6 +3200,12 @@ class TldwCli(
         ):
             return service
         with _PERSONAL_CONTEXT_SERVICE_BOOTSTRAP_LOCK:
+            if TldwCli._personal_context_purge_admission_veto(self):
+                service = PersonalContextService.locked(
+                    "personal_context_purge_proof_required", profile_present=False
+                )
+                self._personal_context_service = service
+                return service
             service = getattr(self, "_personal_context_service", None)
             status = getattr(service, "status", None)
             if service is None or (

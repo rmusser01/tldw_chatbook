@@ -5,8 +5,10 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
+import sys
 import textwrap
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 from itertools import pairwise
@@ -14,6 +16,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import AbstractSet, Mapping
 
+from hypothesis import given, settings, strategies as st
 import pytest
 
 
@@ -61,6 +64,10 @@ CLASSIFICATIONS = {
 DIRECT_SQL_ROUTE_CLASSIFICATION: dict[str, str] = {
     **dict.fromkeys(
         {
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_attachments",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:messages",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_attachments",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:messages",
             "tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._reconcile_checkpoint_row_uncoordinated::sql:update:messages",
             "tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._cas_state_uncoordinated::sql:update:messages",
             "tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._handoff_to_provider_continuation_uncoordinated::sql:update:messages",
@@ -88,6 +95,7 @@ DIRECT_SQL_ROUTE_CLASSIFICATION: dict[str, str] = {
     **dict.fromkeys(
         {
             "tldw_chatbook/Canvas/repository.py::CanvasRepository.hard_purge_conversation::sql:delete:conversations(cascades-messages)",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:conversations(cascades-messages)",
             "tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations_with_database::sql:update:messages",
             "tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB.create_message_variant::sql:update:messages",
             "tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB.select_message_variant::sql:update:messages",
@@ -100,6 +108,12 @@ DIRECT_SQL_ROUTE_CLASSIFICATION: dict[str, str] = {
     ),
     **dict.fromkeys(
         {
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_exchanges",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_generation_metadata",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_trajectory_metadata",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_exchanges",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_generation_metadata",
+            "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_trajectory_metadata",
             "tldw_chatbook/Chat/library_activity.py::LibraryActivityContribution.write::sql:insert:message_trajectory_metadata",
             "tldw_chatbook/Chat/library_preparation.py::LibraryPreparationContribution.write::sql:insert:message_trajectory_metadata",
             # TASK-33621.83 (#3853): a Retry replaces its turn's Library outcome
@@ -522,6 +536,11 @@ _DYNAMIC_TARGET_EVIDENCE: dict[
         symbol="_PROFILE_CONTENT_TABLES",
         mode="sequence-values",
     ),
+    "tldw_chatbook/Personal_Context/repository.py::"
+    "PersonalContextRepository.destroy_server_purge_content": _ContainerTargetEvidence(
+        symbol="_PURGE_CONTENT_TABLES",
+        mode="sequence-values",
+    ),
     "tldw_chatbook/Sync_Interop/conflict_review.py::"
     "SyncV2ConflictReviewService._merge_notes_organization_identity": (
         _ContainerTargetEvidence(
@@ -676,7 +695,11 @@ _DYNAMIC_TARGET_EVIDENCE_FINGERPRINTS = {
     ),
     "tldw_chatbook/Personal_Context/repository.py::"
     "PersonalContextRepository.destroy_profile_content": (
-        "3cb3487843269fd2f388279fbe799f492ed2f58200709b3bd588e64754e79100"
+        "7a5a5924313572c1a984f76e3a8a1ccc71576b8d1498013b62eaac2104777983"
+    ),
+    "tldw_chatbook/Personal_Context/repository.py::"
+    "PersonalContextRepository.destroy_server_purge_content": (
+        "cf281f77f331ad46279ce544cd9a996ceee4d8a6d47a90f042957eaa71d65b04"
     ),
     "tldw_chatbook/Personal_Context/repository_keys.py::"
     "RepositoryKeyCustody._remove_damaged": (
@@ -915,12 +938,10 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
             "ScheduledTasksDB.set_transfer_state",
             "UPDATE {expression} SET transfer_state = ?, updated_at = ? "
             "WHERE id = ? AND ({expression})",
-            "f\"UPDATE {table} SET transfer_state = ?, updated_at = ? "
+            'f"UPDATE {table} SET transfer_state = ?, updated_at = ? '
             "WHERE id = ? AND ({' OR '.join(guard_clauses)})\"",
             domain="scheduled task ownership transfer state",
-            exact_targets=frozenset(
-                {"reminder_tasks", "automation_definitions"}
-            ),
+            exact_targets=frozenset({"reminder_tasks", "automation_definitions"}),
         ),
         _reviewed_dynamic_sql_site(
             "tldw_chatbook/Scheduling/db/scheduled_tasks_db.py::"
@@ -928,9 +949,7 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
             "UPDATE {expression} SET created_at = ? WHERE id = ?",
             "f'UPDATE {table} SET created_at = ? WHERE id = ?'",
             domain="scheduled task ownership transfer state",
-            exact_targets=frozenset(
-                {"reminder_tasks", "automation_definitions"}
-            ),
+            exact_targets=frozenset({"reminder_tasks", "automation_definitions"}),
         ),
         _reviewed_dynamic_sql_site(
             "tldw_chatbook/Scheduling/db/scheduled_tasks_db.py::"
@@ -938,9 +957,7 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
             "DELETE FROM {expression} WHERE id = ?",
             "f'DELETE FROM {table} WHERE id = ?'",
             domain="scheduled task ownership transfer state",
-            exact_targets=frozenset(
-                {"reminder_tasks", "automation_definitions"}
-            ),
+            exact_targets=frozenset({"reminder_tasks", "automation_definitions"}),
         ),
         _reviewed_dynamic_sql_site(
             "tldw_chatbook/Scheduling/db/scheduled_tasks_db.py::"
@@ -950,9 +967,7 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
             "f'UPDATE {table} SET server_id = ?, owner_id = ?, "
             "transfer_state = NULL, updated_at = ? WHERE id = ?'",
             domain="scheduled task ownership transfer state",
-            exact_targets=frozenset(
-                {"reminder_tasks", "automation_definitions"}
-            ),
+            exact_targets=frozenset({"reminder_tasks", "automation_definitions"}),
         ),
         _reviewed_dynamic_sql_site(
             "tldw_chatbook/Notes/notes_organization_repository.py::"
@@ -992,9 +1007,7 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
             "CONFLICT(scope_id) DO UPDATE SET {version_column} = "
             "excluded.{version_column}'",
             domain="Personal Context local metadata heads",
-            exact_targets=frozenset(
-                {"local_runtime_policy", "local_scope_bindings"}
-            ),
+            exact_targets=frozenset({"local_runtime_policy", "local_scope_bindings"}),
         ),
         _reviewed_dynamic_sql_site(
             "tldw_chatbook/Personal_Context/repository.py::"
@@ -1002,21 +1015,16 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
             "DELETE FROM {expression}",
             "f'DELETE FROM {table}'",
             domain="Personal Context reviewed rebaseline rows",
-            exact_targets=frozenset(
-                {"local_runtime_policy", "local_scope_bindings"}
-            ),
+            exact_targets=frozenset({"local_runtime_policy", "local_scope_bindings"}),
         ),
         _reviewed_dynamic_sql_site(
             "tldw_chatbook/Personal_Context/repository.py::"
             "PersonalContextRepository.apply_reviewed_link",
-            "INSERT OR REPLACE INTO {expression}({expression}) VALUES "
-            "({expression})",
+            "INSERT OR REPLACE INTO {expression}({expression}) VALUES ({expression})",
             "f\"INSERT OR REPLACE INTO {table}({','.join(columns)}) VALUES "
             "({','.join(('?' for _ in columns))})\"",
             domain="Personal Context reviewed rebaseline rows",
-            exact_targets=frozenset(
-                {"local_runtime_policy", "local_scope_bindings"}
-            ),
+            exact_targets=frozenset({"local_runtime_policy", "local_scope_bindings"}),
         ),
         _reviewed_dynamic_sql_site(
             "tldw_chatbook/Personal_Context/repository.py::"
@@ -1035,6 +1043,28 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
                     "local_unlinked_scopes",
                     "object_heads",
                     "quarantine",
+                }
+            ),
+        ),
+        _reviewed_dynamic_sql_site(
+            "tldw_chatbook/Personal_Context/repository.py::"
+            "PersonalContextRepository.destroy_server_purge_content",
+            "DELETE FROM {expression}",
+            "f'DELETE FROM {table}'",
+            domain="Personal Context committed server purge content",
+            exact_targets=frozenset(
+                {
+                    "encrypted_objects",
+                    "encrypted_outbox",
+                    "local_record_links",
+                    "local_runtime_policy",
+                    "local_scope_bindings",
+                    "local_undo",
+                    "local_unlinked_scopes",
+                    "object_heads",
+                    "quarantine",
+                    "first_link_freeze",
+                    "first_link_rebaseline_commit",
                 }
             ),
         ),
@@ -1807,6 +1837,21 @@ def _argument_names(arguments: ast.arguments) -> set[str]:
     return names
 
 
+def _implicit_binding_names(node: ast.AST) -> frozenset[str]:
+    """Identify Python bindings stored in identifier fields rather than Name nodes."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return frozenset(
+            alias.asname or alias.name.split(".", 1)[0] for alias in node.names
+        )
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return frozenset({node.name})
+    if isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        return frozenset({node.name}) if node.name is not None else frozenset()
+    if isinstance(node, ast.MatchMapping):
+        return frozenset({node.rest}) if node.rest is not None else frozenset()
+    return frozenset()
+
+
 def _function_scope_declarations(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
     symbol: str,
@@ -1816,6 +1861,11 @@ def _function_scope_declarations(
     binds_local = symbol in _argument_names(function.args)
 
     class Visitor(ast.NodeVisitor):
+        def generic_visit(self, node: ast.AST) -> None:
+            nonlocal binds_local
+            binds_local = binds_local or symbol in _implicit_binding_names(node)
+            super().generic_visit(node)
+
         def visit_Global(self, node: ast.Global) -> None:  # noqa: N802
             nonlocal declares_global
             declares_global = declares_global or symbol in node.names
@@ -2001,6 +2051,11 @@ def _module_container_name_ids(tree: ast.Module, symbol: str) -> frozenset[int]:
             ):
                 relevant.add(id(node))
             return
+        if resolves_module and collect_stores:
+            bindings = _implicit_binding_names(node)
+            assert not ({symbol, "*"} & bindings), (
+                f"dynamic SQL evidence producer {symbol!r} has an implicit module rebinding"
+            )
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             visit_function(node, resolves_module, resolves_module)
             return
@@ -2049,6 +2104,9 @@ def _module_container_name_ids(tree: ast.Module, symbol: str) -> frozenset[int]:
             visit(expression, enclosing_resolves_module)
         class_bound = False
         for statement in class_node.body:
+            assert not (
+                isinstance(statement, ast.Global) and symbol in statement.names
+            ), "global class table binding is intentionally not modeled"
             class_resolves_module = enclosing_resolves_module and not class_bound
             if isinstance(statement, _COMPOUND_CLASS_STATEMENT_TYPES) and (
                 _compound_class_statement_mentions_name(statement, symbol)
@@ -2189,6 +2247,7 @@ def _assert_immutable_container_producer(
     symbol: str,
     assignment: ast.Assign | ast.AnnAssign,
     relevant_name_ids: frozenset[int],
+    composition_load_ids: frozenset[int] = frozenset(),
 ) -> None:
     node_ids = {id(node) for node in nodes}
     parents = {
@@ -2271,6 +2330,7 @@ def _assert_immutable_container_producer(
                 or is_read_subscript
                 or is_read_method_call
                 or is_membership_read
+                or id(node) in composition_load_ids
             ):
                 raise AssertionError(
                     f"dynamic SQL evidence producer {symbol!r} has an "
@@ -2283,6 +2343,109 @@ def _literal_string(node: ast.AST) -> str:
         "dynamic SQL target evidence must remain a literal string"
     )
     return node.value
+
+
+def _module_tuple_composition_evidence(
+    tree: ast.Module, symbol: str
+) -> _DerivedTargetEvidence | None:
+    """Prove connected literal tuple copies, never arbitrary container forwarding."""
+    nodes = list(ast.walk(tree))
+    parents = {
+        id(child): parent for parent in nodes for child in ast.iter_child_nodes(parent)
+    }
+    relevant = _module_container_name_ids(tree, symbol)
+    assignments = {
+        _assigned_name(statement): statement
+        for statement in tree.body
+        if isinstance(statement, (ast.Assign, ast.AnnAssign))
+    }
+    selected = assignments.get(symbol)
+    if selected is None:
+        return None
+    has_composition = any(
+        isinstance(parents.get(id(node)), ast.Starred)
+        for node in nodes
+        if isinstance(node, ast.Name) and id(node) in relevant
+    ) or any(isinstance(node, ast.Starred) for node in ast.walk(selected.value))
+    if not has_composition:
+        return None
+    targets: dict[str, frozenset[str]] = {}
+    visiting: set[str] = set()
+    load_ids: set[int] = set()
+    audited: set[str] = set()
+    evidence_parts: set[str] = set()
+
+    def expand(name: str) -> frozenset[str]:
+        assert name not in visiting, "cyclic immutable tuple composition"
+        if name in targets:
+            return targets[name]
+        assignment = assignments.get(name)
+        assert assignment is not None and isinstance(assignment.value, ast.Tuple), (
+            "tuple composition requires a literal immutable module tuple"
+        )
+        assert _assigned_module_value(tree, name) is assignment.value
+        visiting.add(name)
+        values = tuple_values(assignment.value)
+        visiting.remove(name)
+        targets[name] = values
+        evidence_parts.add(
+            f"container:{ast.dump(assignment, include_attributes=False)}"
+        )
+        return values
+
+    def tuple_values(value: ast.Tuple) -> frozenset[str]:
+        values: set[str] = set()
+        for item in value.elts:
+            if isinstance(item, ast.Starred):
+                assert isinstance(item.value, ast.Name), "unproved tuple expansion"
+                values.update(expand(item.value.id))
+                load_ids.add(id(item.value))
+            else:
+                values.add(_literal_string(item))
+        return frozenset(values)
+
+    selected_targets = expand(symbol)
+    while remaining := set(targets) - audited:
+        name = min(remaining)
+        audited.add(name)
+        name_ids = _module_container_name_ids(tree, name)
+        for node in nodes:
+            if not isinstance(node, ast.Name) or id(node) not in name_ids:
+                continue
+            starred = parents.get(id(node))
+            if not isinstance(starred, ast.Starred):
+                continue
+            value = parents.get(id(starred))
+            assert isinstance(value, ast.Tuple), "mutable or escaped tuple composition"
+            consumer = parents.get(id(value))
+            if (
+                isinstance(consumer, (ast.Assign, ast.AnnAssign))
+                and consumer in tree.body
+                and consumer.value is value
+            ):
+                alias = _assigned_name(consumer)
+                assert alias is not None, "ambiguous tuple composition owner"
+                expand(alias)
+            else:
+                assert (
+                    isinstance(consumer, (ast.For, ast.comprehension))
+                    and consumer.iter is value
+                ), "immutable tuple composition escaped its direct iterator"
+                tuple_values(value)
+                evidence_parts.add(
+                    f"iterator:{ast.dump(value, include_attributes=False)}"
+                )
+    for name in targets:
+        _assert_immutable_container_producer(
+            nodes,
+            name,
+            assignments[name],
+            _module_container_name_ids(tree, name),
+            frozenset(load_ids),
+        )
+    return _DerivedTargetEvidence(
+        selected_targets, _evidence_fingerprint(list(evidence_parts))
+    )
 
 
 def _container_targets(
@@ -2493,6 +2656,14 @@ def _derive_target_evidence(
             _evidence_fingerprint(fingerprint_parts),
         )
     if isinstance(evidence, _ContainerTargetEvidence):
+        if (
+            evidence.mode == "sequence-values"
+            and evidence.function_qualname is None
+            and evidence.class_qualname is None
+        ):
+            composed = _module_tuple_composition_evidence(tree, evidence.symbol)
+            if composed is not None:
+                return composed
         assignment = _container_assignment(tree, evidence)
         fingerprint_parts.append(
             f"container:{ast.dump(assignment, include_attributes=False)}"
@@ -3006,6 +3177,48 @@ def _derived_production_target_evidence(
     assert evidence is not None, (
         f"dynamic SQL review lacks target evidence: {function_identity}"
     )
+    composed = None
+    function = None
+    if (
+        isinstance(evidence, _ContainerTargetEvidence)
+        and evidence.function_qualname is None
+        and evidence.class_qualname is None
+    ):
+        function = next(
+            node
+            for name, node in _function_nodes(modules_by_path[path])
+            if name == _qualname
+        )
+        if evidence.mode == "sequence-values":
+            composed = _module_tuple_composition_evidence(
+                modules_by_path[path], evidence.symbol
+            )
+        module_name_ids = _module_container_name_ids(
+            modules_by_path[path], evidence.symbol
+        )
+        owner_iterated = False
+        for node in _function_body_nodes(function):
+            if isinstance(node, (ast.For, ast.comprehension)) and any(
+                isinstance(item, ast.Name) and item.id == evidence.symbol
+                for item in ast.walk(node.iter)
+            ):
+                assert (
+                    isinstance(node.iter, ast.Name) and id(node.iter) in module_name_ids
+                ), "reviewed mutation iterator must use the exact declared table owner"
+                owner_iterated = True
+        if composed is not None:
+            assert owner_iterated, (
+                "reviewed mutation iterator lost its module table owner"
+            )
+            return _DerivedTargetEvidence(
+                composed.targets,
+                _evidence_fingerprint(
+                    [
+                        f"producer:{composed.fingerprint}",
+                        f"sink:{ast.dump(function, include_attributes=False)}",
+                    ]
+                ),
+            )
     return _derive_target_evidence(
         modules_by_path[path],
         evidence,
@@ -3212,31 +3425,46 @@ def _assert_exact_dynamic_sql_reviews(
     return actual
 
 
-# TASK-38702: a backup archive staging rewrite copies one staged member's whole
-# catalog (ChaChaNotes included, so `messages`) into a fresh private file that
-# then replaces the staged member. It opens no live profile database, so --
-# like the `_migrate_from_*` bodies -- it is not a live mutation route. Its
-# exact dynamic sites stay pinned, and each must write through the connection
-# the function opened on its own uuid-named destination.
-_ARCHIVE_STAGING_REWRITE_SITES: Mapping[str, frozenset[str]] = MappingProxyType(
-    {
-        "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database": frozenset(
-            {
-                (
-                    "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::"
-                    "dynamic-sql:execute:1:DELETE FROM {expression} <= "
-                    "f'DELETE FROM {quote(name)}'"
-                ),
-                (
-                    "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::"
-                    "dynamic-sql:execute:1:INSERT INTO {expression} ({expression}) "
-                    'VALUES ({expression}) <= f"INSERT INTO {quote(name)} '
-                    "({selectors}) VALUES ({','.join(('?' for _ in values))})\""
-                ),
-            }
-        ),
-    }
+_STAGED_CREDENTIAL_COPY = (
+    "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database"
 )
+_STAGED_CREDENTIAL_FUNCTION_SHA256 = (
+    "c20a65fa1d2c9366f95742a107f7b7b15d3190aab85bc2810c217b11d91c3497"
+)
+_STAGED_CREDENTIAL_SITES = {
+    _UnresolvedDynamicSqlSite(
+        "execute", 1, "DELETE FROM {expression}", "f'DELETE FROM {quote(name)}'"
+    ).key(_STAGED_CREDENTIAL_COPY),
+    _UnresolvedDynamicSqlSite(
+        "execute",
+        1,
+        "INSERT INTO {expression} ({expression}) VALUES ({expression})",
+        "f\"INSERT INTO {quote(name)} ({selectors}) VALUES ({','.join(('?' for _ in values))})\"",
+    ).key(_STAGED_CREDENTIAL_COPY),
+}
+
+
+def _staged_credential_copy_actions(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    sites: tuple[_UnresolvedDynamicSqlSite, ...],
+) -> frozenset[str]:
+    """Classify possible canonical copies; never exempt them as non-chat SQL."""
+    fingerprint = hashlib.sha256(
+        ast.dump(function, include_attributes=False).encode("utf-8")
+    ).hexdigest()
+    assert fingerprint == _STAGED_CREDENTIAL_FUNCTION_SHA256, (
+        "staged credential source/destination contract changed; review before classification"
+    )
+    assert {
+        site.key(_STAGED_CREDENTIAL_COPY) for site in sites
+    } == _STAGED_CREDENTIAL_SITES, "staged credential dynamic SQL sites changed"
+    actions = {
+        f"sql:{verb}:{table}"
+        for verb in ("insert", "delete")
+        for table in _CANONICAL_SQL_TARGETS - {"conversations"}
+    }
+    actions.add("sql:delete:conversations(cascades-messages)")
+    return frozenset(actions)
 
 
 def _assert_fresh_staging_writes(
@@ -3305,7 +3533,7 @@ def _assert_fresh_staging_writes(
 def _direct_sql_routes() -> frozenset[str]:
     routes: set[_Route] = set()
     seen_dynamic_reviews: set[str] = set()
-    seen_archive_rewrites: set[str] = set()
+    staged_copy_seen = False
     constants_by_path = {
         path: dict(constants) for path, _tree, constants in _production_modules()
     }
@@ -3318,12 +3546,13 @@ def _direct_sql_routes() -> frozenset[str]:
             constants_by_path[path],
             scan_return_values=identity in _SQL_RETURN_HELPERS,
         )
-        if identity in _ARCHIVE_STAGING_REWRITE_SITES:
-            assert {
-                site.key(identity) for site in scan.unresolved_sites
-            } == _ARCHIVE_STAGING_REWRITE_SITES[identity], identity
+        if identity == _STAGED_CREDENTIAL_COPY:
             _assert_fresh_staging_writes(function, constants_by_path[path])
-            seen_archive_rewrites.add(identity)
+            staged_copy_seen = True
+            for action in _staged_credential_copy_actions(
+                function, scan.unresolved_sites
+            ):
+                routes.add(_Route(_relative(path), qualname, action))
         else:
             seen_dynamic_reviews.update(
                 _assert_exact_dynamic_sql_reviews(
@@ -3334,10 +3563,7 @@ def _direct_sql_routes() -> frozenset[str]:
             )
         for action in scan.actions:
             routes.add(_Route(_relative(path), qualname, action))
-    assert seen_archive_rewrites == _ARCHIVE_STAGING_REWRITE_SITES.keys(), (
-        "stale archive staging rewrite pins: "
-        f"{sorted(_ARCHIVE_STAGING_REWRITE_SITES.keys() - seen_archive_rewrites)}"
-    )
+    assert staged_copy_seen, "staged credential reconstruction review became stale"
     assert seen_dynamic_reviews == _PROVEN_NON_SEMANTIC_DYNAMIC_SQL.keys(), (
         "reviewed non-semantic dynamic SQL sites changed; remove stale entries or "
         "review and classify new sites\n"
@@ -3824,7 +4050,7 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
     assert "ADR-337" in inventory
     assert "Hard deletion" in inventory
     assert "Generated and dynamic SQL" in inventory
-    assert "45 live SQL sink identities and 66 boundary call" in inventory
+    assert "56 live SQL sink identities and 66 boundary call" in inventory
     all_classifications = (
         *DIRECT_SQL_ROUTE_CLASSIFICATION.values(),
         *BOUNDARY_CALL_ROUTE_CLASSIFICATION.values(),
@@ -3833,11 +4059,11 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
         classification: all_classifications.count(classification)
         for classification in CLASSIFICATIONS
     } == {
-        "model-visible": 67,
-        "visibility/ownership-only": 14,
-        "presentation-only": 30,
+        "model-visible": 71,
+        "visibility/ownership-only": 15,
+        "presentation-only": 36,
     }
-    assert "67 model-visible, 14 visibility/ownership-only, and 30" in inventory
+    assert "71 model-visible, 15 visibility/ownership-only, and 36" in inventory
     for phrase in (
         "generation settlement",
         "Edit and regeneration replacement",
@@ -5653,6 +5879,294 @@ def write(cursor, assignments):
     )
 
     assert _sql_actions_in_function(function) == {"sql:update:messages"}
+
+
+@pytest.mark.parametrize("symbol", ["BASE", "COPIED"])
+def test_dynamic_target_evidence_derives_immutable_tuple_composition(symbol) -> None:
+    source = """
+BASE = ("profile_objects",)
+COPIED = (*BASE, "profile_drafts")
+def write(cursor):
+    for table in (*COPIED, "profile_meta"):
+        cursor.execute(f"DELETE FROM {table}")
+"""
+    evidence = _ContainerTargetEvidence(symbol=symbol, mode="sequence-values")
+    expected = {"profile_objects"}
+    if symbol == "COPIED":
+        expected.add("profile_drafts")
+    result = _derive_target_evidence(ast.parse(source), evidence)
+    assert result.targets == expected
+    changed = source.replace('"profile_drafts"', '"different_drafts"')
+    assert (
+        result.fingerprint
+        != _derive_target_evidence(ast.parse(changed), evidence).fingerprint
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'BASE = ["profile_objects"]\nCOPIED = (*BASE, "profile_drafts")',
+        'BASE = ("profile_objects",)\nCOPIED = (*BASE, unknown)',
+        'BASE = (*COPIED,)\nCOPIED = (*BASE, "profile_drafts")',
+        'BASE = ("profile_objects",)\nCOPIED = (*BASE,)\nCOPIED += ("messages",)',
+        'BASE = ("profile_objects",)\nCOPIED = (*BASE,)\nconsume(COPIED)',
+        'BASE = ("profile_objects",)\nCOPIED = (*BASE,)\nalias = COPIED',
+        'BASE = ("profile_objects",)\nconsume((*BASE, "profile_drafts"))',
+    ],
+)
+def test_dynamic_target_evidence_refuses_unproved_tuple_composition(source) -> None:
+    with pytest.raises(AssertionError):
+        _derive_target_evidence(
+            ast.parse(source),
+            _ContainerTargetEvidence(symbol="BASE", mode="sequence-values"),
+        )
+
+
+def test_dynamic_tuple_composition_cannot_exempt_canonical_tables() -> None:
+    source = """
+BASE = ("profile_objects",)
+COPIED = (*BASE, "messages")
+"""
+    evidence = _ContainerTargetEvidence(symbol="COPIED", mode="sequence-values")
+    derived = _derive_target_evidence(ast.parse(source), evidence)
+    site = _UnresolvedDynamicSqlSite("execute", 1, "DELETE FROM {expression}", "sql")
+    review = _DynamicSqlReview("profile", derived.targets, derived.fingerprint)
+    with pytest.raises(AssertionError, match="cannot exempt canonical targets"):
+        _assert_exact_dynamic_sql_reviews(
+            "fixture::write",
+            (site,),
+            {site.key("fixture::write"): review},
+            derived_target_evidence=derived,
+        )
+
+
+@pytest.mark.parametrize("retarget", ["inline", "shadowed", "literal", "reassigned"])
+def test_reviewed_mutation_sink_refuses_inline_or_shadowed_table_owner(
+    monkeypatch, retarget
+) -> None:
+    path = REPO_ROOT / "fixture.py"
+    source = """
+BASE = ("profile_objects",)
+TABLES = (*BASE, "profile_drafts")
+def write(cursor):
+    for table in TABLES:
+        cursor.execute(f"DELETE FROM {table}")
+"""
+    tree = ast.parse(source)
+    identity = "fixture.py::write"
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_production_modules",
+        lambda: ((path, tree, _module_string_constants(tree)),),
+    )
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_DYNAMIC_TARGET_EVIDENCE",
+        {identity: _ContainerTargetEvidence(symbol="TABLES", mode="sequence-values")},
+    )
+    baseline = _derived_production_target_evidence.__wrapped__(identity)
+    review = _DynamicSqlReview("profile", baseline.targets, baseline.fingerprint)
+    if retarget == "shadowed":
+        source = source.replace(
+            "def write(cursor):", 'def write(cursor, TABLES=("messages",)):'
+        )
+    elif retarget == "literal":
+        source = source.replace("for table in TABLES:", 'for table in ("messages",):')
+    elif retarget == "reassigned":
+        source = source.replace(
+            "        cursor.execute",
+            '        table = "messages"\n        cursor.execute',
+        )
+    else:
+        source = source.replace(
+            "for table in TABLES:", 'for table in (*TABLES, "messages"):'
+        )
+    tree = ast.parse(source)
+    with pytest.raises(AssertionError):
+        derived = _derived_production_target_evidence.__wrapped__(identity)
+        _assert_review_target_evidence(identity, review, derived)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "def retarget():\n    global TABLES\n    from other import canonical_tables as TABLES",
+        "def retarget():\n    global TABLES\n    import other as TABLES",
+        "if enabled:\n    from other import canonical_tables as TABLES",
+        "from other import *",
+        "class Rebind:\n    global TABLES\n    from other import canonical_tables as TABLES",
+        'def TABLES():\n    return ("messages",)',
+        "def retarget():\n    global TABLES\n    try:\n        work()\n    except Exception as TABLES:\n        pass",
+        'def retarget(value):\n    global TABLES\n    match value:\n        case {"table": TABLES}:\n            pass',
+    ],
+)
+def test_composed_module_owner_refuses_external_rebinding(monkeypatch, mutation):
+    path = REPO_ROOT / "fixture.py"
+    source = """
+BASE = ("profile_objects",)
+TABLES = (*BASE, "profile_drafts")
+def write(cursor):
+    for table in TABLES:
+        cursor.execute(f"DELETE FROM {table}")
+"""
+    tree = ast.parse(source)
+    identity = "fixture.py::write"
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_production_modules",
+        lambda: ((path, tree, _module_string_constants(tree)),),
+    )
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_DYNAMIC_TARGET_EVIDENCE",
+        {identity: _ContainerTargetEvidence(symbol="TABLES", mode="sequence-values")},
+    )
+    baseline = _derived_production_target_evidence.__wrapped__(identity)
+    review = _DynamicSqlReview("profile", baseline.targets, baseline.fingerprint)
+    tree = ast.parse(source + "\n" + mutation)
+    with pytest.raises(AssertionError):
+        derived = _derived_production_target_evidence.__wrapped__(identity)
+        _assert_review_target_evidence(identity, review, derived)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "from other import canonical_tables as TABLES",
+        "import other as TABLES",
+    ],
+)
+def test_immutable_tuple_owner_preserves_local_import_shadow(declaration):
+    source = f"""
+BASE = ("profile_objects",)
+TABLES = (*BASE, "profile_drafts")
+def unrelated():
+    {declaration}
+    return TABLES
+"""
+    derived = _derive_target_evidence(
+        ast.parse(source),
+        _ContainerTargetEvidence(symbol="TABLES", mode="sequence-values"),
+    )
+    assert derived.targets == frozenset({"profile_objects", "profile_drafts"})
+
+
+def _isolated_staged_credential_routes(
+    monkeypatch,
+    transform: Callable[[ast.FunctionDef | ast.AsyncFunctionDef], None] | None = None,
+) -> frozenset[str]:
+    path = PACKAGE_ROOT / "Backup_Recovery/credentials.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    function = next(
+        node for name, node in _function_nodes(tree) if name == "_rewrite_database"
+    )
+    if transform is not None:
+        transform(function)
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_production_modules",
+        lambda: ((path, tree, _module_string_constants(tree)),),
+    )
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_production_functions",
+        lambda: ((path, "_rewrite_database", function),),
+    )
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_PROVEN_NON_SEMANTIC_DYNAMIC_SQL",
+        {},
+    )
+    return _direct_sql_routes.__wrapped__()
+
+
+def test_staged_credential_copy_keeps_possible_canonical_mutations_in_census(
+    monkeypatch,
+) -> None:
+    routes = _isolated_staged_credential_routes(monkeypatch)
+    prefix = "tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:"
+    expected = {
+        prefix + verb + ":" + table
+        for verb in ("insert", "delete")
+        for table in _CANONICAL_SQL_TARGETS - {"conversations"}
+    }
+    expected.add(prefix + "delete:conversations(cascades-messages)")
+    assert expected <= routes
+
+
+@pytest.mark.parametrize("change", ["destination", "extra_site", "target"])
+def test_staged_credential_copy_refuses_changed_source_contract(monkeypatch, change):
+    def transform(function):
+        if change == "extra_site":
+            function.body.append(
+                ast.parse('output.execute(f"DELETE FROM {extra}")').body[0]
+            )
+            return
+        changed = False
+        for node in ast.walk(function):
+            if (
+                change == "destination"
+                and isinstance(node, ast.Constant)
+                and node.value == ".credential-"
+            ):
+                node.value = ".live-database-"
+                changed = True
+            if change == "target" and isinstance(node, ast.Name) and node.id == "name":
+                node.id = "caller_selected_table"
+                changed = True
+        assert changed, "control did not alter the original source contract"
+
+    with pytest.raises(AssertionError):
+        _isolated_staged_credential_routes(monkeypatch, transform)
+
+
+@settings(max_examples=20, derandomize=True)
+@given(
+    st.lists(
+        st.sampled_from(["encrypted_objects", "local_undo", "messages", "notes"]),
+        unique=True,
+    ),
+    st.lists(
+        st.sampled_from(["encrypted_objects", "profile_meta", "messages", "notes"]),
+        unique=True,
+    ),
+)
+def test_immutable_tuple_targets_preserve_exact_union(left, right) -> None:
+    source = (
+        f"LEFT = {tuple(left)!r}\nRIGHT = {tuple(right)!r}\nTABLES = (*LEFT, *RIGHT)"
+    )
+    derived = _derive_target_evidence(
+        ast.parse(source),
+        _ContainerTargetEvidence(symbol="TABLES", mode="sequence-values"),
+    )
+    assert derived.targets == frozenset(left) | frozenset(right)
+
+
+def test_document_census_summary_matches_classified_routes() -> None:
+    inventory = " ".join(INVENTORY_PATH.read_text(encoding="utf-8").split())
+    counts = Counter(
+        [
+            *DIRECT_SQL_ROUTE_CLASSIFICATION.values(),
+            *BOUNDARY_CALL_ROUTE_CLASSIFICATION.values(),
+        ]
+    )
+    summary = (
+        f"The structural test records {len(DIRECT_SQL_ROUTE_CLASSIFICATION)} live SQL sink "
+        f"identities and {len(BOUNDARY_CALL_ROUTE_CLASSIFICATION)} boundary call identities: "
+        f"{counts['model-visible']} model-visible, "
+        f"{counts['visibility/ownership-only']} visibility/ownership-only, and "
+        f"{counts['presentation-only']} presentation-only identities in total."
+    )
+    assert summary in inventory
+    assert (
+        f"allowlist for {len(_PROVEN_NON_SEMANTIC_DYNAMIC_SQL)} existing dynamic executor call sites"
+        in inventory
+    )
+    assert (
+        f"sites form {len(_DYNAMIC_TARGET_EVIDENCE)} target-evidence families"
+        in inventory
+    )
 
 
 def test_document_exact_census_is_bidirectionally_synchronized() -> None:

@@ -444,6 +444,10 @@ from .sync_schemas import (
     SyncV2ProfileBootstrapResponse,
     SyncV2ProfileResponse,
     SyncV2PullResponse,
+    SyncV2PullRequest,
+    PersonalContextPurgePullResponse,
+    SyncDeviceAcknowledgmentsRequest,
+    SyncDeviceAcknowledgmentsResponse,
     SyncV2PushRequest,
     SyncV2PushResponse,
     SyncV2RestoreManifestResponse,
@@ -16515,6 +16519,46 @@ class TLDWAPIClient:
 
         response = await self._request("GET", "/api/v1/sync/pull", params=params)
         return SyncV2PullResponse.model_validate(response)
+
+    async def pull_sync_v2_personal_context_purge(
+        self, request_data: SyncV2PullRequest
+    ) -> PersonalContextPurgePullResponse:
+        """Pull only purge controls and validate the original, uncoerced JSON."""
+
+        request_data = SyncV2PullRequest.model_validate(
+            request_data.model_dump(mode="json")
+        )
+        if (
+            request_data.domains != ["personal_context.purge"]
+            or request_data.include_own_changes
+        ):
+            raise ValueError("personal_context_purge_control_only")
+        params = request_data.model_dump(
+            mode="json", exclude_none=True, exclude={"domains"}
+        )
+        params["domain"] = ["personal_context.purge"]
+        response = await self._request("GET", "/api/v1/sync/pull", params=params)
+        return PersonalContextPurgePullResponse.model_validate(response)
+
+    async def acknowledge_sync_v2_device_state(
+        self, request_data: SyncDeviceAcknowledgmentsRequest, *,
+        purge_signature: str | None = None,
+    ) -> SyncDeviceAcknowledgmentsResponse:
+        """Submit typed domain ACKs; cleanup authorization belongs to the caller."""
+
+        request_data = SyncDeviceAcknowledgmentsRequest.model_validate(
+            request_data.model_dump(mode="json")
+        )
+        response = await self._request(
+            "POST",
+            "/api/v1/sync/device-acknowledgments",
+            json_data=request_data.model_dump(mode="json"),
+            **(
+                {"headers": {"X-TLDW-Personal-Context-Purge-Ack": purge_signature}}
+                if purge_signature is not None else {}
+            ),
+        )
+        return SyncDeviceAcknowledgmentsResponse.model_validate(response)
 
     async def get_sync_v2_restore_manifest(
         self,

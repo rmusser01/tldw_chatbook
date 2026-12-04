@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from Tests.fixtures.console_durable_resources import owned_console_databases  # noqa: F401
 
 import tldw_chatbook.Chat.console_chat_models as recovery_models
 from Tests.Chat.test_console_automatic_library_preparation import _StreamingFence
@@ -134,6 +135,8 @@ def _accepted_queue() -> tuple[ConsolePromptQueueRegistry, str, str, str, str]:
 def _coordinator(registry, submitted):
     async def submit(prompt: QueuedPrompt, *, session_id, entry_id, authorization):
         assert authorization.session_id == session_id
+        assert isinstance(prompt, QueuedPrompt)
+        assert prompt.entry_id == entry_id
         submitted.append((entry_id, prompt.text))
         coordinator.turn_accepted(
             session_id,

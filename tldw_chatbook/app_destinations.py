@@ -1094,6 +1094,7 @@ async def _run_personal_context_link(app) -> None:
     from .Personal_Context.link_service import (
         PersonalContextLinkAttentionRequired,
         PersonalContextLinkService,
+        staged_link_recovery_operation,
     )
     from .Personal_Context.key_protector import ProfileLockedError
     from .Personal_Context.paths import get_personal_context_db_path
@@ -1128,15 +1129,18 @@ async def _run_personal_context_link(app) -> None:
         if existing is not None and existing["state"] == "applying":
             binding = PersonalContextLinkService._key_binding(existing)
             try:
-                staged_integrity_key = key_custodian.load(**binding)
                 from .Personal_Context.bootstrap import (
                     bootstrap_personal_context_service,
                 )
 
-                recovered_service = bootstrap_personal_context_service(
-                    recovery_integrity_key=staged_integrity_key,
-                    expected_recovery_profile_id=str(existing["profile_id"]),
-                )
+                with staged_link_recovery_operation(
+                    get_personal_context_db_path(), app.sync_state_repository, existing,
+                ):
+                    staged_integrity_key = key_custodian.load(**binding)
+                    recovered_service = bootstrap_personal_context_service(
+                        recovery_integrity_key=staged_integrity_key,
+                        expected_recovery_profile_id=str(existing["profile_id"]),
+                    )
             except (ProfileLockedError, ValueError):
                 recovered_service = None
             if (

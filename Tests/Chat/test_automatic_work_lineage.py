@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from Tests.Chat.console_controller_factory import bind_runtime_app, bound_app
 from Tests.Chat.test_child_run_scope_ordering import _survivor_bridge
 from Tests.Chat.test_console_agent_bridge import _fence, _join_fleet_threads, _run
 from Tests.Chat.test_console_agent_swap import (
@@ -19,7 +20,7 @@ from Tests.Chat.test_console_fleet_wake import (
     _survivor,
     _terminal_subagent_run,
 )
-from Tests.Chat.console_controller_factory import bind_runtime_app, bound_app
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
@@ -69,6 +70,8 @@ async def test_accepted_manual_turns_establish_distinct_chains_for_both_paths(
     finally:
         await runtime.dispose()
         db.close()
+        controller.store.persistence.db.close()
+        assert controller.store.persistence.db.registered_connection_count() == 0
 
 
 @pytest.mark.asyncio
@@ -112,6 +115,8 @@ async def test_failed_chain_write_prevents_dispatch_and_clears_stream_ownership(
     finally:
         await runtime.dispose()
         db.close()
+        controller.store.persistence.db.close()
+        assert controller.store.persistence.db.registered_connection_count() == 0
 
 
 @pytest.mark.asyncio
@@ -158,6 +163,8 @@ async def test_chain_creation_waits_for_sqlite_without_blocking_console(
         await asyncio.gather(send, return_exceptions=True)
         await runtime.dispose()
         db.close()
+        controller.store.persistence.db.close()
+        assert controller.store.persistence.db.registered_connection_count() == 0
 
 
 @pytest.mark.asyncio

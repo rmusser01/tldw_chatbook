@@ -7,7 +7,11 @@ import pytest
 
 from tldw_chatbook.Personal_Context.bootstrap import bootstrap_personal_context_service
 from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+    prepare_installation,
+    receipt_passphrase,
+)
 from tldw_chatbook.Personal_Context.repository import (
     ProfileIntegrityError,
     RepositorySchemaError,
@@ -148,7 +152,9 @@ def test_locked_bootstrap_returns_fail_closed_facade_without_key_replacement(
     first.create_provisional_profile()
 
     locked = bootstrap_personal_context_service(
-        db_path=db_path, key_protector=MissingProtector()
+        db_path=db_path,
+        key_protector=MissingProtector(),
+        receipt_passphrase_provider=receipt_passphrase,
     )
 
     assert locked.status().locked is True
@@ -175,9 +181,11 @@ class FailingCreationProtector:
 def test_bootstrap_does_not_claim_an_empty_profile_is_present(tmp_path) -> None:
     # TASK-40133: an empty database holds no key, so it is absent, not locked;
     # a keyring that cannot store one fails the creation itself.
+    prepare_installation(tmp_path / "personal-context.db")
     service = bootstrap_personal_context_service(
         db_path=tmp_path / "personal-context.db",
         key_protector=FailingCreationProtector(),
+        receipt_passphrase_provider=receipt_passphrase,
     )
 
     status = service.status()
@@ -221,12 +229,15 @@ def test_bootstrap_rejects_unsupported_and_corrupt_databases_without_mutation(
     tmp_path, memory_protector
 ) -> None:
     foreign = tmp_path / "foreign.db"
+    prepare_installation(foreign)
     with sqlite3.connect(foreign) as connection:
         connection.execute("CREATE TABLE foreign_data(value TEXT)")
     foreign_before = foreign.read_bytes()
 
     unsupported = bootstrap_personal_context_service(
-        db_path=foreign, key_protector=memory_protector
+        db_path=foreign,
+        key_protector=memory_protector,
+        receipt_passphrase_provider=receipt_passphrase,
     )
 
     assert unsupported.status().reason_code == "repository_schema_invalid"
@@ -237,7 +248,9 @@ def test_bootstrap_rejects_unsupported_and_corrupt_databases_without_mutation(
     corrupt_before = corrupt.read_bytes()
 
     unavailable = bootstrap_personal_context_service(
-        db_path=corrupt, key_protector=memory_protector
+        db_path=corrupt,
+        key_protector=memory_protector,
+        receipt_passphrase_provider=receipt_passphrase,
     )
 
     assert unavailable.status().reason_code == "repository_unavailable"

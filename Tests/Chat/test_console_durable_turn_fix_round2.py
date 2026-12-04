@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from Tests.fixtures.console_durable_resources import owned_console_databases  # noqa: F401
+from tldw_chatbook.DB.base_db import operation_owned_connection
 
 from Tests.Chat.test_console_automatic_library_preparation import (
     _RagService,
@@ -350,8 +352,13 @@ def test_two_thread_in_flight_cache_refusal_cannot_steal_commit_ownership(
         return original_commit(**kwargs)
 
     monkeypatch.setattr(service, "commit_durable_turn", blocked_commit)
+
+    def owned_commit():
+        with operation_owned_connection(db):
+            return store.commit_durable_turn(acceptance)
+
     with ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(store.commit_durable_turn, acceptance)
+        future = executor.submit(owned_commit)
         assert entered.wait(timeout=5)
         try:
             with pytest.raises(RuntimeError, match="already in flight"):

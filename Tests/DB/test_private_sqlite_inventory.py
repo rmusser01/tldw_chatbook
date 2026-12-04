@@ -831,7 +831,9 @@ def test_inventory_has_stable_unique_connection_and_backup_ids() -> None:
         # (TASK-34100.5.3.2; it was C100 until dev minted C100-C103 above).
         # C08/C09 were the legacy settings window's VACUUM and integrity
         # workers; they left with the window (TASK-33244).
-        for number in range(1, 105) if number not in {8, 9, 10, 75, 97}
+        # C105 distinguishes pre-purge storage from missing proof at startup.
+        # C106 checks live canonical purge proof during replacement.
+        for number in range(1, 107) if number not in {8, 9, 10, 75, 97}
     ]
     assert [row["id"] for row in backup_rows] == [
         # B04-B09 were that window's six-owner bulk backup loop (TASK-33244).

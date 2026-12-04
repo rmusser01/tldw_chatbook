@@ -13,6 +13,8 @@ from tldw_chatbook.Chat.stream_stall_watchdog import (
     watch_content_stalls,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _run(coro):
     return asyncio.run(coro)

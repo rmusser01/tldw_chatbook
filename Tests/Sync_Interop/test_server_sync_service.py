@@ -674,8 +674,9 @@ async def test_server_sync_service_never_negotiates_personal_context_via_generic
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("signed_ack", [False, True])
 async def test_personal_context_bootstrap_registers_wrapping_key_without_generic_enroll(
-    tmp_path,
+    tmp_path, signed_ack,
 ) -> None:
     client = FakeSyncClient(
         capabilities_response=_personal_context_capabilities(
@@ -683,7 +684,11 @@ async def test_personal_context_bootstrap_registers_wrapping_key_without_generic
         )
     )
     repo = SyncStateRepository(tmp_path / "sync_state.db")
-    service = ServerSyncService(client=client, state_repository=repo)
+    service = ServerSyncService(
+        client=client,
+        state_repository=repo,
+        purge_ack_signer=(lambda receipt, applied_at: None) if signed_ack else None,
+    )
 
     response = await service.bootstrap_personal_context_link(
         server_profile_id="server-a",
@@ -704,6 +709,9 @@ async def test_personal_context_bootstrap_registers_wrapping_key_without_generic
     register = next(call for call in client.calls if call[0] == "register_sync_v2_device")
     assert register[1]["capabilities"]["personal_context_wrapping_public_key"].startswith(
         "-----BEGIN PUBLIC KEY-----"
+    )
+    assert register[1]["capabilities"].get("personal_context_signed_purge_ack_version") == (
+        1 if signed_ack else None
     )
     bootstrap = next(
         call for call in client.calls if call[0] == "bootstrap_sync_v2_personal_context"
@@ -934,6 +942,7 @@ def test_server_sync_service_re_resolves_provider_without_service_local_client_c
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_server_sync_service_from_config_returns_provider_backed_service() -> (
     None
 ):

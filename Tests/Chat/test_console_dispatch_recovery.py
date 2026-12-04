@@ -11,6 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 import tldw_chatbook.Chat.console_chat_models as recovery_models
+from Tests.fixtures.console_durable_resources import (
+    owned_console_databases,  # noqa: F401
+)
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Canvas.models import CanvasScope
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
@@ -58,6 +61,7 @@ from tldw_chatbook.Chat.provider_continuation import (
     dump_provider_continuation_json,
     parse_provider_continuation_json,
 )
+from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
@@ -1029,23 +1033,26 @@ def test_dispatch_retry_cas_gap_rejects_fork_until_runtime_owner_is_published(
 
     def transition() -> None:
         try:
-            store.transition_dispatch_recovery_for_retry(
-                session_id,
-                assistant_message_id=inserted.assistant_message_id,
-                new_attempt_id="attempt-2",
-            )
+            with operation_owned_connection(db):
+                store.transition_dispatch_recovery_for_retry(
+                    session_id,
+                    assistant_message_id=inserted.assistant_message_id,
+                    new_attempt_id="attempt-2",
+                )
         except BaseException as exc:  # pragma: no cover - assertion reports it
             failures.append(exc)
 
     thread = Thread(target=transition)
     thread.start()
-    assert committed.wait(2)
-    eligibility = store.fork_eligibility(inserted.assistant_message_id)
-    assert eligibility.eligible is False
-    assert "changing" in eligibility.reason.lower()
-    release.set()
-    thread.join(2)
-    assert not thread.is_alive()
+    try:
+        assert committed.wait(2)
+        eligibility = store.fork_eligibility(inserted.assistant_message_id)
+        assert eligibility.eligible is False
+        assert "changing" in eligibility.reason.lower()
+    finally:
+        release.set()
+        thread.join(2)
+        assert not thread.is_alive()
     assert failures == []
     assert session_id not in store._fork_source_transitions
 
@@ -1781,14 +1788,13 @@ def test_dispatch_reconcile_read_apply_is_atomic_with_new_durable_publish(
 
     def reconcile_runtime() -> None:
         try:
-            store._hydrate_dispatch_recovery(session_id, conversation_id)
+            with operation_owned_connection(db):
+                store._hydrate_dispatch_recovery(session_id, conversation_id)
         except BaseException as exc:
             hydration_failure.append(exc)
 
     hydration = Thread(target=reconcile_runtime)
     hydration.start()
-    assert read_done.wait(5)
-    second = _start(repository, _insert(db, repository, acceptance))
     publish_started = Event()
     publish_done = Event()
     publish_failure: list[BaseException] = []
@@ -1804,16 +1810,29 @@ def test_dispatch_reconcile_read_apply_is_atomic_with_new_durable_publish(
         finally:
             publish_done.set()
 
-    publisher = Thread(target=publish_new_owner)
-    publisher.start()
-    assert publish_started.wait(5)
-    assert not publish_done.wait(0.1)
-    release_read.set()
-    hydration.join(5)
-    publisher.join(5)
-
-    assert not hydration.is_alive()
-    assert not publisher.is_alive()
+    publisher = None
+    try:
+        assert read_done.wait(5)
+        second = _start(repository, _insert(db, repository, acceptance))
+        publisher = Thread(target=publish_new_owner)
+        publisher.start()
+        assert publish_started.wait(5)
+        assert not publish_done.wait(0.1)
+    finally:
+        release_read.set()
+        join_failures = []
+        for worker in (hydration, publisher):
+            if worker is None:
+                continue
+            try:
+                worker.join(5)
+                assert not worker.is_alive(), "Recovery test worker did not retire"
+            except Exception as exc:  # noqa: BLE001 - attempt every started worker before reporting
+                join_failures.append(exc)
+        if len(join_failures) == 1:
+            raise join_failures[0]
+        if join_failures:
+            raise ExceptionGroup("Recovery test thread cleanup failed", join_failures)
     assert not hydration_failure
     assert not publish_failure
     token = store.begin_generation_attempt(assistant.id)

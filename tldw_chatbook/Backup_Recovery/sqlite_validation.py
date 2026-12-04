@@ -1550,6 +1550,11 @@ def _check(connection, owner, policy, restrictions):
             issues = checker(connection)
             if issues:
                 return issues, None
+        if owner.owner_id == "personal_context.repository":
+            from .purge_preservation import canonical_purge_issue
+
+            if issue := canonical_purge_issue(connection):
+                return (issue,), None
         if restrictions.expired():
             raise ValueError("sqlite_resource_limit")
         if owner.owner_id == "db.agent_runs":

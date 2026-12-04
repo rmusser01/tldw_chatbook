@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 
-from tldw_chatbook.Widgets.Settings_Widgets.personal_context_link_modal import (
-    PersonalContextLinkModal,
-    PersonalContextLinkReviewResult,
-)
+from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Personal_Context import link_key_custody
 from tldw_chatbook.Personal_Context import link_service as link_service_module
 from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
-from tldw_chatbook.app import TldwCli
+from tldw_chatbook.Personal_Context.service import PersonalContextService
+from tldw_chatbook.Sync_Interop.local_first_sync_service import LocalFirstSyncService
+from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 from tldw_chatbook.tldw_api.exceptions import (
     APIResponseError,
     PersonalContextBootstrapAttentionError,
@@ -24,7 +24,10 @@ from tldw_chatbook.tldw_api.sync_schemas import (
     SyncPersonalContextQuotaAttention,
     SyncPersonalContextSchemaAttention,
 )
-
+from tldw_chatbook.Widgets.Settings_Widgets.personal_context_link_modal import (
+    PersonalContextLinkModal,
+    PersonalContextLinkReviewResult,
+)
 
 ATTENTIONS = (
     SyncPersonalContextSchemaAttention(
@@ -45,6 +48,40 @@ ATTENTIONS = (
         current_purge_generation=5,
     ),
 )
+
+
+@pytest.fixture(autouse=True)
+def isolate_fake_app_protocol_tests(monkeypatch):
+    """UI doubles isolate protocol; genuine services always use real admission."""
+
+    real_operation = link_service_module.link_custody_operation
+    real_recovery = link_service_module.staged_link_recovery_operation
+
+    @contextmanager
+    def operation(profile, state_repository, state, **kwargs):
+        if isinstance(profile, PersonalContextService):
+            with real_operation(profile, state_repository, state, **kwargs) as current:
+                yield current
+        else:
+            yield (
+                state
+                if state is not None
+                else state_repository.get_personal_context_link_state(
+                    server_profile_id=kwargs["server_profile_id"],
+                    authenticated_principal_id=kwargs["authenticated_principal_id"],
+                )
+            )
+
+    @contextmanager
+    def recovery(db_path, state_repository, state, **kwargs):
+        if isinstance(state_repository, SyncStateRepository):
+            with real_recovery(db_path, state_repository, state, **kwargs):
+                yield
+        else:
+            yield
+
+    monkeypatch.setattr(link_service_module, "link_custody_operation", operation)
+    monkeypatch.setattr(link_service_module, "staged_link_recovery_operation", recovery)
 
 
 class _StateRepository:
@@ -182,7 +219,12 @@ async def test_app_keeps_malformed_bootstrap_attention_out_of_the_review_surface
 @pytest.mark.asyncio
 async def test_app_abandons_restarted_apply_when_staged_key_is_unavailable(
     monkeypatch,
+    tmp_path,
 ) -> None:
+    monkeypatch.setattr(
+        "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path",
+        lambda: tmp_path / "profile.db",
+    )
     existing = {
         "state": "applying",
         "server_profile_id": "server-config-1",
@@ -249,7 +291,12 @@ async def test_app_abandons_restarted_apply_when_staged_key_is_unavailable(
 @pytest.mark.asyncio
 async def test_app_does_not_replan_when_interrupted_apply_is_not_proven_uncommitted(
     monkeypatch,
+    tmp_path,
 ) -> None:
+    monkeypatch.setattr(
+        "tldw_chatbook.Personal_Context.paths.get_personal_context_db_path",
+        lambda: tmp_path / "profile.db",
+    )
     existing = {
         "state": "applying",
         "server_profile_id": "server-config-1",
@@ -380,12 +427,14 @@ def test_lazy_runtime_retries_complete_cleanup_before_enabling_sync(monkeypatch)
     app = SimpleNamespace(
         sync_state_repository=CompleteStateRepository(),
         sync_v2_dataset_keys={},
-        local_first_sync_service=SimpleNamespace(
-            personal_context_outbox_dispatcher=None,
-            personal_context_service=None,
+        local_first_sync_service=LocalFirstSyncService(
+            server_service=None,
+            state_repository=None,
+            local_store=None,
         ),
         get_personal_context_service=lambda **_kwargs: ReadyProfile(),
     )
+    app.sync_v2_dataset_keys = app.local_first_sync_service.dataset_keys
 
     with pytest.raises(ProfileLockedError, match="transient cleanup failure"):
         TldwCli._load_personal_context_sync_runtime(
@@ -428,12 +477,14 @@ def test_lazy_runtime_repairs_exact_v7_complete_marker_before_enabling_sync(
 ) -> None:
     from tldw_profile_core import ProfileManifest, ProfileScope, ScopeKind
 
+    from Tests.Personal_Context.installation import (
+        ProvisionedPersonalContextRepository as PersonalContextRepository,
+    )
     from tldw_chatbook.Personal_Context.key_protector import (
         InMemoryProfileKeyProtector,
     )
-    from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+    from tldw_chatbook.Personal_Context.repository import _canonical_purge_triggers
     from tldw_chatbook.Personal_Context.service import PersonalContextService
-    from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 
     now = "2026-08-31T12:00:00.000Z"
     protector = InMemoryProfileKeyProtector()
@@ -458,6 +509,11 @@ def test_lazy_runtime_repairs_exact_v7_complete_marker_before_enabling_sync(
         ),
     )
     with sqlite3.connect(profile_db) as connection:
+        # Simulate actual v7, not current tables with a downgraded schema marker.
+        for name in _canonical_purge_triggers():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE canonical_key_custody")
         connection.execute(
             "INSERT INTO first_link_freeze VALUES (1, ?, ?, ?, ?, ?, ?)",
             (
@@ -493,7 +549,7 @@ def test_lazy_runtime_repairs_exact_v7_complete_marker_before_enabling_sync(
     profile = PersonalContextService(
         PersonalContextRepository(profile_db, key_protector=protector)
     )
-    state = SyncStateRepository(tmp_path / "sync.db")
+    state = profile._repo()._lifecycle.state_repository
     state.set_personal_context_link_state(
         server_profile_id="server-config-1",
         authenticated_principal_id="user-1",
@@ -561,12 +617,14 @@ def test_lazy_runtime_repairs_exact_v7_complete_marker_before_enabling_sync(
     app = SimpleNamespace(
         sync_state_repository=state,
         sync_v2_dataset_keys={},
-        local_first_sync_service=SimpleNamespace(
-            personal_context_outbox_dispatcher=None,
-            personal_context_service=None,
+        local_first_sync_service=LocalFirstSyncService(
+            server_service=None,
+            state_repository=None,
+            local_store=None,
         ),
         get_personal_context_service=lambda **_kwargs: profile,
     )
+    app.sync_v2_dataset_keys = app.local_first_sync_service.dataset_keys
 
     if not succeeds:
         with pytest.raises(ValueError, match="staged_integrity_key_binding_mismatch"):
@@ -649,12 +707,14 @@ def test_lazy_runtime_rejects_different_freeze_owner_before_custody_cleanup(
     app = SimpleNamespace(
         sync_state_repository=CompleteStateRepository(),
         sync_v2_dataset_keys={},
-        local_first_sync_service=SimpleNamespace(
-            personal_context_outbox_dispatcher=None,
-            personal_context_service=None,
+        local_first_sync_service=LocalFirstSyncService(
+            server_service=None,
+            state_repository=None,
+            local_store=None,
         ),
         get_personal_context_service=lambda **_kwargs: WrongOwnerProfile(),
     )
+    app.sync_v2_dataset_keys = app.local_first_sync_service.dataset_keys
 
     with pytest.raises(ValueError, match="personal_context_link_cleanup_mismatch"):
         TldwCli._load_personal_context_sync_runtime(

@@ -40,11 +40,21 @@ NATIVE_PROFILE_CONSUMERS = (
         ("bootstrap_personal_context_service",),
     ),
     NativeProfileConsumer(
+        "repository._assert_dispatch_identity", "repository", ("_assert_dispatch_identity",)
+    ),
+    NativeProfileConsumer(
+        "repository._assert_dispatch_records", "repository", ("_assert_dispatch_records",)
+    ),
+    NativeProfileConsumer(
         "repository._authenticate_keys", "repository", ("_authenticate_keys",)
     ),
     NativeProfileConsumer(
         "repository._commit_local_body", "repository", ("_commit_local_body",)
     ),
+    NativeProfileConsumer(
+        "repository._dispatch_local_body", "repository", ("_dispatch_local_body",)
+    ),
+    NativeProfileConsumer("repository._dispatch_scope", "repository", ("_dispatch_scope",)),
     NativeProfileConsumer(
         "repository._expire_due_proposals_in_connection",
         "repository",

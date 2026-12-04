@@ -354,14 +354,16 @@ async def _persist_console_settings_components_locked(
             else:
                 written.discard(generation)
                 snapshot = host.snapshot_from_session_settings(current.settings)
+                source = self.persistence
                 writer = getattr(
-                    self.persistence,
+                    source,
                     "update_conversation_generation_settings",
                     None,
                 )
                 try:
                     result = (
-                        await host.asyncio.to_thread(
+                        await host.run_owned_db_call(
+                            self._original_persistence_database(source),
                             writer,
                             conversation_id=drain.persisted_conversation_id,
                             snapshot=snapshot,
@@ -464,14 +466,22 @@ async def _persist_console_settings_components_locked(
             else:
                 written.discard(context)
                 overrides = current.context_policy_overrides
+                source = self.persistence
                 writer = getattr(
-                    self.persistence,
+                    source,
                     "update_conversation_context_policy",
                     None,
                 )
+                database = self._original_persistence_database(source)
+                if database is not None and (
+                    getattr(getattr(source, "context_repository", None), "db", None)
+                    is not database
+                ):
+                    database = None
                 try:
                     result = (
-                        await host.asyncio.to_thread(
+                        await host.run_owned_db_call(
+                            database,
                             writer,
                             conversation_id=drain.persisted_conversation_id,
                             overrides=overrides,

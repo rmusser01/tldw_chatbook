@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from Tests.fixtures.console_durable_resources import owned_console_databases  # noqa: F401
 
 
 from Tests.Chat.console_close_helpers import close_controller_session

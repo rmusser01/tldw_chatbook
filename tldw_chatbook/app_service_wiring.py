@@ -3114,10 +3114,13 @@ class ServiceWiringMixin(
             server_service=self.server_text2sql_service,
             policy_enforcer=self.service_policy_enforcer,
         )
+        from .Personal_Context.link_key_custody import sign_existing_device_purge_ack
+
         self.server_sync_service = ServerSyncService.from_server_context_provider(
             self.server_context_provider,
             policy_enforcer=self.service_policy_enforcer,
             state_repository=self.sync_state_repository,
+            purge_ack_signer=sign_existing_device_purge_ack,
         )
         self.sync_scope_service = SyncScopeService(
             server_service=self.server_sync_service,
@@ -3139,6 +3142,7 @@ class ServiceWiringMixin(
             # leaves the device, from the ChaChaNotes database.
             note_exists=self._sync_v2_note_ids_present,
         )
+        self._capture_personal_context_purge_sync_sources()
         self.sync_restore_service = SyncRestoreService(
             server_service=self.server_sync_service,
             local_store=getattr(self, "sync_v2_local_store", None),

@@ -35,7 +35,11 @@ def _capabilities(**personal_context_overrides: object) -> dict[str, object]:
     return {
         "domains": domains,
         "operations": {
-            domain: ["upsert", "tombstone"] for domain in domains
+            "personal_context.manifest": ["upsert"],
+            "personal_context.scope": ["upsert"],
+            "personal_context.record": ["upsert", "tombstone"],
+            "personal_context.proposal": ["upsert"],
+            "personal_context.purge": ["tombstone"],
         },
         "supported_adapter_versions": {domain: [1] for domain in domains},
         "writable_adapter_versions": {domain: [1] for domain in domains},
@@ -55,6 +59,16 @@ def test_complete_personal_context_capability_enables_read_and_write() -> None:
     assert report.negotiated_schema_version == 1
 
 
+def test_server_domain_operations_support_read_only_bootstrap() -> None:
+    payload = _capabilities()
+    payload["writable_adapter_versions"] = {}
+    capabilities = SyncV2CapabilitiesResponse.model_validate(payload)
+
+    report = personal_context_sync_readiness(capabilities, require_writable=False)
+
+    assert report.read_enabled and report.write_enabled and not report.blockers
+
+
 def test_personal_context_link_requires_complete_domain_set() -> None:
     payload = _capabilities()
     payload["domains"] = list(PERSONAL_CONTEXT_SYNC_DOMAINS[:-1])
@@ -69,18 +83,30 @@ def test_personal_context_link_requires_complete_domain_set() -> None:
     )
 
 
-def test_personal_context_requires_exact_operations_for_every_domain() -> None:
+@pytest.mark.parametrize(
+    ("domain", "operation"),
+    [
+        ("personal_context.manifest", "upsert"),
+        ("personal_context.scope", "upsert"),
+        ("personal_context.record", "upsert"),
+        ("personal_context.record", "tombstone"),
+        ("personal_context.proposal", "upsert"),
+        ("personal_context.purge", "tombstone"),
+    ],
+)
+def test_personal_context_requires_each_domain_operation(
+    domain: str, operation: str
+) -> None:
     payload = _capabilities()
-    payload["operations"]["personal_context.record"] = ["upsert"]
+    payload["operations"][domain].remove(operation)
 
     report = personal_context_sync_readiness(
         SyncV2CapabilitiesResponse.model_validate(payload)
     )
 
+    assert report.read_enabled is False
     assert report.write_enabled is False
-    assert report.blockers == (
-        "personal_context_operations_incompatible:personal_context.record",
-    )
+    assert report.blockers == (f"personal_context_operations_incompatible:{domain}",)
 
 
 def test_personal_context_requires_supported_adapter_v1_for_reads() -> None:

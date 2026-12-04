@@ -7,6 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Agents.agent_models import (
     SPAWN_TOOL_NAME,
@@ -35,7 +38,6 @@ from tldw_chatbook.Personal_Context.context_service import ProfileContextSnapsho
 from tldw_chatbook.Personal_Context.key_protector import (
     InMemoryProfileKeyProtector,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
 from tldw_chatbook.Personal_Context.runtime_policy import AgentAuthority
 from tldw_chatbook.Personal_Context.service import PersonalContextService
 

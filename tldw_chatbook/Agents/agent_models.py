@@ -37,6 +37,9 @@ from pydantic import ValidationError as PydanticValidationError
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
+    from tldw_chatbook.Personal_Context.purge_models import (
+        PersonalContextDispatchReference,
+    )
 
     from .code_review_models import ReviewRunBinding
     from .fallback_chain import FallbackCandidate
@@ -1303,6 +1306,9 @@ class AgentConfig:
     review_binding: ReviewRunBinding | None = field(default=None, kw_only=True)
     workspace_context_note: str = ""
     personal_context_block: str = ""
+    personal_context_dispatch_reference: PersonalContextDispatchReference | None = (
+        field(default=None, kw_only=True, repr=False)
+    )
     response_reserve_tokens: int = 2048
     # ADR-344 (TASK-32477 Task 6): the spawn resolver's target for THIS run.
     # Both stay empty for a primary; ``AgentRunTools.spawn`` fills

@@ -14,7 +14,9 @@ from tldw_chatbook.Agents.profile_tool_provider import (
 )
 from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
 from tldw_chatbook.Personal_Context.proposal_service import ProfileProposalQuota
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.runtime_policy import AgentAuthority
 from tldw_chatbook.Personal_Context.service import PersonalContextService
 

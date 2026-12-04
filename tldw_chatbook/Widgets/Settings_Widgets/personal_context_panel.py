@@ -45,6 +45,7 @@ from ...Personal_Context.recovery import (
 )
 from ...Personal_Context.repository_keys import AMBIGUOUS_SCOPES, REBUILT_SCOPE_RECORDS
 from ...Personal_Context.runtime_policy import AgentAuthority
+from ...Personal_Context.purge_settings import PurgeSettingsControls
 from ...Personal_Context.service import (
     PersonalContextService,
     PersonalContextSettingsSnapshot,
@@ -304,6 +305,10 @@ class PersonalContextSettingsPanel(Vertical):
     selected_deleted_record_id = reactive("", recompose=True)
     selected_scope_id = reactive(_ALL_SCOPES, recompose=True)
     interview_mode = reactive("fixed", recompose=True)
+    purge_controls: reactive[PurgeSettingsControls | None] = reactive(
+        None, recompose=True
+    )
+    purge_busy = reactive(False, recompose=True)
 
     def __init__(
         self,
@@ -311,6 +316,7 @@ class PersonalContextSettingsPanel(Vertical):
         interview_launcher: Callable[[str, str, str], Any] | None = None,
         link_launcher: Callable[[], Any] | None = None,
         *,
+        purge_launcher: Callable[[Any, str], Any] | None = None,
         current_service_getter: Callable[[], PersonalContextService | None]
         | None = None,
         **kwargs: Any,
@@ -332,17 +338,61 @@ class PersonalContextSettingsPanel(Vertical):
         )
         self._interview_launcher = interview_launcher
         self._link_launcher = link_launcher
+        self._purge_launcher = purge_launcher
+        self._purge_visit = object()
+        self._purge_workers = set()
+        self._purge_operation = "status"
         self._load_generation = 0
         self._proposal_review: PersonalContextProposalReviewModal | None = None
         self._restore_review: str | None = None
         self._damaged: dict[str, int] = {}
 
     def on_mount(self) -> None:
+        self._purge_visit = object()
+        self.purge_busy = False
+        self.purge_controls = None
+        self._launch_purge("status")
         self.load_records(retry_locked=True)
 
     def on_unmount(self) -> None:
+        self._purge_visit = object()
         self._load_generation += 1
         self._invalidate_provenance()
+        for worker in self._purge_workers:
+            worker.cancel()
+        self._purge_workers.clear()
+
+    def _launch_purge(self, action: str) -> None:
+        if self._purge_launcher is not None:
+            self._purge_launcher(self, action)
+
+    def apply_purge_controls(self, controls: PurgeSettingsControls) -> None:
+        """Accept only the bounded projection, never profile or credential data."""
+        if not isinstance(controls, PurgeSettingsControls):
+            raise TypeError("personal_context_purge_controls_invalid")
+        self.purge_controls = controls
+        self._refresh_settings_shortcuts()
+
+    def apply_purge_result(self, controls: PurgeSettingsControls) -> None:
+        """Apply a current finite worker's bounded completion projection."""
+        self.apply_purge_controls(controls)
+
+    @property
+    def profile_actions_available(self) -> bool:
+        """Refuse cached actions while local control proof is pending/unavailable."""
+        return self._purge_launcher is None or (
+            not self.purge_busy
+            and self.purge_controls is not None
+            and self.purge_controls.result.state == "no_barrier"
+        )
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in {"add_record", "edit_record", "delete_record", "export_profile"}:
+            return self.profile_actions_available
+        return True
+
+    def watch_purge_busy(self) -> None:
+        self._refresh_settings_shortcuts()
 
     def _invalidate_provenance(self) -> None:
         for detail in self.query(PersonalContextProvenanceDetails):
@@ -494,6 +544,42 @@ class PersonalContextSettingsPanel(Vertical):
 
     def _compose_contents(self) -> ComposeResult:
         yield Static("My Profile", classes="destination-section settings-column-title")
+        controls = self.purge_controls
+        if self._purge_launcher is not None:
+            if self.purge_busy or controls is None:
+                yield Static(
+                    {
+                        "status": "Loading server-deletion status...",
+                        "check": "Checking server deletion...",
+                        "finish": "Finishing server deletion...",
+                    }[self._purge_operation]
+                    if self.purge_busy
+                    else "Server-deletion status is unavailable. Try again.",
+                    classes="settings-inline-guidance",
+                )
+                if not self.purge_busy:
+                    yield Button("Try again", id="personal-context-reload")
+                return
+            state = controls.result.state
+            if state != "no_barrier":
+                copy = {
+                    "retry_required": "Server deletion is pending. Profile content remains unavailable.",
+                    "acknowledged": "Server deletion has been acknowledged. This profile remains removed.",
+                    "attention_required": "Server deletion could not be verified. Check secure storage and the active server, then try again.",
+                }
+                yield Static(copy[state], classes="settings-inline-guidance")
+            if controls.action is not None:
+                command = controls.action
+                yield Button(
+                    "Check server deletion"
+                    if command == "check"
+                    else "Finish server deletion",
+                    id=f"personal-context-{command}-server-deletion",
+                    variant="primary",
+                )
+            if state != "no_barrier":
+                yield Button("Try again", id="personal-context-reload")
+                return
         if self.load_failed:
             yield Static(
                 "Error", id="personal-context-status", classes="settings-status-badge"
@@ -864,7 +950,7 @@ class PersonalContextSettingsPanel(Vertical):
         """Return only profile shortcuts that work in the current panel state."""
 
         snapshot = self.snapshot
-        if self.load_failed or snapshot is None:
+        if not self.profile_actions_available or self.load_failed or snapshot is None:
             return ()
         if snapshot.status.state not in {
             ProfileOperationalState.READY,
@@ -1015,7 +1101,7 @@ class PersonalContextSettingsPanel(Vertical):
                 yield Button("Save", id="personal-context-save", variant="primary")
                 yield Button("Cancel", id="personal-context-cancel")
 
-    def _control_view_state(self) -> tuple[str, str, str, str, str, bool]:
+    def _control_view_state(self) -> tuple[object, ...]:
         """Return the local state used to compose indexed rows and actions."""
         return (
             self.editor_mode,
@@ -1024,6 +1110,8 @@ class PersonalContextSettingsPanel(Vertical):
             self.selected_scope_id,
             self.interview_mode,
             self.load_failed,
+            self.purge_busy,
+            self.purge_controls,
         )
 
     def _rendered_control_is_current(self, control: Button | Select) -> bool:
@@ -1046,8 +1134,23 @@ class PersonalContextSettingsPanel(Vertical):
         event.stop()
         if not self._rendered_control_is_current(event.button):
             return
+        if (
+            button_id
+            not in {
+                "personal-context-reload",
+                "personal-context-check-server-deletion",
+                "personal-context-finish-server-deletion",
+            }
+            and not self.profile_actions_available
+        ):
+            return
         if button_id == "personal-context-reload":
+            self._launch_purge("status")
             self.load_records(retry_locked=True)
+        elif button_id == "personal-context-check-server-deletion":
+            self._launch_purge("check")
+        elif button_id == "personal-context-finish-server-deletion":
+            self._launch_purge("finish")
         elif button_id == "personal-context-runtime":
             self._toggle_runtime()
         elif button_id == "personal-context-add":
@@ -1571,6 +1674,8 @@ class PersonalContextSettingsPanel(Vertical):
         close_editor: bool = False,
         reload_removed_on_failure: bool = False,
     ) -> None:
+        if not self.profile_actions_available:
+            return
         self._invalidate_provenance()
         self.run_worker(
             lambda: self._perform_mutation(

@@ -19,18 +19,16 @@ from tldw_profile_core import (
 )
 from tldw_profile_core.models import ActorType
 
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
 from tldw_chatbook.Personal_Context.reconciliation import _snapshot_token
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
 from tldw_chatbook.Personal_Context.service import PersonalContextService
 from tldw_chatbook.Personal_Context.sync_outbox import ProfileSyncOutbox
-from tldw_chatbook.Sync_Interop.personal_context_adapter import (
-    PersonalContextSyncAdapter,
-)
 from tldw_chatbook.Sync_Interop.personal_context_dispatcher import (
     PersonalContextOutboxDispatcher,
 )
-from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 from tldw_chatbook.tldw_api import SyncV2Envelope
 
 NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
@@ -61,7 +59,7 @@ def _dependencies(tmp_path, *, link_complete: bool = True):
     )
     service.create_profile()
     profile_outbox = ProfileSyncOutbox(profile_repository)
-    sync_repository = SyncStateRepository(tmp_path / "sync.db")
+    sync_repository = profile_repository._lifecycle.state_repository
     if link_complete:
         sync_repository.set_personal_context_link_state(
             server_profile_id=SCOPE["server_profile_id"],
@@ -89,10 +87,7 @@ def _dependencies(tmp_path, *, link_complete: bool = True):
             dataset_id=SCOPE["dataset_id"],
             dataset_cursors={"sync_v2": "cursor-confirmed"},
         )
-    adapter = PersonalContextSyncAdapter(
-        integrity_key=b"i" * 32,
-        integrity_key_id="pc-key-1",
-    )
+    adapter = service.build_personal_context_sync_adapter("pc-key-1")
     return profile_outbox, sync_repository, adapter, service
 
 
@@ -453,9 +448,11 @@ def test_successful_dispatch_keeps_profile_canary_encrypted_in_sync_state(
     assert restored.payload["payload"]["value"] == "SYNC-STAGING-PLAINTEXT-CANARY-9f61"
     durable = b"".join(
         path.read_bytes()
-        for path in tmp_path.iterdir()
-        if path.name.startswith("sync.db")
+        for path in sync_repository.db_path.parent.glob(
+            f"{sync_repository.db_path.name}*"
+        )
     )
+    assert durable
     assert b"SYNC-STAGING-PLAINTEXT-CANARY-9f61" not in durable
 
 

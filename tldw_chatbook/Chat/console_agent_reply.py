@@ -652,6 +652,14 @@ async def _run_agent_reply(
         profile_context_service = await self._personal_context_builder(
             personal_context_service
         )
+        canonical_repository = None
+        if personal_context_service is not None:
+            from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
+
+            try:
+                canonical_repository = personal_context_service._repo()
+            except ProfileLockedError:
+                pass
         trusted_profile_user_message = None
         if trusted_profile_user_message_id is not None:
             try:
@@ -960,6 +968,7 @@ async def _run_agent_reply(
             trace_request=trace_request,
             _generation_handoff=_generation_handoff,
             profile_context_service=profile_context_service,
+            canonical_repository=canonical_repository,
         )
         # The submit may stop before this wrapper's native call returns.
         # Its existing maintenance owner observes late wrapper failures too.

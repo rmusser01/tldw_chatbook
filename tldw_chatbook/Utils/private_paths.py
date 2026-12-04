@@ -66,6 +66,9 @@ class PrivatePathResult:
         offender_mode: Diagnostics-only ``stat.S_IMODE`` value of the
             refusing entry, when it was stat'd; lets callers reason about
             the write bits without parsing ``offender_detail``.
+        directory_identity: Native device/inode snapshot for an opt-in durable
+            directory walk. Callers must recheck it after subsequent work;
+            this value does not retain a live descriptor or grant authority.
     """
 
     lexical_path: Path
@@ -74,6 +77,7 @@ class PrivatePathResult:
     offender_path: Path | None = None
     offender_detail: str | None = None
     offender_mode: int | None = None
+    directory_identity: tuple[int, int] | None = None
 
     @property
     def verified_private(self) -> bool:
@@ -2351,12 +2355,21 @@ def unlink_private_file(
     path: PathInput,
     *,
     application_owned_directory: PathInput | None = None,
+    synchronize_parent: bool = False,
 ) -> bool:
-    """Delete one verified private regular file without following links."""
+    """Delete one verified private file, optionally confirming durable absence."""
 
     selected = lexical_path(path)
     _prepare_application_owned_parent(selected, application_owned_directory)
     if not _atomic_posix_guards_available():
+        if synchronize_parent:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="required_posix_guards_unavailable",
+                )
+            )
         try:
             with open_private_binary(selected):
                 pass
@@ -2368,14 +2381,18 @@ def unlink_private_file(
     try:
         parent_fd, leaf = _open_verified_parent(
             selected,
-            missing_leaf_allowed=False,
+            missing_leaf_allowed=synchronize_parent,
         )
     except FileNotFoundError:
+        if synchronize_parent:
+            raise
         return False
     try:
         try:
             target_stat = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
         except FileNotFoundError:
+            if synchronize_parent:
+                os.fsync(parent_fd)
             return False
         rejected = _classify_private_file_stat(
             target_stat,
@@ -2383,8 +2400,22 @@ def unlink_private_file(
         )
         if rejected is not None:
             raise PrivatePathError(PrivatePathResult(selected, rejected))
+        if synchronize_parent and stat.S_IMODE(target_stat.st_mode) & 0o077:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="file_not_private",
+                )
+            )
         os.unlink(leaf, dir_fd=parent_fd)
+        if synchronize_parent:
+            os.fsync(parent_fd)
         return True
+    except OSError as exc:
+        if not synchronize_parent or isinstance(exc, PrivatePathError):
+            raise
+        raise _private_path_error_from_oserror(selected, exc) from None
     finally:
         os.close(parent_fd)
 
@@ -2545,10 +2576,15 @@ def secure_private_directory(
     *,
     create: bool,
     application_owned: bool,
+    synchronize_parents: bool = False,
     _open: Callable[..., int] | None = None,
     _close: Callable[[int], None] | None = None,
 ) -> PrivatePathResult:
-    """Create or harden an application-owned directory."""
+    """Create or harden an application-owned directory.
+
+    Opt-in durability synchronizes every traversed child and its pinned parent,
+    including existing entries on retry. Unsupported durability fails closed.
+    """
 
     close = _close or _native_close
     open_options = {} if _open is None else {"_open": _open}
@@ -2561,6 +2597,14 @@ def secure_private_directory(
     if selected == Path(selected.anchor):
         raise ValueError("The filesystem root cannot be application-owned")
     if not _posix_guards_available():
+        if synchronize_parents:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="directory_durability_unavailable",
+                )
+            )
         if _WINDOWS_PLATFORM:
             if create:
                 selected.mkdir(parents=True, exist_ok=True)
@@ -2734,6 +2778,23 @@ def secure_private_directory(
                 if is_final and created_component:
                     created_final = True
 
+                if synchronize_parents:
+                    # Existing entries may be the result of an interrupted
+                    # earlier mkdir. Sync those too before admitting custody.
+                    os.fsync(next_fd)
+                    os.fsync(current_fd)
+                    if not _same_identity(
+                        os.fstat(next_fd),
+                        os.stat(component, dir_fd=current_fd, follow_symlinks=False),
+                    ):
+                        raise PrivatePathError(
+                            PrivatePathResult(
+                                selected,
+                                PrivatePathStatus.OPERATION_FAILED,
+                                reason="directory_publication_identity_changed",
+                            )
+                        )
+
                 old_fd = current_fd
                 current_fd = next_fd
                 transferred = True
@@ -2753,7 +2814,13 @@ def secure_private_directory(
                 else PrivatePathStatus.ALREADY_PRIVATE
             )
         )
-        return PrivatePathResult(selected, status)
+        return PrivatePathResult(
+            selected,
+            status,
+            directory_identity=(current_stat.st_dev, current_stat.st_ino)
+            if synchronize_parents
+            else None,
+        )
     except PrivatePathError:
         raise
     except OSError as exc:
@@ -2766,10 +2833,14 @@ def verify_trusted_directory(
     path: PathInput,
     *,
     allow_shared_sticky: bool,
+    synchronize_parents: bool = False,
     _close: Callable[[int], None] | None = None,
     _open: Callable[..., int] | None = None,
 ) -> PrivatePathResult:
     """Verify an existing lexical directory without creating or changing it.
+
+    Optional namespace synchronization checks durability without mkdir/chmod;
+    existing names alone do not prove a previous publication completed.
 
     Security intent — do not weaken this to make a test pass:
 
@@ -2804,6 +2875,14 @@ def verify_trusted_directory(
             raise RuntimeError("raw_source_helper_not_supported")
 
     if not _posix_guards_available():
+        if synchronize_parents:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="directory_durability_unavailable",
+                )
+            )
         if _WINDOWS_PLATFORM:
             if not selected.is_dir():
                 raise PrivatePathError(
@@ -2975,6 +3054,20 @@ def verify_trusted_directory(
                         )
                     )
 
+                if synchronize_parents:
+                    os.fsync(next_fd)
+                    os.fsync(current_fd)
+                    if not _trusted_directory_postcondition_holds(
+                        next_fd, current_fd, component, expected_identity=next_stat
+                    ):
+                        raise PrivatePathError(
+                            PrivatePathResult(
+                                selected,
+                                PrivatePathStatus.OPERATION_FAILED,
+                                reason="directory_publication_identity_changed",
+                            )
+                        )
+
                 old_fd = current_fd
                 current_fd = next_fd
                 transferred = True
@@ -2997,6 +3090,9 @@ def verify_trusted_directory(
             selected,
             PrivatePathStatus.TRUSTED_DIRECTORY,
             reason="trusted_existing_directory",
+            directory_identity=(current_stat.st_dev, current_stat.st_ino)
+            if synchronize_parents
+            else None,
         )
     except PrivatePathError:
         raise

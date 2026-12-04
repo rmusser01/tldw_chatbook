@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Annotated, Any, Literal
 
@@ -657,6 +658,9 @@ class SyncPersonalContextBootstrapResponse(BaseModel):
     integrity_key_id: str = Field(..., min_length=1, max_length=256)
     key_record_id: str = Field(..., min_length=1, max_length=512)
     wrapped_key_blob: str = Field(..., min_length=1, max_length=16_384)
+    # v0 permits null placeholders, not populated v1 receipts or proofs.
+    activation: None = None
+    personal_context_exchange: None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -949,6 +953,218 @@ class SyncV2Envelope(BaseModel):
                 f"{disallowed_key_path} is not allowed in clear client_private_v1 sync envelopes"
             )
         return self
+
+
+_PurgeText = Annotated[StrictStr, Field(min_length=1, max_length=512)]
+_PurgePositive = Annotated[StrictInt, Field(ge=1)]
+_PurgeVersionOne = Annotated[StrictInt, Field(ge=1, le=1)]
+_PurgeCursor = Annotated[
+    StrictStr,
+    Field(
+        min_length=1,
+        max_length=32_768,
+        pattern=r"^(?:[0-9]+|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43})$",
+    ),
+]
+
+
+class _PurgeBody(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    schema_version: _PurgeVersionOne
+    profile_id: _PurgeText
+    purge_generation: _PurgePositive
+
+
+class _PurgePublication(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    role: Literal["home_authority"]
+    publication_batch_id: Annotated[StrictStr, Field(min_length=16, max_length=128)]
+    profile_publication_sequence: _PurgePositive
+    batch_ordinal: Annotated[StrictInt, Field(ge=0)]
+    batch_size: Annotated[StrictInt, Field(ge=1, le=100)]
+
+    @model_validator(mode="after")
+    def _ordinal_in_batch(self) -> _PurgePublication:
+        if self.batch_ordinal >= self.batch_size:
+            raise ValueError("personal_context_purge_publication_invalid")
+        return self
+
+
+class _PurgeRouting(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore", frozen=True)
+    integrity_key_id: _PurgeText
+    profile_id: _PurgeText
+    purge_generation: _PurgePositive
+    personal_context_authority: _PurgePublication
+    authority_envelope_tag: (
+        Annotated[StrictStr, Field(pattern=r"^hmac-sha256-v1:[0-9a-f]{64}$")] | None
+    ) = None
+
+
+class _PurgeEncryption(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    policy: Literal["server_trusted_v1"]
+
+
+class PersonalContextPurgeWireEnvelope(BaseModel):
+    """Raw, strict purge-only wire data, never an ordinary envelope round-trip."""
+
+    model_config = ConfigDict(
+        strict=True, extra="ignore", frozen=True, hide_input_in_errors=True
+    )
+    envelope_id: _PurgeText
+    client_envelope_id: _PurgeText
+    dataset_id: _PurgeText
+    domain: Literal["personal_context.purge"]
+    object_id: _PurgeText
+    entity_id: _PurgeText | None = None
+    parent_id: None = None
+    device_id: Literal["server-origin"]
+    operation: Literal["tombstone"]
+    deleted: StrictBool
+    adapter_version: _PurgeVersionOne
+    schema_version: _PurgeVersionOne
+    entity_version: _PurgePositive
+    object_revision: _PurgePositive
+    server_cursor: _PurgePositive
+    server_sequence: _PurgePositive | None = None
+    payload: _PurgeBody
+    payload_clear: _PurgeBody | None = None
+    payload_ciphertext: None = None
+    payload_hash: Annotated[StrictStr, Field(pattern=r"^hmac-sha256-v1:[0-9a-f]{64}$")]
+    payload_size_bytes: Annotated[StrictInt, Field(ge=1, le=16_384)]
+    routing_metadata: _PurgeRouting
+    authority: _PurgePublication | None = None
+    encryption_metadata: _PurgeEncryption
+    encryption_policy: Literal["server_trusted_v1"] = "server_trusted_v1"
+    apply_status: Literal["applied"]
+    applied_at: Annotated[StrictStr, Field(min_length=1, max_length=128)]
+    status: Literal["accepted"]
+    dependencies: Annotated[list[dict[str, Any]], Field(max_length=0)] = Field(
+        default_factory=list
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _cursor_alias(cls, value: Any) -> Any:
+        # Accept either real transport alias without losing raw type/equality.
+        if (
+            isinstance(value, dict)
+            and "server_cursor" not in value
+            and "server_sequence" in value
+        ):
+            return {**value, "server_cursor": value["server_sequence"]}
+        return value
+
+    @model_validator(mode="after")
+    def _exact_control_identity(self) -> PersonalContextPurgeWireEnvelope:
+        if not self.deleted or (
+            self.entity_id is not None and self.entity_id != self.object_id
+        ):
+            raise ValueError("personal_context_purge_identity_invalid")
+        if (
+            self.server_sequence is not None
+            and self.server_sequence != self.server_cursor
+        ):
+            raise ValueError("personal_context_purge_cursor_alias_mismatch")
+        if self.payload_clear is not None and self.payload_clear != self.payload:
+            raise ValueError("personal_context_purge_payload_alias_mismatch")
+        if (
+            self.authority is not None
+            and self.authority != self.routing_metadata.personal_context_authority
+        ):
+            raise ValueError("personal_context_purge_authority_alias_mismatch")
+        if (
+            self.object_id != self.payload.profile_id
+            or self.entity_version != self.payload.purge_generation
+            or self.routing_metadata.profile_id != self.payload.profile_id
+            or self.routing_metadata.purge_generation != self.payload.purge_generation
+        ):
+            raise ValueError("personal_context_purge_identity_invalid")
+        return self
+
+
+class PersonalContextPurgePullResponse(BaseModel):
+    """Control-only pull result, including retryable null-cursor fallback pages."""
+
+    model_config = ConfigDict(
+        strict=True, extra="ignore", frozen=True, hide_input_in_errors=True
+    )
+    dataset_id: _PurgeText
+    envelopes: Annotated[list[PersonalContextPurgeWireEnvelope], Field(max_length=100)]
+    next_cursor: _PurgeCursor | None
+    has_more: StrictBool
+
+
+class SyncV2PullRequest(BaseModel):
+    """Typed pull query; the purge client further restricts domain and echo scope."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    dataset_id: _PurgeText
+    device_id: _PurgeText
+    cursor: _PurgeCursor | None = None
+    domains: list[SyncV2Domain] | None = None
+    page_size: Annotated[StrictInt, Field(ge=1, le=100)] | None = None
+    include_own_changes: StrictBool = False
+
+
+class SyncDeviceDomainAckRequest(BaseModel):
+    """Adapter-versioned acknowledgment matching the server's ACK contract."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    domain: SyncV2Domain
+    through_server_sequence: Annotated[StrictInt, Field(ge=0)]
+    applied_at: Annotated[StrictStr, Field(min_length=1, max_length=128)]
+    adapter_version: Annotated[StrictInt, Field(ge=1)] = 1
+    idempotency_key: _PurgeText | None = None
+
+    @field_validator("applied_at")
+    @classmethod
+    def _canonical_ack_time(cls, value: str) -> str:
+        """Match the server's canonical UTC spelling for stable ACK retries."""
+
+        try:
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError("timezone_required")
+            return parsed.astimezone(UTC).isoformat()
+        except ValueError as exc:
+            raise ValueError("personal_context_purge_ack_timestamp_invalid") from exc
+
+
+class SyncDeviceDomainAckResponse(SyncDeviceDomainAckRequest):
+    """Stored acknowledgment identity returned by the server."""
+
+    dataset_id: _PurgeText
+    device_id: _PurgeText
+    updated_at: Annotated[StrictStr, Field(min_length=1, max_length=128)]
+
+
+class SyncDeviceAcknowledgmentsRequest(BaseModel):
+    """Dataset/device acknowledgment batch; purge transport sends no blobs."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    dataset_id: _PurgeText
+    device_id: _PurgeText
+    domain_acks: list[SyncDeviceDomainAckRequest] = Field(default_factory=list)
+    blob_acks: list[dict[str, Any]] = Field(default_factory=list)
+    blob_id_acks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SyncDeviceAcknowledgmentsResponse(BaseModel):
+    """Strict domain ACK confirmation; opaque blob metadata is never accepted by purge."""
+
+    model_config = ConfigDict(
+        strict=True, extra="forbid", frozen=True, hide_input_in_errors=True
+    )
+    dataset_id: _PurgeText
+    device_id: _PurgeText
+    domain_acks: dict[SyncV2Domain, SyncDeviceDomainAckResponse] = Field(
+        default_factory=dict
+    )
+    blob_acks: list[dict[str, Any]] = Field(default_factory=list)
+    version_acks: list[SyncDeviceDomainAckResponse] = Field(default_factory=list)
+    blob_id_acks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SyncV2PushRequest(BaseModel):

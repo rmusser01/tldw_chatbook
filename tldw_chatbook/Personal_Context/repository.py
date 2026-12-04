@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import hashlib
 import hmac
 import json
 import os
 import sqlite3
 import stat
+import threading
 import uuid
-from collections.abc import Iterator, Mapping
-from contextlib import closing, contextmanager, suppress
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import (
+    AbstractContextManager,
+    asynccontextmanager,
+    closing,
+    contextmanager,
+)
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import wraps
 from pathlib import Path
 from threading import local
 from typing import TYPE_CHECKING, Any
@@ -21,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from cryptography.exceptions import InvalidTag
 from pydantic import BaseModel, ValidationError
 from tldw_profile_core import (
+    AgentVisibility,
     ActorType,
     ProfileManifest,
     ProfileProposal,
@@ -45,6 +55,20 @@ from .key_protector import (
     ProfileKeyMaterial,
     ProfileKeyProtector,
     ProfileLockedError,
+    canonical_key_protector_id,
+)
+from .lifecycle import PersonalContextLifecycle, PersonalContextPurgeFenced
+from .purge_journal import PurgeJournalError, PurgeJournalVerifier
+from .purge_models import (
+    PURGE_JOURNAL_PHASES,
+    PersonalContextDispatchPolicy,
+    PersonalContextDispatchReference,
+    PersonalContextOwner,
+    PersonalContextPurgeCustodyTarget,
+    PersonalContextPurgeJournal,
+    PersonalContextPurgeReceipt,
+    canonical_key_reference_matches,
+    canonical_profile_key_reference,
 )
 from .repository_keys import RepositoryKeyCustody
 from .repository_models import QuarantineEntry
@@ -54,7 +78,7 @@ if TYPE_CHECKING:
     from .native_compatibility import ProfileCompatibilityView
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 11
 _ENVELOPE_SCHEMA_VERSION = 1
 _WRAP_NONCE_BYTES = 12
 _PEER_ENVELOPE = "chatbook-local-v1"
@@ -74,6 +98,81 @@ _PROFILE_CONTENT_TABLES = (
     "encrypted_objects",
     "quarantine",
 )
+_PURGE_CONTENT_TABLES = (
+    *_PROFILE_CONTENT_TABLES,
+    "first_link_freeze",
+    "first_link_rebaseline_commit",
+)
+_CANONICAL_PURGE_FENCE_SCHEMA = """
+    CREATE TABLE canonical_purge_fence (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        profile_id TEXT NOT NULL,
+        source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
+        target_generation INTEGER NOT NULL CHECK (target_generation > source_generation),
+        journal_identity TEXT NOT NULL
+    )
+    """
+_CANONICAL_KEY_CUSTODY_SCHEMA = """
+    CREATE TABLE canonical_key_custody (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        key_reference TEXT NOT NULL,
+        key_protector_id TEXT NOT NULL
+    )
+    """
+
+
+def _canonical_key_custody_triggers() -> dict[str, str]:
+    """Keep the installation's recorded address immutable, including REPLACE."""
+    # Identifiers and operations come only from the fixed enum below.
+    return {
+        f"canonical_key_custody_{operation.lower()}": (
+            f"CREATE TRIGGER canonical_key_custody_{operation.lower()} "  # nosec B608
+            f"BEFORE {operation} ON canonical_key_custody "
+            "WHEN EXISTS (SELECT 1 FROM canonical_key_custody) BEGIN "
+            "SELECT RAISE(ABORT, 'canonical_key_custody_invalid'); END"
+        )
+        for operation in ("INSERT", "UPDATE", "DELETE")
+    }
+
+
+def _canonical_purge_triggers() -> dict[str, str]:
+    """Keep baseline SQL writers fenced, including creation and first-link state."""
+
+    result = {}
+    # Identifiers below come only from the fixed canonical owner's table inventory.
+    for table in (*_PURGE_CONTENT_TABLES, "profile_meta"):
+        for operation in ("INSERT", "UPDATE"):
+            name = f"canonical_purge_{table}_{operation.lower()}"
+            predicate = "EXISTS (SELECT 1 FROM canonical_purge_fence)"
+            if table == "profile_meta" and operation == "UPDATE":
+                predicate += (
+                    " AND NOT EXISTS (SELECT 1 FROM canonical_purge_fence f "
+                    "WHERE OLD.profile_id = f.profile_id AND OLD.destroyed = 0 "
+                    "AND OLD.purge_generation = f.source_generation "
+                    "AND NEW.profile_id = f.profile_id AND NEW.destroyed = 1 "
+                    "AND NEW.purge_generation = f.target_generation "
+                    "AND NEW.current_manifest_version = '')"
+                )
+            result[name] = (
+                f"CREATE TRIGGER {name} BEFORE {operation} ON {table} "
+                f"WHEN {predicate} BEGIN "
+                "SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END"
+            )
+    for table, operation in (
+        ("profile_meta", "DELETE"),
+        ("canonical_purge_fence", "INSERT"),
+        ("canonical_purge_fence", "UPDATE"),
+        ("canonical_purge_fence", "DELETE"),
+    ):
+        name = f"canonical_purge_{table}_{operation.lower()}"
+        result[name] = (
+            f"CREATE TRIGGER {name} BEFORE {operation} ON {table} "  # nosec B608
+            "WHEN EXISTS (SELECT 1 FROM canonical_purge_fence) BEGIN "
+            "SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END"
+        )
+    return result
+
+
 _FIRST_LINK_WRITE_PLAN: ContextVar[str | None] = ContextVar(
     "personal_context_first_link_write_plan", default=None
 )
@@ -136,19 +235,240 @@ class AgentAuthorityFence:
     binding_required: bool
 
 
-def profile_presence_hint(db_path: str | os.PathLike[str]) -> bool:
+@dataclass(slots=True, repr=False)
+class _SyncDispatchOwner:
+    repository: PersonalContextRepository
+    reference: PersonalContextDispatchReference
+    initial: AbstractContextManager[None] | None
+    pid: int = field(default_factory=os.getpid)
+    live: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def assert_active(self) -> None:
+        if self.pid != os.getpid() or not self.live.is_set():
+            raise ProfileLockedError("canonical_dispatch_inactive")
+        if self.reference.records is None:
+            raise ProfileLockedError("canonical_dispatch_owner_invalid")
+
+    def close_initial(self) -> None:
+        with self.lock:
+            initial, self.initial = self.initial, None
+            if initial is not None:
+                try:
+                    initial.__exit__(None, None, None)
+                except BaseException:
+                    self.live.clear()
+                    raise
+
+
+_CURRENT_SYNC_DISPATCH: ContextVar[_SyncDispatchOwner | None] = ContextVar(
+    "personal_context_sync_dispatch", default=None
+)
+
+
+async def _settle_dispatch_worker(operation: Callable[..., Any], *args: Any) -> None:
+    work = asyncio.get_running_loop().run_in_executor(
+        None, contextvars.copy_context().run, operation, *args
+    )
+    cancellation = None
+    while not work.done():
+        try:
+            await asyncio.shield(work)
+        except asyncio.CancelledError as error:
+            cancellation = cancellation or error
+        except Exception:  # noqa: BLE001 - propagate settled failures below, preserving cancellation
+            break
+    if cancellation is not None:
+        # Native retirement/creator-owned SQL must settle before cancellation.
+        work.exception()
+        raise cancellation
+    work.result()
+
+
+@asynccontextmanager
+async def physical_dispatch() -> AsyncIterator[None]:
+    """Hand verified preparation ownership to fresh physical-request admission."""
+    owner = _CURRENT_SYNC_DISPATCH.get()
+    if owner is None:
+        yield
+        return
+    if type(owner) is not _SyncDispatchOwner:
+        raise ProfileLockedError("canonical_dispatch_owner_invalid")
+    owner.assert_active()
+    await _settle_dispatch_worker(owner.close_initial)
+    owner.assert_active()
+    async with owner.repository.dispatch(owner.reference):
+        owner.assert_active()
+        yield
+
+
+@contextmanager
+def _standalone_operation(
+    db_path: str | os.PathLike[str],
+    *,
+    receipt_passphrase_provider: Callable[[], str | None] | None = None,
+) -> Iterator[None]:
+    """Admit content-free recovery SQL without constructing a keyed owner."""
+
+    from .purge_registry import open_purge_registry
+
+    candidate = Path(db_path)
+    registry = open_purge_registry(
+        data_dir=candidate.absolute().parent,
+        canonical_db_path=candidate,
+        passphrase_provider=receipt_passphrase_provider,
+    )
+    owner = PersonalContextOwner(str(candidate), "repository-recovery")
+    with registry.lifecycle.mutation(owner):
+        registry.lifecycle.assert_admissible(owner)
+        yield
+
+
+def _require_unfenced_standalone_storage(connection: sqlite3.Connection) -> None:
+    schema = connection.execute(
+        "SELECT singleton, version FROM personal_context_schema"
+    ).fetchall()
+    if len(schema) != 1 or schema[0][0] != 1:
+        raise RepositorySchemaError("Personal Context schema marker is invalid.")
+    PersonalContextRepository._verify_storage_catalog(connection, schema[0][1])
+    if (
+        connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'canonical_purge_fence'"
+        ).fetchone()
+        and connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone()
+    ):
+        raise PersonalContextPurgeFenced()
+
+
+def _first_link_apply_recovery_state(
+    connection: sqlite3.Connection,
+    *,
+    plan_id: str,
+    target_profile_id: str,
+    target_integrity_key_id: str,
+    target_key_record_id: str,
+    target_purge_generation: int,
+) -> tuple[str, int | None]:
+    """Classify only metadata still owned by the current canonical generation."""
+
+    marker = connection.execute(
+        "SELECT * FROM first_link_rebaseline_commit WHERE singleton = 1"
+    ).fetchone()
+    freeze = connection.execute(
+        "SELECT * FROM first_link_freeze WHERE singleton = 1"
+    ).fetchone()
+    meta = connection.execute(
+        "SELECT profile_id, purge_generation, destroyed FROM profile_meta "
+        "WHERE singleton = 1"
+    ).fetchone()
+    versions = {
+        int(row["key_version"])
+        for row in connection.execute(
+            "SELECT DISTINCT key_version FROM encrypted_objects"
+        )
+    }
+    if (
+        meta is None
+        or meta["destroyed"] != 0
+        or (freeze is not None and freeze["plan_id"] != plan_id)
+    ):
+        return ("ambiguous", None)
+    if marker is not None:
+        exact = (
+            marker["plan_id"] == plan_id
+            and marker["target_profile_id"] == target_profile_id == meta["profile_id"]
+            and marker["target_integrity_key_id"] == target_integrity_key_id
+            and marker["target_key_record_id"] == target_key_record_id
+            and int(marker["target_purge_generation"])
+            == target_purge_generation
+            == int(meta["purge_generation"])
+            and int(marker["rebaseline_version"]) >= 1
+            and versions == {int(marker["rebaseline_version"])}
+        )
+        return (
+            ("committed", int(marker["rebaseline_version"]))
+            if exact
+            else ("ambiguous", None)
+        )
+    if (
+        freeze is not None
+        and freeze["source_profile_id"] is not None
+        and freeze["source_purge_generation"] is not None
+        and freeze["source_key_version"] is not None
+        and meta["profile_id"] == freeze["source_profile_id"]
+        and int(meta["purge_generation"]) == int(freeze["source_purge_generation"])
+        and versions == {int(freeze["source_key_version"])}
+    ):
+        return ("uncommitted", None)
+    return ("ambiguous", None)
+
+
+def first_link_apply_recovery_state_for_custody(
+    db_path: str | os.PathLike[str],
+    *,
+    plan_id: str,
+    target_profile_id: str,
+    target_integrity_key_id: str,
+    target_key_record_id: str,
+    target_purge_generation: int,
+    receipt_passphrase_provider: Callable[[], str | None] | None = None,
+) -> tuple[str, int | None]:
+    """Read existing canonical evidence before interrupted staged-key access."""
+
+    with _standalone_operation(
+        db_path, receipt_passphrase_provider=receipt_passphrase_provider
+    ):
+        try:
+            with closing(
+                connect_private_sqlite(
+                    "personal_context.repository",
+                    db_path,
+                    read_only=True,
+                    must_exist=True,
+                )
+            ) as connection:
+                connection.row_factory = sqlite3.Row
+                connection.execute("BEGIN")
+                _require_unfenced_standalone_storage(connection)
+                return _first_link_apply_recovery_state(
+                    connection,
+                    plan_id=plan_id,
+                    target_profile_id=target_profile_id,
+                    target_integrity_key_id=target_integrity_key_id,
+                    target_key_record_id=target_key_record_id,
+                    target_purge_generation=target_purge_generation,
+                )
+        except (
+            OSError, sqlite3.Error, TypeError, ValueError,
+            PurgeJournalError, RepositorySchemaError,
+        ):
+            raise ProfileLockedError("personal_context_link_recovery_stale") from None
+
+
+def profile_presence_hint(
+    db_path: str | os.PathLike[str],
+    *,
+    receipt_passphrase_provider: Callable[[], str | None] | None = None,
+) -> bool:
     """Read only content-free profile presence without creating or migrating."""
 
     candidate = Path(db_path)
     try:
         if not candidate.is_file():
             return False
-        with connect_private_sqlite(
-            "personal_context.repository",
-            candidate,
-            read_only=True,
-            must_exist=True,
-        ) as connection:
+        with (
+            _standalone_operation(
+                candidate, receipt_passphrase_provider=receipt_passphrase_provider
+            ),
+            closing(
+                connect_private_sqlite(
+                    "personal_context.repository",
+                    candidate,
+                    read_only=True,
+                    must_exist=True,
+                )
+            ) as connection,
+        ):
             table = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' "
                 "AND name = 'profile_meta'"
@@ -159,35 +479,47 @@ def profile_presence_hint(db_path: str | os.PathLike[str]) -> bool:
                 "SELECT destroyed FROM profile_meta WHERE singleton = 1"
             ).fetchone()
         return row is not None and row[0] == 0
-    except (OSError, sqlite3.Error, TypeError, ValueError):
+    except (OSError, sqlite3.Error, TypeError, ValueError, ProfileLockedError):
         return False
 
 
 def release_first_link_freeze_for_recovery(
-    db_path: str | os.PathLike[str], *, plan_id: str
+    db_path: str | os.PathLike[str],
+    *,
+    plan_id: str,
+    receipt_passphrase_provider: Callable[[], str | None] | None = None,
 ) -> bool:
     """Release one content-free freeze while encrypted profile access is locked."""
 
     candidate = Path(db_path)
     if not candidate.is_file():
         return False
-    with connect_private_sqlite(
-        "personal_context.repository",
-        candidate,
-        read_only=False,
-        must_exist=True,
-    ) as connection:
+    with (
+        _standalone_operation(
+            candidate, receipt_passphrase_provider=receipt_passphrase_provider
+        ),
+        closing(
+            connect_private_sqlite(
+                "personal_context.repository",
+                candidate,
+                read_only=False,
+                must_exist=True,
+            )
+        ) as connection,
+        connection,
+    ):
+        connection.execute("BEGIN IMMEDIATE")
         table = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'first_link_freeze'"
         ).fetchone()
         if table is None:
             return False
+        _require_unfenced_standalone_storage(connection)
         deleted = connection.execute(
             "DELETE FROM first_link_freeze WHERE singleton = 1 AND plan_id = ?",
             (plan_id,),
         )
-        connection.commit()
     return deleted.rowcount == 1
 
 
@@ -322,6 +654,10 @@ _SCHEMA_STATEMENTS = (
     """,
     _FIRST_LINK_REBASELINE_SCHEMA,
     "CREATE INDEX quarantine_object_idx ON quarantine(object_type, object_id, version_id)",
+    _CANONICAL_PURGE_FENCE_SCHEMA,
+    *_canonical_purge_triggers().values(),
+    _CANONICAL_KEY_CUSTODY_SCHEMA,
+    *_canonical_key_custody_triggers().values(),
 )
 
 
@@ -338,6 +674,19 @@ def _uuid(label: str) -> str:
     return f"{label}-{uuid.uuid4()}"
 
 
+def _admitted_operation(function: Callable[..., Any]) -> Callable[..., Any]:
+    """Keep one logical canonical call admitted through decryption and custody."""
+
+    @wraps(function)
+    def admitted(
+        repository: PersonalContextRepository, *args: Any, **kwargs: Any
+    ) -> Any:
+        with repository._operation():
+            return function(repository, *args, **kwargs)
+
+    return admitted
+
+
 class PersonalContextRepository(RepositoryKeyCustody):
     """Persist canonical profile objects as independently encrypted versions."""
 
@@ -348,6 +697,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
         key_protector: ProfileKeyProtector | None = None,
         recovery_integrity_key: bytes | None = None,
         expected_recovery_profile_id: str | None = None,
+        receipt_passphrase_provider: Callable[[], str | None] | None = None,
     ) -> None:
         if (recovery_integrity_key is None) != (expected_recovery_profile_id is None):
             raise ValueError("link_recovery_binding_incomplete")
@@ -362,62 +712,232 @@ class PersonalContextRepository(RepositoryKeyCustody):
             or len(expected_recovery_profile_id) > 512
         ):
             raise ValueError("link_recovery_profile_id_invalid")
-        self.db_path = Path(db_path)
-        self._profile_ref = (
-            "personal-context:"
-            + hashlib.sha256(os.fsencode(str(self.db_path.absolute()))).hexdigest()
-        )
-        self._protector = key_protector or self._or_marker(KeyringProfileKeyProtector)
+        selected_path = Path(db_path)
+        owner = PersonalContextOwner(str(selected_path), "repository-bootstrap")
+        self.db_path = Path(owner.canonical_db_path)
+        self._profile_ref = canonical_profile_key_reference(owner)
         self._keys: ProfileKeyMaterial | None = None
+        self._purge_recovery_only = False
+        self._bound_identity: tuple[str, int, int] | None = None
+        self._bound_account: str | None = None
+        self._owner_binding_ready = False
+        self._key_custody: tuple[str, str] | None = None
+        self._operation_local = threading.local()
         self._read_operation = local()
 
-        with self._transaction() as connection:
-            is_new = self._inspect_schema(connection)
-            if is_new:
-                if recovery_integrity_key is not None:
-                    raise ProfileLockedError("No interrupted profile link is present.")
-                self._initialize_schema(connection)
-        keys = protected_keys = account = None
-        if not is_new:
-            with self._transaction() as connection:
-                account, protected_keys, keys = self._open_keys(
-                    connection, recovery_integrity_key
+        from .purge_registry import open_purge_registry
+
+        self._purge_registry = open_purge_registry(
+            data_dir=selected_path.absolute().parent,
+            canonical_db_path=selected_path,
+            passphrase_provider=receipt_passphrase_provider,
+        )
+        self._lifecycle = self._purge_registry.lifecycle
+        self._owner = owner
+
+        with self._lifecycle.mutation(owner):
+            self._lifecycle.assert_admissible(owner)
+            self._protector = key_protector or self._or_marker(KeyringProfileKeyProtector)
+            self._protector_id = canonical_key_protector_id(
+                self._protector, canonical_db_path=self.db_path
+            )
+            with self._transaction(full_durability=True) as connection:
+                is_new = self._inspect_schema(connection, migrate=False)
+                source = self._bootstrap_state(connection, is_new=is_new)
+                source_version = source[0]
+                had_purge_schema = connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name = 'canonical_purge_fence'"
+                ).fetchone() is not None
+                # Dev structurally upgrades a recognized store even if its key
+                # cannot be loaded. Do not stamp custody until authentication.
+                if not is_new and not had_purge_schema:
+                    self._inspect_schema(connection)
+                snapshot = self._bootstrap_state(connection, is_new=is_new)
+                version, meta, custody, versions = snapshot
+                storage_identity = self.storage_signature()[1][
+                    :_STORAGE_IDENTITY_FIELD_COUNT
+                ]
+            if version == 10 and custody is None:
+                raise ProfileLockedError("canonical_key_custody_unknown")
+            if custody is not None and custody[1] != self._protector_id:
+                raise ProfileLockedError("canonical_key_custody_changed")
+
+            account = None
+            protected = None
+            if meta is not None and not meta[3]:
+                stored = meta[5]
+                if stored == "" and source_version == 9 and not had_purge_schema:
+                    # The Dev v9 legacy lookup used the original absolute path.
+                    account = "personal-context:" + hashlib.sha256(
+                        os.fsencode(str(selected_path.absolute()))
+                    ).hexdigest()
+                else:
+                    account = self._named_key_account(stored)
+                protected = self._protector.load(account)
+            keys = protected
+            if recovery_integrity_key is not None:
+                if protected is None or len(versions) != 1:
+                    raise ProfileLockedError("Interrupted profile link rebaseline is incomplete.")
+                keys = ProfileKeyMaterial(
+                    protected.encryption_key, recovery_integrity_key, versions[0]
                 )
-        self._keys = keys
-        if recovery_integrity_key is not None:
-            manifest = self.get_manifest()
-            if manifest is None or manifest.profile_id != expected_recovery_profile_id:
-                self._keys = protected_keys
-                raise ProfileLockedError(
-                    "Interrupted profile link binding could not be authenticated."
-                )
+            if (
+                meta is not None and meta[3] and had_purge_schema
+                and version in (9, 10) and not meta[6] and custody is None
+            ):
+                raise ProfileLockedError("canonical_key_custody_unknown")
+
+            self._lifecycle.assert_admissible(owner)
+            if self._current_protector_id() != self._protector_id:
+                raise ProfileLockedError("canonical_key_custody_changed")
+            with self._transaction(full_durability=True) as connection:
+                still_new = self._inspect_schema(connection, migrate=False)
+                current_identity = self.storage_signature()[1][:_STORAGE_IDENTITY_FIELD_COUNT]
+                if (
+                    current_identity != storage_identity
+                    or self._bootstrap_state(connection, is_new=still_new) != snapshot
+                ):
+                    raise ProfileLockedError("personal_context_bootstrap_changed")
+                if still_new:
+                    self._initialize_schema(connection)
+                elif version != SCHEMA_VERSION:
+                    self._inspect_schema(connection)
+                if keys is not None:
+                    try:
+                        decoded = self._authenticate_keys(connection, keys)
+                    except ProfileLockedError as exc:
+                        if isinstance(exc.__context__, ProfileIntegrityError):
+                            exc.reason_code = "personal_context_key_mismatch"
+                        raise
+                    if expected_recovery_profile_id is not None and (
+                        decoded is None
+                        or decoded.value.profile_id != expected_recovery_profile_id
+                        or decoded.schema_version != 1
+                    ):
+                        raise ProfileLockedError("Interrupted profile link binding could not be authenticated.")
+                    connection.execute(
+                        "UPDATE profile_meta SET key_account = ? "
+                        "WHERE singleton = 1 AND key_account = ''",
+                        (account,),
+                    )
+                    self._record_key_custody(connection, account)
+                self._bound_identity = self._canonical_identity(connection)
+                self._bound_account = self._stored_key_account(connection)
+                self._key_custody = self._read_key_custody(connection, allow_absent=True)
+            self._owner_binding_ready = True
+            if recovery_integrity_key is not None:
+                try:
+                    self._lifecycle.assert_admissible(owner)
+                    self._protector.replace(account, keys)
+                except BaseException:
+                    self._keys = protected
+                    raise
+
+    def _current_protector_id(self) -> str:
+        return canonical_key_protector_id(self._protector, canonical_db_path=self.db_path)
+
+    def _bootstrap_state(
+        self, connection: sqlite3.Connection, *, is_new: bool
+    ) -> tuple:
+        """Capture source identity and custody before any protected-store I/O."""
+        if is_new:
+            return None, None, None, ()
+        version = connection.execute(
+            "SELECT version FROM personal_context_schema"
+        ).fetchone()[0]
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(profile_meta)")}
+        named = "key_account" in columns
+        rows = connection.execute(
+            "SELECT singleton, profile_id, purge_generation, destroyed, "
+            "current_manifest_version" + (", key_account" if named else ", ''")
+            + " FROM profile_meta"
+        ).fetchall()
+        if len(rows) > 1 or (rows and rows[0][0] != 1):
+            raise RepositorySchemaError("Personal Context profile identity is invalid.")
+        meta = (*rows[0], named) if rows else None
+        custody = self._read_key_custody(connection, allow_absent=True) if version >= 10 else None
+        versions = tuple(
+            row[0] for row in connection.execute(
+                "SELECT DISTINCT key_version FROM encrypted_objects ORDER BY key_version"
+            )
+        )
+        return version, meta, custody, versions
+
+    @staticmethod
+    def _stored_key_account(connection: sqlite3.Connection) -> str | None:
+        row = connection.execute(
+            "SELECT key_account FROM profile_meta WHERE singleton = 1"
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def _record_key_custody(self, connection: sqlite3.Connection, account: str) -> None:
+        # Record the first authenticated address only; never relabel old proof.
+        if self._read_key_custody(connection, allow_absent=True) is None:
+            connection.execute(
+                "INSERT INTO canonical_key_custody VALUES (1, ?, ?)",
+                (account, self._protector_id),
+            )
+
+    def _read_key_custody(
+        self, connection: sqlite3.Connection, *, allow_absent: bool = False
+    ) -> tuple[str, str] | None:
+        rows = connection.execute(
+            "SELECT singleton, key_reference, key_protector_id FROM canonical_key_custody"
+        ).fetchall()
+        if not rows and allow_absent and not self._purge_recovery_only:
+            return None
+        if len(rows) != 1 or rows[0][0] != 1:
+            raise PurgeJournalError()
+        reference, protector_id = rows[0][1:]
+        if not isinstance(reference, str) or not isinstance(protector_id, str):
+            raise PurgeJournalError()
+        if self._purge_recovery_only:
+            if protector_id.startswith("profile-key-keyring-v1:"):
+                raise ProfileLockedError("canonical_key_custody_unproven")
             try:
-                self._protector.replace(account, keys)
-            except BaseException:
-                self._keys = protected_keys
-                raise
+                PersonalContextPurgeCustodyTarget(
+                    "canonical", self._owner, key_reference=reference,
+                    key_protector_id=protector_id,
+                )
+            except (TypeError, ValueError):
+                raise PurgeJournalError() from None
+            # P v10 recorded the fixed account without a profile_meta lookup hint.
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(profile_meta)")}
+            active = (
+                self._stored_key_account(connection)
+                if "key_account" in columns
+                else canonical_profile_key_reference(self._owner)
+            )
+            if active != reference:
+                raise ProfileLockedError("canonical_key_custody_unproven")
+        return reference, protector_id
 
     def _authenticate_keys(
-        self, connection: sqlite3.Connection, keys: ProfileKeyMaterial
-    ) -> None:
-        """Adopt keys only once they authenticate the manifest head (see repository_keys)."""
+        self, connection: sqlite3.Connection, keys: ProfileKeyMaterial,
+        *, storage_version: int = SCHEMA_VERSION,
+    ):
+        """Adopt keys only when they authenticate the canonical manifest head."""
         previous = self._keys
         self._keys = keys
         try:
-            self._manifest_on_connection(
-                connection, consumer_id="repository._authenticate_keys"
+            return self._manifest_on_connection(
+                connection,
+                consumer_id="repository._authenticate_keys",
+                storage_version=storage_version,
             )
         except BaseException:
             self._keys = previous
             raise
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, *, existing_only: bool = False) -> sqlite3.Connection:
         """Open a new owner-checked autocommit connection for this operation."""
 
         connection = connect_private_sqlite(
             "personal_context.repository",
             self.db_path,
             isolation_level=None,
+            read_only=existing_only,
+            must_exist=existing_only or self._purge_recovery_only,
         )
         try:
             connection.row_factory = sqlite3.Row
@@ -432,6 +952,45 @@ class PersonalContextRepository(RepositoryKeyCustody):
         except BaseException:
             connection.close()
             raise
+
+    @staticmethod
+    def _canonical_identity(
+        connection: sqlite3.Connection,
+    ) -> tuple[str, int, int] | None:
+        """Read the owning database's bounded empty/active/removed identity."""
+
+        rows = connection.execute(
+            "SELECT singleton, profile_id, purge_generation, destroyed "
+            "FROM profile_meta"
+        ).fetchall()
+        if not rows:
+            return None
+        row = rows[0]
+        if (
+            len(rows) != 1
+            or row["singleton"] != 1
+            or not isinstance(row["profile_id"], str)
+            or not row["profile_id"]
+            or type(row["purge_generation"]) is not int
+            or row["purge_generation"] < 0
+            or type(row["destroyed"]) is not int
+            or row["destroyed"] not in (0, 1)
+        ):
+            raise ProfileLockedError("personal_context_owner_invalid")
+        return row["profile_id"], row["purge_generation"], row["destroyed"]
+
+    def _assert_canonical_owner(self, connection: sqlite3.Connection) -> None:
+        """Do not let a cached handle borrow a successor's content keys."""
+        if not self._owner_binding_ready:
+            return
+        identity = self._canonical_identity(connection)
+        if identity != self._bound_identity or self._stored_key_account(connection) != self._bound_account:
+            self._keys = None
+            if identity is not None and identity[2] and self._bound_identity is not None and identity[0] == self._bound_identity[0]:
+                raise ProfileDestroyedError("The Personal Context profile was destroyed.")
+            raise ProfileLockedError("personal_context_owner_stale")
+        if identity is not None and not identity[2]:
+            self._authenticate_keys(connection, self._require_keys())
 
     def storage_signature(self) -> tuple:
         """Read content-free identity/change metadata under the trusted path guard.
@@ -567,11 +1126,13 @@ class PersonalContextRepository(RepositoryKeyCustody):
     def close(self) -> None:
         """Close the repository; operations own no persistent connection."""
 
+    @_admitted_operation
     def current_key_version(self) -> int:
         """Return the active authenticated profile-key generation."""
 
         return self._require_keys().key_version
 
+    @_admitted_operation
     def is_destroyed(self) -> bool:
         """Return the content-free durable local-removal marker."""
 
@@ -581,7 +1142,9 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchone()
         return row is not None and bool(row["destroyed"])
 
-    def _inspect_schema(self, connection: sqlite3.Connection) -> bool:
+    def _inspect_schema(
+        self, connection: sqlite3.Connection, *, migrate: bool = True
+    ) -> bool:
         tables = {
             row[0]
             for row in connection.execute(
@@ -601,7 +1164,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
         if len(rows) != 1 or rows[0]["singleton"] != 1:
             raise RepositorySchemaError("Personal Context schema marker is invalid.")
         version = rows[0]["version"]
-        if version not in {1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION}:
+        if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
             raise RepositorySchemaError(
                 f"Unsupported Personal Context schema version: {version!r}."
             )
@@ -617,6 +1180,19 @@ class PersonalContextRepository(RepositoryKeyCustody):
         }
         if not v1_expected.issubset(tables):
             raise RepositorySchemaError("Personal Context schema is incomplete.")
+        if version >= 8:
+            self._verify_storage_catalog(connection, version)
+        if "canonical_purge_fence" in tables:
+            self._verify_purge_schema(connection)
+            if (
+                not self._purge_recovery_only
+                and connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone()
+            ):
+                raise PersonalContextPurgeFenced()
+        if "canonical_key_custody" in tables:
+            self._verify_key_custody_schema(connection)
+        if not migrate:
+            return False
         if version == 1:
             connection.execute(_LOCAL_UNDO_SCHEMA)
             connection.execute(_LOCAL_RECORD_LINK_SCHEMA)
@@ -719,11 +1295,20 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 )
             version = 8
         if version == 8:
-            self._add_key_account_column(connection)  # stamps pending removals
-            version = SCHEMA_VERSION
+            self._verify_storage_catalog(connection, version)
+        if "canonical_purge_fence" not in tables:
+            connection.execute(_CANONICAL_PURGE_FENCE_SCHEMA)
+            for statement in _canonical_purge_triggers().values():
+                connection.execute(statement)
+        if "canonical_key_custody" not in tables:
+            connection.execute(_CANONICAL_KEY_CUSTODY_SCHEMA)
+            for statement in _canonical_key_custody_triggers().values():
+                connection.execute(statement)
+        self._add_key_account_column(connection)
+        self._verify_storage_catalog(connection, SCHEMA_VERSION)
         connection.execute(
             "UPDATE personal_context_schema SET version = ? WHERE singleton = 1",
-            (version,),
+            (SCHEMA_VERSION,),
         )
         if not {
             "local_undo",
@@ -739,6 +1324,19 @@ class PersonalContextRepository(RepositoryKeyCustody):
             raise RepositorySchemaError("Personal Context schema is incomplete.")
         return False
 
+    @staticmethod
+    def _verify_storage_catalog(connection: sqlite3.Connection, version: int) -> None:
+        from .recovery import canonical_storage_catalogs
+
+        actual = tuple(
+            row[0] for row in connection.execute(
+                "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL "
+                "ORDER BY type, name LIMIT 100"
+            )
+        )
+        if (version, actual) not in canonical_storage_catalogs():
+            raise RepositorySchemaError("Personal Context storage catalog is unsupported.")
+
     def _initialize_schema(self, connection: sqlite3.Connection) -> None:
         for statement in _SCHEMA_STATEMENTS:
             connection.execute(statement)
@@ -747,20 +1345,741 @@ class PersonalContextRepository(RepositoryKeyCustody):
             (SCHEMA_VERSION,),
         )
 
-    @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
-        connection = self._connect()
+    @staticmethod
+    def _verify_purge_schema(connection: sqlite3.Connection) -> None:
+        """Reject newer markers with missing or modified durable owner guards."""
+
+        table = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'canonical_purge_fence'"
+        ).fetchone()
+        triggers = {
+            row[0]: row[1]
+            for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+                "AND name GLOB 'canonical_purge_*'"
+            )
+        }
+        if (
+            table is None
+            or table[0].strip() != _CANONICAL_PURGE_FENCE_SCHEMA.strip()
+            or any(
+                triggers.get(name) != sql
+                for name, sql in _canonical_purge_triggers().items()
+            )
+        ):
+            raise PurgeJournalError()
+
+    @staticmethod
+    def _verify_key_custody_schema(connection: sqlite3.Connection) -> None:
+        table = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'canonical_key_custody'"
+        ).fetchone()
+        triggers = {
+            row[0]: row[1]
+            for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+                "AND name GLOB 'canonical_key_custody_*'"
+            )
+        }
+        if (
+            table is None
+            or table[0].strip() != _CANONICAL_KEY_CUSTODY_SCHEMA.strip()
+            or any(
+                triggers.get(name) != sql
+                for name, sql in _canonical_key_custody_triggers().items()
+            )
+        ):
+            raise PurgeJournalError()
+
+    @staticmethod
+    def _set_full_durability(connection: sqlite3.Connection) -> None:
+        """Require checked FULL outside SQL before a control transaction starts."""
+
+        if connection.in_transaction:
+            raise PurgeJournalError()
+        connection.execute("PRAGMA synchronous = FULL")
+        if connection.execute("PRAGMA synchronous").fetchone()[0] != 2:
+            raise PurgeJournalError()
+
+    @classmethod
+    def for_server_purge(
+        cls,
+        *,
+        owner: PersonalContextOwner,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> PersonalContextRepository:
+        """Compose keyless recovery only; do not bootstrap or open canonical SQL.
+
+        Authority is reloaded on each control operation while the service holds
+        the same lifecycle. No ordinary operation or key custody is available.
+        """
+
+        if (
+            not isinstance(owner, PersonalContextOwner)
+            or not isinstance(lifecycle, PersonalContextLifecycle)
+            or not isinstance(journal_verifier, PurgeJournalVerifier)
+            or journal_verifier._lifecycle is not lifecycle
+        ):
+            raise PurgeJournalError()
+        repository = cls.__new__(cls)
+        repository.db_path = Path(owner.canonical_db_path)
+        repository._owner = owner
+        repository._lifecycle = lifecycle
+        repository._purge_verifier = journal_verifier
+        repository._purge_recovery_only = True
+        repository._keys = None
+        return repository
+
+    def _require_purge_storage(self, connection: sqlite3.Connection) -> None:
         try:
-            connection.execute("BEGIN IMMEDIATE")
-            yield connection
-            connection.commit()
-            self._truncate_wal_if_possible(connection)
-        except BaseException:
-            with suppress(BaseException):
-                connection.rollback()
-            raise
+            if self._inspect_schema(connection, migrate=False) or [
+                row[0] for row in connection.execute(
+                    "SELECT version FROM personal_context_schema"
+                )
+            ] not in ([10], [SCHEMA_VERSION]):
+                raise PurgeJournalError()
+        except RepositorySchemaError as exc:
+            raise PurgeJournalError() from exc
+
+    @contextmanager
+    def _server_purge_transaction(
+        self, journal: PersonalContextPurgeJournal
+    ) -> Iterator[sqlite3.Connection]:
+        """Reverify committed proof before SQL, keeping one exclusive guard."""
+
+        if (
+            not self._purge_recovery_only
+            or not isinstance(journal, PersonalContextPurgeJournal)
+            or journal.receipt.binding.owner != self._owner
+        ):
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            committed = self._purge_verifier.require_committed(
+                journal.receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            if committed != journal:
+                raise PurgeJournalError()
+            with closing(self._connect()) as connection:
+                self._set_full_durability(connection)
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    self._require_purge_storage(connection)
+                    yield connection
+                    connection.commit()
+                    self._truncate_wal_if_possible(connection)
+                except BaseException:
+                    connection.rollback()
+                    raise
+
+    @staticmethod
+    def _server_purge_identity(journal: PersonalContextPurgeJournal) -> tuple:
+        """Bind the persisted fence to the full verified immutable receipt."""
+
+        return (
+            journal.receipt.binding.profile_id,
+            journal.receipt.binding.linked_generation,
+            journal.receipt.purge_generation,
+            hashlib.sha256(canonical_json_bytes(asdict(journal.receipt))).hexdigest(),
+        )
+
+    def _check_server_purge_owner(
+        self, connection: sqlite3.Connection, journal: PersonalContextPurgeJournal
+    ) -> tuple | None:
+        """Compare exact source or already-cleaned identity inside destination SQL."""
+
+        expected = self._server_purge_identity(journal)
+        target = next(t for t in journal.custody_targets if t.owner_kind == "canonical")
+        if (target.key_reference, target.key_protector_id) != self._read_key_custody(
+            connection
+        ):
+            raise PurgeJournalError()
+        fence = connection.execute(
+            "SELECT profile_id, source_generation, target_generation, journal_identity "
+            "FROM canonical_purge_fence WHERE singleton = 1"
+        ).fetchone()
+        if fence is not None and tuple(fence) != expected:
+            raise PurgeJournalError()
+        identity = self._canonical_identity(connection)
+        source = (expected[0], expected[1], 0)
+        removed = (expected[0], expected[2], 1)
+        if identity != source and not (fence is not None and identity == removed):
+            raise PurgeJournalError()
+        # Do not erase an owner's last recovery-key reference before inventory.
+        inventoried = {
+            (
+                target.binding.profile_id,
+                target.binding.linked_generation,
+                target.binding.integrity_key_id,
+                target.binding.key_record_id,
+            )
+            for target in journal.custody_targets
+            if target.binding is not None
+        }
+        markers = connection.execute(
+            "SELECT target_profile_id, target_purge_generation, "
+            "target_integrity_key_id, target_key_record_id "
+            "FROM first_link_rebaseline_commit"
+        )
+        if any(tuple(marker) not in inventoried for marker in markers):
+            raise PurgeJournalError()
+        return None if fence is None else tuple(fence)
+
+    def canonical_purge_custody_target(
+        self, receipt: PersonalContextPurgeReceipt
+    ) -> PersonalContextPurgeCustodyTarget:
+        """Read recorded custody from the exact active owner, without content keys."""
+        if (
+            not self._purge_recovery_only
+            or not isinstance(receipt, PersonalContextPurgeReceipt)
+            or receipt.binding.owner != self._owner
+        ):
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            self._purge_verifier.require_committed(
+                receipt, allowed_phases=("received",), require_inventory=False
+            )
+            with closing(self._connect()) as connection:
+                connection.execute("PRAGMA query_only = ON")
+                if connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+                    raise PurgeJournalError()
+                connection.execute("BEGIN")
+                self._require_purge_storage(connection)
+                if self._canonical_identity(connection) != (
+                    receipt.binding.profile_id,
+                    receipt.binding.linked_generation,
+                    0,
+                ):
+                    raise PurgeJournalError()
+                reference, protector_id = self._read_key_custody(connection)
+                return PersonalContextPurgeCustodyTarget(
+                    "canonical",
+                    self._owner,
+                    key_reference=reference,
+                    key_protector_id=protector_id,
+                )
+
+    def validate_purge_inventory(
+        self, *, journal: PersonalContextPurgeJournal
+    ) -> frozenset[tuple[str, str]]:
+        """Check the canonical source/markers without keys or destructive SQL."""
+        if (
+            not self._purge_recovery_only
+            or not isinstance(journal, PersonalContextPurgeJournal)
+            or journal.receipt.binding.owner != self._owner
+            or not journal.inventory_complete
+        ):
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            committed = self._purge_verifier.require_committed(
+                journal.receipt, allowed_phases=("received",), require_inventory=False
+            )
+            if (
+                journal.applied_at != committed.applied_at
+                or journal.phase != committed.phase
+            ):
+                raise PurgeJournalError()
+            with closing(self._connect()) as connection:
+                connection.execute("PRAGMA query_only = ON")
+                if connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+                    raise PurgeJournalError()
+                connection.execute("BEGIN")
+                self._require_purge_storage(connection)
+                self._check_server_purge_owner(connection, journal)
+                return frozenset(
+                    ("personal_context." + row[0], row[1])
+                    for row in connection.execute(
+                        "SELECT object_type, object_id FROM encrypted_objects "
+                        "UNION SELECT object_type, object_id FROM object_heads "
+                        "UNION SELECT object_type, object_id FROM encrypted_outbox "
+                        "UNION SELECT object_type, object_id FROM quarantine"
+                    )
+                )
+
+    def fence_server_purge(self, *, journal: PersonalContextPurgeJournal) -> None:
+        """Durably fence the exact committed barrier without touching content."""
+
+        with self._server_purge_transaction(journal) as connection:
+            if self._check_server_purge_owner(connection, journal) is None:
+                connection.execute(
+                    "INSERT INTO canonical_purge_fence "
+                    "(singleton, profile_id, source_generation, target_generation, "
+                    "journal_identity) VALUES (1, ?, ?, ?, ?)",
+                    self._server_purge_identity(journal),
+                )
+
+    def destroy_server_purge_content(
+        self, *, journal: PersonalContextPurgeJournal
+    ) -> None:
+        """Erase canonical owners only after an exact durable fence; never keys."""
+
+        with self._server_purge_transaction(journal) as connection:
+            if self._check_server_purge_owner(connection, journal) is None:
+                raise PurgeJournalError()
+            for table in _PURGE_CONTENT_TABLES:
+                # No caller-selected identifiers: this is the fixed owner inventory.
+                connection.execute(f"DELETE FROM {table}")  # nosec B608
+            if self._canonical_identity(connection)[2] == 0:
+                connection.execute(
+                    "UPDATE profile_meta SET destroyed = 1, purge_generation = ?, "
+                    "current_manifest_version = '' WHERE singleton = 1",
+                    (journal.receipt.purge_generation,),
+                )
+
+    def delete_server_purge_key(
+        self,
+        *,
+        journal: PersonalContextPurgeJournal,
+        key_protector: ProfileKeyProtector,
+    ) -> None:
+        """Retire only proven canonical custody after the exact owner was swept."""
+        with self._lifecycle.mutation(self._owner):
+            with self._server_purge_transaction(journal) as connection:
+                if (
+                    self._check_server_purge_owner(connection, journal) is None
+                    or self._canonical_identity(connection)
+                    != (
+                        journal.receipt.binding.profile_id,
+                        journal.receipt.purge_generation,
+                        1,
+                    )
+                    or any(
+                        # Fixed owner tables only, never caller-selected SQL.
+                        connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()  # nosec B608
+                        for table in _PURGE_CONTENT_TABLES
+                    )
+                ):
+                    raise PurgeJournalError()
+                recorded = self._read_key_custody(connection)
+            protector_id = canonical_key_protector_id(
+                key_protector, canonical_db_path=self.db_path
+            )
+            if recorded[1] != protector_id or not canonical_key_reference_matches(
+                self._owner, recorded[0], protector_id
+            ):
+                raise PurgeJournalError()
+            # Destination/control SQL is closed; retain admission through custody.
+            key_protector.delete(recorded[0])
+
+    def verify_server_purge_key_custody(
+        self,
+        *,
+        journal: PersonalContextPurgeJournal,
+        key_protector: ProfileKeyProtector,
+    ) -> None:
+        """Match the selected protector to current recorded and committed custody."""
+        if not self._purge_recovery_only or journal.receipt.binding.owner != self._owner:
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            committed = self._purge_verifier.require_committed(
+                journal.receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            if committed != journal:
+                raise PurgeJournalError()
+            protector_id = canonical_key_protector_id(
+                key_protector, canonical_db_path=self.db_path
+            )
+            with closing(self._connect(existing_only=True)) as connection:
+                connection.execute("BEGIN")
+                self._require_purge_storage(connection)
+                # Includes the exact immutable address, active pointer, and journal target.
+                self._check_server_purge_owner(connection, committed)
+                reference, recorded_id = self._read_key_custody(connection)
+                if recorded_id != protector_id or not canonical_key_reference_matches(
+                    self._owner, reference, protector_id
+                ):
+                    raise PurgeJournalError()
+
+    @contextmanager
+    def dispatch_sync(
+        self, reference: PersonalContextDispatchReference
+    ) -> Iterator[None]:
+        """Authenticate a captured owner before retaining its sync send lifetime."""
+        self._validate_dispatch_reference(reference)
+        initial = self._lifecycle.dispatch_sync(
+            reference.owner, generation=reference.generation
+        )
+        initial.__enter__()
+        owner = _SyncDispatchOwner(self, reference, initial)
+        token = None
+        try:
+            self._assert_dispatch_identity(reference)
+            self._assert_dispatch_freshness(reference)
+            owner.live.set()
+            token = _CURRENT_SYNC_DISPATCH.set(owner)
+            yield
         finally:
-            connection.close()
+            owner.live.clear()
+            if token is not None:
+                _CURRENT_SYNC_DISPATCH.reset(token)
+            owner.close_initial()
+
+    @asynccontextmanager
+    async def dispatch(
+        self, reference: PersonalContextDispatchReference
+    ) -> AsyncIterator[None]:
+        """Settle off-loop identity verification before relinquishing admission."""
+        self._validate_dispatch_reference(reference)
+        async with self._lifecycle.dispatch(
+            reference.owner, generation=reference.generation
+        ):
+            await _settle_dispatch_worker(self._assert_dispatch_identity, reference)
+            # Verification can settle before a delayed async continuation resumes.
+            self._assert_dispatch_freshness(reference)
+            yield
+
+    def _validate_dispatch_reference(
+        self, reference: PersonalContextDispatchReference
+    ) -> None:
+        if (
+            not isinstance(reference, PersonalContextDispatchReference)
+            or reference.owner.canonical_db_path != self._owner.canonical_db_path
+            or self._purge_recovery_only
+            or not self._owner_binding_ready
+            or (reference.policy is not None and reference.records is None)
+        ):
+            raise ProfileLockedError("canonical_dispatch_owner_invalid")
+
+    def _assert_dispatch_identity(
+        self, reference: PersonalContextDispatchReference
+    ) -> None:
+        """Read genuine current metadata/custody/manifest under an owned lease."""
+        self._validate_dispatch_reference(reference)
+        try:
+            if (
+                self._keys is None
+                or self._bound_identity is None
+                or self._current_protector_id() != self._protector_id
+            ):
+                raise ProfileLockedError("canonical_dispatch_custody_changed")
+            with closing(self._connect(existing_only=True)) as connection:
+                connection.execute("BEGIN")
+                self._inspect_schema(connection, migrate=False)
+                version = connection.execute(
+                    "SELECT version FROM personal_context_schema WHERE singleton = 1"
+                ).fetchone()
+                if version is None or version[0] != SCHEMA_VERSION:
+                    raise ProfileLockedError("canonical_dispatch_schema_invalid")
+                if self._read_key_custody(connection) != self._key_custody:
+                    self._keys = None
+                    raise ProfileLockedError("canonical_dispatch_custody_changed")
+                self._assert_canonical_owner(connection)
+                self._require_legacy_on_connection(
+                    connection, consumer_id="repository._assert_dispatch_identity"
+                )
+                if self._canonical_identity(connection) != (
+                    reference.owner.profile_id,
+                    reference.generation,
+                    0,
+                ):
+                    raise ProfileLockedError("canonical_dispatch_owner_stale")
+                if reference.policy is not None:
+                    self._assert_dispatch_policy(
+                        connection,
+                        reference.policy,
+                        profile_id=reference.owner.profile_id,
+                    )
+                if reference.interview_scope is not None:
+                    self._assert_dispatch_interview_scope(connection, reference)
+                if reference.records is not None:
+                    self._assert_dispatch_records(connection, reference)
+        except (
+            OSError,
+            sqlite3.Error,
+            ProfileIntegrityError,
+            RepositorySchemaError,
+            PurgeJournalError,
+            ValidationError,
+            TypeError,
+            ValueError,
+        ):
+            raise ProfileLockedError("canonical_dispatch_unverifiable") from None
+
+    def _assert_dispatch_records(
+        self,
+        connection: sqlite3.Connection,
+        reference: PersonalContextDispatchReference,
+    ) -> None:
+        """Authenticate current selected heads without reopening admitted readers."""
+        if reference.records is None:
+            raise ProfileLockedError("canonical_dispatch_records_unavailable")
+        for expected in reference.records:
+            row = connection.execute(
+                "SELECT encrypted_objects.* FROM object_heads "
+                "JOIN encrypted_objects USING (object_type, object_id, version_id) "
+                "WHERE object_type = 'record' AND object_id = ?",
+                (expected.record_id,),
+            ).fetchone()
+            if row is None or row["version_id"] != expected.version_id:
+                raise ProfileLockedError("canonical_dispatch_record_stale")
+            record = ProfileRecord.model_validate_json(
+                self._decrypt_row(
+                    row,
+                    consumer_id="repository._assert_dispatch_records",
+                    connection=connection,
+                )
+            )
+            if (
+                record.profile_id != reference.owner.profile_id
+                or record.record_id != expected.record_id
+                or record.version_id != expected.version_id
+                or record.scope_id != expected.scope_id
+                or record.expires_at != expected.expires_at
+                or record.state is not RecordState.ACTIVE
+                or record.payload is None
+                or record.controls.agent_visibility is not AgentVisibility.AGENT_VISIBLE
+                or record.controls.sync_mode is not SyncMode.SYNCABLE
+            ):
+                raise ProfileLockedError("canonical_dispatch_record_ineligible")
+
+    @staticmethod
+    def _assert_dispatch_freshness(reference: PersonalContextDispatchReference) -> None:
+        """Check selected expiry after SQL/worker settlement, immediately before yield."""
+        if reference.records is None:
+            return
+        deadline = min(
+            (
+                record.expires_at
+                for record in reference.records
+                if record.expires_at is not None
+            ),
+            default=None,
+        )
+        if deadline is None:
+            return
+        try:
+            expired = deadline <= datetime.now(UTC)
+        except (OSError, TypeError, ValueError, OverflowError):
+            raise ProfileLockedError("canonical_dispatch_clock_unavailable") from None
+        if expired:
+            raise ProfileLockedError("canonical_dispatch_record_expired")
+
+    def _assert_dispatch_policy(
+        self,
+        connection: sqlite3.Connection,
+        policy: PersonalContextDispatchPolicy,
+        *,
+        profile_id: str,
+    ) -> None:
+        """Authenticate exact captured local authority before SQL-free dispatch."""
+        from .runtime_policy import (
+            GLOBAL_POLICY_ID,
+            GlobalRuntimePolicy,
+            ScopeRuntimePolicy,
+        )
+
+        if type(policy) is not PersonalContextDispatchPolicy:
+            raise ProfileLockedError("canonical_dispatch_policy_invalid")
+        for index, (scope_id, version_id) in enumerate(policy.revisions):
+            if index:
+                scope = self._dispatch_scope(
+                    connection, scope_id, profile_id=profile_id
+                )
+                if scope.kind is not (
+                    ScopeKind.GLOBAL if index == 1 else ScopeKind.WORKSPACE
+                ):
+                    raise ProfileLockedError("canonical_dispatch_scope_invalid")
+            body = self._dispatch_local_body(
+                connection, "runtime_policy", scope_id, version_id
+            )
+            if scope_id == GLOBAL_POLICY_ID:
+                if body is None or not GlobalRuntimePolicy.model_validate(body).enabled:
+                    raise ProfileLockedError("canonical_dispatch_policy_disabled")
+            elif body is not None:
+                # Absent scope policy retains the service's default PROPOSE grant.
+                ScopeRuntimePolicy.model_validate(body)
+        if policy.workspace_binding is not None:
+            scope_id, version_id = policy.workspace_binding
+            body = self._dispatch_local_body(
+                connection, "scope_binding", scope_id, version_id
+            )
+            self._validated_workspace_binding(body)
+
+    def _dispatch_scope(
+        self, connection: sqlite3.Connection, scope_id: str, *, profile_id: str
+    ) -> ProfileScope:
+        """Authenticate a typed current scope in the original dispatch read."""
+        row = connection.execute(
+            "SELECT encrypted_objects.* FROM object_heads "
+            "JOIN encrypted_objects USING (object_type, object_id, version_id) "
+            "WHERE object_type = 'scope' AND object_id = ?",
+            (scope_id,),
+        ).fetchone()
+        if row is None:
+            raise ProfileLockedError("canonical_dispatch_scope_unavailable")
+        scope = ProfileScope.model_validate_json(
+            self._decrypt_row(
+                row, consumer_id="repository._dispatch_scope", connection=connection
+            )
+        )
+        if (
+            scope.scope_id != scope_id
+            or scope.profile_id != profile_id
+            or scope.version_id != row["version_id"]
+        ):
+            raise ProfileLockedError("canonical_dispatch_scope_invalid")
+        return scope
+
+    def _assert_dispatch_interview_scope(
+        self,
+        connection: sqlite3.Connection,
+        reference: PersonalContextDispatchReference,
+    ) -> None:
+        """Recheck explicit scope and mapping without requiring automatic policy."""
+        scope_id, version_id, binding_version = reference.interview_scope
+        scope = self._dispatch_scope(
+            connection, scope_id, profile_id=reference.owner.profile_id
+        )
+        if scope.version_id != version_id or scope.kind is not (
+            ScopeKind.GLOBAL if binding_version is None else ScopeKind.WORKSPACE
+        ):
+            raise ProfileLockedError("canonical_dispatch_scope_invalid")
+        if binding_version is not None:
+            body = self._dispatch_local_body(
+                connection, "scope_binding", scope_id, binding_version
+            )
+            self._validated_workspace_binding(body)
+
+    def _dispatch_local_body(
+        self,
+        connection: sqlite3.Connection,
+        object_type: str,
+        scope_id: str,
+        expected_version: str | None,
+    ) -> dict[str, Any] | None:
+        """Match fixed local pointers and authenticated heads in the same read."""
+        if object_type == "runtime_policy":
+            local = connection.execute(
+                "SELECT encrypted_policy_version FROM local_runtime_policy WHERE scope_id = ?",
+                (scope_id,),
+            ).fetchone()
+        elif object_type == "scope_binding":
+            local = connection.execute(
+                "SELECT encrypted_binding_version FROM local_scope_bindings WHERE scope_id = ?",
+                (scope_id,),
+            ).fetchone()
+        else:
+            raise ProfileLockedError("canonical_dispatch_policy_invalid")
+        head = connection.execute(
+            "SELECT version_id FROM object_heads WHERE object_type = ? AND object_id = ?",
+            (object_type, scope_id),
+        ).fetchone()
+        if (None if local is None else local[0]) != expected_version or (
+            None if head is None else head[0]
+        ) != expected_version:
+            raise ProfileLockedError("canonical_dispatch_policy_stale")
+        if expected_version is None:
+            return None
+        row = connection.execute(
+            "SELECT * FROM encrypted_objects WHERE object_type = ? AND object_id = ? AND version_id = ?",
+            (object_type, scope_id, expected_version),
+        ).fetchone()
+        if row is None:
+            raise ProfileLockedError("canonical_dispatch_policy_unavailable")
+        body = json.loads(
+            self._decrypt_row(
+                row, consumer_id="repository._dispatch_local_body", connection=connection
+            )
+        )
+        if not isinstance(body, dict):
+            raise ProfileLockedError("canonical_dispatch_policy_invalid")
+        return body
+
+    @contextmanager
+    def _operation(self) -> Iterator[None]:
+        """Authenticate before SQL and retain the cooperating installation lock.
+
+        Same-holder reentry may contain another owner's committed replacement.
+        Recheck admission outside canonical SQL; custody I/O must never run
+        inside a nested canonical transaction.
+        """
+
+        if self._purge_recovery_only:
+            raise PersonalContextPurgeFenced()
+        with self._lifecycle.mutation(self._owner):
+            pid = os.getpid()
+            if getattr(self._operation_local, "pid", None) != pid:
+                self._operation_local.pid = pid
+                self._operation_local.depth = 0
+                self._operation_local.transaction_depth = 0
+            depth = getattr(self._operation_local, "depth", 0)
+            transaction_depth = getattr(self._operation_local, "transaction_depth", 0)
+            if depth == 0 or transaction_depth == 0:
+                self._lifecycle.assert_admissible(self._owner)
+            if (
+                self._owner_binding_ready
+                and self._current_protector_id() != self._protector_id
+            ):
+                self._keys = None
+                raise ProfileLockedError("canonical_key_custody_changed")
+            self._operation_local.depth = depth + 1
+            try:
+                if transaction_depth == 0 and self._owner_binding_ready:
+                    self._check_or_adopt_initial_owner()
+                yield
+            finally:
+                self._operation_local.depth = depth
+
+    def _check_or_adopt_initial_owner(self) -> None:
+        """An empty opener may join only the installation's first key epoch."""
+        with self._connection() as connection:
+            identity = self._canonical_identity(connection)
+            if self._bound_identity is not None or identity is None:
+                self._assert_canonical_owner(connection)
+                return
+            account = self._stored_key_account(connection)
+            custody = self._read_key_custody(connection, allow_absent=True)
+        if identity[1:] != (0, 0) or custody != (account, self._protector_id):
+            raise ProfileLockedError("personal_context_owner_stale")
+        keys = self._protector.load(account)
+        if keys.key_version != 1:
+            raise ProfileLockedError("personal_context_owner_stale")
+        with self._connection() as connection:
+            if (
+                self._canonical_identity(connection) != identity
+                or self._stored_key_account(connection) != account
+            ):
+                raise ProfileLockedError("personal_context_owner_stale")
+            self._authenticate_keys(connection, keys)
+        self._bound_identity, self._bound_account, self._key_custody = (
+            identity, account, custody
+        )
+
+    @contextmanager
+    def _transaction(
+        self, *, full_durability: bool = False
+    ) -> Iterator[sqlite3.Connection]:
+        with self._operation():
+            transaction_depth = getattr(self._operation_local, "transaction_depth", 0)
+            connection = self._connect()
+            try:
+                if full_durability:
+                    self._set_full_durability(connection)
+                connection.execute("BEGIN IMMEDIATE")
+                self._operation_local.transaction_depth = transaction_depth + 1
+                self._assert_canonical_owner(connection)
+                yield connection
+                if self._owner_binding_ready:
+                    identity = self._canonical_identity(connection)
+                    account = self._stored_key_account(connection)
+                    custody = self._read_key_custody(connection, allow_absent=True)
+                connection.commit()
+                if self._owner_binding_ready:
+                    self._bound_identity = identity
+                    self._bound_account = account
+                    self._key_custody = custody
+                self._truncate_wal_if_possible(connection)
+            except BaseException:
+                try:
+                    connection.rollback()
+                except BaseException:
+                    pass
+                raise
+            finally:
+                self._operation_local.transaction_depth = transaction_depth
+                connection.close()
 
     @staticmethod
     def _truncate_wal_if_possible(connection: sqlite3.Connection) -> bool:
@@ -829,6 +2148,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
             yield connection
 
+    @_admitted_operation
     def acquire_first_link_freeze(
         self,
         *,
@@ -925,6 +2245,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 ),
             )
 
+    @_admitted_operation
     def release_first_link_freeze(self, *, plan_id: str) -> bool:
         """Release only the exact plan's durable review freeze."""
 
@@ -935,6 +2256,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
         return deleted.rowcount == 1
 
+    @_admitted_operation
     def first_link_freeze_plan_id(self) -> str | None:
         """Return the content-free durable freeze owner for restart recovery."""
 
@@ -944,6 +2266,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchone()
         return None if row is None else str(row["plan_id"])
 
+    @_admitted_operation
     def first_link_rebaseline_commit_plan_id(self) -> str | None:
         """Return the durable rebaseline-marker owner without key material."""
 
@@ -953,6 +2276,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchone()
         return None if row is None else str(row["plan_id"])
 
+    @_admitted_operation
     def legacy_first_link_rebaseline_commit_matches(
         self,
         *,
@@ -981,6 +2305,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchone()
         return row is not None
 
+    @_admitted_operation
     def active_integrity_key_matches(self, value: bytes) -> bool:
         """Authenticate staged integrity material against the active generation."""
 
@@ -988,6 +2313,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             value, self._require_keys().integrity_key
         )
 
+    @_admitted_operation
     def first_link_apply_recovery_state(
         self,
         *,
@@ -999,52 +2325,17 @@ class PersonalContextRepository(RepositoryKeyCustody):
     ) -> tuple[str, int | None]:
         """Classify an interrupted apply using only exact content-free evidence."""
 
-        with self._connection() as connection:
-            marker = connection.execute(
-                "SELECT * FROM first_link_rebaseline_commit WHERE singleton = 1"
-            ).fetchone()
-            if marker is not None:
-                exact = (
-                    marker["plan_id"] == plan_id
-                    and marker["target_profile_id"] == target_profile_id
-                    and marker["target_integrity_key_id"] == target_integrity_key_id
-                    and marker["target_key_record_id"] == target_key_record_id
-                    and int(marker["target_purge_generation"])
-                    == target_purge_generation
-                    and int(marker["rebaseline_version"]) >= 1
-                )
-                return (
-                    ("committed", int(marker["rebaseline_version"]))
-                    if exact
-                    else ("ambiguous", None)
-                )
-            freeze = connection.execute(
-                "SELECT * FROM first_link_freeze WHERE singleton = 1"
-            ).fetchone()
-            meta = connection.execute(
-                "SELECT profile_id, purge_generation FROM profile_meta "
-                "WHERE singleton = 1"
-            ).fetchone()
-            versions = {
-                int(row["key_version"])
-                for row in connection.execute(
-                    "SELECT DISTINCT key_version FROM encrypted_objects"
-                )
-            }
-        if (
-            freeze is not None
-            and freeze["plan_id"] == plan_id
-            and freeze["source_profile_id"] is not None
-            and freeze["source_purge_generation"] is not None
-            and freeze["source_key_version"] is not None
-            and meta is not None
-            and meta["profile_id"] == freeze["source_profile_id"]
-            and int(meta["purge_generation"]) == int(freeze["source_purge_generation"])
-            and versions == {int(freeze["source_key_version"])}
-        ):
-            return ("uncommitted", None)
-        return ("ambiguous", None)
+        with closing(self._connect()) as connection:
+            return _first_link_apply_recovery_state(
+                connection,
+                plan_id=plan_id,
+                target_profile_id=target_profile_id,
+                target_integrity_key_id=target_integrity_key_id,
+                target_key_record_id=target_key_record_id,
+                target_purge_generation=target_purge_generation,
+            )
 
+    @_admitted_operation
     def clear_first_link_rebaseline_commit(
         self,
         *,
@@ -1075,6 +2366,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
         return deleted.rowcount == 1
 
+    @_admitted_operation
     def bind_legacy_first_link_rebaseline_commit(
         self,
         *,
@@ -1124,17 +2416,18 @@ class PersonalContextRepository(RepositoryKeyCustody):
     def first_link_reconciliation_writes(self, *, plan_id: str) -> Iterator[None]:
         """Authorize only dedicated reconciliation writes under the exact freeze."""
 
-        with self._connection() as connection:
-            row = connection.execute(
-                "SELECT plan_id FROM first_link_freeze WHERE singleton = 1"
-            ).fetchone()
-        if row is None or row["plan_id"] != plan_id:
-            raise ValueError("personal_context_link_freeze_mismatch")
-        token = _FIRST_LINK_WRITE_PLAN.set(plan_id)
-        try:
-            yield
-        finally:
-            _FIRST_LINK_WRITE_PLAN.reset(token)
+        with self._operation():
+            with closing(self._connect()) as connection:
+                row = connection.execute(
+                    "SELECT plan_id FROM first_link_freeze WHERE singleton = 1"
+                ).fetchone()
+            if row is None or row["plan_id"] != plan_id:
+                raise ValueError("personal_context_link_freeze_mismatch")
+            token = _FIRST_LINK_WRITE_PLAN.set(plan_id)
+            try:
+                yield
+            finally:
+                _FIRST_LINK_WRITE_PLAN.reset(token)
 
     @staticmethod
     def _require_authority_fence(
@@ -1179,8 +2472,6 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
 
     def _require_keys(self) -> ProfileKeyMaterial:
-        if self._keys is None:
-            self._adopt_named_keys()
         if self._keys is None:
             raise ProfileLockedError("Profile key material is unavailable.")
         return self._keys
@@ -1362,7 +2653,8 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 connection.rollback()
 
     def _require_supported_storage(
-        self, connection: sqlite3.Connection, *, consumer_id: str
+        self, connection: sqlite3.Connection, *, consumer_id: str,
+        storage_version: int = SCHEMA_VERSION,
     ) -> None:
         from .native_compatibility import (
             ProfileCompatibilityError,
@@ -1376,16 +2668,19 @@ class PersonalContextRepository(RepositoryKeyCustody):
         if (
             storage is None
             or type(storage[0]) is not int
-            or storage[0] != SCHEMA_VERSION
+            or storage[0] != storage_version
         ):
             raise ProfileCompatibilityError()
 
     def _manifest_on_connection(
-        self, connection: sqlite3.Connection, *, consumer_id: str
+        self, connection: sqlite3.Connection, *, consumer_id: str,
+        storage_version: int = SCHEMA_VERSION,
     ):
         from .native_codec import NativeProfileDecodeError, decode_native_profile
 
-        self._require_supported_storage(connection, consumer_id=consumer_id)
+        self._require_supported_storage(
+            connection, consumer_id=consumer_id, storage_version=storage_version
+        )
         meta = connection.execute(
             "SELECT profile_id,current_manifest_version,purge_generation,destroyed FROM profile_meta WHERE singleton=1"
         ).fetchone()
@@ -1455,6 +2750,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             raise ProfileCompatibilityError()
         return view
 
+    @_admitted_operation
     def read_compatibility(self) -> ProfileCompatibilityView | None:
         """Return manifest-only current compatibility; None means actual absence."""
         with self._connection() as connection:
@@ -1544,6 +2840,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
         if updated.rowcount != 1:
             raise ConcurrentProfileUpdateError("Object head changed concurrently.")
 
+    @_admitted_operation
     def create_provisional_profile(self) -> ProfileManifest:
         """Create the installation's only local profile manifest."""
 
@@ -1594,6 +2891,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 """,
                 (profile_id, version_id, _now_text(), account),
             )
+            self._record_key_custody(connection, account)
             self._insert_outbox(
                 connection,
                 object_type="manifest",
@@ -1603,6 +2901,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
         return manifest
 
+    @_admitted_operation
     def create_profile_with_global_scope(
         self, manifest: ProfileManifest, global_scope: ProfileScope
     ) -> None:
@@ -1658,6 +2957,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                     account,
                 ),
             )
+            self._record_key_custody(connection, account)
             self._insert_outbox(
                 connection,
                 object_type="manifest",
@@ -1673,6 +2973,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 body={"version": 1, "scope": global_scope.model_dump(mode="json")},
             )
 
+    @_admitted_operation
     def reinitialize_destroyed_profile(
         self, manifest: ProfileManifest, global_scope: ProfileScope
     ) -> None:
@@ -1685,68 +2986,66 @@ class PersonalContextRepository(RepositoryKeyCustody):
             or global_scope.kind is not ScopeKind.GLOBAL
         ):
             raise ValueError("Global scope must belong to the new profile.")
-        try:
-            with self._new_profile_key() as (account, keys), self._transaction() as connection:
-                self._require_supported_storage(
-                    connection, consumer_id="repository.reinitialize_destroyed_profile"
-                )
-                meta = connection.execute(
-                    "SELECT destroyed FROM profile_meta WHERE singleton = 1"
-                ).fetchone()
-                if meta is None or not bool(meta["destroyed"]):
-                    raise ProfileDestroyedError(
-                        "A fresh profile can only replace a removed local copy."
-                    )
-                self._keys = keys
-                connection.execute("DELETE FROM profile_meta WHERE singleton = 1")
-                self._insert_encrypted(
-                    connection,
-                    object_type="manifest",
-                    object_id=manifest.profile_id,
-                    version_id=manifest.current_version_id,
-                    value=manifest,
-                )
-                self._set_head(
-                    connection,
-                    object_type="manifest",
-                    object_id=manifest.profile_id,
-                    version_id=manifest.current_version_id,
-                    expected_version_id=None,
-                )
-                self._insert_scope(connection, global_scope, expected_version_id=None)
-                connection.execute(
-                    """
-                    INSERT INTO profile_meta(
-                        singleton, profile_id, purge_generation, destroyed,
-                        current_manifest_version, created_at, key_account
-                    ) VALUES (1, ?, ?, 0, ?, ?, ?)
-                    """,
-                    (
-                        manifest.profile_id,
-                        manifest.purge_generation,
-                        manifest.current_version_id,
-                        _now_text(),
-                        account,
-                    ),
-                )
-                self._insert_outbox(
-                    connection,
-                    object_type="manifest",
-                    object_id=manifest.profile_id,
-                    version_id=manifest.current_version_id,
-                    body={"version": 1, "manifest": manifest.model_dump(mode="json")},
-                )
-                self._insert_outbox(
-                    connection,
-                    object_type="scope",
-                    object_id=global_scope.scope_id,
-                    version_id=global_scope.version_id,
-                    body={"version": 1, "scope": global_scope.model_dump(mode="json")},
-                )
-        except BaseException:
-            self._keys = None
-            raise
+        with self._connection() as connection:
+            state = self._bootstrap_state(connection, is_new=False)
+            meta = state[1]
+            if meta is None or not meta[3] or meta[5] != "":
+                raise ProfileDestroyedError("A fresh profile requires a confirmed local removal.")
+        with self._new_profile_key() as (account, keys), self._transaction() as connection:
+            self._require_supported_storage(
+                connection, consumer_id="repository.reinitialize_destroyed_profile"
+            )
+            if self._bootstrap_state(connection, is_new=False) != state:
+                raise ProfileLockedError("personal_context_bootstrap_changed")
+            self._keys = keys
+            connection.execute("DELETE FROM profile_meta WHERE singleton = 1")
+            self._insert_encrypted(
+                connection,
+                object_type="manifest",
+                object_id=manifest.profile_id,
+                version_id=manifest.current_version_id,
+                value=manifest,
+            )
+            self._set_head(
+                connection,
+                object_type="manifest",
+                object_id=manifest.profile_id,
+                version_id=manifest.current_version_id,
+                expected_version_id=None,
+            )
+            self._insert_scope(connection, global_scope, expected_version_id=None)
+            connection.execute(
+                """
+                INSERT INTO profile_meta(
+                    singleton, profile_id, purge_generation, destroyed,
+                    current_manifest_version, created_at, key_account
+                ) VALUES (1, ?, ?, 0, ?, ?, ?)
+                """,
+                (
+                    manifest.profile_id,
+                    manifest.purge_generation,
+                    manifest.current_version_id,
+                    _now_text(),
+                    account,
+                ),
+            )
+            self._record_key_custody(connection, account)
+            self._insert_outbox(
+                connection,
+                object_type="manifest",
+                object_id=manifest.profile_id,
+                version_id=manifest.current_version_id,
+                body={"version": 1, "manifest": manifest.model_dump(mode="json")},
+            )
+            self._insert_outbox(
+                connection,
+                object_type="scope",
+                object_id=global_scope.scope_id,
+                version_id=global_scope.version_id,
+                body={"version": 1, "scope": global_scope.model_dump(mode="json")},
+            )
 
+    @_admitted_operation
     def get_manifest(self) -> ProfileManifest | None:
         """Return only a supported current V1 manifest through its owner guard."""
         with self._read_connection(consumer_id="repository.get_manifest") as connection:
@@ -1814,6 +3113,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
         return body
 
+    @_admitted_operation
     def apply_reviewed_link(
         self,
         *,
@@ -1840,6 +3140,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             for value in values:
                 self._fresh_native_v1(kind, value)
         old_keys = self._require_keys()
+        link_account = self._checked_key_account(old_keys)
         if not isinstance(integrity_key, bytes) or len(integrity_key) != 32:
             raise ValueError("integrity_key_invalid")
         if integrity_key == old_keys.encryption_key:
@@ -2076,7 +3377,8 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 self._require_legacy_on_connection(
                     connection, consumer_id="repository.apply_reviewed_link"
                 )
-                link_account = self._authenticated_account(connection, old_keys)
+                if self._account_on(connection) != link_account:
+                    raise ProfileLockedError("Profile key account changed.")
                 freeze = connection.execute(
                     "SELECT plan_id, snapshot_token FROM first_link_freeze "
                     "WHERE singleton = 1"
@@ -2603,6 +3905,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             raise ProfileKeyActivationPendingError(
                 "Profile link key activation is pending."
             )
+        self._lifecycle.assert_admissible(self._owner)
         try:
             replace(link_account, new_keys)
         except BaseException as exc:
@@ -2614,6 +3917,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             "reviewed_lineage": [list(item) for item in sorted(reviewed_lineage)],
         }
 
+    @_admitted_operation
     def first_link_head_rows(self) -> tuple[tuple[str, str, str], ...]:
         """Return content-free canonical head identities for convergence checks."""
 
@@ -2630,6 +3934,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             for row in rows
         )
 
+    @_admitted_operation
     def first_link_sync_heads(self) -> dict[str, dict[str, str]]:
         """Return exact eligible heads, excluding unlinked and device-only objects."""
 
@@ -2676,6 +3981,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
         }
         return heads
 
+    @_admitted_operation
     def first_link_reviewed_lineage(self) -> list[list[str]]:
         """Return content-free eligible heads plus retained materialization history."""
 
@@ -2702,6 +4008,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
         return [list(item) for item in sorted(lineage)]
 
+    @_admitted_operation
     def commit_manifest_version(
         self,
         manifest: ProfileManifest,
@@ -2764,6 +4071,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 (manifest.current_version_id, manifest.purge_generation),
             )
 
+    @_admitted_operation
     def commit_record_version(
         self,
         record: ProfileRecord,
@@ -2817,6 +4125,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                     body=outbox_body,
                 )
 
+    @_admitted_operation
     def commit_record_and_manifest(
         self,
         record: ProfileRecord,
@@ -2971,6 +4280,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                     body=outbox_body,
                 )
 
+    @_admitted_operation
     def commit_interview_batch(
         self,
         records: tuple[ProfileRecord, ...],
@@ -3107,6 +4417,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 body={"version": 1, "manifest": manifest.model_dump(mode="json")},
             )
 
+    @_admitted_operation
     def commit_device_only_split(
         self,
         tombstone: ProfileRecord,
@@ -3343,12 +4654,14 @@ class PersonalContextRepository(RepositoryKeyCustody):
         self.quarantine_object(kind, object_id, corrupt_version, "integrity_failure")
         return None
 
+    @_admitted_operation
     def get_record(self, record_id: str) -> ProfileRecord | None:
         """Return one current record, quarantining corrupt content."""
         return self._get_canonical_head(
             "record", record_id, ProfileRecord, consumer_id="repository.get_record"
         )
 
+    @_admitted_operation
     def get_record_derivation(self, record_id: str) -> str | None:
         """Return the encrypted peer-local source identity for a private record."""
 
@@ -3413,7 +4726,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
         for object_id, version_id in corrupt:
             self.quarantine_object(kind, object_id, version_id, "integrity_failure")
         return values
-
+    @_admitted_operation
     def list_records(self) -> list[ProfileRecord]:
         """Read supported current heads, then quarantine genuine corrupt V1 rows."""
         return self._list_canonical_heads(
@@ -3443,6 +4756,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             expected_version_id=expected_version_id,
         )
 
+    @_admitted_operation
     def commit_scope(
         self, scope: ProfileScope, *, expected_version_id: str | None = None
     ) -> None:
@@ -3458,6 +4772,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 expected_version_id=expected_version_id,
             )
 
+    @_admitted_operation
     def commit_scope_with_binding(
         self, scope: ProfileScope, binding: Mapping[str, Any]
     ) -> None:
@@ -3502,18 +4817,21 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 body={"version": 1, "scope": scope.model_dump(mode="json")},
             )
 
+    @_admitted_operation
     def get_scope(self, scope_id: str) -> ProfileScope | None:
         """Return one current scope through its guarded read snapshot."""
         return self._get_canonical_head(
             "scope", scope_id, ProfileScope, consumer_id="repository.get_scope"
         )
 
+    @_admitted_operation
     def list_scopes(self) -> list[ProfileScope]:
         """Read supported current heads, then quarantine genuine corrupt V1 rows."""
         return self._list_canonical_heads(
             "scope", ProfileScope, consumer_id="repository.list_scopes"
         )
 
+    @_admitted_operation
     def commit_proposal(
         self,
         proposal: ProfileProposal,
@@ -3584,6 +4902,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                     },
                 )
 
+    @_admitted_operation
     def commit_synced_proposal(self, proposal: ProfileProposal) -> None:
         """Commit one exact inbound proposal revision without an outbound echo."""
 
@@ -3644,6 +4963,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 return
             raise ConcurrentProfileUpdateError("Proposal changed concurrently.")
 
+    @_admitted_operation
     def expire_due_proposals(self, expire_before: datetime) -> int:
         """Transactionally replace every due pending proposal with a receipt."""
 
@@ -3682,6 +5002,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 expired += 1
         return expired
 
+    @_admitted_operation
     def get_proposal(self, proposal_id: str) -> ProfileProposal | None:
         """Return one authenticated current proposal head."""
         return self._get_canonical_head(
@@ -3691,12 +5012,14 @@ class PersonalContextRepository(RepositoryKeyCustody):
             consumer_id="repository.get_proposal",
         )
 
+    @_admitted_operation
     def list_proposals(self) -> list[ProfileProposal]:
         """Read supported current heads, then quarantine genuine corrupt V1 rows."""
         return self._list_canonical_heads(
             "proposal", ProfileProposal, consumer_id="repository.list_proposals"
         )
 
+    @_admitted_operation
     def read_export_snapshot(
         self,
         *,
@@ -3797,6 +5120,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
         finally:
             self._checkpoint_after_snapshot()
 
+    @_admitted_operation
     def resolve_proposal(
         self, proposal_id: str, state: ProposalState
     ) -> ProfileProposal:
@@ -3886,6 +5210,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             )
         return resolved
 
+    @_admitted_operation
     def accept_proposal_and_record(
         self,
         proposal_id: str,
@@ -4171,6 +5496,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ):
                 raise RecordCollisionError(existing.record_id)
 
+    @_admitted_operation
     def commit_runtime_policy(
         self,
         scope_id: str,
@@ -4190,6 +5516,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             consumer_id="repository.commit_runtime_policy",
         )
 
+    @_admitted_operation
     def get_runtime_policy(self, scope_id: str) -> dict[str, Any] | None:
         return self._get_local_body(
             "local_runtime_policy",
@@ -4199,6 +5526,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             consumer_id="repository.get_runtime_policy",
         )
 
+    @_admitted_operation
     def get_runtime_policy_version(self, scope_id: str) -> str | None:
         return self._get_local_version(
             "local_runtime_policy",
@@ -4207,6 +5535,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             consumer_id="repository.get_runtime_policy_version",
         )
 
+    @_admitted_operation
     def commit_scope_binding(
         self,
         scope_id: str,
@@ -4229,6 +5558,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             consumer_id="repository.commit_scope_binding",
         )
 
+    @_admitted_operation
     def is_scope_explicitly_unlinked(self, scope_id: str) -> bool:
         """Return whether first-link review retained this workspace as local-only."""
 
@@ -4241,6 +5571,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchone()
         return row is not None
 
+    @_admitted_operation
     def get_scope_binding(self, scope_id: str) -> dict[str, Any] | None:
         return self._get_local_body(
             "local_scope_bindings",
@@ -4250,6 +5581,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             consumer_id="repository.get_scope_binding",
         )
 
+    @_admitted_operation
     def get_scope_binding_version(self, scope_id: str) -> str | None:
         return self._get_local_version(
             "local_scope_bindings",
@@ -4258,6 +5590,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             consumer_id="repository.get_scope_binding_version",
         )
 
+    @_admitted_operation
     def list_scope_bindings(self) -> dict[str, dict[str, Any]]:
         with self._read_connection(
             consumer_id="repository.list_scope_bindings"
@@ -4271,6 +5604,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             if (body := self.get_scope_binding(row["scope_id"])) is not None
         }
 
+    @_admitted_operation
     def get_validated_scope_binding(self, scope_id: str) -> dict[str, Any] | None:
         """Return one exact v1 workspace mapping or quarantine it as unlinked."""
 
@@ -4296,6 +5630,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             "label": label,
         }
 
+    @_admitted_operation
     def list_validated_scope_bindings(self) -> dict[str, dict[str, Any]]:
         """Return only authenticated exact-v1 workspace mappings."""
 
@@ -4620,6 +5955,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             (undo_id, row["encrypted_undo_version"]),
         )
 
+    @_admitted_operation
     def list_undo_ids(self, *, now: str) -> list[str]:
         """Return unexpired encrypted Undo identifiers and purge expired rows."""
 
@@ -4634,6 +5970,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchall()
         return [row["undo_id"] for row in rows]
 
+    @_admitted_operation
     def get_undo(self, undo_id: str, *, now: str) -> dict[str, Any] | None:
         with self._mutation(consumer_id="repository.get_undo") as connection:
             metadata = connection.execute(
@@ -4719,6 +6056,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
         )
         return outbox_id
 
+    @_admitted_operation
     def commit_outbox_body(
         self,
         *,
@@ -4738,6 +6076,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 body=body,
             )
 
+    @_admitted_operation
     def get_outbox_body(self, outbox_id: str) -> dict[str, Any] | None:
         with self._read_connection(
             consumer_id="repository.get_outbox_body"
@@ -4759,6 +6098,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             self._decrypt_row(row, consumer_id="repository.get_outbox_body")
         )
 
+    @_admitted_operation
     def list_pending_outbox(self, *, limit: int = 100) -> tuple[dict[str, Any], ...]:
         """Return bounded content-free metadata for pending encrypted entries."""
 
@@ -4775,6 +6115,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    @_admitted_operation
     def list_dispatchable_outbox(
         self,
         *,
@@ -4822,6 +6163,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    @_admitted_operation
     def acknowledge_outbox(self, outbox_id: str, destination_envelope_id: str) -> None:
         """Record an idempotent destination receipt and shred the source body."""
 
@@ -4848,6 +6190,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 (destination_envelope_id, _now_text(), outbox_id),
             )
 
+    @_admitted_operation
     def quarantine_outbox(
         self,
         outbox_id: str,
@@ -4878,6 +6221,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 (reason_code, _now_text(), outbox_id),
             )
 
+    @_admitted_operation
     def get_outbox_receipt(self, outbox_id: str) -> str | None:
         with self._read_connection(
             consumer_id="repository.get_outbox_receipt"
@@ -4888,6 +6232,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchone()
         return None if row is None else row["destination_envelope_id"]
 
+    @_admitted_operation
     def get_outbox_quarantine_reason(self, outbox_id: str) -> str | None:
         with self._read_connection(
             consumer_id="repository.get_outbox_quarantine_reason"
@@ -4915,6 +6260,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
             (outbox_id, envelope_version),
         )
 
+    @_admitted_operation
     def quarantine_object(
         self,
         object_type: str,
@@ -4958,6 +6304,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 is not None
             )
 
+    @_admitted_operation
     def list_quarantine(self) -> list[QuarantineEntry]:
         """Return content-free quarantine metadata."""
 
@@ -4969,23 +6316,27 @@ class PersonalContextRepository(RepositoryKeyCustody):
             ).fetchall()
         return [QuarantineEntry(**dict(row)) for row in rows]
 
+    @_admitted_operation
     def destroy_profile_content(self) -> None:
         """Durably fence writes, purge content, then delete protected keys."""
 
+        with self._connection() as connection:
+            initial = self._bootstrap_state(connection, is_new=False)
+        meta = initial[1]
+        if meta is None:
+            raise ProfileDestroyedError("No active Personal Context profile exists.")
+        record = meta[5]
+        if not meta[3]:
+            keys = self._require_keys()
+            account = self._checked_key_account(keys)
+            record = self._removal_record(account, keys)
         with self._transaction() as connection:
-            meta = connection.execute(
-                "SELECT destroyed, key_account FROM profile_meta WHERE singleton = 1"
-            ).fetchone()
-            if meta is None:
-                raise ProfileDestroyedError(
-                    "No active Personal Context profile exists."
-                )
-            record = meta["key_account"]  # a removed row keeps its removal record
-            if not meta["destroyed"]:  # only after the loaded key authenticates:
+            if self._bootstrap_state(connection, is_new=False) != initial:
+                raise ProfileLockedError("Profile key account changed.")
+            if not meta[3]:
                 self._manifest_on_connection(
                     connection, consumer_id="repository.destroy_profile_content"
                 )
-                record = self._removal_record(connection, self._keys)
                 for table in _PROFILE_CONTENT_TABLES:
                     connection.execute(f"DELETE FROM {table}")
                 connection.execute(
@@ -4997,6 +6348,7 @@ class PersonalContextRepository(RepositoryKeyCustody):
                     """,
                     (record,),
                 )
+        self._lifecycle.assert_admissible(self._owner)
         try:
             self._delete_removed_account(record)
         finally:

@@ -105,6 +105,23 @@ someone else, for some other branch.
 
 ---
 
+## Backlog MCP success does not prove an unsupported field was persisted (TASK-33000.6, 2026-09-27)
+
+**Incident.** During the Personal Context canonical-admission checkpoint, several
+`task_edit` calls supplied `implementationNotes`, inferred from the task's
+Implementation Notes heading. Each returned `isError=false`, but `task_view`
+read-back showed that section was still empty. Other supported fields, including
+`modifiedFiles`, had persisted. Replacing the unsupported argument with the
+workflow's documented `notes` field saved the evidence; read-back confirmed it.
+
+**What to do.** Read the installed workflow's actual argument names before writes.
+Use `notes` to replace notes or `appendNotes` to preserve and append existing notes;
+do not infer a tool argument from a Markdown heading. After mutation, verify the
+requested field in `task_view` on the exact task/path. A no-error tool response is
+not proof that every supplied field changed.
+
+---
+
 ## A removed worktree path can make Git operate on a parent checkout (TASK-31985, 2026-09-07)
 
 **Incident.** A broad worktree cleanup stashed active TASK-31985 packaging changes

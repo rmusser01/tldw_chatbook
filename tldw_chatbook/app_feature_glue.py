@@ -38,6 +38,7 @@ from tldw_chatbook.runtime_policy.server_event_scope import (
     event_principal_id_from_active_context,
 )
 from tldw_chatbook.runtime_policy.server_parity_state import (
+    SYNC_STATE_DB_FILENAME,
     ServerParityStateRepositories,
     build_server_parity_state_repositories,
 )
@@ -315,11 +316,56 @@ class FeatureGlueMixin:
             )
 
     def _wire_server_parity_state_repositories(self) -> None:
+        from .Personal_Context.key_protector import ProfileLockedError
+        from .Personal_Context.paths import get_personal_context_db_path
+        from .Personal_Context.purge_bootstrap import discover_purge_journal, local_purge_status
+        from .Personal_Context.purge_models import PersonalContextPurgeResult
+        from .Personal_Context.purge_registry import (
+            open_or_provision_installation_purge_registry,
+        )
+
+        self._personal_context_purge_registry = None
+        self._personal_context_purge_sources = None
+        self._personal_context_purge_status = PersonalContextPurgeResult(
+            "attention_required", reason="personal_context_purge_proof_required"
+        )
+        self._personal_context_purge_db_path = get_personal_context_db_path()
+        data_dir = get_user_data_dir()
         try:
+            registry = open_or_provision_installation_purge_registry(
+                data_dir=data_dir,
+                canonical_db_path=self._personal_context_purge_db_path,
+                client_id=CLI_APP_CLIENT_ID,
+            )
+            journal = discover_purge_journal(
+                registry, canonical_db_path=self._personal_context_purge_db_path
+            )
+            self._personal_context_purge_registry = registry
+            self._personal_context_purge_sources = (
+                registry,
+                registry.state_repository,
+                registry.lifecycle,
+                registry.receipt_protector,
+                self._personal_context_purge_db_path,
+            )
+            self._personal_context_purge_status = local_purge_status(journal)
+        except (ProfileLockedError, OSError, ValueError, TypeError):
+            pass
+        try:
+            if self._personal_context_purge_registry is None and not os.path.lexists(
+                data_dir / SYNC_STATE_DB_FILENAME
+            ):
+                # The normal lazy Sync repository would recreate the missing proof file.
+                raise ProfileLockedError("personal_context_purge_proof_required")
             self.server_parity_state = build_server_parity_state_repositories(
-                data_dir=get_user_data_dir(),
+                data_dir=data_dir,
                 client_id=CLI_APP_CLIENT_ID,
                 local_notifications_db=self.client_notifications_db,
+                sync_state_repository=(
+                    registry.state_repository
+                    if self._personal_context_purge_registry is not None
+                    else None
+                ),
             )
         except Exception as exc:
             logger.opt(exception=True).error(
@@ -334,6 +380,11 @@ class FeatureGlueMixin:
                 sync_state_repository=SyncStateRepository(
                     ":memory:", CLI_APP_CLIENT_ID
                 ),
+            )
+            self._personal_context_purge_registry = None
+            self._personal_context_purge_sources = None
+            self._personal_context_purge_status = PersonalContextPurgeResult(
+                "attention_required", reason="personal_context_purge_proof_required"
             )
         self.event_state_repository = self.server_parity_state.event_state_repository
         self.sync_state_repository = self.server_parity_state.sync_state_repository

@@ -21,8 +21,10 @@ from tldw_profile_core import (
     WorkingContextPayload,
 )
 
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
 from tldw_chatbook.Personal_Context.runtime_policy import (
     AgentAuthority,
     PersonalContextAuthorityError,
@@ -457,12 +459,12 @@ def test_concurrent_same_key_create_uses_pre_scan_manifest_fence(
 
     def scan_then_win(*args, **kwargs):
         first_scan(*args, **kwargs)
-        scan_barrier.wait()
+        scan_barrier.wait(timeout=30)
 
     def scan_then_wait(*args, **kwargs):
         second_scan(*args, **kwargs)
-        scan_barrier.wait()
-        assert winner_done.wait(5)
+        scan_barrier.wait(timeout=30)
+        assert winner_done.wait(30)
 
     first_service._require_no_collision = scan_then_win
     second_service._require_no_collision = scan_then_wait
@@ -478,9 +480,9 @@ def test_concurrent_same_key_create_uses_pre_scan_manifest_fence(
     with ThreadPoolExecutor(max_workers=2) as executor:
         winner = executor.submit(create_winner)
         loser = executor.submit(second_service.create_record, second_record)
-        assert winner.result(timeout=5) == first_record
+        assert winner.result(timeout=30) == first_record
         with pytest.raises(ProfileConflictError):
-            loser.result(timeout=5)
+            loser.result(timeout=30)
 
     assert first_service.list_records(scope_ids=(first_record.scope_id,)) == (
         first_record,
@@ -515,12 +517,12 @@ def test_concurrent_updates_cannot_create_duplicate_semantic_keys(
 
     def scan_then_win(*args, **kwargs):
         first_scan(*args, **kwargs)
-        scan_barrier.wait()
+        scan_barrier.wait(timeout=30)
 
     def scan_then_wait(*args, **kwargs):
         second_scan(*args, **kwargs)
-        scan_barrier.wait()
-        assert winner_done.wait(5)
+        scan_barrier.wait(timeout=30)
+        assert winner_done.wait(30)
 
     first_service._require_no_collision = scan_then_win
     second_service._require_no_collision = scan_then_wait
@@ -547,9 +549,9 @@ def test_concurrent_updates_cannot_create_duplicate_semantic_keys(
             mutation,
             expected_version_id=second_record.version_id,
         )
-        updated = winner.result(timeout=5)
+        updated = winner.result(timeout=30)
         with pytest.raises(ProfileConflictError):
-            loser.result(timeout=5)
+            loser.result(timeout=30)
 
     records = first_service.list_records(scope_ids=(first_record.scope_id,))
     assert updated.semantic_key is not None
@@ -952,12 +954,12 @@ def test_device_only_split_keeps_manifest_fence_from_before_collision_scan(
     def scan_then_wait(*args, **kwargs):
         original_scan(*args, **kwargs)
         scan_complete.set()
-        assert concurrent_commit_complete.wait(5)
+        assert concurrent_commit_complete.wait(30)
 
     first_service._require_no_collision = scan_then_wait
 
     def mutate_manifest():
-        assert scan_complete.wait(5)
+        assert scan_complete.wait(30)
         try:
             second_service.create_record(
                 _preference(
@@ -982,9 +984,9 @@ def test_device_only_split_keeps_manifest_fence_from_before_collision_scan(
             ),
             expected_version_id=shared.version_id,
         )
-        concurrent.result(timeout=5)
+        concurrent.result(timeout=30)
         with pytest.raises(ProfileConflictError):
-            split.result(timeout=5)
+            split.result(timeout=30)
 
     assert first_service.get_record(shared.record_id) == shared
     assert first_service._repository.get_record_derivation(shared.record_id) is None

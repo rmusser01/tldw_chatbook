@@ -139,6 +139,69 @@ def test_personal_context_bootstrap_schemas_are_strict_and_typed() -> None:
 
 
 @pytest.mark.parametrize(
+    "placeholders",
+    (
+        {},
+        {"activation": None},
+        {"personal_context_exchange": None},
+        {"activation": None, "personal_context_exchange": None},
+    ),
+)
+def test_bootstrap_accepts_only_null_or_omitted_v0_placeholders(placeholders) -> None:
+    response = SyncPersonalContextBootstrapResponse.model_validate(
+        BOOTSTRAP | placeholders
+    )
+
+    assert response.manifest.profile_id == "profile-server"
+    assert response.activation is None
+    assert response.personal_context_exchange is None
+
+
+@pytest.mark.parametrize("field", ("activation", "personal_context_exchange"))
+@pytest.mark.parametrize("value", ({}, {"version": 1}, [], "", 0, False))
+def test_bootstrap_rejects_populated_v1_placeholders(field, value) -> None:
+    with pytest.raises(ValidationError):
+        SyncPersonalContextBootstrapResponse.model_validate(BOOTSTRAP | {field: value})
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    (
+        ({"unknown_field": None}, "extra_forbidden"),
+        ({"purge_generation": 1}, "bootstrap purge generation must match"),
+    ),
+)
+def test_null_placeholders_preserve_strict_bootstrap_validation(changes, error) -> None:
+    with pytest.raises(ValidationError, match=error):
+        SyncPersonalContextBootstrapResponse.model_validate(
+            BOOTSTRAP
+            | {"activation": None, "personal_context_exchange": None}
+            | changes
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit_nulls", (False, True), ids=("legacy", "server-v0"))
+async def test_client_parses_v0_bootstrap_placeholders(explicit_nulls) -> None:
+    body = BOOTSTRAP | (
+        {"activation": None, "personal_context_exchange": None}
+        if explicit_nulls
+        else {}
+    )
+    client = _client_with_response(200, body)
+
+    try:
+        response = await client.bootstrap_sync_v2_personal_context(
+            SyncPersonalContextBootstrapRequest(device_id="device-1")
+        )
+    finally:
+        await client.close()
+
+    assert response.manifest.profile_id == "profile-server"
+    assert response.wrapped_key_blob == BOOTSTRAP["wrapped_key_blob"]
+
+
+@pytest.mark.parametrize(
     "required_quotas",
     (
         {"Bad-Name": 1},

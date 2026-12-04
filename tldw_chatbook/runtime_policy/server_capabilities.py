@@ -62,9 +62,13 @@ class ActiveServerCapabilityService:
         docs_info: dict[str, Any] = {}
         errors: list[dict[str, Any]] = []
         reachability = "reachable"
-        auth_state = "authenticated"
+        auth_state = "unknown"
 
         try:
+            await self._call_discovery_method(
+                "probe_authentication", "get_authentication"
+            )
+            auth_state = "authenticated"
             health = await self._call_discovery_method("probe_health", "get_health")
             readiness = await self._call_discovery_method(
                 "probe_readiness", "get_readiness"
@@ -94,7 +98,6 @@ class ActiveServerCapabilityService:
                 )
             else:
                 reachability = "reachable"
-                auth_state = "unknown"
 
         updated_state = replace(
             state,

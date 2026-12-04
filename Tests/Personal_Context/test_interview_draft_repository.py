@@ -6,14 +6,18 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
+from Tests.Personal_Context.installation import (
+    ProvisionedInterviewDraftRepository as InterviewDraftRepository,
+)
+from tldw_chatbook.DB import private_sqlite
 from tldw_chatbook.Personal_Context.interview_draft_repository import (
     InterviewDraftConflictError,
     InterviewDraftExpiredError,
-    InterviewDraftRepository,
 )
-from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
-from tldw_chatbook.DB import private_sqlite
-
+from tldw_chatbook.Personal_Context.key_protector import (
+    InMemoryProfileKeyProtector,
+    ProfileLockedError,
+)
 
 NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
@@ -32,7 +36,7 @@ def test_protected_draft_is_encrypted_resumable_local_only_and_key_destroyed(
     caplog,
 ) -> None:
     canary = "RAW_INTERVIEW_CANARY_9f90d1"
-    path = tmp_path / "interviews.db"
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     protector = InMemoryProfileKeyProtector()
     repository = InterviewDraftRepository(
         path,
@@ -77,7 +81,7 @@ def test_protected_draft_is_encrypted_resumable_local_only_and_key_destroyed(
 @pytest.mark.parametrize("session_id", ["", " ", "x" * 129, "bad\x00id"])
 def test_session_id_must_be_bounded_nonblank_text(tmp_path, session_id) -> None:
     repository = InterviewDraftRepository(
-        tmp_path / "interviews.db",
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
         key_protector=InMemoryProfileKeyProtector(),
         clock=lambda: NOW,
     )
@@ -89,7 +93,7 @@ def test_session_id_must_be_bounded_nonblank_text(tmp_path, session_id) -> None:
 def test_draft_expiry_is_normalized_to_utc_for_persistence_and_queries(
     tmp_path,
 ) -> None:
-    path = tmp_path / "interviews.db"
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     repository = InterviewDraftRepository(
         path,
         key_protector=InMemoryProfileKeyProtector(),
@@ -131,7 +135,7 @@ def test_expired_draft_is_destroyed_and_maximum_retention_is_thirty_days(
     protector = InMemoryProfileKeyProtector()
     now = NOW
     repository = InterviewDraftRepository(
-        tmp_path / "expiry.db",
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
         key_protector=protector,
         clock=lambda: now,
     )
@@ -159,7 +163,7 @@ def test_expired_draft_is_destroyed_and_maximum_retention_is_thirty_days(
 def test_load_rejects_invalid_envelope_shapes_without_exposing_plaintext(
     tmp_path,
 ) -> None:
-    path = tmp_path / "interviews.db"
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     repository = InterviewDraftRepository(
         path,
         key_protector=InMemoryProfileKeyProtector(),
@@ -172,14 +176,20 @@ def test_load_rejects_invalid_envelope_shapes_without_exposing_plaintext(
             ("session-1",),
         )
 
-    with pytest.raises(ValueError, match="draft envelope"):
+    with pytest.raises(ProfileLockedError, match="interview_key_custody_unproven"):
         repository.load("session-1")
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM interview_drafts"
+        ).fetchone() == (1,)
 
 
 def test_invalid_draft_payload_is_rejected_before_any_key_is_created(tmp_path) -> None:
     protector = InMemoryProfileKeyProtector()
     repository = InterviewDraftRepository(
-        tmp_path / "interviews.db", key_protector=protector, clock=lambda: NOW
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
+        key_protector=protector,
+        clock=lambda: NOW,
     )
 
     with pytest.raises(ValueError, match="JSON object"):
@@ -204,7 +214,9 @@ def test_delete_still_attempts_key_destruction_when_db_delete_fails(
 
     protector = TrackingProtector()
     repository = InterviewDraftRepository(
-        tmp_path / "interviews.db", key_protector=protector, clock=lambda: NOW
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
+        key_protector=protector,
+        clock=lambda: NOW,
     )
     repository.save("session-1", {"answer": "x"}, expires_at=NOW + timedelta(days=1))
     monkeypatch.setattr(
@@ -218,7 +230,9 @@ def test_delete_still_attempts_key_destruction_when_db_delete_fails(
 
     assert protector.deleted is True
     assert repository.load("session-1") is None
-    with sqlite3.connect(tmp_path / "interviews.db") as connection:
+    with sqlite3.connect(
+        tmp_path / "tldw_chatbook_personal_context_interviews.db"
+    ) as connection:
         assert (
             connection.execute(
                 "SELECT cleanup_pending FROM interview_drafts WHERE session_id = ?",
@@ -242,7 +256,9 @@ def test_delete_with_protector_failure_keeps_discoverable_row_for_retry(
 
     protector = FailOnceProtector()
     repository = InterviewDraftRepository(
-        tmp_path / "interviews.db", key_protector=protector, clock=lambda: NOW
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
+        key_protector=protector,
+        clock=lambda: NOW,
     )
     repository.save("session-1", {"answer": "x"}, expires_at=NOW + timedelta(days=1))
 
@@ -252,7 +268,9 @@ def test_delete_with_protector_failure_keeps_discoverable_row_for_retry(
     assert repository.load("session-1") is None
     with pytest.raises(InterviewDraftExpiredError):
         repository.require_active("session-1")
-    with sqlite3.connect(tmp_path / "interviews.db") as connection:
+    with sqlite3.connect(
+        tmp_path / "tldw_chatbook_personal_context_interviews.db"
+    ) as connection:
         assert (
             connection.execute(
                 "SELECT cleanup_pending FROM interview_drafts WHERE session_id = ?",
@@ -279,13 +297,17 @@ def test_expiry_cleanup_retries_after_key_deletion_failure(tmp_path) -> None:
     now = NOW
     protector = FailOnceProtector()
     repository = InterviewDraftRepository(
-        tmp_path / "interviews.db", key_protector=protector, clock=lambda: now
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
+        key_protector=protector,
+        clock=lambda: now,
     )
     repository.save("session-1", {"answer": "x"}, expires_at=NOW + timedelta(days=1))
     now = NOW + timedelta(days=2)
 
     assert repository.expire() == ()
-    with sqlite3.connect(tmp_path / "interviews.db") as connection:
+    with sqlite3.connect(
+        tmp_path / "tldw_chatbook_personal_context_interviews.db"
+    ) as connection:
         row = connection.execute(
             "SELECT cleanup_pending FROM interview_drafts WHERE session_id = ?",
             ("session-1",),
@@ -296,7 +318,7 @@ def test_expiry_cleanup_retries_after_key_deletion_failure(tmp_path) -> None:
     assert protector.is_empty is True
 
 
-def test_expiry_sweep_isolates_cleanup_row_failure_and_retries_without_key(
+def test_expiry_sweep_isolates_row_failure_and_preserves_keyless_source(
     tmp_path, monkeypatch
 ) -> None:
     class TrackingProtector(InMemoryProfileKeyProtector):
@@ -309,7 +331,7 @@ def test_expiry_sweep_isolates_cleanup_row_failure_and_retries_without_key(
             super().delete(profile_ref)
 
     now = NOW
-    path = tmp_path / "interviews.db"
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     protector = TrackingProtector()
     repository = InterviewDraftRepository(
         path, key_protector=protector, clock=lambda: now
@@ -342,20 +364,20 @@ def test_expiry_sweep_isolates_cleanup_row_failure_and_retries_without_key(
     assert protector.is_empty is True
     assert len(protector.deleted_refs) == 2
 
-    assert repository.expire() == ("first",)
     assert repository.expire() == ()
-    assert len(protector.deleted_refs) == 3
+    assert repository.expire() == ()
+    assert len(protector.deleted_refs) == 2
     with sqlite3.connect(path) as connection:
         assert (
             connection.execute("SELECT COUNT(*) FROM interview_drafts").fetchone()[0]
-            == 0
+            == 1
         )
 
 
-def test_indexed_expiry_extension_fails_authentication_and_destroys_draft(
+def test_indexed_expiry_extension_locks_without_destroying_custody_source(
     tmp_path,
 ) -> None:
-    path = tmp_path / "interviews.db"
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     protector = InMemoryProfileKeyProtector()
     repository = InterviewDraftRepository(
         path, key_protector=protector, clock=lambda: NOW
@@ -367,15 +389,20 @@ def test_indexed_expiry_extension_fails_authentication_and_destroys_draft(
             ((NOW + timedelta(days=2)).isoformat(), "session-1"),
         )
 
-    with pytest.raises(ValueError, match="expiry authentication"):
+    with pytest.raises(ProfileLockedError, match="interview_key_custody_unproven"):
         repository.load("session-1")
 
-    assert repository.load("session-1") is None
-    assert protector.is_empty is True
+    with pytest.raises(ProfileLockedError):
+        repository.load("session-1")
+    assert protector.is_empty is False
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM interview_drafts"
+        ).fetchone() == (1,)
 
 
-def test_expiry_sweep_destroys_malformed_or_extended_metadata(tmp_path) -> None:
-    path = tmp_path / "interviews.db"
+def test_expiry_sweep_preserves_unauthenticated_source_metadata(tmp_path) -> None:
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     protector = InMemoryProfileKeyProtector()
     repository = InterviewDraftRepository(
         path, key_protector=protector, clock=lambda: NOW
@@ -392,8 +419,12 @@ def test_expiry_sweep_destroys_malformed_or_extended_metadata(tmp_path) -> None:
             ((NOW + timedelta(days=20)).isoformat(),),
         )
 
-    assert set(repository.expire()) == {"malformed", "extended"}
-    assert protector.is_empty is True
+    assert repository.expire() == ()
+    assert protector.is_empty is False
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM interview_drafts"
+        ).fetchone() == (2,)
 
 
 def test_draft_save_uses_optimistic_revision_fence_in_memory() -> None:
@@ -458,7 +489,7 @@ def test_memory_draft_nested_payloads_are_isolated_by_revision() -> None:
 
 
 def test_protected_draft_save_uses_optimistic_revision_fence(tmp_path) -> None:
-    path = tmp_path / "interviews.db"
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     protector = InMemoryProfileKeyProtector()
     first = InterviewDraftRepository(path, key_protector=protector, clock=lambda: NOW)
     second = InterviewDraftRepository(path, key_protector=protector, clock=lambda: NOW)
@@ -487,7 +518,7 @@ def test_protected_draft_save_uses_optimistic_revision_fence(tmp_path) -> None:
 def test_existing_draft_schema_is_migrated_with_revision_and_cleanup_fences(
     tmp_path,
 ) -> None:
-    path = tmp_path / "interviews.db"
+    path = tmp_path / "tldw_chatbook_personal_context_interviews.db"
     with sqlite3.connect(path) as connection:
         connection.execute(
             """

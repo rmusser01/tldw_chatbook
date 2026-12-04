@@ -31,11 +31,14 @@ from tldw_chatbook.Personal_Context.key_protector import (
     ProfileKeyMaterial,
     ProfileLockedError,
 )
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+    prepare_installation,
+)
 from tldw_chatbook.Personal_Context.reconciliation import build_reconciliation_plan
 from tldw_chatbook.Personal_Context.service import PersonalContextService
 from tldw_chatbook.Personal_Context.repository import (
     ConcurrentProfileUpdateError,
-    PersonalContextRepository,
     ProfileAlreadyExistsError,
     ProfileDestroyedError,
     RepositorySchemaError,
@@ -58,6 +61,7 @@ def test_simultaneous_first_openers_create_no_key_and_one_profile_wins(
     tmp_path,
 ) -> None:
     db_path = tmp_path / "personal-context.db"
+    prepare_installation(db_path)
     protector = InMemoryProfileKeyProtector()
     repository_module.connect_private_sqlite(
         "personal_context.repository", db_path, isolation_level=None
@@ -632,6 +636,7 @@ def test_repository_fails_closed_on_foreign_or_newer_schema(
     tmp_path, memory_protector, version
 ) -> None:
     db_path = tmp_path / "personal-context.db"
+    prepare_installation(db_path)
     connection = sqlite3.connect(db_path)
     if version == 0:
         connection.execute("CREATE TABLE foreign_owner (value TEXT)")
@@ -661,6 +666,13 @@ def test_v1_repository_migrates_atomically_and_preserves_encrypted_objects(
 
     # Exact Task-24400 storage shape: schema v1 predates the local Undo table.
     with sqlite3.connect(db_path) as connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("DROP TABLE local_undo")
         connection.execute("DROP TABLE local_record_links")
         connection.execute(
@@ -693,6 +705,13 @@ def test_v5_repository_adds_explicit_unlinked_workspace_state(
     original.close()
 
     with sqlite3.connect(db_path) as connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("DROP TABLE local_unlinked_scopes")
         connection.execute(
             "UPDATE personal_context_schema SET version = 5 WHERE singleton = 1"
@@ -744,7 +763,8 @@ def test_repeated_reads_close_every_operation_connection(
             self.closed = True
             super().close()
 
-    def tracked_connect(_owner_id, database, **kwargs):
+    def tracked_connect(_owner_id, database, *, must_exist=False, **kwargs):
+        assert must_exist is False
         connection = sqlite3.connect(database, factory=TrackingConnection, **kwargs)
         opened.append(connection)
         return connection
@@ -918,6 +938,10 @@ def _as_v8(db_path, backend) -> None:
         protector.replace(_path_account(db_path), protector.load(account))
         protector.delete(account)
     with closing(sqlite3.connect(db_path)) as connection, connection:
+        for name in repository_module._canonical_purge_triggers():
+            connection.execute(f"DROP TRIGGER IF EXISTS {name}")
+        connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         if account is not None:
             connection.execute("ALTER TABLE profile_meta RENAME TO profile_meta_v9")
             connection.execute(_V8_PROFILE_META)
@@ -955,7 +979,7 @@ def test_v8_database_stamps_its_path_account_once_its_key_authenticates(
 
     repo = _keyring_repo(db_path, backend)
 
-    assert _schema_version(db_path) == repository_module.SCHEMA_VERSION == 9
+    assert _schema_version(db_path) == repository_module.SCHEMA_VERSION
     assert _stored_account(db_path) == _path_account(db_path)
     assert [record.record_id for record in repo.list_records()] == records
     assert backend.values == before
@@ -975,7 +999,7 @@ def test_v8_database_at_a_moved_path_stays_locked_until_moved_back(
 
     assert _opened(moved, backend) is None
     # The migration commits before any key is read: current, but unstamped.
-    assert _schema_version(moved) == 9
+    assert _schema_version(moved) == repository_module.SCHEMA_VERSION
     assert _stored_account(moved) == ""
 
     _move(moved, original)
@@ -1342,10 +1366,10 @@ def _catalog(db_path) -> tuple[str, ...]:
         )
 
 
-def test_every_reachable_v9_catalog_is_listed_and_built_by_the_repository(
+def test_every_reachable_combined_catalog_is_listed_and_built_by_the_repository(
     tmp_path,
 ) -> None:
-    from tldw_chatbook.Personal_Context.recovery import REPOSITORY_SCHEMAS
+    from tldw_chatbook.Personal_Context.recovery import canonical_storage_catalogs
 
     fresh = tmp_path / "fresh.db"
     PersonalContextRepository(fresh, key_protector=InMemoryProfileKeyProtector())
@@ -1361,6 +1385,7 @@ def test_every_reachable_v9_catalog_is_listed_and_built_by_the_repository(
             "\x00".join(sorted(statements)).encode()
         ).hexdigest() == _HISTORICAL_FRESH_DIGESTS[version], version
         db_path = tmp_path / f"v{version}-{via_v7_build}.db"
+        prepare_installation(db_path)
         with closing(sqlite3.connect(db_path)) as connection, connection:
             for statement in statements:
                 connection.execute(statement)
@@ -1378,13 +1403,14 @@ def test_every_reachable_v9_catalog_is_listed_and_built_by_the_repository(
             PersonalContextRepository(
                 db_path, key_protector=InMemoryProfileKeyProtector()
             )
-        assert _schema_version(db_path) == 9
+        assert _schema_version(db_path) == repository_module.SCHEMA_VERSION
         built[f"v{version}-{via_v7_build}"] = _catalog(db_path)
 
-    listed = [schema for version, schema in REPOSITORY_SCHEMAS]
-    assert {version for version, _ in REPOSITORY_SCHEMAS} == {9}
-    assert len(listed) == len(set(listed))
-    assert set(built.values()) == set(listed)
+    listed = {
+        schema for version, schema in canonical_storage_catalogs()
+        if version == repository_module.SCHEMA_VERSION
+    }
+    assert set(built.values()) == listed
 
 
 @pytest.mark.parametrize("operation", ["remove", "link"])
@@ -2650,8 +2676,6 @@ def _two_scope_profile(tmp_path, record_factory, global_id, workspace_id):
     """A profile whose global and unmapped workspace scopes each have one
     version and one record, under the given ids (fix round 3)."""
     import uuid
-
-    from tldw_profile_core import ProfileScope
 
     backend = SecureKeyring()
     db_path = tmp_path / "a" / "personal-context.db"

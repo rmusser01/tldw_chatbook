@@ -44,6 +44,12 @@ def chat_call_impl(
     provider/model/base_url) -- loud, through that same channel.
     """
     from tldw_chatbook.Chat import console_agent_bridge as bridge
+    from tldw_chatbook.Chat.stream_stall_watchdog import await_stream_cleanup
+    from tldw_chatbook.Personal_Context.repository import _CURRENT_SYNC_DISPATCH
+
+    # Observe the actual repository owner, including direct dispatch callers.
+    # This chooses cleanup custody; it grants no provider admission.
+    profile_response_owned = _CURRENT_SYNC_DISPATCH.get() is not None
 
     review_admission = getattr(self._thread_loop, "review_admission", None)
     review_prepare_kwargs = (
@@ -274,7 +280,11 @@ def chat_call_impl(
         aggregate_signals = (
             self._provider_stream_signals or bridge.ConsoleProviderStreamSignals()
         )
-        call_signals = aggregate_signals.new_usage_call()
+        call_signals = (
+            bridge._AgentProviderCallSignals(aggregate_signals)
+            if profile_response_owned
+            else aggregate_signals.new_usage_call()
+        )
         gateway_signals = call_signals
 
     async def _consume_body() -> None:
@@ -534,7 +544,7 @@ def chat_call_impl(
         )
 
         stall_timeout = bridge._stall_timeout_seconds()
-        async for chunk in watch_content_stalls(
+        source = watch_content_stalls(
             self._gateway.stream_chat(
                 effective_resolution,
                 dispatch_messages,
@@ -558,115 +568,119 @@ def chat_call_impl(
             # plain cancel, not stream_cut: a redirect is not a cancel
             # and still waits for the next chunk (TASK-28227).
             should_stop=self._should_cancel,
-        ):
-            received_item = True
-            synthetic = emission_synthetic is True
-            emission_synthetic = None
-            if terminal_metadata is not None:
-                raise ValueError("Provider terminal metadata must be final.")
-            if isinstance(
-                chunk,
-                (
-                    bridge.ProviderThinkingDelta,
-                    bridge.ProviderProprietaryThinkingEvidence,
-                ),
-            ):
+        )
+        try:
+            async for chunk in source:
+                received_item = True
+                synthetic = emission_synthetic is True
+                emission_synthetic = None
+                if terminal_metadata is not None:
+                    raise ValueError("Provider terminal metadata must be final.")
+                if isinstance(
+                    chunk,
+                    (
+                        bridge.ProviderThinkingDelta,
+                        bridge.ProviderProprietaryThinkingEvidence,
+                    ),
+                ):
+                    if (
+                        isinstance(chunk, bridge.ProviderThinkingDelta)
+                        and attributed is not None
+                    ):
+                        thinking_text = getattr(chunk, "text", None)
+                        if isinstance(thinking_text, str) and thinking_text:
+                            self._emit_live_usage(
+                                bridge.AgentLiveUsageEvent(
+                                    "text",
+                                    usage_run_id,
+                                    usage_agent_kind,
+                                    usage_sequence,
+                                    bridge.time.monotonic(),
+                                    text=thinking_text,
+                                )
+                            )
+                    call_capture.observe(chunk)
+                    if not is_subagent:
+                        update = self._thinking_capture.observe(chunk)
+                        if update.envelope is not None:
+                            # task-33081: validated=True -- the capture
+                            # enforces the canonical limits incrementally
+                            # per delta; re-validating the whole growing
+                            # envelope here was quadratic.
+                            self._store.replace_message_thinking(
+                                self._assistant_message_id,
+                                update.envelope,
+                                generation_token=self._generation_token,
+                                validated=True,
+                            )
+                    if stream_cut():
+                        break
+                    continue
+                if isinstance(chunk, bridge.ProviderToolCalls):
+                    # Plan-B contract: structured deltas never hit the
+                    # transcript — captured here, surfaced only through the
+                    # returned message dict's `tool_calls`.
+                    native_calls.extend(chunk.tool_calls)
+                    if chunk.metadata is not None:
+                        if not isinstance(chunk.metadata, bridge.ProviderTurnMetadata):
+                            raise ValueError("Provider terminal metadata is malformed.")
+                        terminal_metadata = chunk.metadata
+                    if not is_subagent:
+                        self._thinking_capture.observe(chunk)
+                    if stream_cut():
+                        break
+                    continue
+                visible = gate.feed(chunk)
                 if (
-                    isinstance(chunk, bridge.ProviderThinkingDelta)
+                    isinstance(chunk, str)
+                    and chunk
+                    and attributed is not None
+                    and not synthetic
+                ):
+                    self._emit_live_usage(
+                        bridge.AgentLiveUsageEvent(
+                            "text",
+                            usage_run_id,
+                            usage_agent_kind,
+                            usage_sequence,
+                            bridge.time.monotonic(),
+                            text=chunk,
+                        )
+                    )
+                if (
+                    live_provider_usage_enabled
+                    and call_signals is not None
                     and attributed is not None
                 ):
-                    thinking_text = getattr(chunk, "text", None)
-                    if isinstance(thinking_text, str) and thinking_text:
-                        self._emit_live_usage(
-                            bridge.AgentLiveUsageEvent(
-                                "text",
-                                usage_run_id,
-                                usage_agent_kind,
-                                usage_sequence,
-                                bridge.time.monotonic(),
-                                text=thinking_text,
+                    try:
+                        partial_count = self._provider_calls_output_count(
+                            call_signals.logical_usage_snapshots()
+                        )
+                        if partial_count is not None:
+                            self._emit_live_usage(
+                                bridge.AgentLiveUsageEvent(
+                                    "provider_usage",
+                                    usage_run_id,
+                                    usage_agent_kind,
+                                    usage_sequence,
+                                    bridge.time.monotonic(),
+                                    provider_output_tokens=partial_count,
+                                )
                             )
+                    except Exception:  # noqa: BLE001 — optional observation only
+                        live_provider_usage_enabled = False
+                        bridge.logger.warning(
+                            "live provider usage observation failed; "
+                            "telemetry disabled for call"
                         )
-                call_capture.observe(chunk)
-                if not is_subagent:
-                    update = self._thinking_capture.observe(chunk)
-                    if update.envelope is not None:
-                        # task-33081: validated=True -- the capture
-                        # enforces the canonical limits incrementally
-                        # per delta; re-validating the whole growing
-                        # envelope here was quadratic.
-                        self._store.replace_message_thinking(
-                            self._assistant_message_id,
-                            update.envelope,
-                            generation_token=self._generation_token,
-                            validated=True,
-                        )
+                if visible and not is_subagent:
+                    self._thinking_capture.observe_answer(visible)
+                    self._store.append_stream_chunk(self._assistant_message_id, visible)
+                    any_streamed = True
                 if stream_cut():
                     break
-                continue
-            if isinstance(chunk, bridge.ProviderToolCalls):
-                # Plan-B contract: structured deltas never hit the
-                # transcript — captured here, surfaced only through the
-                # returned message dict's `tool_calls`.
-                native_calls.extend(chunk.tool_calls)
-                if chunk.metadata is not None:
-                    if not isinstance(chunk.metadata, bridge.ProviderTurnMetadata):
-                        raise ValueError("Provider terminal metadata is malformed.")
-                    terminal_metadata = chunk.metadata
-                if not is_subagent:
-                    self._thinking_capture.observe(chunk)
-                if stream_cut():
-                    break
-                continue
-            visible = gate.feed(chunk)
-            if (
-                isinstance(chunk, str)
-                and chunk
-                and attributed is not None
-                and not synthetic
-            ):
-                self._emit_live_usage(
-                    bridge.AgentLiveUsageEvent(
-                        "text",
-                        usage_run_id,
-                        usage_agent_kind,
-                        usage_sequence,
-                        bridge.time.monotonic(),
-                        text=chunk,
-                    )
-                )
-            if (
-                live_provider_usage_enabled
-                and call_signals is not None
-                and attributed is not None
-            ):
-                try:
-                    partial_count = self._provider_calls_output_count(
-                        call_signals.logical_usage_snapshots()
-                    )
-                    if partial_count is not None:
-                        self._emit_live_usage(
-                            bridge.AgentLiveUsageEvent(
-                                "provider_usage",
-                                usage_run_id,
-                                usage_agent_kind,
-                                usage_sequence,
-                                bridge.time.monotonic(),
-                                provider_output_tokens=partial_count,
-                            )
-                        )
-                except Exception:  # noqa: BLE001 — optional observation only
-                    live_provider_usage_enabled = False
-                    bridge.logger.warning(
-                        "live provider usage observation failed; "
-                        "telemetry disabled for call"
-                    )
-            if visible and not is_subagent:
-                self._thinking_capture.observe_answer(visible)
-                self._store.append_stream_chunk(self._assistant_message_id, visible)
-                any_streamed = True
-            if stream_cut():
-                break
+        finally:
+            await await_stream_cleanup(source.aclose())
         tail = gate.flush_tail()
         if tail and not is_subagent:
             self._thinking_capture.observe_answer(tail)
@@ -683,16 +697,9 @@ def chat_call_impl(
     # exception) while the loop, on its own thread, interleaves this
     # turn with whatever other agents of this run have in flight.
     #
-    # The wait is BOUNDED. A bare `.result()` deadlocks forever in one
-    # real case: a child ABANDONED by `_settle_fleet` (which gives a
-    # wedged child `FLEET_JOIN_TIMEOUT_SECONDS` and then walks away)
-    # can still be sitting here when `run_reply`'s finally stops the
-    # loop -- after which its coroutine is never scheduled again and
-    # nothing will ever complete this future. The child's thread is a
-    # daemon, so the process still exits, but it would hold its
-    # provider connection and any locks it owns for the life of the
-    # session. Timing out turns that into an ordinary turn failure the
-    # run loop already knows how to report.
+    # Ordinary calls keep the worker-side deadline. A profile-owned call
+    # must keep the synchronous lease until its own loop has both cancelled
+    # generation and joined the provider transport.
     #
     # PR3a-1 Task 1: `_submit_loop`, not `self._loop`. A fleet child
     # submits to the lifeline IT owns (parked on this thread by
@@ -705,12 +712,23 @@ def chat_call_impl(
 
     workflow_preparation = current_workflow_preparation()
 
+    async def _consume_transport() -> None:
+        if not profile_response_owned:
+            await _consume_body()
+            return
+        try:
+            async with bridge.asyncio.timeout(bridge._CHAT_CALL_TIMEOUT_SECONDS):
+                await _consume_body()
+        finally:
+            if isinstance(call_signals, bridge._AgentProviderCallSignals):
+                await await_stream_cleanup(call_signals.drain_provider_work())
+
     @bridge.agent_async_worker_guard(self)
     async def _consume():
         from tldw_chatbook.Agents.goal_storage_lifetime import owned_goal_storage
 
         if workflow_preparation is None:
-            await _consume_body()
+            await _consume_transport()
         else:
             with (
                 workflow_preparation._planning_storage_return()
@@ -719,7 +737,7 @@ def chat_call_impl(
                 owned_goal_storage(workflow_preparation.service),
                 workflow_preparation.activate_source(),
             ):
-                await _consume_body()
+                await _consume_transport()
 
     if not is_subagent:
         # TASK-42472: after a failed call the run loop asks again into this
@@ -737,12 +755,18 @@ def chat_call_impl(
             self._failed_call_rollback = None
         else:
             self._failed_call_rollback = (held, self._thinking_capture.checkpoint())
-    future = bridge.asyncio.run_coroutine_threadsafe(_consume(), self._submit_loop)
+    submit_loop = self._submit_loop
+    if not submit_loop.is_running():
+        raise RuntimeError("model-call loop is not running")
+    future = bridge.asyncio.run_coroutine_threadsafe(_consume(), submit_loop)
     _stall_session_id = self._session_id or self._store.session_id_for_message(self._assistant_message_id)
     try:
-        future.result(timeout=bridge._CHAT_CALL_TIMEOUT_SECONDS)
+        future.result(
+            timeout=None if profile_response_owned else bridge._CHAT_CALL_TIMEOUT_SECONDS
+        )
     except bridge.FuturesTimeoutError:
-        future.cancel()
+        if not profile_response_owned:
+            future.cancel()
         raise TimeoutError(
             f"provider turn did not complete within {bridge._CHAT_CALL_TIMEOUT_SECONDS}s"
         ) from None

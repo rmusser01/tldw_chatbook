@@ -33,7 +33,22 @@ from tldw_profile_core import (
     normalize_datetime,
 )
 
-from .key_protector import ProfileLockedError
+from .key_protector import ProfileKeyProtector, ProfileLockedError
+from .lifecycle import (
+    PersonalContextLifecycle,
+    PersonalContextLifecycleBusy,
+    PersonalContextLifecycleError,
+    PersonalContextPurgeFenced,
+)
+from .purge_journal import PurgeJournalError, PurgeJournalVerifier
+from .purge_models import (
+    PURGE_JOURNAL_PHASES,
+    PersonalContextDispatchPolicy,
+    PersonalContextDispatchRecord,
+    PersonalContextDispatchReference,
+    PersonalContextOwner,
+    PersonalContextPurgeReceipt,
+)
 from .repository import (
     AgentAuthorityFence,
     ConcurrentProfileUpdateError,
@@ -135,6 +150,9 @@ class AuthorizedProfileContextView:
     records: tuple[ProfileRecord, ...] = field(default=(), repr=False)
     unsupported_records_present: bool = False
     conflicted_record_ids: tuple[str, ...] = ()
+    dispatch_reference: PersonalContextDispatchReference | None = field(
+        default=None, repr=False
+    )
     profile_id: str | None = field(default=None, repr=False)
 
 
@@ -186,6 +204,69 @@ class PersonalContextService:
             raise ProfileLockedError("Personal Context profile is locked.")
         return self._repository
 
+    @classmethod
+    def for_server_purge(
+        cls,
+        *,
+        owner: PersonalContextOwner,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> PersonalContextService:
+        """Compose control-only recovery from mandatory authenticated owners."""
+
+        return cls(
+            PersonalContextRepository.for_server_purge(
+                owner=owner, lifecycle=lifecycle, journal_verifier=journal_verifier
+            )
+        )
+
+    def apply_confirmed_server_purge(
+        self, receipt: PersonalContextPurgeReceipt
+    ) -> None:
+        """Fence then erase canonical content from reloaded committed authority.
+
+        No content keys, network, journal phase advancement or ACK are involved.
+        Retain lifecycle serialization across both separately durable commits.
+        """
+
+        repository = self._repository
+        if (
+            repository is None
+            or not repository._purge_recovery_only
+            or not isinstance(receipt, PersonalContextPurgeReceipt)
+            or receipt.binding.owner != repository._owner
+        ):
+            raise PurgeJournalError()
+        with repository._lifecycle.mutation(repository._owner):
+            journal = repository._purge_verifier.require_committed(
+                receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            repository.fence_server_purge(journal=journal)
+            repository.destroy_server_purge_content(journal=journal)
+
+    def delete_confirmed_server_purge_key(
+        self,
+        receipt: PersonalContextPurgeReceipt,
+        *,
+        key_protector: ProfileKeyProtector,
+    ) -> None:
+        """Delete proven canonical custody, never load keys or advance control state."""
+        repository = self._repository
+        if (
+            repository is None
+            or not repository._purge_recovery_only
+            or not isinstance(receipt, PersonalContextPurgeReceipt)
+            or receipt.binding.owner != repository._owner
+        ):
+            raise PurgeJournalError()
+        with repository._lifecycle.mutation(repository._owner):
+            journal = repository._purge_verifier.require_committed(
+                receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            repository.delete_server_purge_key(
+                journal=journal, key_protector=key_protector
+            )
+
     @contextmanager
     def read_operation(self) -> Iterator[None]:
         """Bound synchronous read reuse without caching live agent authority.
@@ -198,7 +279,7 @@ class PersonalContextService:
         if self._repository is None or self._locked_reason is not None:
             yield
             return
-        with self._repository.operation():
+        with self._repository._operation(), self._repository.operation():
             yield
 
     def _new_profile_id(self, label: str) -> str:
@@ -345,25 +426,70 @@ class PersonalContextService:
             )
         cached_signature = self._absent_storage_signature
         self._absent_storage_signature = None
-        signature = self._repository.storage_signature()
-        if cached_signature == signature:
-            self._absent_storage_signature = signature
-            return ProfileOperationalStatus(
-                ProfileOperationalState.ABSENT, False, False, False, "profile_absent"
-            )
-        if self._repository.is_destroyed():
-            return ProfileOperationalStatus(
-                ProfileOperationalState.REMOVED,
-                False,
-                False,
-                False,
-                "local_profile_removed",
-            )
         try:
-            compatibility = self._repository.read_compatibility()
-            if compatibility is not None and compatibility.state != "legacy_v1":
-                raise ProfileCompatibilityError()
-            manifest = self._repository.get_manifest()
+            with self._repository._operation():
+                signature = self._repository.storage_signature()
+                if cached_signature is not None and cached_signature == signature:
+                    self._absent_storage_signature = signature
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.ABSENT,
+                        False,
+                        False,
+                        False,
+                        "profile_absent",
+                    )
+                if self._repository.is_destroyed():
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.REMOVED,
+                        False,
+                        False,
+                        False,
+                        "local_profile_removed",
+                    )
+                compatibility = self._repository.read_compatibility()
+                if compatibility is not None and compatibility.state != "legacy_v1":
+                    raise ProfileCompatibilityError()
+                manifest = self._repository.get_manifest()
+                if manifest is None:
+                    if signature == self._repository.storage_signature():
+                        self._absent_storage_signature = signature
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.ABSENT,
+                        False,
+                        False,
+                        False,
+                        "profile_absent",
+                    )
+                try:
+                    policy = self._global_policy()
+                except PersonalContextAuthorityError as exc:
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.DISABLED,
+                        True,
+                        False,
+                        False,
+                        exc.reason_code,
+                    )
+                if not policy.enabled:
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.DISABLED,
+                        True,
+                        False,
+                        False,
+                        "personal_context_disabled",
+                    )
+                return ProfileOperationalStatus(
+                    ProfileOperationalState.READY, True, False, True, None
+                )
+        except (
+            PersonalContextLifecycleBusy,
+            PersonalContextLifecycleError,
+            PersonalContextPurgeFenced,
+        ) as exc:
+            # Unavailable admission is not absence authority or a creation grant.
+            return ProfileOperationalStatus(
+                ProfileOperationalState.LOCKED, False, True, False, exc.reason_code
+            )
         except ProfileCompatibilityError:
             return ProfileOperationalStatus(
                 ProfileOperationalState.LOCKED,
@@ -378,41 +504,6 @@ class PersonalContextService:
             return ProfileOperationalStatus(
                 ProfileOperationalState.LOCKED, True, True, False, "profile_locked"
             )
-        if manifest is None:
-            if signature == self._repository.storage_signature():
-                self._absent_storage_signature = signature
-            return ProfileOperationalStatus(
-                ProfileOperationalState.ABSENT, False, False, False, "profile_absent"
-            )
-        try:
-            policy = self._global_policy()
-        except ProfileCompatibilityError:
-            return ProfileOperationalStatus(
-                ProfileOperationalState.LOCKED,
-                True,
-                True,
-                False,
-                ProfileCompatibilityError.reason_code,
-            )
-        except PersonalContextAuthorityError as exc:
-            return ProfileOperationalStatus(
-                ProfileOperationalState.DISABLED,
-                True,
-                False,
-                False,
-                exc.reason_code,
-            )
-        if not policy.enabled:
-            return ProfileOperationalStatus(
-                ProfileOperationalState.DISABLED,
-                True,
-                False,
-                False,
-                "personal_context_disabled",
-            )
-        return ProfileOperationalStatus(
-            ProfileOperationalState.READY, True, False, True, None
-        )
 
     def create_profile(self) -> ProfileManifest:
         self._absent_storage_signature = None
@@ -607,7 +698,7 @@ class PersonalContextService:
         """Create a new profile only after an explicit local-removal transition."""
 
         self._absent_storage_signature = None
-        with self._destructive_lifecycle_lock:
+        with self._destructive_lifecycle_lock, self._repo()._operation():
             repository = self._repo()
             if not repository.is_destroyed():
                 raise ValueError("Start Fresh is available only after local removal.")
@@ -766,10 +857,12 @@ class PersonalContextService:
             PersonalContextSyncAdapter,
         )
 
-        return PersonalContextSyncAdapter(
-            integrity_key=self._repo()._require_keys().integrity_key,
-            integrity_key_id=integrity_key_id,
-        )
+        repository = self._repo()
+        with repository._operation():
+            return PersonalContextSyncAdapter(
+                integrity_key=repository._require_keys().integrity_key,
+                integrity_key_id=integrity_key_id,
+            )
 
     def build_personal_context_outbox_dispatcher(
         self, *, state_repository: Any, integrity_key_id: str
@@ -1217,6 +1310,50 @@ class PersonalContextService:
         elif scope.scope_id not in self.list_workspace_bindings():
             raise ValueError("Workspace scope must be mapped before mutation.")
         return scope
+
+    def capture_interview_dispatch_reference(
+        self,
+        *,
+        scope_id: str,
+        audience: InterviewAudience,
+        owner: PersonalContextOwner,
+        generation: int,
+        existing_records: tuple[ProfileRecord, ...],
+    ) -> PersonalContextDispatchReference:
+        """Pin selected interview metadata without replacing its original owner."""
+        repository = self._repo()
+        before = repository.get_scope_binding_version(scope_id)
+        scope = self.validate_interview_target(scope_id=scope_id, audience=audience)
+        binding = repository.get_scope_binding_version(scope_id)
+        if before != binding or (scope.kind is ScopeKind.WORKSPACE and binding is None):
+            raise ProfileConflictError("Personal Context interview mapping changed.")
+        if owner != PersonalContextOwner(str(repository.db_path), scope.profile_id):
+            raise ProfileLockedError("personal_context_dispatch_owner_invalid")
+        if type(existing_records) is not tuple or any(
+            type(record) is not ProfileRecord
+            or record.profile_id != owner.profile_id
+            or record.scope_id != scope_id
+            for record in existing_records
+        ):
+            raise ValueError("personal_context_dispatch_records_invalid")
+        return PersonalContextDispatchReference(
+            owner,
+            generation,
+            records=tuple(
+                PersonalContextDispatchRecord(
+                    record.record_id,
+                    record.version_id,
+                    record.scope_id,
+                    record.expires_at,
+                )
+                for record in existing_records
+            ),
+            interview_scope=(
+                scope.scope_id,
+                scope.version_id,
+                binding if scope.kind is ScopeKind.WORKSPACE else None,
+            ),
+        )
 
     def get_record(self, record_id: str) -> ProfileRecord | None:
         return self._repo().get_record(record_id)
@@ -1879,6 +2016,21 @@ class PersonalContextService:
                 and record.controls.sync_mode is SyncMode.SYNCABLE
             ),
             unsupported_records_present=bool(unsupported),
+            dispatch_reference=PersonalContextDispatchReference(
+                PersonalContextOwner(str(repository.db_path), manifest.profile_id),
+                manifest.purge_generation,
+                policy=PersonalContextDispatchPolicy(
+                    revisions=(
+                        (GLOBAL_POLICY_ID, global_policy_version),
+                        *scope_policy_versions,
+                    ),
+                    workspace_binding=(
+                        (workspace_scope.scope_id, selected_binding_version)
+                        if workspace_scope is not None
+                        else None
+                    ),
+                ),
+            ),
             profile_id=manifest.profile_id,
         )
 
@@ -1946,7 +2098,7 @@ class PersonalContextService:
             raise ValueError(
                 "Explicit confirmation is required to destroy the only copy."
             )
-        with self._destructive_lifecycle_lock:
+        with self._destructive_lifecycle_lock, self._repo()._operation():
             self._repo().destroy_profile_content()
             self._locked_reason = None
             self._profile_present_hint = False
@@ -1974,7 +2126,7 @@ class PersonalContextService:
     def finish_secure_removal(self) -> None:
         """Retry key-custody deletion without creating a new profile generation."""
 
-        with self._destructive_lifecycle_lock:
+        with self._destructive_lifecycle_lock, self._repo()._operation():
             repository = self._repo()
             if not repository.is_destroyed():
                 raise ValueError(

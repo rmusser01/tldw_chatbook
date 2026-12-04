@@ -3014,6 +3014,10 @@ class _DurablePostcommitContinuation:
     machine_followup: bool = False
     explicit_manual_retry: bool = False
     held_retry_response: bool = False
+    # None registers a provider-going task; bool records its authenticated Stop.
+    stop_requests: dict[asyncio.Task[Any], bool | None] = field(
+        default_factory=dict, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -12035,6 +12039,65 @@ class ConsoleChatController:
                 self._pending_dispatch_transitions.pop(assistant_id, None)
         return cancelled
 
+    async def _run_console_ledger_call(
+        self,
+        session_id: str,
+        assistant_id: str,
+        database: Any,
+        callback: Callable[..., Any],
+        /,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        """Drain a live dispatch owner's native callback before releasing it."""
+        from tldw_chatbook.Backup_Recovery.participants import core_operation
+        from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+        from tldw_chatbook.DB.base_db import operation_owned_connection
+
+        def run_ledger_callback():
+            if type(database) is not AgentRunsDB or database.is_memory_db:
+                return callback(*args, **kwargs)
+            with operation_owned_connection(database), core_operation(database):
+                return callback(*args, **kwargs)
+
+        recovery = self.store.dispatch_recovery_for_session(session_id)
+        try:
+            durable_owner = (
+                recovery is not None
+                and recovery.assistant_message_id == assistant_id
+                and self._recovery_has_live_postcommit_continuation(
+                    session_id, recovery
+                )
+            )
+        except _DispatchRecoveryRefusal:
+            durable_owner = False
+        call = self._run_maintenance_agent_call(run_ledger_callback)
+        if not durable_owner:
+            return await call
+        worker = asyncio.create_task(call)
+        cancelled: asyncio.CancelledError | None = None
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError as exc:
+                if cancelled is None:
+                    cancelled = exc
+            except Exception:  # noqa: BLE001 - retrieve the original worker failure below
+                break
+        try:
+            result = worker.result()
+        except Exception as exc:
+            if cancelled is None:
+                raise
+            logger.warning(
+                "Console ledger callback failed during cancellation (exception_type={})",
+                type(exc).__name__,
+            )
+            raise cancelled from exc
+        if cancelled is not None:
+            raise cancelled
+        return result
+
     def _build_durable_trace_request(
         self,
         *,
@@ -12654,6 +12717,41 @@ class ConsoleChatController:
         settle the still-accepted durable owner atomically.
         """
 
+        task = asyncio.current_task()
+        with self.store.durable_preparation_lock:
+            continuation = self._durable_postcommit_continuations.get(preparation_id)
+            if continue_to_provider and continuation is not None and task is not None:
+                if task in continuation.stop_requests:
+                    return ConsoleSubmitResult(
+                        False,
+                        False,
+                        "Committed turn continuation is already running.",
+                        preparation_id=preparation_id,
+                    )
+                continuation.stop_requests[task] = None
+        try:
+            return await self._resume_durable_postcommit_inner(
+                preparation_id,
+                continue_to_provider=continue_to_provider,
+                capture_mode_override=capture_mode_override,
+                turn_context_override=turn_context_override,
+                dispatch_attempt_id=dispatch_attempt_id,
+            )
+        finally:
+            if continue_to_provider and continuation is not None and task is not None:
+                continuation.stop_requests.pop(task, None)
+
+    async def _resume_durable_postcommit_inner(
+        self,
+        preparation_id: str,
+        *,
+        continue_to_provider: bool,
+        capture_mode_override: ConsoleTraceCaptureMode | None,
+        turn_context_override: ConsoleTurnExecutionContext | None,
+        dispatch_attempt_id: str | None,
+    ) -> ConsoleSubmitResult:
+        """Run the captured continuation under its provider-task registration."""
+
         native_owner = self._ordinary_native_commit_owner(preparation_id)
         if native_owner is not None and not self._ordinary_native_commit_current(
             native_owner
@@ -12679,6 +12777,7 @@ class ConsoleChatController:
         commit = continuation.commit
         fingerprint = continuation.fingerprint
         session_id = continuation.session_id
+        postcommit_task = asyncio.current_task()
         from .console_pre_provider_stop import AcceptedStopAuthority
 
         stop_authority = AcceptedStopAuthority(self, session_id)
@@ -13315,11 +13414,25 @@ class ConsoleChatController:
                 continuation=continuation,
             )
         except ConsoleDispatchSettlementError:
-            before_dispatch = stop_authority.accepted_before_dispatch(
-                continuation, commit.assistant_message_id
+            stop_request = (
+                continuation.stop_requests.pop(postcommit_task, None)
+                if continue_to_provider
+                else None
+            )
+            before_dispatch = (
+                stop_authority.accepted_before_dispatch(
+                    continuation, commit.assistant_message_id
+                )
+                and self._pre_dispatch_cancellation_is_accepted(
+                    continuation, verify_persisted=True
+                )
             )
             current = stop_authority.is_current(self)
             if current:
+                if before_dispatch and stop_request is not None and native_owner is None:
+                    return await self._settle_pre_dispatch_cancellation(
+                        continuation, stop_request
+                    )
                 self._restore_dispatch_recovery_after_settlement_failure(
                     session_id,
                     commit.assistant_message_id,
@@ -13342,6 +13455,11 @@ class ConsoleChatController:
                 provider_started=not before_dispatch,
             )
         except BaseException as exc:
+            stop_request = (
+                continuation.stop_requests.pop(postcommit_task, None)
+                if continue_to_provider
+                else None
+            )
             from .console_unproven_cleanup import explain_pre_run_stop  # TASK-41307
 
             if not isinstance(exc, asyncio.CancelledError):
@@ -13378,6 +13496,20 @@ class ConsoleChatController:
             if isinstance(exc, asyncio.CancelledError):
                 if not any(row.id == session_id for row in self.store.sessions()):
                     return self._session_closed_result(session_id=session_id)
+                if (
+                    continue_to_provider
+                    and stop_authority.accepted_before_dispatch(
+                        continuation, commit.assistant_message_id
+                    )
+                    and self._pre_dispatch_cancellation_is_accepted(continuation)
+                    and (
+                        stop_request is not None
+                        or not self._accepted_cancellation_was_requested(session_id)
+                    )
+                ):
+                    return await self._settle_pre_dispatch_cancellation(
+                        continuation, stop_request
+                    )
                 if self._accepted_cancellation_was_requested(session_id):
                     recovery = self.store.dispatch_recovery_for_session(session_id)
                     if (
@@ -13629,6 +13761,106 @@ class ConsoleChatController:
                     and not stream_result.provider_started
                 )
             ),
+        )
+
+    def _pre_dispatch_cancellation_is_accepted(
+        self,
+        continuation: _DurablePostcommitContinuation,
+        *,
+        verify_persisted: bool = False,
+    ) -> bool:
+        """Prove accepted ownership without treating an unknown CAS as rollback."""
+
+        commit = continuation.commit
+        if commit.assistant_message_id in self._pending_dispatch_transitions:
+            return False
+        recovery = self.store.dispatch_recovery_for_session(continuation.session_id)
+        if (
+            recovery is None
+            or recovery.assistant_message_id != commit.assistant_message_id
+            or recovery.checkpoint != commit.checkpoint
+        ):
+            return False
+        with self.store.durable_preparation_lock:
+            if (
+                self._durable_postcommit_continuations.get(continuation.preparation_id)
+                is not continuation
+            ):
+                return False
+        try:
+            if not self._recovery_has_live_postcommit_continuation(
+                continuation.session_id, recovery
+            ):
+                return False
+            if not verify_persisted:
+                return True
+            repository = getattr(
+                self.store.persistence, "console_dispatch_repository", None
+            )
+            read = getattr(repository, "read_for_session", None)
+            if not callable(read):
+                return False
+            persisted = read(commit.checkpoint.conversation_id)
+        except (_DispatchRecoveryRefusal, SQLiteError, OSError, RuntimeError):
+            return False
+        return (
+            persisted.status is ConsoleDispatchResultStatus.COMMITTED
+            and persisted.checkpoint == commit.checkpoint
+        )
+
+    async def _settle_pre_dispatch_cancellation(
+        self,
+        continuation: _DurablePostcommitContinuation,
+        stop_request: bool | None,
+    ) -> ConsoleSubmitResult:
+        """Retain accepted input, or apply an exact authenticated Stop Discard."""
+
+        session_id = continuation.session_id
+        commit = continuation.commit
+        self._restore_dispatch_recovery_after_settlement_failure(
+            session_id, commit.assistant_message_id
+        )
+        if continuation.origin is ConsoleSubmissionOrigin.QUEUED:
+            self.prompt_queue_coordinator.retain_durable_acceptance(session_id)
+        if stop_request is not None:
+            discarded = await self._discard_dispatch_recovery(
+                session_id, resume_queue=False
+            )
+            if discarded.accepted:
+                try:
+                    if stop_request:
+                        self.store.append_message(
+                            session_id,
+                            role=ConsoleMessageRole.SYSTEM,
+                            content="Response stopped by user.",
+                        )
+                    self._set_run_state(
+                        ConsoleRunState(ConsoleRunStatus.STOPPED, "Response stopped."),
+                        session_id=session_id,
+                    )
+                    return replace(
+                        discarded,
+                        origin=continuation.origin,
+                        committed_context_epoch=continuation.committed_context_epoch,
+                        provider_started=False,
+                    )
+                finally:
+                    self.store.release_durable_postcommit_activity(
+                        continuation.preparation_id
+                    )
+        return ConsoleSubmitResult(
+            True,
+            True,
+            "Accepted turn is retained for recovery.",
+            session_id=session_id,
+            user_message_id=commit.user_message_id,
+            assistant_message_id=commit.assistant_message_id,
+            terminal_status=ConsoleRunStatus.BLOCKED,
+            origin=continuation.origin,
+            queue_entry_id=continuation.queue_entry_id,
+            committed_context_epoch=continuation.committed_context_epoch,
+            preparation_id=continuation.preparation_id,
+            provider_started=False,
         )
 
     async def _resolve_dispatch_retry_context(
@@ -14099,6 +14331,13 @@ class ConsoleChatController:
     ) -> ConsoleSubmitResult:
         """Atomically discard one exact owner while retaining its USER."""
 
+        return await self._discard_dispatch_recovery(session_id, resume_queue=True)
+
+    async def _discard_dispatch_recovery(
+        self, session_id: str, *, resume_queue: bool
+    ) -> ConsoleSubmitResult:
+        """Share atomic Discard without implicitly resuming work after Stop."""
+
         claimed = self.store.claim_dispatch_recovery_action(
             session_id,
             ConsoleDispatchRecoveryActionId.DISCARD,
@@ -14192,7 +14431,9 @@ class ConsoleChatController:
             preparation_id=claimed.preparation_id,
         )
         self._retire_live_recovery_continuation(claimed)
-        notice = await self._settle_recovered_queue_owner(session_id, claimed, result)
+        notice = await self._settle_recovered_queue_owner(
+            session_id, claimed, result, resume_waiting=resume_queue
+        )
         return replace(result, queue_notice=notice)
 
     def _retire_live_recovery_continuation(self, recovery: Any) -> None:
@@ -14208,11 +14449,14 @@ class ConsoleChatController:
                 None,
             )
             if continuation is not None:
-                self._release_retired_prepared_evidence(continuation)
-                self.store.retire_durable_acceptance(
-                    preparation_id,
-                    continuation.fingerprint,
-                )
+                try:
+                    self._release_retired_prepared_evidence(continuation)
+                    self.store.retire_durable_acceptance(
+                        preparation_id,
+                        continuation.fingerprint,
+                    )
+                finally:
+                    self.store.release_durable_postcommit_activity(preparation_id)
 
     def _release_retired_prepared_evidence(
         self,
@@ -14269,6 +14513,8 @@ class ConsoleChatController:
         session_id: str,
         recovery: Any,
         result: ConsoleSubmitResult,
+        *,
+        resume_waiting: bool = True,
     ) -> str:
         """Release a settled queued owner and drain the prompts behind it.
 
@@ -14277,6 +14523,7 @@ class ConsoleChatController:
             recovery: The claimed recovery; only a queued owner (with a queue
                 entry and preparation id) has prompts behind it.
             result: The settled Retry or Discard result.
+            resume_waiting: Whether to resume waiting prompts after settlement.
 
         Returns:
             The context-review notice when the waiting prompts stopped at a
@@ -14290,6 +14537,7 @@ class ConsoleChatController:
                 queue_entry_id=recovery.queue_entry_id,
                 preparation_id=recovery.preparation_id,
                 terminal_status=result.terminal_status or ConsoleRunStatus.COMPLETED,
+                resume_waiting=resume_waiting,
             )
         )
         # Only resume()'s context-review re-pause is an accepted result that
@@ -17870,6 +18118,52 @@ class ConsoleChatController:
             self, session_id, record_user_stop=record_user_stop
         ):
             return True
+        task = self._active_stream_tasks.get(session_id)
+        active_assistant = self._active_assistant_message_ids.get(session_id)
+        recovery = self.store.dispatch_recovery_for_session(session_id)
+        if (
+            recovery is not None
+            and self._ordinary_native_commit_owner(recovery.preparation_id) is None
+            and recovery.assistant_message_id not in self._pending_dispatch_transitions
+            and active_assistant in {None, recovery.assistant_message_id}
+        ):
+            try:
+                accepted = self._recovery_has_live_postcommit_continuation(
+                    session_id, recovery
+                )
+            except _DispatchRecoveryRefusal:
+                accepted = False
+            if accepted:
+                with self.store.durable_preparation_lock:
+                    continuation = self._durable_postcommit_continuations.get(
+                        recovery.preparation_id
+                    )
+                    if continuation is not None:
+                        if task is None or task.done():
+                            candidates = [
+                                registered
+                                for registered in continuation.stop_requests
+                                if not registered.done()
+                            ]
+                            if len(candidates) != 1:
+                                return False
+                            task = candidates[0]
+                        elif task not in continuation.stop_requests:
+                            return False
+                        if task is asyncio.current_task():
+                            return False
+                        continuation.stop_requests[task] = (
+                            continuation.stop_requests.get(task, False)
+                            or record_user_stop
+                        )
+                if continuation is not None:
+                    self.prompt_queue_coordinator.pause_for_stop(session_id)
+                    self._signal_stop(
+                        session_id=session_id,
+                        reason="user" if record_user_stop else "shutdown",
+                    )
+                    self._cancel_task_on_owner_loop(task)
+                    return True
         from .console_preparation_reads import preparation_tasks_for
 
         # TASK-33621.22: an accepted run's setup owns its Stop; a read then in
@@ -25189,22 +25483,40 @@ class ConsoleChatController:
             try:
                 if ledger is not None:
                     if work_origin is WorkOrigin.MANUAL:
-                        work_chain_id = await self._run_maintenance_agent_call(
-                            functools.partial(
-                                ledger.create_chain,
-                                work_conversation_id,
-                                root_submission_id=uuid4().hex,
-                            )
+                        work_chain_id = await self._run_console_ledger_call(
+                            owner_id,
+                            assistant_message_id,
+                            runs_db,
+                            ledger.create_chain,
+                            work_conversation_id,
+                            root_submission_id=uuid4().hex,
                         )
                     elif work_chain_id is not None:
-                        snapshot = await self._run_maintenance_agent_call(
-                            functools.partial(ledger.snapshot, work_chain_id)
+                        snapshot = await self._run_console_ledger_call(
+                            owner_id,
+                            assistant_message_id,
+                            runs_db,
+                            ledger.snapshot,
+                            work_chain_id,
                         )
                         if snapshot.conversation_id != work_conversation_id:
                             raise ValueError(
                                 "Automatic work chain does not own this conversation."
                             )
             except (SQLiteError, OSError):
+                recovery = self.store.dispatch_recovery_for_session(owner_id)
+                try:
+                    durable_owner = (
+                        recovery is not None
+                        and recovery.assistant_message_id == assistant_message_id
+                        and self._recovery_has_live_postcommit_continuation(
+                            owner_id, recovery
+                        )
+                    )
+                except _DispatchRecoveryRefusal:
+                    durable_owner = False
+                if durable_owner:
+                    raise
                 self.store.mark_message_failed(assistant_message_id)
                 return self._block(
                     owner_id, "Run history could not be saved. Try again."

@@ -15,6 +15,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 from loguru import logger
 
 import tldw_chatbook.Agents.agent_service as agent_service_module
@@ -461,6 +463,9 @@ def _join_fleet_threads(timeout=5.0):
     for thread in list(threading.enumerate()):
         if thread.name.startswith("fleet-"):
             thread.join(timeout)
+            assert not thread.is_alive(), (
+                f"{thread.name} did not finish within {timeout}s"
+            )
 
 
 @pytest.mark.parametrize(
@@ -730,30 +735,35 @@ def _bridge_with_gateway(tmp_path, gateway, native_tools_enabled=None):
 
 
 def _run(bridge, store, session, assistant_id, **over):
-    kwargs = dict(
-        conversation_id="conv-1",
-        session_id=session.id,
-        resolution=_test_resolution(),
-        assistant_message_id=assistant_id,
-        model="test-model",
-        session_system_prompt="",
-        agent_messages=[{"role": "user", "content": "hi"}],
-        should_cancel=lambda: False,
-    )
-    kwargs.update(over)
+    from tldw_chatbook.Agents.activation import worker_guard
     from tldw_chatbook.DB.base_db import operation_owned_connection
 
-    # This helper is also invoked on test-owned native workers. Own the
-    # complete callback, including its pre-run work-chain write.
-    with operation_owned_connection(bridge._db):
-        if "work_chain_id" not in kwargs:
-            from uuid import uuid4
-            kwargs["work_chain_id"] = bridge._db.automatic_work.create_chain(
-                kwargs["conversation_id"], root_submission_id=uuid4().hex
-            )
-        # run_reply returns (run_id, outcome); these tests assert on the outcome.
-        _run_id, outcome = bridge.run_reply(**kwargs)
-        return outcome
+    @worker_guard(bridge)
+    def owned_run():
+        kwargs = dict(
+            conversation_id="conv-1",
+            session_id=session.id,
+            resolution=_test_resolution(),
+            assistant_message_id=assistant_id,
+            model="test-model",
+            session_system_prompt="",
+            agent_messages=[{"role": "user", "content": "hi"}],
+            should_cancel=lambda: False,
+        )
+        kwargs.update(over)
+        # Own the complete callback, including its pre-run work-chain write.
+        with operation_owned_connection(bridge._db):
+            if "work_chain_id" not in kwargs:
+                from uuid import uuid4
+
+                kwargs["work_chain_id"] = bridge._db.automatic_work.create_chain(
+                    kwargs["conversation_id"], root_submission_id=uuid4().hex
+                )
+            # run_reply returns (run_id, outcome); these tests assert on the outcome.
+            _run_id, outcome = bridge.run_reply(**kwargs)
+            return outcome
+
+    return owned_run()
 
 
 def _tool_messages(store, session_id: str) -> list[ConsoleChatMessage]:

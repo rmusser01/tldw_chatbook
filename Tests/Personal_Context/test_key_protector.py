@@ -57,6 +57,61 @@ def test_keyring_protector_rejects_unavailable_or_insecure_backend() -> None:
         KeyringProfileKeyProtector(PlaintextKeyring())
 
 
+@pytest.mark.parametrize(
+    "failure", ["initial_read", "delete", "confirmation_read", "retained"]
+)
+def test_keyring_delete_requires_confirmed_absence(monkeypatch, failure) -> None:
+    backend = SecureKeyring()
+    protector = KeyringProfileKeyProtector(backend)
+    protector.load_or_create("removed-profile")
+    kept = protector.load_or_create("kept-profile")
+    read = backend.get_password
+    delete = backend.delete_password
+    reads = 0
+
+    def checked_read(service, reference):
+        nonlocal reads
+        if reference == "removed-profile":
+            reads += 1
+            if failure == "initial_read" or (
+                failure == "confirmation_read" and reads > 1
+            ):
+                raise OSError("keyring unavailable")
+        return read(service, reference)
+
+    def checked_delete(service, reference):
+        if failure == "delete":
+            raise OSError("keyring unavailable")
+        if failure != "retained":
+            delete(service, reference)
+
+    monkeypatch.setattr(backend, "get_password", checked_read)
+    monkeypatch.setattr(backend, "delete_password", checked_delete)
+    with pytest.raises(ProfileLockedError):
+        protector.delete("removed-profile")
+    assert protector.load("kept-profile") == kept
+
+
+@pytest.mark.parametrize("stored", [None, "invalid-key-wrapper"])
+def test_keyring_delete_is_missing_safe_and_never_loads_keys(stored) -> None:
+    backend = SecureKeyring()
+    protector = KeyringProfileKeyProtector(backend)
+    kept = protector.load_or_create("kept-profile")
+    if stored is not None:
+        backend.values[(key_protector_module._KEYRING_SERVICE, "removed-profile")] = (
+            stored
+        )
+
+    protector.delete("removed-profile")
+    protector.delete("removed-profile")
+
+    assert (
+        backend.get_password(key_protector_module._KEYRING_SERVICE, "removed-profile")
+        is None
+    )
+    assert protector.load("kept-profile") == kept
+
+
 def test_passphrase_protector_persists_only_wrapped_bundle_and_reopens(
     tmp_path,
 ) -> None:
@@ -188,12 +243,12 @@ def test_interview_passphrase_protector_without_posix_identity_api(
     key_directory.mkdir(mode=0o755)
     monkeypatch.delattr(key_protector_module.os, "geteuid", raising=False)
 
-    protector = InterviewPassphraseKeyProtector(
-        key_directory, lambda: "portable passphrase"
-    )
-
-    created = protector.load_or_create("session-ref")
-    assert protector.load("session-ref") == created
+    with pytest.raises(ProfileLockedError):
+        protector = InterviewPassphraseKeyProtector(
+            key_directory, lambda: "portable passphrase"
+        )
+        protector.load_or_create("session-ref")
+    assert list(key_directory.iterdir()) == []
 
 
 def test_interview_passphrase_protector_rejects_directory_symlink(tmp_path) -> None:

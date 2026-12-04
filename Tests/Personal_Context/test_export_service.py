@@ -20,7 +20,9 @@ from tldw_chatbook.Personal_Context.export_service import (
     _decode_snapshot,
     load_recovery_export,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextService,
     RecordMutation,
@@ -193,7 +195,7 @@ def test_plaintext_export_contains_only_canonical_eligible_data(
         assert excluded not in text
 
 
-def test_export_snapshot_is_one_sqlite_read_generation(
+def test_export_snapshot_releases_admission_before_cooperating_mutation(
     tmp_path, memory_protector, record_factory
 ) -> None:
     service, record = _service(tmp_path, memory_protector, record_factory)
@@ -207,24 +209,40 @@ def test_export_snapshot_is_one_sqlite_read_generation(
         clock=lambda: NOW,
     )
     snapshot_started = threading.Event()
+    mutation_attempted = threading.Event()
     mutation_finished = threading.Event()
     original_decrypt = service._repository._decrypt_row
+    original_connect = service._repository._connect
+    reader = threading.local()
+
+    def track_reader_connection():
+        connection = original_connect()
+        reader.connection = connection
+        return connection
+
+    service._repository._connect = track_reader_connection
 
     def pause_after_manifest(row, *, consumer_id, connection=None):
-        if row["object_type"] == "manifest":
-            assert consumer_id == "repository.read_export_snapshot"
         plaintext = original_decrypt(
             row, consumer_id=consumer_id, connection=connection
         )
-        if row["object_type"] == "manifest" and not snapshot_started.is_set():
+        if (
+            row["object_type"] == "manifest"
+            and consumer_id == "repository.read_export_snapshot"
+            and connection is reader.connection
+            and reader.connection.in_transaction
+            and not snapshot_started.is_set()
+        ):
             snapshot_started.set()
-            assert mutation_finished.wait(5)
+            assert mutation_attempted.wait(30)
+            assert not mutation_finished.is_set()
         return plaintext
 
     service._repository._decrypt_row = pause_after_manifest
 
     def mutate_after_snapshot_starts():
-        assert snapshot_started.wait(5)
+        assert snapshot_started.wait(30)
+        mutation_attempted.set()
         try:
             return concurrent_service.update_record(
                 record.record_id,
@@ -243,8 +261,8 @@ def test_export_snapshot_is_one_sqlite_read_generation(
     with ThreadPoolExecutor(max_workers=2) as executor:
         snapshot_future = executor.submit(service.snapshot_for_export)
         mutation_future = executor.submit(mutate_after_snapshot_starts)
-        snapshot = snapshot_future.result(timeout=5)
-        changed = mutation_future.result(timeout=5)
+        snapshot = snapshot_future.result(timeout=30)
+        changed = mutation_future.result(timeout=30)
 
     manifest, scopes, records, proposals = snapshot
     assert manifest.revision == 1

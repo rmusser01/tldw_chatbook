@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import ValidationError
 from tldw_profile_core import (
+    InterviewAudience,
     InterviewPack,
     InterviewQuestion,
     InterviewTurn,
     ProfileRecord,
 )
+
+from .key_protector import ProfileLockedError
+from .purge_models import (
+    PersonalContextDispatchRecord,
+    PersonalContextDispatchReference,
+)
+
+if TYPE_CHECKING:
+    from .repository import PersonalContextRepository
 
 
 class InterviewProviderError(RuntimeError):
@@ -32,6 +43,9 @@ class InterviewProviderRequest:
     question_attempt: int
     turns: tuple[InterviewTurn, ...] = field(default=(), repr=False)
     existing_records: tuple[ProfileRecord, ...] = field(default=(), repr=False)
+    dispatch_reference: PersonalContextDispatchReference | None = field(
+        default=None, repr=False
+    )
 
 
 class InterviewQuestionProvider(Protocol):
@@ -74,6 +88,7 @@ class ConfiguredModelQuestionProvider:
         provider_label: str,
         model_id: str,
         call: Callable[..., Any],
+        canonical_repository: PersonalContextRepository | None = None,
     ) -> None:
         if (
             not provider_id.strip()
@@ -85,9 +100,59 @@ class ConfiguredModelQuestionProvider:
         self.provider_label = provider_label
         self.model_id = model_id
         self._call = call
+        self._canonical = canonical_repository
 
     def next_question(self, request: InterviewProviderRequest) -> InterviewQuestion:
-        """Call the pinned model once and validate one structured question."""
+        """Admit the captured identity through model settlement and closure."""
+
+        from .repository import PersonalContextRepository
+
+        if (
+            not isinstance(self._canonical, PersonalContextRepository)
+            or not isinstance(request, InterviewProviderRequest)
+            or not isinstance(
+                request.dispatch_reference, PersonalContextDispatchReference
+            )
+        ):
+            raise InterviewProviderError("personal_context_unavailable")
+
+        reference = request.dispatch_reference
+        scope = reference.interview_scope
+        if (
+            reference.policy is not None
+            or scope is None
+            or reference.records is None
+            or scope[0] != request.scope_id
+            or not isinstance(request.pack, InterviewPack)
+            or request.pack.audience
+            is not (
+                InterviewAudience.PERSONAL
+                if scope[2] is None
+                else InterviewAudience.WORKSPACE
+            )
+            or type(request.existing_records) is not tuple
+            or any(
+                type(record) is not ProfileRecord
+                or record.profile_id != reference.owner.profile_id
+                or record.scope_id != request.scope_id
+                for record in request.existing_records
+            )
+        ):
+            raise InterviewProviderError("personal_context_unavailable")
+        try:
+            selected = tuple(
+                PersonalContextDispatchRecord(
+                    record.record_id,
+                    record.version_id,
+                    record.scope_id,
+                    record.expires_at,
+                )
+                for record in request.existing_records
+            )
+        except (TypeError, ValueError):
+            raise InterviewProviderError("personal_context_unavailable") from None
+        if selected != reference.records:
+            raise InterviewProviderError("personal_context_unavailable")
 
         messages = [
             {
@@ -126,34 +191,45 @@ class ConfiguredModelQuestionProvider:
             },
         ]
         try:
-            raw = self._call(
-                api_endpoint=self.provider_id,
-                model=self.model_id,
-                messages_payload=messages,
-                tools=None,
-                streaming=False,
-                response_format={"type": "json_object"},
-            )
-            if isinstance(raw, str):
-                raw = json.loads(raw)
-            elif isinstance(raw, dict) and "content" in raw:
-                content = raw["content"]
-                raw = json.loads(content) if isinstance(content, str) else content
-            elif isinstance(raw, dict) and "choices" in raw:
-                choices = raw["choices"]
-                if not isinstance(choices, list) or not choices:
-                    raise ValueError("empty provider choices")
-                choice = choices[0]
-                if not isinstance(choice, dict) or not isinstance(
-                    choice.get("message"), dict
-                ):
-                    raise ValueError("invalid provider choice")
-                content = choice["message"].get("content")
-                raw = json.loads(content) if isinstance(content, str) else content
-            return InterviewQuestion.model_validate(raw)
-        except InterviewProviderError:
-            raise
-        except (json.JSONDecodeError, TypeError, ValueError, ValidationError) as exc:
-            raise InterviewProviderError("invalid_question") from exc
-        except Exception as exc:
-            raise InterviewProviderError("provider_unavailable") from exc
+            with self._canonical.dispatch_sync(request.dispatch_reference):
+                response = self._call(
+                    api_endpoint=self.provider_id,
+                    model=self.model_id,
+                    messages_payload=messages,
+                    tools=None,
+                    streaming=False,
+                    response_format={"type": "json_object"},
+                )
+                try:
+                    raw = response
+                    if isinstance(raw, str):
+                        raw = json.loads(raw)
+                    elif isinstance(raw, dict) and "content" in raw:
+                        content = raw["content"]
+                        raw = (
+                            json.loads(content) if isinstance(content, str) else content
+                        )
+                    elif isinstance(raw, dict) and "choices" in raw:
+                        choices = raw["choices"]
+                        if not isinstance(choices, list) or not choices:
+                            raise ValueError("empty provider choices")
+                        choice = choices[0]
+                        if not isinstance(choice, dict) or not isinstance(
+                            choice.get("message"), dict
+                        ):
+                            raise ValueError("invalid provider choice")
+                        content = choice["message"].get("content")
+                        raw = (
+                            json.loads(content) if isinstance(content, str) else content
+                        )
+                    return InterviewQuestion.model_validate(raw)
+                finally:
+                    close = getattr(response, "close", None)
+                    if callable(close):
+                        close()
+        except ProfileLockedError:
+            raise InterviewProviderError("personal_context_unavailable") from None
+        except (json.JSONDecodeError, TypeError, ValueError, ValidationError):
+            raise InterviewProviderError("invalid_question") from None
+        except Exception:  # noqa: BLE001 - vendor adapter failures must stay content-safe.
+            raise InterviewProviderError("provider_unavailable") from None

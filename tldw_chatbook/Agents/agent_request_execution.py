@@ -28,6 +28,39 @@ TOOL_ADMISSION_REFUSED = "tool call refused: "
 _CUSTODY_DEADLINE_SECONDS = 100 * 365 * 24 * 3600.0
 
 
+@contextlib.contextmanager
+def _owned_provider_response(service, config, admission_scope, **request):
+    """Hold captured profile admission through the response's physical close."""
+    lease = contextlib.nullcontext()
+    reference = config.personal_context_dispatch_reference
+    if config.personal_context_block or reference is not None:
+        from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
+        from tldw_chatbook.Personal_Context.purge_models import (
+            PersonalContextDispatchPolicy,
+            PersonalContextDispatchReference,
+        )
+        from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+
+        repository = service._canonical_repository
+        if (
+            not isinstance(repository, PersonalContextRepository)
+            or not isinstance(reference, PersonalContextDispatchReference)
+            or type(reference.policy) is not PersonalContextDispatchPolicy
+        ):
+            raise ProfileLockedError("personal_context_unavailable")
+        lease = repository.dispatch_sync(reference)
+    with lease:
+        response = None
+        try:
+            with admission_scope:
+                response = service.chat_call(**request)
+            yield response
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
+
+
 def make_call_model(
     self,
     config: AgentConfig,
@@ -466,17 +499,25 @@ def make_call_model(
                             tools=tuple(call_kwargs.get("tools", ())),
                         )
                     )
-            with admission_scope:
-                resp = self.chat_call(
-                    api_endpoint=config.provider or api_endpoint,
-                    messages_payload=checked_payload,
-                    streaming=False,
-                    model=config.model,
-                    **call_kwargs,
-                )
+            with _owned_provider_response(
+                self,
+                config,
+                admission_scope,
+                api_endpoint=config.provider or api_endpoint,
+                messages_payload=checked_payload,
+                streaming=False,
+                model=config.model,
+                **call_kwargs,
+            ) as resp:
+                if suppress_cut:
+                    self._primary_cut_suppress.discard(run_id)
+                    suppress_cut = False
+                return normalize_response(resp, payload, review_capture)
         finally:
             if suppress_cut:
                 self._primary_cut_suppress.discard(run_id)
+
+    def normalize_response(resp, payload, review_capture):
         text = runtime._response_text(resp)
         if review_capture is not None and run_id is not None:
             review_capture.capture_review_output(run_id, text, terminal=False)

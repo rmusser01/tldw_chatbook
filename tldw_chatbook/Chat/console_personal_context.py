@@ -313,7 +313,7 @@ async def _build_personal_context_snapshot(
         )
         if profile_selection_sink is not None:
             preview_args["selection_sink"] = profile_selection_sink
-        return await asyncio.to_thread(build_preview, **preview_args)
+        return await self._run_maintenance_agent_call(build_preview, **preview_args)
     except Exception:  # noqa: BLE001 - personalization never blocks preview
         return owner._empty_profile_context_snapshot()
 

@@ -814,6 +814,9 @@ def _compose_native_child(
         # prefix). Empty for the default workspace, so no change there.
         workspace_context_note="" if review_claim else config.workspace_context_note,
         personal_context_block="" if review_claim else config.personal_context_block,
+        personal_context_dispatch_reference=(
+            None if review_claim else config.personal_context_dispatch_reference
+        ),
         response_reserve_tokens=config.response_reserve_tokens,
         # The resolved target's own endpoint override and sampling
         # params (ADR-344) -- empty/None on the plain inherit path's
@@ -1441,6 +1444,9 @@ def _launch_prepared_child_result(
                     error=error_text,
                     total_tokens=total_tokens_spent,
                     transcript=final_messages,
+                    personal_context_dispatch_reference=child_kwargs[
+                        "config"
+                    ].personal_context_dispatch_reference,
                 )
                 # Review fix (PR2a final review): `_persist` -- called
                 # from INSIDE `_run_one`'s own try/except -- is

@@ -19,6 +19,12 @@ class FakeServerRuntimeScope:
         self.fail_on = fail_on
         self.error = error
 
+    async def get_authentication(self, *, mode="server"):
+        self.calls.append(("get_authentication", mode))
+        if self.fail_on == "authentication":
+            raise self.error
+        return {"private_profile": "private-profile-sentinel"}
+
     async def get_health(self, *, mode="server"):
         self.calls.append(("get_health", mode))
         if self.fail_on == "health":
@@ -46,6 +52,10 @@ class FakeServerRuntimeScope:
 class FakeProbeServerRuntimeService:
     def __init__(self):
         self.calls = []
+
+    async def probe_authentication(self):
+        self.calls.append(("probe_authentication",))
+        return {}
 
     async def probe_health(self):
         self.calls.append(("probe_health",))
@@ -200,6 +210,7 @@ async def test_active_server_capabilities_refreshes_snapshot_and_policy_state():
     assert context.state.server_auth_checked_at is not None
     assert context.snapshot()[1] == 1
     assert runtime_scope.calls == [
+        ("get_authentication", "server"),
         ("get_health", "server"),
         ("get_readiness", "server"),
         ("get_docs_info", "server"),
@@ -275,6 +286,7 @@ async def test_active_server_capabilities_uses_ungated_probes_to_recover_stale_a
     assert snapshot["auth_state"] == "authenticated"
     assert context.state.server_auth_state == "authenticated"
     assert runtime_scope.server_service.calls == [
+        ("probe_authentication",),
         ("probe_health",),
         ("probe_readiness",),
         ("probe_docs_info",),
@@ -388,7 +400,10 @@ async def test_active_server_capabilities_marks_unreachable_without_losing_serve
     assert context.state.server_reachability == "unreachable"
     assert context.state.server_auth_state == "unknown"
     assert context.snapshot()[1] == 1
-    assert runtime_scope.calls == [("get_health", "server")]
+    assert runtime_scope.calls == [
+        ("get_authentication", "server"),
+        ("get_health", "server"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -421,10 +436,176 @@ async def test_active_server_capabilities_marks_auth_required_as_reachable_serve
     assert context.state.server_reachability == "reachable"
     assert context.state.server_auth_state == "auth_required"
     assert runtime_scope.calls == [
+        ("get_authentication", "server"),
         ("get_health", "server"),
         ("get_readiness", "server"),
         ("get_docs_info", "server"),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("diagnostic", ["health", "readiness", "docs_info"])
+async def test_authenticated_account_survives_admin_diagnostic_denial(diagnostic):
+    from tldw_chatbook.runtime_policy.server_capabilities import (
+        ActiveServerCapabilityService,
+    )
+
+    context = _context(
+        RuntimeSourceState(
+            active_source="server", active_server_id="server-a", server_configured=True
+        )
+    )
+    targets = RecordingTargetStore()
+    scope = FakeServerRuntimeScope(
+        fail_on=diagnostic,
+        error=APIResponseError(403, "private-error-sentinel", {"detail": "denied"}),
+    )
+    snapshot = await ActiveServerCapabilityService(
+        runtime_context=context,
+        server_runtime_scope_service=scope,
+        target_store=targets,
+    ).refresh()
+
+    assert snapshot["auth_state"] == "authenticated"
+    assert context.state.server_auth_state == "authenticated"
+    assert targets.updates[0][1]["last_known_auth_state"] == "authenticated"
+    assert snapshot["errors"] == [
+        {"reason_code": "authority_denied", "message": "Capability discovery failed."}
+    ]
+    assert scope.calls[0] == ("get_authentication", "server")
+    assert "private-profile-sentinel" not in repr(
+        (snapshot, context.state, targets.updates)
+    )
+    assert "private-error-sentinel" not in repr(snapshot)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "auth_state", "reachability", "reason"),
+    [
+        (
+            APIResponseError(401, "missing token", {}),
+            "auth_required",
+            "reachable",
+            "server_auth_required",
+        ),
+        (
+            APIResponseError(401, "session invalid", {}),
+            "session_invalid",
+            "reachable",
+            "server_session_invalid",
+        ),
+        (
+            APIResponseError(403, "denied", {}),
+            "unknown",
+            "reachable",
+            "authority_denied",
+        ),
+        (
+            APIConnectionError("cannot connect"),
+            "unknown",
+            "unreachable",
+            "server_unreachable",
+        ),
+        (
+            ValueError("private-error-sentinel"),
+            "unknown",
+            "reachable",
+            "capability_discovery_failed",
+        ),
+    ],
+)
+async def test_account_probe_failure_does_not_infer_auth_from_public_diagnostics(
+    error, auth_state, reachability, reason
+):
+    from tldw_chatbook.runtime_policy.server_capabilities import (
+        ActiveServerCapabilityService,
+    )
+
+    context = _context(
+        RuntimeSourceState(
+            active_source="server",
+            active_server_id="server-a",
+            server_configured=True,
+            server_auth_state="authenticated",
+        )
+    )
+    scope = FakeServerRuntimeScope(fail_on="authentication", error=error)
+    snapshot = await ActiveServerCapabilityService(
+        runtime_context=context, server_runtime_scope_service=scope
+    ).refresh()
+
+    assert snapshot["auth_state"] == auth_state
+    assert context.state.server_auth_state == auth_state
+    assert snapshot["reachability"] == reachability
+    assert snapshot["errors"][0]["reason_code"] == reason
+    assert scope.calls == [("get_authentication", "server")]
+    assert snapshot["health"] == {}
+    assert "private-error-sentinel" not in repr(snapshot)
+
+
+@pytest.mark.asyncio
+async def test_missing_account_probe_fails_closed():
+    from tldw_chatbook.runtime_policy.server_capabilities import (
+        ActiveServerCapabilityService,
+    )
+
+    context = _context(
+        RuntimeSourceState(
+            active_source="server", active_server_id="server-a", server_configured=True
+        )
+    )
+    scope = FakeServerRuntimeScope()
+    scope.get_authentication = None
+    snapshot = await ActiveServerCapabilityService(
+        runtime_context=context, server_runtime_scope_service=scope
+    ).refresh()
+
+    assert snapshot["auth_state"] == "unknown"
+    assert snapshot["errors"][0]["reason_code"] == "capability_discovery_failed"
+    assert scope.calls == []
+
+
+@pytest.mark.asyncio
+async def test_account_probe_after_source_change_cannot_publish_authentication():
+    from tldw_chatbook.runtime_policy.server_capabilities import (
+        ActiveServerCapabilityService,
+    )
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class BarrierAccountService(FakeProbeServerRuntimeService):
+        async def probe_authentication(self):
+            started.set()
+            await release.wait()
+            return {}
+
+    initial = RuntimeSourceState(
+        active_source="server", active_server_id="server-a", server_configured=True
+    )
+    published = []
+    context = _context(initial, publish=published.append)
+    scope = FakeDenyingServerRuntimeScope()
+    scope.server_service = BarrierAccountService()
+    targets = RecordingTargetStore()
+    refresh = asyncio.create_task(
+        ActiveServerCapabilityService(
+            runtime_context=context,
+            server_runtime_scope_service=scope,
+            target_store=targets,
+        ).refresh()
+    )
+    await asyncio.wait_for(started.wait(), timeout=1)
+    newer = replace(initial, active_source="local")
+    _commit(context, newer)
+    published.clear()
+    release.set()
+    snapshot = await refresh
+
+    assert snapshot["errors"][0]["reason_code"] == "capability_result_superseded"
+    assert snapshot["auth_state"] == "unknown"
+    assert context.state == newer
+    assert targets.updates == published == []
 
 
 @pytest.mark.asyncio

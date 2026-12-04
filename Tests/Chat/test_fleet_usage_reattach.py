@@ -51,6 +51,7 @@ from Tests.Chat.test_console_agent_bridge import (
     _join_fleet_threads,
     _run,
 )
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 from tldw_chatbook.Agents.agent_models import RUN_DONE, RunOutcome
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_agent_bridge import (
@@ -69,7 +70,6 @@ from tldw_chatbook.Chat.thinking_blocks import (
 )
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-
 
 async def _settle(predicate, seconds: float = 5.0) -> bool:
     """Yield the loop until ``predicate()`` is true (the drain consumer's
@@ -200,7 +200,7 @@ async def test_survivor_spend_folds_into_the_message_row_when_the_last_child_set
         assert controller.unattributed_fleet_tokens(session.id) == 45
     finally:
         gate.set()
-    _join_fleet_threads()
+        _join_fleet_threads()
 
     folded = await _settle(
         lambda: (store.get_message(aid).usage or ProviderUsage()).total_tokens == 165
@@ -298,7 +298,7 @@ async def test_the_fold_lands_durably_when_the_child_settles_after_leaving_conso
             signals.close_usage_call()
         finally:
             gate.set()
-        _join_fleet_threads()
+            _join_fleet_threads()
 
         folded = await _settle(
             lambda: (

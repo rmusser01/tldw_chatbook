@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Mapping
+from dataclasses import asdict
 from typing import Any
 
 from pydantic import ValidationError
@@ -20,6 +21,11 @@ from tldw_profile_core import (
 from tldw_profile_core.canonical import canonical_json_bytes
 
 from tldw_chatbook.tldw_api import SyncV2Envelope
+from tldw_chatbook.tldw_api.sync_schemas import PersonalContextPurgeWireEnvelope
+from tldw_chatbook.Personal_Context.purge_models import (
+    PersonalContextPurgeBinding,
+    PersonalContextPurgeReceipt,
+)
 from tldw_chatbook.Sync_Interop.envelope_builder import SyncEnvelopeBuilder
 from tldw_chatbook.Sync_Interop.crypto import (
     decrypt_sync_payload,
@@ -54,6 +60,80 @@ class PersonalContextSyncAdapter:
             raise ValueError("Personal Context integrity key id is required")
         self._key = bytes(integrity_key)
         self._key_id = integrity_key_id
+
+    def validate_purge_barrier(
+        self,
+        envelope: PersonalContextPurgeWireEnvelope,
+        *,
+        binding: PersonalContextPurgeBinding,
+    ) -> PersonalContextPurgeReceipt:
+        """Validate integrity for an independently authenticated link, without mutation.
+
+        The caller must prove the HTTP peer/account and exact stored link. Neither
+        this HMAC nor the returned DTO grants authority to erase local content.
+        """
+
+        try:
+            wire = PersonalContextPurgeWireEnvelope.model_validate(
+                envelope.model_dump(mode="json")
+            )
+        except (ValidationError, AttributeError) as exc:
+            raise PersonalContextSyncValidationError(
+                "personal_context_purge_wire_invalid"
+            ) from exc
+        if (
+            wire.dataset_id != binding.dataset_id
+            or wire.payload.profile_id != binding.profile_id
+            or wire.routing_metadata.integrity_key_id != binding.integrity_key_id
+            or self._key_id != binding.integrity_key_id
+        ):
+            raise PersonalContextSyncValidationError(
+                "personal_context_purge_binding_mismatch"
+            )
+        if wire.payload.purge_generation <= binding.linked_generation:
+            raise PersonalContextSyncValidationError(
+                "personal_context_purge_generation_stale"
+            )
+        canonical = canonical_json_bytes(wire.payload.model_dump(mode="json"))
+        if (
+            len(canonical) > _MAX_OBJECT_BYTES
+            or len(canonical) != wire.payload_size_bytes
+        ):
+            raise PersonalContextSyncValidationError(
+                "personal_context_purge_payload_size_invalid"
+            )
+        if not hmac.compare_digest(wire.payload_hash, self._tag(canonical)):
+            raise PersonalContextSyncValidationError(
+                "personal_context_integrity_invalid"
+            )
+        publication = wire.routing_metadata.personal_context_authority
+        identity = {
+            "binding": asdict(binding),
+            "envelope_id": wire.envelope_id,
+            "client_envelope_id": wire.client_envelope_id,
+            "server_cursor": wire.server_cursor,
+            "purge_generation": wire.payload.purge_generation,
+            "publication_batch_id": publication.publication_batch_id,
+            "profile_publication_sequence": publication.profile_publication_sequence,
+            "batch_ordinal": publication.batch_ordinal,
+            "batch_size": publication.batch_size,
+            "payload_hash": wire.payload_hash,
+        }
+        digest = hashlib.sha256(
+            canonical_json_bytes(
+                {
+                    **identity,
+                    "schema_version": wire.schema_version,
+                    "adapter_version": wire.adapter_version,
+                    "object_revision": wire.object_revision,
+                }
+            )
+        ).hexdigest()
+        return PersonalContextPurgeReceipt(
+            **{**identity, "binding": binding},
+            barrier_digest=f"sha256:{digest}",
+            ack_idempotency_key=f"personal-context-purge:{digest}",
+        )
 
     def build_envelope(
         self,

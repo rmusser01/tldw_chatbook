@@ -78,6 +78,7 @@ class LocalFirstSyncService:
         self.personal_context_outbox_dispatcher = personal_context_outbox_dispatcher
         self.personal_context_service = personal_context_service
         self.personal_context_runtime_loader = personal_context_runtime_loader
+        self.personal_context_dataset_id: str | None = None
         #: TASK-34000.29 (final review C-1): which of a batch's note ids still
         #: have a ``notes`` row, deleted or not -- wired from the ChaChaNotes
         #: database (``CharactersRAGDB.note_ids_present``), never from
@@ -85,6 +86,15 @@ class LocalFirstSyncService:
         #: push; a note deleted for good has no row, so its queued upsert is
         #: never pushed, whatever became of the purge-time outbox discard.
         self.note_exists = note_exists
+
+    def invalidate_personal_context_runtime(self) -> None:
+        """Retire PC collaborators and only their explicitly owned cached key."""
+
+        self.personal_context_outbox_dispatcher = None
+        self.personal_context_service = None
+        if self.personal_context_dataset_id is not None:
+            self.dataset_keys.pop(self.personal_context_dataset_id, None)
+        self.personal_context_dataset_id = None
 
     def _held_note_ids(self, note_ids: Iterable[str]) -> tuple[set[str], set[str]]:
         """``(held, purged)`` for the note ids a push batch carries content for.

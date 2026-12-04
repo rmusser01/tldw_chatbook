@@ -471,9 +471,12 @@ caller_connections=[bridge_db._thread_local.conn, registry.db._thread_local.conn
 worker_connections=[]
 outcomes=[]
 def reply():
-    outcomes.append(run_bridge(bridge,chat_store,session,aid))
-    # Exercise both owners explicitly; the reply may already retire its own handle.
+    # The guard owns both native handles; the real reply borrows them.
     worker_connections.extend([bridge_db._held_connection(), registry.db._held_connection()])
+    outcome=run_bridge(bridge,chat_store,session,aid)
+    for connection in worker_connections:
+        assert connection.execute('SELECT 1').fetchone()[0] == 1
+    outcomes.append(outcome)
 thread=threading.Thread(target=worker_guard(bridge)(reply))
 thread.start()
 thread.join(20)

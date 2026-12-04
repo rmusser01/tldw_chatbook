@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
     from tldw_chatbook.Personal_Context.context_service import ProfileContextSnapshot
+    from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
     from tldw_chatbook.Workspaces.worktree_activity import WorktreeActivityClaim
 
     from .agent_worktree import AgentWorktree
@@ -2614,6 +2615,7 @@ class AgentService:
         app_config: Mapping[str, Any] | None = None,
         on_tool_activity: Callable[[AgentStep, str, str], None] | None = None,
         on_resolved_target: Callable[[str, str, str], None] | None = None,
+        canonical_repository: PersonalContextRepository | None = None,
     ) -> None:
         from .execution_capacity import RuntimeCapacity
         from .automatic_work_runtime import current_automatic_work
@@ -2638,6 +2640,7 @@ class AgentService:
         self.registry = registry
         self._worktree_repo_authority = worktree_repo_authority
         self.chat_call = chat_call or _default_chat_call()
+        self._canonical_repository = canonical_repository
         self.clock = clock
         self.wall_clock = wall_clock
         self._propagate_trace_call_persistence_errors = (

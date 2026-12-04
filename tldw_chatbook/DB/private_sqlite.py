@@ -531,6 +531,11 @@ _SQLITE_OWNER_POLICIES = {
         _MEMORY,
         "Sync state currently uses only an in-memory database.",
     ),
+    "personal_context.purge_preflight": SQLiteOwnerPolicy(
+        "tldw_chatbook/Personal_Context/purge_registry",
+        _READ_ONLY_URI,
+        "First-install preflight reads existing SQLite catalogs without migrating them.",
+    ),
     "recovery.files.persona": SQLiteOwnerPolicy(
         "tldw_chatbook/Persona_Visual/recovery",
         _READ_ONLY_URI,

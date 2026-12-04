@@ -19,9 +19,8 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Collection, Iterator, Mapping, Set as AbstractSet
 from concurrent.futures import TimeoutError as FuturesTimeoutError  # noqa: F401 - lazy request helper compatibility seam
-from collections.abc import Collection, Iterator, Mapping, Set as AbstractSet
 from dataclasses import dataclass, field, replace as dataclass_replace
 from pathlib import Path
 from types import MappingProxyType
@@ -43,6 +42,7 @@ if TYPE_CHECKING:
         ProfileContextService,
         ProfileContextSnapshot,
     )
+    from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
     from tldw_chatbook.Workspaces.change_review_provider import (
         AgentRunsChangeReviewProvider,
     )
@@ -2470,6 +2470,7 @@ class _ModelCallLifeline:
         "_operation",
         "_cleanup_returned",
         "_driver_returned",
+        "_ready",
     )
 
     def __init__(
@@ -2486,11 +2487,13 @@ class _ModelCallLifeline:
         self._cleanup_returned = False
         self._driver_returned = False
         self.loop = asyncio.new_event_loop()
+        self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
 
     def _run(self) -> None:
         """Keep loop-bound cleanup on its driver, even after a join times out."""
         try:
+            self.loop.call_soon(self._ready.set)
             self.loop.run_forever()
         finally:
             try:
@@ -2551,6 +2554,9 @@ class _ModelCallLifeline:
                 if self._operation is not None:
                     self._operation.finish()
                 raise
+        if not self._ready.wait(_LOOP_THREAD_JOIN_SECONDS):
+            self.shutdown()
+            raise RuntimeError("model-call loop did not become ready")
 
     def shutdown(self) -> None:
         """Stop submissions, request owner-loop cleanup, and join with a bound.
@@ -2683,6 +2689,40 @@ def _openai_usage_from_provider_call(
     if isinstance(completion_details, Mapping):
         usage["completion_tokens_details"] = dict(completion_details)
     return usage
+
+
+class _AgentProviderCallSignals(ConsoleProviderCallSignals):
+    """Own physical cleanup for one synchronous agent provider call."""
+
+    def __init__(self, aggregate: ConsoleProviderStreamSignals) -> None:
+        super().__init__(aggregate)
+        self._provider_work: list[asyncio.Future[Any]] = []
+        self._provider_closers: list[Callable[[], Any]] = []
+
+    def register_provider_work(
+        self, completion: asyncio.Future[Any], force_close: Callable[[], Any]
+    ) -> bool:
+        self._provider_work.append(completion)
+        if force_close not in self._provider_closers:
+            self._provider_closers.append(force_close)
+        return True
+
+    def _new_retry_usage_call(self) -> ConsoleProviderCallSignals:
+        retry = _AgentProviderCallSignals(self._aggregate)
+        retry._provider_work = self._provider_work
+        retry._provider_closers = self._provider_closers
+        return retry
+
+    async def drain_provider_work(self) -> None:
+        """Close first, then wait for actual worker and response-close completion."""
+        from tldw_chatbook.Chat.stream_stall_watchdog import await_stream_cleanup
+
+        for close in tuple(self._provider_closers):
+            close()
+        index = 0
+        while index < len(self._provider_work):
+            await await_stream_cleanup(self._provider_work[index])
+            index += 1
 
 
 def _openai_usage_from_provider_calls(
@@ -5172,6 +5212,7 @@ def build_console_first_request_plan(
     config = dataclass_replace(
         config,
         personal_context_block=profile_snapshot.serialized_block,
+        personal_context_dispatch_reference=profile_snapshot.dispatch_reference,
     )
     return ConsoleFirstRequestPlan(
         registry=registry,
@@ -6340,6 +6381,7 @@ class ConsoleAgentBridge:
         persona_policy_rules: tuple[Mapping[str, Any], ...] | None = None,
         profile_context_service: Any | None = None,
         personal_context_snapshot: ProfileContextSnapshot | None = None,
+        canonical_repository: PersonalContextRepository | None = None,
         accepted_turn_id: str | None = None,
         parent_budget_deadline: float | None = None,
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
@@ -6420,6 +6462,7 @@ class ConsoleAgentBridge:
             persona_policy_rules=persona_policy_rules,
             profile_context_service=profile_context_service,
             personal_context_snapshot=personal_context_snapshot,
+            canonical_repository=canonical_repository,
             accepted_turn_id=accepted_turn_id,
             parent_budget_deadline=parent_budget_deadline,
             on_primary_budget_settled=on_primary_budget_settled,
@@ -6537,6 +6580,7 @@ class ConsoleAgentBridge:
         persona_policy_rules: tuple[Mapping[str, Any], ...] | None = None,
         profile_context_service: Any | None = None,
         personal_context_snapshot: ProfileContextSnapshot | None = None,
+        canonical_repository: PersonalContextRepository | None = None,
         accepted_turn_id: str | None = None,
         parent_budget_deadline: float | None = None,
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
@@ -6624,6 +6668,7 @@ class ConsoleAgentBridge:
             persona_policy_rules=persona_policy_rules,
             profile_context_service=profile_context_service,
             personal_context_snapshot=personal_context_snapshot,
+            canonical_repository=canonical_repository,
             accepted_turn_id=accepted_turn_id,
             parent_budget_deadline=parent_budget_deadline,
             on_primary_budget_settled=on_primary_budget_settled,

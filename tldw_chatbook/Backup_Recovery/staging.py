@@ -19,6 +19,7 @@ from .native_files import (
     pinned_directory,
 )
 from .owner_registry import install_adapters
+from .purge_preservation import PROOF_OWNERS
 from .restore_plan import (
     RestorePlan,
     _ancestor,
@@ -800,7 +801,15 @@ def stage_restore(
                 )
                 if role == "sqlite":
                     issues = validate_candidate(
-                        owner, candidate, cancel, migrate=plan.local_snapshot is None
+                        owner,
+                        candidate,
+                        cancel,
+                        # The installed repositories own their exact forward
+                        # migrations. Backup never rewrites control catalogs.
+                        migrate=(
+                            plan.local_snapshot is None
+                            and payload.owner_id not in PROOF_OWNERS
+                        ),
                     )
                 elif plan.local_snapshot is not None and payload.owner_id == "config":
                     from .later_rollback import validate_snapshot_config
