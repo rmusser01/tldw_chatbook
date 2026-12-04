@@ -44,8 +44,10 @@ from tldw_chatbook.Workspaces.conversation_browser_state import (
     format_console_relative_age,
 )
 from tldw_chatbook.Library.library_ingest_state import (
+    INGEST_CANCEL_BATCH_ID_PREFIX,
     WEB_LOCAL_SINGLE_PAGE_NOTE,
     validate_ingest_option_value,
+    IngestQueueGroup,
     IngestQueueRow,
     LibraryIngestCanvasState,
     build_intro_lines,
@@ -589,10 +591,10 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
         # first row of each headed group. Rows keep their flat order and
         # identity semantics -- the header is an extra Static, not a
         # container, so the in-place update paths are untouched.
-        headers_before: dict[str, str] = {}
+        headers_before: dict[str, IngestQueueGroup] = {}
         for group in state.queue_groups:
             if group.header_line and group.job_ids:
-                headers_before[group.job_ids[0]] = group.header_line
+                headers_before[group.job_ids[0]] = group
         # (task-32231) One entry per OUTCOME group, not per row: a folder
         # import with a single cause used to paint one identical row (and
         # its three buttons) per file. A run of one renders exactly what it
@@ -612,13 +614,9 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
             # letting the leader's own row re-emit it on expansion painted
             # "four-md — 4 files · now · 4 failed" twice (live-caught).
             member_headers = dict(headers_before)
-            header_line = member_headers.pop(leader.job_id, "")
-            if header_line:
-                yield Static(
-                    header_line,
-                    classes="library-ingest-batch-header",
-                    markup=False,
-                )
+            header_group = member_headers.pop(leader.job_id, None)
+            if header_group is not None:
+                yield from self._compose_batch_header(header_group)
             group_classes = "library-ingest-row library-ingest-row-with-actions"
             if leader.state == IngestJobState.FAILED:
                 group_classes += " library-ingest-row-failed"
@@ -729,11 +727,38 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
                         markup=False,
                     )
 
+    def _compose_batch_header(self, group: IngestQueueGroup) -> ComposeResult:
+        """A batch's header line, then -- while a local batch still has files
+        waiting -- its "Cancel remaining (N)" action (TASK-34000.33, L-30b).
+
+        Reuses the row Cancel's classes, so the screen's existing
+        ``.library-ingest-cancel`` relay delivers it to the controller.
+        """
+        yield Static(
+            group.header_line,
+            classes="library-ingest-batch-header",
+            markup=False,
+        )
+        if group.cancel_remaining and group.batch_id:
+            yield Button(
+                group.cancel_label,
+                id=f"{INGEST_CANCEL_BATCH_ID_PREFIX}{group.batch_id}",
+                classes=(
+                    "library-canvas-action library-ingest-cancel "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+                tooltip=(
+                    "Stops the files that have not started. Files already "
+                    "importing finish and are kept."
+                ),
+            )
+
     def _compose_queue_row(
         self,
         index: int,
         row: IngestQueueRow,
-        headers_before: dict[str, str],
+        headers_before: dict[str, IngestQueueGroup],
     ) -> ComposeResult:
         """Render one queue row: its line, progress, details and actions.
 
@@ -745,18 +770,14 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
             index: The row's position in ``state.queue_rows`` -- the id
                 suffix, kept global so collapsing never renumbers a row.
             row: The row to render.
-            headers_before: Batch header line keyed by its run's first job id.
+            headers_before: Batch header group keyed by its run's first job id.
 
         Returns:
             The row's widgets.
         """
-        header_line = headers_before.get(row.job_id, "")
-        if header_line:
-            yield Static(
-                header_line,
-                classes="library-ingest-batch-header",
-                markup=False,
-            )
+        header_group = headers_before.get(row.job_id)
+        if header_group is not None:
+            yield from self._compose_batch_header(header_group)
         # A source filename or error can contain markup syntax (a
         # literal "[/bracket]" in the name, an error quoting config
         # keys) -- ``markup=False`` below renders it verbatim, which
