@@ -4593,8 +4593,12 @@ Tests/UI/test_console_no_reply_recovery_action.py
 # Roleplay frame B3 (TASK-33910.5, R16): Ctrl+S saves only from inside the
 # character or persona editor now (owner decision O1), and the save-in-place
 # pins press it from an editor field; the file ran in no PR lane. Whole file
-# (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
-# no existing entry changes shard.
+# (6 tests, 10.4 s serially), appended at the tail so no existing entry
+# changes shard. Module bootstrap_profile since PR #3981's run 47183209854:
+# its four mounted tests died in UI shard 3 with RecoveryRequired
+# (raw_source_selection_changed), because PersonasScreen's footer reads config
+# in compose. Local runs had added the marker by plugin, which hid that; with
+# the module marker the file passes plain, without the plugin (6 in 12.0 s).
 Tests/UI/test_personas_editor_save_in_place.py
 # Roleplay frame B3 (TASK-33910.5, RC-9): the guide's key table equals the
 # key projection, every F1 key has a guide row, and the four Roleplay pages
