@@ -55,6 +55,30 @@ gh run view <run-id> --json jobs --jq '.jobs[].steps[] | select(.conclusion=="sk
 
 **What to do.** When the code a strict xfail tracks changes, run the node with `--runxfail` and read which assertion fails. XFAIL in the summary does not say it is the tracked one: `raises=AssertionError` also accepts a helper's internal check and every stale pin inside the node. This is the second incident of the trap in "`xfail(strict=True, raises=AssertionError)` accepts a broken precondition as the expected failure" (TASK-33621.13, 2026-09-30). That entry's remedy would have turned both failures here red: raise a dedicated exception only at the tracked assertion, and mark `raises=` with it.
 
+## A "picked up while running" test wrote config through the same process's save path (TASK-34100.5.3.2.2 review, 2026-11-28)
+
+**Incident.** The served mobile companion claimed that a model chosen in setup or Settings while `tldw-serve` runs applies to the next phone chat. Its test changed the profile with `save_settings_to_cli_config`, in the test's own process, and that function invalidates the process's config caches. In real use, the change comes from another process: the desktop app, or the browser TUI that `tldw-serve` runs as a child. Live, the wizard chose llama.cpp in the desktop process, and the phone kept sending to OpenAI. In that case `load_settings` ignores an in-place write. After an atomic replace it rebuilds from a stale bootstrap, because `get_cli_setting`'s warm path has already consumed config.py's once-a-second edit check (`setup-wizard-ux-qa/evidence/g05v6-r1-tests/00-root-cause-probe.txt`; TASK-34100.5.3.2.7).
+
+**What to do.** When a claim is that another process's change takes effect, make the change in the test the way that process does: write config.toml straight to disk, both in place and by atomic replace, and don't call the app's save function. Make the change after the reader's caches are warm, inside a running event loop. Live, start the reader first, then change the setting from the other process.
+
+## A URL prefix check passed a mutation that probed the wrong port (TASK-34100.5.3.2.2, 2026-11-28)
+
+**Incident.** The mobile-provider tests checked that a phone send's llama.cpp probe went to the profile's server with `url.startswith("http://127.0.0.1:9")`. Mutating the fix (dropping the controller's `provider_config`) sent the probe to the gateway's built-in `DEFAULT_LLAMACPP_BASE_URL`, `http://127.0.0.1:9099`, which also starts with `:9`. So all three cases stayed green while the phone ignored the profile's configured endpoint. A sibling test that compared `{url.split("/v1/")[0]}` to an exact origin caught the same mutation.
+
+**What to do.** Assert a URL's origin by equality, or parse it; never use a string prefix, because a port prefix matches every longer port. Mutate the line the assertion is meant to pin and watch the test go red before you trust it.
+
+## A parallel agent overwrote a scratchpad test runner, and the run went to its worktree (TASK-34100.5.3.2.2, 2026-11-28)
+
+**Incident.** In a workflow that ran several implementer agents at once, an isolated pytest runner was written to the session scratchpad as `pt.sh`. Minutes later another group's agent wrote its own `pt.sh` there, which `cd`s into `wiz-g02-entry-exit`. The next run printed "file or directory not found" and "no tests ran", because it had run in the other group's worktree. Nothing was written there. But a test path that existed in both trees would have "passed" against the other branch's code.
+
+**What to do.** Keep runners and their outputs in a directory only your group uses (for example `homes/<gid>-tests/`), with group-prefixed names. Have the runner check that `pwd` is your worktree before it starts pytest. When a result matters, check that the run's `ACTUAL_PROJECT_ROOT` log line names your worktree.
+
+## A new test file held every RED pin of two tasks and ran in no PR lane (TASK-34100.5.3.2.2 review r2, 2026-11-28)
+
+**Incident.** TASK-34100.5.3.2.2 and .4 put all their pins (phone sends reach the profile's provider, no-usable-provider refusals, the unknown-workspace 400) in a new `Tests/Web_Server/test_mobile_provider_resolution.py`. Dev PRs run only `derived-artifacts.yml`, and its lanes name files one by one: the Dreams and Guardian boundary step lists the sibling `test_mobile_service.py`, not the new file. Two review rounds passed with the gap. Round r1's notes even recorded it as "runs in nightly-deep and at release, the owner's call". The same wave's g02 review found the same gap. Round r2 moved the suite verbatim into `test_mobile_service.py` (81 tests, 201 s in that step), with no workflow edit.
+
+**What to do.** Before you create a test file outside `Tests/UI` (whose new files join the PR gate through `scripts/ui_pr_gate_census.txt`), run `grep -n '<dir>/' .github/workflows/derived-artifacts.yml` and look for a file in that area that a lane already runs. Put the pins there, in their own section. Time the file with the step's own flags, then record the new size in the lane census comment. A new file that no lane names never runs on a PR, however green it is locally.
+
 ## Ubuntu 24.04's Python 3.12.3 warns about `?1` placeholders that 3.12.4+ and 3.14 accept (TASK-42581, 2026-11-26)
 
 **Incident.** Round 27's Linux check (ubuntu:24.04, Python 3.12.3) logged about 468 `DeprecationWarning: Binding 1 ('?1') is a named parameter ... Starting with Python 3.14 an sqlite3.ProgrammingError will be raised`. TASK-42581 was filed as a 3.14 failure on the warning's own word. Measured: `SELECT ?1, ?1` bound to `(1,)` under `-W error::DeprecationWarning` warns on 3.12.3, but is accepted on 3.12.11, 3.13.13 and 3.14.7. CPython gh-117995 (3.12.4) stopped treating `?NNN` as named. Only `:name`, `@name` or `$name` bound to a sequence raises on 3.14. The new red test could not go red locally: it was red only in the 3.12.3 container.

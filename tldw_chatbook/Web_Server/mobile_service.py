@@ -49,8 +49,22 @@ route back through ``broker.request``; a child that disconnects loses
 its rounds fail-closed. With no broker attached (canvas disabled) the
 relay is inert and desktop approvals stay invisible on the phone.
 
-Logging discipline (ADR-234): session ids, run statuses, and event types
-only — never message content, never credentials.
+Provider and model (TASK-34100.5.3.2.2): every session starts from the
+profile's new-Console-session defaults (``default_console_session_settings``
+over the profile config as it is on disk — the resolution ``ConsoleRuntime``
+hands the desktop controller), so a phone send goes to the provider and
+model the profile chose, including a choice another process saved after
+``tldw-serve`` started, and a profile with no usable provider is refused by
+the engine's own readiness gate before any request. A chat that is still
+unused when the profile changes follows it at its first send, as an
+untouched desktop Console chat does (review round r2). There is no fixed
+cloud fallback: a profile with no provider at all gets what a desktop
+Console send gets from the shared selection builder, its default local
+llama.cpp.
+
+Logging discipline (ADR-234): session ids, run statuses, event types and
+provider keys only — plus a refused send's engine-authored reason, redacted
+and bounded — never message content, never credentials.
 """
 
 from __future__ import annotations
@@ -58,12 +72,13 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import os
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, NamedTuple
 
 from tldw_chatbook.Agents.plain_chat_tool_surface import (
     light_surface_configured,
@@ -82,7 +97,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunStatus,
     ConsoleSubmissionOrigin,
 )
-from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_chat_store import (
+    ConsoleChatStore,
+    follows_saved_defaults,
+)
 from tldw_chatbook.Chat.console_conversation_hydration import (
     ConversationLoadFailed,
     ConversationServiceUnavailable,
@@ -93,6 +111,12 @@ from tldw_chatbook.Chat.console_conversation_hydration import (
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
 )
+from tldw_chatbook.Chat.console_session_settings import (
+    ConsoleSessionSettings,
+    default_console_session_settings,
+)
+from tldw_chatbook.Chat.provider_readiness import provider_config_key
+from tldw_chatbook.Utils.log_sanitizer import redact_log_line
 from tldw_chatbook.app_services import ProfileStorage, open_profile_storage
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase, get_media_transcripts
@@ -100,6 +124,7 @@ from tldw_chatbook.MCP.unified_control_plane_service import (
     UnifiedMCPControlPlaneService,
 )
 from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
+from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 from tldw_chatbook.Web_Server.served_relay_publisher import _relay_calls
 
 logger = logging.getLogger(__name__)
@@ -150,6 +175,165 @@ _RELAY_PROBE_TIMEOUT_SECONDS = 0.1
 #: Parent→child decision routing budget (seconds) for
 #: ``relay.decide.request`` (plan bound: 2 s).
 _RELAY_DECIDE_TIMEOUT_SECONDS = 2.0
+
+#: Serve-log bound (characters) for a refused send's reason. The wire copy
+#: is not cut: it is the same sentence the desktop shows as a system row.
+_REFUSAL_LOG_CHARS = 300
+
+#: What a refusal that came back without its own sentence says.
+_GENERIC_REFUSAL_REASON = "The send was refused before it reached a provider."
+
+#: What the phone is told when it sends while this chat's turn still runs
+#: (a second device or tab; the page itself disables its composer).
+TURN_IN_FLIGHT_REASON = (
+    "This chat is still writing its reply. Wait for it to finish, or stop "
+    "it, then send again."
+)
+
+#: The explicit-default generation the phone passes to
+#: ``follows_saved_defaults``: it has no Console "Make default for new chats".
+_PHONE_DEFAULT_GENERATION = 0
+
+#: ``profile_config_snapshot``'s record of the config file it last loaded
+#: fresh: ``_NEVER_LOADED`` until the first call, then the file's identity
+#: (``_config_file_identity``) when that load was made.
+_NEVER_LOADED: Any = object()
+_SNAPSHOT_LOCK = threading.Lock()
+_snapshot_loaded_from: Any = _NEVER_LOADED
+#: Whether the load recorded in ``_snapshot_loaded_from`` raised (code review
+#: M7): that file is then not loaded again until it changes. Never set over a
+#: good load of the same file (re-review, 2026-12-03).
+_snapshot_load_failed = False
+
+
+class _ConfigFileIdentity(NamedTuple):
+    """What ``_config_file_identity`` reads of the config file.
+
+    Compared as a whole (any field changing is a change of file); ``size``
+    is also read on its own, by ``_profile_config_read``'s settled check.
+    """
+
+    path: str
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+def _config_file_identity(path: Path) -> _ConfigFileIdentity | None:
+    """The config file's on-disk identity: one ``stat``, nothing opened.
+
+    Any write changes it: an in-place save changes the modification and
+    change times (and usually the size), and an atomic replace also changes
+    the inode. ``None`` when the file cannot be stat'ed.
+
+    Known limit, not engineered around (code review M7, 2026-11-28): on a
+    filesystem with coarse timestamps (exFAT's 2 s, some network mounts),
+    an in-place save that keeps the size inside one timestamp tick leaves
+    the identity unchanged, so that save is seen at the next change or a
+    restart. The profile lives under the user's home, normally APFS or ext4.
+    """
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return _ConfigFileIdentity(
+        path=str(path),
+        device=info.st_dev,
+        inode=info.st_ino,
+        size=info.st_size,
+        mtime_ns=info.st_mtime_ns,
+        ctime_ns=info.st_ctime_ns,
+    )
+
+
+def profile_config_snapshot() -> Mapping[str, object]:
+    """Return the profile configuration as it is on disk now, or ``{}``.
+
+    The one configuration reader the served companion resolves providers
+    with: the engine's new-session provider/model defaults read it here,
+    and ``serve.py`` hands the same function to the production provider
+    gateway, so a phone send is resolved and sent against one config.
+
+    Review round r1 (TASK-34100.5.3.2.2): ``tldw-serve`` is not the only
+    process with this profile open. The desktop app and the served browser
+    TUI save setup and Settings from their own processes, and nothing tells
+    this process's config caches: an in-place write leaves
+    ``load_settings``'s cache identity unchanged, and config.py's own edit
+    check runs at most once a second and is consumed by whichever reader
+    gets there first. So each call stats the file and, when it changed
+    since the last fresh load here, forces a reload (one rebuild per
+    change, ~20 ms); otherwise it is ``load_settings``'s warm hit. The
+    identity is read before the load and again after it, and a load the
+    file moved under is not recorded, so the next call loads again.
+
+    Fenced exactly like ``console_runtime._provider_config_for_app``: a
+    load that raises (e.g. the ADR-126 ``RecoveryRequired`` fence) yields
+    an empty mapping -- no configured provider or key -- so the send is
+    refused with a reason rather than crashing the send path. That failure
+    is remembered for the file (code review M7): the same file is not
+    loaded again until it changes, instead of a forced rebuild per call. So
+    a fence that clears while the file stays the same is seen at the file's
+    next change or a restart. A failure is never remembered over a good load
+    of the same file (re-review, 2026-12-03): not over one that finished
+    while the failing load ran, and not over the one a warm read that then
+    failed was served from; that call alone answers ``{}``.
+    """
+    return _profile_config_read()[0]
+
+
+def _profile_config_read() -> tuple[Mapping[str, object], bool]:
+    """``profile_config_snapshot``'s read, and whether it is settled.
+
+    Code review M2 (probe E3, 2026-11-28): another process saving the file
+    in place truncates it and then writes it. A load in that window reads
+    an empty file or a valid prefix such as ``[general]``, both of which
+    parse as the built-in defaults (the template's OpenAI). Such a read is
+    still what the gateway gets, as before, but it is not settled, and the
+    follow rule (``_follow_profile_defaults``) does not act on it. A read is
+    settled when the file's identity was the same before and after the load
+    and the file was not empty; the next read of the finished file is.
+
+    Returns:
+        ``(config, settled)``: the mapping ``profile_config_snapshot``
+        returns, and ``False`` when the file moved during the load, was
+        0 bytes, could not be stat'ed, or the load raised.
+    """
+    global _snapshot_loaded_from, _snapshot_load_failed
+    try:
+        from tldw_chatbook.config import get_cli_config_path, load_settings
+
+        path = get_cli_config_path()
+        identity = _config_file_identity(path)
+    except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
+        return {}, False
+    with _SNAPSHOT_LOCK:
+        changed = identity != _snapshot_loaded_from
+        if not changed and _snapshot_load_failed:
+            return {}, False
+    try:
+        fresh = load_settings(force_reload=changed)
+    except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
+        with _SNAPSHOT_LOCK:
+            # Re-review item 1 (2026-12-03): a failure never replaces a good
+            # load of the same file, whether that load finished while this
+            # one ran or is the one a warm read was served from. (A record of
+            # this file is such a load or, from a concurrent load, this same
+            # failure: a recorded failure returns above without loading.)
+            if _snapshot_loaded_from != identity:
+                _snapshot_loaded_from = identity
+                _snapshot_load_failed = True
+        return {}, False
+    held = _config_file_identity(path) == identity
+    if changed and held:
+        with _SNAPSHOT_LOCK:
+            _snapshot_loaded_from = identity
+            _snapshot_load_failed = False
+    config = fresh if isinstance(fresh, Mapping) and fresh else {}
+    # A 0-byte config is a save in progress.
+    settled = held and identity is not None and identity.size > 0
+    return config, settled
 
 
 def _wire_safe(value: Any) -> Any:
@@ -238,7 +422,35 @@ def _matching_inputs_are_offered(
 
 
 class MobileSendRefused(RuntimeError):
-    """The engine refused a mobile send before a run started."""
+    """The engine refused a mobile send before a run started.
+
+    Its message is the reason the phone is shown (``409``'s ``reason``).
+    """
+
+
+class MobileUnknownWorkspace(ValueError):
+    """A session was asked for a workspace the companion's registry lacks.
+
+    TASK-34100.5.3.2.4: the companion keeps its own workspaces database,
+    separate from the desktop app's, so a desktop workspace id names
+    nothing here. The REST route answers ``400 unknown_workspace``.
+    """
+
+    def __init__(self, workspace_id: str) -> None:
+        super().__init__(
+            f"Unknown workspace {workspace_id[:64]!r}: the phone companion "
+            "has its own workspaces, separate from the desktop app's."
+        )
+        self.workspace_id = workspace_id
+
+
+class MobileWorkspaceUnavailable(RuntimeError):
+    """The companion's workspace registry could not be read.
+
+    Review round r1 (TASK-34100.5.3.2.4): a storage failure, not a caller
+    mistake. The REST route answers ``503 workspace_unavailable`` and no
+    session is created.
+    """
 
 
 @dataclass(frozen=True)
@@ -256,7 +468,9 @@ class MobileEvent:
             ``options``/``arguments``, ``timeout_seconds``; desktop-relayed
             rounds add ``child_id`` and ``surface``); ``run_status``
             (desktop relay, ADR-236): ``{"status", "surface": "desktop"}``;
-            terminal events carry the final status.
+            terminal events carry the final status, and a submit-time
+            refusal's ``run_failed`` (``status: "send_refused"``) also
+            carries ``reason``, the engine's refusal sentence.
         seq: Per-service monotonic sequence number.
     """
 
@@ -533,11 +747,29 @@ class MobileChatService:
                 light_tool_surface=light_surface_configured,
                 tool_kill_switch=functools.partial(tool_kill_switch_engaged, app_context),
             )
+            # TASK-34100.5.3.2.2: no fixed provider. Sessions carry the
+            # profile's new-session defaults (``create_session``, the lazy
+            # restore), and the controller resolves each send from them
+            # against the live config, as ConsoleRuntime wires the desktop
+            # controller. The controller-wide pair below is read ONCE, here,
+            # when the engine is built, and is not refreshed when the profile
+            # changes (code review M4): it is the build-time profile defaults,
+            # not a fixed cloud pair and not a live resolution. A send
+            # resolves from its session's settings; the pair is only the
+            # fallback for a session with no settings (``_provider_selection``),
+            # which the phone never makes (``create_session`` and every
+            # restore give settings), plus what two controller diagnostics
+            # read outside a send (the prompt-cache payload fingerprint and
+            # provider-history admission without a turn context). A getter
+            # would need a controller change; nothing on the phone needs one.
+            defaults = self._new_session_settings()
             controller = ConsoleChatController(
                 store=store,
                 provider_gateway=self._gateway,
-                provider="openai",
-                model="gpt-4o-mini",
+                provider=defaults.provider,
+                model=defaults.model,
+                provider_config=profile_config_snapshot,
+                default_session_settings=self._new_session_settings,
                 agent_bridge=bridge,
                 agent_runtime_enabled=True,
                 # Hooks admission owner, mirroring ConsoleRuntime's
@@ -563,6 +795,138 @@ class MobileChatService:
             storage.close()  # shutdown() closes only a built engine's storage
             raise
         logger.info("mobile engine constructed over data_dir=%s", self._data_dir)
+
+    @staticmethod
+    def _new_session_settings() -> ConsoleSessionSettings:
+        """The settings a new phone session starts from (TASK-34100.5.3.2.2).
+
+        The desktop's new-Console-session defaults over a fresh profile
+        config (``ConsoleRuntime``'s ``default_session_settings``): the
+        profile's ``[chat_defaults]`` provider, the model that provider owns,
+        and its sampling defaults. Read per call through
+        ``profile_config_snapshot``, which sees the file on disk, so a
+        provider chosen in setup or Settings while the companion runs --
+        from this process or another (the desktop app, the served browser
+        TUI) -- applies to the next new session, and to a still-unused one
+        at its first send (``_follow_profile_defaults``).
+        """
+        return default_console_session_settings(profile_config_snapshot())
+
+    @staticmethod
+    def _follow_profile_defaults(engine: _Engine, session_id: str) -> None:
+        """Move a still-unused phone chat onto the profile's current defaults.
+
+        Review round r2 (TASK-34100.5.3.2.2, F-r2-1): a chat opened before
+        the profile's provider changed kept the old provider for its first
+        send. Live, a chat opened on the template's OpenAI default (never
+        chosen; an OpenAI key made it Ready) sent to OpenAI after setup in
+        the desktop app had made the profile local-only.
+
+        The desktop's rule, run here before the send's readiness gate: the
+        one ``follows_saved_defaults`` predicate (``Chat/console_chat_store``,
+        ADR-095 D1 as amended 2026-09-26), which the desktop Console and
+        Settings call too. A chat whose settings are still the defaults it
+        was created with (its ``canonical_settings_baseline``) and that has
+        no messages and no user work takes the defaults a new phone chat
+        would get now -- ``_new_session_settings``' resolution over the same
+        snapshot. Every other chat keeps its settings: one with an accepted
+        turn, one whose settings are its own (a restored conversation has no
+        baseline), and any chat while the profile config cannot be read,
+        since an empty snapshot is not a choice, or was read mid-save (a
+        read that is not settled, code review M2).
+
+        Where the phone differs from the desktop's convergence, on purpose
+        (code review, 2026-11-28):
+
+        - Refused drafts (I1): a chat whose only rows are drafts refused
+          before any provider call and their refusal rows counts as unused
+          (``refused_drafts_count_as_untouched``). The first-run flow is to
+          try on the phone, be refused, run setup on the desktop and try
+          again; the desktop's chip and "Use saved defaults" let a refused
+          chat change provider there, and the phone has neither.
+        - A chat with no settings: the desktop's predicate follows it, and
+          the desktop gives it the saved defaults so it can show them. The
+          phone never makes one (``create_session`` and every restore give
+          settings), so a chat without settings is not one this service
+          created and has no creation defaults to compare; it is left alone.
+        - The explicit-default generation: the phone has no Console "Make
+          default for new chats", so it passes 0, which no chat's
+          generation is below. The check is shared and never excludes here.
+        - The task-16475 notice: the desktop toasts a provider swap under an
+          unused chat. The phone has nowhere to show which provider a chat
+          uses yet (TASK-34100.5.3.2.8), so the swap is logged instead.
+        """
+        store = engine.store
+        session = next((s for s in store.sessions() if s.id == session_id), None)
+        if (
+            session is None
+            or session.settings is None
+            or not follows_saved_defaults(
+                store,
+                session,
+                _PHONE_DEFAULT_GENERATION,
+                refused_drafts_count_as_untouched=True,
+            )
+        ):
+            return
+        config, settled = _profile_config_read()
+        if not config or not settled:
+            return
+        current = default_console_session_settings(config)
+        if current == session.settings:
+            return
+        previous_provider = provider_config_key(session.settings.provider)
+        store.replace_session_settings(
+            session_id,
+            current,
+            mark_user_work=False,
+            canonical_settings_baseline=current,
+        )
+        logger.info(
+            "mobile session follows the profile defaults session_id=%s "
+            "provider=%s->%s",
+            session_id,
+            previous_provider,
+            provider_config_key(current.provider),
+        )
+
+    @staticmethod
+    def _require_known_workspace(
+        engine: _Engine, workspace_id: str | None
+    ) -> str | None:
+        """Return the workspace id to bind, refusing one the engine lacks.
+
+        TASK-34100.5.3.2.4: a session bound to an id the companion's own
+        registry does not hold is refused at every send's durable commit
+        (``ChatPersistenceService._require_workspace_scope``, the same
+        ``get_workspace`` lookup), so it is checked here, before a session
+        that can never reply exists. ``None``/empty and the Console default
+        (``global``) need no registry row.
+
+        Raises:
+            MobileUnknownWorkspace: No workspace in the companion's registry
+                has this id.
+            MobileWorkspaceUnavailable: The registry could not be read.
+        """
+        if not workspace_id:
+            return None
+        if workspace_id == CONSOLE_GLOBAL_WORKSPACE_ID:
+            return workspace_id
+        try:
+            record = engine.registry.get_workspace(workspace_id)
+        except ValueError:  # blank once normalized: names no workspace
+            record = None
+        except WorkspaceRegistryServiceError as error:
+            logger.warning(
+                "mobile session refused reason=workspace_registry_unavailable"
+            )
+            raise MobileWorkspaceUnavailable(
+                "The phone companion's workspaces could not be read."
+            ) from error
+        if record is None:
+            logger.info("mobile session refused reason=unknown_workspace")
+            raise MobileUnknownWorkspace(workspace_id)
+        return record.workspace_id
 
     def _ensure_hook_permissions(self):
         """Return the app-owned hook consent owner (built once)."""
@@ -865,7 +1229,14 @@ class MobileChatService:
             if not isinstance(conversation, dict):
                 conversation = {}
             try:
-                hydration = hydrate_console_generation_settings({}, conversation)
+                # The live profile config (TASK-34100.5.3.2.2), as the TUI
+                # resume and the launch wake pass theirs: the persisted
+                # provider/model win, and a conversation saved without them
+                # (before TASK-34100.5.3.2.2) takes the profile's defaults,
+                # not an empty config's local llama.cpp default.
+                hydration = hydrate_console_generation_settings(
+                    profile_config_snapshot(), conversation
+                )
                 await hydrate_console_session(
                     app=engine.app_context,
                     store=engine.store,
@@ -1075,12 +1446,29 @@ class MobileChatService:
             title: Session title.
             workspace_id: Workspace to bind. ``None`` means the Console
                 default (``global``) — those sessions get no folder tools.
+                Any other id must name a workspace in the companion's own
+                registry.
 
         Returns:
             The new session's ``{id, title, workspace_id, has_folder_tools}``.
+
+        Raises:
+            MobileUnknownWorkspace: ``workspace_id`` names no workspace the
+                companion knows; no session is created.
+            MobileWorkspaceUnavailable: The companion's workspace registry
+                could not be read; no session is created.
         """
         engine = await self._ensure_started()
-        session = engine.store.create_session(title=title, workspace_id=workspace_id)
+        workspace_id = self._require_known_workspace(engine, workspace_id)
+        settings = self._new_session_settings()
+        session = engine.store.create_session(
+            title=title,
+            workspace_id=workspace_id,
+            settings=settings,
+            # Review round r2: the provenance ``_follow_profile_defaults``
+            # reads, as the desktop stamps a blank Console chat's.
+            canonical_settings_baseline=settings,
+        )
         # Mobile v1: a workspace-bound chat WITHOUT project-instruction
         # dispatch — the startup AGENTS.md flow wants UI confirm callbacks
         # this surface does not wire (spike condition 4).
@@ -1140,8 +1528,11 @@ class MobileChatService:
             or lock.locked()
             or status not in _SEND_ALLOWED_STATUSES
         ):
-            logger.info("mobile send refused session_id=%s", session_id)
-            raise MobileSendRefused("a turn is already in flight")
+            logger.info(
+                "mobile send refused session_id=%s reason=turn_in_flight",
+                session_id,
+            )
+            raise MobileSendRefused(TURN_IN_FLIGHT_REASON)
         self._state.turns_in_flight.add(session_id)
         task = asyncio.create_task(
             self._run_turn(session_id, draft),
@@ -1176,6 +1567,19 @@ class MobileChatService:
         async with lock:
             self._activate_session(engine, session_id)
             self._state.pending_terminal.add(session_id)
+            # Before the submit's readiness gate (review round r2): an
+            # unused chat sends to the profile's provider as it is now. A
+            # failure here keeps the chat's settings and lets the send go on
+            # (code review M3); only the exception type is logged, since its
+            # message could carry config text.
+            try:
+                self._follow_profile_defaults(engine, session_id)
+            except Exception as exc:  # noqa: BLE001 - the send must survive it
+                logger.warning(
+                    "mobile session default follow failed session_id=%s type=%s",
+                    session_id,
+                    type(exc).__name__,
+                )
             try:
                 result = await engine.controller.submit_draft(
                     draft,
@@ -1194,10 +1598,28 @@ class MobileChatService:
                 # refusal must arrive as an event for the phone to resync
                 # and re-enable its composer. The distinguishable
                 # ``send_refused`` status lets the phone drop its
-                # optimistic user bubble (nothing was persisted).
+                # optimistic user bubble -- the resync brings back what the
+                # engine kept: the draft as a ``failed`` user row and the
+                # refusal as a system row -- and ``reason``
+                # (TASK-34100.5.3.2.4) tells it why: the engine's own
+                # refusal sentence, the one the desktop shows.
                 self._state.pending_terminal.discard(session_id)
-                logger.info("mobile send refused session_id=%s", session_id)
-                self._emit("run_failed", session_id, {"status": "send_refused"})
+                reason = (
+                    str(result.visible_copy or "").strip()
+                    or _GENERIC_REFUSAL_REASON
+                )
+                logger.info(
+                    "mobile send refused session_id=%s reason=%s",
+                    session_id,
+                    redact_log_line(
+                        " ".join(reason.split()), max_length=_REFUSAL_LOG_CHARS
+                    ),
+                )
+                self._emit(
+                    "run_failed",
+                    session_id,
+                    {"status": "send_refused", "reason": reason},
+                )
                 self._emit(
                     "session_updated",
                     session_id,
@@ -1212,8 +1634,8 @@ class MobileChatService:
         # (``put_nowait``), so a subscriber reacting to ``run_completed``
         # — the phone re-enabling its composer, or a back-to-back send —
         # runs before this task's done-callback if the announce stays
-        # inside the lock/turn lifetime, and the send is refused with
-        # "a turn is already in flight" in that window.
+        # inside the lock/turn lifetime, and the send is refused as a turn
+        # still in flight in that window.
         self._release_turn_slot(session_id, asyncio.current_task())
         self._announce_run_terminal(engine, session_id)
 
