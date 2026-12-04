@@ -20189,6 +20189,7 @@ class LibraryScreen(BaseAppScreen):
             analyze_outcomes=analyze_outcomes,
             analysis_action_ready=analysis_action_ready,
             analyze_running=getattr(self._media_state, "analyze_running", False),
+            index_preparation_line=getattr(registry, "index_preparation", ""),
         )
 
     # ----- Notes editor: save, autosave, conflict policy -----------------

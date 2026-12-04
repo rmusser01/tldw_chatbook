@@ -555,6 +555,34 @@ def is_cancellable_queued_member(job: LibraryIngestJob, batch_id: str | None) ->
     )
 
 
+def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
+    """Build the indexer-thread callback that shows ``app``'s preparation line.
+
+    TASK-34000.33 (L-33c). The RAG indexer runs on its own thread and the
+    registry is UI-thread only, so the line is marshalled through
+    ``app.call_from_thread``. With no running app loop (not started yet, or
+    shutting down) the line is dropped: the log records the download.
+
+    Args:
+        app: The running application (it owns ``library_ingest_jobs``).
+
+    Returns:
+        A callable taking the line, or ``None`` to clear it.
+    """
+
+    def notify(line: str | None) -> None:
+        registry = getattr(app, "library_ingest_jobs", None)
+        set_line = getattr(registry, "set_index_preparation", None)
+        if not callable(set_line):
+            return
+        try:
+            app.call_from_thread(set_line, line)
+        except Exception as exc:
+            logger.debug(f"Index preparation line not shown: {type(exc).__name__}")
+
+    return notify
+
+
 class LibraryIngestJobRegistry:
     """In-memory, UI-thread-only registry for Library ingest jobs.
 
@@ -577,6 +605,11 @@ class LibraryIngestJobRegistry:
         # default so a registry with no ``attach_store`` call stays 100%
         # pure/in-memory -- every pre-existing test's behavior is unchanged.
         self._store: IngestJobStore | None = None
+        # TASK-34000.33 (L-33c): the queue's "Preparing search index" line --
+        # queue state, not a job (the import is DONE when indexing starts),
+        # and never persisted.
+        self._index_preparation: str = ""
+        self._notifying_preparation_only = False
 
     # -- id allocation -----------------------------------------------------
 
@@ -708,6 +741,36 @@ class LibraryIngestJobRegistry:
         for job in live:
             self._persist(job)
         self._notify_listeners()
+
+    @property
+    def index_preparation(self) -> str:
+        """The current search-index preparation line, ``""`` when none."""
+        return self._index_preparation
+
+    @property
+    def notifying_preparation_only(self) -> bool:
+        """True while listeners run for a preparation-line change alone.
+
+        A listener that reacts to QUEUE changes (the "Clear finished"
+        two-press disarm) skips this one; nothing about any job changed.
+        """
+        return self._notifying_preparation_only
+
+    def set_index_preparation(self, line: str | None) -> None:
+        """Show (or clear, with ``None``) the search-index preparation line.
+
+        UI-thread only, like every mutator; the indexer's thread reaches it
+        through ``index_preparation_notifier``. A no-op change notifies nobody.
+        """
+        value = (line or "").strip()
+        if value == self._index_preparation:
+            return
+        self._index_preparation = value
+        self._notifying_preparation_only = True
+        try:
+            self._notify_listeners()
+        finally:
+            self._notifying_preparation_only = False
 
     # -- listeners -----------------------------------------------------
 

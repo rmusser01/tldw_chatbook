@@ -151,6 +151,31 @@ _BARE_HF_MODEL_ID_ALIASES = {
     "all-MiniLM-L6-v2": "sentence-transformers/all-MiniLM-L6-v2",
 }
 
+#: Model names that select the deterministic mock backend (no model at all).
+_MOCK_MODEL_NAMES = frozenset({"mock", "mock-embedding-model", "mock_embedding_model"})
+
+
+def is_mock_embedding_model(model_name: str) -> bool:
+    """True when ``model_name`` selects the deterministic mock backend."""
+    name = str(model_name).lower()
+    return name in _MOCK_MODEL_NAMES or name.startswith("mock/")
+
+
+def hub_repo_for_model(model_name: str) -> Optional[str]:
+    """The Hugging Face repo a model name loads from, or ``None`` (TASK-34000.33).
+
+    ``None`` for the mock backend, an ``openai/`` model and a local model
+    folder; otherwise the name, with known bare ids canonicalised exactly as
+    ``_build_config`` does (``_BARE_HF_MODEL_ID_ALIASES``). Whether that repo
+    is already cached is ``RAG_Search.model_download_disclosure``'s question.
+    """
+    name = str(model_name or "")
+    if not name or is_mock_embedding_model(name) or name.startswith("openai/"):
+        return None
+    if os.path.isdir(os.path.expanduser(name)):
+        return None
+    return _BARE_HF_MODEL_ID_ALIASES.get(name, name)
+
 
 class EmbeddingsServiceWrapper:
     """
@@ -235,11 +260,7 @@ class EmbeddingsServiceWrapper:
         self._rag_activation_sources = (
             () if self._projection_execution_scope is not None else source_paths(self)
         )
-        self._use_mock_backend = str(model_name).lower() in {
-            "mock",
-            "mock-embedding-model",
-            "mock_embedding_model",
-        } or str(model_name).lower().startswith("mock/")
+        self._use_mock_backend = is_mock_embedding_model(model_name)
 
         # Auto-detect device if not specified
         if device is None:

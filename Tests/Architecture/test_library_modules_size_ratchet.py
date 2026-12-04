@@ -325,7 +325,9 @@ _BUDGETS: dict[str, int] = {
     # counts cancelled files: 3297 -> 3332 (measured). Fix round 1 (review
     # Minor 4): a receipt with cancellations also states "0 imported" (AC#5):
     # 3332 -> 3334 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3334,
+    # 2026-12-03, TASK-34000.33 L-33c (same owner decision): a preparation-line
+    # change does not disarm "Clear finished": 3334 -> 3336 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3336,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A

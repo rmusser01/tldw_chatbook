@@ -563,6 +563,14 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
                 id="library-ingest-latest-batch",
                 markup=False,
             )
+        if state.index_preparation_line:
+            # TASK-34000.33 (L-33c): the one-time embedding-model download a
+            # first import starts, named with its source; cleared when done.
+            yield Static(
+                state.index_preparation_line,
+                id="library-ingest-index-preparation",
+                markup=False,
+            )
         if state.queue_counts_line:
             yield Static(
                 state.queue_counts_line,
