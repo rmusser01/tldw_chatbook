@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -670,6 +671,7 @@ def test_path_validation_rejects_nul_without_calling_os_open(
     """NUL is invalid path input, not an uncaught ``os.open`` ValueError."""
     inspector, _registry_service, _root, scope = _scope(tmp_path)
     calls: list[object] = []
+    monkeypatch.setattr(file_inspector, "os", SimpleNamespace(**vars(os)))
     monkeypatch.setattr(
         file_inspector.os,
         "open",
@@ -701,6 +703,7 @@ def test_empty_filter_returns_without_traversing_the_binding(
 ) -> None:
     """An empty query is an empty result, never an accidental full-tree walk."""
     inspector, _registry_service, _root, scope = _scope(tmp_path)
+    monkeypatch.setattr(file_inspector, "os", SimpleNamespace(**vars(os)))
     monkeypatch.setattr(
         file_inspector.os,
         "scandir",
