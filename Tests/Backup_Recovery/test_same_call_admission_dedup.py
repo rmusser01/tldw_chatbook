@@ -382,19 +382,33 @@ def _write_private(path, text="{}"):
 
 @pytest.mark.parametrize(
     "damage",
-    ["unknown_record", "activation_update_intent", "registry_pending"],
+    [
+        "unknown_record",
+        "activation_update_intent",
+        "registry_pending",
+        "pending_after_lease",
+    ],
 )
 def test_fast_path_refuses_damaged_control_evidence_like_original_route(
-    local_scope, monkeypatch, damage
+    local_scope, tmp_path, monkeypatch, damage
 ):
     root, selected, data, _ = local_scope
     bind_profile(root, selected, ("profile",), root / "admission")
     target = data / "agents.json"
-    damaged = {
-        "unknown_record": root / "unexpected.json",
-        "activation_update_intent": root / "activation-update-intent.json",
-        "registry_pending": root / "admission" / "registry.pending.json",
-    }[damage]
+
+    def apply_damage():
+        if damage == "pending_after_lease":
+            control = tmp_path / "late-control"
+            control.mkdir(mode=0o700)
+            register_pending(root, "op-late", ("profile",), control, (selected,))
+            return root / ("pending-" + bootstrap._key("op-late") + ".json")
+        path = {
+            "unknown_record": root / "unexpected.json",
+            "activation_update_intent": root / "activation-update-intent.json",
+            "registry_pending": root / "admission" / "registry.pending.json",
+        }[damage]
+        _write_private(path)
+        return path
 
     def outcomes(lease):
         with activation.execution_scope(
@@ -404,7 +418,7 @@ def test_fast_path_refuses_damaged_control_evidence_like_original_route(
 
     with storage.acquire_storage(target) as lease:
         assert outcomes(lease) == ((True,) * 3, (True,) * 3, True)
-        _write_private(damaged)
+        damaged = apply_damage()
         try:
             fast = outcomes(lease)
             with monkeypatch.context() as patched:
