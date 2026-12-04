@@ -141,12 +141,13 @@ def test_recovery_admission_guard_reads_control_records_once_across_all_sources(
         for _ in range(3):
             with guard.execution():
                 pass
-        with _count_calls(
-            ("control_records", bootstrap._control_records),
-            ("registry", bootstrap._registry),
-        ) as counts:
-            with guard.execution():
-                pass
+        with storage.fresh_observation():
+            with _count_calls(
+                ("control_records", bootstrap._control_records),
+                ("registry", bootstrap._registry),
+            ) as counts:
+                with guard.execution():
+                    pass
     # All 5 sources share the same bootstrap root; after acquiring leases,
     # scope validation must read control records and registry once total.
     assert counts["control_records"] == 1
@@ -535,4 +536,36 @@ def test_personal_context_bootstrap_reuses_read_connection_for_startup_checks(
     # One connection initializes the schema; one shared operation() connection
     # serves both is_destroyed() and read_compatibility() (down from three).
     assert counts["connect"] == 2
+
+
+def test_execution_scopes_do_not_exhaust_single_use_owner_iterables(
+    local_scope, tmp_path
+):
+    root, selected, data, authority = local_scope
+    control = tmp_path / "control-gen"
+    control.mkdir(mode=0o700)
+    register_pending(root, "restore-gen", ("profile",), control, (selected,))
+    with authority.maintenance(("profile",), 2) as session:
+        activation.bind_activation(
+            root,
+            "restore-gen",
+            selected,
+            "gen-iter",
+            ("config", "db.chachanotes"),
+            session=session,
+        )
+    (root / ("pending-" + bootstrap._key("restore-gen") + ".json")).unlink()
+    store = activation.ActivationStore(control / "activation")
+    store.approve("gen-iter", "config")
+    # "db.chachanotes" is still unapproved; a single-use generator must not
+    # be exhausted during identifier validation and silently skip approval.
+    with activation.execution_scope(
+        (owner for owner in ("config", "db.chachanotes")), data / "a.db"
+    ) as allowed:
+        assert allowed is False
+    store.approve("gen-iter", "db.chachanotes")
+    with activation.execution_scope(
+        (owner for owner in ("config", "db.chachanotes")), data / "a.db"
+    ) as allowed:
+        assert allowed is True
 

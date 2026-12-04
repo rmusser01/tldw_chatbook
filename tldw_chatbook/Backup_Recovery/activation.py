@@ -309,6 +309,7 @@ def _check_execution_scopes(
         snapshots: dict[Path, _RootSnapshot] = {}
         verified_owners: set[tuple[Path, tuple[str, ...] | None, str]] = set()
         for owners, path, lease in checks:
+            owners = tuple(owners)
             if type(lease) is not StorageLease:
                 raise ValueError("execution_lease_invalid")
             root, names = lease.execution_context(path)
