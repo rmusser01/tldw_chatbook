@@ -1052,3 +1052,205 @@ def test_writing_widgets_package_exports_new_and_legacy_symbols() -> None:
     for name in expected:
         assert hasattr(writing_widgets, name), f"Missing export: {name}"
         assert name in writing_widgets.__all__
+
+
+@pytest.mark.asyncio
+async def test_agent_panel_transcript_keyboard_focus_and_slim_rail_actions() -> None:
+    from textual.containers import VerticalScroll
+
+    from tldw_chatbook.Widgets.Writing.writing_agent_panel import WritingAgentPanel
+
+    events: list[tuple[str, str]] = []
+
+    class _SlimPanelApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield WritingAgentPanel(id="agent")
+
+        def on_writing_agent_panel_copy_last_reply_requested(
+            self, e: WritingAgentPanel.CopyLastReplyRequested
+        ) -> None:
+            events.append(("copy", e.text))
+
+        def on_writing_agent_panel_clear_requested(
+            self, _: WritingAgentPanel.ClearRequested
+        ) -> None:
+            events.append(("clear", ""))
+
+        def on_writing_agent_panel_open_in_console_requested(
+            self, _: WritingAgentPanel.OpenInConsoleRequested
+        ) -> None:
+            events.append(("handoff", ""))
+
+        def on_writing_agent_panel_return_to_editor_requested(
+            self, _: WritingAgentPanel.ReturnToEditorRequested
+        ) -> None:
+            events.append(("return", ""))
+
+    app = _SlimPanelApp()
+    async with app.run_test(size=(32, 24)) as pilot:
+        panel = app.query_one("#agent", WritingAgentPanel)
+        transcript = panel.query_one("#writing-agent-transcript", VerticalScroll)
+
+        # Transcript must be keyboard-focusable so keyboard users can scroll long replies
+        assert transcript.can_focus is True
+        transcript.focus()
+        await pilot.pause()
+        assert app.focused is transcript
+
+        # Escape from focused transcript bubbles to ReturnToEditorRequested
+        await pilot.press("escape")
+        await pilot.pause()
+        assert ("return", "") in events
+
+        # Populate a reply so Copy reply is enabled, then verify all 3 action buttons
+        # fit within a slim 32-column rail without clipping and respond to clicks
+        panel.begin_assistant_stream()
+        panel.append_stream_chunk("Tighten the opening sentence.\n" * 12)
+        panel.finish_assistant_stream()
+        await pilot.pause()
+
+        for btn_id in (
+            "#writing-agent-copy",
+            "#writing-agent-clear",
+            "#writing-agent-handoff",
+        ):
+            btn = panel.query_one(btn_id, Button)
+            assert btn.region.width > 0
+            assert btn.region.right <= panel.region.right
+            assert btn.region.bottom <= panel.region.bottom
+
+        await pilot.click("#writing-agent-copy")
+        await pilot.click("#writing-agent-clear")
+        await pilot.click("#writing-agent-handoff")
+        await pilot.pause()
+
+        assert any(kind == "copy" and "Tighten" in text for kind, text in events)
+        assert ("clear", "") in events
+        assert ("handoff", "") in events
+
+
+@pytest.mark.asyncio
+async def test_list_modals_action_buttons_visible_and_clickable_at_80x24() -> None:
+    from tldw_chatbook.Widgets.Writing.writing_modals import (
+        WritingQuickJumpModal,
+        WritingTrashModal,
+        WritingVersionsModal,
+    )
+
+    results: list[object] = []
+
+    class _ModalApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Static("base")
+
+    app = _ModalApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        # 1. WritingQuickJumpModal: Open and Cancel buttons visible & clickable at 80x24
+        projects = [{"id": "p1", "title": "Novel"}]
+        nodes = [
+            {"kind": "scene", "id": f"sc-{i}", "title": f"Scene {i}"}
+            for i in range(1, 15)
+        ]
+        app.push_screen(
+            WritingQuickJumpModal(projects=projects, structure_nodes=nodes),
+            callback=results.append,
+        )
+        await pilot.pause()
+        qj_dialog = app.screen.query_one("#writing-quick-jump-dialog")
+        qj_open = app.screen.query_one("#writing-quick-jump-open", Button)
+        qj_cancel = app.screen.query_one("#writing-quick-jump-cancel", Button)
+        assert qj_open.region.bottom <= qj_dialog.content_region.bottom
+        assert qj_cancel.region.bottom <= qj_dialog.content_region.bottom
+        await pilot.click("#writing-quick-jump-open")
+        await pilot.pause()
+        assert isinstance(results[-1], dict)
+        assert results[-1]["id"] == "sc-1"
+
+        app.push_screen(
+            WritingQuickJumpModal(projects=projects, structure_nodes=nodes),
+            callback=results.append,
+        )
+        await pilot.pause()
+        await pilot.click("#writing-quick-jump-cancel")
+        await pilot.pause()
+        assert results[-1] is None
+
+        # 2. WritingVersionsModal with long wrapped payload preview & can_restore=True/False
+        long_prose = (
+            "The rain fell steadily across the slate rooftops while the harbor bell "
+            "tolled through the fog and lantern light shimmered along the wet cobbles. "
+        ) * 4
+        versions = [
+            {
+                "version_number": 5,
+                "label": "Expanded opening",
+                "created_at": "2026-12-04 12:00",
+                "payload": {"content_markdown": long_prose},
+            },
+            {
+                "version_number": 4,
+                "label": "Earlier draft",
+                "created_at": "2026-12-03 10:00",
+                "payload": {"content_markdown": "Short draft."},
+            },
+        ]
+        app.push_screen(
+            WritingVersionsModal("Harbor Dawn", versions, can_restore=True),
+            callback=results.append,
+        )
+        await pilot.pause()
+        v_dialog = app.screen.query_one("#writing-versions-dialog")
+        v_restore = app.screen.query_one("#writing-versions-restore", Button)
+        v_close = app.screen.query_one("#writing-versions-close", Button)
+        assert v_restore.region.bottom <= v_dialog.content_region.bottom
+        assert v_close.region.bottom <= v_dialog.content_region.bottom
+        await pilot.click("#writing-versions-restore")
+        await pilot.pause()
+        assert results[-1] == 5
+
+        app.push_screen(
+            WritingVersionsModal("Harbor Dawn", versions, can_restore=False),
+            callback=results.append,
+        )
+        await pilot.pause()
+        v_dialog_ro = app.screen.query_one("#writing-versions-dialog")
+        v_close_ro = app.screen.query_one("#writing-versions-close", Button)
+        assert v_close_ro.region.bottom <= v_dialog_ro.content_region.bottom
+        await pilot.click("#writing-versions-close")
+        await pilot.pause()
+        assert results[-1] is None
+
+        # 3. WritingTrashModal with can_restore=False (notice shown) & can_restore=True
+        trash_entries = [
+            {
+                "id": f"sc-del-{i}",
+                "record_type": "writing_scene",
+                "title": f"Deleted Scene {i}",
+                "last_modified": "2026-12-04",
+            }
+            for i in range(1, 12)
+        ]
+        app.push_screen(
+            WritingTrashModal(trash_entries, can_restore=False),
+            callback=results.append,
+        )
+        await pilot.pause()
+        t_dialog_ro = app.screen.query_one("#writing-trash-dialog")
+        t_close_ro = app.screen.query_one("#writing-trash-close", Button)
+        assert t_close_ro.region.bottom <= t_dialog_ro.content_region.bottom
+        await pilot.click("#writing-trash-close")
+        await pilot.pause()
+        assert results[-1] is None
+
+        app.push_screen(
+            WritingTrashModal(trash_entries, can_restore=True),
+            callback=results.append,
+        )
+        await pilot.pause()
+        t_dialog = app.screen.query_one("#writing-trash-dialog")
+        t_restore = app.screen.query_one("#writing-trash-restore", Button)
+        assert t_restore.region.bottom <= t_dialog.content_region.bottom
+        await pilot.click("#writing-trash-restore")
+        await pilot.pause()
+        assert isinstance(results[-1], dict)
+        assert results[-1]["id"] == "sc-del-1"

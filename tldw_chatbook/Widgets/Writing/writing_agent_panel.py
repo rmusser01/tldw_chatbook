@@ -66,10 +66,17 @@ class WritingAgentPanel(Vertical):
         width: 100%;
     }
 
+    WritingAgentPanel .writing-agent-actions-row {
+        height: auto;
+        width: 100%;
+    }
+
     WritingAgentPanel #writing-agent-actions Button {
         width: auto;
         min-width: 5;
-        height: 3;
+        height: 1;
+        min-height: 1;
+        border: none;
         padding: 0 1;
         margin-right: 1;
     }
@@ -129,7 +136,7 @@ class WritingAgentPanel(Vertical):
         with VerticalScroll(
             id="writing-agent-transcript",
             classes="writing-agent-transcript",
-            can_focus=False,
+            can_focus=True,
         ):
             yield Static(
                 "",
@@ -137,26 +144,34 @@ class WritingAgentPanel(Vertical):
                 classes="writing-agent-transcript-body",
                 markup=False,
             )
-        with Horizontal(
+        with Vertical(
             id="writing-agent-actions",
             classes="writing-agent-actions",
         ):
-            yield Button(
-                "Copy reply",
-                id="writing-agent-copy",
-                classes="writing-agent-action-btn",
-                disabled=True,
-            )
-            yield Button(
-                "Clear",
-                id="writing-agent-clear",
-                classes="writing-agent-action-btn",
-            )
-            yield Button(
-                "Open in Console",
-                id="writing-agent-handoff",
-                classes="writing-agent-action-btn",
-            )
+            with Horizontal(
+                id="writing-agent-actions-primary",
+                classes="writing-agent-actions-row",
+            ):
+                yield Button(
+                    "Copy reply",
+                    id="writing-agent-copy",
+                    classes="writing-agent-action-btn",
+                    disabled=True,
+                )
+                yield Button(
+                    "Clear",
+                    id="writing-agent-clear",
+                    classes="writing-agent-action-btn",
+                )
+            with Horizontal(
+                id="writing-agent-actions-secondary",
+                classes="writing-agent-actions-row",
+            ):
+                yield Button(
+                    "Open in Console",
+                    id="writing-agent-handoff",
+                    classes="writing-agent-action-btn",
+                )
         yield Input(
             placeholder="Ask about this scene…",
             id="writing-agent-composer",
