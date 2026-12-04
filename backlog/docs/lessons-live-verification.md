@@ -6145,3 +6145,23 @@ See also: "A full collection that keeps almost nothing brings CPython's next gen
 Frame sampling missed it, even with no fixed band. In the review of that run, a base leg sampled every 0.44 s caught nothing in 54 frames, although the private log had the record (`evidence/g14v6-vr1-a/17-log-model-load-and-warning.txt`). A second base leg caught it in 1 frame of 85, and review round r1's base leg in 1 of 366. A missed line therefore looks the same as a fixed one. The raw pty bytes, recorded with `tmux pipe-pane`, held the write every time: `ESC[8;37H` then the line (`g14v6-vr1-a/15-run2-pty-raw-scan.txt`), and `ESC[11;37H` then the line (`g14v6-r1-a/10-pty-raw-scan.txt`). The branch had 0 occurrences in 1.2-2.0 MB per run.
 
 **What to do.** To prove stray output is gone, record the pane's raw bytes from launch with `tmux -L <server> pipe-pane -o 'cat >> raw.bin'`, and assert on those bytes: the base leg shows the text and the fix shows none. Use `capture-pane` frames only as illustration, and scan every row for the text rather than a fixed band. Two caveats. A screen that displays the record on purpose, such as the Logs screen, puts it in the byte stream too, so cut the scan at the point where you open that screen. Search for the raw format (`[WARNING ] name:line`), which differs from the Logs widget's rendering. For any check that reads the Logs screen, first confirm the session logged "Persistent logging handler set up". On a fresh profile's first, splash-less launch it does not, so check from a relaunch.
+
+## An input you shaped so the live check passes is a limit the copy must state (TASK-34100.35 review r1, 2026-12-03)
+
+**Incident.** The Console's keyword fallback was proven live with the prompt
+"lighthouse code word", not a question, because the Library's keyword query
+ANDs every term; the task notes even said so. The setup, Settings and guide
+copy written on the same branch still promised that keyword search "finds
+passages that share your message's words". Review r1 ran the real FTS forms
+over a real ChaChaNotes note ("The lighthouse code word is TANGERINE-47."):
+"What is the lighthouse code word?" matched through the prefix rescue, which
+trims function words, but "Tell me the lighthouse code word please",
+"Can you remind me of the lighthouse code word?" and "what's the code word for
+the lighthouse" matched nothing. A user typing a normal sentence would have
+seen "0 matches · keyword search" with the answer sitting in a note.
+
+**What to do.** When a live check only passes with an input you tailored to
+the feature, write down why it had to be tailored, then check the
+user-facing copy against an untailored input: a sentence a user would really
+type. The tailoring is a limit, and the copy has to state it ("contain every
+word of your message (small words like "the" aside)"), not the best case.
