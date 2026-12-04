@@ -84,7 +84,7 @@ Test-only change, one file. No product code changed.
 - `ruff check` and `ruff format --check` (0.16.6, the version CI pins) pass on the file.
 - `./scripts/preflight.sh` on the rebased head: 12 of 13 checks pass. "Canvas Mermaid generated assets" fails on this machine because it requires Python 3.12.11 (`tldw_chatbook/Canvas/mermaid/inputs.json`) and 3.12.10 is installed; this change touches no Canvas file.
 
-**Not verified.** No Linux run here; the pull request's CI is the Linux evidence. GitHub's own "update branch with rebase" was not tried against the duplicated commit. Whether the lone `test_server_study_service.py` failure also happens on Linux was not checked.
+**Not verified.** There is no Linux run of this branch: this machine has no Docker or WSL, and since PR 3997 (dev b29d18c84f) the test workflow skips draft pull requests unless they carry the `ci:full` label, so the draft pull request for this task shows its test jobs and the required check as skipped. GitHub's own "update branch with rebase" was not tried against the duplicated commit. Whether the lone `test_server_study_service.py` failure also happens on Linux was not checked.
 
 **Decision.** Commit 2 changes one line inside the shared repair's hunk. That costs a one-line conflict in the three pull requests that carry the repair inside a larger commit, if this merges first. It was kept because the scope assertion alone cannot tell the deck picker's request from the dashboard's: only a fake that never returns a workspace deck to an unscoped request makes "deck 8 is listed" mean "the scope was sent".
 
