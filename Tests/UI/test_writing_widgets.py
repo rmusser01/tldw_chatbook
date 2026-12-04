@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.widgets import Button
+from textual.widgets import Button, Input, Static
 from textual.widgets.text_area import Selection
 
 from tldw_chatbook.Widgets.Writing.writing_leader_popup import WritingLeaderPopup
@@ -607,3 +607,448 @@ async def test_leader_popup_root_actions_submenus_escape_and_scene_gating() -> N
         await pilot.pause()
         assert not popup.is_open
         assert app.leader_dismissed == 1
+
+
+@pytest.mark.asyncio
+async def test_agent_panel_submit_stream_copy_and_handoff() -> None:
+    from tldw_chatbook.Widgets.Writing.writing_agent_panel import WritingAgentPanel
+
+    events: list[tuple[str, str]] = []
+
+    class _PanelApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield WritingAgentPanel(id="agent")
+
+        def on_writing_agent_panel_prompt_submitted(
+            self, e: WritingAgentPanel.PromptSubmitted
+        ) -> None:
+            events.append(("submit", e.prompt))
+
+        def on_writing_agent_panel_copy_last_reply_requested(
+            self, e: WritingAgentPanel.CopyLastReplyRequested
+        ) -> None:
+            events.append(("copy", e.text))
+
+        def on_writing_agent_panel_open_in_console_requested(
+            self, _: WritingAgentPanel.OpenInConsoleRequested
+        ) -> None:
+            events.append(("handoff", ""))
+
+    app = _PanelApp()
+    async with app.run_test() as pilot:
+        panel = app.query_one("#agent", WritingAgentPanel)
+        panel.set_provider_status("Claude · Sonnet", None)
+        panel.focus_composer()
+        await pilot.press("h", "i", "enter")
+        await pilot.pause()
+        assert ("submit", "hi") in events
+        panel.begin_assistant_stream()
+        panel.append_stream_chunk("Hello writer.")
+        panel.finish_assistant_stream()
+        assert panel.last_assistant_reply() == "Hello writer."
+        await pilot.click("#writing-agent-copy")
+        await pilot.click("#writing-agent-handoff")
+        await pilot.pause()
+        assert ("copy", "Hello writer.") in events
+        assert ("handoff", "") in events
+
+
+@pytest.mark.asyncio
+async def test_agent_panel_provider_block_clear_render_thread_error_and_escape() -> None:
+    from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
+        WritingChatTurn,
+    )
+    from tldw_chatbook.Widgets.Writing.writing_agent_panel import WritingAgentPanel
+
+    events: list[tuple[str, str]] = []
+
+    class _PanelApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield WritingAgentPanel(id="agent")
+
+        def on_writing_agent_panel_prompt_submitted(
+            self, e: WritingAgentPanel.PromptSubmitted
+        ) -> None:
+            events.append(("submit", e.prompt))
+
+        def on_writing_agent_panel_clear_requested(
+            self, _: WritingAgentPanel.ClearRequested
+        ) -> None:
+            events.append(("clear", ""))
+
+        def on_writing_agent_panel_copy_last_reply_requested(
+            self, e: WritingAgentPanel.CopyLastReplyRequested
+        ) -> None:
+            events.append(("copy", e.text))
+
+        def on_writing_agent_panel_return_to_editor_requested(
+            self, _: WritingAgentPanel.ReturnToEditorRequested
+        ) -> None:
+            events.append(("return", ""))
+
+    app = _PanelApp()
+    async with app.run_test() as pilot:
+        panel = app.query_one("#agent", WritingAgentPanel)
+        copy_btn = panel.query_one("#writing-agent-copy", Button)
+
+        # Copy button is disabled with no assistant reply yet
+        assert copy_btn.disabled is True
+        assert panel.last_assistant_reply() == ""
+
+        # Blank submit is ignored
+        panel.focus_composer()
+        await pilot.press("space", "enter")
+        await pilot.pause()
+        assert events == []
+
+        # Esc in composer emits ReturnToEditorRequested
+        await pilot.press("escape")
+        await pilot.pause()
+        assert ("return", "") in events
+
+        # render_thread populates transcript & updates last_assistant_reply
+        panel.render_thread(
+            [
+                WritingChatTurn(role="user", content="Tighten [opening]"),
+                WritingChatTurn(role="assistant", content="Cut the first line."),
+            ]
+        )
+        await pilot.pause()
+        assert panel.last_assistant_reply() == "Cut the first line."
+        assert copy_btn.disabled is False
+
+        # Stream error keeps previous completed reply intact
+        panel.begin_assistant_stream()
+        panel.append_stream_chunk("Partial")
+        panel.finish_assistant_stream(error="Network timeout")
+        await pilot.pause()
+        assert panel.last_assistant_reply() == "Cut the first line."
+
+        # Clear button emits ClearRequested
+        await pilot.click("#writing-agent-clear")
+        await pilot.pause()
+        assert ("clear", "") in events
+
+        # Clearing thread disables Copy reply again
+        panel.render_thread([])
+        await pilot.pause()
+        assert panel.last_assistant_reply() == ""
+        assert copy_btn.disabled is True
+
+        # Blocked provider displays notice and disables composer
+        panel.set_provider_status(
+            "Unconfigured", "No ready provider configured — open Settings (f4)"
+        )
+        await pilot.pause()
+        composer = panel.query_one("#writing-agent-composer", Input)
+        assert composer.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_quick_jump_modal_escape_returns_none() -> None:
+    from tldw_chatbook.Widgets.Writing.writing_modals import WritingQuickJumpModal
+
+    results: list[object] = []
+
+    class _ModalApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Static("base")
+
+    app = _ModalApp()
+    async with app.run_test() as pilot:
+        app.push_screen(
+            WritingQuickJumpModal(
+                projects=[{"id": "p1", "title": "Novel"}], structure_nodes=[]
+            ),
+            callback=results.append,
+        )
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert results == [None]
+
+
+@pytest.mark.asyncio
+async def test_quick_jump_modal_filters_selects_and_backdrop_cancels() -> None:
+    from tldw_chatbook.Widgets.Writing.writing_modals import WritingQuickJumpModal
+
+    results: list[object] = []
+
+    class _ModalApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Static("base")
+
+    projects = [{"id": "p1", "title": "Novel [Draft]"}]
+    nodes = [
+        {
+            "kind": "scene",
+            "id": "sc-1",
+            "title": "Harbor Dawn",
+            "breadcrumb": "Novel [Draft] / Chapter 1 / Harbor Dawn",
+        },
+        {
+            "kind": "scene",
+            "id": "sc-2",
+            "title": "Lighthouse Storm",
+            "breadcrumb": "Novel [Draft] / Chapter 2 / Lighthouse Storm",
+        },
+    ]
+
+    app = _ModalApp()
+    async with app.run_test() as pilot:
+        app.push_screen(
+            WritingQuickJumpModal(projects=projects, structure_nodes=nodes),
+            callback=results.append,
+        )
+        await pilot.pause()
+        # Type filter query and press Enter to pick matching scene
+        await pilot.press("l", "i", "g", "h", "t", "enter")
+        await pilot.pause()
+        assert len(results) == 1
+        assert isinstance(results[0], dict)
+        assert results[0]["id"] == "sc-2"
+        assert results[0]["kind"] == "scene"
+
+        # Backdrop click at top-left corner dismisses with None
+        app.push_screen(
+            WritingQuickJumpModal(projects=projects, structure_nodes=nodes),
+            callback=results.append,
+        )
+        await pilot.pause()
+        await pilot.click(offset=(0, 0))
+        await pilot.pause()
+        assert results[-1] is None
+
+
+@pytest.mark.asyncio
+async def test_metadata_modal_scene_and_manuscript_payloads_and_dirty_guards() -> None:
+    from tldw_chatbook.Widgets.Writing.writing_modals import WritingMetadataModal
+
+    results: list[object] = []
+
+    class _ModalApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Static("base")
+
+    app = _ModalApp()
+    async with app.run_test() as pilot:
+        # 1. Scene modal includes title, synopsis, and status
+        app.push_screen(
+            WritingMetadataModal("scene", "Opening", "Rainy docks", "draft"),
+            callback=results.append,
+        )
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, WritingMetadataModal)
+        modal.query_one("#writing-metadata-title", Input).value = "Revised Opening"
+        modal.query_one("#writing-metadata-status", Input).value = "revised"
+        await pilot.click("#writing-metadata-save")
+        await pilot.pause()
+        assert results[-1] == {
+            "title": "Revised Opening",
+            "synopsis": "Rainy docks",
+            "status": "revised",
+        }
+
+        # 2. Manuscript modal hides status and omits status key from result
+        app.push_screen(
+            WritingMetadataModal("manuscript", "Book One", "Part I", "draft"),
+            callback=results.append,
+        )
+        await pilot.pause()
+        ms_modal = app.screen
+        assert isinstance(ms_modal, WritingMetadataModal)
+        assert len(ms_modal.query("#writing-metadata-status")) == 0
+        await pilot.click("#writing-metadata-save")
+        await pilot.pause()
+        assert results[-1] == {"title": "Book One", "synopsis": "Part I"}
+        assert "status" not in results[-1]  # type: ignore[operator]
+
+        # 3. Clean modal: Escape returns None immediately and confirm_quit returns True
+        app.push_screen(
+            WritingMetadataModal("chapter", "Ch 1", "Summary", "draft"),
+            callback=results.append,
+        )
+        await pilot.pause()
+        clean_modal = app.screen
+        assert isinstance(clean_modal, WritingMetadataModal)
+        assert await clean_modal.confirm_quit() is True
+        await pilot.press("escape")
+        await pilot.pause()
+        assert results[-1] is None
+
+        # 4. Dirty modal: Escape asks confirmation; Cancel keeps editing, Confirm discards
+        app.push_screen(
+            WritingMetadataModal("chapter", "Ch 1", "Summary", "draft"),
+            callback=results.append,
+        )
+        await pilot.pause()
+        dirty_modal = app.screen
+        assert isinstance(dirty_modal, WritingMetadataModal)
+        dirty_modal.query_one("#writing-metadata-title", Input).value = "Ch 1 Edited"
+        await pilot.press("escape")
+        await pilot.pause()
+        # ConfirmationDialog is now top screen; press Escape to keep editing
+        assert app.screen is not dirty_modal
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is dirty_modal
+
+        # Press Escape again and click Confirm to discard
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        assert results[-1] is None
+
+
+@pytest.mark.asyncio
+async def test_metadata_modal_confirm_quit_prompts_via_await_quit_prompt_when_dirty() -> (
+    None
+):
+    from tldw_chatbook.Widgets.Writing.writing_modals import WritingMetadataModal
+
+    decisions: list[bool] = []
+
+    class _ModalApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Static("base")
+
+    app = _ModalApp()
+    async with app.run_test() as pilot:
+        app.push_screen(WritingMetadataModal("scene", "Scene A", "Syn", "draft"))
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, WritingMetadataModal)
+        modal.query_one("#writing-metadata-title", Input).value = "Scene A Edited"
+
+        worker = app.run_worker(modal.confirm_quit(), exclusive=False)
+        await pilot.pause()
+        # Keep editing (cancel-button) -> returns False
+        await pilot.click("#cancel-button")
+        decisions.append(await worker.wait())
+        assert decisions == [False]
+
+        # Confirm discard -> returns True
+        worker2 = app.run_worker(modal.confirm_quit(), exclusive=False)
+        await pilot.pause()
+        await pilot.click("#confirm-button")
+        decisions.append(await worker2.wait())
+        assert decisions == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_versions_and_trash_and_name_input_modals() -> None:
+    from tldw_chatbook.Widgets.Writing.writing_modals import (
+        WritingNameInputModal,
+        WritingTrashModal,
+        WritingVersionsModal,
+    )
+
+    results: list[object] = []
+
+    class _ModalApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Static("base")
+
+    app = _ModalApp()
+    async with app.run_test() as pilot:
+        # Versions modal: restore enabled returns version_number int
+        versions = [
+            {"version_number": 3, "label": "Draft [v3]", "created_at": "2026-12-04"},
+            {"version_number": 2, "label": "Earlier", "created_at": "2026-12-03"},
+        ]
+        app.push_screen(
+            WritingVersionsModal("Opening Scene", versions, can_restore=True),
+            callback=results.append,
+        )
+        await pilot.pause()
+        await pilot.click("#writing-versions-restore")
+        await pilot.pause()
+        assert results[-1] == 3
+
+        # Versions modal: can_restore=False disables restore button, Escape returns None
+        app.push_screen(
+            WritingVersionsModal("Opening Scene", versions, can_restore=False),
+            callback=results.append,
+        )
+        await pilot.pause()
+        assert app.screen.query_one("#writing-versions-restore", Button).disabled is True
+        await pilot.press("escape")
+        await pilot.pause()
+        assert results[-1] is None
+
+        # Trash modal: restore enabled returns selected entry dict
+        trash_entries = [
+            {
+                "id": "sc-deleted",
+                "record_type": "writing_scene",
+                "title": "Cut [Scene]",
+                "version": 4,
+            }
+        ]
+        app.push_screen(
+            WritingTrashModal(trash_entries, can_restore=True),
+            callback=results.append,
+        )
+        await pilot.pause()
+        await pilot.click("#writing-trash-restore")
+        await pilot.pause()
+        assert isinstance(results[-1], dict)
+        assert results[-1]["id"] == "sc-deleted"
+
+        # Trash modal: can_restore=False disables restore, Escape returns None
+        app.push_screen(
+            WritingTrashModal(trash_entries, can_restore=False),
+            callback=results.append,
+        )
+        await pilot.pause()
+        assert app.screen.query_one("#writing-trash-restore", Button).disabled is True
+        await pilot.press("escape")
+        await pilot.pause()
+        assert results[-1] is None
+
+        # Name input modal: blank stays open, valid submits trimmed string, Esc cancels
+        app.push_screen(
+            WritingNameInputModal("New Scene", initial_value=""),
+            callback=results.append,
+        )
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "  Prologue  "
+        await pilot.press("enter")
+        await pilot.pause()
+        assert results[-1] == "Prologue"
+
+        app.push_screen(
+            WritingNameInputModal("Rename Scene", initial_value="Old"),
+            callback=results.append,
+        )
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert results[-1] is None
+
+
+def test_writing_widgets_package_exports_new_and_legacy_symbols() -> None:
+    import tldw_chatbook.Widgets.Writing as writing_widgets
+
+    expected = {
+        "WritingDetailPanel",
+        "WritingOutlineTree",
+        "WritingSourcePanel",
+        "WritingProseEditor",
+        "WritingOutlineRail",
+        "WritingLeaderPopup",
+        "WritingAgentPanel",
+        "WritingQuickJumpModal",
+        "WritingMetadataModal",
+        "WritingVersionsModal",
+        "WritingTrashModal",
+        "WritingNameInputModal",
+    }
+    for name in expected:
+        assert hasattr(writing_widgets, name), f"Missing export: {name}"
+        assert name in writing_widgets.__all__
