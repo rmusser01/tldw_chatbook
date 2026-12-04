@@ -5,6 +5,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import replace as dc_replace
 from pathlib import Path
 from threading import Event, RLock
 from types import MappingProxyType
@@ -569,6 +570,19 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
     return "backup_operation_failed"
 
 
+def _reviewed_plan_key(plan):
+    """The plan digest Review's credential findings belong to.
+
+    Acknowledgements are left out: they change nothing the safety copy can
+    keep, and every Review after the first carries different ones (review r2,
+    cr2-N3). Everything else in the digest (target fingerprint, paths,
+    safety scope, groups) can, so any change there is a different plan.
+    """
+    from .publication import _plan_digest
+
+    return _plan_digest(dc_replace(plan, acknowledged_credential_issues=()))
+
+
 class RecoveryService:
     """Views observe this worker; closing a view never cancels its operation.
 
@@ -594,7 +608,8 @@ class RecoveryService:
         self._archives = {}
         self._workspaces = {}
         self._retained_workspaces = set()
-        # Review-time credential findings by plan digest (TASK-34100.16.1.3).
+        # Review-time credential findings (TASK-34100.16.1.3), keyed by
+        # ``_reviewed_plan_key``.
         self._credential_reviews = {}
 
     def _update(self, operation, **changes):
@@ -954,24 +969,29 @@ class RecoveryService:
 
         TASK-34100.16.1.3: runs the safety copy's own credential pass on
         private copies in this inspection's workspace, writing no journal,
-        operation or pending record. Its maintained discovery reads the live
-        databases, which can touch their shared-memory files, so the plan is
-        reviewed again with the same ``choices`` and returned refreshed; a
-        plan that changed in any other way is refused as ``target_changed``.
-        The findings are kept for that refreshed plan, and ``start_restore``
-        refuses it until every one is acknowledged. The safety copy still
-        refuses any omission the plan does not acknowledge.
+        operation or pending record. Discovery and the owners' captures read
+        the profile through private copies, so the pass should leave the
+        target's fingerprint as it was; the plan is still reviewed again with
+        the same ``choices`` and returned refreshed, and a plan that changed
+        in any other way than its fingerprint is refused as
+        ``target_changed``. The findings are kept for that refreshed plan, and
+        ``start_restore`` refuses it until every one is acknowledged. The
+        safety copy still refuses any omission the plan does not acknowledge.
+
+        Review r2 (cr2-N3): the findings are reused, with no new pass, while
+        the plan is unchanged apart from its acknowledgements, which change
+        nothing the safety copy can keep. A changed target, selection or
+        safety scope is a different plan and runs the pass again.
 
         Returns:
             The refreshed plan and the ``CredentialReview``.
         """
-        from dataclasses import replace
+        from .credential_review import CredentialReview, review_rollback_credentials
 
-        from .credential_review import review_rollback_credentials
-        from .publication import _plan_digest
-
-        from .credential_review import CredentialReview
-
+        with self._lock:
+            reused = self._credential_reviews.get(_reviewed_plan_key(plan))
+        if reused is not None:
+            return plan, reused
         with self._lock:
             work, _ = self._workspaces[inspection_id]
         try:
@@ -986,11 +1006,11 @@ class RecoveryService:
             # and the safety copy's own check remains the backstop.
             review = CredentialReview((), unavailable=self.issue_code(error))
         refreshed = self.preview_restore(inspection_id, **choices)
-        if replace(refreshed, target_fingerprint=plan.target_fingerprint) != plan:
+        if dc_replace(refreshed, target_fingerprint=plan.target_fingerprint) != plan:
             raise ValueError("target_changed")
         if review.unavailable is None:
             with self._lock:
-                self._credential_reviews[_plan_digest(refreshed)] = review.codes
+                self._credential_reviews[_reviewed_plan_key(refreshed)] = review
         return refreshed, review
 
     def preview_restore(self, inspection_id, **choices):
@@ -1097,7 +1117,6 @@ class RecoveryService:
 
         require_supported_sqlite()
         if plan.mode == "replace":
-            from .publication import _plan_digest
             from .replacement import require_rollback_password
 
             available, reason = self.replacement_capability(plan)
@@ -1105,7 +1124,7 @@ class RecoveryService:
                 raise ValueError(reason)
             require_rollback_password(rollback_password)
             with self._lock:
-                reviewed = self._credential_reviews.get(_plan_digest(plan))
+                reviewed = self._credential_reviews.get(_reviewed_plan_key(plan))
             # TASK-34100.16.1.3: acknowledgements that differ from what Review
             # found (an omission not acknowledged, or one it no longer lists)
             # are refused here, before any journal exists, instead of after it
@@ -1114,7 +1133,7 @@ class RecoveryService:
                 from .credential_review import acknowledgement_issue
 
                 disagreement = acknowledgement_issue(
-                    reviewed, plan.acknowledged_credential_issues
+                    reviewed.codes, plan.acknowledged_credential_issues
                 )
                 if disagreement is not None:
                     raise ValueError(disagreement)
