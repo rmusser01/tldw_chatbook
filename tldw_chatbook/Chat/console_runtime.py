@@ -2332,7 +2332,9 @@ class ConsoleRuntime:
         fleet_wake = getattr(value, "fleet_wake", None)
         bind_wake_submitter = getattr(fleet_wake, "bind_runtime_submitter", None)
         if callable(bind_wake_submitter):
-            bind_wake_submitter(self._submit_fleet_wake)
+            bind_wake_submitter(
+                self._submit_fleet_wake, self.hold_automatic_work_for_tools_check
+            )
 
     def _retire_response_rules(self) -> None:
         service = self._response_rules

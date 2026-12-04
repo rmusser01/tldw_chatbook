@@ -1726,7 +1726,9 @@ _BUDGETS: dict[str, int] = {
     # exact measurement; the scope's backstop comment (its copy= param went).
     # 2026-12-04, TASK-43755 review round 4 (growth only): 7182 -> 7205 (+23),
     # exact measurement; automatic work (goal) holds for the tools check.
-    "tldw_chatbook/Chat/console_runtime.py": 7205,
+    # 2026-12-04, TASK-43755 review round 5 (growth only): 7205 -> 7207 (+2),
+    # exact measurement; the wake submitter is bound with the check hold.
+    "tldw_chatbook/Chat/console_runtime.py": 7207,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

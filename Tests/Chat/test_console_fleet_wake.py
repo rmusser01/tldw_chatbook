@@ -1971,3 +1971,63 @@ async def test_failed_runtime_admission_unwinds_delivery_and_keeps_pending(tmp_p
         wake.dispose()
         db.close()
         chacha.close()
+
+
+async def _held_wake_rig(tmp_path, hold):
+    rig = _controller_rig(tmp_path)
+    chacha, _, db, _, session, _, bridge, controller = rig
+    wake = controller.fleet_wake
+    submitted = []
+
+    def submitter(notice, **kwargs):
+        submitted.append(notice)
+        kwargs["on_terminal"](True)
+        return "turn"
+
+    wake.bind_runtime_submitter(submitter, hold)
+    _, child = _terminal_subagent_run(db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(child)))
+    return wake, submitted, (chacha, db)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_wake_waits_for_the_tools_check_hold_then_submits(tmp_path, request):
+    """TASK-43755: the wake's submission waits on the runtime's check hold."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def hold():
+        entered.set()
+        await release.wait()
+
+    wake, submitted, (chacha, db) = await _held_wake_rig(tmp_path, hold)
+    try:
+        await asyncio.wait_for(entered.wait(), 30)
+        await asyncio.sleep(0.2)
+        assert submitted == [], "submitted while the check could still write"
+        release.set()
+        assert await _settle(lambda: bool(submitted), 30.0)
+    finally:
+        release.set()
+        wake.dispose()
+        db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_wake_the_tools_check_outlasts_is_aborted_and_retried(tmp_path, request):
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+
+    async def hold():
+        raise AutomaticWorkRefused("tools_check_pending")
+
+    wake, submitted, (chacha, db) = await _held_wake_rig(tmp_path, hold)
+    try:
+        assert await _settle(lambda: bool(wake._retry_after), 30.0)
+        assert submitted == []  # refused before any submission
+        assert wake._pending, "the wake's pending input was lost"
+    finally:
+        wake.dispose()
+        db.close()
+        chacha.close()

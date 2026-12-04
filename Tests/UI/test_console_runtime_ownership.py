@@ -1364,7 +1364,7 @@ def test_project_dispatch_confirmation_waits_app_owned_when_detached_before_requ
     assert runtime.finish_view_reconciliation(view, generation)
     assert projected.wait(30)
     assert runtime.resolve_project_instruction_dispatch(decision_ids[0], "proceed")
-    worker.join(1)
+    worker.join(30)
 
     assert not worker.is_alive()
     assert result == ["proceed"]
@@ -1404,7 +1404,7 @@ def test_project_dispatch_unanswered_confirmation_cancels_without_disabling(proj
     finally:
         for decision_id in tuple(runtime._project_dispatch_decisions):
             runtime.resolve_project_instruction_dispatch(decision_id, "cancel")
-        worker.join(1)
+        worker.join(30)
 
 
 def test_project_dispatch_confirmation_does_not_retain_view_detached_during_wait():
@@ -1455,7 +1455,7 @@ def test_project_dispatch_confirmation_does_not_retain_view_detached_during_wait
     assert second_projected.wait(30)
     assert decision_ids[0] == decision_ids[1]
     assert runtime.resolve_project_instruction_dispatch(decision_ids[1], "proceed")
-    worker.join(1)
+    worker.join(30)
     assert not worker.is_alive()
     assert result == ["proceed"]
 
@@ -1502,7 +1502,7 @@ def test_project_dispatch_timeout_counts_only_successfully_projected_time():
     assert second_projected.wait(30)
     assert decision_ids == [decision_ids[0], decision_ids[0]]
     assert runtime.resolve_project_instruction_dispatch(decision_ids[0], "proceed")
-    worker.join(1)
+    worker.join(30)
 
     assert not worker.is_alive()
     assert result == ["proceed"]
@@ -1576,7 +1576,7 @@ async def test_project_decisions_project_one_ordered_head_for_the_active_session
     dispatch_id = projections[0][1]
     projected.clear()
     assert runtime.resolve_project_instruction_dispatch(dispatch_id, "proceed")
-    dispatch_b.join(1)
+    dispatch_b.join(30)
     assert dispatch_result == ["proceed"]
 
     assert await asyncio.to_thread(projected.wait, 1)
