@@ -207,11 +207,15 @@ async def _open_inspect(screen, pilot) -> None:
     await _settle(pilot)
 
 
-def _assert_staged(screen, count: int) -> None:
+async def _assert_staged(screen, count: int) -> None:
+    from Tests.UI.test_console_hook_review_send_freeze import _until
+
     strip = screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
     assert strip.display is True
     assert f"Staged for next send · {count} sources" in _strip_text(screen)
-    assert f"Sources: {count}" in _chip_text(screen)
+    # The strip updates immediately. The control bar schedules its own redraw.
+    expected = f"Sources: {count}"
+    assert await _until(lambda: _chip_text(screen) == expected, 15), _chip_text(screen)
     assert f"Sources: {count} staged" in _summary_text(screen)
     assert screen.query(f"#{PENDING_LAUNCH_CARD_ID}")
 
@@ -360,7 +364,7 @@ async def test_a_send_in_one_chat_leaves_another_chats_staging_alone(
         assert "Sources (" not in _reply_footers(console)[0]
         await console._session._activate_native_console_session(first_chat)
         await _settle(pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
 
 @pytest.mark.asyncio
@@ -384,7 +388,7 @@ async def test_a_temporary_chats_send_shows_its_staged_sources_on_its_reply(
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
         await _settle(pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
         await _send(console, pilot, "question", replies=1)
@@ -411,7 +415,7 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
         await _settle(pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
         await _send(console, pilot, "question", replies=1)
@@ -432,7 +436,7 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
         # Evidence staged here stays in this chat ...
         console._retrieval._stage_console_library_rag_launch(_launch(3))
         await _settle(pilot)
-        _assert_staged(console, 3)
+        await _assert_staged(console, 3)
 
         # ... a new Ctrl+T tab starts clean ...
         await pilot.press("ctrl+t")
@@ -451,7 +455,7 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
         await console._session._activate_native_console_session(first_chat)
         await _settle(pilot)
         assert store.active_session_id == first_chat
-        _assert_staged(console, 3)
+        await _assert_staged(console, 3)
 
 
 @pytest.mark.asyncio
