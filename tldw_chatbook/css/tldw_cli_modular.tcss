@@ -7063,10 +7063,10 @@ Button.console-rail-focus-carrier:focus {
     height: auto;
     min-height: $ds-console-composer-height;
 
-    max-height: $ds-size-8;
+    max-height: $ds-size-6;
     padding: $ds-space-0 $ds-space-1;
 
-    margin: $ds-space-1 $ds-space-0;
+    margin: $ds-space-0;
     layout: vertical;
     align: left middle;
     border: none;
@@ -8320,6 +8320,7 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 
 #console-shell.-console-compact #console-native-composer {
     margin: $ds-space-0;
+    max-height: $ds-size-3;
 }
 
 #console-setup-modal {
@@ -9695,13 +9696,17 @@ Button.console-inspector-action:disabled {
     height: auto;
     min-height: $ds-size-1;
 
-    max-height: $ds-size-8;
+    max-height: $ds-size-6;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     border: none;
     background: $ds-surface-raised;
     color: $ds-text-muted;
     overflow: hidden;
+}
+
+#console-shell.-console-compact #console-command-visible-text {
+    max-height: $ds-size-3;
 }
 
 #console-command-input {
@@ -10118,6 +10123,36 @@ ChatScreen.-focus #console-workbench-header {
     border: none;
     padding: $ds-space-0 $ds-space-1;
     margin: $ds-space-0;
+}
+
+#console-shell.-console-compact #console-staged-evidence-strip {
+    max-height: $ds-size-2;
+    overflow-y: auto;
+}
+
+
+#console-dispatch-recovery {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: auto;
+    min-height: $ds-size-1;
+    max-height: $ds-size-3;
+    border: none;
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0;
+    overflow-y: auto;
+}
+
+#console-dispatch-recovery #console-dispatch-recovery-actions {
+    height: $ds-control-height-compact;
+    width: $ds-width-fill;
+}
+
+#console-dispatch-recovery Button {
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    min-width: $ds-size-10;
+    margin-right: $ds-space-1;
 }
 
 .console-staged-evidence-header {

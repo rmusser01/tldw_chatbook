@@ -21595,6 +21595,11 @@ class ChatScreen(BaseAppScreen):
             return
         breakpoints = [(0, "-console-compact"), (CONSOLE_COMPACT_HEIGHT_ROWS, "")]
         apply_scoped_breakpoints(shell, breakpoints, event.size.height)  # TASK-39132
+        from ..Console_Modules.composer_dispatch_gate import (
+            sync_console_compact_height_caps,
+        )
+
+        sync_console_compact_height_caps(self)
         for card in self.query(ChatApprovalCard):
             card._sync_control_layout()
         self._request_console_context_allocation_reconcile()

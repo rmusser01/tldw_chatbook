@@ -82,6 +82,24 @@ class ConsoleStagedEvidenceStrip(RecomposeCaptureGuard, Vertical):
                 markup=False,
             )
 
+    def _sync_compact_cap(self) -> None:
+        """Apply ADR-375 (F-02) compact 2-row ceiling with internal scroll."""
+        from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
+            is_console_compact_viewport,
+        )
+
+        compact = is_console_compact_viewport(self)
+        self.styles.max_height = 2 if compact else None
+        self.styles.overflow_y = "auto" if compact else None
+
+    def on_mount(self) -> None:
+        """Sync compact viewport cap when mounted."""
+        self._sync_compact_cap()
+
+    def on_resize(self, _event: Any) -> None:
+        """Keep compact cap accurate when the strip resizes."""
+        self._sync_compact_cap()
+
     def sync_state(self, state: ConsoleStagedEvidenceStripState) -> None:
         """Refresh the mounted strip from a new staged-evidence snapshot.
 
@@ -93,6 +111,7 @@ class ConsoleStagedEvidenceStrip(RecomposeCaptureGuard, Vertical):
         Args:
             state: Staged-evidence display-state snapshot to render.
         """
+        self._sync_compact_cap()
         if state == self.state:
             return
         self.state = state

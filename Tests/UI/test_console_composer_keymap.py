@@ -114,6 +114,7 @@ async def test_ctrl_w_deletes_the_word_left_of_the_caret():
 
 @pytest.mark.asyncio
 async def test_ctrl_u_clears_the_whole_draft():
+    """ADR-375 (F-09): at the end of a single-line draft, line-start kill clears to 0."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot, "throw me away")
@@ -125,13 +126,21 @@ async def test_ctrl_u_clears_the_whole_draft():
         assert composer.cursor_index == 0
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_ctrl_c_clears_an_unselected_focused_draft_and_is_undoable():
+    """ADR-375 (F-09, amending ADR-299): unselected Ctrl+C keeps the draft; Ctrl+Shift+Backspace clears it."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot, "throw me away")
 
         await pilot.press("ctrl+c")
+        await pilot.pause()
+
+        assert composer.draft_text() == "throw me away"
+        assert composer.cursor_index == len("throw me away")
+
+        await pilot.press("ctrl+shift+backspace")
         await pilot.pause()
 
         assert composer.draft_text() == ""
@@ -146,6 +155,7 @@ async def test_ctrl_c_clears_an_unselected_focused_draft_and_is_undoable():
 
 @pytest.mark.unit
 def test_ctrl_c_handler_records_history_and_posts_draft_changed(monkeypatch):
+    """ADR-375 (F-09): unselected Ctrl+C consumes cleanly without clearing; Ctrl+Shift+Backspace records undo."""
     composer = ConsoleComposerBar()
     composer.load_draft("throw me away")
     composer.has_focus = True
@@ -153,7 +163,12 @@ def test_ctrl_c_handler_records_history_and_posts_draft_changed(monkeypatch):
     monkeypatch.setattr(composer, "post_message", posted.append)
 
     assert composer.handle_console_key(Key("ctrl+c", None)) is True
+    assert composer.draft_text() == "throw me away"
+    assert composer.cursor_index == len("throw me away")
+    assert posted == []
+    assert composer.undo() is False
 
+    assert composer.handle_console_key(Key("ctrl+shift+backspace", None)) is True
     assert composer.draft_text() == ""
     assert composer.cursor_index == 0
     assert len(posted) == 1
@@ -360,3 +375,120 @@ async def test_ctrl_c_does_not_clear_the_draft_while_nothing_is_focused():
         await pilot.pause()
 
         assert composer.draft_text() == "keep me"
+
+
+# ---------------------------------------------------------------------------
+# ADR-375 (F-09): Safe CUA Ctrl+C / Ctrl+Shift+Backspace / line-start Ctrl+U
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_ctrl_c_without_selection_preserves_draft(monkeypatch):
+    """ADR-375 (F-09): unselected Ctrl+C never clears or mutates the draft."""
+    _, host = _ready_host()
+    notices: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        host,
+        "notify",
+        lambda msg, **kw: notices.append((str(msg), str(kw.get("severity", "")))),
+    )
+    async with host.run_test(size=APP_SIZE) as pilot:
+        composer = await _focused_composer(host, pilot, "important unsent prompt")
+        assert composer.has_full_draft_selection() is False
+
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+
+        assert composer.draft_text() == "important unsent prompt"
+        assert composer.cursor_index == len("important unsent prompt")
+        assert any("Select text to copy." in msg for msg, _ in notices), notices
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_ctrl_shift_backspace_clears_draft_and_is_undoable(monkeypatch):
+    """ADR-375 (F-09): Ctrl+Shift+Backspace clears non-empty draft with undo + toast."""
+    _, host = _ready_host()
+    notices: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        host,
+        "notify",
+        lambda msg, **kw: notices.append((str(msg), str(kw.get("severity", "")))),
+    )
+    async with host.run_test(size=APP_SIZE) as pilot:
+        composer = await _focused_composer(host, pilot, "clear me safely")
+
+        await pilot.press("ctrl+shift+backspace")
+        await pilot.pause()
+
+        assert composer.draft_text() == ""
+        assert composer.cursor_index == 0
+        assert any("Ctrl+Z to undo" in msg for msg, _ in notices), notices
+
+        await pilot.press("ctrl+z")
+        await pilot.pause()
+
+        assert composer.draft_text() == "clear me safely"
+        assert composer.cursor_index == len("clear me safely")
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_ctrl_u_deletes_only_to_start_of_current_line_not_tail():
+    """ADR-375 (F-09): Ctrl+U deletes only from current logical line start to caret."""
+    _, host = _ready_host()
+    async with host.run_test(size=APP_SIZE) as pilot:
+        # 1. Single-line mid-caret: keeps text after the caret.
+        composer = await _focused_composer(host, pilot, "alpha beta gamma")
+        composer.position_cursor_from_display_index(len("alpha "))
+        await pilot.pause()
+        assert composer.cursor_index == len("alpha ")
+
+        await pilot.press("ctrl+u")
+        await pilot.pause()
+
+        assert composer.draft_text() == "beta gamma"
+        assert composer.cursor_index == 0
+
+        # 2. Multi-line row 2 mid-caret: keeps line 1 and everything after caret.
+        multiline = "first line\nsecond mid tail\nthird line"
+        composer.load_draft(multiline)
+        caret_pos = len("first line\nsecond ")
+        composer.position_cursor_from_display_index(caret_pos)
+        await pilot.pause()
+        assert composer.cursor_index == caret_pos
+
+        await pilot.press("ctrl+u")
+        await pilot.pause()
+
+        assert composer.draft_text() == "first line\nmid tail\nthird line"
+        assert composer.cursor_index == len("first line\n")
+
+        # Undo restores exact pre-kill draft and caret position.
+        await pilot.press("ctrl+z")
+        await pilot.pause()
+        assert composer.draft_text() == multiline
+        assert composer.cursor_index == caret_pos
+
+
+@pytest.mark.unit
+def test_ctrl_u_handles_collapsed_paste_segments_safely():
+    """Ctrl+U deletes collapsed tokens on the current line cleanly and keeps earlier lines."""
+    composer = ConsoleComposerBar(paste_collapse_threshold=10)
+    composer.has_focus = True
+    composer.load_draft("line0\n")
+    pasted = "pasted line1\npasted line2"
+    composer.insert_pasted_text(pasted)
+    composer.insert_text(" tail")
+    caret_pos = len("line0\n") + len(pasted) + len(" ")
+    display_pos = composer._cursor_display_index() - len("tail")
+    composer.position_cursor_from_display_index(display_pos)
+    assert composer.cursor_index == caret_pos
+
+    assert composer.handle_console_key(Key("ctrl+u", None)) is True
+    assert composer.draft_text() == "line0\ntail"
+    assert composer.cursor_index == len("line0\n")
+    assert composer.undo() is True
+    assert composer.draft_text() == f"line0\n{pasted} tail"
+    assert composer.cursor_index == caret_pos

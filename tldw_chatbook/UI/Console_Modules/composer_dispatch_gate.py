@@ -11,6 +11,7 @@ from rich.cells import cell_len
 from textual.color import Color
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
+from textual.dom import NoScreen
 from textual.message_pump import NoActiveAppError
 from textual.widgets import Button
 
@@ -41,6 +42,7 @@ from tldw_chatbook.Chat.console_display_state import (
 )
 
 DEFAULT_QUEUE_CAP = 10
+CONSOLE_COMPACT_HEIGHT_ROWS = 35
 
 SEND_READY_TOOLTIP = "Send the active Console session draft."
 SEND_EMPTY_TOOLTIP = "Type a message to send."
@@ -1009,3 +1011,159 @@ def apply_composer_action_state(
         effective_send_blocked,
         setup_reason_changed,
     )
+
+
+def is_console_compact_viewport(widget: Any) -> bool:
+    """Return True when ``widget`` sits in a compact Console viewport (<35 rows)."""
+    node = widget
+    while node is not None:
+        has_class = getattr(node, "has_class", None)
+        if callable(has_class) and has_class("-console-compact"):
+            return True
+        node = getattr(node, "parent", None)
+    try:
+        screen = widget.screen
+    except (NoScreen, AttributeError):
+        return False
+    size = getattr(screen, "size", None)
+    height = getattr(size, "height", 0)
+    return isinstance(height, int) and 0 < height < CONSOLE_COMPACT_HEIGHT_ROWS
+
+
+def effective_max_draft_rows(
+    widget: Any,
+    *,
+    standard: int = 6,
+    compact: int = 3,
+) -> int:
+    """Return the height-adaptive draft row cap (3 compact, 6 standard)."""
+    return compact if is_console_compact_viewport(widget) else standard
+
+
+def safe_composer_notify(
+    composer: Any,
+    message: str,
+    *,
+    severity: Literal["information", "warning", "error"] = "information",
+) -> None:
+    """Emit a toast notification, ignoring unmounted widget test contexts."""
+    try:
+        composer.notify(resolve_chrome_glyphs(message), severity=severity)
+    except NoActiveAppError:
+        return
+
+
+def find_logical_line_start(
+    canonical_text: str,
+    cursor_index: int,
+    token_ranges: tuple[tuple[int, int], ...] = (),
+) -> int:
+    """Return the canonical offset of the current logical line's start.
+
+    Collapsed or confirm paste tokens behave as indivisible inline atoms so
+    internal newlines inside a collapsed payload do not split the line and
+    tokens are never sliced open.
+    """
+    start = max(0, min(cursor_index, len(canonical_text)))
+    for token_start, token_end in token_ranges:
+        if token_start < start < token_end:
+            start = token_start
+            break
+
+    def _token_covering(offset: int) -> tuple[int, int] | None:
+        for token_start, token_end in token_ranges:
+            if token_start <= offset < token_end:
+                return (token_start, token_end)
+        return None
+
+    while start > 0:
+        token = _token_covering(start - 1)
+        if token is not None:
+            start = token[0]
+            continue
+        if canonical_text[start - 1] == "\n":
+            break
+        start -= 1
+    return start
+
+
+def composer_delete_to_line_start(composer: Any) -> bool:
+    """Delete from the current logical line start to the caret, keeping the tail."""
+    preserve_raw_cli_prefix = composer._begin_raw_cli_mutation()
+    composer._ensure_editable_segments()
+    composer._clamp_cursor()
+    canonical = composer._canonical_draft_text()
+    cursor = composer._cursor_index
+    if cursor == 0:
+        composer._finish_raw_cli_mutation(preserve_raw_cli_prefix)
+        return False
+    token_ranges: list[tuple[int, int]] = []
+    offset = 0
+    for segment in composer._segments:
+        segment_end = offset + len(segment.text)
+        if segment.collapse_state in {"collapsed", "confirm"}:
+            token_ranges.append((offset, segment_end))
+        offset = segment_end
+    start = find_logical_line_start(canonical, cursor, tuple(token_ranges))
+    if start == cursor:
+        composer._finish_raw_cli_mutation(preserve_raw_cli_prefix)
+        return False
+    replaces_selection = bool(
+        composer._draft_selection_all or composer._draft_selection_range is not None
+    )
+    composer._mark_manual_draft_edit()
+    composer._record_undo_snapshot(coalesce=False)
+    composer._clear_draft_selection()
+    composer._reset_pending_unfurl_state()
+    composer._delete_canonical_range(start, cursor)
+    composer._finish_raw_cli_mutation(
+        preserve_raw_cli_prefix,
+        mutation_start=start,
+        replaces_selection=replaces_selection,
+    )
+    composer._sync_hidden_input()
+    composer._refresh_visible_draft()
+    composer._sync_interaction_classes()
+    composer._sync_current_action_state()
+    return True
+
+
+def handle_composer_cua_clear_key(composer: Any, event: Any) -> bool:
+    """Handle ADR-375 (F-09) safe Ctrl+C, Ctrl+Shift+Backspace, and line-start Ctrl+U."""
+    if event.key == "ctrl+u":
+        if composer.delete_to_line_start():
+            composer._post_draft_changed(is_insertion=False)
+        event.stop()
+        event.prevent_default()
+        return True
+    if event.key == "ctrl+shift+backspace":
+        if composer._has_any_draft_content():
+            composer.clear_draft(record_history=True)
+            composer._post_draft_changed(is_insertion=False)
+            safe_composer_notify(composer, "Draft cleared — Ctrl+Z to undo")
+        event.stop()
+        event.prevent_default()
+        return True
+    if (
+        event.key == "ctrl+c"
+        and composer.has_focus
+        and not composer.has_full_draft_selection()
+        and composer._draft_selection_range is None
+    ):
+        safe_composer_notify(composer, "Select text to copy.")
+        event.stop()
+        event.prevent_default()
+        return True
+    return False
+
+
+def sync_console_compact_height_caps(screen: Any) -> None:
+    """Refresh height-adaptive composer and evidence caps after a screen resize."""
+    for composer in screen.query("#console-native-composer"):
+        refresh = getattr(composer, "_refresh_visible_draft", None)
+        if callable(refresh):
+            refresh()
+    for strip in screen.query("#console-staged-evidence-strip"):
+        sync_cap = getattr(strip, "_sync_compact_cap", None)
+        if callable(sync_cap):
+            sync_cap()

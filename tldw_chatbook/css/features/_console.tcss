@@ -957,14 +957,11 @@ Button.console-rail-focus-carrier:focus {
 #console-native-composer {
     height: auto;
     min-height: $ds-console-composer-height;
-    /* TASK-17654: moves with ConsoleComposerBar.MAX_DRAFT_ROWS. */
-    max-height: $ds-size-8;
+    /* ADR-375 (F-02): moves with ConsoleComposerBar.MAX_DRAFT_ROWS. */
+    max-height: $ds-size-6;
     padding: $ds-space-0 $ds-space-1;
-    /* TASK-17657/17659: DELIBERATE one-row gap on each side of the composer
-       (owner calls) — the bar floats clear of the status row above and the
-       footer below. Not the TASK-17650 phantom: both rows are pinned by the
-       single-separator contract test. Compact mode drops them. */
-    margin: $ds-space-1 $ds-space-0;
+    /* ADR-375 (F-20): drop top/bottom composer margin rows across viewports. */
+    margin: $ds-space-0;
     layout: vertical;
     align: left middle;
     border: none;
@@ -2354,10 +2351,10 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     border: none;
 }
 
-/* TASK-17657: the composer's breathing-room row is a luxury compact mode
-   cannot afford — same grammar as the tab strip's dropped margin. */
+/* ADR-375 (F-02, F-20): compact viewports keep zero margin and cap composer to 3 rows. */
 #console-shell.-console-compact #console-native-composer {
     margin: $ds-space-0;
+    max-height: $ds-size-3;
 }
 
 #console-setup-modal {

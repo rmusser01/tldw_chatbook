@@ -62,6 +62,7 @@ from ...Chat.console_display_state import (
     ConsoleBlockedReason, format_console_reason_chrome,
 )
 from ...Chat.console_glyphs import GLYPH_VOICE_RECORDING, GLYPH_VOICE_WORKING  # noqa: F401 -- late-bound owner seam used by console_speech_controls
+from ...UI.Console_Modules import composer_dispatch_gate as _dispatch_gate
 from ...UI.Console_Modules.composer_dispatch_gate import (
     DEFAULT_QUEUE_CAP,
     SEND_READY_TOOLTIP as _GATE_SEND_READY_TOOLTIP,
@@ -671,10 +672,9 @@ class ConsoleComposerBar(Horizontal):
     PASTE_COLLAPSE_THRESHOLD = DEFAULT_CONSOLE_PASTE_COLLAPSE_THRESHOLD
     PASTE_COLLAPSE_ENABLED = True
     MIN_DRAFT_ROWS = 1
-    # TASK-17654: 4 -> 8 (owner call). Every consumer — growth clamps,
-    # caret windowing, tail bias — derives from this constant, and the
-    # stylesheet caps below move with it.
-    MAX_DRAFT_ROWS = 8
+    COMPACT_MAX_DRAFT_ROWS = 3
+    # ADR-375 (F-02): 3 rows in compact viewports (<35 rows), 6 otherwise.
+    MAX_DRAFT_ROWS = 6
     # TASK-17651: the dense-form composer has no border box or vertical
     # padding — total height IS the draft row count (1-4).
     COMPOSER_CHROME_ROWS = 0
@@ -882,7 +882,7 @@ class ConsoleComposerBar(Horizontal):
         # task-24453: geometry last written by `_apply_draft_height`. See that
         # method for why an unguarded write cost a whole-screen relayout per
         # keystroke.
-        self._draft_geometry_signature: tuple[int, int, int] | None = None
+        self._draft_geometry_signature: tuple[int, ...] | None = None
         # task-24453: last-applied values for the three other per-keystroke
         # syncs. `None` never equals a real value, so the first pass after
         # mount always runs in full.
@@ -3275,6 +3275,7 @@ class ConsoleComposerBar(Horizontal):
         width: int,
         *,
         cursor_index: int | None = None,
+        max_rows: int | None = None,
     ) -> list[_DraftLineSlice]:
         """Return bounded wrapped draft rows with source-offset mapping.
 
@@ -3283,20 +3284,16 @@ class ConsoleComposerBar(Horizontal):
         the caret row on screen; otherwise it stays biased toward the tail.
         """
         line_slices = cls._wrap_draft_line_slices(text, width)
-        if len(line_slices) <= cls.MAX_DRAFT_ROWS:
+        row_cap = cls.MAX_DRAFT_ROWS if max_rows is None else max(cls.MIN_DRAFT_ROWS, max_rows)
+        if len(line_slices) <= row_cap:
             return line_slices
 
         if cursor_index is None:
-            first_visible = len(line_slices) - cls.MAX_DRAFT_ROWS
+            first_visible = len(line_slices) - row_cap
         else:
             caret_row = cls._row_index_for_source_offset(line_slices, cursor_index)
-            first_visible = min(
-                max(caret_row - (cls.MAX_DRAFT_ROWS - 1), 0),
-                len(line_slices) - cls.MAX_DRAFT_ROWS,
-            )
-        visible_slices = list(
-            line_slices[first_visible : first_visible + cls.MAX_DRAFT_ROWS]
-        )
+            first_visible = min(max(caret_row - (row_cap - 1), 0), len(line_slices) - row_cap)
+        visible_slices = list(line_slices[first_visible : first_visible + row_cap])
         if first_visible == 0:
             # Nothing is scrolled off above this window -- row 0 IS the
             # draft's true first row, not a continuation. Prefixing/trimming
@@ -3392,6 +3389,7 @@ class ConsoleComposerBar(Horizontal):
         cursor_index: int | None = None,
         ghost_suffix: str = "",
         placeholder_style: str | None = None, ghost_style: str | None = None,
+        max_rows: int | None = None,
     ) -> Text:
         if text:
             # Reserve the same glyph in BOTH blink phases. A space has the
@@ -3454,6 +3452,7 @@ class ConsoleComposerBar(Horizontal):
                 render_text,
                 width,
                 cursor_index=caret_position,
+                max_rows=max_rows,
             )
             if caret_position is not None and not cursor_visible:
                 for index, line_slice in enumerate(line_slices):
@@ -3546,6 +3545,7 @@ class ConsoleComposerBar(Horizontal):
         width: int,
         *,
         reserve_trailing_cell: bool = False,
+        max_rows: int | None = None,
     ) -> int:
         if not text:
             return cls.MIN_DRAFT_ROWS
@@ -3558,12 +3558,10 @@ class ConsoleComposerBar(Horizontal):
             if reserve_trailing_cell
             else text
         )
+        row_cap = cls.MAX_DRAFT_ROWS if max_rows is None else max(cls.MIN_DRAFT_ROWS, max_rows)
         return max(
             cls.MIN_DRAFT_ROWS,
-            min(
-                cls.MAX_DRAFT_ROWS,
-                len(cls._wrap_draft_line_slices(measured_text, width)),
-            ),
+            min(row_cap, len(cls._wrap_draft_line_slices(measured_text, width))),
         )
 
     def _draft_render_width(self) -> int:
@@ -3576,18 +3574,18 @@ class ConsoleComposerBar(Horizontal):
         return max(8, width - 2)
 
     def _apply_draft_height(self, row_count: int) -> None:
-        row_count = max(self.MIN_DRAFT_ROWS, min(self.MAX_DRAFT_ROWS, row_count))
+        max_rows = self.effective_max_draft_rows()
+        row_count = max(self.MIN_DRAFT_ROWS, min(max_rows, row_count))
         recovery_rows = int(self._improvement_undo is not None and not self._collapsed)
         composer_height = row_count + self.COMPOSER_CHROME_ROWS + recovery_rows
         # task-24453: this runs on every keystroke, and its unconditional
         # `self.refresh(layout=True)` below forced a WHOLE-SCREEN relayout per
         # keypress (measured: 45 layouts for 43 keys, ~11.5 ms each). The
-        # geometry it writes is a pure function of these three values, so when
-        # none of them moved -- the overwhelmingly common case, since a draft
-        # only changes row count when it wraps -- there is nothing to write and
-        # nothing to relayout. `on_mount` clears the signature so a remounted
-        # composer always re-applies its geometry to fresh widgets.
-        geometry = (row_count, recovery_rows, composer_height)
+        # geometry it writes is a pure function of these values, so when none
+        # moved -- there is nothing to write and nothing to relayout. `on_mount`
+        # clears the signature so a remounted composer always re-applies its
+        # geometry to fresh widgets.
+        geometry = (row_count, recovery_rows, composer_height, max_rows)
         if geometry == self._draft_geometry_signature:
             return
         try:
@@ -3596,7 +3594,7 @@ class ConsoleComposerBar(Horizontal):
             # ds-runtime: Wrapped draft content determines the visible editor row count.
             visible_draft.set_styles(height=row_count)
             visible_draft.styles.min_height = row_count
-            visible_draft.styles.max_height = self.MAX_DRAFT_ROWS
+            visible_draft.styles.max_height = max_rows
             # The stylesheet pins `#console-composer-expanded` to height 1
             # (the collapsed sibling genuinely wants that). Left at 1, the
             # row CROPS the grown draft to a single painted line, vertically
@@ -3615,9 +3613,7 @@ class ConsoleComposerBar(Horizontal):
         self.styles.min_height = (
             self.MIN_DRAFT_ROWS + self.COMPOSER_CHROME_ROWS + recovery_rows
         )
-        self.styles.max_height = (
-            self.MAX_DRAFT_ROWS + self.COMPOSER_CHROME_ROWS + recovery_rows
-        )
+        self.styles.max_height = max_rows + self.COMPOSER_CHROME_ROWS + recovery_rows
         self._draft_geometry_signature = geometry
         self.refresh(layout=True)
 
@@ -4056,6 +4052,7 @@ class ConsoleComposerBar(Horizontal):
             self._history_index,
             None if history is None else (id(history), history.revision),
             self._placeholder_style(),
+            self.effective_max_draft_rows(),
         )
 
     def _current_visible_draft_renderable(self, draft: str, width: int) -> Text:
@@ -4114,6 +4111,7 @@ class ConsoleComposerBar(Horizontal):
                 # through the history revision in the memo key.
                 ghost_suffix=self._ghost_suffix() if focused else "",
                 placeholder_style=ph_style, ghost_style=f"italic {ph_style}",
+                max_rows=self.effective_max_draft_rows(),
             )
         if cue:
             # Cue first: the placeholder row clips at its right edge.
@@ -4163,9 +4161,10 @@ class ConsoleComposerBar(Horizontal):
         """
         cue = self._focus_cue_suffix()
         if cue and draft:
+            cap = self.effective_max_draft_rows()
             rows = self._visible_draft_row_count
-            if rows(draft + cue, width) > rows(
-                draft, width, reserve_trailing_cell=True
+            if rows(draft + cue, width, max_rows=cap) > rows(
+                draft, width, reserve_trailing_cell=True, max_rows=cap
             ):
                 return ""
         return cue
@@ -4254,6 +4253,7 @@ class ConsoleComposerBar(Horizontal):
                 f"{draft}{self._fitting_focus_cue(draft, width)}" if draft else draft,
                 width,
                 reserve_trailing_cell=self.has_focus_within,
+                max_rows=self.effective_max_draft_rows(),
             )
             shown = self._draft_geometry_signature
             if shown is not None and self._shows_draft_being_sent():
@@ -4675,9 +4675,8 @@ class ConsoleComposerBar(Horizontal):
                 undoable (TASK-1281). Defaults to False -- most callers use
                 this to swap draft scope programmatically (session switches,
                 the post-send clear, restore-then-replace flows), and none
-                of those should be revertable with Ctrl+Z. The Ctrl+U and
-                focused, unselected Ctrl+C key handlers pass ``True`` because
-                an accidental full clear is exactly what undo exists for.
+                of those should be revertable with Ctrl+Z. Ctrl+Shift+Backspace
+                passes ``True`` for an explicit undoable clear (ADR-375).
         """
         if record_history and self._has_any_draft_content():
             self._record_undo_snapshot(coalesce=False)
@@ -5094,10 +5093,10 @@ class ConsoleComposerBar(Horizontal):
         # edit with `DraftChanged` and the screen does the Workbench resync
         # (and, for insertions, the guidance dismissal) in its subscriber.
         # Ordering note: as a group these ran LATER in `on_key` than they do
-        # here. Focused, unselected Ctrl+C is intentionally handled before the
-        # screen's selected-draft copy branch; every other edit key remains
-        # disjoint from Enter's send, PageUp/PageDown's paging, and the
-        # undo/redo chords, so their precedence is unchanged. The
+        # here. Focused, unselected Ctrl+C is intercepted safely (ADR-375 F-09)
+        # while selected Ctrl+C still routes to the screen's clipboard copy;
+        # every other edit key remains disjoint from Enter's send, PageUp/PageDown's
+        # paging, and the undo/redo chords, so their precedence is unchanged. The
         # printable fallthrough in particular can never shadow those: their
         # characters are C0 control bytes or CR, none of which are
         # `is_printable`, and all of them are modifier chords besides.
@@ -5128,23 +5127,7 @@ class ConsoleComposerBar(Horizontal):
             event.stop()
             event.prevent_default()
             return True
-        if event.key == "ctrl+u":
-            # TASK-1281: user-requested full clears opt into undo --
-            # an accidental full clear is exactly what undo exists for.
-            self.clear_draft(record_history=True)
-            self._post_draft_changed(is_insertion=False)
-            event.stop()
-            event.prevent_default()
-            return True
-        if (
-            event.key == "ctrl+c"
-            and self.has_focus
-            and not self.has_full_draft_selection()
-        ):
-            self.clear_draft(record_history=True)
-            self._post_draft_changed(is_insertion=False)
-            event.stop()
-            event.prevent_default()
+        if _dispatch_gate.handle_composer_cua_clear_key(self, event):
             return True
         if (
             event.is_printable
@@ -5169,6 +5152,16 @@ class ConsoleComposerBar(Horizontal):
             event.prevent_default()
             return True
         return False
+
+    def effective_max_draft_rows(self) -> int:
+        """Return the height-adaptive draft row cap (3 compact, 6 standard)."""
+        return _dispatch_gate.effective_max_draft_rows(
+            self, standard=self.MAX_DRAFT_ROWS, compact=self.COMPACT_MAX_DRAFT_ROWS
+        )
+
+    def delete_to_line_start(self) -> bool:
+        """Delete from the current logical line start to the caret, keeping the tail."""
+        return _dispatch_gate.composer_delete_to_line_start(self)
 
     def _post_draft_changed(self, *, is_insertion: bool) -> None:
         """Announce that a key handled here has edited the draft (TASK-3749).
@@ -6298,6 +6291,7 @@ class ConsoleComposerBar(Horizontal):
                 if caret_position is not None
                 else None
             ),
+            max_rows=self.effective_max_draft_rows(),
         )
         if click_y >= len(visible_slices):
             return None
