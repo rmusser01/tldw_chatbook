@@ -287,10 +287,12 @@ def _check_execution_scopes(
 ) -> bool:
     """Validate one call's retained execution scopes with one fresh read per root.
 
-    Equivalent to entering ``execution_scope(owners, path, retained=lease)`` for
-    each check in order, except that ``_control_records`` and ``_registry`` are
-    read at most once per distinct bootstrap root within this single call. No
-    result is kept across calls and no observation window is introduced.
+    Equivalent to, or stricter than, entering
+    ``execution_scope(owners, path, retained=lease)`` for each check in order:
+    one config selector is captured for the whole call, so a selector change
+    between checks refuses. ``_control_records`` and ``_registry`` are read at
+    most once per distinct bootstrap root within this single call. No result is
+    kept across calls and no observation window is introduced.
 
     Args:
         checks: ``(owners, path, retained_lease)`` triples, all leases live.
