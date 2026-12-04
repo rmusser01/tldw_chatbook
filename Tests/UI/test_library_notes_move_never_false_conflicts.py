@@ -648,6 +648,13 @@ def _schedule_conflict_refresh_expiry(
             if (
                 not rows
                 or library_screen_module._library_entry_target_replaced(rows.first())
+                or (
+                    not partial_page
+                    and (
+                        screen._library_notes_rows_reloading(screen._notes_state)
+                        or rows.first().folder_id != recipes
+                    )
+                )
                 or (partial_page and not held_page_ready(rows.first()))
                 or folder is None
                 or folder.folder_version != refreshed_version
@@ -859,6 +866,8 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
         )
         assert expiry_deliveries == expected_deliveries
         landed = screen.focused
+        if expiry_order:
+            assert landed.folder_id == recipes
         # And a real key still works on the recomposed screen: Tab moves on.
         await pilot.press("tab")
         await _wait(
