@@ -1481,8 +1481,8 @@ jobs:
       # TASK-43740 (round 30): five of the trace-recovery file's test functions
       # run in the traced profile below and are deselected here.
       # TASK-42656 (round 30 review): the async MCP snapshot file (sandboxed,
-      # 60 tests, about 105 s serially at load 9-11; its reds are strict xfails
-      # naming TASK-43746/43747) moved here from architecture-guards, last among
+      # 63 tests, 242-380 s serially at load 17-29 since TASK-43746 mounted 25 on
+      # the Console (round 31); no xfails) moved here from architecture-guards, last among
       # the sandboxed targets. Projected at this profile's slowest speed
       # (x1.374): about 20.0 + 2.4 = 22.4 of 35 min.
       # TASK-43750 (round 31): the four Tests/DB targets are bootstrap_profile
@@ -1562,8 +1562,8 @@ jobs:
       # TASK-43740 (round 30): seven of the traced actions file's test
       # functions run in the traced profile below and are deselected here.
       # TASK-42656 (round 30 review): the default-config second-chat send file
-      # (bootstrap_profile, 3 tests in private children, about 98 s serially;
-      # its writable case is a strict xfail naming TASK-43748), last, moved here
+      # (bootstrap_profile, 4 tests in private children, 107 s serially at load
+      # 24-28; no xfails since round 31, held_check pins TASK-43755), last, moved here
       # from architecture-guards. About 19.5 + 2.0 = 21.5 of 35 min at the
       # traced actions file's slowest speed (x1.246).
       - name: Run the restore Console P0 regression tests
