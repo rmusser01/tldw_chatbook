@@ -147,9 +147,9 @@ UI_DEAL_FILES = ("scripts/ui_lane_durations.json", "scripts/ui_lane_serial_only.
 # the changed modules. A file is added only while it fits what is left of
 # GATED_BUDGET_SECONDS and of the 20-file cap, after everything else the plan
 # selects. A sample, like the other samples here: a file that costs more than
-# the budget never runs this way, and the nightly run covers the rest. Measured
+# the budget never runs this way, and the nightly run covers the rest. Replayed
 # on the 76 PRs merged into dev from 2026-11-29 to 2026-12-04: 120 s adds files
-# to 24 of them, a median of 2 files and 41 s, at most 149 s.
+# to 25 of them, a median of 2 files and 53 s, 26 runner-minutes in all.
 UI_DURATIONS = UI_DEAL_FILES[0]
 GATED_BUDGET_SECONDS = 120
 GATED_UNTIMED_SECONDS = 6.0
