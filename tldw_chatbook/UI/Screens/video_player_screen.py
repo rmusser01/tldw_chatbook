@@ -154,9 +154,15 @@ class VideoPlayerScreen(SafeModalDismissMixin, ModalScreen[None]):
     # -- lifecycle ----------------------------------------------------------
 
     def on_mount(self) -> None:
+        from tldw_chatbook.TTS.audio_output_ownership import OutputClosed
+
         self._mounted = True
         if self._audio_intent is None:
-            self._audio_intent = self.app.audio_output.begin_intent(tentative=True)
+            try:
+                self._audio_intent = self.app.audio_output.begin_intent(tentative=True)
+            except OutputClosed:
+                self._notify_and_dismiss("Audio output is closing.", severity="warning")
+                return
         ok, guidance = playback_tools_available()
         if not ok:
             self._notify_and_dismiss(guidance, severity="warning")
@@ -214,6 +220,7 @@ class VideoPlayerScreen(SafeModalDismissMixin, ModalScreen[None]):
         if not current():
             return
         output = None
+        lease = None
         accepted = False
         try:
             output = MediaOutputRun(
@@ -235,6 +242,8 @@ class VideoPlayerScreen(SafeModalDismissMixin, ModalScreen[None]):
             _log_failure("activation", exc)
         finally:
             if not accepted:
+                if lease is not None and (output is None or output.lease is None):
+                    await self.app.audio_output.stop(lease)
                 if output is not None:
                     await output.retire()
                 self._activation_failed(token)

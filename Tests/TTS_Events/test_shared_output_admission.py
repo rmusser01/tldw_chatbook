@@ -157,7 +157,7 @@ async def test_delayed_bare_stop_and_old_cleanup_cannot_touch_new_same_path_owne
     try:
         await handler.handle_tts_playback(events.TTSPlaybackEvent("play", "m"))
         await asyncio.wait_for(starts[0].wait(), 1)
-        old_stop = events.TTSPlaybackEvent.captured_stop(app, app._tts_latest_intent)
+        old_stop = events.TTSPlaybackEvent.captured_stop(app, events.latest_speech_intent(app))
         assert runs[0].lease.revoked
         await handler.handle_tts_playback(events.TTSPlaybackEvent("play", "m"))
         await asyncio.wait_for(starts[1].wait(), 1)

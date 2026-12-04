@@ -474,6 +474,9 @@ class ConsoleVoiceProcess:
             # Wire compatibility: this grants new child capture, never adoption.
             self.pipe.send("start", capture_live=True)
             await self._wait(lambda: self.ready, lambda: self._gate.deadline)
+        except asyncio.CancelledError:
+            self._begin_close()
+            raise
         except Exception as error:
             self._begin_close()
             if isinstance(error, (VoiceProcessError, VoicePreparationError)):

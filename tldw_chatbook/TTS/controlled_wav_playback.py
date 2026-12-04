@@ -220,7 +220,7 @@ class ControlledWavPlayback:
             )
 
     def _finish(self, kind: CompletionKind, reason: str, retired: bool) -> None:
-        if kind is not CompletionKind.ALREADY_AT_END and self._interrupted():
+        if retired and kind is not CompletionKind.ALREADY_AT_END and self._interrupted():
             kind, reason = CompletionKind.STOPPED, "interrupted"
         self._publish(kind, reason)
         if self._lease:
