@@ -23,6 +23,8 @@ from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
 from .server_writing_service import (
     REASON_DIRECT_MANUSCRIPT_SCENE,
     REASON_SCENE_REPARENT,
+    REASON_TRASH_RESTORE,
+    REASON_VERSION_HISTORY,
 )
 from .writing_normalizers import normalize_writing_record, normalize_writing_structure
 
@@ -288,17 +290,46 @@ class WritingScopeService:
         reason = None
         if action == "search_project":
             reason = "Project-wide Writing search is unavailable for this source."
-        elif action in {"create_version", "restore_version"} and entity_kind not in {"scene", "chapter", "manuscript"}:
-            reason = "Version history is available for manuscripts, chapters and scenes."
+        elif action in {"create_version", "restore_version"} and entity_kind not in {
+            "scene",
+            "chapter",
+            "manuscript",
+        }:
+            reason = (
+                "Version history is available for manuscripts, chapters and scenes."
+            )
         elif normalized_mode == WritingBackend.SERVER:
-            if action == "reparent" and entity_kind == "scene":
-                reason = REASON_SCENE_REPARENT
-            elif (
-                action in {"create", "move"}
-                and entity_kind == "scene"
-                and parent_kind == "manuscript"
-            ):
-                reason = REASON_DIRECT_MANUSCRIPT_SCENE
+            try:
+                service = self._service_for_mode(normalized_mode)
+            except ValueError:
+                service = None
+                reason = "Server writing service is not configured."
+            if reason is None:
+                if action == "reparent" and entity_kind == "scene":
+                    reason = REASON_SCENE_REPARENT
+                elif (
+                    action in {"create", "move"}
+                    and entity_kind == "scene"
+                    and parent_kind == "manuscript"
+                ):
+                    reason = REASON_DIRECT_MANUSCRIPT_SCENE
+                elif action == "restore" and entity_kind == "trash":
+                    if not callable(getattr(service, "restore_trash", None)):
+                        reason = REASON_TRASH_RESTORE
+                elif action == "list" and entity_kind == "trash":
+                    if not callable(getattr(service, "list_trash", None)):
+                        reason = REASON_TRASH_RESTORE
+                elif (
+                    action in {"create", "list", "restore"}
+                    and entity_kind == "version"
+                ):
+                    version_method = (
+                        "list_versions" if action == "list" else f"{action}_version"
+                    )
+                    if not callable(getattr(service, version_method, None)):
+                        reason = REASON_VERSION_HISTORY
+        elif self.local_service is None:
+            reason = "Local writing service is not configured."
         capability_metadata = {
             "mode": normalized_mode.value,
             "action": action,
