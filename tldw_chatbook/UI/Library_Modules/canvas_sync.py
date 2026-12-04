@@ -679,6 +679,7 @@ def _sync_library_canvas(
     kind: str,
     *,
     then: Callable[[], bool | None] | None = None,
+    then_composes: bool = False,
     allow_screen_fallback: bool = True,
     notes_focus_identity: LibraryNotesFocusIdentity | None = None,
     deferred_guard: Callable[[], bool] | None = None,
@@ -725,6 +726,10 @@ def _sync_library_canvas(
             for another kind raises into the whole-screen fallback rather
             than silently dropping the follow-up. Returning ``False`` vetoes
             an explicitly supplied pre-detach Notes restore.
+        then_composes: Queue ``then`` ahead of a follow-up another sync has
+            already queued, not in its place (TASK-45086). For a ``then``
+            that may have nothing left to do when it runs, such as the armed
+            list entry's re-request, which is dead once the entry is disarmed.
 
         allow_screen_fallback: Whether a failed targeted update may request
             the legacy whole-screen recompose.
@@ -1145,8 +1150,11 @@ def _sync_library_canvas(
             # kind queues through, and COMPOSES rather than skipping so the
             # non-focus half of a default (the notes list's scroll offset)
             # still runs. An EXPLICIT ``then`` still supersedes, as it
-            # always did.
-            if then is None:
+            # always did -- unless its caller says it composes. TASK-45086:
+            # Media's armed-entry re-request replaced a page result's
+            # first-row restore, was disarmed before the repaint ended, and
+            # left focus on the pane grip Textual's reset had parked it on.
+            if then is None or then_composes:
                 follow_up_canvas.queue_default_after_recompose(follow_up)
             else:
                 follow_up_canvas.queue_after_recompose(follow_up)

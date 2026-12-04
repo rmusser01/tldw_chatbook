@@ -32,6 +32,7 @@ outside the lane.
 from __future__ import annotations
 
 import asyncio
+import sys
 
 import pytest
 from textual.containers import VerticalScroll
@@ -2105,3 +2106,228 @@ async def test_a_repaint_restores_a_focused_first_row_after_the_users_input(
             and not widget.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
         ]
         assert held, f"Textual's reset never landed on a held control: {landed!r}"
+
+
+# --- TASK-45086: a facet result that lands while the page repaint runs -------
+
+
+@pytest.mark.asyncio
+async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
+    monkeypatch,
+):
+    """TASK-45086: the page result's first-row restore survives a facet sync.
+
+    A return visit to Media focuses the retained first row at once. The page
+    result then repaints the canvas: the row is removed, Textual's reset parks
+    focus on the Library grip, and the page's own follow-up puts the row back
+    once the repaint ends. A facet result whose sync ran between that reset
+    and the grip's focus event found the entry still armed and queued its
+    re-request in place of that follow-up. The grip's event then disarmed the
+    entry (a row had landed, so it was no longer Textual's reset to wait out),
+    the re-request did nothing, and focus stayed on the grip: the three
+    resident-Media cases above failed that way under load. Forced here by
+    holding the facet result's sync until the reset has landed.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+
+        def on_first_row(route: str) -> bool:
+            focused = screen.focused
+            return (
+                getattr(focused, "id", None) == _FIRST_ROW[route]
+                and focused in screen.focus_chain
+            )
+
+        def put_focus_on_first_row(route: str) -> bool:
+            if on_first_row(route) and not screen._library_pending_list_entry_focus:
+                return True
+            for widget in screen.query(f"#{_FIRST_ROW[route]}"):
+                screen.set_focus(widget)
+            return False
+
+        for route in ("media", "notes"):
+            # Media is resident, and the user is on a Notes row, before the
+            # return visit under test.
+            screen.query_one(f"#library-row-browse-{route}").press()
+            for _ in range(2):  # again after a pause, should a late repaint move it
+                await _wait_for_condition(
+                    pilot,
+                    lambda route=route: put_focus_on_first_row(route),
+                    message=lambda route=route: f"setup {route}: {screen.focused!r}",
+                )
+                await pilot.pause(0.3)
+
+        browse = LibraryMediaBrowseController
+        sync, search = browse._sync, browse._search
+        reset_focus = type(screen)._reset_focus
+        release_page = asyncio.Event()
+        held_facet_syncs: list = []
+        reset_landed: list[None] = []
+        at_facet_sync: list[tuple] = []
+
+        def held_sync(self, focus_identity):
+            # Only the facet RESULT's sync, told by its caller, and only once.
+            if sys._getframe(1).f_code.co_name == "_load_facets" and not reset_landed:
+                held_facet_syncs.append(lambda: sync(self, focus_identity))
+                return
+            sync(self, focus_identity)
+
+        async def held_search(self, scope):
+            result = await search(self, scope)
+            await release_page.wait()
+            return result
+
+        def reset_then_facet_sync(self, widget, avoiding=None):
+            reset_focus(self, widget, avoiding)
+            landing = self.focused
+            if (
+                not release_page.is_set()
+                or not held_facet_syncs
+                or reset_landed
+                or landing is None
+                or landing is widget
+                or not landing.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            ):
+                return
+            reset_landed.append(None)
+
+            def run_held_facet_sync() -> None:
+                canvas = self.query_one("#library-media-canvas")
+                at_facet_sync.append(
+                    (
+                        self._library_pending_list_entry_focus,
+                        self.focused,
+                        canvas.recompose_in_flight,
+                    )
+                )
+                for held in held_facet_syncs:
+                    held()
+
+            # The loop's next pass, as a worker's result arrives: after the
+            # reset, before the grip's focus event has bubbled to the screen.
+            asyncio.get_running_loop().call_soon(run_held_facet_sync)
+
+        # A long window: the forced state needs the entry still armed, and a
+        # loaded host must not close its window first.
+        monkeypatch.setattr(
+            library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 30.0
+        )
+        monkeypatch.setattr(browse, "_sync", held_sync)
+        monkeypatch.setattr(browse, "_search", held_search)
+        monkeypatch.setattr(type(screen), "_reset_focus", reset_then_facet_sync)
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(held_facet_syncs)
+                and on_first_row("media")
+                and screen._library_entry_row_landed
+                and screen._library_pending_list_entry_focus
+                and _media_canvas_repainted(screen),
+                message=lambda: (
+                    "The return visit never held its retained first row with the "
+                    f"facet result in hand: focus on {screen.focused!r}, "
+                    f"armed {screen._library_pending_list_entry_focus}, "
+                    f"facet syncs held {len(held_facet_syncs)}"
+                ),
+            )
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(at_facet_sync),
+            message=lambda: (
+                "The page repaint's reset never landed on a pane grip: "
+                f"focus on {screen.focused!r}"
+            ),
+        )
+        armed, parked_on, repainting = at_facet_sync[0]
+        assert armed and repainting and parked_on.has_class(
+            LIBRARY_ADAPTIVE_READER_GRIP_CLASS
+        ), (
+            "The order was not forced: the facet sync ran with the entry armed "
+            f"{armed}, the canvas repainting {repainting}, focus on {parked_on!r}"
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: on_first_row("media")
+            and not screen._library_pending_list_entry_focus
+            and _media_canvas_repainted(screen),
+            message=lambda: (
+                f"The first row was never restored: focus on {screen.focused!r}"
+            ),
+        )
+        await pilot.pause(0.5)  # a late restore or repaint would show here
+        assert on_first_row("media"), repr(screen.focused)
+        # The entry's re-request still ran: only it releases this guard.
+        assert not screen._library_notes_restoring_focus
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sync", ["armed-entry", "own-control"])
+async def test_only_a_media_sync_with_its_own_control_replaces_a_queued_follow_up(
+    sync,
+):
+    """TASK-45086: which Media browse sync may replace a queued follow-up.
+
+    The armed list entry's re-request is dead once the entry is disarmed, so
+    its sync joins a follow-up another sync queued for the same repaint. A
+    sync that names a control of its own still replaces it, as an explicit
+    follow-up always has.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+
+        def settled() -> bool:
+            return (
+                getattr(screen.focused, "id", None) == _FIRST_ROW["media"]
+                and not screen._library_pending_list_entry_focus
+                and not screen._library_media_browse_controller.loading
+                and not screen._library_media_browse_controller.facet_loading
+                and _media_canvas_repainted(screen)
+            )
+
+        await _wait_for_condition(
+            pilot,
+            settled,
+            message=lambda: f"Media entry never settled: {screen.focused!r}",
+        )
+        canvas = screen.query_one("#library-media-canvas")
+        ran: list[str] = []
+        canvas.queue_after_recompose(lambda: ran.append("queued follow-up"))
+        if sync == "armed-entry":
+            screen._arm_library_list_entry_focus()
+            screen._sync_library_media_browse_state(None)
+        else:
+            screen._sync_library_media_browse_state("#library-media-next")
+        canvas.refresh(recompose=True)  # the repaint such a sync asks for
+        await _wait_for_condition(
+            pilot,
+            lambda: _media_canvas_repainted(screen),
+            message="The Media canvas never finished repainting.",
+        )
+        screen._disarm_library_list_entry_focus()
+        if sync == "armed-entry":
+            assert ran == ["queued follow-up"], ran
+            # The entry's re-request ran too: only it releases this guard.
+            assert not screen._library_notes_restoring_focus
+        else:
+            assert ran == [], ran
+        await _wait_for_condition(
+            pilot,
+            settled,
+            message=lambda: f"The repaint left focus on {screen.focused!r}",
+        )
