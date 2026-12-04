@@ -156,6 +156,13 @@ Criterion #3 stays open until the Agents and 680-file holders are shown in a sta
 - **M6: one owner for the repeat.** The trailing `signal.setitimer` in `pytest_exception_interact` is removed; `pytest_timeout_set_timer` owns the repeat, and the docstring says so.
 - **M7:** criterion #3 is unticked, with each holder marked proven or inferred (above).
 - **M1:** the two follow-ups are filed: TASK-43610 and TASK-43611.
+- **Verified after round 1:**
+  - The pin file and `test_private_profile_child_deadline.py`: 26 passed, 2 skipped.
+  - `Tests/Chat/test_hooks_v2_teardown.py` at `-n 4`, through conftest, default timeout: ended by itself in 810 s, where it took 1,075 s before M2.
+    - The backstop named `[size1-False]` and `[size1-True]` ("750s after its 300s timeout was first armed").
+    - 9 failed and 6 passed are printed, which is 7 distinct red nodes; the two backstopped ones are counted twice.
+  - `Tests/CI` at `-n 4`: 1 failed, 2322 passed, 2 skipped. The one failure is the base's own load-sensitive `test_ui_lane_hybrid` node.
+  - Preflight, `ruff_gate` and `ruff --select F` pass.
 
 **Proposed follow-ups** (filed).
 - **TASK-43611:** `HookEngine._drain`'s `self._native_commands.join_closed()` (`Agents/hooks_v2/engine.py:1323`) has no deadline, unlike every other wait in `_drain`. With `ConsoleRuntime._drain_ordinary_turns` catching `CancelledError`, a Console disposal that meets an open hooks_v2 native-command custody never returns. `test_mounted_stop_button_cancels_pending_stop_proposal` is red on dev and hits exactly this; the backstop now ends it by name instead of a 13 h stall. The fix is product custody (ADR-285/148), not a small one: give the wait a deadline or a retained-custody exit, or have the test release the custody it opens.
