@@ -10,7 +10,7 @@ from Tests.Subscriptions.test_article_listening_store import (
     records as _records_fixture,
     setup_store,
 )
-from Tests.Subscriptions.test_article_audio_assets import publish
+from Tests.Subscriptions.test_article_audio_assets import native_effects, publish
 from tldw_chatbook.Backup_Recovery.native_files import create_private_directory
 from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
 from tldw_chatbook.TTS.controlled_wav_playback import CompletionKind, PlaybackCompletion
@@ -127,6 +127,7 @@ async def test_restore_is_paused_and_server_cannot_read_local_item(records):
         await service.close()
 
 
+@native_effects
 @pytest.mark.asyncio
 @pytest.mark.parametrize("late", [False, True])
 async def test_pending_article_uses_legacy_tts_admission_and_long_asset_holder(
@@ -235,6 +236,7 @@ async def test_pending_article_uses_legacy_tts_admission_and_long_asset_holder(
         await tts.wait_closed()
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_interruption_checkpoints_queue_and_returns_after_natural_completion(
     records, tmp_path
@@ -331,6 +333,7 @@ async def started(output):
     return await asyncio.wait_for(output.started.get(), 6)
 
 
+@native_effects
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cutover", ["prepared", "denied", "granted"])
 async def test_unstarted_retirement_retains_run_holder_and_exact_grant(
@@ -401,6 +404,7 @@ async def test_unstarted_retirement_retains_run_holder_and_exact_grant(
         await started(output)
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_stop_waits_for_inflight_output_preparation_to_return_its_pins(
     records, tmp_path
@@ -438,6 +442,7 @@ async def test_stop_waits_for_inflight_output_preparation_to_return_its_pins(
         assert service.snapshot().phase == "paused"
 
 
+@native_effects
 @pytest.mark.asyncio
 @pytest.mark.parametrize("playing", [True, False])
 async def test_two_foregrounds_keep_original_bookmark_and_return_policy(
@@ -467,6 +472,7 @@ async def test_two_foregrounds_keep_original_bookmark_and_return_policy(
         assert records.get_item_status(1) == records.get_item_status(2) == "new"
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_stop_in_padding_exact_end_manual_resume_and_failure_do_not_return(
     records, tmp_path
@@ -490,6 +496,7 @@ async def test_stop_in_padding_exact_end_manual_resume_and_failure_do_not_return
         assert store.load_session().cursor == 0
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_policy_away_and_back_fences_physical_owner_and_adopts_saved_roles(
     records, tmp_path
@@ -515,6 +522,7 @@ async def test_policy_away_and_back_fences_physical_owner_and_adopts_saved_roles
         assert store.load_session().authority.policy_epoch == 9
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_foreground_survives_brief_delete_and_second_instance_cannot_mutate(
     records, tmp_path
@@ -552,6 +560,7 @@ async def test_foreground_survives_brief_delete_and_second_instance_cannot_mutat
         assert store.load_session().foreground.item_id is None
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_foreign_audio_transfer_commits_before_successor_gets_lease(
     records, tmp_path
@@ -599,6 +608,7 @@ def test_live_predecessor_refuses_and_dead_predecessor_waits_device_settle(recor
                 child.wait(10)
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_stopping_during_slow_admission_preserves_previous_queue(
     records, tmp_path
@@ -626,6 +636,7 @@ async def test_stopping_during_slow_admission_preserves_previous_queue(
         assert not output.runs
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_revision_targets_exact_service_even_for_equal_reopened_sqlite_revision(
     records, tmp_path
@@ -651,6 +662,7 @@ async def test_revision_targets_exact_service_even_for_equal_reopened_sqlite_rev
             await other.close()
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_clock_coalescing_and_exact_terminal_flush(records, tmp_path):
     async with saved_service(records, tmp_path / "root") as (service, store, _, output):
@@ -673,6 +685,7 @@ async def test_clock_coalescing_and_exact_terminal_flush(records, tmp_path):
         assert store.load_session().queue[0].bookmark.frame == 150
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_rendered_skip_cannot_advance_the_next_entry_but_session_stop_can(
     records, tmp_path
@@ -689,6 +702,7 @@ async def test_rendered_skip_cannot_advance_the_next_entry_but_session_stop_can(
         assert second.completion.done() and service.snapshot().phase == "paused"
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_large_selection_validates_replacement_and_replay_resets_bookmarks(
     records, tmp_path
@@ -765,6 +779,7 @@ async def test_large_selection_validates_replacement_and_replay_resets_bookmarks
         await service.close()
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_policy_revoked_during_foreground_transfer_still_flushes_original_owner(
     records, tmp_path
@@ -843,6 +858,7 @@ def test_fresh_destructive_delete_and_prune_refuse_a_live_predecessor(
             child.wait(10)
 
 
+@native_effects
 @pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["stop", "clear"])
 async def test_selected_command_outlives_cancelled_observer(
@@ -891,6 +907,7 @@ async def test_selected_command_outlives_cancelled_observer(
             assert service.snapshot().phase == "empty" and store.load_session() is None
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_cancelled_tentative_replacement_preserves_old_and_newer_intents(
     records, tmp_path
@@ -926,6 +943,7 @@ async def test_cancelled_tentative_replacement_preserves_old_and_newer_intents(
         await started(output)
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_delete_cannot_reauthorize_after_away_and_back_during_retirement(
     records, tmp_path
@@ -965,6 +983,7 @@ async def test_delete_cannot_reauthorize_after_away_and_back_during_retirement(
         assert records.get_item_status(2) == "new"
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_paused_skip_completes_suffix_and_restored_brief_guidance(
     records, tmp_path
@@ -1025,6 +1044,7 @@ async def test_paused_skip_completes_suffix_and_restored_brief_guidance(
         await service.close()
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_restored_brief_guidance_preserves_resume_and_foreground(
     records, tmp_path
@@ -1194,6 +1214,7 @@ def test_actual_preparation_refusal_retains_private_owner(records, tmp_path, fai
         child.close()
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_abandoned_old_admission_cannot_report_failure_on_newer_selection(
     records, tmp_path
@@ -1247,6 +1268,7 @@ async def test_abandoned_old_admission_cannot_report_failure_on_newer_selection(
         )
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_cancellation_after_selection_publishes_replacement_and_serializes_stop(
     records, tmp_path, monkeypatch
@@ -1291,6 +1313,7 @@ async def test_cancellation_after_selection_publishes_replacement_and_serializes
         await started(output)
 
 
+@native_effects
 @pytest.mark.asyncio
 async def test_delete_observes_original_authority_inside_sqlite_commit(
     records, tmp_path, monkeypatch
@@ -1323,6 +1346,7 @@ async def test_delete_observes_original_authority_inside_sqlite_commit(
         assert records.get_item_status(1) == "new"
 
 
+@native_effects
 @pytest.mark.asyncio
 @pytest.mark.parametrize("survivor", ["older", "none", "newer"])
 async def test_empty_admission_releases_only_its_own_holder(
@@ -1452,4 +1476,116 @@ async def test_empty_admission_releases_only_its_own_holder(
         for gate in finish_voice:
             gate.set()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_clears_audio_when_releasing_empty_holder(records, tmp_path):
+    _, binding, store, voice = setup_store(records)
+    root = tmp_path / "profile"
+    create_private_directory(root)
+    candidate = prepare(store, binding[0], voice, brief=True)
+    store.replace_session(candidate, expected_revision=None)
+
+    class FakeAudio:
+        def __init__(self):
+            self.settled = 0
+
+        def revoke(self):
+            return True
+
+        async def settle(self):
+            self.settled += 1
+
+    service = service_type()(
+        store,
+        root,
+        freeze_voice=AsyncMock(return_value=voice),
+        authorize=lambda: binding[0],
+    )
+    try:
+        await service.restore()
+        assert service._holder is not None
+        fake_audio = FakeAudio()
+        service._audio = fake_audio
+        assert await service.delete_brief(1)
+        assert service._session is None
+        assert service._holder is None
+        assert service._audio is None
+        assert fake_audio.settled >= 1
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_releases_holder_on_remove_failure_when_no_session(
+    records, tmp_path, monkeypatch
+):
+    _, binding, store, voice = setup_store(records)
+    root = tmp_path / "profile"
+    create_private_directory(root)
+
+    def boom(item_id, *, lease=None):
+        raise RuntimeError("synthetic delete failure")
+
+    monkeypatch.setattr(records, "delete_article", boom)
+    service = service_type()(
+        store,
+        root,
+        freeze_voice=AsyncMock(return_value=voice),
+        authorize=lambda: binding[0],
+    )
+    try:
+        with pytest.raises(RuntimeError, match="synthetic delete failure"):
+            await service.delete_article(1)
+        assert service._holder is None
+        with store.session_lease(root):
+            pass
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_maintenance_pause_blocks_restore_and_requiesces_mid_settle(
+    records, tmp_path, monkeypatch
+):
+    _, binding, store, voice = setup_store(records)
+    root = tmp_path / "profile"
+    create_private_directory(root)
+    store.replace_session(
+        prepare(store, binding[0], voice), expected_revision=None
+    )
+    service = service_type()(
+        store,
+        root,
+        freeze_voice=AsyncMock(return_value=voice),
+        authorize=lambda: binding[0],
+    )
+    try:
+        service._maintenance_close_admission()
+        await service.restore()
+        assert await service._maintenance_drain(time.monotonic() + 5)
+        assert service._holder is None
+
+        service._maintenance_resume()
+        await service.restore()
+        assert service._holder is not None
+
+        original_load = store.load_session
+        triggered = False
+        loop = asyncio.get_running_loop()
+
+        def load_and_pause():
+            nonlocal triggered
+            result = original_load()
+            if not triggered:
+                triggered = True
+                loop.call_soon_threadsafe(service._maintenance_close_admission)
+            return result
+
+        monkeypatch.setattr(store, "load_session", load_and_pause)
+        service.policy_changed()
+        assert await service._maintenance_drain(time.monotonic() + 5)
+        assert service._holder is None
+    finally:
         await service.close()

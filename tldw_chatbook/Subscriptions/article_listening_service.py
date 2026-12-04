@@ -393,9 +393,11 @@ class ArticleListeningService:
 
     async def restore(self) -> None:
         """Read the installed session without acquiring speech or starting output."""
-        if self._closed:
+        if self._closed or self._paused_for_maintenance:
             return
         async with self._command:
+            if self._closed or self._paused_for_maintenance:
+                return
             self._restored = True
             try:
                 self._authorize()
@@ -409,9 +411,16 @@ class ArticleListeningService:
                 self._error = None
                 self._ownership_error = False
                 if self._session is not None:
+                    if self._closed or self._paused_for_maintenance:
+                        return
                     await self._take_holder()
+                    if self._closed or self._paused_for_maintenance:
+                        await self._release_holder()
+                        return
                     self._session = await asyncio.to_thread(self.store.load_session)
                     self._phase = self._session.transport if self._session else "empty"
+                    if self._session is None and self._empty_holder_owner is None:
+                        await self._release_holder()
             except Exception as error:
                 self._error = _reason(error)
                 self._ownership_error = True
@@ -1219,14 +1228,20 @@ class ArticleListeningService:
                 self._retiring_task = self._retain(self._settle_policy())
 
     async def _settle_policy(self):
-        await self._quiesce()
-        if (
-            self._restored
-            and self._visible
-            and not self._closed
-            and not self._paused_for_maintenance
-        ):
-            await self.restore()
+        while True:
+            epoch = self._epoch
+            await self._quiesce()
+            if self._epoch != epoch:
+                continue
+            if (
+                self._restored
+                and self._visible
+                and not self._closed
+                and not self._paused_for_maintenance
+            ):
+                await self.restore()
+            if self._epoch == epoch:
+                break
 
     def _maintenance_close_admission(self):
         self._paused_for_maintenance = True
@@ -1268,67 +1283,72 @@ class ArticleListeningService:
         if database is not None and database is not self.store.db:
             raise ListeningConflict("listening_database_changed")
         await self._take_holder()
-        db = self.store.db
-        if self._session is None:
-            self._session = await asyncio.to_thread(self.store.load_session)
-        s = self._session
-        entries = (*s.queue, *((s.foreground,) if s.foreground else ())) if s else ()
-        affected = any(
-            (kind == "source" and e.source_id == ident)
-            or (kind == "item" and e.item_id == ident)
-            for e in entries
-        )
-        if s and s.brief_id is not None:
-            if kind == "brief":
-                affected = s.brief_id == ident
-            elif kind == "watchlist":
-
-                def owns_brief():
-                    with db.artifact_read_snapshot() as c:
-                        return (
-                            c.execute(
-                                "SELECT 1 FROM briefings WHERE id=? AND watchlist_id=?",
-                                (s.brief_id, ident),
-                            ).fetchone()
-                            is not None
-                        )
-
-                affected = await asyncio.to_thread(owns_brief)
-        if affected:
-            await self._halt()
-            if self._audio:
-                await self._audio.settle()
-        method = (
-            bundle.delete
-            if bundle
-            else {
-                "source": db.delete_subscription,
-                "item": db.delete_article,
-                "brief": db.delete_brief,
-            }[kind]
-        )
-
-        def remove():
-            # Acquire the SQLite write lock before selecting a destructive
-            # action. An epoch change before publication rolls it back.
-            with db.destructive_transaction(lease=self._holder):
-                if self._authorize() != authority:
-                    raise ListeningConflict("listening_authority_changed")
-                result = method(ident, lease=self._holder)
-                if self._authorize() != authority:
-                    raise ListeningConflict("listening_authority_changed")
-                return result
-
-        result = await asyncio.to_thread(remove)
-        if affected:
-            self._session = await asyncio.to_thread(self.store.load_session)
-            self._phase = self._session.transport if self._session else "empty"
-            from .article_audio_assets import ArticleAudioAssets
-
-            assets = ArticleAudioAssets(
-                self.store, profile_data_root=self.root, lease=self._holder
+        try:
+            db = self.store.db
+            if self._session is None:
+                self._session = await asyncio.to_thread(self.store.load_session)
+            s = self._session
+            entries = (*s.queue, *((s.foreground,) if s.foreground else ())) if s else ()
+            affected = any(
+                (kind == "source" and e.source_id == ident)
+                or (kind == "item" and e.item_id == ident)
+                for e in entries
             )
-            await asyncio.to_thread(assets.reconcile)
-        if self._session is None and self._empty_holder_owner is None:
-            await self._release_holder()
-        return result
+            if s and s.brief_id is not None:
+                if kind == "brief":
+                    affected = s.brief_id == ident
+                elif kind == "watchlist":
+
+                    def owns_brief():
+                        with db.artifact_read_snapshot() as c:
+                            return (
+                                c.execute(
+                                    "SELECT 1 FROM briefings WHERE id=? AND watchlist_id=?",
+                                    (s.brief_id, ident),
+                                ).fetchone()
+                                is not None
+                            )
+
+                    affected = await asyncio.to_thread(owns_brief)
+            if affected:
+                await self._halt()
+                if self._audio:
+                    await self._audio.settle()
+            method = (
+                bundle.delete
+                if bundle
+                else {
+                    "source": db.delete_subscription,
+                    "item": db.delete_article,
+                    "brief": db.delete_brief,
+                }[kind]
+            )
+
+            def remove():
+                # Acquire the SQLite write lock before selecting a destructive
+                # action. An epoch change before publication rolls it back.
+                with db.destructive_transaction(lease=self._holder):
+                    if self._authorize() != authority:
+                        raise ListeningConflict("listening_authority_changed")
+                    result = method(ident, lease=self._holder)
+                    if self._authorize() != authority:
+                        raise ListeningConflict("listening_authority_changed")
+                    return result
+
+            result = await asyncio.to_thread(remove)
+            if affected:
+                self._session = await asyncio.to_thread(self.store.load_session)
+                self._phase = self._session.transport if self._session else "empty"
+                from .article_audio_assets import ArticleAudioAssets
+
+                assets = ArticleAudioAssets(
+                    self.store, profile_data_root=self.root, lease=self._holder
+                )
+                await asyncio.to_thread(assets.reconcile)
+            return result
+        finally:
+            if self._session is None and self._empty_holder_owner is None:
+                if self._audio is not None:
+                    await self._audio.settle()
+                    self._audio = None
+                await self._release_holder()

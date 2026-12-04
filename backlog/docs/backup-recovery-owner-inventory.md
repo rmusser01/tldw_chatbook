@@ -668,11 +668,13 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Subscriptions/article_audio_assets.py | _leaf | open | 1 | qualified | subscriptions.assets, exact private member opened relative to the pinned article directory |
 | tldw_chatbook/Subscriptions/article_listening_audio.py | ArticleWavAssembly._normalize | open | 1 | memory | in-memory-BytesIO-wave-decode; no-independent-file |
 | tldw_chatbook/Subscriptions/article_listening_audio.py | ArticleWavAssembly.append | write | 1 | memory | in-memory-BytesIO-chunk-buffer; no-independent-file |
+| tldw_chatbook/Subscriptions/article_listening_lease.py | ListeningLease.seal_predecessor | write | 1 | process_artifact | subscriptions.assets, writes predecessor receipt into device-local listening lock |
 | tldw_chatbook/Subscriptions/article_listening_lease.py | hold_listening | create_private_file | 1 | process_artifact | subscriptions.assets, device-local stable lock beside the canonical DB, excluded from capture |
 | tldw_chatbook/Subscriptions/article_listening_lease.py | hold_listening | open | 1 | process_artifact | subscriptions.assets, existing stable native lock under the installed listening producer |
 | tldw_chatbook/Subscriptions/briefing_export.py | _copy_episode_audio_file | open | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Subscriptions/briefing_export.py | _write_feed_xml_atomically | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Subscriptions/briefing_export.py | _write_feed_xml_atomically | write | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Subscriptions/recovery.py | _inspect_local_companion | open | 1 | process_artifact | subscriptions.assets, validates bounded private predecessor receipt under installed listening producer |
 | tldw_chatbook/Subscriptions/site_config_manager.py | SiteConfigManager.export_configs | write_text | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Sync_Interop/notes_mirror.py | NotesMirror.__init__ | connect_private_sqlite | 1 | memory | dormant-default-memory-no-installed-callers |
 | tldw_chatbook/Sync_Interop/sync_state_repository.py | SyncStateRepository | inherits:BaseDB | 1 | qualified | runtime.sync_state |
