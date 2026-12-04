@@ -9,7 +9,11 @@ from threading import Event
 import pytest
 import toml
 
-from Tests.Subscriptions.test_article_listening_store import prepare, setup_store
+from Tests.Subscriptions.test_article_listening_store import (
+    prepare,
+    records,  # noqa: F401 -- pytest fixture
+    setup_store,
+)
 from tldw_chatbook.Backup_Recovery.models import DISCOVERY_CONTEXT_KEY, DiscoveryContext
 from tldw_chatbook.Backup_Recovery.native_files import (
     create_private_directory,
@@ -18,8 +22,6 @@ from tldw_chatbook.Backup_Recovery.native_files import (
 from tldw_chatbook.Backup_Recovery.storage_admission import _preview_reads
 from tldw_chatbook.DB.recovery_operations import recovery_adapters as database_adapters
 from tldw_chatbook.Subscriptions.recovery import recovery_adapters as asset_adapters
-
-pytest_plugins = ["Tests.Subscriptions.test_article_listening_store"]
 
 
 def owners(records):

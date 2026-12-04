@@ -503,7 +503,7 @@ class ArticleAudioAssets:
                     for r in rows
                     if r["status"] in ("missing", "ready") and not r["referenced"]
                 ),
-                key=lambda r: (r["last_used"], r["generation"]),
+                key=lambda r: (r["last_used"] or 0, r["generation"]),
                 reverse=True,
             )
             total = 0
@@ -518,7 +518,7 @@ class ArticleAudioAssets:
                 except (OSError, ArticleAudioError):
                     receipt.retry += 1
                     continue
-                expired = now - row["last_used"] >= UNREFERENCED_TTL
+                expired = now - (row["last_used"] or 0) >= UNREFERENCED_TTL
                 if not expired:
                     total += size
                     over_limit = total > MAX_UNREFERENCED_BYTES

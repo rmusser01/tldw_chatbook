@@ -565,7 +565,7 @@ def test_repaired77_catalog_admits_only_its_exact_stamp(
     if subscriptions:
         from Tests.DB.historical_subscriptions import historical_database
 
-        historical_database(path, source_index=False)
+        historical_database(path, version=2, source_index=False)
     # This control remains about the independently frozen historical v77 shape.
     monkeypatch.setattr(CharactersRAGDB, "_CURRENT_SCHEMA_VERSION", 77)
     db = CharactersRAGDB(path, client_id="repaired-stamp")
