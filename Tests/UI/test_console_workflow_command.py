@@ -258,13 +258,19 @@ async def mounted_workflow(tmp_path, mode):
             return
         # Resume reconciles against the registry, so activate the rig's workspace.
         rig.service.persistence.workspace_registry.set_active_workspace("w")
+        if mode == "detach":
+            other = rig.store.create_session(workspace_id="w", activate=False)
         async with host.run_test(
             size=(80, 24) if mode == "navigation" else (140, 42)
         ) as pilot:
             console = host.screen
             await pilot.pause()
             assert console._console_runtime() is rig.runtime
-            owner = next(s for s in rig.store.sessions() if s.workspace_id == "w")
+            owner = next(
+                s
+                for s in rig.store.sessions()
+                if s.persisted_conversation_id == rig.workflow.request.conversation_id
+            )
             await wait_until(
                 pilot, lambda: bool(console.query("#console-session-tab-" + owner.id))
             )
@@ -408,6 +414,9 @@ async def mounted_workflow(tmp_path, mode):
             if mode == "command":
                 assert rig.store.pending_attachments(owner.id) == [attachment]
                 modal = host.screen
+                await wait_until(
+                    pilot, lambda: bool(modal.query("#workflow-limit-generations"))
+                )
                 modal.query_one("#workflow-objective", TextArea).load_text(
                     "Check settings without launching"
                 )
@@ -613,7 +622,6 @@ async def mounted_workflow(tmp_path, mode):
                     await pilot.press("escape")
                     await wait_until(pilot, lambda: host.screen is console)
                     assert status._unsubscribe is None
-                    other = next(s for s in rig.store.sessions() if s is not owner)
                     await click(pilot, "#console-session-tab-" + other.id)
                     await wait_until(
                         pilot, lambda: rig.store.active_session_id == other.id
@@ -904,10 +912,12 @@ async def mounted_workflow(tmp_path, mode):
                 await wait_until(
                     pilot, lambda: bool(host.screen.query("#workflow-history"))
                 )
+                open_button = host.screen.query_one("#workflow-open", Button)
+                await wait_until(pilot, lambda: not open_button.disabled)
                 capture("history")
                 select = host.screen.query_one("#workflow-saved", Select)
                 assert select.value == workflow_id
-                host.screen.query_one("#workflow-open", Button).focus()
+                open_button.focus()
                 await pilot.press("enter")
                 await wait_until(
                     pilot,

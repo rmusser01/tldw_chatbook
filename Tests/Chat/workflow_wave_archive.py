@@ -116,7 +116,8 @@ def restore_and_rebackup(original):
     )
     restore = restore.replace(
         "'agents.history':'tool_sandbox'",
-        "'workspaces.change_tracking':'change_review','tokenizers.custom':'tokenizers','agents.history':'tool_sandbox'",
+        "'workspaces.change_tracking':'change_review','tokenizers.custom':'tokenizers',"
+        "'rag.definitions':'rag_profiles','agents.history':'tool_sandbox'",
     )
     restore = restore.replace(
         "mapping[f'profile:{profile}:paths.data_dir']",
