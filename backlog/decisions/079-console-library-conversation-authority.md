@@ -238,16 +238,19 @@ its single write, `accepted -> dispatch_started`, but makes it at provider
 entry on both paths (2026-12-03, TASK-33621.223): the agent path used to write
 it before its worker existed, so a trace refusal left no card and a crash
 there reopened as Retry anyway. Its start is fenced like a rebuilt one (below);
-a held press that ends before its request goes out (its task is cancelled)
-keeps its card with Retry response, and a start whose own write fails refuses
-itself, so the card comes back as it was. A held press that ends (cancelled or
-Stopped) while its own write is in flight first waits for that write; its
-card then follows what the write left: Retry response if it did not commit,
-Retry anyway if it did (the conservative record), and the request never goes
-out after the press ended (review round 3). A refused held start leaves its call
-`dispatch_unknown`; the next held press may proceed over it, on the agent path
-too, under owner decision 11's rule for a held Retry response (the agent's
-first call carries the held mark).
+a held press that ends before its request goes out keeps a card, and a start
+whose own write fails refuses itself, so the card comes back as it was. A held
+press that ends while its own write is in flight first waits for that write,
+however long its thread takes (it never races a committing write; the plain
+path already waited so), and the request never goes out after the press ended
+(review round 3). A cancelled press's card then follows what the write left:
+Retry response if it did not commit, Retry anyway if it did (the conservative
+record). A Stop does the same on the plain path when the write did not commit
+and on the agent path when it did; otherwise the Stop settles the turn as
+stopped, with no card, and the next message goes out (review round 4). A
+refused held start leaves its call `dispatch_unknown`; the next held press may
+proceed over it, on the agent path too, under owner decision 11's rule for a
+held Retry response (the agent's first call carries the held mark).
 
 The start names its own press's attempt, and the store and the repository
 refuse it unless the checkpoint is still `accepted` with that attempt. Every
