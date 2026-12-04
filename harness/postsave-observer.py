@@ -86,6 +86,10 @@ EXTRA["DB/private_sqlite_process.py"].update({"HelperLease.initial_response", "H
 EXTRA["DB/private_sqlite.py"] = {"prepare_in_helper", "_helper_result", "_owned_helper", "verify_expected_named_identity", "_prepare_source_artifacts"}
 EXTRA["DB/private_sqlite_protocol.py"] = {"PrepareResult.from_payload", "FileIdentity.from_payload", "FileIdentity.__post_init__", "FileIdentity.to_payload", "validate_payload", "encode_frame", "read_frame_from", "_check_nesting"}
 
+BADGE_LINES = {('tldw_chatbook/UI/Console_Modules/agent.py', 'ConsoleAgentController._console_subagent_counts_for_rows'): (2928, 2945, 2961, 2969, 2984, 2991), ('tldw_chatbook/UI/Console_Modules/agent.py', 'ConsoleAgentController._renew_due_subagent_counts'): (3039,), ('tldw_chatbook/UI/Console_Modules/agent.py', 'ConsoleAgentController._load_subagent_counts'): (3396, 3408, 3422, 3425, 3427, 3434, 3440, 3451, 3453, 3454, 3456), ('tldw_chatbook/DB/AgentRuns_DB.py', 'AgentRunsDB.count_subagents_by_conversation'): (3586, 3588, 3595)}
+EXTRA.setdefault('UI/Console_Modules/agent.py', set()).update(('ConsoleAgentController._console_subagent_counts_for_rows', 'ConsoleAgentController._renew_due_subagent_counts', 'ConsoleAgentController._load_subagent_counts'))
+EXTRA.setdefault('DB/AgentRuns_DB.py', set()).update(('AgentRunsDB.count_subagents_by_conversation',))
+
 from importlib.util import find_spec
 
 TEXTUAL_ROOT = Path(find_spec('textual').origin).parent
@@ -110,6 +114,8 @@ class Observer:
         self.permission_thread = None
         self.tool = next(i for i in (3, 4, 5) if sys.monitoring.get_tool(i) is None)
         self.callbacks = {}
+        self.badge_lines = {}
+        self.badge_clock = {}
 
     def selected(self, code):
         prefix = str(self.root / "tldw_chatbook") + "/"
@@ -169,7 +175,7 @@ class Observer:
             event = "durable_commit_succeeded"
         if not self.active:
             return
-        if filename == "console_provider_gateway.py" and current_line == 3635:
+        if filename == "console_provider_gateway.py" and current_line == 3640:
             self.active = False
             event = "trace_reservation_entered"
         if event == 'start' and code.co_qualname == 'ConsoleChatController._hook_admission_reason':
@@ -204,9 +210,20 @@ class Observer:
                     mask |= events.CALL | events.C_RETURN | events.C_RAISE
                 if code.co_qualname in HOOK_LINES | UI_LINES or code.co_name in {"prepare_console_tools", "run_preparation_read", "invoke", "refresh_presentation_if_scope_changed", "refresh_if_scope_changed"}:
                     mask |= events.LINE
+                locations = BADGE_LINES.get((self.code_paths.get(code.co_filename), code.co_qualname))
+                if locations is not None:
+                    assert not mask & events.LINE
+                    self.badge_lines[code] = locations
+                    mask |= events.LINE
+                    if code.co_qualname == "ConsoleAgentController._console_subagent_counts_for_rows":
+                        self.badge_clock[code] = {i for start, end, n in code.co_lines() if n == 2982 for i in range(start, end, 2)}
+                        mask |= events.CALL
                 monitor.set_local_events(self.tool, code, mask)
             self.record(code, "start")
         def line(code, lineno):
+            selected = self.badge_lines.get(code)
+            if selected is not None and lineno not in selected:
+                return monitor.DISABLE
             self.record(code, "line", lineno)
         def returned(code, offset, value):
             self.record(code, "return")
@@ -225,6 +242,9 @@ class Observer:
             if name in {'stat', 'lstat', 'statvfs', 'RLock.__enter__', 'RLock.__exit__', 'RLock.acquire', 'RLock.release', 'lock.acquire', 'lock.release', 'flock', 'lockf'} and threading.get_ident() == self.permission_thread:
                 self.record(code, event, callee=name)
         def native_start(code, offset, callee, unused_argument):
+            if callee is time.monotonic and offset in self.badge_clock.get(code, ()):
+                self.record(code, "line", 2982, callee="monotonic")
+                return
             native_event(code, 'start', callee)
         def native_return(code, offset, callee, unused_argument):
             native_event(code, 'return', callee)
@@ -243,5 +263,5 @@ class Observer:
         for event in self.callbacks:
             monitor.register_callback(self.tool, event, None)
         monitor.free_tool_id(self.tool)
-        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
+        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; fixed subagent badge schedule, clock and landing positions; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
         assert not self.overflow, "profile overflow; do not qualify truncated data"
