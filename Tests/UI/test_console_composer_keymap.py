@@ -112,13 +112,23 @@ async def test_ctrl_w_deletes_the_word_left_of_the_caret():
         assert composer.cursor_index == len("hello ")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_ctrl_u_clears_the_whole_draft():
-    """ADR-375 (F-09): at the end of a single-line draft, line-start kill clears to 0."""
+async def test_ctrl_u_deletes_current_line_start_while_preserving_tail():
+    """ADR-375 (F-09): Ctrl+U deletes to current logical line start, preserving tail."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot, "throw me away")
+        composer.position_cursor_from_display_index(len("throw "))
+        await pilot.pause()
 
+        await pilot.press("ctrl+u")
+        await pilot.pause()
+
+        assert composer.draft_text() == "me away"
+        assert composer.cursor_index == 0
+
+        composer.move_cursor_end()
         await pilot.press("ctrl+u")
         await pilot.pause()
 
@@ -128,7 +138,7 @@ async def test_ctrl_u_clears_the_whole_draft():
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_ctrl_c_clears_an_unselected_focused_draft_and_is_undoable():
+async def test_ctrl_c_preserves_unselected_focused_draft_and_ctrl_shift_backspace_clears_undoably():
     """ADR-375 (F-09, amending ADR-299): unselected Ctrl+C keeps the draft; Ctrl+Shift+Backspace clears it."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
@@ -154,7 +164,9 @@ async def test_ctrl_c_clears_an_unselected_focused_draft_and_is_undoable():
 
 
 @pytest.mark.unit
-def test_ctrl_c_handler_records_history_and_posts_draft_changed(monkeypatch):
+def test_ctrl_shift_backspace_handler_records_history_and_posts_draft_changed(
+    monkeypatch,
+):
     """ADR-375 (F-09): unselected Ctrl+C consumes cleanly without clearing; Ctrl+Shift+Backspace records undo."""
     composer = ConsoleComposerBar()
     composer.load_draft("throw me away")
@@ -361,6 +373,7 @@ async def test_an_edit_key_reaches_the_composer_while_nothing_is_focused():
         assert composer.cursor_index == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_ctrl_c_does_not_clear_the_draft_while_nothing_is_focused():
     _, host = _ready_host()
@@ -492,3 +505,33 @@ def test_ctrl_u_handles_collapsed_paste_segments_safely():
     assert composer.undo() is True
     assert composer.draft_text() == f"line0\n{pasted} tail"
     assert composer.cursor_index == caret_pos
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_ctrl_c_passes_through_to_screen_copy_when_screen_text_is_selected(
+    monkeypatch,
+):
+    """ADR-375 (F-09): focused unselected Ctrl+C passes through to Screen.copy_text."""
+    _, host = _ready_host()
+    copied: list[str] = []
+    notices: list[tuple[str, str]] = []
+    monkeypatch.setattr(host, "copy_to_clipboard", copied.append)
+    monkeypatch.setattr(
+        host,
+        "notify",
+        lambda msg, **kw: notices.append((str(msg), str(kw.get("severity", "")))),
+    )
+    async with host.run_test(size=APP_SIZE) as pilot:
+        composer = await _focused_composer(host, pilot, "keep my draft")
+        console = host.screen_stack[-1]
+        monkeypatch.setattr(console, "get_selected_text", lambda: "transcript snippet")
+        assert composer.has_full_draft_selection() is False
+
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+
+        assert copied == ["transcript snippet"]
+        assert composer.draft_text() == "keep my draft"
+        assert composer.cursor_index == len("keep my draft")
+        assert not any("Select text to copy." in msg for msg, _ in notices), notices

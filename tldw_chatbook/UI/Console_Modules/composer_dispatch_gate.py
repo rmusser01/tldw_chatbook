@@ -8,6 +8,7 @@ import re
 from typing import Any, Literal
 
 from rich.cells import cell_len
+from textual.app import ScreenStackError
 from textual.color import Color
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
@@ -1128,6 +1129,22 @@ def composer_delete_to_line_start(composer: Any) -> bool:
     return True
 
 
+def _has_screen_text_selection(composer: Any) -> bool:
+    """Return True when the mounted screen holds a non-empty text selection."""
+    try:
+        screen = composer.screen
+    except (NoScreen, NoActiveAppError, ScreenStackError, AttributeError):
+        return False
+    get_selected_text = getattr(screen, "get_selected_text", None)
+    if not callable(get_selected_text):
+        return False
+    try:
+        selected = get_selected_text()
+    except (NoActiveAppError, ScreenStackError):
+        return False
+    return isinstance(selected, str) and bool(selected)
+
+
 def handle_composer_cua_clear_key(composer: Any, event: Any) -> bool:
     """Handle ADR-375 (F-09) safe Ctrl+C, Ctrl+Shift+Backspace, and line-start Ctrl+U."""
     if event.key == "ctrl+u":
@@ -1150,6 +1167,8 @@ def handle_composer_cua_clear_key(composer: Any, event: Any) -> bool:
         and not composer.has_full_draft_selection()
         and composer._draft_selection_range is None
     ):
+        if _has_screen_text_selection(composer):
+            return False
         safe_composer_notify(composer, "Select text to copy.")
         event.stop()
         event.prevent_default()
