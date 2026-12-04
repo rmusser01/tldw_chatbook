@@ -18,6 +18,7 @@ from tldw_chatbook.Agents.mcp_tool_provider import (
 )
 from tldw_chatbook.Agents.run_context import use_run_id, use_tool_call_id
 from tldw_chatbook.app_served import _served_relay_decide
+from Tests.Chat.console_controller_factory import bind_app
 
 running_loop = mcp_helpers.running_loop
 pytestmark = pytest.mark.bootstrap_profile
@@ -291,7 +292,7 @@ async def test_phone_settlement_retires_staged_desktop_choices_and_queued_apply(
     client = FakeRelayClient()
     publisher = ServedRelayPublisher(client)
     publisher.attach()
-    controller.app = app
+    bind_app(controller, app)
     controller.set_pending_approval = wrap_pending_approval_hook(publisher, app.show)
     controller.mcp_approval_timeout_seconds = lambda: 10.0
     tasks = []

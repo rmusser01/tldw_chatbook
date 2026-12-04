@@ -177,3 +177,78 @@ def test_modelstudio_blocks_returned_image_url_off_the_configured_host(monkeypat
     )
     with pytest.raises(ImageGenerationError):
         m.ModelStudioImageAdapter().generate(req)
+
+
+@pytest.mark.parametrize("kind", ["download", "ambiguous", "unsupported"])
+def test_auto_fallback_only_after_unambiguous_sync_rejection(kind, monkeypatch):
+    import httpx
+    from tldw_chatbook.Image_Generation.adapters import modelstudio_image_adapter as m
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "k")
+    req = ImageGenRequest(
+        backend="modelstudio",
+        prompt="orchid",
+        negative_prompt=None,
+        width=None,
+        height=None,
+        steps=None,
+        cfg_scale=None,
+        seed=None,
+        sampler=None,
+        model="qwen-image",
+        format="png",
+        extra_params={"mode": "auto"},
+        reference_image=None,
+    )
+    adapter = m.ModelStudioImageAdapter()
+    calls = []
+
+    def submit(method, url, **kwargs):
+        calls.append(url)
+        if kind == "ambiguous":
+            raise httpx.ReadTimeout("lost response")
+        if kind == "unsupported":
+            request = httpx.Request("POST", url)
+            raise httpx.HTTPStatusError(
+                "method not supported",
+                request=request,
+                response=httpx.Response(405, request=request),
+            )
+        return {
+            "output": {
+                "choices": [
+                    {
+                        "message": {
+                            "content": [
+                                {"image": "https://image.aliyuncs.com/completed.png"}
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+
+    monkeypatch.setattr(adapter, "_is_allowed_remote_image_url", lambda *a, **kw: True)
+    monkeypatch.setattr(m, "fetch_json", submit)
+    monkeypatch.setattr(
+        m,
+        "fetch_image_bytes",
+        lambda *a, **k: (_ for _ in ()).throw(
+            m.ImageGenerationError("download unavailable")
+        ),
+    )
+    async_calls = []
+
+    def async_generation(request):
+        async_calls.append(request)
+        return b"verified", "image/png"
+
+    monkeypatch.setattr(adapter, "_generate_async", async_generation)
+    monkeypatch.setattr(adapter, "_finalize_result", lambda *args: args[0])
+    if kind == "unsupported":
+        assert adapter.generate(req) == b"verified"
+    else:
+        with pytest.raises(m.ImageGenerationError):
+            adapter.generate(req)
+    assert len(calls) == 1
+    assert len(async_calls) == int(kind == "unsupported")

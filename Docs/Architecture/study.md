@@ -34,6 +34,8 @@ SRS fields on `flashcards`: `interval` (days), `repetitions`, `ease_factor` (def
 4. `update_flashcard_review` applies textbook SM-2 (rating < 3 resets repetitions; else 1/6/interval×ease; ease updated with the standard formula floored at 1.3; `next_review = now + interval`) and appends history. Server mode returns a durable review-session id; local reviews create none.
 5. Deck changes and refreshes share one exclusive group so list rebuilds never interleave.
 
+The exported server Study service maps document generation, status and cancellation, document listing and retrieval, prompt settings, bulk jobs and statistics to the typed chat-document API. The Study Guides pane retains its existing availability display.
+
 ## Entry points (dataflow)
 
 - **Library**: the Study rail section rows (keeping their legacy `create-*` deep-link ids) open the staging canvas → `app.open_study_screen(scope_context, initial_section=…)` staging scope/section handoffs. The scope context is global-with-samples (material source, summarized titles capped, up to 25 source items). Handoff staging failures show a recovery toast and do **not** navigate; failed claims are released (retryable).

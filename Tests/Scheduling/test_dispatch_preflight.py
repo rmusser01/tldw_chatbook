@@ -22,11 +22,10 @@ def _t(offset=0):
 
 
 def _loop(tmp_path):
-    loop = SchedulerLoop.__new__(SchedulerLoop)
-    loop.db = ScheduledTasksDB(tmp_path / "pf.db")
-    loop.clock = lambda: _t(0)
-    loop.missed_fire_grace_seconds = 0.0
-    loop.handler_timeout_seconds = None
+    loop = SchedulerLoop(
+        ScheduledTasksDB(tmp_path / "pf.db"), handlers={}, clock=lambda: _t(0),
+        missed_fire_grace_seconds=0.0, handler_timeout_seconds=None,
+    )
     loop._effective_timeout_seconds = lambda task: None
     loop._report_lateness_cause = lambda *a, **k: None
     return loop

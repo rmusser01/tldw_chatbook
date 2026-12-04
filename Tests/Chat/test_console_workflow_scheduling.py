@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Backup_Recovery.test_home_citation_retirement import _run, _run_child
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -228,8 +229,8 @@ async def capacity_race_journey(tmp_path, monkeypatch):
     import time
     import types
 
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.agent_service import (
-        AgentService,
         WorkflowChildReceipt,
         _WorkflowLaunchReturn,
     )
@@ -253,8 +254,8 @@ async def capacity_race_journey(tmp_path, monkeypatch):
     second.update(id="task-2", instructions="Execute task-2")
     rig.provider.plan["phases"][0]["tasks"].append(second)
     first_launched, second_waited = threading.Event(), threading.Event()
-    original_launch = AgentService._workflow_launch_result.__code__
-    original_finish = AgentService._finish_workflow_launch.__code__
+    original_launch = agent_native_execution._workflow_launch_result.__code__
+    original_finish = agent_native_execution._finish_workflow_launch.__code__
     observer_errors = []
     originals = {}
     waits = []
@@ -797,6 +798,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
 
     from Tests.Chat.test_console_agent_bridge import _run as original_parent
     from Tests.Chat.workflow_rig import WorkflowFleetProvider
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Agents.execution_capacity import WorkOrigin
     from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
@@ -805,12 +807,14 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
     from tldw_chatbook.Chat.console_chat_store import ConsoleMessageRole
     from tldw_chatbook.Chat.console_workflow_runs import ConsoleWorkflowCoordinator
     from tldw_chatbook.Chat.console_workflow_wave import _WorkflowWave
+    from tldw_chatbook.config import save_setting_to_cli_config
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 
     os.environ["TLDW_AGENTS_MAX_LIVE_SUBAGENTS"] = "2"
     os.environ["TLDW_AGENTS_RESERVED_MANUAL_SUBAGENTS"] = "0"
     os.environ["TLDW_AGENTS_SUBAGENTS_OUTLIVE_TURN"] = "true"
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     causal = sys.argv[2] == "event"
     provider = WorkflowFleetProvider()
     rig = await build_workflow_rig(tmp_path, monkeypatch, provider, change_review=True)
@@ -963,7 +967,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
         [],
         [],
     )
-    database = rig.controller.app.chachanotes_db
+    database = bound_app(rig.controller).chachanotes_db
 
     def child_observe(frame, event, result):
         if causal:
@@ -995,7 +999,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
             return
         if event != "return":
             return
-        if causal and frame.f_code is AgentService._run_owned.__code__:
+        if causal and frame.f_code is agent_native_execution._run_owned.__code__:
             assert frame.f_locals.get("execution_owner") is owner
             assert result[0] == handle.run_id and result[1].status == "done"
             child_body_returns.append((thread, result))
@@ -1120,7 +1124,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
                 saved["service"] = service
                 saved["context"] = service._automatic_work
                 saved["chain"] = service._work_chain_id
-            elif frame.f_code is AgentService._run_owned.__code__:
+            elif frame.f_code is agent_native_execution._run_owned.__code__:
                 if frame.f_locals["self"] is saved.get("service"):
                     saved["owner"] = frame.f_locals.get("owner")
                     saved["original_result"] = result
@@ -1576,6 +1580,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
 
     from Tests.Chat.test_console_agent_bridge import _run as original_parent
     from Tests.Chat.workflow_rig import WorkflowFleetProvider
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Agents.execution_capacity import OwnedOperation, WorkOrigin
     from tldw_chatbook.Agents.goal_storage_lifetime import owned_goal_storage
@@ -1586,10 +1591,12 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
         ConsoleFleetWakeCoordinator,
         autowake_enabled,
     )
+    from tldw_chatbook.config import save_setting_to_cli_config
 
     os.environ["TLDW_AGENTS_MAX_LIVE_SUBAGENTS"] = "2"
     os.environ["TLDW_AGENTS_RESERVED_MANUAL_SUBAGENTS"] = "0"
     os.environ["TLDW_AGENTS_SUBAGENTS_OUTLIVE_TURN"] = "true"
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     provider = WorkflowFleetProvider()
     notification_failure = sys.argv[2] in {
         "queued-notify-error",
@@ -1695,7 +1702,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
         function.__code__
         for function in (
             AgentService.__init__,
-            AgentService._run_owned,
+            agent_native_execution._run_owned,
             threading.Thread.start,
             type(wake).retry_soon,
             type(wake)._deliver,
@@ -1716,7 +1723,6 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             WorktreeActivitySettlement.settle,
         )
     )
-    child_target_codes = set()
     from tldw_chatbook.Chat import console_workflow_wave as native_waves
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.store_kernel import SQLiteStoreKernel
@@ -1765,6 +1771,9 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             type(wake)._attempt.__code__,
             type(rig.coordinator)._release.__code__,
         }
+
+    # The process-wide observer only needs the identity of these original methods.
+    observed_code_ids = set(map(id, observed_codes))
 
     def queued_observe(frame, event, result):
         code, local = frame.f_code, frame.f_locals
@@ -1836,7 +1845,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 queued_state["waves"].append(result)
         elif code is metadata_code and local["cell"] is actual.final_metadata:
             cell, proof = local["cell"], local["cell"].proof
-            read, producer, retired, callback = proof
+            read, producer, retired = proof
+            callback = read.callback
             invocation = inspect.getclosurevars(callback).nonlocals
             guarded = invocation["guarded_read"]
             originals = inspect.getclosurevars(local["original_sources"]).nonlocals
@@ -1905,7 +1915,9 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             record_checks("metadata", identities)
             if not all(identities):
                 return
-            queued_state.update(cell=cell, proof=proof, view=local["result"][1])
+            queued_state.update(
+                cell=cell, proof=proof, callback=callback, view=local["result"][1]
+            )
             queued_state["hold_deadline"] = time.monotonic() + 10
             queued_entered.set()
             if not queued_release.wait(10):
@@ -2428,7 +2440,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                         record.proof[0] is read,
                         record.proof[1] is read._producer,
                         record.proof[2] is read.retired,
-                        record.proof[3] is callback,
+                        record.proof[0].callback is record.callback,
                     ),
                 )
                 workflow_source_reads.append(
@@ -2555,7 +2567,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             event == "call"
             and frame.f_code is threading.Thread.start.__code__
             and caller is not None
-            and caller.f_code is AgentService._launch_prepared_child_result.__code__
+            and caller.f_code
+            is agent_native_execution._launch_prepared_child_result.__code__
             and caller.f_locals.get("self") is saved.get("service")
             and caller.f_locals.get("fleet") is original_fleet
             and threading.current_thread() is parent
@@ -2570,14 +2583,15 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 )
             )
             saved.setdefault("targets", {})[thread] = thread._target
-            child_target_codes.add(thread._target.__code__)
+            observed_code_ids.add(id(thread._target.__code__))
         if not normal_return(frame, event):
             return
         if frame.f_code is AgentService.__init__.__code__:
             saved["service"] = frame.f_locals["self"]
-        elif frame.f_code is AgentService._run_owned.__code__ and frame.f_locals[
-            "self"
-        ] is saved.get("service"):
+        elif (
+            frame.f_code is agent_native_execution._run_owned.__code__
+            and frame.f_locals["self"] is saved.get("service")
+        ):
             saved.update(owner=frame.f_locals["owner"], returned=result)
 
     def host_observe(frame, event, result):
@@ -2713,10 +2727,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             tree_returns.append((instance, instance.retired))
 
     def observe(frame, event, result):
-        if event not in {"call", "return"} or (
-            frame.f_code not in observed_codes
-            and frame.f_code not in child_target_codes
-        ):
+        if event not in {"call", "return"} or id(frame.f_code) not in observed_code_ids:
             return
         if (
             notification_failure
@@ -2738,7 +2749,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             ):
                 actual = queued_state["run"]
                 cell = queued_state["cell"]
-                read, producer, retired, _callback = queued_state["proof"]
+                read, producer, retired = queued_state["proof"]
                 binding = notifying.f_locals["binding"]
                 # This one intentional injection is outside the fact-only observer.
                 assert asyncio.current_task() is actual.driver
@@ -3070,7 +3081,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
             await asyncio.shield(close_task)
             check_observer()
             cell = queued_state["cell"]
-            read, producer, retired, callback = queued_state["proof"]
+            read, producer, retired = queued_state["proof"]
+            callback = queued_state["callback"]
             assert run.final_metadata is cell and cell.proof is queued_state["proof"]
             assert read.task is run.driver and read.callback is callback
             assert read._producer is producer and read.retired is retired
@@ -3193,7 +3205,8 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 await asyncio.shield(run.driver)
             await asyncio.shield(approval)
             cell = queued_state["cell"]
-            read, producer, retired, callback = queued_state["proof"]
+            read, producer, retired = queued_state["proof"]
+            callback = queued_state["callback"]
             assert cell is run.final_metadata and cell.proof is queued_state["proof"]
             assert (
                 cell.run is run
@@ -3363,7 +3376,7 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 assert producer.exception() is None
                 assert retired.done() and not retired.cancelled()
                 assert retired.result() is None
-                actual = producer.result()
+                actual = read.result
                 assert len(actual) == 10 and all(
                     actual[index] is expected
                     for index, expected in enumerate(
@@ -3371,11 +3384,13 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                             record,
                             prepared,
                             issuing,
-                            callback,
+                            read,
                             proof,
                             owner,
                             claim,
                             operation,
+                            record.result,
+                            record.body_error,
                         )
                     )
                 )
@@ -4140,6 +4155,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
 
     from Tests.Chat.test_console_agent_bridge import _run as original_parent
     from Tests.Chat.workflow_rig import WorkflowFleetProvider
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.activation import _guard
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Agents.automatic_work_runtime import (
@@ -4170,12 +4186,14 @@ async def planning_wake_journey(tmp_path, monkeypatch):
         current_workflow_preparation,
         prepare_workflow_planning,
     )
+    from tldw_chatbook.config import save_setting_to_cli_config
     from tldw_chatbook.Workspaces.change_review_ownership import (
         _SnapshotSource,
         _SnapshotTicket,
     )
     from tldw_chatbook.Workspaces.worktree_activity import WorktreeActivitySettlement
 
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     os.environ["TLDW_AGENTS_MAX_LIVE_SUBAGENTS"] = "2"
     os.environ["TLDW_AGENTS_RESERVED_MANUAL_SUBAGENTS"] = "0"
     os.environ["TLDW_AGENTS_SUBAGENTS_OUTLIVE_TURN"] = "true"
@@ -4240,7 +4258,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
         invoke_code,
         concurrent.futures.Future.result.__code__,
         AgentService.__init__.__code__,
-        AgentService._run_owned.__code__,
+        agent_native_execution._run_owned.__code__,
         threading.Thread.start.__code__,
         type(wake).retry_soon.__code__,
         type(wake)._attempt_all.__code__,
@@ -4292,6 +4310,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
     event_types = monitor.events
     post_codes = frozenset(codes)
     post_code_ids = frozenset(map(id, post_codes))
+    # Children add their actual thread targets to the process-wide observer.
+    profile_code_ids = set(post_code_ids)
     tool_id = 3
     monitor_owned = local_mode = profile_attempted = global_attempted = False
     saved_callbacks, armed_codes = {}, []
@@ -4353,11 +4373,11 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             and read._producer is producer
             and read.retired is retired,
             "same_return_tuple": type(returned_read) is tuple
-            and len(returned_read) == 4
+            and len(returned_read) == 3
             and all(
                 left is right
                 for left, right in zip(
-                    returned_read, (read, producer, retired, callback)
+                    returned_read, (read, producer, retired)
                 )
             ),
             "producer_pending": not producer.done() and not producer.cancelled(),
@@ -4802,17 +4822,17 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             coroutine = coroutine.cr_await
         returned_read = prepared._planning_read_return if prepared is not None else None
         report["planning_read_captured"] = (
-            type(returned_read) is tuple and len(returned_read) == 4
+            type(returned_read) is tuple and len(returned_read) == 3
         )
         report["original_read_found"] = read is not None
         if read is not None:
             report["captured_read_matches"] = (
                 type(returned_read) is tuple
-                and len(returned_read) == 4
+                and len(returned_read) == 3
                 and returned_read[0] is read
                 and returned_read[1] is read._producer
                 and returned_read[2] is read.retired
-                and returned_read[3] is callback
+                and returned_read[0].callback is callback
             )
             for label, future in (
                 ("producer", read._producer),
@@ -5179,7 +5199,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 and cell.issuing is run.driver
                 and not cell.disposed.done()
             )
-            read, producer, retired, callback = cell.proof
+            read, producer, retired = cell.proof
+            callback = read.callback
             ancestor = frame.f_back
             while ancestor is not None and not (
                 ancestor.f_code is reader_code
@@ -5361,7 +5382,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             if event == "call" and code is threading.Thread.start.__code__:
                 caller = frame.f_back
                 if (
-                    caller.f_code is AgentService._launch_prepared_child_result.__code__
+                    caller.f_code
+                    is agent_native_execution._launch_prepared_child_result.__code__
                     and caller.f_locals.get("self") is original.get("service")
                     and caller.f_locals.get("fleet") is state["fleet"]
                     and "child_owner" in caller.f_locals
@@ -5376,11 +5398,11 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                             caller.f_locals["child_run_id"],
                         )
                     )
-                    codes.add(target.__code__)
+                    profile_code_ids.add(id(target.__code__))
             if returned(frame, event):
                 if code is AgentService.__init__.__code__:
                     original["service"] = local["self"]
-                elif code is AgentService._run_owned.__code__ and (
+                elif code is agent_native_execution._run_owned.__code__ and (
                     local["self"] is original.get("service")
                 ):
                     original["owner"] = local["owner"]
@@ -5441,7 +5463,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             assert result_frame is frame and invoke is frame.f_back
             if not returned(frame, event):
                 return
-            read, producer, retired, callback = prepared._planning_read_return
+            read, producer, retired = prepared._planning_read_return
+            callback = state["invocation"][5]
             assert callback.__code__ is invoke_code and read.callback is callback
             assert read.task is state["driver"] and read.source is prepared
             assert read.creator is rig.controller
@@ -5509,7 +5532,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 if direct:
                     assert run is None and caller.f_locals["_publication"] is None
                     assert caller.f_locals["_popped_run"] is None
-                    assert notification_caller is returned_release[0][5]
+                    assert notification_caller is direct_driver.get_coro().cr_frame
                     assert notification_caller.f_code is run_code
                     assert (
                         notification_caller.f_locals["release_return"]
@@ -5751,7 +5774,10 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 physical.append((code, result, dict(local)))
 
     def record_checked(frame, event, result):
-        if frame.f_code not in codes or event not in {"call", "return", "yield"}:
+        if (
+            event not in {"call", "return", "yield"}
+            or id(frame.f_code) not in profile_code_ids
+        ):
             return
         try:
             record(frame, event, result)
@@ -5772,7 +5798,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
             ):
                 try:
                     cell, read, producer, retired = state["metadata_hold"]
-                    callback = cell.proof[3]
+                    callback = cell.proof[0].callback
                     assert (
                         frame.f_code is reader_code
                         and frame.f_locals["read"] is read
@@ -6138,7 +6164,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 run.workflow_id not in rig.coordinator._runs
                 and run.final_metadata.disposed.result() is True
             )
-            read, producer, retired, callback = prepared._planning_release_return[1]
+            read, producer, retired = prepared._planning_release_return[1]
+            callback = state["invocation"][5]
             assert (
                 read.task is run.driver
                 and read.source is prepared
@@ -6181,7 +6208,7 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 failure = run.driver.exception()
                 assert (
                     type(failure) is PermissionError
-                    and str(failure) == "planning wake shutdown fence unproven"
+                    and str(failure) == "planning wake shutdown pending"
                 )
                 tb = failure.__traceback__
                 while tb.tb_next is not None:
@@ -6411,7 +6438,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                     and inner is external.value is schedule_error
                 )
                 assert run.driver.exception() is schedule_error
-            read, producer, retired, callback = prepared._planning_read_return
+            read, producer, retired = prepared._planning_read_return
+            callback = state["invocation"][5]
             assert (
                 read.callback is callback
                 and read.task is run.driver
@@ -6484,7 +6512,8 @@ async def planning_wake_journey(tmp_path, monkeypatch):
                 for code, _, local in physical
             )
             assert run.workflow_id not in rig.coordinator._runs
-        read, producer, retired, callback = prepared._planning_read_return
+        read, producer, retired = prepared._planning_read_return
+        callback = state["invocation"][5]
         assert read.callback is callback and read._producer is producer
         assert (
             producer.done()
@@ -6862,24 +6891,17 @@ def test_direct_planning_release_drives_ordinary_wake_without_coordinator(tmp_pa
 
 
 async def planning_release_integrity_journey(tmp_path, monkeypatch):
-    """Refuse a changed original slot source and retain an actual partial return."""
-    import asyncio
-    import dis
+    """Exercise the admitted planning resources with a real Console runtime."""
     import sys
 
     from tldw_chatbook.Chat.console_chat_controller import (
         capture_run_admitted_workspace_roots,
     )
     from tldw_chatbook.Chat.console_workflow_preparation import (
-        _planning_release_source,
-        _PreparedWorkflowReply,
         prepare_workflow_planning,
     )
 
     mode = sys.argv[2]
-    if mode in {"generator-preparation", "generator-terminal", "generator-sibling"}:
-        return await _planning_generator_journey(tmp_path, monkeypatch, mode)
-    assert mode in {"source", "partial", "membership"}
     rig = await build_workflow_rig(
         tmp_path,
         monkeypatch,
@@ -6887,405 +6909,222 @@ async def planning_release_integrity_journey(tmp_path, monkeypatch):
         public_coordinator=False,
         native_fleet_consumers=True,
     )
-    session = rig.store.sessions()[0]
-    store, wake = rig.store, rig.controller.fleet_wake
-    received_code = type(store).release_received_turn.__code__
-    token_code = type(wake).release_automatic_primary.__code__
-    slots_code = _PreparedWorkflowReply._release_planning_slots.__code__
-    notify_code = _PreparedWorkflowReply._notify_planning_release.__code__
-    sentinel = ValueError("original planning token release entry failed")
-    replacement_calls, notifications, received, attempted, errors = [], [], [], [], []
-    prepared = token = intake = scope = None
-    primary = None
-    membership = []
-
-    def retained():
-        release_binding = prepared._planning_release_binding
-        owner, claim = prepared.primary_owner, prepared.primary_claim
-        read, producer, retired, callback = prepared._planning_read_return
-        assert read.creator is rig.controller and read.source is prepared
-        assert (
-            read.task
-            is release_binding[3]
-            is prepared._planning_driver
-            is asyncio.current_task()
-        )
-        assert (
-            read.callback is callback
-            and read._producer is producer
-            and read.retired is retired
-        )
-        assert (
-            producer.done()
-            and not producer.cancelled()
-            and producer.exception() is None
-        )
-        assert retired.done() and not retired.cancelled() and retired.result() is None
-        assert (
-            prepared._planning_terminal_returned
-            and prepared._planning_physical_returned
-        )
-        assert owner.is_admitted and not owner._root_finished
-        assert rig.runtime._worktree_activity._claims[claim.id].custody is claim
-        assert prepared._source_scope is scope and scope.gen.gi_frame is not None
-        assert (
-            prepared in rig.runtime._workflow_preparations
-            and not prepared._planning_settled
-            and not prepared._closed
-        )
-        assert (
-            prepared._planning_intake is intake
-            and prepared._planning_token
-            is wake._automatic_primary_claims[session.id]
-            is token
-        )
-        assert prepared._planning_release_return is None
-
-    def replacement(*args):
-        replacement_calls.append(args)
-        raise AssertionError("replaced planning received release was called")
-
-    def observe(frame, event, value):
-        code = frame.f_code
-        if code not in (
-            received_code,
-            token_code,
-            notify_code,
-            _planning_release_source.__code__,
-        ):
-            return
-        inject = False
-        try:
-            local, caller = frame.f_locals, frame.f_back
-            if (
-                mode == "membership"
-                and code is _planning_release_source.__code__
-                and event == "call"
-                and local.get("prepared") is prepared
-                and prepared._planning_terminal_returned
-                and not membership
-            ):
-                release_binding = prepared._planning_release_binding
-                assert local["binding"] is release_binding
-                assert local["scope_live"] is local["slots_live"] is True
-                assert (
-                    caller.f_back is release_binding[5]
-                    and release_binding[5].f_code
-                    is _PreparedWorkflowReply.run_planning.__code__
-                )
-                assert (
-                    release_binding[13] is intake
-                    and release_binding[14] is token
-                    and release_binding[17] is scope
-                )
-                assert release_binding[6] is release_binding[7] is None
-                retained()
-                assert (
-                    store.received_turn_for_session(session.id) is intake
-                    and not intake.sealed
-                )
-                assert store.release_received_turn(intake) is True
-                assert (
-                    intake.sealed
-                    and store.received_turn_for_session(session.id) is None
-                )
-                membership.append((frame, release_binding))
-            elif (
-                code is notify_code
-                and event == "call"
-                and local.get("self") is prepared
-            ):
-                notifications.append(frame)
-            elif (
-                caller is not None
-                and caller.f_code is slots_code
-                and caller.f_locals.get("self") is prepared
-            ):
-                if (
-                    code is received_code
-                    and local.get("self") is store
-                    and local.get("claim") is intake
-                ):
-                    if event == "return" and dis.opname[
-                        code.co_code[frame.f_lasti]
-                    ] in {"RETURN_VALUE", "RETURN_CONST"}:
-                        received.append((value, caller.f_locals.get("_completion")))
-                elif (
-                    mode == "partial"
-                    and code is token_code
-                    and event == "call"
-                    and local.get("self") is wake
-                    and local.get("session_id") == session.id
-                    and local.get("token") is token
-                ):
-                    release_binding = prepared._planning_release_binding
-                    assert caller.f_locals["_completion"] is release_binding
-                    assert frame.f_back.f_back is release_binding[5]
-                    assert asyncio.current_task() is release_binding[3]
-                    assert (
-                        len(received) == 1
-                        and received[0][0] is True
-                        and received[0][1] is release_binding
-                    )
-                    assert (
-                        prepared._planning_intake is None
-                        and prepared._planning_token is token
-                    )
-                    assert store.received_turn_for_session(session.id) is not intake
-                    assert wake._automatic_primary_claims.get(session.id) is token
-                    assert (
-                        caller.f_locals["_configuration_return"][1] is scope
-                        and prepared._source_scope is None
-                    )
-                    assert (
-                        prepared not in rig.runtime._workflow_preparations
-                        and scope.gen.gi_frame is None
-                    )
-                    assert (
-                        prepared._closed
-                        and prepared._planning_settled
-                        and not prepared.primary_owner.is_admitted
-                    )
-                    assert (
-                        prepared.primary_claim.id
-                        not in rig.runtime._worktree_activity._claims
-                    )
-                    assert prepared._planning_release_return is None and not attempted
-                    attempted.append((frame, caller, release_binding))
-                    inject = True
-        except BaseException as error:  # noqa: BLE001 - observation errors do not change native behavior.
-            errors.append(error)
-        if inject:
-            # Single intentional fault at the native release entry; no replacement return.
-            raise sentinel
-
     try:
-        assert rig.coordinator is None and not hasattr(
-            rig.runtime, "_workflow_coordinator"
-        )
+        runtime = rig.runtime
+        session = rig.store.sessions()[0]
         request = rig.workflow.request
-        binding = capture_run_admitted_workspace_roots(
+        (binding,) = capture_run_admitted_workspace_roots(
             session=session, registry=rig.service.persistence.workspace_registry
-        )[0]
+        )
+        initial_sources = runtime._first_send_sources
         prepared = await prepare_workflow_planning(
             rig.controller,
             session_id=session.id,
             binding=binding,
-            command_id="direct-planning-integrity",
+            command_id=mode,
             objective=request.objective,
             policy=request.policy,
             _request=request,
         )
-        token, intake, scope = (
-            prepared._planning_token,
-            prepared._planning_intake,
-            prepared._source_scope,
-        )
-        assert (
-            token is not None
-            and wake._automatic_primary_claims.get(session.id) is token
-        )
-        assert (
-            intake is not None and store.received_turn_for_session(session.id) is intake
-        )
-        assert scope is not None and prepared in rig.runtime._workflow_preparations
-        assert (
-            prepared.primary_owner is None and prepared._planning_release_return is None
-        )
-        assert sys.getprofile() is None
-        sys.setprofile(observe)
-        if mode == "source":
-            assert "release_received_turn" not in vars(store)
-            store.release_received_turn = replacement
-            with pytest.raises(
-                PermissionError, match="original planning slot receiver changed"
-            ):
-                await prepared.run_planning()
-            assert (
-                not replacement_calls
-                and not notifications
-                and not received
-                and not attempted
-            )
-            assert (
-                prepared.primary_owner is prepared.primary_claim is None
-                and not rig.provider.calls
-            )
-            assert prepared._planning_release_return is None and not prepared._closed
-            assert (
-                prepared._source_scope is scope
-                and prepared in rig.runtime._workflow_preparations
-            )
-            assert (
-                prepared._planning_token
-                is wake._automatic_primary_claims[session.id]
-                is token
-            )
-            assert (
-                prepared._planning_intake
-                is store.received_turn_for_session(session.id)
-                is intake
-            )
-            assert vars(store)["release_received_turn"] is replacement
-            del store.release_received_turn
-            # Only the actual unused close is now run; never retry planning on restored source.
-            await prepared.close()
-            assert (
-                len(received) == 1 and received[0][0] is True and received[0][1] is None
-            )
-            assert (
-                prepared._planning_intake
-                is prepared._planning_token
-                is prepared._source_scope
-                is None
-            )
-            assert prepared not in rig.runtime._workflow_preparations
-            assert wake._automatic_primary_claims.get(session.id) is not token
-            assert store.received_turn_for_session(session.id) is not intake
-            print(
-                "PLANNING_RELEASE_SOURCE_REFUSED_AND_UNUSED_CLOSE_RETURNED", flush=True
-            )
-        elif mode == "membership":
-            with pytest.raises(
-                PermissionError, match="^original planning received claim changed$"
-            ) as raised:
-                await prepared.run_planning()
-            assert not errors and len(membership) == 1
-            tb = raised.value.__traceback__
-            while tb.tb_next is not None:
-                tb = tb.tb_next
-            assert (
-                tb.tb_frame is membership[0][0]
-                and membership[0][1] is prepared._planning_release_binding
-            )
-            retained()
-            assert intake.sealed and store.received_turn_for_session(session.id) is None
-            assert not received and not attempted and not notifications
-            print("PLANNING_TERMINAL_ORIGINAL_RECEIVED_MEMBERSHIP_REFUSED", flush=True)
+        wake = rig.controller.fleet_wake
+        intake, token = prepared._planning_intake, prepared._planning_token
+        assert intake is not None and token is not None
+        assert rig.store.received_turn_for_session(session.id) is intake
+        assert wake._automatic_primary_claims[session.id] is token
+        assert prepared in runtime._workflow_preparations
+        assert runtime._first_send_sources == initial_sources + 1
+
+        notifications = []
+        notify = prepared._notify_planning_release
+        retry = wake.retry_soon
+
+        def observe_notification(returned):
+            # Ordinary runtime work can request its own wake during the same run.
+            source_counts = []
+            notifications.append((returned, source_counts))
+
+            def observe_retry():
+                source_counts.append(runtime._first_send_sources)
+                return retry()
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(wake, "retry_soon", observe_retry)
+                return notify(returned)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(prepared, "_notify_planning_release", observe_notification)
+            if mode.startswith("configuration-"):
+                sibling = runtime._first_send_source_scope()
+                with sibling:
+                    await _check_planning_configuration(rig, prepared, sibling, mode)
+                    assert runtime._first_send_sources == initial_sources + 1
+            else:
+                await _check_planning_slots(rig, prepared, mode)
+        assert runtime._first_send_sources == initial_sources
+
+        if mode in {"wrapped-intake", "configuration-sibling"}:
+            assert prepared._planning_release_return is not None
+            assert len(notifications) == 1
+            receipt, source_counts = notifications[0]
+            assert receipt is prepared._planning_release_return
+            assert source_counts == [
+                initial_sources + (mode == "configuration-sibling")
+            ]
         else:
-            with pytest.raises(ValueError) as raised:
-                await prepared.run_planning()
-            assert raised.value is sentinel and len(attempted) == 1
-            assert prepared._source_scope is prepared._planning_intake is None
-            assert (
-                prepared._planning_token
-                is wake._automatic_primary_claims[session.id]
-                is token
-            )
-            read, producer, retired, callback = prepared._planning_read_return
-            assert (
-                read.callback is callback
-                and read._producer is producer
-                and read.retired is retired
-            )
-            assert (
-                producer.done()
-                and not producer.cancelled()
-                and producer.exception() is None
-            )
-            assert (
-                retired.done() and not retired.cancelled() and retired.result() is None
-            )
+            assert prepared._planning_release_return is None
+            assert not notifications
+
+        if mode == "configuration-before-dispatch":
+            assert not rig.provider.calls
+            assert prepared.primary_owner is None and prepared.primary_claim is None
+        else:
+            assert [key for key, _ in rig.provider.calls] == ["planning"]
+            assert not prepared.primary_owner.is_admitted
             drained = []
             prepared.primary_owner.on_drained(drained.append)
-            assert drained == [True] and not prepared.primary_owner.is_admitted
-            assert (
-                prepared.primary_claim.id not in rig.runtime._worktree_activity._claims
+            assert drained == [True]
+            assert prepared.primary_claim.id not in runtime.worktree_activity._claims
+            assert runtime.execution_capacity.snapshot().executions == ()
+            saved = await rig.service.call(
+                rig.service.get, prepared.phase.attempt.workflow_id
             )
-            print("PLANNING_PARTIAL_NATIVE_RECEIVED_RETURN_TOKEN_RETAINED", flush=True)
-        assert not errors and not notifications and not replacement_calls
-        assert prepared._planning_release_return is None
-        assert rig.coordinator is None and not hasattr(
-            rig.runtime, "_workflow_coordinator"
-        )
-    except BaseException as error:
-        primary = error
-        raise
+            assert saved.status == "awaiting_approval"
+            assert saved.accounting.used["generation"] == 1
+            assert saved.accounting.used["child_launch"] == 0
     finally:
-        if vars(store).get("release_received_turn") is replacement:
-            del store.release_received_turn
-        if sys.getprofile() is observe:
-            sys.setprofile(None)
-        try:
-            await rig.close()
-            if mode == "membership":
-                raise AssertionError(
-                    "retained planning root unexpectedly passed creator cleanup"
-                )
-            print(
-                "PLANNING_INTEGRITY_CREATORS_RETURNED",
-                mode,
-                "token_still_original",
-                token is not None
-                and wake._automatic_primary_claims.get(session.id) is token,
-                flush=True,
-            )
-        except BaseException as cleanup_error:
-            import traceback
+        await rig.close()
 
-            if mode == "membership" and primary is None:
-                tb = cleanup_error.__traceback__
-                while tb.tb_next is not None:
-                    tb = tb.tb_next
-                if (
-                    type(cleanup_error) is not AssertionError
-                    or tb.tb_frame.f_code is not type(rig).close.__code__
-                ):
-                    raise
-                assert rig.runtime._disposed and tb.tb_frame.f_locals["self"] is rig
-                retained()
-                (execution,) = rig.runtime.execution_capacity.snapshot().executions
-                assert (
-                    execution.execution_id == prepared.primary_owner.execution_id
-                    and not execution.root_finished
-                )
-                assert (
-                    intake.sealed
-                    and store.received_turn_for_session(session.id) is None
-                )
-                traceback.print_exception(cleanup_error)
-                print(
-                    "PLANNING_MEMBERSHIP_RIG_CLOSE_REFUSED_RETAINED_ORIGINAL_ROOT_NO_CREATOR_RETURN",
-                    flush=True,
-                )
-            elif primary is None:
-                raise
-            else:
-                traceback.print_exception(cleanup_error)
-                primary.add_note("Original integrity cleanup failed separately")
+
+async def _check_planning_slots(rig, prepared, mode):
+    store, wake = rig.store, rig.controller.fleet_wake
+    session_id = prepared.session.id
+    intake, token = prepared._planning_intake, prepared._planning_token
+    if mode == "wrapped-intake":
+        released = []
+        release = store.release_received_turn
+
+        def release_intake(claim):
+            result = release(claim)
+            released.append((claim, result))
+            return result
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(store, "release_received_turn", release_intake)
+            result = await prepared.run_planning()
+        assert result.status == "awaiting_approval"
+        assert (
+            len(released) == 1 and released[0][0] is intake and released[0][1] is True
+        )
+        assert intake.sealed and store.received_turn_for_session(session_id) is None
+        assert session_id not in wake._automatic_primary_claims
+    elif mode == "primary-release-refused":
+        attempts = []
+
+        def refuse_primary(requested_session, requested_token):
+            attempts.append((requested_session, requested_token))
+            return False
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(wake, "release_automatic_primary", refuse_primary)
+            with pytest.raises(
+                PermissionError, match="^planning primary release unproven$"
+            ):
+                await prepared.run_planning()
+        assert attempts == [(session_id, token)]
+        assert intake.sealed and store.received_turn_for_session(session_id) is None
+        assert prepared._planning_intake is None
+        assert (
+            prepared._planning_token
+            is wake._automatic_primary_claims[session_id]
+            is token
+        )
+        assert not wake.release_automatic_primary(session_id, object())
+        assert not wake.try_claim_automatic_primary(session_id, object())
+        # The fault has gone. The real slot owner can now release its remaining token.
+        prepared._release_planning_slots()
+        assert session_id not in wake._automatic_primary_claims
+    else:
+        assert mode == "replacement-intake"
+        release_configuration = prepared._release_configuration
+        replacement = None
+
+        def hand_off_intake():
+            nonlocal replacement
+            configuration = release_configuration()
+            assert store.release_received_turn(intake)
+            replacement = store.claim_received_turn(session_id, "next-received-turn")
+            assert replacement is not None
+            return configuration
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(prepared, "_release_configuration", hand_off_intake)
+            with pytest.raises(PermissionError, match="^planning intake changed$"):
+                await prepared.run_planning()
+        assert intake.sealed and prepared._planning_intake is intake
+        assert not store.release_received_turn(intake)
+        assert store.received_turn_for_session(session_id) is replacement
+        assert not replacement.sealed
+        assert (
+            prepared._planning_token
+            is wake._automatic_primary_claims[session_id]
+            is token
+        )
+        assert store.release_received_turn(replacement)
+        assert wake.release_automatic_primary(session_id, token)
 
 
 def _expect_retained_planning_child(args, kwargs, *markers):
     """The exact original process succeeded, but its required creator did not return."""
-    with pytest.raises(AssertionError) as missing:
-        _run(*args, **kwargs)
-    tb = missing.value.__traceback__
-    while tb.tb_next is not None:
-        tb = tb.tb_next
-    assert tb.tb_frame.f_code is _run.__code__
-    original = tb.tb_frame.f_locals
-    assert original["result"].returncode == 0
-    rows = original["stdout"].splitlines()
-    assert "retired and reopened" not in original["stdout"]
-    assert all(rows.count(marker) == 1 for marker in markers)
+    result = _run_child(*args, **kwargs)
+    assert result.returncode == 0, result.stdout[-7000:]
+    assert "retired and reopened" not in result.stdout
+    rows = result.stdout.splitlines()
+    for marker in markers:
+        assert rows.count(marker) == 1, marker
 
 
-@pytest.mark.parametrize("mode", ["source", "partial", "membership"])
-def test_planning_release_refuses_changed_source_and_incomplete_slots(tmp_path, mode):
-    args = tmp_path, "planning-integrity", mode
-    kwargs = {
-        "script": Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
-        "timeout": 60,
-    }
-    if mode == "membership":
+@pytest.mark.parametrize(
+    ("rows", "returncode"),
+    [
+        (["REFUSED", "RETAINED"], 1),
+        (["REFUSED", "RETAINED", "retired and reopened"], 0),
+        (["RETAINED"], 0),
+        (["REFUSED"], 0),
+        (["REFUSED", "REFUSED", "RETAINED"], 0),
+        (["REFUSED", "RETAINED", "RETAINED"], 0),
+    ],
+    ids=[
+        "child-error",
+        "creator-returned",
+        "no-refusal",
+        "no-retention",
+        "duplicate-refusal",
+        "duplicate-retention",
+    ],
+)
+def test_retained_planning_child_rejects_invalid_evidence(tmp_path, rows, returncode):
+    output = "\n".join(rows)
+    script = f"print({output!r})\nraise SystemExit({returncode})"
+    with pytest.raises(AssertionError):
         _expect_retained_planning_child(
-            args,
-            kwargs,
-            "PLANNING_TERMINAL_ORIGINAL_RECEIVED_MEMBERSHIP_REFUSED",
-            "PLANNING_MEMBERSHIP_RIG_CLOSE_REFUSED_RETAINED_ORIGINAL_ROOT_NO_CREATOR_RETURN",
+            (tmp_path, "planning", "retained"),
+            {"script": script},
+            "REFUSED",
+            "RETAINED",
         )
-    else:
-        _run(*args, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "mode", ["wrapped-intake", "primary-release-refused", "replacement-intake"]
+)
+def test_planning_release_respects_current_admission_slots(tmp_path, mode):
+    _run(
+        tmp_path,
+        "planning-integrity",
+        mode,
+        script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
+        timeout=60,
+    )
 
 
 @pytest.mark.parametrize("mode", ["notify-error", "notify-cancel"])
@@ -7329,318 +7168,77 @@ def test_planning_permanent_shutdown_fences_original_ordinary_notification(
     )
 
 
-async def _planning_generator_journey(tmp_path, monkeypatch, mode):
-    """Keep the actual first-send body distinct from a second same-runtime body."""
-    import inspect
-    import os
-    import sys
-    import traceback
-
-    from tldw_chatbook.Chat.console_chat_controller import (
-        capture_run_admitted_workspace_roots,
-    )
-    from tldw_chatbook.Chat.console_workflow_preparation import (
-        _planning_release_source,
-        _PreparedWorkflowReply,
-        prepare_workflow_planning,
-    )
-
-    rig = await build_workflow_rig(
-        tmp_path,
-        monkeypatch,
-        WorkflowProvider(),
-        public_coordinator=False,
-        native_fleet_consumers=True,
-    )
-    runtime, session = rig.runtime, rig.store.sessions()[0]
-    wake = rig.controller.fleet_wake
-    prepared = scope = original = other = None
-    primary = None
-    errors, notifications, retries = [], [], []
-    retry_code = type(wake).retry_soon.__code__
-    notify_code = _PreparedWorkflowReply._notify_planning_release.__code__
-    read_code = _PreparedWorkflowReply._read.__code__
-    source_code = _planning_release_source.__code__
-    print("PLANNING_GENERATOR_PROCESS", os.getpid(), os.getpgrp(), flush=True)
-
-    def enter_other(item, *, substitute):
-        nonlocal scope, original, other
-        assert other is None
-        scope = item._source_scope
-        original = scope.gen
-        acquisition = item._planning_configuration_acquisition
-        assert (
-            acquisition[0] is runtime
-            and acquisition[1] is runtime._workflow_preparations
-        )
-        assert acquisition[2] is scope and acquisition[3] is original
-        before = runtime._first_send_sources
-        other = runtime._first_send_source_scope()
-        other.__enter__()
-        assert other.gen is not original and other.gen.gi_code is original.gi_code
-        assert (
-            other.gen.gi_frame.f_locals["self"]
-            is original.gi_frame.f_locals["self"]
-            is runtime
-        )
-        assert (
-            inspect.getgeneratorstate(original)
-            == inspect.getgeneratorstate(other.gen)
-            == inspect.GEN_SUSPENDED
-        )
-        assert runtime._first_send_sources == before + 1
-        if substitute:
-            scope.gen = other.gen
-
-    def observe(frame, event, value):
-        if event != "call":
-            return
-        try:
-            if (
-                mode == "generator-preparation"
-                and frame.f_code is read_code
-                and other is None
+async def _check_planning_configuration(rig, prepared, sibling, mode):
+    runtime = rig.runtime
+    original = prepared._source_scope
+    assert original is not sibling
+    before = runtime._first_send_sources
+    if mode == "configuration-sibling":
+        assert (await prepared.run_planning()).status == "awaiting_approval"
+    elif mode == "configuration-before-dispatch":
+        # Both scopes belong to this runtime; only one belongs to this preparation.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(prepared, "_source_scope", sibling)
+            with pytest.raises(
+                PermissionError, match="^planning release resources changed$"
             ):
-                item = frame.f_locals["self"]
-                assert item.phase is None and item._planning_release_binding is None
-                assert frame.f_back.f_code is prepare_workflow_planning.__code__
-                assert frame.f_locals["callback"].__name__ == "select_native"
-                enter_other(item, substitute=True)
-            elif (
-                mode == "generator-terminal"
-                and frame.f_code is source_code
-                and prepared is not None
-                and prepared._planning_terminal_returned
-                and other is None
-            ):
-                assert frame.f_locals["binding"] is prepared._planning_release_binding
-                assert (
-                    frame.f_locals["slots_live"] is frame.f_locals["scope_live"] is True
-                )
-                assert (
-                    prepared.primary_owner.is_admitted
-                    and prepared._planning_intake is not None
-                )
-                enter_other(prepared, substitute=True)
-            elif frame.f_code is notify_code and frame.f_locals["self"] is prepared:
-                notifications.append(frame.f_locals["returned"])
-            elif frame.f_code is retry_code and frame.f_back.f_code is notify_code:
-                assert frame.f_locals["self"] is wake
-                assert (
-                    frame.f_back.f_locals["returned"]
-                    is prepared._planning_release_return
-                )
-                assert inspect.getgeneratorstate(original) == inspect.GEN_CLOSED
-                assert inspect.getgeneratorstate(other.gen) == inspect.GEN_SUSPENDED
-                assert runtime._first_send_sources > 0
-                retries.append(frame)
-        except BaseException as error:  # noqa: BLE001 - retain observer failures separately.
-            errors.append(error)
+                await prepared.run_planning()
+        assert runtime._first_send_sources == before
+        assert prepared in runtime._workflow_preparations
+        assert prepared._source_scope is original
+        assert prepared.primary_owner is None
+        await prepared.close()
+    else:
+        assert mode == "configuration-at-return"
+        release = prepared._release_configuration
 
-    def retained_root():
-        owner, claim = prepared.primary_owner, prepared.primary_claim
-        assert owner.is_admitted and not owner._root_finished
-        assert runtime._worktree_activity._claims[claim.id].custody is claim
+        def return_other_scope():
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(prepared, "_source_scope", sibling)
+                return release()
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(prepared, "_release_configuration", return_other_scope)
+            with pytest.raises(PermissionError, match="^configuration scope changed$"):
+                await prepared.run_planning()
+        assert runtime._first_send_sources == before
         assert (
-            prepared._source_scope is scope
+            prepared._source_scope is original
             and prepared in runtime._workflow_preparations
         )
-        assert not prepared._closed and not prepared._planning_settled
-        assert inspect.getgeneratorstate(original) == inspect.GEN_SUSPENDED
-        assert prepared._planning_token is wake._automatic_primary_claims[session.id]
+        assert not prepared.primary_owner.is_admitted
+        session_id = prepared.session.id
         assert prepared._planning_intake is rig.store.received_turn_for_session(
-            session.id
+            session_id
         )
-        assert prepared._planning_release_return is None
-
-    try:
-        assert rig.coordinator is None and not hasattr(runtime, "_workflow_coordinator")
-        request = rig.workflow.request
-        binding = capture_run_admitted_workspace_roots(
-            session=session, registry=rig.service.persistence.workspace_registry
-        )[0]
-        assert sys.getprofile() is None
-        sys.setprofile(observe)
-        prepared = await prepare_workflow_planning(
-            rig.controller,
-            session_id=session.id,
-            binding=binding,
-            command_id=mode,
-            objective=request.objective,
-            policy=request.policy,
-            _request=request,
+        assert (
+            prepared._planning_token
+            is rig.controller.fleet_wake._automatic_primary_claims[session_id]
         )
-        if mode == "generator-sibling":
-            enter_other(prepared, substitute=False)
-            result = await prepared.run_planning()
-            assert result.status == "awaiting_approval"
-            returned = prepared._planning_release_return
-            assert (
-                len(notifications) == len(retries) == 1 and notifications[0] is returned
-            )
-            assert (
-                returned[4][3]
-                is returned[0][21]
-                is prepared._planning_configuration_acquisition
-            )
-            assert returned[4][1] is scope and scope.gen is original
-            assert inspect.getgeneratorstate(original) == inspect.GEN_CLOSED
-            assert inspect.getgeneratorstate(other.gen) == inspect.GEN_SUSPENDED
-            print(
-                "ORIGINAL_PLANNING_GENERATOR_RETURNED_WITH_ACTIVE_SIBLING", flush=True
-            )
-        else:
-            with pytest.raises(
-                PermissionError,
-                match="^original planning configuration association changed$",
-            ) as refused:
-                await prepared.run_planning()
-            tb = refused.value.__traceback__
-            while tb.tb_next is not None:
-                tb = tb.tb_next
-            assert (
-                tb.tb_frame.f_code
-                is _PreparedWorkflowReply._planning_configuration_source.__code__
-            )
-            assert tb.tb_frame.f_locals["self"] is prepared
-            assert tb.tb_frame.f_locals["body"] is original
-            assert tb.tb_frame.f_locals["scope"] is scope and scope.gen is other.gen
-            release = prepared._planning_release_binding
-            assert release[21] is prepared._planning_configuration_acquisition
-            assert (
-                release[17] is prepared._source_scope is scope
-                and prepared in release[18]
-            )
-            assert (
-                release[13]
-                is prepared._planning_intake
-                is rig.store.received_turn_for_session(session.id)
-            )
-            assert (
-                release[14]
-                is prepared._planning_token
-                is wake._automatic_primary_claims[session.id]
-            )
-            assert (
-                inspect.getgeneratorstate(original)
-                == inspect.getgeneratorstate(other.gen)
-                == inspect.GEN_SUSPENDED
-            )
-            assert (
-                not notifications
-                and not retries
-                and prepared._planning_release_return is None
-            )
-            if mode == "generator-preparation":
-                assert (
-                    prepared.primary_owner is prepared.primary_claim is None
-                    and not rig.provider.calls
-                )
-                scope.gen = original  # Undo only the fixture assignment before the first unused close.
-                await prepared.close()
-                assert inspect.getgeneratorstate(original) == inspect.GEN_CLOSED
-                assert inspect.getgeneratorstate(other.gen) == inspect.GEN_SUSPENDED
-                assert (
-                    prepared._source_scope
-                    is prepared._planning_intake
-                    is prepared._planning_token
-                    is None
-                )
-                assert (
-                    prepared not in runtime._workflow_preparations
-                    and prepared._planning_release_return is None
-                )
-                print(
-                    "ORIGINAL_PREPHASE_GENERATOR_REFUSED_UNUSED_CLOSE_RETURNED",
-                    flush=True,
-                )
-            else:
-                read, producer, retired, callback = prepared._planning_read_return
-                assert (
-                    read.callback is callback
-                    and read.task is release[3]
-                    and read.source is prepared
-                )
-                assert read._producer is producer and read.retired is retired
-                assert (
-                    producer.done()
-                    and not producer.cancelled()
-                    and producer.exception() is None
-                )
-                assert (
-                    retired.done()
-                    and not retired.cancelled()
-                    and retired.result() is None
-                )
-                retained_root()
-                print("ORIGINAL_TERMINAL_GENERATOR_REFUSED", flush=True)
-        assert not hasattr(runtime, "_workflow_coordinator")
-        if errors:
-            raise errors[0]
-    except BaseException as error:
-        primary = error
-        raise
-    finally:
-        if sys.getprofile() is observe:
-            sys.setprofile(None)
-        try:
-            if other is not None:
-                if scope.gen is other.gen:
-                    scope.gen = original  # Restore the fixture field, never close the retained planner.
-                assert other.__exit__(None, None, None) is False
-                assert inspect.getgeneratorstate(other.gen) == inspect.GEN_CLOSED
-        finally:
-            try:
-                await rig.close()
-            except BaseException as cleanup_error:
-                if primary is not None:
-                    traceback.print_exception(cleanup_error)
-                    primary.add_note("Planning generator fixture cleanup also failed")
-                elif (
-                    mode == "generator-terminal"
-                    and type(cleanup_error) is AssertionError
-                ):
-                    tb = cleanup_error.__traceback__
-                    while tb.tb_next is not None:
-                        tb = tb.tb_next
-                    assert (
-                        tb.tb_frame.f_code is type(rig).close.__code__
-                        and tb.tb_frame.f_locals["self"] is rig
-                    )
-                    assert runtime._disposed
-                    retained_root()
-                    (execution,) = runtime.execution_capacity.snapshot().executions
-                    assert (
-                        execution.execution_id == prepared.primary_owner.execution_id
-                        and not execution.root_finished
-                    )
-                    traceback.print_exception(cleanup_error)
-                    print(
-                        "ORIGINAL_GENERATOR_ROOT_RETAINED_NO_CREATOR_RETURN", flush=True
-                    )
-                else:
-                    raise
-            else:
-                assert mode != "generator-terminal", (
-                    "unexpected retirement of retained original root"
-                )
+        # Release the resources held by the deliberate fault through their actual owners.
+        release()
+        prepared._release_planning_slots()
+    assert (
+        prepared._source_scope is None
+        and prepared not in runtime._workflow_preparations
+    )
+    assert prepared._planning_intake is None and prepared._planning_token is None
+    assert runtime._first_send_sources == before - 1
 
 
 @pytest.mark.parametrize(
-    "mode", ["generator-preparation", "generator-terminal", "generator-sibling"]
+    "mode",
+    [
+        "configuration-before-dispatch",
+        "configuration-at-return",
+        "configuration-sibling",
+    ],
 )
-def test_planning_configuration_returns_only_the_original_generator(tmp_path, mode):
-    args = tmp_path, "planning-integrity", mode
-    kwargs = {
-        "script": Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
-        "timeout": 60,
-    }
-    if mode == "generator-terminal":
-        _expect_retained_planning_child(
-            args,
-            kwargs,
-            "ORIGINAL_TERMINAL_GENERATOR_REFUSED",
-            "ORIGINAL_GENERATOR_ROOT_RETAINED_NO_CREATOR_RETURN",
-        )
-    else:
-        _run(*args, **kwargs)
+def test_planning_returns_only_its_registered_configuration_scope(tmp_path, mode):
+    _run(
+        tmp_path,
+        "planning-integrity",
+        mode,
+        script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
+        timeout=60,
+    )

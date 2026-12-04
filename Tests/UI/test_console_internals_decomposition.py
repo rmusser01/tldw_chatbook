@@ -68,6 +68,7 @@ from tldw_chatbook.Widgets.Console.console_library_search_modal import (
     ConsoleLibrarySearchModal,
 )
 from tldw_chatbook.Widgets.compact_model_bar import CompactModelBar
+from Tests.Chat.console_controller_factory import update_app
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -4010,9 +4011,9 @@ async def test_console_run_inspector_mcp_row_reflects_real_compose_mcp_provider(
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         controller = console._ensure_console_chat_controller()
-        app.unified_mcp_service = FakeMCPService(
+        update_app(controller, unified_mcp_service=FakeMCPService(
             catalog_records=[_catalog_record("srv", [_tool_dict("run")])],
-        )
+        ))
 
         provider = await controller._compose_mcp_provider()
         assert provider is not None
@@ -4045,11 +4046,11 @@ async def test_console_run_inspector_mcp_row_shows_blocked_when_stale_server_has
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         controller = console._ensure_console_chat_controller()
-        app.unified_mcp_service = FakeMCPService(
+        update_app(controller, unified_mcp_service=FakeMCPService(
             catalog_records=[
                 _catalog_record("stale", [_tool_dict("run")], is_connected=False),
             ],
-        )
+        ))
 
         provider = await controller._compose_mcp_provider()
         assert provider is not None

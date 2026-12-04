@@ -8,13 +8,21 @@ API across fresh, already-migrated, and legacy databases, all against
 tmp_path files -- never the real user config/data dirs.
 """
 
+import json
 import sqlite3
+
+import pytest
+from loguru import logger
+from Tests.private_profile import private_profile_test
 from contextlib import closing
 
 from tldw_chatbook.Subscriptions.site_config_manager import (
     SiteConfig,
     SiteConfigManager,
 )
+
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def test_fresh_db_manager_can_save_and_load_config(request, tmp_path):
@@ -120,3 +128,87 @@ def test_apply_preset_and_delete_still_work(request, tmp_path):
     assert manager.delete_config("github.com") is True
     domains = {row["domain"] for row in manager.list_configs()}
     assert "github.com" not in domains
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_session_credentials_round_trip_and_failed_update_preserves_stored_row(
+    request, tmp_path, monkeypatch
+):
+    from tldw_chatbook import config as app_config
+
+    path = tmp_path / "subscriptions.db"
+
+    def manager():
+        service = SiteConfigManager(str(path))
+        request.addfinalizer(service.db.close)
+        return service
+
+    def stored():
+        with closing(sqlite3.connect(path)) as connection:
+            return connection.execute(
+                "SELECT config_data FROM site_configs WHERE domain = ?",
+                ("example.test",),
+            ).fetchone()[0]
+
+    logs = []
+    sink = logger.add(logs.append, format="{message}")
+    request.addfinalizer(lambda: logger.remove(sink))
+    monkeypatch.setattr(app_config, "_ENCRYPTION_PASSWORD", "fixture-session-only")
+    service = manager()
+    first = SiteConfig(
+        "example.test",
+        {
+            "auth_type": "bearer",
+            "auth_credentials": {"token": "synthetic-token-67"},
+            "cookies": {"session": "synthetic-cookie-68"},
+            "custom_headers": {
+                "Authorization": "synthetic-header-69",
+                "Accept": "text/html",
+            },
+        },
+    )
+    assert service.save_config(first)
+    original = stored()
+    fields = json.loads(original)
+    assert fields["auth_credentials"]["token"].startswith("enc:")
+    assert fields["cookies"]["session"].startswith("enc:")
+    assert fields["custom_headers"]["Authorization"].startswith("enc:")
+    assert fields["custom_headers"]["Accept"] == "text/html"
+    exported = tmp_path / "sites.json"
+    assert service.export_configs(exported)
+    export_data = json.loads(exported.read_text())["configs"][0]["config"]
+    assert export_data["custom_headers"] == {"Accept": "text/html"}
+    assert "auth_credentials" not in export_data and "cookies" not in export_data
+    assert not any(
+        marker in original
+        for marker in (
+            "synthetic-token-67",
+            "synthetic-cookie-68",
+            "synthetic-header-69",
+        )
+    )
+    reloaded = manager().get_config("https://example.test/")
+    assert reloaded.auth_credentials == first.auth_credentials
+    assert reloaded.cookies == first.cookies
+    assert reloaded.custom_headers == first.custom_headers
+
+    monkeypatch.setattr(app_config, "_ENCRYPTION_PASSWORD", None)
+    first.auth_credentials["token"] = "synthetic-change-70"
+    assert service.save_config(first) is False
+    assert stored() == original
+    for password in (None, "incorrect-fixture"):
+        monkeypatch.setattr(app_config, "_ENCRYPTION_PASSWORD", password)
+        with pytest.raises(ValueError, match="unlock"):
+            manager().get_config("https://example.test/")
+        assert service.save_config(SiteConfig("example.test")) is False
+        assert stored() == original
+    assert not any(
+        marker in "".join(logs)
+        for marker in (
+            "synthetic-token-67",
+            "synthetic-cookie-68",
+            "synthetic-header-69",
+            "synthetic-change-70",
+        )
+    )

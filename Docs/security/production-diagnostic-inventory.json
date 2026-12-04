@@ -289,7 +289,7 @@
     },
     {
       "call_count": 10,
-      "diagnostic_digest": "2ddb56cc166070ce690b",
+      "diagnostic_digest": "b6b35a4a36970179db05",
       "owner": "TASK-31551",
       "path": "tldw_chatbook/Audio/system_audio_tap.py",
       "reason": "meeting transcription (Audio capture/session/owner + Meetings screen)"
@@ -1388,7 +1388,7 @@
     },
     {
       "call_count": 1,
-      "diagnostic_digest": "e5b2547e13da8324ea12",
+      "diagnostic_digest": "4f227a130a911fe15a91",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Evals/character_probe/runner.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -1625,8 +1625,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 6,
-      "diagnostic_digest": "5392cc1716fe55dfd4a8",
+      "call_count": 4,
+      "diagnostic_digest": "49033a230a36113f4a55",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Image_Generation/adapters/modelstudio_image_adapter.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -1660,8 +1660,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 134,
-      "diagnostic_digest": "518326aa7c3e6b76e5f3",
+      "call_count": 131,
+      "diagnostic_digest": "46e252b7cd7b50c9c229",
       "owner": "TASK-492",
       "path": "tldw_chatbook/LLM_Calls/LLM_API_Calls.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -2585,7 +2585,7 @@
     },
     {
       "call_count": 24,
-      "diagnostic_digest": "776badc46699ad0c117c",
+      "diagnostic_digest": "b849b667deb7a5047c08",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Scheduling/scheduler/loop.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2759,8 +2759,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 10,
-      "diagnostic_digest": "a3f2b54c8b9d3942c658",
+      "call_count": 11,
+      "diagnostic_digest": "b95cc618891d7449fa5c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Subscriptions/scrapers/hackernews_scraper.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2788,7 +2788,7 @@
     },
     {
       "call_count": 9,
-      "diagnostic_digest": "3b2bcd0d82a09b3bab05",
+      "diagnostic_digest": "13d06c74698cd4b32d8f",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Subscriptions/site_config_manager.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2878,8 +2878,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 12,
-      "diagnostic_digest": "1204230383fd6a4b994d",
+      "call_count": 5,
+      "diagnostic_digest": "a2ef117127824ee42ee0",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/audiobook_generator.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -10120,20 +10120,6 @@
         }
       ],
       "path": "tldw_chatbook/TTS/audio_service.py"
-    },
-    {
-      "candidates": [
-        {
-          "call_digest": "533929cbe69e5964",
-          "method": "info",
-          "path_expressions": [
-            "output_path"
-          ],
-          "scope": "AudioBookGenerator.generate_audiobook",
-          "status": "legacy_unreviewed"
-        }
-      ],
-      "path": "tldw_chatbook/TTS/audiobook_generator.py"
     },
     {
       "candidates": [

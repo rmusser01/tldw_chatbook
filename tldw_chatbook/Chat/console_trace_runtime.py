@@ -644,8 +644,14 @@ class ConsoleTraceBoundaryFactory:
                         or first_action_call
                     )
                     # A Retry or a Resend is the user's own decision to send
-                    # the turn again (ADR-337 amendment 2026-11-29, point 8).
-                    and not (first_action_call and route_redispatches(route_record))
+                    # the turn again (ADR-337 amendment 2026-11-29, point 8),
+                    # and so is a held Retry response (ADR-337 amendment
+                    # 2026-11-30, owner decision 11; TASK-33621.213).
+                    and not (
+                        first_action_call
+                        and route_redispatches(route_record)
+                        or route_record.held
+                    )
                     and self.repository.has_unresolved_call_for_turn(
                         cursor, owner_id=owner.owner_id, turn_id=turn_id
                     )

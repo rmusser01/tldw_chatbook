@@ -27,6 +27,9 @@ def test_main_module_routes_serve_args(monkeypatch):
     import runpy
     import sys
 
+    # Startup logging has its own admitted-profile tests. This node runs inside
+    # the pytest process and exercises only argparse-to-server dispatch.
+    monkeypatch.setattr("tldw_chatbook.app_entry.initialize_early_logging", lambda: object())
     captured = {}
 
     def _fake_run_web_server(host=None, port=None, title=None, debug=None):

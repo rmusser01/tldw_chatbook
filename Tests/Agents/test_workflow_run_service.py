@@ -15,6 +15,7 @@ from Tests.Agents.test_workflow_task_scope import (
 from Tests.DB.test_workflow_runs import attempt, planned
 from tldw_chatbook.Agents.workflow_models import WorkflowCheck, WorkflowTaskResult
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.Chat.console_controller_factory import update_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -108,7 +109,7 @@ def test_native_verifier_capture_ignores_log_cap_and_honors_own_cap(
         ),
     )
     service = WorkflowRunService(host.db, SimpleNamespace(workspace_registry=None))
-    host.controller.app.raw_cli_runtime = runtime
+    update_app(host.controller, raw_cli_runtime=runtime)
     service.prepare_task_inputs(host.authorization)
     host.bind()
     try:
@@ -375,7 +376,7 @@ def test_native_verifier_checkpoint_reopens_with_complete_private_output(
             )
         ),
     )
-    host.controller.app.raw_cli_runtime = runtime
+    update_app(host.controller, raw_cli_runtime=runtime)
     host.owner.finish_root()
     host.claim.settle(durable=True)
     service = WorkflowRunService(host.db, SimpleNamespace(workspace_registry=None))
@@ -987,7 +988,7 @@ def test_native_done_without_approved_verifier_stays_missing_and_blocks_quality_
             )
         ),
     )
-    host.controller.app.raw_cli_runtime = runtime
+    update_app(host.controller, raw_cli_runtime=runtime)
     host.owner.finish_root()
     host.claim.settle(durable=True)
     service = WorkflowRunService(host.db, _history_persistence(host.root))

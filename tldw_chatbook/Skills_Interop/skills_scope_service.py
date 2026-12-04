@@ -344,6 +344,8 @@ class SkillsScopeService:
         mode: SkillsBackend | str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
+        if self._normalize_mode(mode) is not SkillsBackend.LOCAL:
+            raise ValueError("Skill directory import is local-only. Use a skill file to import on the server.")
         return await self._call(
             mode=mode,
             action_id="skills.import.launch.server",

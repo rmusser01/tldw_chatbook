@@ -1,6 +1,7 @@
 """Workflow limits have an independent immutable-origin policy."""
 
 import pytest
+from Tests.Chat.console_controller_factory import bind_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -138,7 +139,7 @@ async def test_remaining_acceptance_does_not_export_phase_key_or_copy_issuance()
     runtime = SimpleNamespace(
         chat_controller=controller, agent_bridge=bridge, _workflow_service=service
     )
-    controller.app = SimpleNamespace(console_runtime=runtime)
+    bind_app(controller, SimpleNamespace(console_runtime=runtime))
     decision = WorkflowDecision(
         id="decision",
         workflow_id="workflow",

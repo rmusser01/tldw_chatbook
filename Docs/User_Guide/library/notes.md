@@ -789,15 +789,14 @@ removed. A migrated folder cannot be activated while one of its own notes'
 files is skipped; the review says which file and holds Activate until it is
 fixed.
 
-A few things still stop the whole folder before any file is read, because the
-folder listing itself refuses them: a file larger than 10 MB, a `.md` that is a
-link rather than a file, and an entry that is not an ordinary file (a pipe, a
-device). **Check changes** refuses a folder that fails its own rules and names
+The review also names files larger than 10 MB, links, and entries such as pipes
+or devices. Check skips these entries and continues with the other notes. If a
+subfolder cannot be listed, restore access and check again. **Check changes**
+refuses a folder that fails its own rules and names
 which rule it was, in the setup pane's status line, with the next action — for
 example "That folder is inside Chatbook's own data directory. Pick a folder
-outside it, then Check again", "Another Chatbook window is using that folder",
-"That folder is already connected", or "Some files there are larger than 10
-MB". A refusal changes nothing: pick a different folder, or fix the cause, and
+outside it, then Check again", "Another Chatbook window is using that folder", or
+"That folder is already connected". Pick a different folder or fix the cause, and
 **Check changes** again in the same session.
 
 If files or notes change after checking, activation is refused as stale and the

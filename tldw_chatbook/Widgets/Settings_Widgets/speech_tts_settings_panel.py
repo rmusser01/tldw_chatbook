@@ -175,6 +175,7 @@ from tldw_chatbook.UI.Speech.settings_speech_tts import (
     build_global_speech_tts_save_proposal,
     build_provider_test_fingerprint,
     detect_audio_cpp_server_binary,
+    global_speech_tts_has_unsaved_fields,
     global_speech_tts_provider_configuration_changed,
     global_speech_tts_provider_configuration_state,
     project_audio_cpp_global_choices,
@@ -3920,45 +3921,12 @@ class SpeechTTSSettingsPanel(Vertical):
     def has_unsaved_changes(self) -> bool:
         """Return whether any non-secret global value differs from its baseline."""
         self._collect_visible_state()
-        try:
-            if (
-                self.state.defaults.snapshot()
-                != self.original_state.defaults.snapshot()
-            ):
-                return True
-        except GlobalSpeechTTSValidationError:
-            if self.state.defaults != self.original_state.defaults:
-                return True
-
-        # `default_profile_id` is a distinct precedence rung, deliberately not
-        # part of `TTSPreferencesSnapshot` (see build_global_speech_tts_save_
-        # proposal's own comment) -- `.snapshot()` above cannot see it, so it
-        # must be compared explicitly or picking a default profile alone would
-        # look like "no changes" and never enable Save.
-        if (
-            self.state.defaults.default_profile_id
-            != self.original_state.defaults.default_profile_id
-        ):
-            return True
-
-        for provider_id in BUILT_IN_TTS_PROVIDER_ORDER:
-            try:
-                proposal = build_global_speech_tts_save_proposal(
-                    self.original_state,
-                    self.state,
-                    configure_provider=provider_id,
-                )
-            except GlobalSpeechTTSValidationError:
-                if (
-                    self.state.providers[provider_id]
-                    != self.original_state.providers[provider_id]
-                ):
-                    return True
-                continue
-            if proposal.settings or proposal.delete_setting_keys:
-                return True
         return (
-            self._realtime_draft.snapshot() != self._realtime_original.snapshot()
+            global_speech_tts_has_unsaved_fields(self.original_state, self.state)
+            # A saved consent no endpoint needs, which Save drops.
+            or self.state.openai_plaintext_confirmation_cleanup_needed
+            or self.original_state.openai_plaintext_confirmation_cleanup_needed
+            or self._realtime_draft.snapshot() != self._realtime_original.snapshot()
             or self._pipeline_voice_draft.snapshot()
             != self._pipeline_voice_original.snapshot()
         )

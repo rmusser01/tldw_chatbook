@@ -3954,3 +3954,66 @@ async def test_two_leading_system_rows_keep_their_order(
         ],
     ) == ["answered"]
     assert refusals == []
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("tool_first", [False, True], ids=["no_tools", "tool_first"])
+async def test_the_message_after_a_retry_of_a_run_whose_fallback_dropped_the_slot(
+    tmp_path, monkeypatch, tool_first
+):
+    """TASK-33621.205. llama.cpp is busy, its fallback to groq drops the
+    system slot (and, after a tool call, rewrites the run's tool rows), then
+    groq fails with no response. Retry answers in a new run on llama.cpp; the
+    next message is sent and captured, proved from the Retry's own run (ADR-337
+    amendment 2026-11-26). The earlier run's chains never prove it: the
+    lineage rule finds no call (TASK-33621.6)."""
+    from tldw_chatbook.Chat import console_trace_continuation
+
+    async with _llamacpp_falls_back(
+        tmp_path, monkeypatch, tool_first=tool_first, project=True
+    ) as (app, groq, _hosted):
+        answer, fails = app.gateway._chat_api_call_fn, [None]
+
+        def groq_fails_once(*args, **kwargs):
+            if not fails:
+                return answer(*args, **kwargs)
+            fails.pop()
+            groq.append(kwargs["messages_payload"])
+            raise RuntimeError("groq unavailable")
+
+        monkeypatch.setattr(app.gateway, "_chat_api_call_fn", groq_fails_once)
+        result = await app.controller.submit_draft("Hello", session_id=app.session.id)
+        turn_id = app.store.get_message(result.user_message_id).persisted_message_id
+        assert app.controller.run_state.status.value == "failed"
+        assert groq[0][0]["role"] != "system"
+        assert _chain_calls(app, turn_id)[-1] == ("tool_loop", "error", _GQ, 1, 0)
+        failed = [
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if row.role.value == "assistant"
+        ][-1]
+        await app.controller.retry_message(failed.id)
+        assert app.controller.run_state.status.value == "completed"
+        heads = []
+        lineage = console_trace_continuation._redispatched_head_call
+
+        def head(*args):
+            heads.append(lineage(*args))
+            return heads[-1]
+
+        monkeypatch.setattr(console_trace_continuation, "_redispatched_head_call", head)
+
+        follow_up = await app.controller.submit_draft(
+            "And now?", session_id=app.session.id
+        )
+
+        assert follow_up.accepted
+        assert app.reservation_errors == []
+        assert app.controller.run_state.status.value == "completed"
+        with app.db.transaction() as cursor:
+            states = cursor.execute(
+                "SELECT state FROM console_trace_calls WHERE turn_id = ?",
+                (app.store.get_message(follow_up.user_message_id).persisted_message_id,),
+            ).fetchall()
+        assert [row[0] for row in states] == ["complete"]
+        assert not any(heads)
