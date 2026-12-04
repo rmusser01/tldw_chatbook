@@ -17,7 +17,7 @@ from tldw_chatbook.Chat.console_cost_tracker import (
     ConsoleCacheState,
     ConsoleCostSnapshot,
 )
-from tldw_chatbook.Chat.provider_continuation import ProviderContinuationCheckpoint
+from tldw_chatbook.Provider_Contract.provider_continuation import ProviderContinuationCheckpoint
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
     ConsoleDraftSpendRefresh,

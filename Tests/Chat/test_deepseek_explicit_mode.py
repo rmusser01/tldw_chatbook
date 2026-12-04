@@ -175,7 +175,7 @@ async def test_deepseek_responses_refuses_before_transport():
     ],
 )
 def test_deepseek_invalid_effort_refuses_without_http(model, effort):
-    from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+    from tldw_chatbook.Provider_Contract import ChatConfigurationError
     from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 
     with endpoint() as (base, seen):
@@ -192,7 +192,7 @@ def test_deepseek_invalid_effort_refuses_without_http(model, effort):
 
 
 def test_direct_deepseek_responses_refuses_without_http():
-    from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+    from tldw_chatbook.Provider_Contract import ChatConfigurationError
     from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 
     with endpoint() as (base, seen):

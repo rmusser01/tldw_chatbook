@@ -14,7 +14,7 @@ from tldw_chatbook.Chat.Chat_Functions import (
     PROVIDER_PARAM_MAP,
     API_CALL_HANDLERS,
 )
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatAuthenticationError,
     ChatRateLimitError,
     ChatProviderError,

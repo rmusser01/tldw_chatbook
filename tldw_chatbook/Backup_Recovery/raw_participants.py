@@ -1805,26 +1805,3 @@ _CONSOLE_PERMISSION_LOAD_GUARDS = tuple(
         ("check", check, (check,)),
     )
 )
-
-
-# Private aliases for importers not yet migrated (TASK-36948.2). Remove once none remain.
-_file = file
-_mkdirs = mkdirs
-_remove_temporary = remove_temporary
-_replace = replace
-_scope = scope
-_selected = selected_target
-_service_file = service_file
-_service_mutation = service_mutation
-_runtime_operation = runtime_operation
-
-
-_check_temporary_identity = check_temporary_identity
-_live_state = live_state
-_mcp_observation = mcp_observation
-_owned_descriptor_retirement_state = owned_descriptor_retirement_state
-_check = check
-_close_descriptor = close_descriptor
-_participant_identity = participant_identity
-_parent_walk_operation = parent_walk_operation
-_check_directory_allocation = check_directory_allocation

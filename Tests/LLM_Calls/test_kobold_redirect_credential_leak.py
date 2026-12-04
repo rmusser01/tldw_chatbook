@@ -40,7 +40,7 @@ import requests
 import requests.adapters
 
 import tldw_chatbook.LLM_Calls.LLM_API_Calls_Local as llm_local
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 
 # Synthetic sentinel -- never a real credential.
 _SENTINEL_KEY = "sentinel-kobold-x-api-key-must-never-leak"

@@ -32,7 +32,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceOmissionReason,
     TraceProvenanceSource,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ProviderContinuationCheckpoint,
     parse_provider_continuation_json,
 )

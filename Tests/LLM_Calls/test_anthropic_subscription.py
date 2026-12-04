@@ -167,7 +167,7 @@ def test_subscription_mode_sends_bearer_not_api_key(monkeypatch, tmp_path):
 
 def test_subscription_mode_expired_fails_with_refresh_message(monkeypatch, tmp_path):
     """AC#2: clear message, no request, no silent API-key fallback."""
-    from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+    from tldw_chatbook.Provider_Contract import ChatConfigurationError
     with pytest.raises(ChatConfigurationError) as exc:
         _call_anthropic(monkeypatch, tmp_path, "claude_subscription",
                         cred_kwargs={"expires_in_ms": -1000}, api_key="sk-ant-api03-x")
@@ -181,7 +181,7 @@ def test_missing_credential_message_mentions_keychain_on_macos():
 
 
 def test_subscription_mode_missing_credential_fails_clearly(monkeypatch, tmp_path):
-    from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+    from tldw_chatbook.Provider_Contract import ChatConfigurationError
     with pytest.raises(ChatConfigurationError) as exc:
         _call_anthropic(monkeypatch, tmp_path, "claude_subscription", cred_kwargs=None)
     assert "Claude Code" in str(exc.value)

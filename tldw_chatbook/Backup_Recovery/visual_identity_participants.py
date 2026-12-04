@@ -1119,7 +1119,3 @@ def evaluate_repository_publication_guard(guard):
     finally:
         _local.state = state
         storage._operation_local.operation = core
-
-
-_identity = path_identity
-_shape = value_shape

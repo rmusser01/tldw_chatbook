@@ -253,7 +253,7 @@ def test_summarize_arguments_redacts_secret_looking_values():
     """Minor 4: the approval card must apply the same `redact_mapping`
     boundary as every other MCP display/log surface -- pre-fix, a raw
     `api_key` argument value rendered verbatim on the card."""
-    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+    from tldw_chatbook.Chat.approval_formatting import (
         _summarize_arguments,
     )
 

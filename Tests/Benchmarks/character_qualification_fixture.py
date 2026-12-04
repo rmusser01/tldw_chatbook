@@ -185,7 +185,7 @@ def file_digest(path: Path) -> str:
 
 def _seed(database: Any, conversations: int, messages_per_chat: int) -> None:
     """Create one selected chain per chat and six independently tested exclusions."""
-    from tldw_chatbook.Chat.thinking_blocks import (
+    from tldw_chatbook.Provider_Contract.thinking_blocks import (
         DisplayableThinkingBlock,
         ThinkingEnvelope,
         dump_thinking_blocks_json,

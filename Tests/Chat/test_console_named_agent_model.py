@@ -27,7 +27,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceProvenanceSource,
     request_route_provenance,
 )
-from tldw_chatbook.Chat.provider_continuation import ContinuationRestoreTarget
+from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationRestoreTarget
 
 # Every call asks `_is_subagent`, which resolves the `agents.subagent_system`
 # internal prompt through `get_cli_setting`; under the per-test config sandbox

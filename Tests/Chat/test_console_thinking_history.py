@@ -24,11 +24,11 @@ from tldw_chatbook.Chat.console_thinking_history import (
     ThinkingReplayTarget,
     resolve_thinking_history,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRestoreTarget,
     parse_provider_continuation_json,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ProprietaryThinkingBlock,
     ThinkingEnvelope,

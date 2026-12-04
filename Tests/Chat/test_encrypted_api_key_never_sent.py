@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatAuthenticationError, ChatConfigurationError
+from tldw_chatbook.Provider_Contract import ChatAuthenticationError, ChatConfigurationError
 
 CIPHERTEXT = "enc:AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
 MESSAGES = [{"role": "user", "content": "hello"}]

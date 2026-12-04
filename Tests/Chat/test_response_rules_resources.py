@@ -21,7 +21,7 @@ from tldw_chatbook.Chat.response_rules.resources import RuleHelperPool
 async def test_native_helper_refuses_known_context_overflow_before_adapter_entry(
     monkeypatch,
 ):
-    from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError
+    from tldw_chatbook.Provider_Contract import ChatBadRequestError
 
     pool, charged = pool_with_usage()
     lease = pool.try_acquire(
@@ -383,7 +383,7 @@ async def test_async_llama_cleanup_retains_late_usage_and_discards_content():
 async def test_native_error_copy_omits_private_adapter_error_and_releases_capacity(
     caplog,
 ):
-    from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+    from tldw_chatbook.Provider_Contract import ChatProviderError
 
     pool, usage = pool_with_usage()
 

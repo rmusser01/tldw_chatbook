@@ -29,7 +29,7 @@ from tldw_chatbook.Agents.agent_runtime import (
     LoopDeps,
     run_agent_loop,
 )
-from tldw_chatbook.Chat.Chat_Deps import ChatRateLimitError
+from tldw_chatbook.Provider_Contract import ChatRateLimitError
 
 
 def _fence(name="calculator", args=None):

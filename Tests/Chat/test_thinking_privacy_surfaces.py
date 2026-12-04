@@ -31,13 +31,13 @@ from tldw_chatbook.Chat.console_message_actions import ConsoleMessageActionServi
 from tldw_chatbook.Chat.console_thinking_capture import ThinkingCapture
 from tldw_chatbook.Chat.cost_display import build_provenance_line
 from tldw_chatbook.Chat.document_generator import DocumentGenerator
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRound,
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ProprietaryThinkingBlock,
     ThinkingEnvelope,

@@ -23,7 +23,7 @@ from tldw_chatbook.Chat.console_session_settings import (
     readiness_words,
     verdict_readiness_words,
 )
-from tldw_chatbook.Chat.provider_endpoint_contract import canonical_connection_identity
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import canonical_connection_identity
 from tldw_chatbook.Chat.provider_test_evidence import (
     ProviderConnectionEvidence,
     ProviderDraftIdentity,
@@ -624,7 +624,7 @@ async def _send(response_or_error) -> None:
 async def test_a_failed_real_send_leaves_ready_and_a_reply_restores_it(
     error, blocker, word
 ) -> None:
-    from tldw_chatbook.Chat.Chat_Deps import (
+    from tldw_chatbook.Provider_Contract import (
         ChatAPIError,
         ChatAuthenticationError,
         ChatBadRequestError,
@@ -651,7 +651,7 @@ async def test_a_failed_real_send_leaves_ready_and_a_reply_restores_it(
 
 @pytest.mark.asyncio
 async def test_a_rate_limit_or_outage_does_not_leave_ready() -> None:
-    from tldw_chatbook.Chat.Chat_Deps import ChatAPIError, ChatRateLimitError
+    from tldw_chatbook.Provider_Contract import ChatAPIError, ChatRateLimitError
 
     with pytest.raises(ChatAPIError):
         await _send(ChatRateLimitError("slow down", provider="openai"))

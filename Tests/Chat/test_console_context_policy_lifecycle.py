@@ -16,7 +16,7 @@ from tldw_chatbook.Chat.console_context_policy import (
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
-from tldw_chatbook.Chat.provider_continuation import parse_provider_continuation_json
+from tldw_chatbook.Provider_Contract.provider_continuation import parse_provider_continuation_json
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
 
 

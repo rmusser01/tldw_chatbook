@@ -7,13 +7,13 @@ import json
 import pytest
 
 from Tests.Chat.test_console_dispatch_recovery import _raw_semantic_corruption
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationRound,
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ProprietaryThinkingBlock,
     ThinkingEnvelope,

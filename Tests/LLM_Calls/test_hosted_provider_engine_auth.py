@@ -29,7 +29,7 @@ import dataclasses
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError, ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError, ChatProviderError
 import tldw_chatbook.LLM_Calls.hosted_chat as hosted_chat
 from tldw_chatbook.LLM_Calls.hosted_chat import (
     HostedHTTPTransportConfig,

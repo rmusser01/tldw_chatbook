@@ -54,7 +54,7 @@ def _semantic_identity(
     credential_revision: int = 0,
     draft_generation: int = 1,
 ) -> ProviderDraftIdentity:
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         canonical_connection_identity,
     )
 
@@ -2900,7 +2900,7 @@ async def test_a_cloud_provider_is_one_connection_in_settings_and_chat_settings(
         ConsoleSessionSettings,
         ConsoleSettingsContextEstimate,
     )
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         canonical_connection_identity,
     )
     from tldw_chatbook.Widgets.Console.console_settings_modal import (

@@ -5,7 +5,7 @@ import inspect
 import pytest
 
 from tldw_chatbook.Chat import Chat_Functions
-from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.LLM_Calls import LLM_API_Calls_Local
 
 _MESSAGES = [{"role": "user", "content": "hello"}]

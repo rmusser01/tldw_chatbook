@@ -63,7 +63,7 @@ from tldw_chatbook.LLM_Calls.moonshot import (
     _moonshot_turn_response,
     resolve_moonshot_request,
 )
-from tldw_chatbook.Chat.provider_continuation import parse_provider_continuation_json
+from tldw_chatbook.Provider_Contract.provider_continuation import parse_provider_continuation_json
 from tldw_chatbook.model_capabilities import moonshot_model_returns_reasoning_content
 
 pytestmark = pytest.mark.bootstrap_profile

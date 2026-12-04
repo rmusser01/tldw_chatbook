@@ -633,7 +633,7 @@ async def test_actual_handler_review_wake_waits_for_pinned_capacity_and_finishes
         for actor, request, wake in reversed(transport.wire)
         if actor.kind == "primary" and not wake
     )
-    from tldw_chatbook.Chat.provider_continuation import project_provider_continuation
+    from tldw_chatbook.Provider_Contract.provider_continuation import project_provider_continuation
 
     completed = next(
         request

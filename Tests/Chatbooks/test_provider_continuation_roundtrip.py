@@ -17,7 +17,7 @@ from tldw_chatbook.Backup_Recovery.local_content_lifetime import (
     operation as content_operation,
     own_database,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     dump_provider_continuation_json,
     parse_provider_continuation_json,
 )

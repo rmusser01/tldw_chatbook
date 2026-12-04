@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 import pytest
 
 import tldw_chatbook.LLM_Calls.Summarization_General_Lib as sgl
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatAPIError,
     ChatAuthenticationError,
     ChatConfigurationError,

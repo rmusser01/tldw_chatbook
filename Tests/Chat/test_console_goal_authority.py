@@ -352,7 +352,7 @@ async def test_restored_call_is_rechecked_against_live_goal_scope(stores, monkey
     )
     from tldw_chatbook.Agents.agent_models import RunTerminationReason
     from tldw_chatbook.Agents.agent_runtime import run_agent_loop
-    from tldw_chatbook.Chat.provider_continuation import ContinuationRestoreTarget
+    from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationRestoreTarget
 
     entered, release = threading.Event(), threading.Event()
 

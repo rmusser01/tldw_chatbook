@@ -1,7 +1,7 @@
 """Pure-state tests for the Console Environment panel (no I/O, no Textual app)."""
 from datetime import datetime, timedelta, timezone
 
-from tldw_chatbook.Widgets.Console.console_inspector_section import (
+from tldw_chatbook.Chat.console_inspector_state import (
     RAIL_CONTENT_WIDTH_MIN,
     SECTION_TOGGLE_WIDTH,
 )
@@ -835,15 +835,3 @@ def test_inspector_state_imports_without_textual_or_inspector_widget():
     for snippet in (code, env_code):
         result = subprocess.run([sys.executable, "-c", snippet], capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-
-
-def test_inspector_section_module_still_exports_moved_names():
-    from tldw_chatbook.Widgets.Console import console_inspector_section as old
-    from tldw_chatbook.Chat import console_inspector_state as new
-
-    for name in (
-        "RAIL_CONTENT_WIDTH_MIN", "ROW_INDENT_COLUMNS", "SECTION_TOGGLE_WIDTH",
-        "SINGLE_LINE_ROW_BUDGET", "ConsoleInspectorSectionState",
-        "InspectorSectionRow", "row_fits_one_line",
-    ):
-        assert getattr(old, name) is getattr(new, name)

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatAPIError,
     ChatAuthenticationError,
     ChatBadRequestError,

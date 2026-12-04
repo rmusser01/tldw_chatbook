@@ -476,7 +476,7 @@ async def test_required_seed_is_never_replaced_by_parent_or_silently_shrunk(
 async def test_preparation_wait_has_no_task_claim_and_retries_after_actual_release(
     native_host,
 ):
-    from tldw_chatbook.Agents.agent_service import _WorkflowChildWait
+    from tldw_chatbook.Agents.agent_service import WorkflowChildWait
     from tldw_chatbook.Agents.execution_capacity import WorkOrigin
     from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
     from tldw_chatbook.Workspaces.worktree_activity import (
@@ -496,7 +496,7 @@ async def test_preparation_wait_has_no_task_claim_and_retries_after_actual_relea
     )
     assert claim is not None
     try:
-        with pytest.raises(_WorkflowChildWait) as wait:
+        with pytest.raises(WorkflowChildWait) as wait:
             await h.bridge._prepare_workflow_reply(
                 phase=h.phase,
                 task_id="task-1",

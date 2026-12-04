@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from Tests.fixtures.cloud_live.capture import _config_seeds
-from tldw_chatbook.Chat.Chat_Deps import ChatAuthenticationError
+from tldw_chatbook.Provider_Contract import ChatAuthenticationError
 from tldw_chatbook.LLM_Calls.hosted_chat import _raise_http_error
 from tldw_chatbook.LLM_Provider_Catalog.openai_compatible_model_discovery import (
     normalize_models_response,

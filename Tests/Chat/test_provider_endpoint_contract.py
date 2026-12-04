@@ -3,7 +3,7 @@ from typing import get_args
 
 import pytest
 
-from tldw_chatbook.Chat import provider_endpoint_contract as contract
+from tldw_chatbook.Provider_Contract import provider_endpoint_contract as contract
 
 
 @pytest.mark.parametrize(

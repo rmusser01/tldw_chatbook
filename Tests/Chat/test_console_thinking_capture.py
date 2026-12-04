@@ -11,7 +11,7 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ProviderToolCalls,
 )
 from tldw_chatbook.Chat.console_thinking_capture import ThinkingCapture
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_BLOCK_ID_CHARS,
     MAX_THINKING_TEXT_BYTES,
     DisplayableThinkingBlock,
@@ -263,7 +263,7 @@ def test_control_character_deltas_enforce_the_canonical_envelope_cap() -> None:
     """task-33081 (Qodo round): raw-byte counting let escaped control
     characters overshoot the canonical 1 MiB envelope; the exact
     canonical-contribution check must fail capture before the cap."""
-    from tldw_chatbook.Chat.thinking_blocks import (
+    from tldw_chatbook.Provider_Contract.thinking_blocks import (
         MAX_THINKING_ENVELOPE_BYTES,
         canonical_json_text_bytes,
     )

@@ -27,7 +27,7 @@ from tldw_chatbook.Agents.agent_models import (
     ToolSchema,
 )
 from tldw_chatbook.Agents.agent_runtime import LoopDeps, run_agent_loop
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationRestoreTarget,
     ContinuationResult,
@@ -2002,7 +2002,7 @@ def test_collected_body_reaches_native_payload_and_private_db_with_capture_off()
 
         from functools import partial
 
-        from tldw_chatbook.Chat.provider_continuation import ContinuationRestoreTarget
+        from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationRestoreTarget
 
         # A persistent primary's store write is bound to the host-captured
         # destination, exactly as the bridge (its only product caller) binds it.

@@ -30,7 +30,7 @@ from Tests.Wizards.provider_step_harness import (
     static_text,
     wait_for_step,
 )
-from tldw_chatbook.Chat.provider_endpoint_contract import resolve_provider_endpoint
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import resolve_provider_endpoint
 from tldw_chatbook.Chat.provider_setup_persistence import (
     ProviderSetupDraft,
     build_provider_setup_mutation,
@@ -73,7 +73,7 @@ async def _on_provider(pilot, wizard, provider_key):
 @pytest.mark.parametrize("provider_key", sorted(_BASE_URL_CASES))
 async def test_a_per_account_url_field_shows_above_the_key(provider_key, monkeypatch):
     """provider-05: the field the provider needs, labelled per provider."""
-    from tldw_chatbook.Chat.provider_setup_facts import provider_setup_facts
+    from tldw_chatbook.Provider_Contract.provider_setup_facts import provider_setup_facts
 
     monkeypatch.delenv(provider_setup_facts(provider_key).env_var, raising=False)
     label, example, _entered = _BASE_URL_CASES[provider_key]
@@ -125,7 +125,7 @@ async def test_a_per_account_provider_reaches_a_saved_ready_config(
 ):
     """provider-05: one wizard drive per provider, to a saved, ready config."""
     from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
-    from tldw_chatbook.Chat.provider_setup_facts import provider_setup_facts
+    from tldw_chatbook.Provider_Contract.provider_setup_facts import provider_setup_facts
     from tldw_chatbook.config import load_cli_config_and_ensure_existence
 
     monkeypatch.delenv(provider_setup_facts(provider_key).env_var, raising=False)
@@ -255,7 +255,7 @@ def test_koboldcpp_saves_the_native_route_chat_with_kobold_posts_to():
     the wizard's example for the row is the native route, and the template
     and the example both save it.
     """
-    from tldw_chatbook.Chat.provider_setup_facts import (
+    from tldw_chatbook.Provider_Contract.provider_setup_facts import (
         endpoint_example,
         provider_setup_facts,
     )

@@ -10,7 +10,7 @@ import pytest
 import tldw_chatbook.Character_Chat.Character_Chat_Lib as character_chat_module
 import tldw_chatbook.Chat.Chat_Functions as chat_functions_module
 from tldw_chatbook.Chat.Chat_Functions import generate_chat_history_content
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_BLOCKS,
     MAX_THINKING_TEXT_BYTES,
     DisplayableThinkingBlock,

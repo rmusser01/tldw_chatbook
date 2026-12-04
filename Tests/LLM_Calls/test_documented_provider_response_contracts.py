@@ -17,7 +17,7 @@ from Tests.LLM_Calls.test_groq_openrouter_migration_characterization import (
     _nonstreaming_ok_response,
     _sse_stream_response,
 )
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 from tldw_chatbook.LLM_Calls.hosted_chat import HostedChatProtocolError
 

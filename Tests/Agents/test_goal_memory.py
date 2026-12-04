@@ -65,7 +65,7 @@ async def test_second_and_third_actual_requests_have_only_bounded_recent_memory(
                     FinalContinuation,
                 )
                 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-                from tldw_chatbook.Chat.provider_continuation import (
+                from tldw_chatbook.Provider_Contract.provider_continuation import (
                     ContinuationRound,
                     ProviderContinuationCheckpoint,
                 )
@@ -92,7 +92,7 @@ async def test_second_and_third_actual_requests_have_only_bounded_recent_memory(
                         ),
                     ),
                 )
-                from tldw_chatbook.Chat.provider_continuation import (
+                from tldw_chatbook.Provider_Contract.provider_continuation import (
                     ContinuationRestoreTarget,
                 )
 

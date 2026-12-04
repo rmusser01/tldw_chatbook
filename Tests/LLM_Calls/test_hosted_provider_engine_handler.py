@@ -30,7 +30,7 @@ from dataclasses import replace
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.LLM_Calls import hosted_provider_engine
 from tldw_chatbook.LLM_Calls.hosted_chat import (
     HostedChatProtocolError,
@@ -532,7 +532,7 @@ def test_stream_options_degrade_only_where_missing_usage_is_tolerated(
     """
     import requests
 
-    from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError
+    from tldw_chatbook.Provider_Contract import ChatBadRequestError
     from tldw_chatbook.LLM_Calls import provider_sessions
     from tldw_chatbook.provider_registry import RECORDS_BY_KEY
 
@@ -596,7 +596,7 @@ def test_stream_options_check_reads_the_error_body_bounded_and_safely(
 
     import requests
 
-    from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError
+    from tldw_chatbook.Provider_Contract import ChatBadRequestError
     from tldw_chatbook.LLM_Calls import provider_sessions
     from tldw_chatbook.provider_registry import CUSTOM_HOSTED
 

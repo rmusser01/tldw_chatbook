@@ -23,7 +23,7 @@ from textual.app import App
 from textual.screen import Screen
 from textual.widgets import Button, Static, TextArea
 
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_side_chat import (
     SIDE_CHAT_BUFFER_CAP,

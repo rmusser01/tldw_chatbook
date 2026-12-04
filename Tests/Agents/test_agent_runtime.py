@@ -796,7 +796,7 @@ def test_same_tool_failure_stop_preserves_native_batch_boundaries(
         ToolCallExecuting,
         ToolCallFinished,
     )
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationCall,
         ContinuationResult,
         ContinuationRound,

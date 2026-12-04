@@ -123,7 +123,7 @@ def test_mid_continuation_calls_suppress_the_stream_cut():
     The abort probe must read False for exactly those calls (redirect
     degrades to steering there), and recover afterwards."""
     from tldw_chatbook.Agents.agent_models import AgentConfig, RunBudget
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationCall,
         ContinuationRound,
         ProviderContinuationCheckpoint,

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from Tests.Chat.test_console_project_instruction_traces import _project_console
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError, ChatRateLimitError
+from tldw_chatbook.Provider_Contract import ChatProviderError, ChatRateLimitError
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleEgressClass,
     ConsoleResolvedDestination,

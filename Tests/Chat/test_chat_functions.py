@@ -30,7 +30,7 @@ from tldw_chatbook.Chat.Chat_Functions import (
     ChatDictionary,
 )
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
-from tldw_chatbook.Chat.Chat_Deps import ChatAuthenticationError, ChatAPIError
+from tldw_chatbook.Provider_Contract import ChatAuthenticationError, ChatAPIError
 #
 #######################################################################################################################
 #

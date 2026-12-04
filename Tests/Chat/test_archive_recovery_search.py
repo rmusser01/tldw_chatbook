@@ -289,7 +289,7 @@ def test_unicode_and_fts_operators_are_literal(stores, text):
 
 
 def test_thinking_sidecar_and_control_only_text_never_match(stores):
-    from tldw_chatbook.Chat.thinking_blocks import (
+    from tldw_chatbook.Provider_Contract.thinking_blocks import (
         DisplayableThinkingBlock,
         ThinkingEnvelope,
         dump_thinking_blocks_json,

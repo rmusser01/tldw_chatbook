@@ -9,7 +9,7 @@ from Tests.UI.test_console_blocked_send_recovery import (
     _send,
     _until_completed,
 )
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError, ChatRateLimitError
+from tldw_chatbook.Provider_Contract import ChatProviderError, ChatRateLimitError
 
 pytestmark = pytest.mark.bootstrap_profile
 

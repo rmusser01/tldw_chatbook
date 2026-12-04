@@ -40,7 +40,7 @@ from tldw_chatbook.Chat.console_session_settings import (
 from tldw_chatbook.Chat.custom_endpoint_registry import (
     custom_endpoint_provider_settings,
 )
-from tldw_chatbook.Chat.provider_endpoint_contract import (
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     canonical_connection_identity,
 )
 from tldw_chatbook.Chat.provider_test_evidence import (

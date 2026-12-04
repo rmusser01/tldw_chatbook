@@ -12,7 +12,7 @@ from tldw_chatbook.Chat.console_prepared_request import (
     thaw_json,
 )
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     continuation_owner_group,
     parse_provider_continuation_json,
 )
@@ -177,7 +177,7 @@ def test_completed_replay_refuses_altered_recorded_sequence(change):
 def test_completed_trace_comparison_uses_frozen_credential_projection():
     from tldw_chatbook.Chat.console_trace_models import FrozenTracePolicy, new_opaque_id
     from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
-    from tldw_chatbook.Chat.provider_continuation import dump_provider_continuation_json
+    from tldw_chatbook.Provider_Contract.provider_continuation import dump_provider_continuation_json
 
     value = json.loads(dump_provider_continuation_json(completed_group().checkpoint))
     canary = "sk-proj-" + "x" * 48
@@ -198,7 +198,7 @@ def test_completed_trace_comparison_preserves_opaque_known_credential_mask():
     from tldw_chatbook.Chat.console_trace_models import FrozenTracePolicy, new_opaque_id
     from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
     from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         dump_provider_continuation_json,
         parse_provider_continuation_json,
     )
@@ -229,7 +229,7 @@ def test_completed_trace_comparison_of_a_v1_turn_uses_its_stored_projection():
         CredentialSanitizer,
     )
     from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
-    from tldw_chatbook.Chat.provider_continuation import dump_provider_continuation_json
+    from tldw_chatbook.Provider_Contract.provider_continuation import dump_provider_continuation_json
 
     key = "sk" + "_live_" + "DONOTUSEEXAMPLEONLY" + "a1B2c3D4e5" * 2
     value = json.loads(dump_provider_continuation_json(completed_group().checkpoint))

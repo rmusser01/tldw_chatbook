@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError
+from tldw_chatbook.Provider_Contract import ChatBadRequestError
 from tldw_chatbook.LLM_Calls.qwencloud import _validate_tool_calls
 
 pytestmark = pytest.mark.unit

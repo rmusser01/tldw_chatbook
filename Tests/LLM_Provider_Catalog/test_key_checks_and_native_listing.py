@@ -340,7 +340,7 @@ def test_a_listing_accepts_a_key_only_when_something_checked_it(
     an empty model list'. Settings still records an accepted key only for an
     authenticated listing or a passed key check.
     """
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         canonical_connection_identity,
     )
     from tldw_chatbook.Chat.provider_test_evidence import (

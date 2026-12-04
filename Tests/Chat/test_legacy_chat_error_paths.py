@@ -20,7 +20,7 @@ import pytest
 
 from tldw_chatbook.Chat import Chat_Functions as cf_module
 from tldw_chatbook.Chat import document_generator as dg_module
-from tldw_chatbook.Chat.Chat_Deps import ChatAPIError, ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatAPIError, ChatProviderError
 from tldw_chatbook.Chat.Chat_Functions import API_CALL_HANDLERS, chat
 from tldw_chatbook.Chat.document_generator import DocumentGenerator
 from tldw_chatbook.Event_Handlers import worker_events

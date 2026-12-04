@@ -26,7 +26,7 @@ from tldw_chatbook.Chat.console_chat_store import (
     ConsoleChatStore,
     ConsoleThinkingCompatibilityError,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ThinkingEnvelope,
 )
@@ -143,7 +143,7 @@ def test_message_repr_hides_displayable_and_opaque_thinking() -> None:
 
 
 def test_select_variant_swaps_complete_generation() -> None:
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationRound,
         ProviderContinuationCheckpoint,
     )

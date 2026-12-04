@@ -7,7 +7,7 @@ import pytest
 from Tests.Agents.test_workflow_task_scope import (
     task_host as task_host,  # noqa: PLC0414
 )
-from tldw_chatbook.Agents.agent_service import AgentService, _WorkflowChildWait
+from tldw_chatbook.Agents.agent_service import AgentService, WorkflowChildWait
 from tldw_chatbook.Agents.execution_capacity import RuntimeCapacity
 from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
 from tldw_chatbook.Agents.tool_catalog import BuiltinToolProvider, ToolCatalogRegistry
@@ -370,7 +370,7 @@ def test_activity_precedes_capacity_and_conflict_never_starts_worker(
             "begin_execution",
             lambda **_: pytest.fail("capacity preceded activity"),
         )
-        with pytest.raises(_WorkflowChildWait, match="activity busy") as wait:
+        with pytest.raises(WorkflowChildWait, match="activity busy") as wait:
             _launch(service, host)
         assert wait.value.reason == "worktree_activity"
     assert host.db.list_runs(host.authorization.claim.conversation_id) == []
@@ -890,7 +890,7 @@ def test_real_fleet_capacity_wait_preserves_original_launch_for_retry(
 
     monkeypatch.setattr(host.db.automatic_work, "commit", counted_commit)
     monkeypatch.setattr(service.runtime_capacity, "begin_execution", counted_owner)
-    with pytest.raises(_WorkflowChildWait, match="live sub-agent limit") as wait:
+    with pytest.raises(WorkflowChildWait, match="live sub-agent limit") as wait:
         _launch(service, host)
     assert wait.value.reason == "fleet_capacity"
     assert not chat.calls

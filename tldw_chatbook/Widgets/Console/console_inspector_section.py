@@ -54,11 +54,9 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from tldw_chatbook.Chat.console_inspector_state import (  # noqa: F401 -- re-exported
-    RAIL_CONTENT_WIDTH_MIN,
+from tldw_chatbook.Chat.console_inspector_state import (
     ROW_INDENT_COLUMNS,
     SECTION_TOGGLE_WIDTH,
-    SINGLE_LINE_ROW_BUDGET,
     ConsoleInspectorSectionState,
     InspectorSectionRow,
     row_fits_one_line,

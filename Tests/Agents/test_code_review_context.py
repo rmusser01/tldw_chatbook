@@ -142,7 +142,7 @@ def test_gateway_admission_counts_private_continuation_and_effective_fallback(
     )
     from tldw_chatbook.Chat.console_prepared_request import CONTINUATION_OWNER_KEY
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationOwnerGroup,
         ContinuationRestoreTarget,
         ContinuationResult,
@@ -270,7 +270,7 @@ def test_final_prepared_owner_positive_remainder_does_not_consume_claim(
     from tldw_chatbook.Agents.run_context import use_run_actor
     from tldw_chatbook.Chat.console_prepared_request import CONTINUATION_OWNER_KEY
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationOwnerGroup,
         ContinuationRestoreTarget,
         ContinuationResult,

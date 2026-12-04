@@ -25,7 +25,7 @@ from tldw_chatbook.Chat.console_thinking_history import (
     ResolvedThinkingBlock,
     ThinkingOwnerGroup,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     continuation_owner_group,
     parse_provider_continuation_json,
 )

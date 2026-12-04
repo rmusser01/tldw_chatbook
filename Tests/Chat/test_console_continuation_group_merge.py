@@ -10,7 +10,7 @@ from Tests.Chat.test_console_completed_replay import completed_group
 from tldw_chatbook.Chat.console_agent_bridge import _StreamingModelAdapter
 from tldw_chatbook.Chat.console_history_budget import ProviderContinuationSidecar
 from tldw_chatbook.Chat.console_prepared_request import CONTINUATION_OWNER_KEY
-from tldw_chatbook.Chat.provider_continuation import ContinuationRestoreTarget
+from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationRestoreTarget
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 

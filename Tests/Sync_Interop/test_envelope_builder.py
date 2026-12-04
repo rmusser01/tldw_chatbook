@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tldw_chatbook.Chat.provider_continuation import ContinuationValidationError
+from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationValidationError
 from tldw_chatbook.DB.assistant_generation_state import AssistantGenerationState
 from tldw_chatbook.Sync_Interop.crypto import decrypt_sync_payload, generate_dataset_key
 from tldw_chatbook.Sync_Interop.envelope_builder import SyncEnvelopeBuilder

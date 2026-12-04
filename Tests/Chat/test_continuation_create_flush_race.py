@@ -29,7 +29,7 @@ from Tests.Chat.test_continuation_unwritten_store_failures import (
     _local_store,
 )
 from tldw_chatbook.Agents.agent_models import FinalContinuation
-from tldw_chatbook.Chat.provider_continuation import parse_provider_continuation_json
+from tldw_chatbook.Provider_Contract.provider_continuation import parse_provider_continuation_json
 
 pytestmark = [pytest.mark.bootstrap_profile]
 

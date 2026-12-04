@@ -584,7 +584,7 @@ def test_the_streaming_check_copies_the_session_once_per_transcript_change(
 
 
 def _thinking(text: str):
-    from tldw_chatbook.Chat.thinking_blocks import (
+    from tldw_chatbook.Provider_Contract.thinking_blocks import (
         DisplayableThinkingBlock,
         ThinkingEnvelope,
     )

@@ -663,7 +663,7 @@ async def exercise():
             return
 
         if earlier_manual:
-            from tldw_chatbook.Agents.agent_service import _WorkflowChildWait
+            from tldw_chatbook.Agents.agent_service import WorkflowChildWait
 
             manual_session = store.create_session(
                 workspace_id=session.workspace_id,
@@ -736,7 +736,7 @@ async def exercise():
             assert waiting.closed and waiting.reservation is None
             assert set(waiting.unlaunched) == set(prepared)
             assert all(
-                isinstance(error, _WorkflowChildWait)
+                isinstance(error, WorkflowChildWait)
                 for error in waiting.unlaunched.values()
             )
             assert not owners and not any(calls.values())

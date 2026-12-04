@@ -18,7 +18,7 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ProviderToolCalls,
     ProviderTurnMetadata,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationRound,
     ProviderContinuationCheckpoint,

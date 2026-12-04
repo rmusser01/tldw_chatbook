@@ -9,7 +9,7 @@ from Helper_Scripts.task35582_provider_failure_observer import (
     install_provider_failure_observer,
 )
 from tldw_chatbook.Agents.run_context import CurrentRunActor, use_run_actor
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderResolution,

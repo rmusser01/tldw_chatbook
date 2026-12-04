@@ -164,6 +164,3 @@ class FileJob:
                 return _Outcome(
                     outcome.value, outcome.error, cancelled or self._executor_cancelled
                 )
-
-
-_FileJob = FileJob  # private alias kept for unmigrated importers (TASK-36948.2)

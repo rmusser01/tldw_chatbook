@@ -657,7 +657,7 @@ def test_switcher_rows_read_the_one_readiness_vocabulary() -> None:
     the port, as every other surface does."""
     from datetime import datetime
 
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         canonical_connection_identity,
     )
     from tldw_chatbook.Chat.provider_test_evidence import ProviderDraftIdentity
