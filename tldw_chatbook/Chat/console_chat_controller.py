@@ -3013,6 +3013,7 @@ class _DurablePostcommitContinuation:
     hook_continuation: bool = False
     machine_followup: bool = False
     explicit_manual_retry: bool = False
+    held_retry_response: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -13261,7 +13262,10 @@ class ConsoleChatController:
                     ),
                     capture_mode_override=effective_capture_mode,
                     trace_request=(
-                        mark_redispatch(continuation.trace_request)
+                        mark_redispatch(
+                            continuation.trace_request,
+                            held=continuation.held_retry_response,
+                        )
                         if effective_capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
                         else None
                     ),
@@ -13807,7 +13811,11 @@ class ConsoleChatController:
             claim_offered_action,
             rebuild_refusal,
         )
-        from .console_retry_capture import freeze_retry_capture, stream_retry
+        from .console_retry_capture import (
+            RetryDispatchCheckpoint,
+            freeze_retry_capture,
+            stream_retry,
+        )
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
@@ -13820,13 +13828,24 @@ class ConsoleChatController:
                 preparation_id = claimed.preparation_id
                 if preparation_id is None:  # pragma: no cover - authenticated above
                     raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                continuation = self._durable_postcommit_continuations[preparation_id]
-                if continuation.origin is ConsoleSubmissionOrigin.AGENT_CHAT_START:
-                    self._durable_postcommit_continuations[preparation_id] = replace(
-                        continuation, explicit_manual_retry=True
-                    )
-                with manual_work_scope():
-                    result = await self.resume_durable_postcommit(preparation_id)
+                # explicit_manual_retry's readers also check the origin.
+                self._durable_postcommit_continuations[preparation_id] = replace(
+                    self._durable_postcommit_continuations[preparation_id],
+                    explicit_manual_retry=True,
+                    held_retry_response=action_id
+                    is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE,
+                )
+                try:
+                    with manual_work_scope():
+                        result = await self.resume_durable_postcommit(preparation_id)
+                finally:
+                    # The mark is this press's only (TASK-33621.213).
+                    if held := self._durable_postcommit_continuations.get(
+                        preparation_id
+                    ):
+                        self._durable_postcommit_continuations[preparation_id] = (
+                            replace(held, held_retry_response=False)
+                        )
                 if self.store.dispatch_recovery_for_session(session_id) is not None:
                     return result
                 notice = await self._settle_recovered_queue_owner(
@@ -13861,10 +13880,12 @@ class ConsoleChatController:
                 raise _DispatchRecoveryRefusal(refusal)  # TASK-33621.171
             authority = context.authority
             retry_attempt_id = authority.attempt_id
+            # ADR-079 (2026-11-30): a Retry response only rotates its attempt here.
             started = self.store.transition_dispatch_recovery_for_retry(
                 session_id,
                 assistant_message_id=claimed.assistant_message_id,
                 new_attempt_id=authority.attempt_id,
+                state=checkpoint.state,
             )
             if started is None:
                 raise RuntimeError("Dispatch recovery changed before provider entry.")
@@ -13893,6 +13914,15 @@ class ConsoleChatController:
             if record is not None:  # recorded as its request goes out
                 signals = self._new_run_stream_signals()
                 dispatch = {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
+            if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED:
+                # Started as its request goes out, then its record (ADR-079).
+                dispatch["before_provider_dispatch"] = RetryDispatchCheckpoint(
+                    self.store,
+                    session_id,
+                    claimed.assistant_message_id,
+                    retry_attempt_id,
+                    then=dispatch.get("before_provider_dispatch"),
+                )
             try:
                 with manual_work_scope():
                     result = await stream_retry(
@@ -13907,6 +13937,11 @@ class ConsoleChatController:
                         **dispatch,
                     )
             finally:  # every exit, before its card comes back
+                if isinstance(
+                    gate := dispatch.get("before_provider_dispatch"),
+                    RetryDispatchCheckpoint,
+                ):
+                    gate.refused = True  # its press ended: an unstarted gate cannot start
                 if record is not None:
                     await record.settle()
         except asyncio.CancelledError:
@@ -14005,13 +14040,27 @@ class ConsoleChatController:
             or expected_attempt_id == before.attempt_id
         ):
             return False
-        return after == replace(
-            before,
-            attempt_id=expected_attempt_id,
-            state=ConsoleDispatchCheckpointState.DISPATCH_STARTED,
-            checkpoint_revision=before.checkpoint_revision + 1,
-            assistant_message_version=before.assistant_message_version + 1,
+
+        def step(checkpoint: Any, state: Any) -> Any:
+            return replace(
+                checkpoint,
+                state=state,
+                checkpoint_revision=checkpoint.checkpoint_revision + 1,
+                assistant_message_version=checkpoint.assistant_message_version + 1,
+            )
+
+        started = ConsoleDispatchCheckpointState.DISPATCH_STARTED
+        moved = replace(before, attempt_id=expected_attempt_id)
+        if before.state is started:
+            return after == step(moved, started)
+        # ADR-079 (2026-11-30): a Retry response's press rotates its attempt and
+        # its request going out starts it; its own mix-in save marks the row.
+        authority = replace(before.frozen_authority, attempt_id=expected_attempt_id)
+        rotated = step(replace(moved, frozen_authority=authority), before.state)
+        after = replace(
+            after, mixin_snapshot_schema_version=rotated.mixin_snapshot_schema_version
         )
+        return after in (rotated, step(rotated, started))
 
     def _recovery_has_live_postcommit_continuation(
         self,

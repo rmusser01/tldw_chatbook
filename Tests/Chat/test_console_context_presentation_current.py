@@ -8,6 +8,7 @@ import pytest
 
 from Tests.Chat.test_console_memory_presence import _reset
 from Tests.UI.test_console_shared_context_policy import _screen
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -104,6 +105,7 @@ async def test_session_close_drains_context_display_and_refuses_a_new_read(
     _memory_owner(store, controller)
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     session_id = "session-1"
     code = store.persistence.get_message_versions.__func__.__code__
@@ -240,6 +242,7 @@ async def test_session_close_drains_a_prompt_mixin_read_and_refuses_a_new_one(
     )
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     entered, drain_entered = asyncio.Event(), asyncio.Event()
     release = threading.Event()
@@ -360,6 +363,7 @@ async def test_session_close_drains_a_controller_read_issued_during_its_hook_dra
     database, store, controller, _gateway = _controller(tmp_path)
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     session_id = "session-1"
     entered, drain_entered = asyncio.Event(), asyncio.Event()

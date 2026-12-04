@@ -317,6 +317,99 @@ def test_loader_hydrates_dispatch_started_without_auto_replay(
     )
 
 
+def test_an_accepted_checkpoint_changes_in_place_only_to_rotate_its_attempt(
+    tmp_path: Path,
+) -> None:
+    """ADR-079 amendment 2026-11-30 (decision 14): a Retry response's press
+    rotates the attempt of its own accepted checkpoint. The same attempt again
+    is refused, a stale checkpoint conflicts, and nothing goes back to
+    accepted; the rotated owner still reopens with Retry response."""
+    db, conversation_id, repository = _database(tmp_path / "rotate.sqlite")
+    inserted = _insert(db, repository, _acceptance(conversation_id))
+
+    def write(checkpoint, attempt_id, state=ConsoleDispatchCheckpointState.ACCEPTED):
+        return repository.cas_state(
+            ConsoleDispatchTransition(
+                assistant_message_id=checkpoint.assistant_message_id,
+                expected_state=checkpoint.state,
+                expected_checkpoint_revision=checkpoint.checkpoint_revision,
+                expected_user_message_version=checkpoint.user_message_version,
+                expected_assistant_message_version=checkpoint.assistant_message_version,
+                new_state=state,
+                new_attempt_id=attempt_id,
+            )
+        )
+
+    def contract_rows():
+        connection = db.get_connection()
+        return (
+            connection.execute(
+                "SELECT COUNT(*) FROM console_trace_semantic_revisions "
+                "WHERE live_message_id = ?",
+                (inserted.assistant_message_id,),
+            ).fetchone()[0],
+            connection.execute(
+                "SELECT COUNT(*) FROM sync_log WHERE entity = 'messages' "
+                "AND entity_id = ? AND operation = 'update'",
+                (inserted.assistant_message_id,),
+            ).fetchone()[0],
+        )
+
+    with pytest.raises(ConsoleDispatchCheckpointValidationError):
+        write(inserted, inserted.attempt_id)
+    revisions, updates = contract_rows()
+    rotated = write(inserted, "attempt-2")
+    assert rotated.status is ConsoleDispatchResultStatus.COMMITTED
+    # A version bump like any other: one sync update, no new semantic revision.
+    assert contract_rows() == (revisions, updates + 1)
+    assert rotated.checkpoint == replace(
+        inserted,
+        attempt_id="attempt-2",
+        frozen_authority=replace(inserted.frozen_authority, attempt_id="attempt-2"),
+        checkpoint_revision=inserted.checkpoint_revision + 1,
+        assistant_message_version=inserted.assistant_message_version + 1,
+    )
+    assert write(inserted, "attempt-3").status is ConsoleDispatchResultStatus.CONFLICT
+    assert _action_projection(_reconcile(repository, conversation_id))[0][1] == (
+        "Retry response"
+    )
+    # The start keeps the rotated attempt (review A-I1).
+    assert (
+        repository.cas_state(
+            replace(
+                _transition(rotated.checkpoint, "attempt-1"),
+                expected_attempt_id="attempt-1",
+            )
+        ).status
+        is ConsoleDispatchResultStatus.CONFLICT
+    )
+    started = repository.cas_state(
+        replace(
+            _transition(rotated.checkpoint, "attempt-2"),
+            expected_attempt_id="attempt-2",
+        )
+    ).checkpoint
+    assert (started.state, started.attempt_id) == (
+        ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+        "attempt-2",
+    )
+    with pytest.raises(ConsoleDispatchCheckpointValidationError):
+        write(started, "attempt-4")
+    assert _reconcile(repository, conversation_id).checkpoint == started
+
+
+def _transition(checkpoint, attempt_id):
+    return ConsoleDispatchTransition(
+        assistant_message_id=checkpoint.assistant_message_id,
+        expected_state=checkpoint.state,
+        expected_checkpoint_revision=checkpoint.checkpoint_revision,
+        expected_user_message_version=checkpoint.user_message_version,
+        expected_assistant_message_version=checkpoint.assistant_message_version,
+        new_state=ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+        new_attempt_id=attempt_id,
+    )
+
+
 @pytest.mark.parametrize("missing", ["prefill", "evidence"])
 def test_loader_disables_retry_when_transient_input_is_not_reconstructable(
     tmp_path: Path,
@@ -1100,7 +1193,9 @@ async def test_accepted_retry_cas_precedes_provider_and_reuses_exact_owners(
     result = await controller.retry_dispatch_recovery(session_id)
 
     assert result.accepted is True
-    assert gateway.provider_states == [("dispatch_started", 2)]
+    # The press rotated the attempt (version 2), the provider entry started it
+    # (version 3): ADR-079 amendment 2026-11-30, TASK-33621.209.
+    assert gateway.provider_states == [("dispatch_started", 3)]
     after = (
         db.get_connection()
         .execute("SELECT id, role FROM messages ORDER BY timestamp, id")

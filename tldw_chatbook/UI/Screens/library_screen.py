@@ -4963,6 +4963,19 @@ class LibraryScreen(BaseAppScreen):
         snapshot = self._library_note_session.snapshot
         return snapshot.dirty if snapshot is not None else False
 
+    def has_unsaved_editor_state(self) -> bool | None:
+        """Whether the open note is unsaved, for the backup probe (TASK-41049).
+
+        Returns:
+            None while a prompt or recipe mutation is in flight: its editor
+            has no saved baseline to compare, so neither answer is proved.
+        """
+        snapshot = self._library_note_session.snapshot
+        dirty = snapshot is not None and (
+            snapshot.dirty or snapshot.saving or snapshot.in_conflict
+        )
+        return None if self._prompts_state.mutation_in_flight else dirty
+
     @property
     def _library_note_conflict_snapshot(self) -> LibraryNoteEditorState | None:
         """Return the canonical draft presentation while conflict is active."""
@@ -10078,7 +10091,7 @@ class LibraryScreen(BaseAppScreen):
         }
 
     @classmethod
-    def _restore_library_continue_receipt(
+    def restore_library_continue_receipt(
         cls,
         value: object,
     ) -> dict[str, Any] | None:
@@ -10247,7 +10260,7 @@ class LibraryScreen(BaseAppScreen):
             return
 
         has_continue_receipt = "library_continue_receipt" in state
-        continue_receipt = self._restore_library_continue_receipt(
+        continue_receipt = self.restore_library_continue_receipt(
             state.get("library_continue_receipt")
         )
         self._library_continue_receipt = continue_receipt

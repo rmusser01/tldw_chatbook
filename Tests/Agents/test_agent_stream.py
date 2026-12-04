@@ -124,6 +124,10 @@ _INVARIANT_TEXTS = [
     "```tool_calls\nSome explanation of the tools available.\n```",
     "```python\nprint(1)\n```",
     "answer ``",
+    "Visible prefix "
+    + FENCE_OPEN
+    + '\u2003\n{"name":"example","arguments":{}}\n'
+    + "`" * 3,
     # A disproven look-alike immediately followed by a genuine confirmed
     # fence — stresses whitespace-holdback interacting with two candidates.
     "```tool_calls\n``` Actually, let me call it: "
@@ -148,3 +152,50 @@ def test_streamed_plus_tail_always_equals_visible(text):
         tail = gate.flush_tail()
         visible, _call = gate.result()
         assert streamed + tail == visible, chunks
+
+
+@pytest.mark.parametrize(
+    ("prefix", "chunk", "suffix"),
+    [
+        ("", "word", ""),
+        ("", "    ", "visible"),
+        ("Visible before " + FENCE_OPEN, " \t  ", "s remain visible"),
+        (
+            "Visible before " + FENCE_OPEN,
+            " \t  ",
+            '\n{"name":"example","arguments":{}}\n```',
+        ),
+    ],
+)
+def test_small_deltas_do_bounded_scan_and_copy_work(prefix, chunk, suffix):
+    """Count ranges copied/searched by the live gate, independent of CPU speed."""
+    searched = 0
+    combined = 0
+
+    class CountedDelta(str):
+        def __add__(self, other):
+            nonlocal combined
+            combined += len(self) + len(other)
+            return CountedDelta(str.__add__(self, other))
+
+        def __radd__(self, other):
+            nonlocal combined
+            combined += len(other) + len(self)
+            return CountedDelta(str.__add__(other, self))
+
+        def find(self, needle, start=0):
+            nonlocal searched
+            searched += len(self) - start
+            return super().find(needle, start)
+
+    for count in (1000, 4000):
+        gate = StreamGate()
+        searched = combined = 0
+        chunks = [prefix, *([chunk] * count), suffix]
+        live = "".join(gate.feed(CountedDelta(part)) for part in chunks)
+        raw = "".join(chunks)
+        expected, _ = gate.result()
+        assert live + gate.flush_tail() == expected
+        assert gate.full_text == raw
+        assert combined <= len(raw) + (count + 2) * len(FENCE_OPEN)
+        assert searched <= len(raw) + (count + 2) * len(FENCE_OPEN)

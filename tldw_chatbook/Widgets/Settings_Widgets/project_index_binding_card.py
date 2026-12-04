@@ -143,6 +143,10 @@ class ProjectIndexBindingCard(Vertical):
         self._visit += 1
         self._request += 1
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether the two choices differ from the ones applied (TASK-41049)."""
+        return tuple(field.value for field in self.query(Input)) != self._painted_choices
+
     def _poll(self) -> None:
         if (
             self.status
@@ -368,4 +372,8 @@ class ProjectIndexBindingCard(Vertical):
                     "Keyword index unavailable", layout=True
                 )
 
-        self.run_worker(run(), group=f"project-index-{id(self)}", exit_on_error=False)
+        self.run_worker(
+            run(),
+            group="project-index-action" if action else "project-index-load",
+            exit_on_error=False,
+        )

@@ -17,7 +17,7 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _DIRECTORY_FLAGS = os.O_RDONLY | _DIRECTORY | _NOFOLLOW | _CLOEXEC
-_FILE_READ_FLAGS = os.O_RDONLY | _NOFOLLOW | _CLOEXEC
+_FILE_READ_FLAGS = os.O_RDONLY | _NOFOLLOW | _CLOEXEC | getattr(os, "O_NONBLOCK", 0)
 _FILE_WRITE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
 _REPARSE_ATTRIBUTE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 _RENAME_NOREPLACE = 4 if sys.platform == "darwin" else 1
@@ -484,8 +484,13 @@ class PinnedSyncRoot:
             raise SyncPathError("cross_device", relative_path)
         try:
             file_fd = os.open(leaf, _FILE_READ_FLAGS, dir_fd=parent_fd)
+        except FileNotFoundError:
+            raise
         except OSError as exc:
-            raise SyncPathError("link_or_reparse", relative_path) from exc
+            reason = (
+                "link_or_reparse" if exc.errno == errno.ELOOP else "operation_failed"
+            )
+            raise SyncPathError(reason, relative_path) from exc
         try:
             opened = os.fstat(file_fd)
             if (

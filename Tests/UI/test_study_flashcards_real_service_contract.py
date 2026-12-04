@@ -86,9 +86,27 @@ class _FakeServerFlashcardsClient:
         self.cards: list[dict[str, Any]] = []
         self.calls: list[tuple[str, Any]] = []
 
-    async def list_flashcard_decks(self, *, limit: int = 100, offset: int = 0):
-        self.calls.append(("list_flashcard_decks", (limit, offset)))
-        return list(self.decks[offset : offset + limit])
+    async def list_flashcard_decks(
+        self,
+        *,
+        include_deleted: bool | None = None,
+        workspace_id: str | None = None,
+        include_workspace_items: bool | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ):
+        self.calls.append(
+            (
+                "list_flashcard_decks",
+                (include_deleted, workspace_id, include_workspace_items, limit, offset),
+            )
+        )
+        items = list(self.decks)
+        if workspace_id is not None:
+            items = [deck for deck in items if deck.get("workspace_id") == workspace_id]
+        elif include_workspace_items is False:
+            items = [deck for deck in items if deck.get("workspace_id") is None]
+        return items[offset : offset + limit]
 
     async def create_flashcard_deck(self, request: Any):
         payload = request.model_dump(mode="json")

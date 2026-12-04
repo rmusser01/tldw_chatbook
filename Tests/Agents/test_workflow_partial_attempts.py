@@ -7,6 +7,7 @@ from Tests.Agents.test_workflow_task_scope import (
     task_host as task_host,  # noqa: PLC0414
 )
 from tldw_chatbook.Agents.workflow_models import WorkflowDecision
+from Tests.Chat.console_controller_factory import update_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -190,7 +191,7 @@ def test_actual_failed_or_unverified_result_requires_repair(task_host, failure):
             )
         ),
     )
-    host.controller.app.raw_cli_runtime = raw
+    update_app(host.controller, raw_cli_runtime=raw)
     host.owner.finish_root()
     host.claim.settle(durable=True)
     service = WorkflowRunService(host.db, SimpleNamespace(workspace_registry=None))

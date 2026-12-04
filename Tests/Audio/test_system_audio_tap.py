@@ -385,3 +385,55 @@ def test_a_failed_compile_that_produced_output_is_also_discarded(tmp_path):
         executable=str(tmp_path / "nowhere"),
     ) is not None
     assert recompiles, "the partial target was accepted instead of recompiled"
+
+def test_another_preparation_cannot_observe_an_incomplete_compile(tmp_path):
+    """A second process sees no reusable helper until the first compiler exits."""
+    import json
+
+    data = tmp_path / "data"
+    final = sat.dev_helper_path(data)
+    observed = []
+
+    def compile_slowly(args, **kwargs):
+        output = Path(args[args.index("-o") + 1])
+        output.write_bytes(b"partial")
+        # Use a fresh interpreter: its executable has no bundled helper and no compiler.
+        probe = """
+import json
+import sys
+from pathlib import Path
+from tldw_chatbook.Audio.system_audio_tap import ensure_helper
+
+result = ensure_helper(Path(sys.argv[1]), which=lambda _: None, executable=sys.argv[2])
+print(json.dumps(None if result is None else result.read_bytes().decode()))
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", probe, str(data), str(tmp_path / "launcher")],
+            capture_output=True, check=True, text=True, timeout=15,
+        )
+        observed.append(json.loads(result.stdout))
+        output.write_bytes(b"complete")
+        return subprocess.CompletedProcess(args, 0)
+
+    result = sat.ensure_helper(data, run=compile_slowly, which=lambda _: "swiftc", executable=str(tmp_path / "launcher"))
+    assert observed == [None]
+    assert result == final and result.read_bytes() == b"complete"
+    assert sat.ensure_helper(data, which=lambda _: None, executable=str(tmp_path / "launcher")) == final
+
+
+def test_abrupt_compiler_exit_never_publishes_its_partial_output(tmp_path):
+    probe = """
+import os
+import sys
+from pathlib import Path
+from tldw_chatbook.Audio.system_audio_tap import ensure_helper
+
+def interrupted(args, **kwargs):
+    Path(args[args.index("-o") + 1]).write_bytes(b"partial")
+    os._exit(41)
+
+ensure_helper(Path(sys.argv[1]), run=interrupted, which=lambda _: "swiftc", executable=sys.argv[2])
+"""
+    code = subprocess.run([sys.executable, "-c", probe, str(tmp_path), str(tmp_path / "launcher")], timeout=15).returncode
+    assert code == 41
+    assert sat.ensure_helper(tmp_path, which=lambda _: None, executable=str(tmp_path / "launcher")) is None

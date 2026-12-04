@@ -51,7 +51,7 @@ def _preflight_tools(bridge, resolution, session_id="s", messages=None) -> list[
     with pytest.raises(_Captured):
         preflight._assess_request_capacity_only(
             session_id=session_id,
-            owner=SimpleNamespace(context_policy_overrides=None),
+            owner=SimpleNamespace(context_policy_overrides=None, ephemeral=False),
             resolution=resolution,
             provider_messages=messages
             or [{"role": "user", "content": "Reply with just: hi"}],
@@ -863,7 +863,7 @@ def test_a_first_message_that_fits_without_the_tools_is_not_refused(tmp_path):
 
     controller._assess_request_capacity_only(
         session_id=session.id,
-        owner=SimpleNamespace(context_policy_overrides=None),
+        owner=SimpleNamespace(context_policy_overrides=None, ephemeral=False),
         resolution=resolution,
         provider_messages=[{"role": "user", "content": _words(3400)}],
         prepare=ConsoleProviderGateway(environ={}).prepare_chat_request,
@@ -909,7 +909,7 @@ def test_a_first_message_in_the_gateways_safety_margin_goes_out_without_tools(
 
     controller._assess_request_capacity_only(
         session_id=session.id,
-        owner=SimpleNamespace(context_policy_overrides=None),
+        owner=SimpleNamespace(context_policy_overrides=None, ephemeral=False),
         resolution=resolution,
         provider_messages=message,
         prepare=prepare,
@@ -1188,7 +1188,7 @@ def _capacity_request(bridge, resolution, session_id, messages, **kwargs):
     with pytest.raises(_Captured):
         controller._assess_request_capacity_only(
             session_id=session_id,
-            owner=SimpleNamespace(context_policy_overrides=None),
+            owner=SimpleNamespace(context_policy_overrides=None, ephemeral=False),
             resolution=resolution,
             provider_messages=messages,
             prepare=prepare,

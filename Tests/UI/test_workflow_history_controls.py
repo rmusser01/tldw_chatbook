@@ -3,6 +3,7 @@
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -78,7 +79,7 @@ async def history_journey(tmp_path, size):
         before = await service.call(service.get, saved.id)
         assert before.status == "recovery_required"
         assert before.accounting.uncertain is uncertain
-        host = ConsoleHarness(rig.controller.app)
+        host = ConsoleHarness(bound_app(rig.controller))
 
         async def until(pilot, predicate):
             async with asyncio.timeout(10):

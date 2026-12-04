@@ -283,6 +283,8 @@ class ConsoleDispatchTransition:
     expected_assistant_message_version: int
     new_state: ConsoleDispatchCheckpointState
     new_attempt_id: str
+    #: A Retry response's start: the attempt its own press rotated in.
+    expected_attempt_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

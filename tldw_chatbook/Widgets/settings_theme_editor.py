@@ -542,6 +542,22 @@ class SettingsThemeEditor(Vertical):
             return
         self.app.push_screen(dialog, callback)
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether the palette is unsaved, or a field holds text it refused.
+
+        An invalid or emptied colour changes no palette value, so
+        ``is_modified`` alone does not see it (TASK-41049).
+
+        Raises:
+            TypeError: A save has not settled.
+        """
+        if self.save_in_flight:
+            raise TypeError("a theme save is in flight")
+        return self.is_modified or any(
+            box.value.strip() != self.current_theme_data.get(name, box.value.strip())
+            for name, box in self.color_inputs.items()
+        )
+
     @property
     def save_in_flight(self) -> bool:
         """Review M-4: a Save / Save as has not settled yet."""

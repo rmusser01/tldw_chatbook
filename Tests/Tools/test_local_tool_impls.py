@@ -932,3 +932,38 @@ def test_write_lock_mutual_exclusion_survives_eviction_pressure():
         stop.set()
         _lock_map().clear()
         _lock_map().update(saved)
+
+@pytest.mark.parametrize("mode", ["files", "count", "content"])
+def test_dense_grep_formats_only_visible_rows(tmp_path, monkeypatch, mode):
+    from tldw_chatbook.Tools.local_tool_impls import grep_files
+
+    path = tmp_path / "events.log"
+    path.write_text("ready\n" * 100_000)
+    calls = {"examined": 0, "formatted": 0}
+
+    class ObservedLine(str):
+        def __format__(self, spec):
+            calls["formatted"] += 1
+            return super().__format__(spec)
+
+    class ObservedText(str):
+        def splitlines(self, *args, **kwargs):
+            for line in super().splitlines(*args, **kwargs):
+                calls["examined"] += 1
+                yield ObservedLine(line)
+
+    original = Path.read_text
+
+    def read_text(file, *args, **kwargs):
+        text = original(file, *args, **kwargs)
+        return ObservedText(text) if file == path else text
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    result = grep_files("ready", workspace_root=tmp_path, mode=mode, max_results=1)
+    if mode == "content":
+        assert result.splitlines() == ["events.log:1:ready", "… (99999 more, truncated)"]
+    else:
+        assert result == ("events.log" if mode == "files" else "events.log:100000")
+    assert calls["formatted"] <= 1
+    if mode == "files":
+        assert calls["examined"] <= 1

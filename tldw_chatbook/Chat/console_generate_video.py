@@ -233,6 +233,13 @@ def video_stopped_text(
         A stop row that distinguishes confirmed cancel, current-status
         refusal, terminal record deletion and an unconfirmed answer.
     """
+    if stop.remote_cancel == "not_submitted":
+        return f"{noun} stopped before anything was sent."
+    if backend.casefold() == "comfyui":
+        if stop.remote_cancel == "cancelled":
+            return f"{noun} stopped. ComfyUI cancelled this prompt."
+        if stop.remote_cancel == "unconfirmed":
+            return f"{noun} stopped here. ComfyUI could not confirm cancellation. This prompt may still run."
     name = _paid_backend_name(backend)
     if stop.remote_cancel == "cancelled":
         return f"{noun} stopped. {name} cancelled the remote task, so it is not billed."
