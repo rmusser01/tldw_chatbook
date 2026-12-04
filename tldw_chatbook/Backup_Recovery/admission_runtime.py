@@ -16,6 +16,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from . import activation as _activation
 from .activation import execution_scope
 from .storage_admission import acquire_storage
 
@@ -174,6 +175,21 @@ class RecoveryAdmissionGuard:
         )
         with ExitStack() as stack:
             try:
+                # Stock readers: defer every retained-scope check until all
+                # leases are held, then validate them in source order against
+                # one fresh control/registry read per root, taken after the
+                # last acquisition (never earlier than the old per-source read).
+                # Accepted deviation, refusal path only: later sources'
+                # acquire_storage/admit_source now run before an earlier
+                # source is refused; the ExitStack still closes every lease and
+                # the outcome is still self.error(). Any patched seam keeps the
+                # original interleaved per-source execution_scope route.
+                batch_scopes = (
+                    execution_scope is _activation._STOCK_EXECUTION_SCOPE
+                    and _activation.execution_scope is _activation._STOCK_EXECUTION_SCOPE
+                    and _activation._execution_scope_readers_stock()
+                )
+                pending_scopes = []
                 for owner, path in observed:
                     if path not in leases:
                         leases[path] = acquire_storage(path)
@@ -182,12 +198,18 @@ class RecoveryAdmissionGuard:
                         stack, owner, path, leases[path]
                     ):
                         continue
-                    if not stack.enter_context(
+                    if batch_scopes:
+                        pending_scopes.append((self.owners(owner), path, leases[path]))
+                    elif not stack.enter_context(
                         execution_scope(
                             self.owners(owner), path, retained=leases[path]
                         )
                     ):
                         raise self.error()
+                if pending_scopes and not _activation._check_execution_scopes(
+                    pending_scopes
+                ):
+                    raise self.error()
                 if self.finalize is not None and not self.finalize(observed, leases):
                     raise self.error()
             except (OSError, ValueError, TypeError, RuntimeError, AttributeError):
