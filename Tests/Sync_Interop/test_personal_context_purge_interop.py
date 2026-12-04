@@ -226,6 +226,9 @@ def peer(tmp_path_factory):
         "TLDW_PERSONAL_CONTEXT_MASTER_KEY": base64.b64encode(
             secrets.token_bytes(32)
         ).decode("ascii"),
+        "SESSION_ENCRYPTION_KEY": base64.urlsafe_b64encode(
+            secrets.token_bytes(32)
+        ).decode("ascii"),
         "SYNC_V2_AT_REST_ENCRYPTION_MODE": "managed_storage",
         "SYNC_V2_SERVER_TRUSTED_ENABLED": "true",
         "SYNC_V2_PULL_TOKEN_SIGNING_SECRET": secrets.token_hex(32),
