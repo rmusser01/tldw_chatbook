@@ -1462,7 +1462,15 @@ async def test_real_console_buddy_send_preserves_both_durable_console_drafts(
             await wait(lambda: not modal.query_one("#buddy-send", Button).disabled)
             modal.query_one("#buddy-reply", TextArea).load_text(reply)
             modal.query_one("#buddy-send", Button).press()
-            await wait(gateway.started.is_set)
+            coordinator = modal.coordinator
+            await wait(
+                lambda: binding in coordinator.submitting or coordinator.notices.get(binding)
+            )
+            await until(
+                lambda: gateway.started.is_set() or binding not in coordinator.submitting,
+                seconds=COLD_HOME_SEND_SECONDS,
+            )
+            assert gateway.started.is_set(), coordinator.notices.get(binding)
             assert target.persisted_conversation_id
             assert modal.coordinator.resolve(binding) is target
             assert target.draft == reply
