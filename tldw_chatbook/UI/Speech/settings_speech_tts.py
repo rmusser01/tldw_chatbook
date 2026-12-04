@@ -2250,9 +2250,10 @@ def count_global_speech_tts_unsaved_fields(
 ) -> int:
     """Count the defaults and provider fields that differ from saved.
 
-    The field-level twin of the panel's ``has_unsaved_changes``
-    (TASK-33002.4): values compare validated where they validate and raw
-    where they do not, so Input text that parses to the saved value is clean.
+    The one comparison behind the panel's unsaved state, the count line and
+    the backup's unsaved-work check (TASK-33002.4, TASK-41049): values compare
+    validated where they validate and as shown where they do not, so Input text
+    that parses to the saved value is clean.
 
     Args:
         original: The saved global speech/TTS state.
@@ -2263,8 +2264,15 @@ def count_global_speech_tts_unsaved_fields(
         differs from the saved one.
     """
 
+    def shown(value: object) -> str:
+        return "" if value is None else str(value)
+
     def differing(left: Mapping[str, object], right: Mapping[str, object]) -> int:
-        return sum(left.get(key) != right.get(key) for key in left.keys() | right.keys())
+        return sum(
+            left.get(key) != right.get(key)
+            and shown(left.get(key)) != shown(right.get(key))
+            for key in left.keys() | right.keys()
+        )
 
     try:
         count = differing(
@@ -2280,6 +2288,20 @@ def count_global_speech_tts_unsaved_fields(
             pass
         count += differing(*pair)
     return count
+
+
+def global_speech_tts_has_unsaved_fields(
+    original: GlobalSpeechTTSState, draft: GlobalSpeechTTSState
+) -> bool:
+    """Whether a field, or consent to the draft's plaintext endpoint, is not
+    saved (TASK-41049)."""
+    given = draft.openai_plaintext_confirmation
+    return count_global_speech_tts_unsaved_fields(original, draft) > 0 or (
+        given is not None
+        and given != original.openai_plaintext_confirmation
+        and given.origin_fingerprint
+        == required_openai_plaintext_confirmation_fingerprint(draft)
+    )
 
 
 def _require_wav_for_pocket_tts(

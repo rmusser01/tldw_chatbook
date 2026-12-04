@@ -63,7 +63,8 @@ _, LIVE_SCREEN_LINE_CEILING, LIVE_SCREEN_METHOD_CEILING = _SCREEN_SIZE_BUDGETS[
 #: Re-pinned 2026-11-24 with the row (rebased onto dev 9fa2bf1b1d).
 #: Re-pinned 2026-11-25 with the row (rebased onto dev 1b9e3f8a55).
 #: Re-pinned 2026-11-28 with the row (rebased onto dev 2df861ec7d).
-LIVE_RATCHET_ROW = ("ChatScreen", 24_655, 744)
+#: 2026-11-29: lowered with the row (TASK-41049 review r1): 24655 -> 24652.
+LIVE_RATCHET_ROW = ("ChatScreen", 24_652, 744)
 MAX_DELEGATE_LINES = 5
 
 MOVE_METHODS = frozenset(

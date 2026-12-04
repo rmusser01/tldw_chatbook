@@ -1744,7 +1744,9 @@ class PersonalContextService:
             )
         if not global_policy.enabled:
             raise PersonalContextAuthorityError("personal_context_disabled")
-        manifest, scopes, records, _proposals = repository.read_export_snapshot()
+        manifest, scopes, records, _ = repository.read_export_snapshot(
+            include_proposals=False
+        )
         workspace_scope_ids = tuple(
             scope.scope_id for scope in scopes if scope.kind is ScopeKind.WORKSPACE
         )

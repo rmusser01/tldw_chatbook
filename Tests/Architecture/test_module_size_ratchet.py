@@ -81,7 +81,9 @@ _BUDGETS: dict[str, int] = {
     # rather than squeeze unrelated code): 1156 -> 1165 (+9), run start's
     # ordinary-turn check before it imports the review composition.
     # 2026-11-14: re-measured after rebasing onto dev 14e13291aa (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1165 -> 1164.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1164,
+    # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 1164 ->
+    # 1167 (+3), exact. A Retry response's dispatch write goes to the bridge.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1167,
     "tldw_chatbook/Chat/console_settings_persistence.py": 788,
     "tldw_chatbook/Chat/console_memory_banner.py": 207,
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
@@ -417,7 +419,24 @@ _BUDGETS: dict[str, int] = {
     # for its record write, before its card comes back. 28,951, exact.
     # TASK-33621.93 and .100: +46 for pre-commit capacity admission
     # and freezing the same replay inputs through dispatch. 28,997, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28997,
+    # 2026-11-30, TASK-33621.213 (owner decision 11; owner rule 2026-10-04:
+    # raise by the change's own lines): 28997 -> 29003 (+6), exact
+    # measurement. A held Retry response's press marks its re-dispatch.
+    # 2026-12-01, TASK-33621.213 review round 1 (same rule, growth only):
+    # 29003 -> 29012 (+9), exact measurement. The held mark is cleared when
+    # its press ends.
+    # 2026-12-01, TASK-33621.209 (owner decision 14, ADR-079 amendment
+    # 2026-11-30; growth only): 29012 -> 29031 (+19), exact measurement. A
+    # Retry response rotates its attempt at the press; its move to
+    # dispatch_started, then its Library record, run as its request goes
+    # out; the Retry CAS check knows both writes.
+    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 29031 -> 29041
+    # (+10), exact measurement. The Retry lines are hand-formatted to the
+    # formatter's shape (review B-m2).
+    # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
+    # (+5), exact measurement. Every exit of a Retry response's press marks its
+    # start gate refused, so a late agent worker cannot send.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -480,7 +499,14 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-33621.83 (owner rule 2026-10-04): +2. A session's
     # process-local library_outcome_revision, which a Retry that replaced a
     # turn's Library record moves so the outcome lines read it again.
-    "tldw_chatbook/Chat/console_chat_store.py": 22280,
+    # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 22,280 ->
+    # 22,290 (+10), exact. The Retry transition takes the press's accepted
+    # rotation, also for a temporary chat's in-memory owner.
+    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 22,290 ->
+    # 22,309 (+19), exact. A Retry response's start keeps its own press's
+    # attempt, and a temporary chat's owner takes the repository's rotation
+    # guards (review A-I1, A-m2).
+    "tldw_chatbook/Chat/console_chat_store.py": 22309,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -597,7 +623,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41036 (owner rule 2026-10-04: raise by the change's own
     # lines): the reference image class is imported where it is built, and the
     # pack load starts after the editor shows: +3 (17,062 -> 17,065).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17065,
+    # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
+    # +13 (17,065 -> 17,078).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17078,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -857,7 +885,12 @@ _BUDGETS: dict[str, int] = {
     # +1 (the carried #3295 review fix: the Canvas switch's help says plain
     # chat needs Full agent tools); the file measures 34,990 (dev 34,989),
     # inside dev's own row, so dev's row is kept unchanged.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 34993,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-11-29, TASK-41049 (owner rule 2026-10-04: raise by the change's own
+    # lines): settings_screen.py answers the backup check, and its regions keep
+    # what a form opened with: +34 (34,992 -> 35,026). Review r1, same day: a
+    # saved Dreams provider is its control's new baseline (+4), a saved Dreams
+    # text field shows what was stored (+9) and a docstring says more (+2).
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35041,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1011,7 +1044,11 @@ _BUDGETS: dict[str, int] = {
     # and profile_repository.py is within 456 file lines of the smallest
     # governed row. Pinned at their exact measurement, like every row here.
     "tldw_chatbook/TTS/profile_repository.py": 6304,
-    "tldw_chatbook/TTS/TTS_Generation.py": 4046,
+    # 2026-11-29, TASK-41034 (owner rule: raise by the change's own lines):
+    # 4046 -> 4090, a cancelled shutdown ends cancelled after every step, a join
+    # beside it does not report that as a cleanup failure, and a response's own
+    # failed close is still logged when the loop ends on its resource release.
+    "tldw_chatbook/TTS/TTS_Generation.py": 4090,
     # Added by the tier-2 review (S06 P2 [D3]): the largest module in the
     # repo with no row -- 1,217 methods on one class, rank 8 repo-wide,
     # while rank 9 (`personas_screen.py`) was already pinned. The
@@ -1385,7 +1422,9 @@ _BUDGETS: dict[str, int] = {
     # own +40; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 9873 -> 9913 (polish-1b's
     # own +40; same owner decision: expand limits, don't contort code).
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9913,
+    # 2026-11-30, TASK-41049 (same waiver; rebased onto dev 6b2d71de7a): 9913 ->
+    # 9925 (+12). The workspace answers the backup check from its live editor.
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9925,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
@@ -1477,7 +1516,10 @@ _BUDGETS: dict[str, int] = {
     # 8,432 -> 8,445 (+13), exact measurement. A background run's card names
     # the sent tool the provider refused (the kept name reaches the copy).
     # 2026-11-29: re-measured after rebasing onto dev 67b6e77e57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8440 -> 8453.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8453,
+    # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 8,453 ->
+    # 8,458 (+5), exact. The run signals carry a Retry response's dispatch
+    # write to the agent bridge.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8458,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -1624,7 +1666,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33628.4 AC#3 (owner rule "expand limits, don't contort
     # code"): +6, the store's construction site says why no Sync v2 producer
     # is wired (7,116 -> 7,122).
-    "tldw_chatbook/Chat/console_runtime.py": 7122,
+    # 2026-11-29, TASK-41049: ConsoleRuntime answers for the app's attachment
+    # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
+    # Review r1, same day: the stash's name moved here from its two writers: +16.
+    "tldw_chatbook/Chat/console_runtime.py": 7164,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
@@ -1722,7 +1767,16 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.216 review fix round 1 (same rule): 7162 -> 7174
     # (+12), exact measurement. A refused plan that may still be re-recorded
     # keeps its refusal's record for the caller.
-    "tldw_chatbook/Chat/console_trace_service.py": 7174,
+    # 2026-11-30, TASK-33621.208 (owner decision 9; same rule): 7174 -> 7179
+    # (+5), exact measurement. The turn's context rows are never an unchanged
+    # suffix.
+    # 2026-11-30, TASK-33621.215 (owner decision 10; same rule, growth only):
+    # 7179 -> 7181 (+2), exact measurement. The rewritten tail gets the
+    # request's values to prove saved generated images' rows.
+    # 2026-12-01, TASK-33621.215 review round 1 (same rule, growth only):
+    # 7181 -> 7190 (+9), exact measurement. Binding hands the kept image rows'
+    # bound values to the rewritten-tail recheck.
+    "tldw_chatbook/Chat/console_trace_service.py": 7190,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
@@ -1765,7 +1819,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6110,
+    # 2026-11-30, TASK-41049 review r2: the panel's unsaved comparison is the
+    # count line's own, so its copy went: 6110 -> 6078.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6078,
     "tldw_chatbook/Notes/notes_sync_executor.py": 6007,
     "tldw_chatbook/MCP/unified_control_plane_service.py": 6049,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
@@ -1926,7 +1982,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-38755, 2026-11-05 (same waiver): 4265 -> 4278 (+13). Fixed-region
     # lines refit on their own Resize when a child scrollbar narrows them.
     "tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py": 4278,
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4174,
+    # 2026-11-29, TASK-41049 review r1 (owner rule 2026-10-04: raise by the
+    # change's own lines): the inspector answers for its Advanced payload: +8.
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4182,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

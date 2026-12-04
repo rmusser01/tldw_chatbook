@@ -35,6 +35,7 @@ from tldw_chatbook.Chat.console_runtime import _native_tools_enabled_for_app
 from tldw_chatbook.Chat.console_tool_surface_preview import ToolSurfacePreview
 from tldw_chatbook.MCP.permission_store import MCPPermissionStore
 from tldw_chatbook.Utils.token_counter import ContextWindowResolution
+from Tests.Chat.console_controller_factory import bind_app
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 catalog_store = source_controls.catalog_store
@@ -501,7 +502,7 @@ def _minimal_preflight_controller(name):
         seen.extend(tools)
         raise _Captured
 
-    controller.app = SimpleNamespace()
+    bind_app(controller, SimpleNamespace())
     controller._agent_bridge = SimpleNamespace(preview_tool_surface=preview)
     controller.store = SimpleNamespace(sessions=lambda: [owner])
     controller.provider_gateway = SimpleNamespace(prepare_chat_request=prepare)
@@ -539,7 +540,7 @@ async def _minimal_preflight(controller):
 
 async def test_headless_preflight_keeps_existing_custom_preview():
     controller, seen = _minimal_preflight_controller("headless")
-    controller.app = None
+    bind_app(controller, None)
     with pytest.raises(_Captured):
         await _minimal_preflight(controller)
     assert seen == [{"name": "headless"}]

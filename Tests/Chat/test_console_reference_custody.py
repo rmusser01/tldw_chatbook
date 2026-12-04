@@ -16,6 +16,7 @@ from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Tools import workspace_file_roots as roots_api
 from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryService
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -95,6 +96,7 @@ async def reference_host(tmp_path, monkeypatch):
     app.local_chat_conversation_service = ChatConversationService(store.persistence.db)
     runtime = app.console_runtime = ConsoleRuntime(app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     tasks = []
     host = SimpleNamespace(**locals())

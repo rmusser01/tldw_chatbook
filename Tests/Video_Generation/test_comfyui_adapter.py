@@ -17,6 +17,7 @@ from tldw_chatbook.Video_Generation.adapters import comfyui_video_adapter as cva
 from tldw_chatbook.Video_Generation.adapters.base import ResolvedReferenceAsset
 from tldw_chatbook.Video_Generation.exceptions import (
     VideoBackendUnavailableError,
+    VideoGenerationCancelled,
     VideoGenerationError,
 )
 from tldw_chatbook.Video_Generation.worker import build_request
@@ -636,26 +637,55 @@ def test_missing_required_classes_fail_before_prompt(
     assert not any(call["url"].endswith("/prompt") for call in calls)
 
 
-def test_cancellation_interrupts_and_stops(adapter, json_recorder, monkeypatch):
+def test_pre_dispatch_stop_sends_no_comfy_requests(adapter, json_recorder):
     event = threading.Event()
-    calls, routes = json_recorder
-    graph = _h3_workflow()
-    _install_workflow(adapter, monkeypatch, graph)
-    routes[("GET", "/object_info")] = _object_info_for(graph)
-    routes[("POST", "/prompt")] = {"prompt_id": "job-4"}
-    routes[("POST", "/interrupt")] = {}
     event.set()
-
-    from tldw_chatbook.Video_Generation.exceptions import VideoGenerationCancelled
-
-    # A typed stop, so the Console reports it as stopped, not failed
-    # (TASK-33621.45); a local backend has no remote outcome to report.
-    with pytest.raises(VideoGenerationCancelled, match="cancelled") as caught:
+    calls, _ = json_recorder
+    with pytest.raises(VideoGenerationCancelled):
         adapter.generate(_request(), cancel_event=event)
-    assert caught.value.remote_cancel is None
-    interrupt = next(call for call in calls if call["url"].endswith("/interrupt"))
-    assert interrupt["method"] == "POST"
-    assert interrupt["trusted_origins"] == frozenset({"127.0.0.1"})
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "running,queued,confirmed",
+    [("a", ["b"], True), ("b", ["a"], True), ("a", [], False)],
+)
+def test_stop_names_only_the_owned_comfy_job(
+    adapter, monkeypatch, running, queued, confirmed
+):
+    event = threading.Event()
+    event.set()
+    calls = []
+    remaining = {running, *queued}
+
+    def provider(*, method, url, **kwargs):
+        calls.append((method, url))
+        assert method == "POST" and url.endswith("/api/jobs/b/cancel")
+        if "b" in remaining:
+            remaining.remove("b")
+            return {"cancelled": True}
+        return {"cancelled": False}
+
+    monkeypatch.setattr(cva, "fetch_json", provider)
+    with pytest.raises(VideoGenerationCancelled) as stopped:
+        adapter._poll_for_output("http://127.0.0.1:8188", "b", event, {}, "mp4")
+    assert stopped.value.remote_cancel == ("cancelled" if confirmed else "unconfirmed")
+    assert "a" in remaining and len(calls) == 1
+
+
+def test_legacy_comfy_server_never_falls_back_to_global_interrupt(
+    adapter, json_recorder
+):
+    from tldw_chatbook.Chat.console_generate_video import video_stopped_text
+
+    event = threading.Event()
+    event.set()
+    calls, _ = json_recorder
+    with pytest.raises(VideoGenerationCancelled) as caught:
+        adapter._poll_for_output("http://127.0.0.1:8188", "owned", event, {}, "mp4")
+    assert caught.value.remote_cancel == "unconfirmed"
+    assert "may still run" in video_stopped_text(caught.value, backend="comfyui")
+    assert [call["url"] for call in calls] == ["http://127.0.0.1:8188/api/jobs/owned/cancel"]
 
 
 def test_workflow_resolution_prefers_user_dir_and_rejects_unsafe_names(

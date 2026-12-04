@@ -54,7 +54,8 @@ def test_check_web_server_available_handles_probe_exceptions(monkeypatch):
     assert serve.DEPENDENCIES_AVAILABLE["textual_serve"] is False
 
 
-def test_main_cli_runner_serve_uses_web_dependency_gate(monkeypatch, tmp_path):
+@pytest.mark.parametrize('available', [True, False])
+def test_main_cli_runner_serve_uses_web_dependency_gate(monkeypatch, tmp_path, available):
     """The installed CLI serve flag must use the refreshed web dependency gate.
 
     Args:
@@ -89,7 +90,7 @@ def test_main_cli_runner_serve_uses_web_dependency_gate(monkeypatch, tmp_path):
         "run",
         lambda *_args, **_kwargs: pytest.fail("installed CSS build attempted"),
     )
-    monkeypatch.setattr(serve, "check_web_server_available", lambda: True)
+    monkeypatch.setattr(serve, "check_web_server_available", lambda: available)
     monkeypatch.setattr(serve, "run_web_server", fake_run_web_server)
     monkeypatch.setattr(
         sys,
@@ -107,7 +108,11 @@ def test_main_cli_runner_serve_uses_web_dependency_gate(monkeypatch, tmp_path):
         ],
     )
 
-    app_module.main_cli_runner()
+    result = app_module.main_cli_runner()
+    if not available:
+        assert result == 1
+        assert not run_calls
+        return
 
     assert run_calls == [
         {

@@ -24,7 +24,7 @@ This guide covers the installation, configuration, and usage of the Higgs Audio 
 ### Prerequisites Check
 
 Before installing, ensure you have:
-- ✅ Python 3.11 or higher
+- ✅ Python 3.12 or higher
 - ✅ 8GB+ RAM (16GB+ recommended for smooth operation)
 - ✅ ~6GB free disk space for models
 - ✅ (Optional) CUDA-capable GPU for faster generation

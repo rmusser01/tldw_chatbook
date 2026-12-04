@@ -109,19 +109,19 @@ async def test_cold_fleet_and_overview_share_one_counted_historical_read_off_ui(
         bridge, child = _historical_bridge(database)
         agent, tasks = _agent(bridge)
         reads, admissions, sql_owners = [], [], []
-        list_runs = database.list_runs
+        read_rows = database.historical_presentation_rows
         original_operation = storage._repository_operation
 
         def read(*args, **kwargs):
             reads.append(threading.get_ident())
             sql_owners.append(getattr(storage._operation_local, "operation", None))
-            return list_runs(*args, **kwargs)
+            return read_rows(*args, **kwargs)
 
         def operation(*args, **kwargs):
             admissions.append(threading.get_ident())
             return original_operation(*args, **kwargs)
 
-        monkeypatch.setattr(database, "list_runs", read)
+        monkeypatch.setattr(database, "historical_presentation_rows", read)
         monkeypatch.setattr(storage, "_repository_operation", operation)
         for _ in range(6):
             agent._console_agent_fleet_rows()
@@ -129,13 +129,12 @@ async def test_cold_fleet_and_overview_share_one_counted_historical_read_off_ui(
         assert reads == [] and admissions == [], "cold presentation admitted DB on UI"
         assert len(tasks) == 1, "overview/fleet scheduled independent historical reads"
         await _finish(tasks)
-        assert len(reads) == 2 and all(
+        assert len(reads) == 1 and all(
             thread != threading.get_ident() for thread in reads
         )
-        assert sql_owners[0] is not None and sql_owners[0] is sql_owners[1]
-        # One counted callback plus the database's existing checked close
-        # operations. Newly opened worker connections still retire normally.
-        assert len(admissions) == 3 and all(
+        assert len(sql_owners) == 1 and sql_owners[0] is not None
+        # One counted callback plus the database's checked close. Newly opened worker connections still retire normally.
+        assert len(admissions) == 2 and all(
             thread != threading.get_ident() for thread in admissions
         )
         rows = agent._console_agent_fleet_rows()
@@ -145,15 +144,15 @@ async def test_cold_fleet_and_overview_share_one_counted_historical_read_off_ui(
         for _ in range(6):
             agent._console_agent_fleet_rows()
             agent._console_agent_section_lines()
-        assert len(reads) == 2 and len(admissions) == 3
+        assert len(reads) == 1 and len(admissions) == 2
         # Direct bridge reads retain their original behavior and prove the
         # real database/admission counters are live, rather than empty spies.
         reads.clear()
         admissions.clear()
         direct = bridge.historical_snapshot("conv")
         assert direct.subagents[0].run_id == child
-        assert reads == [threading.get_ident()] * 2
-        assert admissions == [threading.get_ident()] * 2
+        assert reads == [threading.get_ident()]
+        assert admissions == [threading.get_ident()]
     finally:
         database.close()
 
@@ -175,16 +174,16 @@ async def test_historical_projection_rejects_changed_owner_and_captures_database
     try:
         bridge, _child = _historical_bridge(old_db)
         agent, tasks = _agent(bridge)
-        list_runs = old_db.list_runs
+        read_rows = old_db.historical_presentation_rows
         receivers = []
 
         def blocked(*args, **kwargs):
             receivers.append(old_db)
             entered.set()
             assert release.wait(5)
-            return list_runs(*args, **kwargs)
+            return read_rows(*args, **kwargs)
 
-        monkeypatch.setattr(old_db, "list_runs", blocked)
+        monkeypatch.setattr(old_db, "historical_presentation_rows", blocked)
         assert agent._console_agent_fleet_rows() == ()
         assert await asyncio.to_thread(entered.wait, 5)
         if mutation == "bridge":
@@ -205,7 +204,6 @@ async def test_historical_projection_rejects_changed_owner_and_captures_database
         await _finish(tasks)
         assert agent._console_historical_read is None
         assert receivers == [
-            old_db,
             old_db,
         ], "captured historical read redirected to new DB"
         assert bridge._historical_cache == {}, "UI worker polluted authoritative cache"

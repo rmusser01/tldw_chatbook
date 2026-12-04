@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from loguru import logger
-from textual import on, work
+from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
@@ -274,14 +275,26 @@ class SettingsSplashScreenViewer(Vertical):
             return False
         self._sync_control_value(key, value)
         if self._config.get(key) == value:
+            self._config[key] = value  # 3 in config.toml shows as 3.0 now
             return False
         self._pending_values[key] = value
         self._status_revision += 1
         self._update_status(f"Saving {key.replace('_', ' ')}…")
-        self._persist_splash_config_value(key, value, self._status_revision, self.app)
+        # On the screen: leaving Splash cancels this viewer's workers, not the
+        # write, and the write must still show as in flight (TASK-41049).
+        self.screen.run_worker(
+            partial(
+                self._persist_splash_config_value,
+                key,
+                value,
+                self._status_revision,
+                self.app,
+            ),
+            thread=True,
+            group="settings-splash-save",
+        )
         return True
 
-    @work(thread=True)
     def _persist_splash_config_value(
         self, key: str, value: Any, revision: int, app
     ) -> None:
@@ -337,6 +350,19 @@ class SettingsSplashScreenViewer(Vertical):
         if newer_input:
             message += " Press Enter to save your newer value."
         self._update_status(message)
+
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether a field that applies on Enter holds other text (TASK-41049).
+
+        Raises:
+            TypeError: A save has not landed.
+        """
+        if self._pending_values:
+            raise TypeError("a splash setting save is in flight")
+        return any(
+            self._control_for_key(key).value != str(self._config[key])
+            for key in ("duration", "animation_speed")
+        )
 
     def _float_or_default(self, raw: str, default: float) -> float:
         raw = raw.strip()

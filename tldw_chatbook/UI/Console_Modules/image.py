@@ -28,6 +28,7 @@ from ...Chat.console_image_view import (
     next_view_mode,
     resolve_render_remote_images,
 )
+from ...Chat.console_runtime import attachment_stash
 from ...Widgets.Console.console_generation_card import ConsoleGenerationCardSpec
 
 if TYPE_CHECKING:
@@ -57,7 +58,6 @@ def list_image_models_for_catalog() -> list[dict[str, Any]]:
 class ConsoleImageController:
     """Own non-DOM image-generation and H3 lifecycle behavior."""
 
-    _CONSOLE_PENDING_STASH_ATTR = "_console_pending_attachment_stash"
     _H3_FAILURE_GUIDANCE_COPY = frozenset(
         {
             "ComfyUI image edits require one valid in-memory PNG, JPEG, or WebP image.",
@@ -837,7 +837,7 @@ class ConsoleImageController:
         app = getattr(self, "app_instance", None)
         if app is None:
             return
-        stash = getattr(app, self._CONSOLE_PENDING_STASH_ATTR, None)
+        stash = attachment_stash(app)
         if not isinstance(stash, dict):
             return
         pendings = stash.get(session_id)

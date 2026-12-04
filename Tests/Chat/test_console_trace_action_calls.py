@@ -23,6 +23,7 @@ from Tests.Chat.test_console_project_instruction_traces import (
     _project_console,
 )
 from Tests.Chat.test_console_trace_slot_drop import _fail_after_commit
+from Tests.Chat.console_controller_factory import bind_app
 
 # The Console bridge reads the tool gates through config, which keeps the
 # collection-time profile only (TASK-41508; RecoveryRequired otherwise).
@@ -2179,8 +2180,9 @@ async def test_a_reply_the_failed_run_did_not_bear_is_refused(tmp_path, monkeypa
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 async def test_a_refusal_no_re_record_lifts_is_recorded_once(tmp_path, monkeypatch):
-    """A generated image below the last reply in a mix-in chat (TASK-33621.215,
-    refused as on dev): the send may be re-recorded, but no turn of unknown
+    """An image result below the last reply in a mix-in chat whose generation
+    record is gone, so its row is not a saved generated image's (decision 10,
+    TASK-33621.215): the send may be re-recorded, but no turn of unknown
     delivery qualifies, so the planner's refusal it kept back is recorded,
     once."""
     from tldw_chatbook.Chat import console_send_diagnostics
@@ -2195,7 +2197,7 @@ async def test_a_refusal_no_re_record_lifts_is_recorded_once(tmp_path, monkeypat
         tmp_path, monkeypatch, project=False, hosted=True, plain_path=True, mixins=True
     ) as app:
         await _send(app, "Hello")
-        app.store.append_generation_message(
+        image = app.store.append_generation_message(
             app.session.id,
             content="[image] a red square",
             variants=[
@@ -2215,6 +2217,7 @@ async def test_a_refusal_no_re_record_lifts_is_recorded_once(tmp_path, monkeypat
             ],
             persist=True,
         )
+        app.db.set_message_generation_metadata(image.persisted_message_id, [])
         kinds = []
         record = console_send_diagnostics.record_send_stage
 
@@ -2962,11 +2965,11 @@ def _library(app, found):
         note_id = app.db.add_note(title="Colors", content=text)
         return {"runtime_backend": "local", "results": [_row(text, note_id)]}
 
-    app.controller.app = SimpleNamespace(
+    bind_app(app.controller, SimpleNamespace(
         workspace_registry_service=app.registry,
         chachanotes_db=app.db,
         library_rag_search_service=SimpleNamespace(search=search),
-    )
+    ))
     app.store.stage_session_library_policy(
         app.session.id,
         ConsoleLibraryPolicyCandidate(
@@ -3740,24 +3743,45 @@ async def test_a_recovery_in_the_same_session_is_traced(
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    ("how", "plain_path", "prefill"),
+    ("how", "plain_path", "prefill", "shape"),
     [
-        ("unknown", False, True),
-        ("checkpoint", True, True),
-        ("checkpoint", True, False),
+        ("unknown", False, True, "bare"),
+        ("checkpoint", True, True, "bare"),
+        ("checkpoint", True, False, "bare"),
+        ("checkpoint", True, False, "agents_md"),
+        ("checkpoint", True, False, "mixins"),
+        ("checkpoint", True, False, "agents_md+mixins"),
+        ("checkpoint", False, False, "bare"),
+        ("resumed", True, False, "bare"),
     ],
-    ids=["unknown-agent-prefill", "checkpoint-plain_path-prefill", "checkpoint-plain_path"],
+    ids=[
+        "unknown-agent-prefill",
+        "checkpoint-plain_path-prefill",
+        "checkpoint-plain_path",
+        "checkpoint-plain_path-agents_md",
+        "checkpoint-plain_path-mixins",
+        "checkpoint-plain_path-agents_md+mixins",
+        "checkpoint-agent",
+        "resumed-plain_path",
+    ],
 )
 async def test_a_retry_response_that_still_holds_its_request(
-    tmp_path, monkeypatch, how, plain_path, prefill
+    tmp_path, monkeypatch, how, plain_path, prefill, shape
 ):
     """With a pinned prefill it is the send's own direct call, as before: sent
     and captured, with no re-dispatch record. Without one, on the plain path,
-    the failed dispatch checkpoint left the call with an unknown delivery, and
-    only a Retry or a Resend goes ahead over one (point 8): refused, not sent
-    (TASK-33621.213)."""
+    the failed dispatch checkpoint left the call with an unknown delivery; the
+    held Retry response goes ahead over it and is captured, and that call stays
+    unknown (ADR-337 amendment 2026-11-30, owner decision 11; TASK-33621.213).
+    Only that press: the held request resumed otherwise is still refused.
+    """
     async with _console(
-        tmp_path, monkeypatch, project=False, hosted=True, plain_path=plain_path
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
     ) as app:
         if prefill:
             app.store.set_session_pinned_prefill(app.session.id, "Sure:")
@@ -3776,17 +3800,88 @@ async def test_a_retry_response_that_still_holds_its_request(
         assert app.sent == []
         before = len(_calls(app))
 
-        await app.controller.retry_dispatch_recovery(app.session.id)
-
-        assert len(app.sent) == prefill
-        assert _redispatch_records(app) == []
-        assert [call[:2] for call in _calls(app)[before:]] == (
-            [("direct_prefill", "complete")] if prefill else []
-        )
-        if not prefill:
+        if how == "resumed":
+            recovery = app.store.dispatch_recovery_for_session(app.session.id)
+            await app.controller.resume_durable_postcommit(recovery.preparation_id)
+            assert app.sent == []
             assert app.reservation_errors == [
                 "trace_fresh_turn_requires_owned_recovery"
             ]
+            assert _states(app) == ["dispatch_unknown"]
+            return
+        await app.controller.retry_dispatch_recovery(app.session.id)
+
+        assert len(app.sent) == 1
+        assert app.reservation_errors == []
+        if prefill:
+            assert _redispatch_records(app) == []
+            assert [call[:2] for call in _calls(app)[before:]] == [
+                ("direct_prefill", "complete")
+            ]
+            return
+        if not plain_path:
+            # The agent path reserves no call before its checkpoint write: the
+            # press is the turn's first call, captured as any send.
+            assert before == 0
+            assert _redispatch_records(app) == []
+            assert [call[:2] for call in _calls(app)] == [("agent_first", "complete")]
+            _assert_traced_as_sent(app, every_request=False)
+            await _two_captured(app)
+            return
+        assert _redispatch_records(app) == ["fresh"]
+        assert [call[:2] for call in _calls(app)[before - 1 :]] == [
+            ("fresh", "dispatch_unknown"),
+            ("fresh", "complete"),
+        ]
+        _assert_traced_as_sent(app, every_request=False)
+        await _two_captured(app)
+
+
+def test_only_a_redispatch_is_marked_held():
+    """The held mark is a bool and only on a re-dispatched route descriptor
+    (TASK-33621.213)."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        ConsoleRequestRoute,
+        TraceProvenanceAlignmentError,
+        request_route_provenance,
+    )
+
+    fresh = request_route_provenance(ConsoleRequestRoute.FRESH)
+
+    assert replace(fresh, redispatch=True, held=True).held
+    for bad in ({"held": True}, {"redispatch": True, "held": 1}):
+        with pytest.raises(TraceProvenanceAlignmentError, match="held"):
+            replace(fresh, **bad)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_refused_retry_response_press_leaves_no_held_mark(
+    tmp_path, monkeypatch
+):
+    """The held Retry response's mark lasts only for its press: a press the
+    trace refuses for another reason leaves the held request unmarked, so no
+    later resume of it can pass as that press (TASK-33621.213)."""
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, plain_path=True
+    ) as app:
+        with monkeypatch.context() as patch:
+
+            def fails(*_args, **_kwargs):
+                raise RuntimeError("dispatch did not start")
+
+            patch.setattr(
+                app.store.persistence.console_dispatch_repository, "cas_state", fails
+            )
+            await app.controller.submit_draft("Hello", session_id=app.session.id)
+        _refuse_next_reservation(monkeypatch)
+
+        await app.controller.retry_dispatch_recovery(app.session.id)
+
+        assert app.sent == []
+        held = app.controller._durable_postcommit_continuations.values()
+        assert [item.held_retry_response for item in held] == [False]
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
@@ -4006,6 +4101,578 @@ async def test_a_retry_anyway_that_is_refused_changes_nothing(tmp_path, monkeypa
         assert _calls(app) == before[1]
         assert len(app.sent) == 1
         assert _next_capture(app) is None
+
+
+def _cancel_while_preparing(monkeypatch):
+    """The Retry's task is cancelled (the chat closes) while it saves its
+    mix-in attempt, which both paths do before any provider."""
+    import asyncio
+
+    from tldw_chatbook.Chat.console_prompt_mixin_service import (
+        ConsolePromptMixinService,
+    )
+
+    original = ConsolePromptMixinService.accept_attempt
+
+    async def cancelled(*_args, **_kwargs):
+        monkeypatch.setattr(ConsolePromptMixinService, "accept_attempt", original)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(ConsolePromptMixinService, "accept_attempt", cancelled)
+
+
+def _checkpoint_state(app):
+    with app.db.transaction() as cursor:
+        return cursor.execute(
+            "SELECT state FROM console_dispatch_checkpoints"
+        ).fetchone()[0]
+
+
+async def test_a_retry_responses_dispatch_write_runs_once_on_the_chats_loop():
+    """The agent bridge calls it from its own thread and loop: it writes on
+    the chat's loop, once however many calls carry it, and refuses when the
+    chat's loop has stopped (TASK-33621.209)."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_retry_capture import RetryDispatchCheckpoint
+
+    writes = []
+
+    def write(*args, **kwargs):
+        writes.append((threading.get_ident(), args, kwargs))
+        return object()
+
+    store = SimpleNamespace(transition_dispatch_recovery_for_retry=write)
+    entry = RetryDispatchCheckpoint(store, "chat", "reply", "attempt-2")
+
+    await asyncio.to_thread(asyncio.run, entry())
+    await entry()
+
+    assert writes == [
+        (
+            threading.get_ident(),
+            ("chat",),
+            {
+                "assistant_message_id": "reply",
+                "new_attempt_id": "attempt-2",
+                "expected_attempt_id": "attempt-2",
+            },
+        )
+    ]
+
+    async def made_on_a_loop_that_stops():
+        return RetryDispatchCheckpoint(store, "chat", "reply", "attempt-3")
+
+    stopped = await asyncio.to_thread(asyncio.run, made_on_a_loop_that_stops())
+    with pytest.raises(RuntimeError, match="stopped before provider entry"):
+        await stopped()
+    assert len(writes) == 1
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("refusal", "shape", "plain_path"),
+    [
+        ("reservation", "agents_md", False),
+        ("binding", "bare", False),
+        ("reservation", "bare", True),
+        ("binding", "agents_md", True),
+        ("cancelled", "agents_md", False),
+        ("cancelled", "bare", True),
+    ],
+    ids=lambda value: value if isinstance(value, str) else ("agent", "plain")[value],
+)
+async def test_a_retry_response_that_is_not_sent_still_offers_retry_response(
+    tmp_path, monkeypatch, refusal, shape, plain_path
+):
+    """The trace refuses a rebuilt Retry response at its reservation or its
+    binding (Capture On), or its task is cancelled while it prepares (Capture
+    Off). Its request never went out, so the card still says the response is
+    waiting and offers Retry response; the press only gave the checkpoint its
+    new attempt (ADR-079 amendment 2026-11-30). Pressed again, it is sent
+    (TASK-33621.209). It used to come back as Retry anyway."""
+    import asyncio
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.console_action_capture import ACTION_NOT_SENT_COPY
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, shape, kind="never_sent", plain_path=plain_path
+    ) as app:
+        card = app.store.dispatch_recovery_for_presentation(app.session.id)
+        assert [row.label for row in card.actions] == ["Retry response", "Discard"]
+        with monkeypatch.context() as patch:
+            if refusal == "cancelled":
+                _chat_capture_off(app)
+                _cancel_while_preparing(patch)
+                with pytest.raises(asyncio.CancelledError):
+                    await _retry_anyway(app)
+            else:
+                if refusal == "reservation":
+                    _refuse_next_reservation(patch)
+                else:
+                    _refuse_next_binding(patch)
+                result = await _retry_anyway(app)
+                assert (result.accepted, result.visible_copy) == (
+                    False,
+                    ACTION_NOT_SENT_COPY,
+                )
+
+        assert app.sent == []
+        app.reservation_errors.clear()
+        after = app.store.dispatch_recovery_for_presentation(app.session.id)
+        assert after.checkpoint.attempt_id != card.checkpoint.attempt_id
+        rotated = after.checkpoint.attempt_id
+        assert after.checkpoint == replace(
+            card.checkpoint,
+            attempt_id=rotated,
+            frozen_authority=replace(
+                card.checkpoint.frozen_authority, attempt_id=rotated
+            ),
+            checkpoint_revision=card.checkpoint.checkpoint_revision + 1,
+            assistant_message_version=card.checkpoint.assistant_message_version + 1,
+        )
+        assert after.visible_copy == "Response accepted; waiting for dispatch."
+        assert [(row.label, row.enabled) for row in after.actions] == [
+            ("Retry response", True),
+            ("Discard", True),
+        ]
+        assert (after.runtime_active, after.in_flight) == (False, False)
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+async def test_a_crash_during_a_retry_response_reopens_as_far_as_it_got(
+    tmp_path, monkeypatch, plain_path
+):
+    """The app is killed while the trace reserves the Retry response's call:
+    the press only rotated the checkpoint's attempt, so the chat reopens with
+    Retry response. Killed while the provider holds the request, after the
+    checkpoint moved to dispatch_started, it reopens with Retry anyway."""
+    from contextlib import closing
+
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        ConsoleDispatchRepository,
+    )
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    copies = {}
+
+    def kill(moment):
+        if moment not in copies:
+            copies[moment] = tmp_path / f"{moment}.sqlite"
+            with (
+                closing(sqlite3.connect(tmp_path / "two" / "chat.sqlite")) as source,
+                closing(sqlite3.connect(copies[moment])) as copy,
+            ):
+                source.backup(copy)
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "agents_md", kind="never_sent", plain_path=plain_path
+    ) as app:
+        reserve = ConsoleTraceService.prepare_current_surface_delta
+
+        def reserving(self, *args, **kwargs):
+            kill("reserved")
+            return reserve(self, *args, **kwargs)
+
+        monkeypatch.setattr(
+            ConsoleTraceService, "prepare_current_surface_delta", reserving
+        )
+        app.replies.append(lambda: kill("sent"))
+        conversation = app.session.persisted_conversation_id
+
+        assert (await _retry_anyway(app)).accepted
+
+    for moment, label in (("reserved", "Retry response"), ("sent", "Retry anyway")):
+        with closing(CharactersRAGDB(copies[moment], "reopened")) as db:
+            card = ConsoleDispatchRepository(db).reconcile_for_session(conversation)
+            assert [row.label for row in card.actions] == [label, "Discard"], moment
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+async def test_a_retry_response_that_may_have_gone_out_shows_the_unknown_card(
+    tmp_path, monkeypatch, plain_path
+):
+    """A press the trace refused sends nothing. The next press is answered,
+    then its reply cannot be saved: the request went out, so the card says its
+    delivery is unknown, offers Retry anyway, and the run says the recovery
+    failed, not the earlier press's "Not sent"."""
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "agents_md", kind="never_sent", plain_path=plain_path
+    ) as app:
+        with monkeypatch.context() as patch:
+            _refuse_next_reservation(patch)
+            assert not (await _retry_anyway(app)).accepted
+        app.reservation_errors.clear()
+        with app.db.transaction() as cursor:
+            cursor.execute(
+                "CREATE TRIGGER fail_retry_terminal_delete BEFORE DELETE ON "
+                "console_dispatch_checkpoints BEGIN SELECT RAISE(ABORT, 'fail'); END"
+            )
+
+        result = await _retry_anyway(app)
+
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            "Response recovery failed. Try again or discard.",
+        )
+        assert len(app.sent) == 1
+        card = app.store.dispatch_recovery_for_presentation(app.session.id)
+        assert card.visible_copy == "Response delivery status is unknown."
+        assert [row.label for row in card.actions] == ["Retry anyway", "Discard"]
+        assert (card.runtime_active, card.in_flight) == (False, False)
+        assert _checkpoint_state(app) == "dispatch_started"
+        app.reservation_errors.clear()
+
+
+def _checkpoint_row(app):
+    with app.db.transaction() as cursor:
+        return tuple(
+            cursor.execute(
+                "SELECT state, attempt_id FROM console_dispatch_checkpoints"
+            ).fetchone()
+        )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("plain_path", "captured"),
+    [(False, True), (True, True), (False, False)],
+    ids=["agent", "plain", "capture_off-agent"],
+)
+async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
+    tmp_path, monkeypatch, plain_path, captured
+):
+    """The start write at provider entry is refused (the checkpoint changed
+    under it): nothing goes out and the card comes back as it was, with Retry
+    response, as a refused write at the press did. It used to end the reply as
+    failed with provider-error copy (TASK-33621.209 review A-m1), and with
+    Capture Off on the agent path it still did (review round 2). The trace
+    already committed the call's dispatch start, so it stays dispatch_unknown,
+    the conservative record (ADR-079 amendment 2026-11-30)."""
+    async with _reopened_after_a_kill(
+        tmp_path,
+        monkeypatch,
+        "agents_md" if captured else "bare",
+        kind="never_sent",
+        plain_path=plain_path,
+    ) as app:
+        transition = app.store.transition_dispatch_recovery_for_retry
+        refused = []
+
+        def refuse_the_start(*args, **kwargs):
+            if "state" not in kwargs and not refused:
+                refused.append(kwargs)
+                return None
+            return transition(*args, **kwargs)
+
+        if captured:
+            _one_time_capture(app, True)
+        else:
+            _chat_capture_off(app)
+        before = _calls(app)
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                app.store, "transition_dispatch_recovery_for_retry", refuse_the_start
+            )
+
+            result = await _retry_anyway(app)
+
+        assert refused and app.sent == []
+        if captured:
+            assert _next_capture(app) is True  # nothing went out: the choice stays
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            "Response recovery failed. Try again or discard.",
+        )
+        card = app.store.dispatch_recovery_for_presentation(app.session.id)
+        assert card.visible_copy == "Response accepted; waiting for dispatch."
+        assert [(row.label, row.enabled) for row in card.actions] == [
+            ("Retry response", True),
+            ("Discard", True),
+        ]
+        app.reservation_errors.clear()
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert len(app.sent) == 1
+        route = "retry" if plain_path else "agent_first"
+        assert [call[:2] for call in _calls(app)[len(before) :]] == (
+            [(route, "dispatch_unknown"), (route, "complete")] if captured else []
+        )
+        if captured:
+            _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_cancelled_retry_responses_worker_cannot_start_the_next_press(
+    tmp_path, monkeypatch
+):
+    """Press 1's task is cancelled while its agent worker is about to call the
+    provider, and press 2 rotates the attempt again. Press 1's worker then
+    reaches its start write: it is refused, so press 1 sends nothing and the
+    checkpoint keeps press 2's attempt, which press 2 sends once. It used to
+    write press 1's attempt over press 2's, and both requests went out
+    (TASK-33621.209 review A-I1)."""
+    import asyncio
+    import threading
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="never_sent"
+    ) as app:
+        _chat_capture_off(app)
+        original = bridge._StreamingModelAdapter.chat_call
+        entered = [threading.Event(), threading.Event()]
+        release = [threading.Event(), threading.Event()]
+        calls = []
+
+        first_done = threading.Event()
+
+        def held(self, **kwargs):
+            index = len(calls)
+            calls.append(index)
+            if index < 2:
+                entered[index].set()
+                release[index].wait(60)
+            try:
+                return original(self, **kwargs)
+            finally:
+                if index == 0:
+                    first_done.set()
+
+        transition = app.store.transition_dispatch_recovery_for_retry
+        starts = []
+
+        def recorded(*args, **kwargs):
+            result = transition(*args, **kwargs)
+            if "state" not in kwargs:
+                starts.append(result is not None)
+            return result
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", held)
+        monkeypatch.setattr(
+            app.store, "transition_dispatch_recovery_for_retry", recorded
+        )
+        try:
+            first = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[0].wait, 60)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            second = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[1].wait, 60)
+            rotated = _checkpoint_row(app)
+            assert rotated[0] == "accepted"
+
+            release[0].set()
+            assert await asyncio.to_thread(first_done.wait, 60)
+            await asyncio.sleep(0.2)
+
+            # Its press ended, so its start never reaches the store.
+            assert (starts, app.sent, _checkpoint_row(app)) == ([], [], rotated)
+            release[1].set()
+            result = await asyncio.wait_for(second, 60)
+        finally:
+            for event in release:
+                event.set()
+
+        assert result.accepted, result.visible_copy
+        assert (len(app.sent), starts) == (1, [True])
+        assert _last(app, "assistant").content == "Hosted reply 1"
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_cancelled_retry_responses_worker_cannot_start_after_its_press_ended(
+    tmp_path, monkeypatch
+):
+    """Press 1's task is cancelled while its agent worker is about to call the
+    provider. Press 2 claims the card and is held before it rotates the
+    attempt, so the checkpoint still names press 1's attempt when press 1's
+    worker reaches its start write. The press ended, so the write is refused:
+    press 1 sends nothing, press 2 sends once, and no run is left marked live.
+    It used to send press 1's request and fail press 2 (TASK-33621.209 review
+    round 2, P7)."""
+    import asyncio
+    import threading
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="never_sent"
+    ) as app:
+        _chat_capture_off(app)
+        original = bridge._StreamingModelAdapter.chat_call
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        first_done = threading.Event()
+
+        def held(self, **kwargs):
+            calls.append(None)
+            first = len(calls) == 1
+            if first:
+                entered.set()
+                release.wait(60)
+            try:
+                return original(self, **kwargs)
+            finally:
+                if first:
+                    first_done.set()
+
+        resolve = app.controller._resolve_dispatch_retry_context
+        resolving, go_on = asyncio.Event(), asyncio.Event()
+        presses = []
+
+        async def held_resolve(*args, **kwargs):
+            presses.append(None)
+            if len(presses) == 2:
+                resolving.set()
+                await go_on.wait()
+            return await resolve(*args, **kwargs)
+
+        transition = app.store.transition_dispatch_recovery_for_retry
+        starts = []
+
+        def recorded(*args, **kwargs):
+            result = transition(*args, **kwargs)
+            if "state" not in kwargs:
+                starts.append(result is not None)
+            return result
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", held)
+        monkeypatch.setattr(
+            app.controller, "_resolve_dispatch_retry_context", held_resolve
+        )
+        monkeypatch.setattr(
+            app.store, "transition_dispatch_recovery_for_retry", recorded
+        )
+        try:
+            first = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered.wait, 60)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            pressed = _checkpoint_row(app)
+            second = asyncio.create_task(_retry_anyway(app))
+            await asyncio.wait_for(resolving.wait(), 60)
+
+            release.set()
+            assert await asyncio.to_thread(first_done.wait, 60)
+            await asyncio.sleep(0.2)
+
+            assert (starts, app.sent, _checkpoint_row(app)) == ([], [], pressed)
+            go_on.set()
+            result = await asyncio.wait_for(second, 60)
+        finally:
+            release.set()
+            go_on.set()
+
+        assert result.accepted, result.visible_copy
+        assert (len(app.sent), starts) == (1, [True])
+        assert _last(app, "assistant").content == "Hosted reply 1"
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_later_call_through_a_started_retry_responses_gate_goes_out(
+    tmp_path, monkeypatch
+):
+    """After a Retry response was sent, a later call through the same agent
+    adapter (as a fleet child that outlives the turn makes) passes its start
+    gate and goes out: a started gate never refuses, although its press has
+    ended (TASK-33621.209 review round 3, P8)."""
+    import asyncio
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="never_sent"
+    ) as app:
+        _chat_capture_off(app)
+        adapters = []
+        original = bridge._StreamingModelAdapter.chat_call
+
+        def recorded(self, **kwargs):
+            adapters.append(self)
+            return original(self, **kwargs)
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", recorded)
+        assert (await _retry_anyway(app)).accepted
+        assert len(app.sent) == 1
+
+        def late():
+            with adapters[0].child_lifeline():
+                try:
+                    adapters[0].chat_call(
+                        messages_payload=[{"role": "user", "content": "late child"}]
+                    )
+                except Exception as error:  # noqa: BLE001 -- after its send
+                    return error
+            return None
+
+        error = await asyncio.to_thread(late)
+
+        assert len(app.sent) == 2, error
+        assert not isinstance(error, TraceCallPersistenceError)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+@pytest.mark.parametrize("refused", [False, True], ids=["sent", "refused"])
+async def test_a_retry_response_of_an_automatic_turn_starts_then_records_once(
+    tmp_path, monkeypatch, refused, plain_path
+):
+    """A Retry response of an Automatic Library turn searches again and
+    replaces the turn's Library record (TASK-33621.83). As its request goes
+    out, its checkpoint moves to dispatch_started and then its record is
+    replaced, each once. One the trace refuses before dispatch does neither:
+    its press only rotated the attempt (TASK-33621.209)."""
+    from tldw_chatbook.Chat.console_library_preparation import RetryLibraryRecord
+
+    writes = []
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "evidence", kind="never_sent", plain_path=plain_path
+    ) as app:
+        transition = app.store.transition_dispatch_recovery_for_retry
+        replace_record = RetryLibraryRecord._replace
+
+        def checkpoint(*args, **kwargs):
+            writes.append(getattr(kwargs.get("state"), "value", "dispatch_started"))
+            return transition(*args, **kwargs)
+
+        def record(self):
+            writes.append("record")
+            replace_record(self)
+
+        monkeypatch.setattr(
+            app.store, "transition_dispatch_recovery_for_retry", checkpoint
+        )
+        monkeypatch.setattr(RetryLibraryRecord, "_replace", record)
+        with monkeypatch.context() as patch:
+            if refused:
+                _refuse_next_reservation(patch)
+
+            result = await _retry_anyway(app)
+
+        app.reservation_errors.clear()
+        assert result.accepted is not refused, result.visible_copy
+        assert writes == (
+            ["accepted"] if refused else ["accepted", "dispatch_started", "record"]
+        )
+        assert ("SECOND-EVIDENCE" in json.dumps(app.sent)) is not refused
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
@@ -4932,6 +5599,66 @@ async def test_the_same_text_twice_with_a_mix_in_is_captured_both_times(
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
+    ("shape", "plain_path", "recovered"),
+    [
+        *(
+            pytest.param(shape, path == "plain_path", False, id=f"{shape}-{path}")
+            for shape in ("bare", "agents_md", "mixins", "agents_md+mixins")
+            for path in ("agent", "plain_path")
+        ),
+        pytest.param("agents_md+mixins", False, True, id="agents_md+mixins-recovered"),
+    ],
+)
+async def test_the_messages_after_send_without_capture_over_a_kept_reservation(
+    tmp_path, monkeypatch, shape, plain_path, recovered
+):
+    """The binding is refused after the call's reservation; Send without
+    capture sends the request uncaptured and the call stays unsent on the
+    captured path (after startup recovery, `not_dispatched`). The next two
+    messages are captured: the never-sent skips
+    (TASK-42560) and the lineage rule (TASK-33621.6) pass the call over, and
+    no proof reads it as the turn's answer (ADR-337 amendment 2026-11-30,
+    owner decision 13; TASK-33621.206)."""
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        _refuse_next_binding(monkeypatch)
+        paused = await app.controller.submit_draft("And now?", session_id=app.session.id)
+        assert _states(app)[-1] == "reserved"
+        sent = await app.controller.send_without_capture(paused.preparation_id)
+        assert sent.accepted
+        assert _states(app)[-1] == "reserved"
+        if recovered:
+            from datetime import datetime, timezone
+
+            from tldw_chatbook.Chat.console_trace_settlement import (
+                ConsoleTraceSettlementCoordinator,
+            )
+
+            ConsoleTraceSettlementCoordinator(app.factory.repository).recover_open_calls(
+                app.db,
+                occurred_at=datetime.now(timezone.utc).isoformat(),
+                recovery_grace_seconds=0,
+            )
+        unsent = "not_dispatched" if recovered else "reserved"
+        assert _states(app)[-1] == unsent
+        app.reservation_errors.clear()
+        before = len(_calls(app))
+
+        await _two_captured(app)
+
+        assert len(_calls(app)) == before + 2
+        assert _states(app)[before - 1] == unsent
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
     ("how", "shape"),
     [
         ("send_without_capture", "agents_md"),
@@ -5008,3 +5735,431 @@ async def test_other_messages_whose_history_is_rewritten_record_their_context_ro
         await _two_captured(app)
 
         assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [("agents_md", False), ("agents_md+mixins", False), ("agents_md", True)],
+    ids=["agents_md-agent", "agents_md+mixins-agent", "agents_md-plain_path"],
+)
+async def test_the_first_message_in_a_fork_replaces_the_inherited_context_rows(
+    tmp_path, monkeypatch, shape, plain_path
+):
+    """The fork inherits the source's last turn with its project rows; its
+    first message replaces them and is captured, and the source chat and its
+    calls are untouched (ADR-337 amendment 2026-11-30, owner decision 9;
+    TASK-33621.208)."""
+    from Tests.Chat.test_console_fork_fresh_lineage import _fork_and_commit
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        source_calls = _calls(app)
+        events = (
+            "SELECT segment_id, COUNT(*), MAX(sequence) FROM console_trace_events "
+            "GROUP BY segment_id"
+        )
+        with app.db.transaction() as cursor:
+            source_events = cursor.execute(events).fetchall()
+        _fork_and_commit(app.db, app.store, _last(app, "assistant"))
+        (fork,) = [row for row in app.store.sessions() if row.id != app.session.id]
+        await app.store.hydrate_session_library_policy(fork.id)
+        app.store.switch_session(fork.id)
+        app.session = fork
+
+        await _two_captured(app)
+
+        assert _calls(app)[: len(source_calls)] == source_calls
+        with app.db.transaction() as cursor:
+            after = {tuple(row[:1]): tuple(row) for row in cursor.execute(events)}
+        assert [after[tuple(row[:1])] for row in source_events] == [
+            tuple(row) for row in source_events
+        ]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [
+        ("agents_md", False),
+        ("mixins", False),
+        ("mixins", True),
+        ("agents_md+mixins", False),
+        ("agents_md+mixins", True),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_message_after_a_generated_image_is_captured(
+    tmp_path, monkeypatch, shape, plain_path
+):
+    """The request carries the saved generated image as its own row between
+    the last reply and the new message; the trace records it as part of the
+    new call (ADR-337 amendment 2026-11-30, owner decision 10;
+    TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        _generate_image(app.store, app.session.id)
+
+        await _two_captured(app)
+
+        assert ("assistant", json.dumps("[image] a red square"), False) in _rows(
+            app.sent[-2]
+        )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "how"),
+    [
+        ("agents_md", False, "capture_off"),
+        ("agents_md", False, "edit_later"),
+        ("agents_md", False, "delete_later"),
+        ("mixins", True, "capture_off"),
+        ("mixins", True, "edit_later"),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_a_rewritten_history_carries_a_generated_image(
+    tmp_path, monkeypatch, shape, plain_path, how
+):
+    """A generated image in the rewritten history (after a Capture Off
+    message) or at the end of the kept rows (after an Edit & resend or a
+    deleted message) is proven by its saved message, and the next messages
+    are captured (decision 10; TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        _generate_image(app.store, app.session.id)
+        if how == "capture_off":
+            _one_time_capture(app, False)
+            await _send(app, "Off")
+        else:
+            await _send(app, "Later")
+            if how == "delete_later":
+                app.store.delete_message(_last(app, "user").id)
+            else:
+                _one_time_capture(app, False)
+                assert (await _act(app, "edit")).accepted
+        before = len(_calls(app))
+
+        await _two_captured(app)
+
+        assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "action"),
+    [
+        ("agents_md", False, "edit"),
+        ("agents_md", False, "regenerate"),
+        ("agents_md", False, "continue"),
+        ("mixins", True, "continue"),
+        ("plain", False, "continue"),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_message_after_an_action_and_a_generated_image_is_captured(
+    tmp_path, monkeypatch, shape, plain_path, action
+):
+    """After an action's run, the image hangs off its reply; the next
+    message's history carries the image's row after that reply (decision 10;
+    TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        assert (await _act(app, action)).accepted
+        _generate_image(app.store, app.session.id)
+
+        await _two_captured(app)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_the_binding_proves_a_generated_image_row_again(tmp_path, monkeypatch):
+    """The image's saved text changes after the request was planned: the
+    binding refuses it and nothing is sent (decision 10; TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    async with _console(tmp_path, monkeypatch, hosted=True) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        _generate_image(app.store, app.session.id)
+        image = _last(app, "assistant").persisted_message_id
+        prepare = ConsoleTraceService.prepare_current_surface_delta
+
+        def edit_after_the_plan(self, *args, **kwargs):
+            planned = prepare(self, *args, **kwargs)
+            monkeypatch.setattr(
+                ConsoleTraceService, "prepare_current_surface_delta", prepare
+            )
+            app.db.update_message(
+                image, {"content": "[image] edited"}, 1, preserve_descendants=True
+            )
+            return planned
+
+        monkeypatch.setattr(
+            ConsoleTraceService, "prepare_current_surface_delta", edit_after_the_plan
+        )
+        sent = len(app.sent)
+
+        await app.controller.submit_draft("And then?", session_id=app.session.id)
+
+        assert app.reservation_errors == []
+        assert len(app.sent) == sent
+        assert _calls(app)[-1][1] != "complete"
+
+
+@pytest.mark.parametrize("anchored", [True, False], ids=["anchored", "skips_a_row"])
+async def test_kept_image_rows_hang_off_the_last_kept_row(ledger, anchored):
+    """An Edit & resend keeps the rows up to a generated image's row; that
+    image must hang off the last kept saved row. A saved reply between them
+    that the request leaves out refuses it (decision 10; TASK-33621.215)."""
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        ConsoleRequestRoute,
+        ProviderArtifactTraceProvenance,
+        TraceProvenanceSource,
+    )
+
+    def image(parent):
+        image_id, _ = ledger.message("[image] red", sender="assistant", parent=parent)
+        ledger.database.set_message_generation_metadata(
+            image_id,
+            [{"position": 0, "prompt": "p", "backend": "test", "params_json": "{}"}],
+        )
+        return image_id
+
+    image_row = (
+        {"role": "assistant", "content": "[image] red"},
+        ProviderArtifactTraceProvenance(
+            TraceProvenanceSource.ACTIVE_REQUEST, ledger.policy
+        ),
+    )
+    hello_id, hello = ledger.message("hello")
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [({"role": "user", "content": "hello"}, hello)]
+    )
+    answer_id, answer = ledger.message("answered", sender="assistant", parent=hello_id)
+    _, again = ledger.message("again", parent=image(answer_id))
+    kept = [
+        ({"role": "user", "content": "hello"}, hello),
+        ({"role": "assistant", "content": "answered"}, answer),
+        image_row,
+    ]
+    await ledger.send(
+        ConsoleRequestRoute.FRESH,
+        [*kept, ({"role": "user", "content": "again"}, again)],
+    )
+    if anchored:
+        parent = image(answer_id)
+    else:
+        other_id, _ = ledger.message("other", sender="assistant", parent=answer_id)
+        parent = image(other_id)
+    _, edited = ledger.message("edited", parent=parent)
+    rows = [*kept, ({"role": "user", "content": "edited"}, edited)]
+    asked = len(ledger.asked)
+
+    if anchored:
+        assert await ledger.send(ConsoleRequestRoute.EDIT, rows) == ["answered"]
+        return
+    with pytest.raises(TraceCallPersistenceError):
+        await ledger.send(ConsoleRequestRoute.EDIT, rows)
+    assert len(ledger.asked) == asked
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "edit_newest_image",
+        "edit_older_image",
+        "delete_older_image",
+        "delete_last_kept_row",
+        "no_images-delete_last_kept_row",
+    ],
+)
+async def test_kept_image_rows_are_proved_again_at_binding(ledger, monkeypatch, change):
+    """An Edit & resend keeps rows ending with two images' rows. A change made
+    between planning and binding to either image, or to the saved row the
+    images hang off, refuses the binding and nothing is sent; so does the
+    last kept row's deletion with no images (TASK-33621.215)."""
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        ConsoleRequestRoute,
+        ProviderArtifactTraceProvenance,
+        TraceProvenanceSource,
+    )
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    def image(parent, text):
+        image_id, _ = ledger.message(text, sender="assistant", parent=parent)
+        ledger.database.set_message_generation_metadata(
+            image_id,
+            [{"position": 0, "prompt": "p", "backend": "test", "params_json": "{}"}],
+        )
+        row = ProviderArtifactTraceProvenance(
+            TraceProvenanceSource.ACTIVE_REQUEST, ledger.policy
+        )
+        return image_id, ({"role": "assistant", "content": text}, row)
+
+    hello_id, hello = ledger.message("hello")
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [({"role": "user", "content": "hello"}, hello)]
+    )
+    answer_id, answer = ledger.message("answered", sender="assistant", parent=hello_id)
+    kept = [
+        ({"role": "user", "content": "hello"}, hello),
+        ({"role": "assistant", "content": "answered"}, answer),
+    ]
+    last = answer_id
+    if not change.startswith("no_images"):
+        older, older_row = image(answer_id, "[image] A")
+        last, newest_row = image(older, "[image] B")
+        kept += [older_row, newest_row]
+    _, again = ledger.message("again", parent=last)
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [*kept, ({"role": "user", "content": "again"}, again)]
+    )
+    _, edited = ledger.message("edited", parent=last)
+    prepare = ConsoleTraceService.prepare_current_surface_delta
+
+    def change_after_the_plan(self, *args, **kwargs):
+        planned = prepare(self, *args, **kwargs)
+        monkeypatch.setattr(ConsoleTraceService, "prepare_current_surface_delta", prepare)
+        database = ledger.database
+        if change.startswith("edit"):
+            image_id = last if change == "edit_newest_image" else older
+            database.update_message(
+                image_id, {"content": "[image] C"}, 1, preserve_descendants=True
+            )
+        else:
+            database.soft_delete_message(older if "image" in change else answer_id, 1)
+        return planned
+
+    monkeypatch.setattr(
+        ConsoleTraceService, "prepare_current_surface_delta", change_after_the_plan
+    )
+    asked = len(ledger.asked)
+
+    with pytest.raises(TraceCallPersistenceError):
+        await ledger.send(
+            ConsoleRequestRoute.EDIT,
+            [*kept, ({"role": "user", "content": "edited"}, edited)],
+        )
+    assert len(ledger.asked) == asked
+
+
+def test_only_the_saved_images_on_the_branch_stand_between_two_messages(tmp_path):
+    """The shared check admits each image row only for its own saved
+    generated-image message on the branch, carrying its saved text (decision
+    10): a row of a plain reply, of an image on another branch, of an edited
+    image, a second row for one image, or a deleted image is refused."""
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import (
+        GENERATED_IMAGE_SQL,
+        saved_image_messages,
+    )
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    database = CharactersRAGDB(tmp_path / "images.sqlite", "images")
+    conversation = database.add_conversation({"title": "images"})
+
+    def add(content, sender, parent, *, image=False):
+        message = database.add_message(
+            {
+                "conversation_id": conversation,
+                "sender": sender,
+                "content": content,
+                "parent_message_id": parent,
+            }
+        )
+        if image:
+            database.set_message_generation_metadata(
+                message,
+                [{"position": 0, "prompt": "p", "backend": "test", "params_json": "{}"}],
+            )
+        return message
+
+    user = add("Hello", "user", None)
+    reply = add("Hi", "assistant", user)
+    image = add("[image] a red square", "assistant", reply, image=True)
+    add("[image] a blue square", "assistant", reply, image=True)  # another branch
+    plain = add("[image] a plain reply", "assistant", reply)
+    after = add("And now?", "user", image)
+    after_plain = add("And then?", "user", plain)
+
+    def row(content):
+        return {"role": "assistant", "content": content}
+
+    def between(rows, before=after, after_id=reply):
+        with database.transaction() as cursor:
+            found = saved_image_messages(cursor, conversation, rows, before_id=before)
+        return found is not None and found[1] == after_id
+
+    assert between([row("[image] a red square")])
+    assert not between([row("[image] a plain reply")], before=after_plain)
+    assert not between([row("[image] a blue square")])
+    assert not between([row("[image] a red square")] * 2)
+    assert not between([{**row("[image] a red square"), "name": "x"}])
+    with database.transaction() as cursor:
+        assert saved_image_messages(
+            cursor, conversation, [row("[image] a red square")], before_id=after
+        ) == ((image,), reply)
+    gone = add("[image] a green square", "assistant", reply, image=True)
+    after_gone = add("Next?", "user", gone)
+    assert between([row("[image] a green square")], before=after_gone)
+    database.soft_delete_message(gone, 1)
+    assert not between([row("[image] a green square")], before=after_gone)
+    database.update_message(image, {"content": "[image] edited"}, 1)
+    assert not between([row("[image] a red square")])
+    with database.transaction() as cursor:
+        assert not cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'"
+        ).fetchall()
+        plan = [
+            row[-1]
+            for row in cursor.execute(
+                f"EXPLAIN QUERY PLAN {GENERATED_IMAGE_SQL}", (image, conversation)
+            )
+        ]
+    assert plan == [
+        "SEARCH m USING INDEX idx_messages_conversation_id_id "
+        "(conversation_id=? AND id=?)",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "SEARCH g USING COVERING INDEX idx_message_generation_metadata_message "
+        "(message_id=?)",
+    ]

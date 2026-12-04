@@ -135,9 +135,11 @@ def main():
     body = next(node for node in cls.body if isinstance(node, ast.FunctionDef)
                 and node.name == '_derive_historical_snapshot')
     after_query = next(node.lineno for node in body.body if isinstance(node, ast.If)
-                       and isinstance(node.test, ast.UnaryOp)
-                       and isinstance(node.test.operand, ast.Name)
-                       and node.test.operand.id == 'primary_records')
+                       and isinstance(node.test, ast.Compare)
+                       and isinstance(node.test.left, ast.Name) and node.test.left.id == 'primary'
+                       and isinstance(node.test.ops[0], ast.Is)
+                       and isinstance(node.test.comparators[0], ast.Constant)
+                       and node.test.comparators[0].value is None)
     load_tree = ast.parse(sources[Path(agent_module.__file__).absolute()])
     load_class = next(node for node in load_tree.body if isinstance(node, ast.ClassDef)
                       and node.name == 'ConsoleAgentController')
@@ -173,7 +175,7 @@ def main():
         if frame.f_locals.get('self') is not bridge or frame.f_locals.get('database') is not database:
             return
         try:
-            assert frame.f_code is derive_code and frame.f_locals['primary_records']
+            assert frame.f_code is derive_code and frame.f_locals['primary']
             connection = getattr(database._thread_local, 'conn', None)
             thread = threading.current_thread()
             assert isinstance(connection, sqlite3.Connection) and not closed(connection)
