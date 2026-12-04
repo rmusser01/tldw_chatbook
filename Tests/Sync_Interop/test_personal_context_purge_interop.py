@@ -393,7 +393,9 @@ async def linked(peer, installation, record_factory, tmp_path):
                 "X-TLDW-Register-Error"
             )
             login = await setup.post(
-                "/api/v1/auth/login", data={"username": username, "password": password}
+                "/api/v1/auth/login",
+                data={"username": username, "password": password},
+                timeout=120,  # First login can initialize the user's stores.
             )
             assert login.status_code == 200
             token = login.json()["access_token"]
