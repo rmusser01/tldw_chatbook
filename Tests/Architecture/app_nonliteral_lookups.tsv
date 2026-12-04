@@ -29,7 +29,6 @@ RAG_Search/semantic_availability.py	APP_RAG_SERVICE_GENERATION_ATTR	_rag_service
 RAG_Search/semantic_availability.py	APP_RAG_SERVICE_STAMP_ATTR	_rag_service_stamp
 Scheduling/automation_health.py	attr	-
 UI/Console_Modules/config_sync.py	name	-
-UI/Console_Modules/image.py	self._CONSOLE_PENDING_STASH_ATTR	_console_pending_attachment_stash
 UI/Console_Modules/reaction_preview.py	_APP_COORDINATOR_ATTR	_console_reaction_preview_coordinator
 UI/Console_Modules/reaction_preview.py	_APP_COORDINATOR_ATTR	_console_reaction_preview_coordinator
 UI/Console_Modules/session.py	owner_attribute	-
@@ -44,9 +43,6 @@ UI/Navigation/buddy_conversation.py	name	-
 UI/Navigation/main_navigation.py	CONSOLE_ATTENTION_ATTR	_console_pending_interrupts
 UI/Navigation/main_navigation.py	CONSOLE_ATTENTION_ATTR	_console_pending_interrupts
 UI/Navigation/nav_overflow_menu.py	CONSOLE_ATTENTION_ATTR	_console_pending_interrupts
-UI/Screens/chat_screen.py	self._CONSOLE_PENDING_STASH_ATTR	_console_pending_attachment_stash
-UI/Screens/chat_screen.py	self._CONSOLE_PENDING_STASH_ATTR	_console_pending_attachment_stash
-UI/Screens/chat_screen.py	self._CONSOLE_PENDING_STASH_ATTR	_console_pending_attachment_stash
 UI/Screens/home_screen.py	method_name	-
 UI/Screens/library_screen.py	_INGEST_OPTIONS_CACHE_ATTR	_tldw_library_ingest_options_cache
 UI/Screens/library_screen.py	_INGEST_OPTIONS_CACHE_ATTR	_tldw_library_ingest_options_cache

@@ -6491,10 +6491,10 @@ class MCPWorkbench(Container):
                 _safe_diagnostic_message("MCP built-in flag save failed", exc),
             )
             self.app.notify(_toast(f"Failed to save {key}: {exc}"), severity="error")
-            return
-        if not saved:
-            self.app.notify(f"Failed to save {key}.", severity="error")
-            return
+        else:
+            if not saved:
+                self.app.notify(f"Failed to save {key}.", severity="error")
+        # After a failed write too: the box still shows the unsaved pick (TASK-41049).
         self._snapshots = await self._collect_snapshots()
         await self._sync_children()
 

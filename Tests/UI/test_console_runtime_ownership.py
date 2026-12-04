@@ -76,6 +76,7 @@ from tldw_chatbook.Widgets.Console.console_composer_bar import (
     classify_console_raw_draft,
 )
 from tldw_chatbook.Widgets.Console import ProjectInstructionSetupResult
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 
 @pytest.fixture(autouse=True)
@@ -346,6 +347,7 @@ async def test_viewless_manual_turn_keeps_session_flag_when_publisher_is_replace
 
     controller = SuccessfulController()
     controller.store = store
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     request = ConsoleTurnCustodyRequest(
         turn_id="turn-first-send",
@@ -410,6 +412,7 @@ async def test_viewless_first_send_is_saved_through_a_wrapped_config_writer(
 
     controller = SuccessfulController()
     controller.store = store
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     request = ConsoleTurnCustodyRequest(
         turn_id="turn-first-send-wrapped-writer",
@@ -1516,6 +1519,7 @@ async def test_project_decisions_project_one_ordered_head_for_the_active_session
     controller = SimpleNamespace(_active_cancel_events={})
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
 
     binding_a = asyncio.create_task(
@@ -2354,6 +2358,7 @@ def test_detach_releases_the_old_chat_screen_from_every_runtime_hook():
         prompt_queue_coordinator=SimpleNamespace(),
     )
     store = SimpleNamespace()
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.set_chat_store(store)
 
@@ -3758,6 +3763,7 @@ async def test_accepted_agent_chat_start_has_visible_stop_in_mounted_target(
             runtime = app.console_runtime
             runtime.set_chat_store(store)
             runtime.set_agent_bridge(controller._agent_bridge)
+            bind_runtime_app(controller, runtime)
             runtime.set_chat_controller(controller)
             _register_runtime_database_owners(runtime, runs)
             _register_runtime_database_owners(runtime, store.persistence.db)
@@ -3951,6 +3957,7 @@ async def test_prepared_native_start_allows_mounted_manual_send(
             controller._owns_scratch_spaces = False
             runtime.set_chat_store(store)
             runtime.set_agent_bridge(controller._agent_bridge)
+            bind_runtime_app(controller, runtime)
             runtime.set_chat_controller(controller)
             _register_runtime_database_owners(runtime, runs)
             _register_runtime_database_owners(runtime, store.persistence.db)
@@ -4078,6 +4085,7 @@ async def test_native_acceptance_consumes_only_open_target_revision(
             runtime = app.console_runtime
             runtime.set_chat_store(store)
             runtime.set_agent_bridge(controller._agent_bridge)
+            bind_runtime_app(controller, runtime)
             runtime.set_chat_controller(controller)
             _register_runtime_database_owners(runtime, runs)
             _register_runtime_database_owners(runtime, store.persistence.db)
@@ -4386,6 +4394,7 @@ async def test_cold_native_start_commits_both_receipts(
             controller._owns_scratch_spaces = False
             runtime.set_chat_store(store)
             runtime.set_agent_bridge(controller._agent_bridge)
+            bind_runtime_app(controller, runtime)
             runtime.set_chat_controller(controller)
             _register_runtime_database_owners(runtime, runs)
             _register_runtime_database_owners(runtime, store.persistence.db)

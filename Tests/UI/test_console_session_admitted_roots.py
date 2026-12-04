@@ -29,6 +29,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.config import get_user_data_dir
 from tldw_chatbook.Workspaces.change_tracking import ShadowRepo
+from Tests.Chat.console_controller_factory import bound_app
 
 # Real bindings and consent writes belong to one privately selected profile.
 pytestmark = pytest.mark.ui
@@ -151,11 +152,11 @@ async def test_the_three_readers_return_the_same_string_roots(
     """Metadata and narrow admission report the same ready roots as strings."""
     roots = (tmp_path / "first", tmp_path / "second")
     async with _console(roots, monkeypatch) as (_pilot, screen, controller, session_id):
-        await _prepare_full_snapshot_sources(controller.app)
+        await _prepare_full_snapshot_sources(bound_app(controller))
         readers = _three_readers(screen, controller, session_id)
         expected = tuple(
             binding.locator
-            for binding in controller.app.workspace_registry_service.list_folder_bindings(
+            for binding in bound_app(controller).workspace_registry_service.list_folder_bindings(
                 controller.store.session_workspace_id(session_id)
             )
         )
@@ -175,8 +176,8 @@ async def test_the_three_readers_answer_from_one_helper(request, monkeypatch, tm
         session_id,
     ):
         own_workspace = controller.store.session_workspace_id(session_id)
-        consent = controller.app.change_review_consent_service
-        await _prepare_full_snapshot_sources(controller.app)
+        consent = bound_app(controller).change_review_consent_service
+        await _prepare_full_snapshot_sources(bound_app(controller))
         with _original_consent_reads(consent) as reads:
             readers = _three_readers(screen, controller, session_id)
         shared_reads = [read for read in reads if read[0] == "_admit"]

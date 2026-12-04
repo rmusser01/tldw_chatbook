@@ -15,6 +15,7 @@ from tldw_chatbook.Agents.execution_capacity import current_execution_owner
 from tldw_chatbook.Chat import console_references
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -319,7 +320,7 @@ async def test_personal_context_deadline_retains_original_preparation_worker(
         assert release.wait(20)
 
     monkeypatch.setattr(
-        h.controller.app, "get_personal_context_service", original_getter, raising=False
+        bound_app(h.controller), "get_personal_context_service", original_getter, raising=False
     )
     monkeypatch.setattr(host, "CONSOLE_PRE_PROVIDER_SETUP_BUDGET_SECONDS", 0.05)
     task = asyncio.create_task(
@@ -572,7 +573,7 @@ async def test_native_personal_getter_does_not_classify_custom_cached_service_as
 
     app._personal_context_service = CustomProfileService.locked("unavailable")
     h.runtime._app = app
-    h.controller.app = app
+    bind_app(h.controller, app)
     h.controller._confirm_project_instruction_dispatch = lambda notice: "proceed"
     seen = []
 
@@ -1289,6 +1290,7 @@ async def native_ordinary_host(snapshot_case, tmp_path_factory, monkeypatch):
     app.local_chat_conversation_service = ChatConversationService(store.persistence.db)
     runtime = app.console_runtime = ConsoleRuntime(app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     database = AgentRunsDB(root / "runs.db", client_id="received-native")
     bridge = ConsoleAgentBridge(

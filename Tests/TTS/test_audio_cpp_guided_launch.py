@@ -116,16 +116,49 @@ def _binary(tmp_path: Path) -> Path:
     return binary
 
 
-def test_binary_validation_applies_shared_arbitrary_path_security_rules(
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name != "posix", reason="guided POSIX executable")
+async def test_guided_binary_with_punctuation_launches_as_one_argv_path(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.TTS.audio_cpp_guided_launch import _validate_binary
+    from tldw_chatbook.TTS.audio_cpp_supervisor import _default_process_launcher
+
+    binary = tmp_path / "audio;cpp server"
+    binary.write_text(
+        "#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    validated = _validate_binary(str(binary))
+    assert validated == binary
+    config = tmp_path / "server config.json"
+    launch = SimpleNamespace(
+        binary_path=validated, working_directory=tmp_path, server_json_path=config
+    )
+    owned = await _default_process_launcher(launch, dict(os.environ))
+    try:
+        stdout, stderr = await asyncio.wait_for(owned.process.communicate(), timeout=5)
+        assert owned.process.returncode == 0, stderr
+        assert json.loads(stdout) == ["--config", str(config)]
+    finally:
+        if owned.process.returncode is None:
+            owned.process.kill()
+            await owned.process.wait()
+        owned.close_parent_pipes()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="guided POSIX executable")
+def test_guided_binary_rejects_missing_directory_and_non_executable(
     tmp_path: Path,
 ) -> None:
     from tldw_chatbook.TTS.audio_cpp_guided_launch import _validate_binary
 
-    binary = tmp_path / "bin" / "audio;cpp_server"
-    binary.parent.mkdir()
-    binary.write_text("#!/bin/sh\n", encoding="utf-8")
-    binary.chmod(0o700)
-
+    binary = tmp_path / "audio;cpp server"
+    assert _validate_binary(str(binary)) is None
+    assert _validate_binary(str(tmp_path)) is None
+    binary.write_text("ordinary data", encoding="utf-8")
+    binary.chmod(0o600)
     assert _validate_binary(str(binary)) is None
 
 

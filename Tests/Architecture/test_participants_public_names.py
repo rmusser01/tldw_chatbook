@@ -310,37 +310,144 @@ def test_registration_table_is_built_once_not_per_connection_access(tmp_path):
         db.close()
 
 
-def test_unsaved_editor_probe_reads_no_chat_screen_private_state():
-    """TASK-36948.3: ChatScreen answers for its own unsaved work. The probe's
-    ChatScreen branch reads no private attribute, and the module names none of
-    ChatScreen's private methods, ``self._x`` attributes or private classes."""
-    tree = ast.parse((PACKAGE / "Backup_Recovery" / "unsaved_editors.py").read_text(encoding="utf-8"))
-    branches = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.If)
-        and any(isinstance(n, ast.Constant) and n.value == "ChatScreen" for n in ast.walk(node.test))
-    ]
-    assert len(branches) == 1
-    reads = [
-        ast.unparse(node)
-        for stmt in branches[0].body
-        for node in ast.walk(stmt)
-        if isinstance(node, ast.Attribute) and _private(node.attr)
-    ]
-    assert reads == []
-    named = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
-    named |= {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)}
-    screen = ast.parse((PACKAGE / "UI" / "Screens" / "chat_screen.py").read_text(encoding="utf-8"))
-    cls = next(n for n in screen.body if isinstance(n, ast.ClassDef) and n.name == "ChatScreen")
-    private = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _private(n.name)}
-    private |= {
-        n.attr
-        for n in ast.walk(cls)
-        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" and _private(n.attr)
+#: TASK-36948.3, TASK-41049: every owner that answers for its own unsaved work
+#: through a public method, and where it is defined (None: the whole module).
+PROBED_OWNERS = {
+    "ChatScreen": ("UI/Screens/chat_screen.py", "ChatScreen"),
+    "SettingsScreen": ("UI/Screens/settings_screen.py", "SettingsScreen"),
+    "LibraryScreen": ("UI/Screens/library_screen.py", "LibraryScreen"),
+    "PersonasScreen": ("UI/Screens/personas_screen.py", "PersonasScreen"),
+    "STTSWindow": ("UI/STTS_Window.py", "STTSWindow"),
+    "SpeechPlaygroundPane": ("UI/Speech/speech_playground_pane.py", "SpeechPlaygroundPane"),
+    "stts_screen": ("UI/Screens/stts_screen.py", None),
+    "ScreenStateStore": ("UI/Navigation/screen_state_store.py", None),
+    "ConsoleRuntime": ("Chat/console_runtime.py", "ConsoleRuntime"),
+    "LibraryFileNotesWorkspace": (
+        "Widgets/Library/library_file_notes_workspace.py",
+        "LibraryFileNotesWorkspace",
+    ),
+}
+
+
+def _probe_tree() -> ast.Module:
+    return ast.parse((PACKAGE / "Backup_Recovery" / "unsaved_editors.py").read_text(encoding="utf-8"))
+
+
+def _owner_internals(path: str, name: str | None) -> tuple[set[str], set[str]]:
+    """The owner's private names and the DOM ids its module gives its widgets."""
+    tree = ast.parse((PACKAGE / path).read_text(encoding="utf-8"))
+    defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    private = {n.name for n in tree.body if isinstance(n, defs) and _private(n.name)}
+    for cls in [n for n in tree.body if isinstance(n, ast.ClassDef) and name in (None, n.name)]:
+        private |= {n.name for n in cls.body if isinstance(n, defs) and _private(n.name)}
+        private |= {
+            n.attr
+            for n in ast.walk(cls)
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" and _private(n.attr)
+        }
+    ids = {
+        kw.value.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        for kw in n.keywords
+        if kw.arg == "id" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str)
     }
-    private |= {n.name for n in screen.body if isinstance(n, ast.ClassDef) and _private(n.name)}
-    assert {"_session", "_console_pending_send", "_console_composer_or_none", "_ConsolePendingSend"} <= private
+    return private, ids
+
+
+def _names_in(node: ast.AST) -> list[str]:
+    """The names a node reads: an attribute, an imported name, a class
+    pattern's attributes, or a string (``getattr``, ``attrgetter("a.b")``)."""
+    if isinstance(node, ast.Attribute):
+        return [node.attr]
+    if isinstance(node, ast.alias):
+        return node.name.split(".")
+    if isinstance(node, ast.MatchClass):
+        return node.kwd_attrs
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value, *node.value.split(".")]
+    return []
+
+
+def probe_reads_of(path: str, name: str | None, tree: ast.Module | None = None) -> set[str]:
+    """Every private name or DOM id of one owner that the probe names."""
+    named = {name for node in ast.walk(tree or _probe_tree()) for name in _names_in(node)}
+    private, ids = _owner_internals(path, name)
     # ponytail: a computed name (getattr(owner, "_console_" + "pending_send"))
     # is invisible to this scan; add a runtime attribute-access spy if one appears.
-    assert named & private == set()
+    return (named & private) | {f"#{i}" for i in ids if {i, f"#{i}"} & named}
+
+
+@pytest.mark.parametrize("owner", PROBED_OWNERS)
+def test_unsaved_editor_probe_reads_no_owner_private_state(owner):
+    path, name = PROBED_OWNERS[owner]
+    private, ids = _owner_internals(path, name)
+    assert private and (ids or owner not in ("ChatScreen", "SettingsScreen"))
+    assert probe_reads_of(path, name) == set()
+
+
+def _private_reads(tree: ast.Module) -> list[str]:
+    return [
+        f"{getattr(node, 'lineno', '')} {name}"
+        for node in ast.walk(tree)
+        for name in _names_in(node)
+        if _private(name)
+        and name.isidentifier()
+        and name not in ("_original", "_draft")  # suffixes of a snapshot's field pairs
+    ]
+
+
+def _dom_queries(tree: ast.Module) -> set[str]:
+    return {
+        ast.unparse(n.args[0])
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and (n.func.attr.startswith("query") or n.func.attr in ("get_widget_by_id", "get_child_by_id"))
+    }
+
+
+@pytest.mark.parametrize("call", ["query", "query_one", "query_exactly_one", "get_widget_by_id", "get_child_by_id"])
+def test_the_unsaved_editor_guard_sees_a_query_for_an_id_no_owner_names(call):
+    assert _dom_queries(ast.parse(f"screen.{call}('made-elsewhere')")) == {"'made-elsewhere'"}
+
+
+def test_unsaved_editor_probe_reads_no_private_state_at_all():
+    """No owner is left whose private state it reads: no private attribute, no
+    private name in a string (the app's attachment stash among them), and no
+    DOM query but the two editors that are no owner yet."""
+    tree = _probe_tree()
+    assert _private_reads(tree) == []
+    assert _dom_queries(tree) == {
+        "'#library-note-title'",
+        "'#library-note-body'",
+        "'#library-note-keywords'",
+        "'#stts-profile-editor-' + name",
+    }
+
+
+@pytest.mark.parametrize("owner", PROBED_OWNERS)
+def test_the_unsaved_editor_guard_sees_each_way_of_reading_an_owner(owner):
+    path, name = PROBED_OWNERS[owner]
+    private, ids = _owner_internals(path, name)
+    secret = sorted(private)[0]
+    for source in (
+        f"owner.{secret}",
+        f"getattr(owner, {secret!r})",
+        f"vars(owner)[{secret!r}]",
+        f"from ..owner import {secret} as ok",
+        f"import owner.{secret} as ok",
+        f"operator.attrgetter('a.{secret}')(owner)",
+        f"match owner:\n    case Owner({secret}=ok):\n        pass",
+    ):
+        tree = ast.parse(source)
+        assert probe_reads_of(path, name, tree) == {secret}, source
+        assert _private_reads(tree), source
+    for dom_id in sorted(ids)[:1]:
+        for source in (
+            f"owner.query_one('#{dom_id}', X)",
+            f"owner.get_widget_by_id('{dom_id}')",
+            f"owner.get_child_by_id({dom_id!r})",
+            f"wanted = {dom_id!r}",
+        ):
+            assert probe_reads_of(path, name, ast.parse(source)) == {f"#{dom_id}"}, source

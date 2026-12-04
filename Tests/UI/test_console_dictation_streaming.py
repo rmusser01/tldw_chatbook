@@ -51,6 +51,9 @@ from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BUNDLED_STYLESHEET = _REPO_ROOT / "tldw_chatbook/css/tldw_cli_modular.tcss"
 
+# Mounted dictation controls read the configuration admitted at collection.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _ComposerCSSApp(ConsolidatedCSSApp):
     """Mount the composer with the production stylesheet for visual assertions."""
@@ -632,7 +635,6 @@ async def test_unavailable_microphone_fails_once_with_an_actionable_remedy(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_a_silent_capture_tells_the_user_and_leaves_the_draft_alone(monkeypatch):
     """Nothing recognized must not smuggle whitespace into the draft.
 
@@ -1015,7 +1017,7 @@ def test_a_stale_speech_resumed_is_dropped_by_the_session_adapter():
     assert events == []
 
 
-def test_streaming_session_delegates_one_shot_retry_state():
+def test_streaming_session_delegates_one_shot_retry_state(monkeypatch):
     calls: list[str] = []
 
     class RetryController:
@@ -1033,7 +1035,9 @@ def test_streaming_session_delegates_one_shot_retry_state():
     session = dictation_module.ConsoleStreamingDictationSession(
         on_event=lambda _session, _event: None,
     )
-    session._controller = RetryController()
+    monkeypatch.setattr(
+        voice_module, "ConsoleVoiceInputController", lambda **_kwargs: RetryController()
+    )
 
     assert session.retry_available is True
     assert session.retry_with_faster_whisper() == "recovered"
@@ -1042,7 +1046,7 @@ def test_streaming_session_delegates_one_shot_retry_state():
     assert calls == ["retry", "clear"]
 
 
-def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment():
+def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment(monkeypatch):
     events: list = []
 
     class RetryController:
@@ -1058,7 +1062,9 @@ def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment():
     session = dictation_module.ConsoleStreamingDictationSession(
         on_event=lambda _session, event: events.append(event),
     )
-    session._controller = RetryController()
+    monkeypatch.setattr(
+        voice_module, "ConsoleVoiceInputController", lambda **_kwargs: RetryController()
+    )
     session._handle_event(voice_module.VoiceFinal("prefix already finalized"))
     events.clear()
 
@@ -1073,7 +1079,9 @@ def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment():
     assert session.retry_available is False
 
 
-def test_streaming_retry_events_keep_the_generation_that_started_the_replay():
+def test_streaming_retry_events_keep_the_generation_that_started_the_replay(
+    monkeypatch,
+):
     retry_started = threading.Event()
     retry_release = threading.Event()
     events: list = []
@@ -1090,7 +1098,9 @@ def test_streaming_retry_events_keep_the_generation_that_started_the_replay():
     session = dictation_module.ConsoleStreamingDictationSession(
         on_event=lambda _session, event: events.append(event),
     )
-    session._controller = RetryController()
+    monkeypatch.setattr(
+        voice_module, "ConsoleVoiceInputController", lambda **_kwargs: RetryController()
+    )
     session._capture_generation = 1
     result: list[str] = []
     thread = threading.Thread(
@@ -2275,7 +2285,6 @@ async def test_inline_new_paragraph_command_appends_a_break_and_counts_as_consum
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_inline_only_capture_returns_empty_and_does_not_raise(monkeypatch):
     """A capture of nothing but "Console, new paragraph." must not error.
 

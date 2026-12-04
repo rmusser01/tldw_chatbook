@@ -450,7 +450,9 @@ async def test_retry_exception_after_checkpoint_cas_restores_runtime_truth(
         .fetchone()
     )
     assert checkpoint_row is not None
-    assert checkpoint_row["state"] == "dispatch_started"
+    # A Retry response's press only rotates its attempt (ADR-079 amendment
+    # 2026-11-30, TASK-33621.209): nothing went out, so it stays accepted.
+    assert checkpoint_row["state"] == "accepted"
     recovery = store.dispatch_recovery_for_session(session_id)
     assert recovery is not None
     assert recovery.checkpoint is not None

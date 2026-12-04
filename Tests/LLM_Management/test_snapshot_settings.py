@@ -5,7 +5,9 @@ import tomllib
 import pytest
 from pydantic import ValidationError
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook import config
+from tldw_chatbook.config import get_cli_config_path
 from tldw_chatbook.LLM_Management.snapshot_settings import (
     SnapshotPreferences,
     load_snapshot_preferences,
@@ -25,7 +27,9 @@ def test_snapshot_defaults_are_opt_in_and_keep_ten() -> None:
     assert SnapshotPreferences().model_dump() == {"enabled": False, "keep_count": 10}
 
 
-def test_snapshot_expected_pair_rejects_update_at_locked_mutation(monkeypatch):
+@pytest.mark.asyncio
+@private_profile_test
+async def test_snapshot_expected_pair_rejects_update_at_locked_mutation(request, monkeypatch):
     from tldw_chatbook.LLM_Management import snapshot_settings as preferences
 
     before = SnapshotPreferences()
@@ -47,7 +51,9 @@ def test_snapshot_expected_pair_rejects_update_at_locked_mutation(monkeypatch):
     assert load_snapshot_preferences() == newer
 
 
-def test_snapshot_expected_default_pair_and_noop_succeed():
+@pytest.mark.asyncio
+@private_profile_test
+async def test_snapshot_expected_default_pair_and_noop_succeed(request):
     before = SnapshotPreferences()
     config.apply_settings_mutation_to_cli_config(
         {}, delete_keys={"llamacpp_snapshots": ["enabled", "keep_count"]}
@@ -69,13 +75,14 @@ def test_shipping_config_template_contains_the_snapshot_defaults() -> None:
     }
 
 
-def test_load_preferences_uses_real_isolated_config_owner(
-    tmp_path, monkeypatch
-) -> None:
+@pytest.mark.asyncio
+@private_profile_test
+async def test_load_preferences_uses_real_isolated_config_owner(request, monkeypatch) -> None:
     """Loading a missing profile creates and reads the shipping config section."""
-    config_path = tmp_path / "config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    config_path = get_cli_config_path()
 
+    config_path.unlink(missing_ok=True)
+    monkeypatch.setattr(config, "_CONFIG_CACHE", None)
     assert load_snapshot_preferences() == SnapshotPreferences()
     persisted = tomllib.loads(config_path.read_text(encoding="utf-8"))
     assert persisted["llamacpp_snapshots"] == {
@@ -84,24 +91,23 @@ def test_load_preferences_uses_real_isolated_config_owner(
     }
 
 
-def test_changed_count_round_trips_through_real_config_owner(
-    tmp_path, monkeypatch
-) -> None:
+@pytest.mark.asyncio
+@private_profile_test
+async def test_changed_count_round_trips_through_real_config_owner(request) -> None:
     """The batch persistence seam must publish a changed effective keep count."""
-    config_path = tmp_path / "config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     value = SnapshotPreferences(enabled=True, keep_count=37)
 
     assert save_snapshot_preferences(value) is True
     assert load_snapshot_preferences() == value
+    with get_cli_config_path().open("rb") as saved:
+        assert tomllib.load(saved)["llamacpp_snapshots"]["keep_count"] == 37
 
 
-def test_failed_save_leaves_disk_and_effective_preferences_unchanged(
-    tmp_path, monkeypatch
-) -> None:
+@pytest.mark.asyncio
+@private_profile_test
+async def test_failed_save_leaves_disk_and_effective_preferences_unchanged(request, monkeypatch) -> None:
     """A failed atomic save must not claim or expose a new preference value."""
-    config_path = tmp_path / "config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    config_path = get_cli_config_path()
     before = SnapshotPreferences(enabled=False, keep_count=8)
     assert save_snapshot_preferences(before) is True
     before_bytes = config_path.read_bytes()
@@ -127,13 +133,13 @@ def test_failed_save_leaves_disk_and_effective_preferences_unchanged(
         '[llamacpp_snapshots]\nenabled = false\nkeep_count = "10"\n',
     ],
 )
-def test_malformed_config_is_a_visible_validation_failure(
-    body: str, tmp_path, monkeypatch
-) -> None:
+@pytest.mark.asyncio
+@private_profile_test
+async def test_malformed_config_is_a_visible_validation_failure(request, body: str) -> None:
     """Malformed persisted values must fail closed instead of enabling actions."""
-    config_path = tmp_path / "config.toml"
+    config_path = get_cli_config_path()
     config_path.write_text(body, encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    config.load_cli_config_and_ensure_existence(force_reload=True)
 
     with pytest.raises(ValidationError):
         load_snapshot_preferences()

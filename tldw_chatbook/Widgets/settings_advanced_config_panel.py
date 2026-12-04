@@ -75,6 +75,10 @@ class AdvancedConfigPanel(Vertical):
         """Read the document before deferred change events are delivered."""
         return self.query_one(TextArea).text
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether the raw text is unsaved, delivered or not (TASK-41049)."""
+        return self.model.state.is_dirty or self.editor_text() != self._rendered_text
+
     def refresh_state(self) -> None:
         if not self.is_mounted:
             return
