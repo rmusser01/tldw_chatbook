@@ -5178,16 +5178,15 @@ async def test_the_message_after_stops_in_a_row_is_captured(
         assert _states(app)[1 : stops + 1] == ["dispatch_unknown"] * stops
 
 
-#: On the plain path AGENTS.md goes into the system prompt and changes no
-#: planner line: its plain-path shapes are the bare and mix-in ones (per-test
-#: line coverage of the trace planner modules, review round 2 of round 31).
+#: The shapes whose trace planner lines differ (per-test line coverage of the
+#: six planner modules, review rounds 2 and 3 of round 31): on the plain path
+#: AGENTS.md goes into the system prompt and changes no planner line, and the
+#: other shapes take lines these four already reach.
 _STOPPED_CONTINUE_SHAPES = [
     ("bare", False),
     ("bare", True),
     ("agents_md", False),
     ("mixins", False),
-    ("mixins", True),
-    ("agents_md+mixins", False),
 ]
 
 
@@ -5323,14 +5322,12 @@ async def test_a_capture_off_message_after_a_stopped_continue_then_captured_ones
     [
         ("bare", True, None),
         ("agents_md", False, None),
-        ("mixins", False, "count_or_span"),
         ("mixins", True, "count_or_span"),
         ("agents_md+mixins", False, "count_or_span"),
     ],
     ids=[
         "bare-plain_path",
         "agents_md-agent",
-        "mixins-agent",
         "mixins-plain_path",
         "agents_md+mixins-agent",
     ],
@@ -6124,16 +6121,12 @@ async def test_a_rewritten_history_carries_a_generated_image(
         ("bare", False, True, "message"),
         ("mixins", False, False, "message"),
         ("mixins", True, False, "message"),
-        ("mixins", True, True, "message"),
-        ("bare", False, True, "image"),
         ("mixins", True, True, "image"),
     ],
     ids=[
         "bare-agent-image",
         "mixins-agent",
         "mixins-plain_path",
-        "mixins-plain_path-image",
-        "bare-agent-image_deleted",
         "mixins-plain_path-image_deleted",
     ],
 )
@@ -6176,7 +6169,7 @@ async def test_the_message_after_a_deleted_message_is_captured(
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
     ("shape", "plain_path"),
-    [("mixins", False), ("mixins", True), ("agents_md+mixins", False)],
+    [("mixins", True), ("agents_md+mixins", False)],
     ids=_shape_ids,
 )
 async def test_the_message_after_a_deleted_last_reply_is_captured(
@@ -6211,12 +6204,10 @@ async def test_the_message_after_a_deleted_last_reply_is_captured(
     ("journey", "shape", "plain_path", "restart"),
     [
         ("deleted", "mixins", True, False),
-        ("stopped_continue", "bare", False, False),
         ("stopped_continue", "bare", False, True),
     ],
     ids=[
         "deleted-mixins-plain_path-warm",
-        "stopped_continue-bare-agent-warm",
         "stopped_continue-bare-agent-restarted",
     ],
 )
