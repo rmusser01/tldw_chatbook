@@ -28,6 +28,9 @@ from tldw_chatbook.Agents.session_todo_store import SessionTodoStore
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 from tldw_chatbook.LLM_Calls.LLM_API_Calls import _cohere_tools_payload
 
+# The real dispatcher reads provider configuration through recovery admission.
+pytestmark = pytest.mark.bootstrap_profile
+
 COHERE_V2_URL = "https://api.cohere.com/v2/chat"
 
 
