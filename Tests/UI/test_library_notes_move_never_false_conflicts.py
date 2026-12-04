@@ -683,15 +683,20 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
         screen.set_focus(refresh)
         await _wait(pilot, lambda: screen.focused is refresh, "Refresh focused")
         assert screen._library_notes_semantic_role(refresh) == "notice-refresh"
+        previous_trash = screen._notes_state.trash
         screen._refresh_library_notes_trash()
         await _wait(
             pilot,
             lambda: (
-                screen.focused is not None
-                and screen.focused is not refresh
-                and screen.focused.id == "library-notes-notice-refresh"
+                screen._notes_state.trash is not previous_trash
+                and not screen._library_notes_rows_reloading(screen._notes_state)
+                and (focused := screen.focused) is not None
+                and focused is not refresh
+                and focused.id == "library-notes-notice-refresh"
+                and focused.region.area
+                and not library_screen_module._library_entry_target_replaced(focused)
             ),
-            lambda: f"focus kept on the recomposed Refresh: {screen.focused!r}",
+            lambda: f"Refresh focused after the Trash repaint: {screen.focused!r}",
         )
         assert (
             screen._library_notes_role_target(
