@@ -119,16 +119,13 @@ def test_logical_route_census_is_closed_complete_and_actor_aware() -> None:
         ).capture
         is ConsoleRouteCaptureDisposition.CAPTURE_OFF
     )
-    # Manual summary goes through complete_auxiliary, like automatic
-    # compaction; it always admits capture off and refuses a traced route, so
-    # manual summary has never been traced. The other three carry no turn
-    # preparation or capture mode, so they dispatch Capture Off today; Edit &
-    # resend, Regenerate and Continue are traced (TASK-42560).
-    # test_console_route_census_capture.py drives them (TASK-42552).
+    # Manual summary and automatic compaction use the Capture Off auxiliary
+    # gateway. Impersonate and citation repair also dispatch Capture Off.
+    # The real-controller capture tests cover Edit & resend, Regenerate,
+    # Continue, and Retry (TASK-42552, TASK-42555, TASK-42560).
     capture_off_routes = {
         ConsoleRequestRoute.AUTO_COMPACTION,
         ConsoleRequestRoute.MANUAL_SUMMARY,
-        ConsoleRequestRoute.RETRY,
         ConsoleRequestRoute.IMPERSONATE,
         ConsoleRequestRoute.CITATION_REPAIR,
     }

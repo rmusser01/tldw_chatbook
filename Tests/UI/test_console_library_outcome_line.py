@@ -38,6 +38,7 @@ from tldw_chatbook.Chat.chat_conversation_scope_service import (
     ChatConversationScopeService,
 )
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
 from tldw_chatbook.Chat.library_preparation import LIBRARY_PREPARATION_EVENT_KIND
 from tldw_chatbook.Library.library_rag_state import LibraryRagResultRow
 from Tests.Chat.console_controller_factory import bound_app
@@ -135,11 +136,25 @@ async def test_a_zero_match_send_shows_its_line_and_keeps_it_after_a_reload():
                     server_service=None,
                 )
             )
+            await until(
+                lambda: (
+                    controller.run_state_for(sent_session_id).status
+                    is ConsoleRunStatus.COMPLETED
+                    and store.dispatch_recovery_for_session(sent_session_id) is None
+                )
+            )
+            await console._session._close_console_session_tab(sent_session_id)
+            assert all(item is not session for item in store.sessions())
             reopened = await console._workspace._resume_console_workspace_conversation(
                 conversation_id, reuse_existing=False
             )
             assert reopened is True
-            assert store.active_session_id != sent_session_id
+            restored = next(
+                item for item in store.sessions() if item.id == store.active_session_id
+            )
+            assert restored is not session
+            assert restored.incarnation_id != session.incarnation_id
+            assert restored.persisted_conversation_id == conversation_id
             await pilot.pause()
             await until(lambda: _line_sits_under_the_user_turn(host, ZERO_LINE))
 
@@ -157,20 +172,24 @@ async def test_a_zero_match_send_shows_its_line_and_keeps_it_after_a_reload():
                     "WHERE conversation_id = ? AND event_kind = ?",
                     (conversation_id, LIBRARY_PREPARATION_EVENT_KIND),
                 )
-            reloaded_session_id = store.active_session_id
+            await console._session._close_console_session_tab(restored.id)
+            assert all(item is not restored for item in store.sessions())
             assert (
                 await console._workspace._resume_console_workspace_conversation(
                     conversation_id, reuse_existing=False
                 )
                 is True
             )
-            assert store.active_session_id not in {
-                sent_session_id,
-                reloaded_session_id,
-            }
+            without_record = next(
+                item for item in store.sessions() if item.id == store.active_session_id
+            )
+            assert without_record is not restored
+            assert without_record.incarnation_id != restored.incarnation_id
+            assert without_record.persisted_conversation_id == conversation_id
             await console._sync_native_console_transcript(force=True)
             await pilot.pause()
             await until(lambda: FIRST in _text(host) and REPLY in _text(host))
+            await until(lambda: ZERO_LINE not in _text(host))
             assert ZERO_LINE not in _text(host)
 
 
@@ -253,7 +272,15 @@ async def test_a_send_once_without_library_says_why_the_search_paused():
 
 
 async def _retry_anyway_line(
-    tmp_path, monkeypatch, first, second, *, bypass=False, refused=False, stop=False
+    tmp_path,
+    monkeypatch,
+    first,
+    second,
+    *,
+    expected_line=None,
+    bypass=False,
+    refused=False,
+    stop=False,
 ):
     """Send ``DRAFT`` on Automatic Library until its delivery is unknown, then
     press Retry anyway. Returns the turn's outcome line on screen before and
@@ -272,7 +299,6 @@ async def _retry_anyway_line(
         _mounted_console,
         _send,
         _until,
-        _until_completed,
     )
     from Tests.UI.test_console_provider_error_copy import (
         answer_http,
@@ -330,9 +356,18 @@ async def _retry_anyway_line(
             await _held_retry(h, monkeypatch, refused=refused)
         else:
             await h.pilot.press("enter")
-            await _until_completed(h)
-        await h.console._sync_native_console_chat_ui()
-        await h.pilot.pause(0.5)
+            # A completed reply can precede the Retry's saved outcome and the
+            # compositor repaint. Wait for both within the original allowance.
+            await _until(
+                h.pilot,
+                lambda: h.controller.run_state.status is ConsoleRunStatus.COMPLETED
+                and (expected_line is None or expected_line in visible_text(h)),
+                timeout=30.0,
+                what=f"the Retry did not complete and paint {expected_line!r}",
+            )
+        if expected_line is None:
+            await h.console._sync_native_console_chat_ui()
+            await h.pilot.pause(0.5)
         return before, visible_text(h), list(queries), len(posts), _outcomes(h)
 
 
@@ -434,11 +469,12 @@ async def test_a_retry_anyway_line_says_what_the_retry_sent(
     sent with the Retry's evidence read "0 matches", and one sent with none
     read "1 source sent". The line now says what the Retry sent.
     """
-    before, after, queries, posts, _ = await _retry_anyway_line(
-        tmp_path, monkeypatch, first, second
+    before, after, queries, posts, outcomes = await _retry_anyway_line(
+        tmp_path, monkeypatch, first, second, expected_line=line_after
     )
 
     assert (len(queries), posts) == (2, 2)  # searched again, then sent
+    assert outcomes == ["evidence_sent" if second else "zero_matches"]
     assert line_before in before and line_after not in before
     assert line_after in after, after
     assert line_before not in after, after

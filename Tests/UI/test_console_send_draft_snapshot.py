@@ -1502,15 +1502,24 @@ async def test_console_enter_schedules_visible_send_without_a_watchdog(monkeypat
         assert composer.draft_text() == "scheduled directly"
 
 
-async def _finish_test_custody(console):
+async def _finish_test_custody(console, session_id):
     runtime = console._console_runtime()
-    record = next(iter(runtime._turn_custody.values()))
+    # A direct Send can return False while its received turn is under review.
+    # Check the exact native handoff and let it settle before the app exits.
+    turns = [
+        record.turn_id
+        for record in runtime._turn_custody.values()
+        if record.session_id == session_id and record.task is not None
+    ]
+    assert len(turns) == 1, "Send must hand one turn to the session's runtime"
+    (turn_id,) = turns
     try:
-        await runtime.wait_for_turn(record.turn_id)
+        await runtime.wait_for_turn(turn_id)
     except RuntimeError as exc:
         assert "refused before durable acceptance" in str(exc)
     await asyncio.sleep(0)
-    return runtime, record.turn_id
+    assert not runtime.has_custodied_turns(session_id)
+    return runtime, turn_id
 
 
 @pytest.mark.asyncio
@@ -1537,20 +1546,22 @@ async def test_setup_refusal_after_custody_preserves_exact_recovery(
 
         async def refuse_after_setup(*, session_id, initial_turn):
             if late_text:
+                # Replace any still-visible draft through the composer's edit path.
+                composer.select_all_draft()
                 composer.insert_text(late_text)
                 store.set_session_draft(session_id, late_text)
             return ConsoleSubmitResult(False, False, "Setup cancelled")
 
         monkeypatch.setattr(controller, "run_prompt_chain", refuse_after_setup)
         if keyboard:
-            assert await console._dispatch_console_draft_send(
+            await console._dispatch_console_draft_send(
                 "original draft", stash=stash, session_id=session.id
             )
         else:
-            assert await console.handle_console_send_message(
+            await console.handle_console_send_message(
                 Button.Pressed(console.query_one("#console-send-message", Button))
             )
-        runtime, turn_id = await _finish_test_custody(console)
+        runtime, turn_id = await _finish_test_custody(console, session.id)
         assert composer.draft_text() == late_text
         (recovery,) = runtime.recoveries_for_session(session.id)
         assert recovery.turn_id == turn_id
@@ -1594,10 +1605,10 @@ async def test_refusal_recovery_restore_never_overwrites_another_visible_owner(
             return ConsoleSubmitResult(False, False, "Setup cancelled")
 
         monkeypatch.setattr(controller, "run_prompt_chain", refuse_after_setup)
-        assert await console._dispatch_console_draft_send(
+        await console._dispatch_console_draft_send(
             "A private draft", stash=stash, session_id=session.id
         )
-        runtime, turn_id = await _finish_test_custody(console)
+        runtime, turn_id = await _finish_test_custody(console, session.id)
         assert composer.draft_text() == "B private draft"
         runtime.restore_turn_recovery(turn_id)
         assert store.session_draft(session.id) == "A private draft"
@@ -1638,14 +1649,14 @@ async def test_custody_refusal_recovery_respects_durable_acceptance_and_undo(
         monkeypatch.setattr(controller, "submit_draft", refuse)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
         if keyboard:
-            assert await console._dispatch_console_draft_send(
+            await console._dispatch_console_draft_send(
                 "original draft", stash=stash, session_id=session.id
             )
         else:
-            assert await console.handle_console_send_message(
+            await console.handle_console_send_message(
                 Button.Pressed(console.query_one("#console-send-message", Button))
             )
-        runtime, turn_id = await _finish_test_custody(console)
+        runtime, turn_id = await _finish_test_custody(console, session.id)
         assert composer.draft_text() == ""
         assert not composer.undo()
         assert not composer.redo()

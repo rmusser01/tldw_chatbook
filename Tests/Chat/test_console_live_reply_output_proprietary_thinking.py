@@ -243,6 +243,7 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
     tmp_path, monkeypatch
 ) -> None:
     import asyncio
+    from contextlib import closing
     from uuid import uuid4
 
     from Tests.LLM_Calls.test_hosted_chat import _scripted_hosted_server
@@ -251,6 +252,7 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.base_db import operation_owned_connection
+    from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionOwner
 
     reply = _sse(
         {
@@ -307,8 +309,11 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
     monkeypatch.setattr(store, "replace_message_thinking", observed_replace_thinking)
     monkeypatch.setattr(store, "append_stream_chunk", observed_append_chunk)
 
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
-    try:
+    runs_path = tmp_path / "runs.db"
+    with (
+        ConsoleExecutionOwner.acquire(runs_path) as owner,
+        closing(AgentRunsDB(runs_path, client_id="t", execution_owner=owner)) as db,
+    ):
         with _scripted_hosted_server(
             [{"body": reply, "content_type": "text/event-stream"}]
         ) as (server, base_url):
@@ -351,8 +356,6 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
         # One real streamed request, answered once: no retry hid a failure.
         assert len(server.requests) == 1
         assert json.loads(server.requests[0]["body"])["stream"] is True
-    finally:
-        db.close()
 
     assert outcome.status == "done"
     assert outcome.final_text == _SHORT_ANSWER

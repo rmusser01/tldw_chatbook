@@ -1237,6 +1237,12 @@ async def test_a_send_the_received_route_declines_keeps_its_mixins(
         deferred = _captures(monkeypatch)
         if trust == "cold":
             _cold_skill_trust(h)
+        else:
+            from tldw_chatbook.Chat.console_configuration_preparation import (
+                publish_cold_skill_trust,
+            )
+
+            await publish_cold_skill_trust(h.console.app_instance)
         await _send(h, DRAFT)
         await _until_completed(h)
 

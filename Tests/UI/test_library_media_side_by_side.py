@@ -423,36 +423,60 @@ async def test_compact_media_viewer_back_wheel_scroll_cancels_stored_restore() -
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
-async def test_compact_media_viewer_back_survives_targeted_reorder() -> None:
+async def test_compact_media_viewer_back_survives_targeted_reorder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     app = _build_media_test_app()
     media = _many_media_items()
     _seed_conversations(app, _two_conversations(), media=media)
     host = LibraryProductionCSSHarness(app)
 
     async with host.run_test(size=COMPACT_SCROLL_SIZE) as pilot:
-        screen, media_id, _scroll_offset = await _open_scrolled_compact_media_viewer(
+        screen, media_id, scroll_offset = await _open_scrolled_compact_media_viewer(
             host, pilot
+        )
+        backing_id = int(media_id.rsplit(":", 1)[1])
+        moved = next(item for item in media if item["id"] == f"media-{backing_id}")
+        controller = screen._library_media_browse_controller
+        media_controller = screen._media_controller
+        settle = media_controller._settle_library_media_return_from_geometry
+        initial_landing = None
+
+        def reorder_after_exact_return(request, owner, geometry):
+            nonlocal initial_landing
+            settled = settle(request, owner, geometry)
+            if (
+                settled
+                and initial_landing is None
+                and request.receipt.stable_id == media_id
+                and screen._media_state.last_settlement_outcome
+                == (request.request_id, "exact-settled", geometry.revision)
+            ):
+                initial_landing = (
+                    screen._library_pending_list_entry_focus,
+                    getattr(screen.focused, "media_id", None),
+                    (int(owner.scroll_x), int(owner.scroll_y)),
+                )
+                # Trigger the reorder while this real Back receipt is still
+                # armed. A delayed Pilot wake can outlive the receipt.
+                moved["last_modified"] = "2030-01-01T00:00:00Z"
+                media_controller._request_library_media_browse(
+                    controller.mutation_refresh_scope, focus_identity=None
+                )
+            return settled
+
+        monkeypatch.setattr(
+            media_controller,
+            "_settle_library_media_return_from_geometry",
+            reorder_after_exact_return,
         )
         screen.query_one("#library-media-back", Button).press()
         await _wait_for_condition(
             pilot,
-            lambda: screen._library_pending_list_entry_focus,
-            message="Viewer Back did not arm its semantic Media return.",
-        )
-        await _wait_for_condition(
-            pilot,
-            lambda: getattr(screen.focused, "media_id", None) == media_id,
+            lambda: initial_landing is not None,
             message="Initial viewer return did not restore its Media row.",
         )
-
-        backing_id = int(media_id.rsplit(":", 1)[1])
-        moved = next(item for item in media if item["id"] == f"media-{backing_id}")
-        moved["last_modified"] = "2030-01-01T00:00:00Z"
-        controller = screen._library_media_browse_controller
-        screen._media_controller._request_library_media_browse(
-            controller.mutation_refresh_scope,
-            focus_identity=None,
-        )
+        assert initial_landing == (True, media_id, scroll_offset)
         await _wait_for_condition(
             pilot,
             lambda: not controller.loading,

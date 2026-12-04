@@ -287,7 +287,6 @@ from ...Utils.console_background_effects import (
     MIN_CONSOLE_BACKGROUND_FPS,
     normalize_console_background_effects,
 )
-from ...Utils.os_notifications import normalize_console_os_notifications
 from ...Utils.path_validation import validate_path_simple
 from ...Utils.timestamps import parse_utc, utc_now, utc_now_iso
 from ..Navigation.base_app_screen import BaseAppScreen
@@ -2238,14 +2237,12 @@ _WORKSPACE_RECORD_UNSET = object()
 # imported at the top of this module with compatibility aliases.
 
 
-# Task 4 (541 v2 UX AC1): the Library/RAG editor field keys whose disabled
-# state is driven PURELY by a read-only lock (builtin/active read_only, or a
-# profile-picker PREVIEW) -- reranker_model/reranker_top_k are deliberately
-# excluded here (their disabled state ALSO depends on whether reranking is
-# enabled; see `_apply_library_rag_rerank_field_state`). Shared by
-# `_sync_library_rag_profile_widgets` and `_sync_library_rag_widgets`'s
-# `field_disabled` override so the two never drift out of sync with each
-# other.
+# Task 4 (541 v2 UX AC1): the Library/RAG editor field keys whose disabled state is driven
+# PURELY by a read-only lock (builtin/active read_only, or a profile-picker PREVIEW) --
+# reranker_model/reranker_top_k are deliberately excluded here (their disabled state ALSO
+# depends on whether reranking is enabled; see `_apply_library_rag_rerank_field_state`). Shared
+# by `_sync_library_rag_profile_widgets` and `_sync_library_rag_widgets`'s `field_disabled`
+# override so the two never drift out of sync with each other.
 _LIBRARY_RAG_READ_LOCK_FIELD_KEYS: tuple[str, ...] = (
     "default_search_mode",
     "default_top_k",
@@ -2307,33 +2304,11 @@ _FIELD_GUIDE_FIRST_ROW_ID: dict[SettingsCategoryId, str] = {
     SettingsCategoryId.PROVIDERS_MODELS: "settings-provider-field-guide-0",
 }
 
-# One concise, fixed-length (5-row) entry per group (Task 3, 541 AC3).
-# Fixed-length matters: `_refresh_rag_field_guidance` updates existing rows
-# in place by index (`_set_static_text`, no recompose) the same way
-# `_refresh_provider_field_guidance` does for Providers -- a variable row
-# count would leave stale rows behind when switching groups. The "index-
-# determining" facts (embedding model, embedding max length, every chunking
-# field, distance metric) mirror
-# RAG_Search/simplified/collection_fingerprint.py's `_index_fields()` --
-# exactly what `index_change_pending()` (settings_rag_profile_adapter.py)
-# fingerprints. Strings kept within the rail width (SP3 fit lesson, UX
-# review item 9) -- no mid-sentence clipping at the QA viewport.
-#
-# Fallback when no RAG field is focused and no group has ever been expanded
-# this session -- UNCHANGED from the terse rows the UX review (item 9)
-# shortened this to; regression-locked by
-# test_settings_library_rag_inspector_uses_shortened_terse_guidance. Defined
-# ahead of `_RAG_GROUP_GUIDANCE` because the "search" entry below reuses it
-# verbatim: Textual's Collapsible posts its own `Expanded` message from
-# inside `__init__` whenever constructed with `collapsed=False` (the
-# reactive's default is `True`, so the explicit `False` is a real change,
-# queued and delivered once the widget starts running) -- which is exactly
-# how the "Search" group (collapsed=False, expanded-by-default) composes.
-# That message reaches `handle_settings_library_rag_collapsible_toggled`
-# before the first `_render_impact_pane` pass finishes, so
-# `_active_rag_scope_group` is ALREADY "search" at first paint, not None.
-# Reusing the fallback tuple for "search" makes that a no-op: first paint
-# reads identically whether the resolved group is None or "search".
+# Task 3 / 541 AC3: keep five short rows; indexed refresh cannot remove stale rows.
+# Index-affecting guidance follows collection_fingerprint._index_fields().
+# Keep the terse fallback locked by the inspector guidance regression test.
+# Search composes expanded and queues Expanded before the first inspector paint.
+# Reuse this fallback for Search so resolving None -> "search" changes no copy.
 _RAG_GROUP_GUIDANCE_FALLBACK: tuple[tuple[str, str], ...] = (
     ("Search mode", "plain=keyword, semantic=embeddings, hybrid=blend"),
     ("Result limits", "bounds default/keyword/vector result counts"),
@@ -3228,12 +3203,10 @@ def _settings_ssh_advisory_probe(
     try:
         executor.ping()
     except Exception as exc:  # noqa: BLE001 - advisory only
-        # The transport-class failures and the pin refusal were ALREADY
-        # recorded by the ping itself (see ``_ssh_ping``) — recording
-        # again here would overwrite their specific reason. Only the
-        # residual contract failures (protocol/bundle mismatch) reach the
-        # cache still READY; those degrade to a plain unreachable rather
-        # than leave a false "ready".
+        # The transport-class failures and the pin refusal were ALREADY recorded by the ping
+        # itself (see ``_ssh_ping``) — recording again here would overwrite their specific
+        # reason. Only the residual contract failures (protocol/bundle mismatch) reach the cache
+        # still READY; those degrade to a plain unreachable rather than leave a false "ready".
         try:
             still_ready = str(cache.status(binding_id).state) == str(BindingState.READY)
         except Exception:  # noqa: BLE001 - unreadable cache, nothing to add
@@ -3698,13 +3671,11 @@ class SettingsScreen(BaseAppScreen):
         ("s", "settings_save_category", "Save Settings category"),
         ("r", "settings_revert_category", "Revert Settings category"),
         ("t", "settings_test_category", "Test Settings category"),
-        # Task 6 (541 AC6): RAG profile-workflow accelerators. Real Textual
-        # bindings (so they're inert, by design, while an Input/TextArea has
-        # focus -- those widgets consume printable keys before they bubble
-        # here), but each action ALSO self-guards to the LIBRARY_RAG
-        # category (see action_settings_rag_*) since this BINDINGS list is
-        # shared by every Settings category, unlike s/r/t which dispatch
-        # per-category internally.
+        # Task 6 (541 AC6): RAG profile-workflow accelerators. Real Textual bindings (so they're
+        # inert, by design, while an Input/TextArea has focus -- those widgets consume printable
+        # keys before they bubble here), but each action ALSO self-guards to the LIBRARY_RAG
+        # category (see action_settings_rag_*) since this BINDINGS list is shared by every
+        # Settings category, unlike s/r/t which dispatch per-category internally.
         ("a", "settings_rag_set_active", "Set active RAG profile"),
         ("c", "settings_rag_clone", "Clone RAG profile"),
         ("b", "settings_rag_backfill", "Backfill RAG index"),
@@ -4079,43 +4050,17 @@ class SettingsScreen(BaseAppScreen):
         #: _select_category) and cleared by _rag_after_set_active /
         #: _rag_after_profile_action.
         self._rag_preview_profile_id: str | None = None
-        #: 541-v2 final review item 1: FIFO queue of the Select value(s)
-        #: `_sync_library_rag_profile_widgets`'s OWN `set_options`/`value =`
-        #: writes are about to cause the profile Select to post a
-        #: `Select.Changed` for. A prior boolean-flag approach here
-        #: (`_syncing_library_rag_profile_select`, set True around the
-        #: writes, reset in a `finally`) could NOT actually suppress
-        #: anything: Textual's `Select._watch_value` posts `Changed`
-        #: through the widget's own async message queue, so
-        #: handle_library_rag_profile_select_changed only receives it AFTER
-        #: this resync has already returned and reset the flag (verified
-        #: empirically with a mounted-pilot probe -- both the transient
-        #: `Select.NULL` reset `set_options()` causes and the final
-        #: resolved value arrive as separate deferred messages). Recording
-        #: the actual value(s) a resync will cause Select to post here --
-        #: and having the handler consume-and-ignore exactly those, in
-        #: arrival order, popping each once matched -- suppresses them for
-        #: real without swallowing a genuine user browse that later happens
-        #: to land on the same value. Cleared on any category switch away
-        #: from LIBRARY_RAG too (see _select_category): leaving the
-        #: category recomposes the detail pane, minting a brand-new Select
-        #: instance no stale expectation could ever legitimately match.
+        #: 541-v2: FIFO expectations for profile Select writes made during resync.
+        #: Select.Changed arrives asynchronously, after a temporary flag would reset.
+        #: Queue both set_options()'s Select.NULL reset and the resolved value.
+        #: Consume each matching expectation once, preserving later genuine browsing.
+        #: Clear on category exit: the replacement Select cannot own old expectations.
         self._rag_select_suppress_queue: list = []
-        #: Same idiom as `_rag_select_suppress_queue`, applied to the
-        #: Image Gen default-backend Select: constructing a Select with a
-        #: non-blank `value=` fires `Select.Changed` the moment it mounts
-        #: (verified empirically -- unlike Checkbox/Input, a fresh Select's
-        #: reactive default IS blank, so any non-blank initial value is a
-        #: real change from Select's own point of view). Every category
-        #: (re)compose/recompose of `ImageGenSettingsPanel` -- initial
-        #: category open, and the panel.recompose() after a successful
-        #: Save or after Revert -- mints a brand-new Select instance that
-        #: refires exactly once, re-staging its own already-current value
-        #: into the draft as a spurious "edit" if left unguarded. Queued
-        #: right before each (re)compose with the value that compose() is
-        #: about to construct the Select with; the handler consumes and
-        #: ignores exactly one matching entry per message. Cleared on any
-        #: category switch away from IMAGE_GENERATION (see _select_category).
+        #: Image Gen uses the same FIFO suppression for its default-backend Select.
+        #: A new Select with a nonblank value posts Changed when mounted.
+        #: Initial composition, successful Save and Revert each create a new Select.
+        #: Queue its initial value before composing; consume one matching echo.
+        #: Clear on category exit so mounting never stages a spurious user edit.
         self._image_gen_select_suppress_queue: list = []
         #: Task 6: guards the single-in-flight backend Test probe. Set
         #: True for the duration of one `_image_gen_probe_worker` run
@@ -4142,21 +4087,11 @@ class SettingsScreen(BaseAppScreen):
         self._image_gen_key_source_tokens: dict[str, object] = {}
         self._video_gen_key_source_tokens: dict[str, object] = {}
         self._skill_trust_token: object | None = None
-        #: Qodo PR #901 fix 3: `_image_gen_raw_section()`'s merged
-        #: `[image_generation]` baseline, cached for the duration of one
-        #: category "session" -- reached from every keystroke's staging
-        #: handler (`Input.Changed` et al.), and `SettingsConfigAdapter
-        #: ().load()` deepcopies the ENTIRE merged app config, making a
-        #: fresh call per keystroke needlessly expensive. Invalidated
-        #: (`None`) at exactly the three moments the on-disk truth can
-        #: change: entering IMAGE_GENERATION (`_select_category`, so a
-        #: stale cache from a PRIOR visit -- e.g. after an Advanced
-        #: Config hand-edit in between -- is never reused), and after a
-        #: successful Save or Revert (`_apply_image_gen_save_result` /
-        #: `_handle_image_gen_revert`). `None` also means "not yet
-        #: populated this session" -- lazily filled on first access, so
-        #: merely opening the category (never editing anything) never
-        #: triggers a load at all.
+        #: Qodo #901: cache the merged image_generation baseline per category visit.
+        #: Adapter.load() deepcopies all app config; avoid doing that per keystroke.
+        #: Invalidate on category entry, successful Save and Revert.
+        #: Entry invalidation also picks up intervening Advanced Config changes.
+        #: None means unpopulated; load lazily only when the baseline is needed.
         self._image_gen_raw_section_cache: Mapping[str, object] | None = None
         #: task-32804.2: active-profile RAG defaults, cached for the
         #: lifetime of a Library/RAG category visit (the load is ~53 ms,
@@ -4214,19 +4149,11 @@ class SettingsScreen(BaseAppScreen):
         self._audio_cpp_staged_request_cleanup: (
             tuple[AudioCppModelLibraryRequest, int] | None
         ) = None
-        #: (display_name, profile_id) choices for the "Default voice profile"
-        #: picker. `None` means the profile store hasn't answered yet (the
-        #: default) OR answered with failure -- `_speech_tts_profile_choices_
-        #: unavailable` distinguishes those two so the panel can render a
-        #: genuine "loading" state that is never worded like "unavailable"
-        #: (task 3 review round 1: the two were getting collapsed together
-        #: because `_render_detail_pane` read this cache in the same call
-        #: that kicked off the async fetch, always seeing it still `None`
-        #: with no way to tell "hasn't answered" from "failed"). Loaded once
-        #: per screen instance by `_load_speech_tts_default_profile_choices`;
-        #: once it resolves, the mounted panel is updated narrowly via
-        #: `apply_profile_choices` (never a recompose -- that stole focus,
-        #: see the same review round).
+        #: Default voice choices are (display_name, profile_id) pairs.
+        #: None means pending or failed; the unavailable flag distinguishes them.
+        #: Keep loading copy distinct from unavailable copy (task 3 review).
+        #: Load once per screen with _load_speech_tts_default_profile_choices.
+        #: Apply resolved choices narrowly; recomposing the panel steals focus.
         self._speech_tts_profile_choices: list[tuple[str, str]] | None = None
         self._speech_tts_profile_choices_unavailable = False
         self._speech_tts_profile_choices_requested = False
@@ -4293,38 +4220,17 @@ class SettingsScreen(BaseAppScreen):
         #: an extra off-thread status fetch on every Save click; None until
         #: the first fetch completes.
         self._library_rag_index_status_cache: Mapping[str, object] | None = None
-        #: Task 2 review (Important): debounces the cache-miss branch of
-        #: `_confirm_reindex_then_save` against a second Save click landing
-        #: before the first off-thread status fetch completes. Without this,
-        #: a second click while `_library_rag_index_status_cache` is still
-        #: None dispatches a SECOND `_rag_reindex_confirm_status_worker` in
-        #: the same `exclusive=True` `@work` group as the first -- which
-        #: CANCELS the first call, silently dropping ITS `pending_activate`
-        #: (held only as a function-local inside the now-cancelled call,
-        #: never handed back to anything). Set right before that dispatch,
-        #: cleared once the flow's decision is made (worker callback, both
-        #: the direct-dispatch and modal outcomes) or the modal resolves;
-        #: see `_rag_reindex_confirm_status_worker` and
-        #: `_handle_reindex_confirmation_result`.
+        #: Task 2: debounce Save while the cache-miss reindex check is pending.
+        #: A second exclusive worker cancels the first and loses pending_activate.
+        #: Set before dispatching _rag_reindex_confirm_status_worker.
+        #: Clear when the flow decides or its confirmation modal resolves.
+        #: See that worker and _handle_reindex_confirmation_result.
         self._rag_reindex_confirm_in_flight = False
-        # task-13 (spec §10.3): the backfill's in-flight state is the
-        # SHARED bulk-RAG slot guard (Library.library_rechunk_service),
-        # not a screen-local boolean -- the Library re-chunk control and
-        # this screen's Backfill refuse each other through it. Nothing to
-        # initialize here: the guard module owns the state.
-        #: Task 5 review (541 v2 UX AC5, Important): tracks whether the LAST
-        #: `_refresh_rag_first_run_panel_state` evaluation found the
-        #: first-run starter panel active -- lets that method detect the
-        #: actual first-run -> not-first-run TRANSITION (clone completes /
-        #: backfill completes) rather than reacting to every ordinary status
-        #: refresh. Without this, the fix that re-expands the Search group
-        #: on first-run exit would fire unconditionally on every trigger
-        #: (category show / Save / set-active), forcibly reopening Search
-        #: even for a user in normal (non-first-run) state who deliberately
-        #: collapsed it. False at construction to match the optimistic
-        #: "not first-run" compose (`_render_library_rag_detail`, cache
-        #: cold): the entering-first-run transition then fires correctly
-        #: the first time a genuinely first-run status lands.
+        # task-13: Backfill shares library_rechunk_service's bulk-RAG slot guard.
+        # Library re-chunk and Backfill exclude each other through that guard.
+        #: 541 AC5: track actual first-run transitions, not ordinary status refreshes.
+        #: Expand Search only on first-run exit, preserving a user's later collapse.
+        #: Start False to match cold-cache compose; the first status can activate it.
         self._rag_first_run_active = False
         self._appearance_result = ""
         self._storage_result = ""
@@ -4652,15 +4558,13 @@ class SettingsScreen(BaseAppScreen):
     def _footer_shortcut_entries(self) -> tuple[tuple[str, str], ...]:
         """Category- and focus-aware footer hints (task-1564/1560).
 
-        Drops the ``s``/``r`` hints for categories outside the guided draft
-        model (read-only pages, autosave Splash, immediate-apply Workspaces,
-        the editor-owned Theme -- everywhere action_settings_save_category
-        answers with an informational toast). Network is the one non-draft
-        exception: its ``s`` reaches a self-contained save branch, so it
-        stays advertised while its no-draft ``r`` does not. Drops the ``t``
-        hint for categories whose test action is the "No test action is
-        available" toast, appends the RAG accelerators only where they act,
-        and prefixes keys with "Esc, " while a text-entry widget owns focus
+        Drops the ``s``/``r`` hints for categories outside the guided draft model (read-only
+        pages, autosave Splash, immediate-apply Workspaces, the editor-owned Theme -- everywhere
+        action_settings_save_category answers with an informational toast). Network is the one
+        non-draft exception: its ``s`` reaches a self-contained save branch, so it stays
+        advertised while its no-draft ``r`` does not. Drops the ``t`` hint for categories whose
+        test action is the "No test action is available" toast, appends the RAG accelerators
+        only where they act, and prefixes keys with "Esc, " while a text-entry widget owns focus
         (printable keys feed the field until Esc).
         """
         active = self._active_category_id()
@@ -4803,12 +4707,10 @@ class SettingsScreen(BaseAppScreen):
 
         This is also where the category-switch follow-ups run. They cannot use
         ``screen.call_after_refresh``: a REGION's recompose is serviced by that
-        region's own message pump, while the screen's callback list is
-        serviced by the screen's, and nothing orders the two -- a follow-up
-        queued on the screen fires against the OLD children or after they are
-        gone. Hanging them off the end of this coroutine, which awaits the
-        rebuilds, restores the ordering the whole-screen recompose gave for
-        free.
+        region's own message pump, while the screen's callback list is serviced by the screen's,
+        and nothing orders the two -- a follow-up queued on the screen fires against the OLD
+        children or after they are gone. Hanging them off the end of this coroutine, which
+        awaits the rebuilds, restores the ordering the whole-screen recompose gave for free.
 
         Focus: a SAME-category rebuild (Workspaces row click, show-archived
         toggle, `_refresh_settings_workspaces_pane`) destroys the control the
@@ -5106,12 +5008,10 @@ class SettingsScreen(BaseAppScreen):
 
         Reuses copy the screen already maintains -- the persistence badge
         (save contract), the State-banner scope line, and the ownership
-        matrix -- so the help body cannot drift from the surfaces it
-        summarizes and never falls back to an empty scroll. Review
-        finding 11's copy rules: Overview's boundary keeps its owner
-        labels, the read-only domain pages say their one sentence once,
-        and a value another note already carries is not repeated under a
-        second prefix.
+        matrix -- so the help body cannot drift from the surfaces it summarizes and never falls
+        back to an empty scroll. Review finding 11's copy rules: Overview's boundary keeps its
+        owner labels, the read-only domain pages say their one sentence once, and a value
+        another note already carries is not repeated under a second prefix.
 
         Args:
             category: The Settings category to describe.
@@ -5332,13 +5232,11 @@ class SettingsScreen(BaseAppScreen):
         Returns:
             True when the observation changed and the category should repaint.
         """
-        # Cheap gate BEFORE the expensive resolution: readiness can only
-        # change when the provider/panel choice changes, the background
-        # credential snapshot goes stale or completes (cached status /
-        # revision), or a draft edit lands. Saves re-render the panel
-        # directly; this poll only covers background subscription
-        # transitions (chat_screen and the console settings modal gate on
-        # the same revision).
+        # Cheap gate BEFORE the expensive resolution: readiness can only change when the
+        # provider/panel choice changes, the background credential snapshot goes stale or
+        # completes (cached status / revision), or a draft edit lands. Saves re-render the panel
+        # directly; this poll only covers background subscription transitions (chat_screen and
+        # the console settings modal gate on the same revision).
         from ...LLM_Calls.anthropic_subscription import (
             AUTH_SOURCE_SUBSCRIPTION,
             subscription_credential_status,
@@ -8152,7 +8050,7 @@ class SettingsScreen(BaseAppScreen):
 
     def _loaded_console_os_notifications(self) -> dict[str, object]:
         """Normalized ``[console] os_notifications`` values (draft-agnostic)."""
-        return normalize_console_os_notifications(
+        return _settings_category_symbol("normalize_console_os_notifications")(
             self._console_settings().get("os_notifications")
         ).to_config()
 
@@ -8860,32 +8758,11 @@ class SettingsScreen(BaseAppScreen):
             return False
         return self._storage_validation_result().valid
 
-    # ------------------------------------------------------------------
-    # Image Gen (task 5): draft/dirty editing + Save/Revert.
-    #
-    # Unlike APPEARANCE/LIBRARY_RAG/STORAGE (flat scalar fields), Image Gen
-    # stages edits into `self._settings_drafts[IMAGE_GENERATION]` using
-    # namespaced string keys so the ONE generic `SettingsDraft` still drives
-    # the shared dirty-marker mechanism (`_category_has_unsaved_changes`,
-    # the rail `*`, `settings-dirty-category`) -- no parallel draft
-    # mechanism. Keys: "default_backend", "enabled_backends",
-    # "context_llm_enabled", "default_batch", "max_variants_per_message",
-    # "context_llm_turns", "context_llm_timeout_seconds",
-    # "field::<backend_id>::<toml_key>" (per edited backend field), and
-    # "cleared::<backend_id>::<toml_key>" (per Clear action).
-    #
-    # The diff/save baseline is ALWAYS `SettingsConfigAdapter().load()`'s
-    # MERGED `[image_generation]` view -- never `load_user_image_generation_
-    # table()`, which is display-only (see that helper's and
-    # `diff_to_sections`'s docstrings). Using the merged view as the
-    # "original" for dirty-tracking is what makes the Enabled checkboxes,
-    # the default-backend Select, and `context_llm_enabled` safe to stage
-    # straight from LIVE widget state on every change and at save time:
-    # unlike free-text Inputs, Checkboxes/Select have no "blank value means
-    # deferred to placeholder" ambiguity, and they're initialized from that
-    # SAME merged config -- so an untouched widget's value always equals
-    # its own "original" (never a spurious diff), while a genuinely toggled
-    # one always differs.
+    # Image Gen task 5: namespaced values use the shared SettingsDraft/dirty markers.
+    # Keys include scalar settings, field::<backend>::<key> and cleared::<backend>::<key>.
+    # Compare against SettingsConfigAdapter.load()'s merged image_generation baseline.
+    # The user-only table is display-only; see diff_to_sections for save semantics.
+    # Live checkbox/Select values match their merged initial values until edited.
     def _image_gen_raw_section(self) -> Mapping[str, object]:
         # Qodo PR #901 fix 3: cached per category session -- see
         # `_image_gen_raw_section_cache`'s docstring at its `__init__`
@@ -9257,22 +9134,11 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             pass
 
-    # ------------------------------------------------------------------
-    # Image Gen (task 6): backend "Test" probes.
-    #
-    # A probe never persists anything -- it's a short live/filesystem
-    # reachability check (`probe_backend`, settings_image_gen_defaults.py)
-    # run against the CURRENT (possibly-unsaved) form values for one
-    # backend. `probe_backend` is BLOCKING (a plain HTTP GET or filesystem
-    # stat), so it always runs off the UI thread via `@work(thread=True)`;
-    # any exception it fails to catch itself degrades to a safe closed-set
-    # badge here rather than ever propagating exception text into a badge
-    # or a notify(). Only one probe may be in flight at a time
-    # (`_image_gen_probe_in_flight` + all six Test buttons disabled
-    # meanwhile) -- see `_image_gen_probe_session`'s docstring (near its
-    # declaration) for how a stale callback from a since-left-and-
-    # reentered category is safely dropped instead of clobbering an
-    # unrelated, freshly (re)opened panel.
+    # Image Gen task 6: probe current, possibly unsaved backend values without saving.
+    # probe_backend performs blocking HTTP/filesystem checks in @work(thread=True).
+    # Unexpected failures become closed-set badges, never raw exception text.
+    # Permit one in-flight probe and disable all Test buttons while it runs.
+    # _image_gen_probe_session rejects callbacks from an earlier category visit.
 
     def _image_gen_test_form_values(
         self, panel: "ImageGenSettingsPanel", backend_id: str
@@ -9386,13 +9252,11 @@ class SettingsScreen(BaseAppScreen):
         self, backend_id: str, badge: str, session: int
     ) -> None:
         if session != self._image_gen_probe_session:
-            # Stale: the category was left (and possibly re-entered, minting
-            # a brand-new panel) since this probe was dispatched. Dropping
-            # it here -- rather than clearing `_image_gen_probe_in_flight`
-            # or touching any widget -- is what keeps a leftover result from
-            # a PREVIOUS visit from ever re-enabling buttons for (or
-            # overwriting a badge on) an unrelated, currently active probe
-            # or freshly (re)opened panel.
+            # Stale: the category was left (and possibly re-entered, minting a brand-new panel)
+            # since this probe was dispatched. Dropping it here -- rather than clearing
+            # `_image_gen_probe_in_flight` or touching any widget -- is what keeps a leftover
+            # result from a PREVIOUS visit from ever re-enabling buttons for (or overwriting a
+            # badge on) an unrelated, currently active probe or freshly (re)opened panel.
             return
         self._image_gen_probe_in_flight = False
         self._image_gen_set_test_buttons_disabled(False)
@@ -9577,18 +9441,16 @@ class SettingsScreen(BaseAppScreen):
     async def _save_snapshot_preferences_draft(
         self, raw, expected, provider_dirty
     ) -> None:
-        from tldw_chatbook.LLM_Management import (
-            snapshot_settings as snapshot_preferences,
-        )
+        from tldw_chatbook.Chat.console_preparation_reads import _preparation_handoffs
+        from tldw_chatbook.LLM_Management import snapshot_settings as snapshot_preferences
 
         try:
             value = snapshot_preferences.SnapshotPreferences(
                 enabled=raw[0],
                 keep_count=validate_bounded_integer(raw[1], minimum=1, maximum=1000),
             )
-            saved = await asyncio.to_thread(
-                snapshot_preferences.save_snapshot_preferences, value, expected=expected
-            )
+            save = _preparation_handoffs()(snapshot_preferences.save_snapshot_preferences)
+            saved = await asyncio.to_thread(save, value, expected=expected)
             if not saved:
                 raise ValueError("save failed")
             self._snapshot_preferences_loaded = value
@@ -10345,8 +10207,7 @@ class SettingsScreen(BaseAppScreen):
                 for button in self.query(f"#{button_id}"):
                     button.disabled = not has_unsaved_changes or self._hooks_saving
         if category is SettingsCategoryId.VIDEO_GENERATION:
-            # task-3401.12: same sibling idiom for Video Gen's in-panel
-            # Save/Revert.
+            # task-3401.12: same sibling idiom for Video Gen's in-panel Save/Revert.
             for button_id in ("settings-videogen-save", "settings-videogen-revert"):
                 try:
                     self.query_one(
@@ -11859,23 +11720,11 @@ class SettingsScreen(BaseAppScreen):
             return "chunking_method"
         if message.startswith("Rerank results"):
             return "reranker_top_k"
-        # M3 (SP3 final review): chunk_size, chunk_overlap, distance_metric,
-        # and embedding_batch_size are validated by RAGConfig.validate()
-        # (simplified/config.py), routed through the adapter's
-        # hard_config_errors() (see settings_library_rag_defaults.py's
-        # validate_library_rag_defaults) -- so `message` here is RAGConfig's
-        # own literal, lowercase/snake_case prose ("chunk_overlap must be
-        # less than chunk_size", "embedding batch_size must be positive",
-        # "Unknown distance metric: ..."), NOT this function's Title Case
-        # field-label convention. The four startswith() checks this replaced
-        # (`"Chunk size"`, `"Chunk overlap"`, `"Distance metric"`, `"Embedding
-        # batch size"`) never matched that wording, so a hard error on any of
-        # these fields blocked Save without ever highlighting the field red.
-        # Matched by case-insensitive substring against RAGConfig's actual
-        # wording instead, since that message can't be reworded here without
-        # drifting from the single source of truth. Order matters: "chunk_overlap
-        # must be less than chunk_size" contains BOTH substrings, so
-        # chunk_overlap must be checked first.
+        # SP3 M3: RAGConfig.validate() owns these messages, via hard_config_errors().
+        # Its lowercase/snake_case wording did not match the old Title Case prefixes.
+        # Match case-insensitive substrings so blocked fields also receive red styling.
+        # Preserve canonical messages rather than rewriting them for this view.
+        # Check chunk_overlap first: its error can also contain "chunk_size".
         lowered = message.lower()
         if "chunk_overlap" in lowered:
             return "chunk_overlap"
@@ -20305,15 +20154,13 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-status-row",
             )
 
-    # Task 1 (RAG settings v2 UX, AC #4): the citations/reranking toggles
-    # used to be Buttons whose label just said "Enabled"/"Disabled" -- an
-    # honest control here is a real Checkbox (label describes WHAT it does,
-    # `.value` IS the state). The rerank model/results Inputs are dimmed
-    # (never hidden) whenever reranking itself is off, distinct from the
-    # builtin read-only lock: `_library_rag_rerank_field_state` computes
-    # BOTH the shared `disabled` bool and the label suffix, so compose (which
-    # can't query not-yet-mounted widgets) and the post-mount sync/handler
-    # paths below can never drift from each other.
+    # Task 1 (RAG settings v2 UX, AC #4): the citations/reranking toggles used to be Buttons
+    # whose label just said "Enabled"/"Disabled" -- an honest control here is a real Checkbox
+    # (label describes WHAT it does, `.value` IS the state). The rerank model/results Inputs are
+    # dimmed (never hidden) whenever reranking itself is off, distinct from the builtin
+    # read-only lock: `_library_rag_rerank_field_state` computes BOTH the shared `disabled` bool
+    # and the label suffix, so compose (which can't query not-yet-mounted widgets) and the
+    # post-mount sync/handler paths below can never drift from each other.
     @staticmethod
     def _library_rag_rerank_field_state(
         *, rerank_enabled: bool, field_disabled: bool
@@ -20585,18 +20432,15 @@ class SettingsScreen(BaseAppScreen):
         # panel's predicate could have flipped -- funnel through here rather
         # than duplicating a second fetch-and-toggle path.
         self._refresh_rag_first_run_panel_state()
-        # task-629: these SAME moments are also exactly when the active
-        # profile identity itself could have silently changed underneath
-        # this screen -- Backfill's get_shared_rag_service() call, on its
-        # first-ever invocation in the process, imports-and-activates the
-        # "Imported settings" profile as a side effect
-        # (ensure_imported_profile). Without this, the "Active: .../
-        # Editing: ..." rows and the editor card's border_title kept
-        # showing whatever was active at mount (e.g. "Hybrid Basic") until
-        # some UNRELATED direct profile action (Clone/Set active) next
-        # happened to resync them -- surfacing a profile name ("Imported
-        # settings") the user had never seen introduced, apparently out of
-        # nowhere.
+        # task-629: these SAME moments are also exactly when the active profile identity
+        # itself could have silently changed underneath this screen -- Backfill's
+        # get_shared_rag_service() call, on its first-ever invocation in the process,
+        # imports-and-activates the "Imported settings" profile as a side effect
+        # (ensure_imported_profile). Without this, the "Active: .../ Editing: ..." rows
+        # and the editor card's border_title kept showing whatever was active at mount
+        # (e.g. "Hybrid Basic") until some UNRELATED direct profile action (Clone/Set
+        # active) next happened to resync them -- surfacing a profile name ("Imported
+        # settings") the user had never seen introduced, apparently out of nowhere.
         self._refresh_library_rag_active_profile_identity_text()
 
     def _library_rag_cached_index_state(self) -> str:
@@ -20686,13 +20530,11 @@ class SettingsScreen(BaseAppScreen):
         )
         panel.display = True
         if not was_first_run:
-            # The starter panel, not the disabled wall, is the first
-            # impression while first-run -- collapse the Search group too
-            # (the only one that composes expanded by default; Embedding/
-            # Chunking/Vector store/Reranking already compose collapsed).
-            # Symmetric with the exit branch above: only on the ENTERING
-            # transition, never re-forced on every already-first-run
-            # re-evaluation.
+            # The starter panel, not the disabled wall, is the first impression while first-run
+            # -- collapse the Search group too (the only one that composes expanded by default;
+            # Embedding/ Chunking/Vector store/Reranking already compose collapsed). Symmetric
+            # with the exit branch above: only on the ENTERING transition, never re-forced on
+            # every already-first-run re-evaluation.
             try:
                 self.query_one(
                     "#settings-library-rag-search-group", Collapsible
@@ -20786,25 +20628,21 @@ class SettingsScreen(BaseAppScreen):
                     severity="error",
                 )
                 return
-            # M5 (SP3 final review): pre-resolve the shared RAG service
-            # OUTSIDE the transient asyncio.run loop below -- mirrors
-            # SearchRAGWindow._run_index_backfill's PR #700-hardened pattern.
-            # backfill_semantic_index's own default (`rag_service or
-            # get_shared_rag_service()`) would otherwise construct it for the
-            # FIRST time from inside that loop, and the loop closes the
-            # instant this run finishes.
+            # M5 (SP3 final review): pre-resolve the shared RAG service OUTSIDE the transient
+            # asyncio.run loop below -- mirrors SearchRAGWindow._run_index_backfill's PR
+            # #700-hardened pattern. backfill_semantic_index's own default (`rag_service or
+            # get_shared_rag_service()`) would otherwise construct it for the FIRST time from
+            # inside that loop, and the loop closes the instant this run finishes.
             rag_service = get_shared_rag_service()
             if rag_service is None:
-                # task-641 review: get_shared_rag_service() can return None
-                # not only on a genuine construction failure but also when a
-                # concurrent reset/set-active discarded an in-flight build
-                # (the two-lock construction in ingestion_indexing.py). Never
-                # fall through to backfill_semantic_index's own default arg
-                # here -- that would retry construction for the FIRST time
-                # INSIDE the transient asyncio.run loop below, exactly the
-                # PR #700 hazard the pre-resolution above exists to prevent.
-                # Mirrors SearchRAGWindow._run_index_backfill's explicit None
-                # guard.
+                # task-641 review: get_shared_rag_service() can return None not only on a
+                # genuine construction failure but also when a concurrent reset/set-active
+                # discarded an in-flight build (the two-lock construction in
+                # ingestion_indexing.py). Never fall through to backfill_semantic_index's own
+                # default arg here -- that would retry construction for the FIRST time INSIDE
+                # the transient asyncio.run loop below, exactly the PR #700 hazard the
+                # pre-resolution above exists to prevent. Mirrors
+                # SearchRAGWindow._run_index_backfill's explicit None guard.
                 self.app.call_from_thread(
                     self.app.notify,
                     "RAG backfill could not start: the shared RAG service "
@@ -20886,13 +20724,11 @@ class SettingsScreen(BaseAppScreen):
         options = self._library_rag_profile_select_options(grouped)
         valid_ids = {value for _, value in options}
         active_id = grouped["active_id"]
-        # PR #863 review: fall back to `Select.NULL`, NOT `Select.BLANK` --
-        # the latter doesn't exist on this Textual version's `Select`
-        # (resolves to `Widget.BLANK` == False) and composing
-        # `Select(value=False)` raises `InvalidSelectValueError`, breaking
-        # the whole Settings screen the one time this fallback is hit (a
-        # stale/deleted active-profile pointer -> synthetic "(missing)"
-        # active id absent from the options).
+        # PR #863 review: fall back to `Select.NULL`, NOT `Select.BLANK` -- the latter doesn't
+        # exist on this Textual version's `Select` (resolves to `Widget.BLANK` == False) and
+        # composing `Select(value=False)` raises `InvalidSelectValueError`, breaking the whole
+        # Settings screen the one time this fallback is hit (a stale/deleted active-profile
+        # pointer -> synthetic "(missing)" active id absent from the options).
         select_value = active_id if active_id in valid_ids else Select.NULL
         active_label = (
             f"{info['name']} (built-in)" if info["read_only"] else info["name"]
@@ -20976,15 +20812,13 @@ class SettingsScreen(BaseAppScreen):
         # (touches on-disk Chroma) by the category-show/set-active/save
         # triggers, never here.
         #
-        # Deliberately NOT a `Static` + `Button` sharing one
-        # `.settings-action-row` Horizontal: `.settings-detail-row`/
-        # `.settings-status-row` are `width: 100%`, which -- inside a
-        # Horizontal -- claims the whole row and pushes/clips a sibling
-        # Button past the visible edge (the same class of bug already hit
-        # once in this program, RAG-Scope-button-clipped-off-rail). Own
-        # full-width row for the Static, Button in its own
-        # `.settings-action-row` right below it, exactly like the
-        # Set active/Clone/Rename/Delete row above.
+        # Deliberately NOT a `Static` + `Button` sharing one `.settings-action-row`
+        # Horizontal: `.settings-detail-row`/ `.settings-status-row` are `width: 100%`,
+        # which -- inside a Horizontal -- claims the whole row and pushes/clips a
+        # sibling Button past the visible edge (the same class of bug already hit once
+        # in this program, RAG-Scope-button-clipped-off-rail). Own full-width row for
+        # the Static, Button in its own `.settings-action-row` right below it, exactly
+        # like the Set active/Clone/Rename/Delete row above.
         yield Static(
             self._library_rag_index_status_text,
             id="settings-library-rag-index-status",
@@ -21128,22 +20962,19 @@ class SettingsScreen(BaseAppScreen):
         )
         try:
             select = self.query_one("#settings-library-rag-profile-select", Select)
-            # 541-v2 final review item 1: `set_options` alone resets the
-            # selection to `Select.NULL` (posting a transient Changed, see
-            # `Select._init_selected_option`), then the explicit assignment
-            # below posts a second one -- both are recorded as expected
-            # BEFORE the write that causes them so
-            # handle_library_rag_profile_select_changed can consume and
-            # ignore each once it actually arrives (see
-            # `_rag_select_suppress_queue`'s docstring for why a boolean
-            # flag here cannot work). NOTE: the resolved-value fallback
-            # deliberately uses `Select.NULL`, not `Select.BLANK` --
-            # `Select.BLANK` doesn't exist on this Textual version's
-            # `Select`; the attribute lookup silently resolves to the
-            # unrelated `Widget.BLANK` (`False`), and assigning that to
-            # `.value` would raise `InvalidSelectValueError` the one time
-            # this fallback (active id no longer a valid option) is ever
-            # actually hit.
+            # 541-v2 final review item 1: `set_options` alone resets the selection to
+            # `Select.NULL` (posting a transient Changed, see
+            # `Select._init_selected_option`), then the explicit assignment below posts
+            # a second one -- both are recorded as expected BEFORE the write that causes
+            # them so handle_library_rag_profile_select_changed can consume and ignore
+            # each once it actually arrives (see `_rag_select_suppress_queue`'s
+            # docstring for why a boolean flag here cannot work). NOTE: the
+            # resolved-value fallback deliberately uses `Select.NULL`, not
+            # `Select.BLANK` -- `Select.BLANK` doesn't exist on this Textual version's
+            # `Select`; the attribute lookup silently resolves to the unrelated
+            # `Widget.BLANK` (`False`), and assigning that to `.value` would raise
+            # `InvalidSelectValueError` the one time this fallback (active id no longer
+            # a valid option) is ever actually hit.
             resolved_target = target_id if target_id in valid_ids else Select.NULL
             self._queue_rag_select_suppression(select, Select.NULL)
             select.set_options(options)
@@ -21206,31 +21037,27 @@ class SettingsScreen(BaseAppScreen):
         rerank_field_disabled, rerank_suffix = self._library_rag_rerank_field_state(
             rerank_enabled=rerank_enabled, field_disabled=field_disabled
         )
-        # Task 5 (541 v2 UX AC5): whether to show the first-run starter
-        # panel INSTEAD of the "wall of disabled fields" as the first
-        # impression -- computed from whatever index status is already
-        # cached (never a fresh fetch of its own; see
-        # `_library_rag_first_run_active`). On the very first-ever compose
-        # (nothing fetched yet) this reads False -- compose optimistically
-        # WITHOUT the panel, exactly like the index-status row itself
-        # always composes its "checking…" placeholder; the real state
-        # lands imperatively once the off-thread fetch resolves (see
-        # `_apply_library_rag_index_status` -> `_refresh_rag_first_run_panel_state`,
-        # which flips this same panel + collapses Search below, without a
-        # recompose). A revisit within the same session, where the cache is
-        # already warm, composes the correct first-run appearance from the
+        # Task 5 (541 v2 UX AC5): whether to show the first-run starter panel INSTEAD of
+        # the "wall of disabled fields" as the first impression -- computed from
+        # whatever index status is already cached (never a fresh fetch of its own; see
+        # `_library_rag_first_run_active`). On the very first-ever compose (nothing
+        # fetched yet) this reads False -- compose optimistically WITHOUT the panel,
+        # exactly like the index-status row itself always composes its "checking…"
+        # placeholder; the real state lands imperatively once the off-thread fetch
+        # resolves (see `_apply_library_rag_index_status` ->
+        # `_refresh_rag_first_run_panel_state`, which flips this same panel + collapses
+        # Search below, without a recompose). A revisit within the same session, where
+        # the cache is already warm, composes the correct first-run appearance from the
         # very first paint -- no flicker either way.
         first_run = self._library_rag_first_run_active(info=info)
-        # Task 5 review (Important): keep `_rag_first_run_active` -- the
-        # transition tracker `_refresh_rag_first_run_panel_state` uses to
-        # decide whether to force Search's collapsed state -- in lockstep
-        # with whatever THIS compose actually rendered. Without this, a
-        # recompose that lands with a warm cache (composing the correct
-        # first-run appearance directly, per the comment above, entirely
-        # bypassing `_refresh_rag_first_run_panel_state`) would leave the
-        # tracker stale at its pre-compose value, so the NEXT first-run-exit
-        # trigger (clone/backfill completing) could wrongly see "no
-        # transition" and skip re-expanding Search.
+        # Task 5 review (Important): keep `_rag_first_run_active` -- the transition
+        # tracker `_refresh_rag_first_run_panel_state` uses to decide whether to force
+        # Search's collapsed state -- in lockstep with whatever THIS compose actually
+        # rendered. Without this, a recompose that lands with a warm cache (composing
+        # the correct first-run appearance directly, per the comment above, entirely
+        # bypassing `_refresh_rag_first_run_panel_state`) would leave the tracker stale
+        # at its pre-compose value, so the NEXT first-run-exit trigger (clone/backfill
+        # completing) could wrongly see "no transition" and skip re-expanding Search.
         self._rag_first_run_active = first_run
 
         yield Static("RAG", classes="destination-section settings-column-title")
@@ -23251,12 +23078,10 @@ class SettingsScreen(BaseAppScreen):
                 yield Static(
                     "Database paths (configured)", classes="destination-section"
                 )
-                # TASK-720: the inputs edit config.toml values; the files a
-                # session actually uses are resolved at runtime (a profile
-                # from [general].users_name relocates defaults under a
-                # per-profile directory). Without this note the configured
-                # default and the resolved path read as two conflicting
-                # current locations.
+                # TASK-720: the inputs edit config.toml values; the files a session actually
+                # uses are resolved at runtime (a profile from [general].users_name relocates
+                # defaults under a per-profile directory). Without this note the configured
+                # default and the resolved path read as two conflicting current locations.
                 yield Static(
                     "These are the configured config.toml values. The files "
                     "actually in use this session are listed under Active "
@@ -23826,15 +23651,13 @@ class SettingsScreen(BaseAppScreen):
                 classes="destination-section",
             )
             yield Static("Control guide", classes="destination-section")
-            # Task 3 (541 v2 UX AC3): context-sensitive -- follows the
-            # focused field or the last-expanded Collapsible group instead
-            # of always showing the same static blurb (see
-            # _rag_field_guidance_rows, refreshed by handle_descendant_focus
-            # and handle_settings_library_rag_collapsible_toggled). Guidance
-            # values are intentionally terse (UX review item 9): the
-            # original prose wrapped across enough lines in this narrow rail
-            # that the "Citations" row clipped mid-sentence ("...source
-            # markers when") at the pane's unscrolled fold.
+            # Task 3 (541 v2 UX AC3): context-sensitive -- follows the focused field or the
+            # last-expanded Collapsible group instead of always showing the same static blurb
+            # (see _rag_field_guidance_rows, refreshed by handle_descendant_focus and
+            # handle_settings_library_rag_collapsible_toggled). Guidance values are
+            # intentionally terse (UX review item 9): the original prose wrapped across enough
+            # lines in this narrow rail that the "Citations" row clipped mid-sentence
+            # ("...source markers when") at the pane's unscrolled fold.
             for index, (label, value) in enumerate(self._rag_field_guidance_rows()):
                 yield self._detail_row(
                     label,
@@ -24281,15 +24104,13 @@ class SettingsScreen(BaseAppScreen):
     def _jk_category_navigation_blocked(self) -> bool:
         """Guard the j/k category bindings (task-1373, narrowed by task-32944).
 
-        j/k work without first focusing a category button -- from the rail
-        or with nothing focused (landing on the screen) -- but not from the
-        detail or inspector panes: there they yanked focus out of the Theme
-        editor's Tree, preset swatches and buttons. They must also never
-        steal keys from text editing or option search: Input/TextArea
-        consume printable keys before this screen's on_key fires (the
-        isinstance check is belt-and-braces for widgets that do not), a
-        focused Select ignores printable keys, and an OPEN Select overlay
-        type-searches on printable keys. The overlay mounts on the screen
+        j/k work without first focusing a category button -- from the rail or with nothing
+        focused (landing on the screen) -- but not from the detail or inspector panes: there
+        they yanked focus out of the Theme editor's Tree, preset swatches and buttons. They must
+        also never steal keys from text editing or option search: Input/TextArea consume
+        printable keys before this screen's on_key fires (the isinstance check is
+        belt-and-braces for widgets that do not), a focused Select ignores printable keys, and
+        an OPEN Select overlay type-searches on printable keys. The overlay mounts on the screen
         rather than under its Select, so expansion is checked directly.
         """
         focused = self._focused_widget()
@@ -26113,13 +25934,11 @@ class SettingsScreen(BaseAppScreen):
     ) -> str | None:
         """``widget_id`` if the inspector can name it, otherwise ``None``.
 
-        The "Focused setting" row is only honest when the id the screen
-        records as focused is one the guidance actually names, so ask the
-        guidance instead of keeping a second list beside it: a field is
-        guided exactly when its rows differ from the category's no-focus
-        fallback. TASK-23192 -- the two lists had drifted, and "Reduce
-        motion" and "Model context window" each held focus while the line
-        named their category.
+        The "Focused setting" row is only honest when the id the screen records as focused is
+        one the guidance actually names, so ask the guidance instead of keeping a second list
+        beside it: a field is guided exactly when its rows differ from the category's no-focus
+        fallback. TASK-23192 -- the two lists had drifted, and "Reduce motion" and "Model
+        context window" each held focus while the line named their category.
 
         Args:
             category: The active category, which owns the guidance rows.
@@ -26146,16 +25965,14 @@ class SettingsScreen(BaseAppScreen):
     def _scroll_impact_pane_to_field_guide(self, category: SettingsCategoryId) -> None:
         """Scroll the Scope Inspector so the whole Focused field guide shows.
 
-        Fleet-UX review F6 (task-1234): the guide's text changes in place on
-        focus, so the pane must move to it; Qodo PR #1074: from its first row
-        to its last. #3057 capture round 2 (findings 1, 2): pinning the first
-        row to the top hid the guide's own heading and every section above
-        it ("Applies to", "Next new chat will use") even when all of them
-        fit, and a kept offset left a section's tail on top. So the pane
-        scrolls from its top no further than the guide's last row needs,
-        never past the guide's heading, and stops on a heading. Run after a
-        refresh with ``force``: a category switch recomposes the pane, and
-        unsettled bounds clamp a scroll to 0.
+        Fleet-UX review F6 (task-1234): the guide's text changes in place on focus, so the pane
+        must move to it; Qodo PR #1074: from its first row to its last. #3057 capture round 2
+        (findings 1, 2): pinning the first row to the top hid the guide's own heading and every
+        section above it ("Applies to", "Next new chat will use") even when all of them fit, and
+        a kept offset left a section's tail on top. So the pane scrolls from its top no further
+        than the guide's last row needs, never past the guide's heading, and stops on a heading.
+        Run after a refresh with ``force``: a category switch recomposes the pane, and unsettled
+        bounds clamp a scroll to 0.
 
         Args:
             category: The Settings category whose "Focused field guide"
@@ -29428,19 +29245,17 @@ class SettingsScreen(BaseAppScreen):
             return
         chosen = str(event.value or "").strip()
         loaded = str(self._library_rag_loaded_values().get("reranker_provider") or "")
-        # Compare the EFFECTIVE provider, not the raw strings: a blank field
-        # and an explicit "openai" are the same provider at run time, and
-        # they share one row in this Select. Without this, MOUNTING the
-        # category posts a `Select.Changed` carrying the resolved name over
-        # a blank loaded value and stages a draft nobody edited -- the
-        # task-15740 family (the app's own rewrites staged as user edits).
-        # Fold back ONLY when the loaded value is one the fold-back
-        # PRESERVES: blank (blank-means-default) or a registered name. An
-        # UNRECOGNISED loaded value also normalises to the default, so
-        # folding back there re-saved the broken value and made the picker
-        # unable to repair it -- Qodo PR-1751 finding 2 / the final review's
-        # F5. The guard's real target is the task-15740 mount echo, where
-        # the loaded value is blank and the echo is not a user edit.
+        # Compare the EFFECTIVE provider, not the raw strings: a blank field and an
+        # explicit "openai" are the same provider at run time, and they share one row in
+        # this Select. Without this, MOUNTING the category posts a `Select.Changed`
+        # carrying the resolved name over a blank loaded value and stages a draft nobody
+        # edited -- the task-15740 family (the app's own rewrites staged as user edits).
+        # Fold back ONLY when the loaded value is one the fold-back PRESERVES: blank
+        # (blank-means-default) or a registered name. An UNRECOGNISED loaded value also
+        # normalises to the default, so folding back there re-saved the broken value and
+        # made the picker unable to repair it -- Qodo PR-1751 finding 2 / the final
+        # review's F5. The guard's real target is the task-15740 mount echo, where the
+        # loaded value is blank and the echo is not a user edit.
         loaded_is_foldable = (
             not loaded.strip() or loaded in library_rag_reranker_providers()
         )
@@ -29619,22 +29434,19 @@ class SettingsScreen(BaseAppScreen):
         self, result: str | None, profile_id: str
     ) -> None:
         # Task 4 review (Critical fix): reaching THIS modal at all required
-        # `_library_rag_selected_profile_id()` (the Select's current value)
-        # to differ from the active profile -- which is exactly what
-        # entering a profile-picker PREVIEW means (handle_library_rag_
-        # profile_select_changed fires on every such browse). "discard" and
-        # "save" both act on the ACTIVE profile's own draft (discard pops
-        # it, save persists it) -- a still-armed preview must never survive
-        # into either: `action_settings_save_category`'s LIBRARY_RAG guard
-        # would otherwise silently no-op the save AND leak
-        # `_rag_profile_pending_activate` (its capture-and-clear sits BELOW
-        # that guard), and a bare `_sync_library_rag_widgets()` alone would
-        # leave the fields showing the previewed profile's stale,
-        # forced-disabled values under a stale "Previewing: ..." banner/
-        # title during the async gap before the set-active worker (discard)
-        # or save worker (save) completes. "cancel"/None deliberately does
-        # NOT clear it here -- the user chose to keep browsing/editing
-        # exactly as they left it.
+        # `_library_rag_selected_profile_id()` (the Select's current value) to differ
+        # from the active profile -- which is exactly what entering a profile-picker
+        # PREVIEW means (handle_library_rag_ profile_select_changed fires on every such
+        # browse). "discard" and "save" both act on the ACTIVE profile's own draft
+        # (discard pops it, save persists it) -- a still-armed preview must never
+        # survive into either: `action_settings_save_category`'s LIBRARY_RAG guard would
+        # otherwise silently no-op the save AND leak `_rag_profile_pending_activate`
+        # (its capture-and-clear sits BELOW that guard), and a bare
+        # `_sync_library_rag_widgets()` alone would leave the fields showing the
+        # previewed profile's stale, forced-disabled values under a stale "Previewing:
+        # ..." banner/ title during the async gap before the set-active worker (discard)
+        # or save worker (save) completes. "cancel"/None deliberately does NOT clear it
+        # here -- the user chose to keep browsing/editing exactly as they left it.
         if result not in {"save", "discard"}:
             return
         action = QueuedDefinitionAction()
@@ -29694,17 +29506,15 @@ class SettingsScreen(BaseAppScreen):
         reason: str,
         new_index_status: Mapping[str, object] | None = None,
     ) -> None:
-        # Task 4 (541 v2 UX AC1): either outcome ends any in-progress
-        # profile-picker PREVIEW -- on success the active profile itself
-        # changed (a stale preview reference is meaningless); on failure
-        # the Select snaps back to the real active id below, so a lingering
-        # "previewing <failed target>" flag would mismatch what's on
-        # screen. Explicit rather than relying on the Select.Changed
-        # cascade: `_sync_library_rag_profile_widgets` deliberately
-        # suppresses that cascade (see `_rag_select_suppress_queue`), and
-        # even without suppression a same-value reassignment (Set active on
-        # the profile already being previewed) posts no Changed message at
-        # all.
+        # Task 4 (541 v2 UX AC1): either outcome ends any in-progress profile-picker
+        # PREVIEW -- on success the active profile itself changed (a stale preview
+        # reference is meaningless); on failure the Select snaps back to the real active
+        # id below, so a lingering "previewing <failed target>" flag would mismatch
+        # what's on screen. Explicit rather than relying on the Select.Changed cascade:
+        # `_sync_library_rag_profile_widgets` deliberately suppresses that cascade (see
+        # `_rag_select_suppress_queue`), and even without suppression a same-value
+        # reassignment (Set active on the profile already being previewed) posts no
+        # Changed message at all.
         self._rag_preview_profile_id = None
         if ok:
             # task-32804.2: the active profile changed.
@@ -29712,18 +29522,16 @@ class SettingsScreen(BaseAppScreen):
             self._settings_drafts.pop(SettingsCategoryId.LIBRARY_RAG, None)
             info = active_profile_info()
             message = f"Active profile: {info['name']}"
-            # Honest re-index warning (SP3 spec §3, trigger (b)): only when we
-            # actually KNOW the new profile's fingerprinted collection is
-            # genuinely absent/empty -- never noisy-by-default when the
-            # caller didn't supply a status (e.g. pre-task-4 callers/tests)
-            # or when it's already built (switching to a profile whose
-            # collection was indexed before). Task 4 review (Finding 2):
-            # a status-read failure ("unknown", see fetch_index_status's
-            # exception fallback) used to fall into this same "not built"
-            # branch and claim the switch "re-points to a new (empty)
-            # index" -- a false claim, since an unreadable status says
-            # nothing about whether the index actually changed. That case
-            # now gets its own honest, distinct notice instead.
+            # Honest re-index warning (SP3 spec §3, trigger (b)): only when we actually
+            # KNOW the new profile's fingerprinted collection is genuinely absent/empty
+            # -- never noisy-by-default when the caller didn't supply a status (e.g.
+            # pre-task-4 callers/tests) or when it's already built (switching to a
+            # profile whose collection was indexed before). Task 4 review (Finding 2): a
+            # status-read failure ("unknown", see fetch_index_status's exception
+            # fallback) used to fall into this same "not built" branch and claim the
+            # switch "re-points to a new (empty) index" -- a false claim, since an
+            # unreadable status says nothing about whether the index actually changed.
+            # That case now gets its own honest, distinct notice instead.
             state = (
                 new_index_status.get("state") if new_index_status is not None else None
             )
@@ -30246,13 +30054,11 @@ class SettingsScreen(BaseAppScreen):
         if ok:
             # task-32804.2: the profile set (and possibly the active one) changed.
             self._invalidate_library_rag_loaded_cache()
-            # Task 4 (541 v2 UX AC1): a successful clone/rename/delete can
-            # change the active profile's own name (rename) or identity
-            # (delete-the-active-profile's hybrid_basic fallback), or move
-            # the Select onto a brand-new id (clone) -- any lingering
-            # PREVIEW reference is stale either way. A FAILED action
-            # changes nothing, so an unrelated in-progress preview is left
-            # alone (not cleared) below.
+            # Task 4 (541 v2 UX AC1): a successful clone/rename/delete can change the active
+            # profile's own name (rename) or identity (delete-the-active-profile's hybrid_basic
+            # fallback), or move the Select onto a brand-new id (clone) -- any lingering PREVIEW
+            # reference is stale either way. A FAILED action changes nothing, so an unrelated
+            # in-progress preview is left alone (not cleared) below.
             self._rag_preview_profile_id = None
             # UX review item 1 (P0, clone flow): clone_profile_as returns
             # (True, new_profile_id) on success -- `result` IS that id here.
@@ -31919,14 +31725,12 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         enabled = not self._dreams_enabled()
         event.button.disabled = True
-        # Its own group (review of #2921, item 3c), as the provider, model
-        # and region saves have (TASK-41049): sharing one let any of them
-        # cancel a save that was mid-way, though not its write.
-        # And owned by the APP, not by this screen (round 3, T6): Textual
-        # cancels a screen's workers when it is unmounted, so leaving
-        # Settings while the config save was still on its thread hop left
-        # the switch saved and never applied. Everything this worker does
-        # to the screen afterwards is behind ``is_attached``.
+        # Its own group (review of #2921, item 3c), as the provider, model and region saves have
+        # (TASK-41049): sharing one let any of them cancel a save that was mid-way, though not
+        # its write. And owned by the APP, not by this screen (round 3, T6): Textual cancels a
+        # screen's workers when it is unmounted, so leaving Settings while the config save was
+        # still on its thread hop left the switch saved and never applied. Everything this
+        # worker does to the screen afterwards is behind ``is_attached``.
         self.app.run_worker(
             self._persist_dreams_toggle(enabled),
             group="settings-dreams-toggle",
@@ -32102,13 +31906,11 @@ class SettingsScreen(BaseAppScreen):
         typed = value
         if key == "region" and value:
             try:
-                # Review of #2921, item 8: the region is embedded in the
-                # synthesis prompt and in tracked-question searches, so
-                # it passes the same check as a topic or goal. A refusal
-                # writes nothing and leaves the typed text to be fixed.
-                # Checked BEFORE the unchanged-value shortcut below
-                # (round 3, item 7): pressing Enter on a stored region
-                # that Dreams ignores must say why, not say nothing.
+                # Review of #2921, item 8: the region is embedded in the synthesis prompt and in
+                # tracked-question searches, so it passes the same check as a topic or goal. A
+                # refusal writes nothing and leaves the typed text to be fixed. Checked BEFORE
+                # the unchanged-value shortcut below (round 3, item 7): pressing Enter on a
+                # stored region that Dreams ignores must say why, not say nothing.
                 value = validate_dreams_profile_text(value)
             except ValueError as error:
                 self._settings_dreams_result = f"Region not saved: {error}"
@@ -33358,7 +33160,7 @@ class SettingsScreen(BaseAppScreen):
                             key.removeprefix("os_notifications.")
                         ] = bool(dirty_values[key])
                 console_values["os_notifications"] = (
-                    normalize_console_os_notifications(
+                    _settings_category_symbol("normalize_console_os_notifications")(
                         merged_os_notifications
                     ).to_config()
                 )
@@ -34010,15 +33812,13 @@ class SettingsScreen(BaseAppScreen):
     def _save_library_rag_category(self, action):
         """Prepare an accepted RAG save before any pending/draft mutation."""
         category = SettingsCategoryId.LIBRARY_RAG
-        # TASK-2 review (Finding 2): a "Save" choice from
-        # RagProfileSwitchConfirmModal arms `_rag_profile_pending_activate`
-        # then calls back in here -- but `_apply_library_rag_save_result`
-        # (the only clearing site) only runs once the save worker
-        # dispatches below. Capture-and-clear up front so EVERY early
-        # return in this branch (no-unsaved-changes, validation failure)
-        # drops the stale pending id instead of leaking it into a later,
-        # unrelated successful save; re-arm it only right before the
-        # worker dispatch that will actually consume it.
+        # TASK-2 review (Finding 2): a "Save" choice from RagProfileSwitchConfirmModal
+        # arms `_rag_profile_pending_activate` then calls back in here -- but
+        # `_apply_library_rag_save_result` (the only clearing site) only runs once the
+        # save worker dispatches below. Capture-and-clear up front so EVERY early return
+        # in this branch (no-unsaved-changes, validation failure) drops the stale
+        # pending id instead of leaking it into a later, unrelated successful save;
+        # re-arm it only right before the worker dispatch that will actually consume it.
         pending_activate = self._rag_profile_pending_activate
         self._rag_profile_pending_activate = None
         if not self._category_has_unsaved_changes(category):
@@ -34034,14 +33834,12 @@ class SettingsScreen(BaseAppScreen):
             self._update_draft_status_widgets(category)
             self.app.notify(validation.message, severity="error")
             return
-        # Task 2 (541 v2 UX): gate behind a pre-commit re-index confirm
-        # when this save would re-point the active profile at a fresh,
-        # EMPTY collection while the CURRENT one is actually built (see
-        # _confirm_reindex_then_save's docstring). `pending_activate`
-        # travels through the whole gate/confirm chain as a plain
-        # argument -- `_rag_profile_pending_activate` stays cleared
-        # (from the capture-and-clear above) until the save actually
-        # dispatches, so a Cancel never re-arms it.
+        # Task 2 (541 v2 UX): gate behind a pre-commit re-index confirm when this save would
+        # re-point the active profile at a fresh, EMPTY collection while the CURRENT one is
+        # actually built (see _confirm_reindex_then_save's docstring). `pending_activate`
+        # travels through the whole gate/confirm chain as a plain argument --
+        # `_rag_profile_pending_activate` stays cleared (from the capture-and-clear above) until
+        # the save actually dispatches, so a Cancel never re-arms it.
         self._confirm_reindex_then_save(
             values, pending_activate, _definition_action=action
         )
@@ -34058,12 +33856,10 @@ class SettingsScreen(BaseAppScreen):
         A save that would re-point the active profile at a fresh, EMPTY
         vector collection while the CURRENT collection is actually BUILT
         (has vectors worth losing) must be confirmed by the user BEFORE the
-        save worker dispatches -- silently saving straight into "search
-        returns nothing" is a trap. When the current index has nothing to
-        lose (absent/empty/unknown, or the save doesn't change the
-        collection at all), this proceeds straight through: the existing
-        post-save ``RAG_INDEX_CHANGE_WARNING`` notice already covers that
-        case honestly.
+        save worker dispatches -- silently saving straight into "search returns nothing" is a
+        trap. When the current index has nothing to lose (absent/empty/unknown, or the save
+        doesn't change the collection at all), this proceeds straight through: the existing
+        post-save ``RAG_INDEX_CHANGE_WARNING`` notice already covers that case honestly.
 
         ``index_change_pending`` is pure/fast (in-memory fingerprint
         compare), so it's always computed inline. The index STATUS check,
@@ -34086,13 +33882,11 @@ class SettingsScreen(BaseAppScreen):
             )
             return
         if self._rag_reindex_confirm_in_flight:
-            # Debounce (Task 2 review, Important): a status fetch for an
-            # earlier Save click's cache-miss window is already running --
-            # dispatching a SECOND worker in the same exclusive @work group
-            # would CANCEL the first one, silently dropping ITS
-            # pending_activate. No-op instead; the in-flight fetch will
-            # still complete and dispatch save for the FIRST click once it
-            # lands.
+            # Debounce (Task 2 review, Important): a status fetch for an earlier Save
+            # click's cache-miss window is already running -- dispatching a SECOND
+            # worker in the same exclusive @work group would CANCEL the first one,
+            # silently dropping ITS pending_activate. No-op instead; the in-flight fetch
+            # will still complete and dispatch save for the FIRST click once it lands.
             return
         action = QueuedDefinitionAction(
             parent=_definition_action,
@@ -34118,14 +33912,12 @@ class SettingsScreen(BaseAppScreen):
                 values, True, pending_activate, _definition_action=_definition_action
             )
             return
-        # task-566: this decision can be reached by a `settings-rag-index-
-        # status` worker callback that was already in flight when the user
-        # navigated away from Library/RAG (`_select_category`'s
-        # `cancel_group` is best-effort, not a guarantee for an
-        # already-running thread). Never surface the destructive "Re-index
-        # required" modal over an unrelated category -- there's no one left
-        # to confirm it, so the save attempt is dropped here rather than
-        # auto-confirmed or shown out of context.
+        # task-566: this decision can be reached by a `settings-rag-index- status` worker
+        # callback that was already in flight when the user navigated away from Library/RAG
+        # (`_select_category`'s `cancel_group` is best-effort, not a guarantee for an
+        # already-running thread). Never surface the destructive "Re-index required" modal over
+        # an unrelated category -- there's no one left to confirm it, so the save attempt is
+        # dropped here rather than auto-confirmed or shown out of context.
         if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
             return
         count = status.get("count", 0)
@@ -34155,13 +33947,11 @@ class SettingsScreen(BaseAppScreen):
         values: SettingsLibraryRagDefaults,
         pending_activate: str | None,
     ) -> None:
-        # Task 2 review (Important): defensive clear -- by the time this
-        # modal resolves the in-flight guard is normally already cleared
-        # (the worker callback below clears it right after the decision
-        # that pushed this very modal), but clearing it again here too,
-        # unconditionally, on BOTH the Confirm and Cancel branches, means
-        # this handler can never be the reason a future Save stays
-        # debounced.
+        # Task 2 review (Important): defensive clear -- by the time this modal resolves
+        # the in-flight guard is normally already cleared (the worker callback below
+        # clears it right after the decision that pushed this very modal), but clearing
+        # it again here too, unconditionally, on BOTH the Confirm and Cancel branches,
+        # means this handler can never be the reason a future Save stays debounced.
         if not confirmed:
             self._rag_reindex_confirm_in_flight = False
             # Cancel: the draft stays staged (never popped on this path) and

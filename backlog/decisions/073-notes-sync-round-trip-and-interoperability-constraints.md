@@ -156,3 +156,8 @@ folder-table transaction.
 - [ADR-029: Local Private Data Boundary](029-local-private-data-boundary.md)
 - [ADR-055: Library Destructive Action Reversibility](055-library-destructive-action-reversibility-rule.md)
 - [ADR-059: Notes Folder Import and Device-Local Sync Ownership](059-notes-folder-import-and-device-local-sync-ownership.md)
+
+
+### Existing-marker imported Notes candidate review (ADR-244)
+
+See [ADR-059](059-notes-folder-import-and-device-local-sync-ownership.md) and [ADR-244](244-shared-console-ownership-and-mobile-supervision.md): present-marker startup enrolls genuinely new, disjoint mobile-imported linked notes strictly as paused candidates without activating sync or mutating external files.

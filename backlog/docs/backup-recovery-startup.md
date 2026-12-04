@@ -123,3 +123,108 @@ hold every selected source namespace plus `bootstrap.unbound`; independently
 created Admission roots cannot authorize application capture. Capture scope checks
 current local bindings and directional source/staging paths and retires native
 SQLite resources before scope exit. See [core qualification](backup-recovery-core-owners.md).
+
+## Canonical initialization before mobile consolidation
+
+When a selected canonical profile has never initialized its required Chat and
+Workspace databases, first open the ordinary application with `--config PATH`
+pointing to that canonical profile. Close the app completely, including its owned
+workers, then request a new consolidation preview. Keep older app instances closed
+through consolidation. This is an explicit operator prerequisite; consolidation
+does not perform a hidden startup or reuse a preview taken before initialization.
+
+A complete native inventory is still required, including when legacy mobile input
+is absent or empty. Missing required owners or other unsupported dependencies
+refuse before migration preparation. Initialization does not waive those issues.
+An optional absent Runs store can be created by its journaled native owner only
+where the complete canonical capture supports that absence. The rollback copy
+describes the post-initialization state captured before import, not the earlier
+uninitialized profile. See [ADR-244](../decisions/244-shared-console-ownership-and-mobile-supervision.md).
+
+Use valid configured private storage parents; ordinary startup does not promise to
+repair missing or unsafe parent chains. At an explicitly selected consolidation
+start, previously unbound source/target profiles may be enrolled through native
+writer exclusion. Keep all older clients closed. Existing bindings are checked,
+never refreshed automatically. If enrollment reveals additional config-sibling
+data, start returns `mobile_fresh_review_required` before preparing the migration.
+Request a fresh preview, review its complete scope, and explicitly start again.
+Legitimate bindings already published are retained; refusal does not delete them.
+
+Consolidation uses the installed private recovery work directory for its encrypted
+copies. A recognized default service container is permitted only for the exact
+live operation's journaled output; arbitrary output paths or damaged/unknown
+service contents still refuse. Do not relocate pending copies to work around a
+refusal. The original source, pending evidence and failed private copies remain
+available for explicit recovery.
+
+After a completed consolidation, use the application's installed settings writer
+for ordinary settings such as the theme. The cutover observer accepts a legitimate
+native config publication only while source, target stores, reviewed profile
+cohort and native storage authority remain unchanged. Direct config edits,
+storage redirects or newly joined candidates require review and may refuse;
+the observer never repairs or refreshes bindings. Pending recovery remains bound
+to its original reviewed configuration. A bounded first-call refusal is not
+completion: retain the operation and explicitly finish it through recovery.
+
+An explicit pre-cutover rollback restores the authenticated canonical snapshot
+and retains displaced current objects. Restarting it requires the original
+rollback password and unchanged native physical/configuration authority. It does
+not import or overwrite current legacy source content, and its original source
+fingerprint identifies the operation rather than a new semantic inspection.
+A later re-import still requires a fresh review and the supported unchanged-source
+successor conditions; rollback does not approve changed history or mark cutover.
+
+## Bounded first-enrollment review
+
+Mobile consolidation must complete the entire installed inventory before first
+profile binding. Initial read-only discovery and later reviews under maintenance
+share one materialization allowance, including fixed SQLite reads and retained
+files. A resource refusal does not approve a partial inventory or initialize
+missing source stores. Resolve the reported review problem and take a fresh
+preview; do not redirect the pending operation or automatically retry it. The
+native copy and SQLite limits remain in force independently. ADR244 R121 records
+this boundary; populated and no-data qualification are reported separately.
+
+## Mobile operation and native proof limits
+
+Current production local mobile start or recovery has one fixed 4 GiB cumulative
+representation allowance for the complete operator workflow. Its original native
+retained-history/input/proof work still shares a separate 16 MiB sub-bound; those
+charges also consume the operation allowance. This is neither a per-file limit nor
+a memory-use promise. Generic trace/Notes and private native defaults remain
+16 MiB. The complete ordinary cutover observer uses one fixed 64 MiB coordinator
+allowance, with 512 bytes reserved at issuance (R146). SQLite/archive/selector
+limits remain independently enforced. No option changes these bounds and no
+automatic retry renews them.
+
+On a fixed `mobile_materialization_limit` refusal, preserve source and recovery
+files and review the actual available recovery action. Initial failure and a
+later explicit same-operation recovery are reported separately. Required missing
+or unreadable credential storage still refuses capture; an empty readable test
+store is only test isolation. ADR244 R122 and R124 record the implemented accounting
+boundary. Explicit human authorization subsequently covered R129/R130 code and
+isolated tests. R130 now prices terminal representations before target effects
+and preserves all actual late charges. The retained full private cold case still
+refuses at its native 16 MiB limit; it is not claimed to have private-path parity.
+The same Workspace durable-commit interruption finishes without replay through
+the actual public service in a fresh process, preserving receipts, rows, exclusions,
+holds, original captures and source bytes.
+
+
+A reviewed retry after verified mobile rollback must use the unchanged source and
+same physically restored destination under a new operation ID. Original claims,
+locks and displaced data remain retained. Linked ancestor evidence is checked
+again under the same live source lock; a failed check never permits a redirect or
+claim replacement. After committed cutover, restoring the canonical copy uses a
+new current-target review and a new encrypted safety copy, not the old import's
+pre-cutover rollback action. Ciphertext and plaintext archive hashes have distinct
+roles; a retained file listing alone is not unlocked restore authority. ADR244
+R125 records these boundaries. Fresh rollback-to-reviewed-successor and full
+canonical-copy/SafetyCopy restoration now pass. The ordinary observer accepts
+only authenticated direct restoration, including subsequent native data and theme
+saves; source-claim, activation, manifest, plan, inode, schema and pending tampering
+remain refusing. Included unchanged packaged artwork passes the same full route
+without profile rebinding or package writes. Notes absent/present-marker cold
+startup and one scripted mounted manual turn retain imported execution holds.
+These are scoped local proofs, not phone, real-provider, active-sync or hardware
+qualification; the complete Task8 review remains separate.

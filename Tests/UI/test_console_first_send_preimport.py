@@ -1137,6 +1137,7 @@ def test_cold_send_load_recorder_observes_module_scope_external_dependencies(
     (tmp_path / "pr3339_recorder_failure.py").write_text(
         "raise ValueError('loader failure')\n", encoding="utf-8"
     )
+    importlib.invalidate_caches()
 
     with pytest.raises(ValueError, match="loader failure"):
         with _recording_cold_send_loads() as failed:
@@ -1242,6 +1243,8 @@ async def test_an_automatic_library_send_loads_only_the_two_library_modules_lazi
     statement guard remains independent of the all-namespace cold-load guard.
     Historical timings and the owner decision are documented in the task.
     """
+    from types import SimpleNamespace
+
     from Tests.UI.test_console_send_acknowledgement import (
         build,
         eager_tasks,
@@ -1255,7 +1258,11 @@ async def test_an_automatic_library_send_loads_only_the_two_library_modules_lazi
         ConsoleLibraryPolicyCandidate,
     )
 
-    from Tests.UI.app_factory import attach_chachanotes_db, swap_app_aliases
+    from Tests.UI.app_factory import (
+        _created_databases,
+        attach_chachanotes_db,
+        swap_app_aliases,
+    )
     from tldw_chatbook import config as config_module
 
     private_root = Path(os.environ["TLDW_TEST_CONFIG_ROOT"]).resolve(strict=True)
@@ -1270,6 +1277,14 @@ async def test_an_automatic_library_send_loads_only_the_two_library_modules_lazi
     db = attach_chachanotes_db(
         app, db_path=tmp_path / "notes.sqlite", client_id="first-send-imports"
     )
+
+    def verify_notes_retired():
+        with db.quiesce_connections(timeout_seconds=5):
+            assert db.registered_connection_count() == 0
+
+    # The factory drains the runtime and executor first. Its LIFO teardown
+    # then verifies quiescence before closing the Notes DB.
+    _created_databases.append(SimpleNamespace(close=verify_notes_retired))
     app._wire_chat_conversation_services()
     note_id = db.add_note(title="Lighthouse keeping notes", content=_EVIDENCE)
     library = _EvidenceLibrary(note_id)

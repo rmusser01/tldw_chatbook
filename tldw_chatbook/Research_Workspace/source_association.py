@@ -25,6 +25,9 @@ from .source_operations import (
     SourceOperationStage,
     SourceOperationStatus,
 )
+from ..Backup_Recovery.runtime_producer_lifetime import (
+    call_research_local as call_local,
+)
 
 
 class ResearchSourceAssociationCoordinator:
@@ -80,7 +83,7 @@ class ResearchSourceAssociationCoordinator:
         }:
             raise ValueError("Only catalog or association stages can be retried here.")
         operation = await self._require_operation(operation_id)
-        operation = await asyncio.to_thread(
+        operation = await call_local(
             self._operation_store.retry_failed_stage,
             operation.operation_id,
             stage=stage,
@@ -138,7 +141,7 @@ class ResearchSourceAssociationCoordinator:
         return await self.resume(operation.operation_id)
 
     async def _require_operation(self, operation_id: str) -> ResearchSourceOperation:
-        operation = await asyncio.to_thread(self._operation_store.get, operation_id)
+        operation = await call_local(self._operation_store.get, operation_id)
         if operation is None:
             raise ValueError("Research source operation does not exist.")
         return operation
@@ -253,7 +256,7 @@ class ResearchSourceAssociationCoordinator:
         if self._local_registry is None:
             return await self._association_failed(operation)
         try:
-            membership = await asyncio.to_thread(
+            membership = await call_local(
                 self._local_registry.link_membership,
                 operation.workspace_id,
                 item_type="media",
@@ -266,7 +269,7 @@ class ResearchSourceAssociationCoordinator:
                 None,
             )
             if callable(reconcile_selection):
-                await asyncio.to_thread(
+                await call_local(
                     reconcile_selection,
                     operation.workspace_id,
                     media_id=operation.canonical_item_id,
@@ -423,7 +426,7 @@ class ResearchSourceAssociationCoordinator:
     ) -> ResearchSourceOperation:
         """Run a thread-safe SQLite transition away from the Textual loop."""
 
-        return await asyncio.to_thread(
+        return await call_local(
             self._operation_store.advance_stage,
             operation_id,
             stage=stage,
@@ -537,7 +540,7 @@ class ResearchSourceAssociationScheduler:
             with operation_owned_connection(getattr(self._operation_store, "_db", None)):
                 return self._operation_store.list_association_actionable(limit=limit)
 
-        operations = await asyncio.to_thread(list_in_worker)
+        operations = await call_local(list_in_worker)
         actionable = (
             operation
             for operation in operations
