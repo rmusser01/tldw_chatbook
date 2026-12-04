@@ -3296,9 +3296,11 @@ class ConsoleRuntime:
         )
 
     @contextlib.asynccontextmanager
-    async def _first_send_source_scope_async(self, *, copy: str | None = None):
+    async def _first_send_source_scope_async(self):
         """Wait only before acquiring the original capture's metadata scope."""
-        await self.hold_for_tools_check(copy=copy)  # TASK-43755
+        # Backstop: a route that already held returns at once (the gate only
+        # goes pending -> in-flight -> done), so keeping it costs nothing.
+        await self.hold_for_tools_check()  # TASK-43755
         while True:
             with self._execution_capacity_lock:
                 if not self._first_send_publishing:

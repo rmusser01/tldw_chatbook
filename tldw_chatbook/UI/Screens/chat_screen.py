@@ -18357,6 +18357,19 @@ class ChatScreen(BaseAppScreen):
             return False
         if self._session.refuse_send_from_unbound_composer():  # TASK-33622.7
             return False
+        # TASK-43755: the raw-CLI and received-intent captures below use the
+        # sync source scope, which cannot wait; hold first, draft kept.
+        runtime = self._console_runtime()
+        if runtime is not None:
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+                FullAgentToolsCheckPending,
+            )
+
+            try:
+                await runtime.hold_for_tools_check()
+            except FullAgentToolsCheckPending as error:
+                self.app_instance.notify(str(error), severity="warning", markup=False)
+                return False
         try:
             stash, composer, draft, raw_cli_handled = raw_cli_ui.prepare_visible_send(
                 stash,
@@ -20065,7 +20078,7 @@ class ChatScreen(BaseAppScreen):
         try:
             from tldw_chatbook.Workspaces.change_revert_ownership import capture_undo
 
-            undo = capture_undo(provider)
+            undo = await capture_undo(provider)
             plan = (
                 await undo.prepare(
                     lambda: prepare_console_turn_undo(provider, event.run_id),

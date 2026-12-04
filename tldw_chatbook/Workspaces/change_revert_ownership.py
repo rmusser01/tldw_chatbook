@@ -51,13 +51,32 @@ def native_undo_call():
     return call if call is not None and call.thread == get_ident() else None
 
 
-def capture_undo(provider):
-    """Capture the original app feature source without granting confirmation."""
+async def capture_undo(provider):
+    """Capture the original app feature source without granting confirmation.
+
+    Waits out the one-time tools check BEFORE the baseline is captured: the
+    check's config write bumps the generation ``check_memory`` compares, so a
+    hold after the capture only delays that refusal (TASK-43755). The
+    baseline is never re-taken after the wait.
+
+    Raises:
+        RevertRefusedError: the check outlasted the hold (the change set is
+            kept), or the original Undo source is unavailable.
+    """
     issuer = getattr(provider, "_undo_native", None)
     if issuer is None:
         if getattr(provider, "_native_undo_expected", False):
             raise RevertRefusedError("original Undo source unavailable")
         return None
+    from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+        UNDO_CHECK_PENDING_COPY,
+        FullAgentToolsCheckPending,
+    )
+
+    try:
+        await issuer.runtime.hold_for_tools_check(copy=UNDO_CHECK_PENDING_COPY)
+    except FullAgentToolsCheckPending as error:
+        raise RevertRefusedError(str(error)) from error
     with issuer.runtime._first_send_source_scope():
         return _UndoConfirmation(issuer, provider)
 
@@ -169,15 +188,6 @@ class _UndoConfirmation:
             raise RevertRefusedError("original Undo snapshot changed")
 
     async def _admit(self, *, applying):
-        from tldw_chatbook.Agents.full_agent_tools_upgrade import (
-            UNDO_CHECK_PENDING_COPY,
-            FullAgentToolsCheckPending,
-        )
-
-        try:  # The check's config write refuses an Undo too (check_memory).
-            await self.runtime.hold_for_tools_check(copy=UNDO_CHECK_PENDING_COPY)
-        except FullAgentToolsCheckPending as error:
-            raise RevertRefusedError(str(error)) from error
         async with self.runtime._first_send_source_scope_async():
             call = _UndoCall(self, applying=applying)
             try:
