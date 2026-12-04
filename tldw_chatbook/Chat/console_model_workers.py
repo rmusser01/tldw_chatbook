@@ -95,27 +95,37 @@ class ModelWorkers:
         def returned() -> None:
             # All project-supported event loops are CPython asyncio loops. An
             # alternative driver with unknown scheduler state is retired.
-            executor = getattr(loop, "_default_executor", None)
-            ready = getattr(loop, "_ready", None)
-            scheduled = getattr(loop, "_scheduled", None)
-            generators = getattr(loop, "_asyncgens", None)
-            clean = (
-                isinstance(executor, _ModelExecutor)
-                and not executor.busy()
-                and ready is not None
-                and all(
-                    h.cancelled()
-                    or getattr(h, "_callback", None)
-                    == getattr(loop, "_read_from_self", object())
-                    for h in ready
+            try:
+                executor = getattr(loop, "_default_executor", None)
+                ready = getattr(loop, "_ready", None)
+                scheduled = getattr(loop, "_scheduled", None)
+                generators = getattr(loop, "_asyncgens", None)
+                self_read_callbacks = tuple(
+                    cb
+                    for cb in (
+                        getattr(loop, "_read_from_self", None),
+                        getattr(loop, "_loop_self_reading", None),
+                    )
+                    if cb is not None
                 )
-                and scheduled is not None
-                and not any(not h.cancelled() for h in scheduled)
-                and generators is not None
-                and not generators
-                and not asyncio.all_tasks(loop)
-                and _only_driver_io(loop)
-            )
+                clean = (
+                    isinstance(executor, _ModelExecutor)
+                    and not executor.busy()
+                    and ready is not None
+                    and all(
+                        h.cancelled()
+                        or getattr(h, "_callback", None) in self_read_callbacks
+                        for h in ready
+                    )
+                    and scheduled is not None
+                    and not any(not h.cancelled() for h in scheduled)
+                    and generators is not None
+                    and not generators
+                    and not asyncio.all_tasks(loop)
+                    and _only_driver_io(loop)
+                )
+            except Exception:
+                clean = False
             idle.set_result(clean)
 
         try:
@@ -128,14 +138,17 @@ class ModelWorkers:
             # the original reservation stays with the dedicated shutdown path.
             # Detach the retired turn before exposing the worker to another
             # checkout; run capacity callbacks outside the idle-slot lock.
+            parked = False
             with self._lock:
                 if not self._closed and self._idle is None:
                     operation, worker._operation = worker._operation, None
                     self._idle = worker
+                    parked = True
                 else:
                     operation = None
-            if operation is not None:
-                Context().run(operation.finish)
+            if parked:
+                if operation is not None:
+                    Context().run(operation.finish)
                 return
         worker.shutdown()
 
