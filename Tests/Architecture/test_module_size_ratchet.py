@@ -1500,7 +1500,11 @@ _BUDGETS: dict[str, int] = {
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
     # directory, which shutil.which searches first on Windows.
-    "tldw_chatbook/Notes/file_notes_git_service.py": 11404,
+    # 2026-12-03, TASK-34000.30 N-36 (owner decision: expand limits, don't
+    # contort code; rebased onto dev 9fc2b5ae5b): the read-only Session Git
+    # diff admission and runner (start_diff, _run_diff, _read_session_diff,
+    # the stdout_limit seam on _run_status_command): 11404 -> 11622 (measured).
+    "tldw_chatbook/Notes/file_notes_git_service.py": 11622,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
     # TASK-36950.3/.4, 2026-11-13: _run_one's fleet and run-log tool closures

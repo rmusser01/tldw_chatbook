@@ -317,7 +317,7 @@ def build_conflict_comparison(
         full_diff = "\n".join(diff_lines)
         if diff_lines:
             full_diff += "\n"
-        diff, output_elided = _bound_diff_output(full_diff)
+        diff, output_elided = bound_diff_output(full_diff)
 
     return ConflictComparison(
         binding_id=binding_id,
@@ -418,7 +418,12 @@ def _bounded_title(value: str) -> str:
     return (" ".join(value.split()) or "Untitled")[:_DISPLAY_LABEL_MAX_CHARS]
 
 
-def _bound_diff_output(diff: str) -> tuple[str, bool]:
+def bound_diff_output(diff: str) -> tuple[str, bool]:
+    """Shorten a diff to the comparison display limits, flagged when cut.
+
+    TASK-34000.30 (N-36): public, so Session Git's diffs shorten at the same
+    limits as the sync comparison.
+    """
     if (
         len(diff) <= COMPARISON_MAX_OUTPUT_CHARS
         and len(diff.splitlines()) <= COMPARISON_MAX_OUTPUT_LINES
@@ -499,6 +504,7 @@ __all__ = [
     "ConflictReceipt",
     "ConflictSelection",
     "NotesSyncConflictChoice",
+    "bound_diff_output",
     "build_conflict_comparison",
     "conflict_copies_folder_id",
     "conflict_copy_note_id",
