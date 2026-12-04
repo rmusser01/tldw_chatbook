@@ -20,7 +20,11 @@ from tldw_chatbook.DB.Workspace_Project_Index_DB import (
     index_store_path,
 )
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
-from tldw_chatbook.Utils.private_paths import secure_private_directory, PrivatePathError
+from tldw_chatbook.Utils.private_paths import (
+    PrivatePathError,
+    secure_private_directory,
+    verify_trusted_directory,
+)
 from .lifetime import BindingLifetime
 from .models import (
     MAX_CACHE_BYTES,
@@ -213,12 +217,32 @@ class _AdmittedStoreFactory:
         """Open a validated management namespace without upgrading existing data."""
         return self(key, cleanup_only=True)
 
-    def __call__(self, key, *, cleanup_only=False):
+    def open_inspection(self, key):
+        """Open only the current existing cache through a read-only handle."""
+        path = self._checked_path(key)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return None
+        return WorkspaceProjectIndexDB(path, inspection_only=True)
+
+    def unconfigured_cache_bytes(self, key):
+        """Account for retained binding generations without creating the current one."""
+        group = self._checked_path(key).parent.parent
+        if not group.exists():
+            return 0
+        verify_trusted_directory(group, allow_shared_sticky=False)
+        return binding_bytes(group)
+
+    def _checked_path(self, key):
         if self.current_data_authority() != key.data_authority_id:
             raise ValueError("index_data_authority_unavailable")
         if key.binding_namespace in self._unretired:
             raise ProjectIndexRetirementUnproven("index_migration_retirement_unproven")
-        path = index_store_path(self.data_root, key)
+        return index_store_path(self.data_root, key)
+
+    def __call__(self, key, *, cleanup_only=False):
+        path = self._checked_path(key)
         group = path.parent.parent
         if not path.exists():
             result = secure_private_directory(

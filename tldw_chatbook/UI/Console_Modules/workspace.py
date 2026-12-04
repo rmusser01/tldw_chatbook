@@ -1256,7 +1256,7 @@ class ConsoleWorkspaceController:
             with service.registry_connection_scope():
                 key = project_index_key(self.app_instance, inspected_workspace_id,
                                         binding.binding_id, Path(scope.canonical_root))
-                status, _, requires_upgrade = get_project_index_service(self.app_instance).management_snapshot(key)
+                status, requires_upgrade = service.inspection_snapshot(key)
                 return index_status_copy(status, requires_upgrade)
 
         def index_settings():
