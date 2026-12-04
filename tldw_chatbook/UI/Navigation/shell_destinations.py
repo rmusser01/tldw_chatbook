@@ -69,7 +69,6 @@ SHELL_DESTINATION_ORDER: tuple[ShellDestination, ...] = (
             "chunking_lab",
             "prompts",
             "skills",
-            "writing",
             "artifacts",
             "chatbooks",
         ),
@@ -187,6 +186,15 @@ SHELL_DESTINATION_ORDER: tuple[ShellDestination, ...] = (
         palette_aliases=("board", "kanban board"),
         navigation_priority=80,
     ),
+    ShellDestination(
+        "writing",
+        "Writing",
+        "writing",
+        "Distractionless two-mode prose editor with outline and minimal assistant.",
+        "Open the Writing harness.",
+        palette_aliases=("manuscript", "chapters", "scenes", "prose"),
+        navigation_priority=45,
+    ),
 )
 
 _BY_DESTINATION_ID: Mapping[str, ShellDestination] = {
@@ -224,6 +232,7 @@ SHELL_DESTINATION_SHORTCUTS: Mapping[str, str] = MappingProxyType(
         "meetings": "f7",
         "plugins": "f8",
         "kanban": "f9",
+        "writing": "f10",
     }
 )
 
@@ -243,7 +252,6 @@ _ROUTABLE_LEGACY_ROUTES = {
     "search",
     "conversation",
     "study",
-    "writing",
     "chatbooks",
     "subscriptions",
     "tools_settings",

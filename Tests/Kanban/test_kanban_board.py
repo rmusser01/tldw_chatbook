@@ -166,8 +166,8 @@ class TestRegistration:
         ids = [destination.destination_id for destination in SHELL_DESTINATION_ORDER]
         assert "kanban" in ids
         kanban_position = ids.index("kanban")
-        # Appended last: no existing destination's strip position moved.
-        assert kanban_position == len(ids) - 1
+        # Keeps its lockstep slot right after Plugins (ADR-299/152/360).
+        assert kanban_position == ids.index("plugins") + 1
         assert SHELL_DESTINATION_SHORTCUTS["kanban"] == "f9"
         # Lockstep: every destination has a shortcut and vice versa.
         assert set(ids) == set(SHELL_DESTINATION_SHORTCUTS)

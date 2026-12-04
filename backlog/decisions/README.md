@@ -247,6 +247,7 @@ Do not reuse numbers.
 | [ADR-358: Bug report evidence and sharing](358-bug-report-evidence-and-sharing.md) | Accepted for implementation planning | Copy one bounded, user-reviewed Markdown report from retained logs and governed Console evidence, with diagnostic facts by default and redacted tool content only by opt-in. |
 
 | [ADR-359](359-isolated-self-hosted-ci-runners.md) | Accepted; host qualified | Separate disposable local CI test/control pools, repository-scoped registration and hosted rollback. |
+| [ADR-360](360-writing-destination-and-two-mode-harness.md) | Accepted | Promote `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS`, use two CSS-switched modes on one mounted `WritingScreen`, and amend ADR-071 with a duck-typed screen-local `handle_focus_toggle()` hook for `ctrl+shift+f`. |
 
 ### Console approval resync references
 
