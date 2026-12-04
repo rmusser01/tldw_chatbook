@@ -59,6 +59,11 @@ async def exercise():
         creators.close()
         raise
     creators.finish_construction(app)
+    if sys.argv[1] == "manual-gap":
+        # This ordinary chat discovers and uses the workspace editing tool.
+        from tldw_chatbook.config import save_setting_to_cli_config
+
+        assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     # This headless runtime fixture has no Textual mount. Only its UI-ready
     # predicate is supplied; the original recovery audit still runs in full.
     app._ui_ready = True
