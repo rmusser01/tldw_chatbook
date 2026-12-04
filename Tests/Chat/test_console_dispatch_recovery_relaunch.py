@@ -116,6 +116,27 @@ async def _relaunch(db, conversation_id) -> SimpleNamespace:
     )
 
 
+async def _provider_started(gateway, send) -> None:
+    """Wait until the send reaches the provider; fail at once if it ends first.
+
+    A fixed 5 or 10 s wait timed out at load 22-41 while the send was still
+    preparing (round 31 review 2). The send is the progress: one that ended
+    without its provider call fails now, and 120 s bounds a stuck one.
+    """
+    started = asyncio.ensure_future(gateway.started.wait())
+    try:
+        await asyncio.wait(
+            {started, send}, timeout=120, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        started.cancel()
+    assert gateway.started.is_set(), (
+        f"the send ended without its provider call: {send.result()!r}"
+        if send.done()
+        else "the send made no provider call in 120 s"
+    )
+
+
 async def _crashed_database(tmp_path, databases):
     """Send one healthy turn, then copy the database while turn two hangs.
 
@@ -126,7 +147,7 @@ async def _crashed_database(tmp_path, databases):
     assert (await console.controller.submit_draft("first question")).accepted
     console.gateway.mode = "hang"
     task = asyncio.create_task(console.controller.submit_draft("second question"))
-    await asyncio.wait_for(console.gateway.started.wait(), 5)
+    await _provider_started(console.gateway, task)
     conversation_id = console.store._sessions[
         console.session_id
     ].persisted_conversation_id
@@ -502,7 +523,7 @@ async def test_missing_policy_repair_survives_restart_and_reuses_accepted_rows(
             pending = asyncio.create_task(
                 legacy.controller.submit_draft("repaired question")
             )
-            await asyncio.wait_for(legacy.gateway.started.wait(), 10)
+            await _provider_started(legacy.gateway, pending)
         with closing(sqlite3.connect(tmp_path / "repaired-crash.sqlite")) as crashed:
             original.db.get_connection().backup(crashed)
     finally:
