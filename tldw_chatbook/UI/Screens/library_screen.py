@@ -10743,15 +10743,17 @@ class LibraryScreen(BaseAppScreen):
                 "#library-notes-filter",
             ):
                 found = self.query(selector)
-                if not found:
-                    continue
-                target = found.first()
                 note_row = selector == ".library-notes-row"
-                settling = _library_entry_target_replaced(target) or (
-                    note_row and not target.region.area
+                target = found.first() if found else None
+                if target is None and not note_row:
+                    continue
+                settling = target is not None and (
+                    _library_entry_target_replaced(target)
+                    or (note_row and (not target.region.area or target not in chain))
                 )
-                if note_row and (placement := getattr(target, "placement_id", None)):
-                    # A finished page may still be showing the previous tree.
+                if note_row:
+                    # A committed page can still show the old row, or no rows
+                    # at all between pruning the canvas and mounting its children.
                     projection = self._build_library_notes_tree_projection()
                     if projection is not None:
                         first_placement = next(
@@ -10762,7 +10764,9 @@ class LibraryScreen(BaseAppScreen):
                             ),
                             None,
                         )
-                        settling = settling or first_placement != placement
+                        settling = settling or first_placement != getattr(
+                            target, "placement_id", None
+                        )
                 if retries > 0 and (
                     settling
                     or (note_row and self._library_notes_rows_reloading(self._notes_state))
@@ -10775,7 +10779,7 @@ class LibraryScreen(BaseAppScreen):
                         partial(self._expire_library_list_entry_focus, retries - 1),
                     )
                     return
-                if target in chain and not (note_row and settling):
+                if target is not None and target in chain and not (note_row and settling):
                     self.set_focus(target)
                     break
         self._disarm_library_list_entry_focus()

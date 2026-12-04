@@ -1763,8 +1763,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: check for its note and prompts: 33568 -> 33569 lines, 1315 -> 1316 methods
     #: (measured).
     #: 2026-12-03, TASK-34000.91 and the Media loading-page handoff add
-    #: 23 measured lines to protected dev ad285846. Method count stays 1316.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33592, 1316),
+    #: 27 measured lines to protected dev ad285846. Method count stays 1316.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33596, 1316),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

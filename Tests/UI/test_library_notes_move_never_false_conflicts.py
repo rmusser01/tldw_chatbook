@@ -62,6 +62,7 @@ from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderTargetDialog,
 )
+from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -542,7 +543,8 @@ def _schedule_conflict_refresh_expiry(
         return deliveries
 
     release_page = asyncio.Event()
-    if order == "partial-page":
+    partial_page = order in {"partial-page", "prune-gap"}
+    if partial_page:
         service = screen.app_instance.notes_scope_service
         page_placements = service.page_note_placements
 
@@ -569,6 +571,28 @@ def _schedule_conflict_refresh_expiry(
             screen, "_sync_library_notes_tree_canvas_if_present", sync_after_folder_expiry
         )
 
+    if order == "prune-gap":
+        mount_all = LibraryNotesCanvas.mount_all
+
+        def expire_before_remount(canvas, *args, **kwargs):
+            if (
+                canvas.id == "library-notes-canvas"
+                and deliveries == ["entry", "folder accepted"]
+            ):
+                # Textual removed the old children inside recompose. The
+                # new accepted first placement has no focusable widget yet.
+                assert canvas.lock.is_locked
+                assert not screen.query(".library-notes-row, #library-notes-filter")
+                tree = screen._build_library_notes_tree_projection()
+                first = next(row for row in tree.rows if row.kind == "note")
+                assert first.folder_id == recipes
+                assert screen._library_pending_list_entry_focus
+                deliveries.append("children removed")
+                screen._expire_library_list_entry_focus()
+            return mount_all(canvas, *args, **kwargs)
+
+        monkeypatch.setattr(LibraryNotesCanvas, "mount_all", expire_before_remount)
+
     land = screen._focus_library_list_entry_if_current
 
     def expire_then_land(generation: int) -> None:
@@ -578,7 +602,7 @@ def _schedule_conflict_refresh_expiry(
             if (
                 not rows
                 or library_screen_module._library_entry_target_replaced(rows.first())
-                or (order == "partial-page" and not rows.first().region.area)
+                or (partial_page and not rows.first().region.area)
                 or folder is None
                 or folder.folder_version != refreshed_version
             ):
@@ -605,10 +629,11 @@ def _schedule_conflict_refresh_expiry(
         (True, "before-row"),
         (True, "retiring-row"),
         (True, "partial-page"),
+        (True, "prune-gap"),
     ],
     ids=[
         "canvas", "shell", "shell-at-entry-expiry", "shell-retiring-row",
-        "shell-partial-page",
+        "shell-partial-page", "shell-pruned-children",
     ],
 )
 async def test_a_genuine_conflict_offers_a_working_refresh(
@@ -758,7 +783,7 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             rows = list(screen.query(".library-notes-row"))
             return rows[0] if rows else None
 
-        if expiry_order == "partial-page":
+        if expiry_order in {"partial-page", "prune-gap"}:
             await _wait(
                 pilot,
                 lambda: (row := first_note_row()) is not None
@@ -779,8 +804,10 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             ),
         )
         expected_deliveries = ["entry"] if expiry_order else []
-        if expiry_order == "partial-page":
+        if expiry_order in {"partial-page", "prune-gap"}:
             expected_deliveries.append("folder accepted")
+        if expiry_order == "prune-gap":
+            expected_deliveries.append("children removed")
         assert expiry_deliveries == expected_deliveries
         landed = screen.focused
         # And a real key still works on the recomposed screen: Tab moves on.
