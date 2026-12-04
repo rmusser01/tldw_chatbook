@@ -27643,3 +27643,26 @@ SQLite: pass `private_sqlite=True` (bounded private copies, the existing
 `_DiscoveryScope` mode) and re-plan with the same choices afterwards, refusing a
 plan that changed in anything but its fingerprint. To check, diff
 `_observed(path)` for every `_paths(plan)` entry before and after the new step.
+
+## A Review-time copy of a later check drifts on inputs fresh-profile fixtures never have (TASK-34100.16.1.3 review r1, 2026-12-03)
+
+**Incident.** Replace's Review gained a credential pass that predicts the
+codes the safety copy reports after its journal. The safety copy rejects any
+acknowledged set that is not exactly equal, so the two have to agree. Review
+rebuilt the safety copy's list of originals from the plan by hand and left
+out one input: the target folders a Replace keeps in place. Files beneath
+those folders lost their folder-relative metadata, and two metadata-dependent
+branches of the credential pass changed their answer: a legacy retrieval
+definition read as unsupported, and a skills `trust/` file lost its
+disclosure. Every test passed, and so did the live run, because a fresh
+profile has no file inside such a folder. A reviewer's probe with one
+`rag_profiles/custom_profiles.json` reproduced `recovery_required`.
+
+**What to do.** When one stage predicts another, call the later stage's own
+selection function and feed it the earlier stage's inputs (here
+`replacement._rollback_original_selection`). Do not re-derive the selection
+by reading it. Then test the prediction on a profile that holds data in every
+kind of input the selection distinguishes. The check that proves the
+prediction is end to end: acknowledge exactly what was predicted and require
+the later stage to pass. That is stronger than comparing two lists you built
+yourself.
