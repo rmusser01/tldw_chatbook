@@ -15,7 +15,7 @@ references:
 - qa/perf-structural-audit-2026-09-27/appendix-issues-by-pr.md
 assignee:
 - '@codex'
-updated_date: 2026-12-03 21:15
+updated_date: 2026-12-04 02:49
 ---
 
 ## Description
@@ -58,6 +58,8 @@ Reason: reusing physical workers and moving MCP admission across threads change 
 ADR-373 documents worker and connection ownership. ADR-374 documents MCP admission ownership. Apply this complete record after the supporting parser, history and MCP changes.
 
 The original description also mentions catalog-prefix measurement. ADR-104 and completed TASK-15261 govern provider-visible costing and the 10%-of-context early-stop rule. The default plain-chat surface starts with three tools and permits user-configured additions. For fully fitting 16, 32 and 64-tool probes, measurement received 136, 528 and 2,080 schema entries in total. A ceiling of five stopped a 64-tool probe on its sixth item. Six existing contract tests passed. The fully fitting path retains quadratic work. TASK-31212 tracks a separate small-context fallback concern. [ADR-104](../decisions/104-token-budgeted-agent-tool-disclosure.md) and [PR #2241](https://github.com/rmusser01/tldw_chatbook/pull/2241)
+
+The #3919 smoke run exposed four size checks that were already failing on dev. First-parent comparisons attributed the three increases to #3918, #3871 and #3886. Those module limits now match the measured protected changes. Sharing the authenticated snapshot reader reduced the Personal Context module from 5,003 to 4,990 lines. All 215 size checks, 203 encrypted profile cases, 77 history, search and Notes cases, and 21 native worker checks passed on the repair.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
