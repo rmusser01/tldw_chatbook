@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from collections.abc import Awaitable, Mapping, Sequence
 from pathlib import Path
 
@@ -109,7 +110,7 @@ async def test_a_new_untracked_file_shows_its_whole_text(tmp_path) -> None:
         assert "+first line" in diff.text and "+second line" in diff.text
         assert "b/new.md" in diff.text
         latin = await service.start_diff(binding, (2,), staged=False)
-        assert "+caf�" in latin.text
+        assert "+caf\N{REPLACEMENT CHARACTER}" in latin.text
     finally:
         await service.shutdown()
 
@@ -314,7 +315,7 @@ async def test_control_character_and_unicode_names_show_their_own_diff(tmp_path)
     TASK-38463): ``ls-files -z`` proves the stored bytes."""
     repository = _disposable_repository(tmp_path)
     control = "line\nbreak\tname.md"
-    unicode = "snowman \N{SNOWMAN} 日本.md"
+    unicode = "snowman \N{SNOWMAN} \N{CJK UNIFIED IDEOGRAPH-65E5}\N{CJK UNIFIED IDEOGRAPH-672C}.md"
     for name in (control, unicode):
         (repository.path / name).write_text("old\n", encoding="utf-8")
         repository.run("add", "--", name)
@@ -501,7 +502,7 @@ async def test_a_binary_file_is_named_not_painted(tmp_path) -> None:
     assert tracked.state == "ready"
     assert "Binary files a/blob.md and b/blob.md differ" in tracked.text
     assert untracked.state == "ready"
-    assert "New file b/fresh.md — binary, not shown." in untracked.text
+    assert "New file b/fresh.md \N{EM DASH} binary, not shown." in untracked.text
     assert "\x00" not in tracked.text + untracked.text
 
 
@@ -620,6 +621,7 @@ class _TimedOutDiffRunner:
         stdin: bytes | None = None,
         timeout: float | None = None,
         stdout_limit: int | None = None,
+        stderr_limit: int | None = None,
     ) -> GitCommandResult:
         if "diff" in argv:
             self.diff_limits.append(stdout_limit)
@@ -697,3 +699,359 @@ async def test_status_still_runs_on_a_runner_without_stdout_limit(tmp_path) -> N
         await service.shutdown()
     assert status.state == "ready", status
     assert runner.calls, "the recording runner saw no git call"
+
+
+# --- Fix round 1 (TASK-34000.30 N-36 security review) -----------------------
+
+
+class _SpyRunner:
+    """The real runner, recording the limits each ``git diff`` child got."""
+
+    def __init__(self) -> None:
+        self.delegate = AsyncGitProcessRunner()
+        self.diff_limits: list[tuple[int | None, int | None]] = []
+        self.diff_environments: list[dict[str, str]] = []
+
+    async def run(
+        self,
+        argv: Sequence[str | bytes],
+        *,
+        cwd: str,
+        environment: Mapping[str, str],
+        stdin: bytes | None = None,
+        timeout: float | None = None,
+        stdout_limit: int | None = None,
+        stderr_limit: int | None = None,
+    ) -> GitCommandResult:
+        if "diff" in argv:
+            self.diff_limits.append((stdout_limit, stderr_limit))
+            self.diff_environments.append(dict(environment))
+        return await self.delegate.run(
+            argv,
+            cwd=cwd,
+            environment=environment,
+            stdin=stdin,
+            timeout=timeout,
+            stdout_limit=stdout_limit,
+            stderr_limit=stderr_limit,
+        )
+
+    def shutdown(self) -> Awaitable[bool]:
+        return self.delegate.shutdown()
+
+
+def _index_fingerprint(repository) -> tuple[int, int, bytes]:
+    index = repository.path / ".git" / "index"
+    facts = index.stat()
+    return facts.st_ino, facts.st_mtime_ns, index.read_bytes()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX hooks")
+async def test_an_unstaged_diff_never_writes_the_index_or_runs_its_hook(
+    tmp_path,
+) -> None:
+    """I-1 (AC#7 "read-only"): ``git diff`` refreshes a stat-dirty entry
+    whose bytes are unchanged -- it takes ``index.lock``, rewrites
+    ``.git/index`` and runs ``post-index-change`` -- unless
+    ``diff.autoRefreshIndex`` is off. ``GIT_OPTIONAL_LOCKS=0`` does not stop
+    it. The index must stay byte- and stat-identical and the hook silent."""
+    repository = _disposable_repository(tmp_path)
+    (repository.path / "b.md").write_text("b one\n", encoding="utf-8")
+    repository.run("add", "--", "b.md")
+    repository.run("commit", "-m", "b")
+    hook, marker = _driver(tmp_path, "post-index-change")
+    hooks = repository.path / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "post-index-change").write_text(hook.read_text(), encoding="utf-8")
+    (hooks / "post-index-change").chmod(0o755)
+    # tracked.md: same bytes, newer mtime (stat-dirty only); b.md: a real edit.
+    tracked = repository.path / "tracked.md"
+    later = tracked.stat().st_mtime_ns + 5_000_000_000
+    os.utime(tracked, ns=(later, later))
+    (repository.path / "b.md").write_text("b two, longer\n", encoding="utf-8")
+    before = _index_fingerprint(repository)
+    binding, service = await _trusted(
+        repository,
+        _change(1, "modified", "tracked.md"),
+        _change(2, "modified", "b.md"),
+    )
+    try:
+        diff = await service.start_diff(binding, (1, 2), staged=False)
+    finally:
+        await service.shutdown()
+    assert diff.state == "ready", diff
+    assert "+b two, longer" in diff.text and "a/tracked.md" not in diff.text
+    index_unchanged = _index_fingerprint(repository) == before
+    hook_ran = marker.exists()
+    assert (index_unchanged, hook_ran) == (True, False), (
+        "a read-only diff rewrote .git/index or ran post-index-change"
+    )
+
+
+async def _partial_clone(tmp_path):
+    """A ``blob:none`` clone of a ``file://`` origin whose configured
+    ``remote.origin.uploadpack`` leaves a marker if any transport runs."""
+    from Tests.Notes.test_file_notes_git_integration import _Repository
+
+    origin = _disposable_repository(tmp_path, name="origin")
+    origin.run("config", "--local", "uploadpack.allowFilter", "true")
+    origin.run("config", "--local", "uploadpack.allowAnySHA1InWant", "true")
+    clone_path = tmp_path / "clone"
+    origin.run(
+        "-c",
+        "protocol.file.allow=always",
+        "clone",
+        "-q",
+        "--filter=blob:none",
+        "--no-checkout",
+        f"file://{origin.path}",
+        str(clone_path),
+        cwd=tmp_path,
+    )
+    clone = _Repository(
+        git=origin.git,
+        path=clone_path,
+        environment=origin.environment,
+        service_environment=origin.service_environment,
+    )
+    marker = tmp_path / "uploadpack-ran"
+    uploadpack = tmp_path / "uploadpack.sh"
+    uploadpack.write_text(
+        f"#!/bin/sh\ntouch '{marker}'\nexec git-upload-pack \"$@\"\n", encoding="utf-8"
+    )
+    uploadpack.chmod(0o755)
+    clone.run("config", "--local", "remote.origin.uploadpack", str(uploadpack))
+    clone.run("read-tree", "HEAD")
+    return clone, marker
+
+
+def _missing_objects(repository) -> set[str]:
+    listed = repository.run("rev-list", "--objects", "--missing=print", "HEAD")
+    return {
+        line for line in listed.stdout.decode().splitlines() if line.startswith("?")
+    }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX transport script")
+async def test_a_partial_clone_never_fetches_or_runs_its_transport(tmp_path) -> None:
+    """I-2 (AC#7 "read-only"): a diff that needs a blob the partial clone
+    lacks must not lazy-fetch it -- no network, no new objects, and no
+    repo-configured transport command (here ``remote.origin.uploadpack``),
+    staged or unstaged. It ends as a clear ``error``, never a crash."""
+    clone, marker = await _partial_clone(tmp_path)
+    missing = _missing_objects(clone)
+    assert missing, "the clone was expected to lack the tracked blob"
+    (clone.path / "tracked.md").write_text("edited, longer\n", encoding="utf-8")
+    binding, service = await _trusted(clone, _change(1, "modified", "tracked.md"))
+    try:
+        unstaged = await service.start_diff(binding, (1,), staged=False)
+        new_blob = clone.run(
+            "hash-object", "-w", "--", "tracked.md"
+        ).stdout.decode().strip()
+        clone.run("update-index", "--cacheinfo", f"100644,{new_blob},tracked.md")
+        staged = await service.start_diff(binding, (1,), staged=True)
+    finally:
+        await service.shutdown()
+    observed = {
+        "states": (unstaged.state, staged.state),
+        "transport ran": marker.exists(),
+        "objects fetched": _missing_objects(clone) != missing,
+    }
+    assert observed == {
+        "states": ("error", "error"),
+        "transport ran": False,
+        "objects fetched": False,
+    }
+    assert unstaged.message and staged.message
+
+
+async def test_terminal_controls_in_content_and_names_are_made_visible(
+    tmp_path,
+) -> None:
+    """I-3: ESC/OSC/CSI, C1, U+2028 and bidi controls in a note's content,
+    staged and unstaged and in a new file, reach ``SessionGitDiff.text`` only
+    as visible escapes; a name holding U+2028 or NEL cannot paint a forged
+    ``+++`` or ``-`` line once a view splits the text into lines."""
+    repository = _disposable_repository(tmp_path)
+    hostile = "pwn \x1b]52;c;Zm9v\x07 \x1b[2J c1 \x9b ls \N{LINE SEPARATOR} rlo \N{RIGHT-TO-LEFT OVERRIDE}!\n"
+    forged = ["x\N{LINE SEPARATOR}+++ forged.md", "y\x85-forged line.md"]
+    for name in forged:
+        (repository.path / name).write_text("old\n", encoding="utf-8")
+        repository.run("add", "--", name)
+    repository.run("commit", "-m", "names")
+    (repository.path / "tracked.md").write_text(hostile, encoding="utf-8")
+    for name in forged:
+        (repository.path / name).write_text("new\n", encoding="utf-8")
+    (repository.path / "fresh.md").write_text(hostile, encoding="utf-8")
+    binding, service = await _trusted(
+        repository,
+        _change(1, "modified", "tracked.md"),
+        _change(2, "modified", forged[0]),
+        _change(3, "modified", forged[1]),
+        _change(4, "created", "fresh.md"),
+    )
+    try:
+        diffs = [
+            await service.start_diff(binding, (1, 2, 3, 4), staged=False),
+        ]
+        repository.run("add", "--", "tracked.md", *forged)
+        diffs.append(await service.start_diff(binding, (1, 2, 3), staged=True))
+    finally:
+        await service.shutdown()
+    for diff in diffs:
+        assert diff.state == "ready", diff
+        dangerous = {
+            character
+            for character in diff.text
+            if ord(character) < 0x20 and character not in "\t\n"
+            or 0x7F <= ord(character) <= 0x9F
+            or character in "\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}\N{LEFT-TO-RIGHT EMBEDDING}\N{RIGHT-TO-LEFT EMBEDDING}\N{POP DIRECTIONAL FORMATTING}\N{LEFT-TO-RIGHT OVERRIDE}\N{RIGHT-TO-LEFT OVERRIDE}"
+        }
+        assert not dangerous, (dangerous, diff.text)
+        assert r"\x1b]52;c;Zm9v\x07" in diff.text and r"\x1b[2J" in diff.text
+        assert r"\x9b" in diff.text and "\\u2028" in diff.text and "\\u202e" in diff.text
+        assert "x\\u2028+++ forged.md" in diff.text
+        assert r"y\x85-forged line.md" in diff.text
+        for line in diff.text.splitlines():
+            assert not line.startswith(("+++ forged", "-forged")), line
+    assert "New file, not tracked by Git yet: b/fresh.md" in diffs[0].text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell filter")
+async def test_a_failing_git_after_overflowing_output_is_an_error(tmp_path) -> None:
+    """M1: any non-zero exit is an error. Here a required clean filter fails
+    on the second path after Git printed >2 MB for the first; the brief's
+    "non-zero but overflowed" exemption showed that as a shortened diff."""
+    repository = _disposable_repository(tmp_path)
+    big = repository.path / "a-big.md"
+    big.write_bytes(b"".join(b"old %07d\n" % index for index in range(100_000)))
+    (repository.path / "z-fail.md").write_text("z old\n", encoding="utf-8")
+    # Backdate both, so the index never holds them as racily clean (a racy
+    # entry is smudged to size 0, and Git then runs the filter -- and dies --
+    # while comparing stat data, before it prints anything).
+    past = time.time_ns() - 100_000_000_000
+    for name in ("a-big.md", "z-fail.md"):
+        os.utime(repository.path / name, ns=(past, past))
+    repository.run("add", "--", "a-big.md", "z-fail.md")
+    repository.run("commit", "-m", "two")
+    (repository.path / ".gitattributes").write_text(
+        "z-fail.md filter=boom\n", encoding="utf-8"
+    )
+    repository.run("add", "--", ".gitattributes")
+    repository.run("commit", "-m", "attributes")
+    repository.run("config", "--local", "filter.boom.clean", "false")
+    repository.run("config", "--local", "filter.boom.required", "true")
+    big.write_bytes(b"".join(b"new %07d\n" % index for index in range(100_000)))
+    # A size change, so Git flags it by stat and runs the filter while printing.
+    (repository.path / "z-fail.md").write_text("z newer and longer\n", encoding="utf-8")
+    binding, service = await _trusted(
+        repository,
+        _change(1, "modified", "a-big.md"),
+        _change(2, "modified", "z-fail.md"),
+    )
+    try:
+        diff = await service.start_diff(binding, (1, 2), staged=False)
+    finally:
+        await service.shutdown()
+    assert diff.state == "error", (diff.state, diff.shortened, diff.text[:80])
+    assert diff.text == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell filter")
+async def test_a_noisy_filter_is_bounded_and_not_read_as_a_shortened_diff(
+    tmp_path,
+) -> None:
+    """M4: the diff child's stderr is capped too. The runner folds a stderr
+    overflow into ``output_overflow``; that must not mark a complete diff
+    "shortened" (only a stdout overflow does)."""
+    from tldw_chatbook.Notes.file_notes_git_diff import DIFF_STDOUT_LIMIT_BYTES
+    from tldw_chatbook.Notes.file_notes_git_service import (
+        DEFAULT_GIT_STDERR_LIMIT_BYTES,
+    )
+
+    repository = _disposable_repository(tmp_path)
+    noisy = tmp_path / "noisy.sh"
+    noisy.write_text(
+        "#!/bin/sh\nhead -c 1000000 /dev/zero | tr '\\0' 'n' >&2\ncat\n",
+        encoding="utf-8",
+    )
+    noisy.chmod(0o755)
+    (repository.path / ".gitattributes").write_text(
+        "tracked.md filter=noisy\n", encoding="utf-8"
+    )
+    repository.run("add", "--", ".gitattributes")
+    repository.run("commit", "-m", "attributes")
+    repository.run("config", "--local", "filter.noisy.clean", str(noisy))
+    (repository.path / "tracked.md").write_text("edited, longer\n", encoding="utf-8")
+    owner = FileNotesSessionOwner()
+    binding = owner.select_root(repository.path)
+    assert owner.record_change(binding, _change(1, "modified", "tracked.md").change)
+    runner = _SpyRunner()
+    service = FileNotesGitService(
+        owner,
+        runner=runner,
+        git_executable=repository.git,
+        environment=repository.service_environment,
+    )
+    try:
+        discovery = await service.discover(binding)
+        assert discovery.repository is not None
+        assert owner.publish_trust(binding, discovery.repository)
+        diff = await service.start_diff(binding, (1,), staged=False)
+    finally:
+        await service.shutdown()
+    assert runner.diff_limits == [
+        (DIFF_STDOUT_LIMIT_BYTES, DEFAULT_GIT_STDERR_LIMIT_BYTES)
+    ]
+    assert diff.state == "ready" and "+edited, longer" in diff.text
+    assert not diff.shortened, "a stderr overflow was read as a shortened diff"
+    environment = runner.diff_environments[0]
+    assert environment.get("GIT_NO_LAZY_FETCH") == "1"
+    assert environment.get("GIT_ALLOW_PROTOCOL") == ""
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS precomposes argv")
+async def test_an_nfd_name_tracked_as_nfc_is_not_a_new_file(tmp_path) -> None:
+    """M3: under the macOS default ``core.precomposeunicode=true``,
+    ``ls-files -z -- <NFD>`` answers with the NFC index bytes. A tracked,
+    edited note whose session path is NFD shows Git's diff only, never an
+    extra "New file" chunk of its whole text (lesson TASK-38463: the stored
+    bytes are checked with ``ls-files -z``)."""
+    import unicodedata
+
+    repository = _disposable_repository(tmp_path)
+    nfd = unicodedata.normalize("NFD", "caf\xe9.md")
+    nfc = unicodedata.normalize("NFC", nfd)
+    assert nfd != nfc
+    (repository.path / nfd).write_text("old\n", encoding="utf-8")
+    repository.run("add", "--", nfd)
+    repository.run("commit", "-m", "accented")
+    stored = set(repository.run("ls-files", "-z").stdout.split(b"\0"))
+    assert os.fsencode(nfc) in stored and os.fsencode(nfd) not in stored
+    (repository.path / nfd).write_text("new\n", encoding="utf-8")
+    binding, service = await _trusted(repository, _change(1, "modified", nfd))
+    try:
+        diff = await service.start_diff(binding, (1,), staged=False)
+    finally:
+        await service.shutdown()
+    assert diff.state == "ready", diff
+    assert "-old" in diff.text and "+new" in diff.text
+    assert "New file" not in diff.text, diff.text
+
+
+async def test_git_missing_after_trust_reads_as_unavailable(tmp_path) -> None:
+    """M6: no ``RuntimeError("Git is not installed")`` escapes the task, and
+    the copy names the cause instead of "the repository changed" (which
+    also cleared trust)."""
+    repository = _disposable_repository(tmp_path)
+    (repository.path / "tracked.md").write_text("edited\n", encoding="utf-8")
+    binding, service = await _trusted(repository, _change(1, "modified", "tracked.md"))
+    try:
+        service._git_executable = None
+        diff = await service.start_diff(binding, (1,), staged=False)
+        trusted = service._owner.snapshot(binding).trusted_repository
+    finally:
+        await service.shutdown()
+    assert diff.state == "unavailable", diff
+    assert diff.message and "Git is not installed" in diff.message
+    assert trusted is not None

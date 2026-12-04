@@ -1504,7 +1504,11 @@ _BUDGETS: dict[str, int] = {
     # contort code; rebased onto dev 9fc2b5ae5b): the read-only Session Git
     # diff admission and runner (start_diff, _run_diff, _read_session_diff,
     # the stdout_limit seam on _run_status_command): 11404 -> 11622 (measured).
-    "tldw_chatbook/Notes/file_notes_git_service.py": 11622,
+    # 2026-12-03, TASK-34000.30 N-36 security review fix round 1 (owner
+    # decision: expand limits, don't contort code): stderr cap and extra
+    # environment on _run_status_command, any non-zero exit an error, stdout
+    # vs stderr overflow, Git-missing check: 11622 -> 11658 (measured).
+    "tldw_chatbook/Notes/file_notes_git_service.py": 11658,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
     # TASK-36950.3/.4, 2026-11-13: _run_one's fleet and run-log tool closures

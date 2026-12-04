@@ -9303,18 +9303,27 @@ class FileNotesGitService:
         argv: Sequence[GitArg],
         *,
         stdout_limit: int | None = None,
+        stderr_limit: int | None = None,
+        extra_environment: Mapping[str, str] | None = None,
     ) -> GitCommandResult:
-        # TASK-34000.30 (pre-flight R2): forwarded only when set; the suite's
-        # fake runners take no ``stdout_limit`` keyword.
-        limits = {} if stdout_limit is None else {"stdout_limit": stdout_limit}
+        # TASK-34000.30 (pre-flight R2): limits are forwarded only when set;
+        # the suite's fake runners take no ``stdout_limit``/``stderr_limit``.
+        limits = {
+            name: limit
+            for name, limit in (
+                ("stdout_limit", stdout_limit),
+                ("stderr_limit", stderr_limit),
+            )
+            if limit is not None
+        }
+        environment = build_git_environment(self._environment, for_status=True)
+        if extra_environment:
+            environment.update(extra_environment)
         try:
             result = await self._runner.run(
                 argv,
                 cwd=repository.worktree_root,
-                environment=build_git_environment(
-                    self._environment,
-                    for_status=True,
-                ),
+                environment=environment,
                 timeout=self._status_timeout,
                 **limits,
             )
@@ -9382,14 +9391,25 @@ class FileNotesGitService:
         drains wait for the whole read rather than slipping in between.
         """
         from tldw_chatbook.Notes.file_notes_git_diff import (
+            DIFF_ENVIRONMENT,
             DIFF_STDOUT_LIMIT_BYTES,
             SessionGitDiff,
             bounded_session_diff,
             build_diff_argv,
             build_tracked_paths_argv,
+            listed_by_git,
             untracked_file_diff,
         )
 
+        # Checked first: revalidation without Git would clear trust and blame
+        # the repository (review M6).
+        git = self._git_executable
+        if git is None:
+            return SessionGitDiff(
+                staged,
+                "unavailable",
+                message="Git is not installed. Install it, then refresh.",
+            )
         if self._owner.snapshot(
             binding
         ).trusted_repository != repository or not await self.revalidate_repository(
@@ -9430,32 +9450,42 @@ class FileNotesGitService:
         repository_paths = tuple(dict.fromkeys(os.fsencode(path) for path in paths))
         if not repository_paths:
             return SessionGitDiff(staged, "empty")
-        git = self._git_executable_or_raise()
+        # Both streams are capped; no lazy fetch and no transport (I-2).
         result = await self._run_status_command(
             repository,
             build_diff_argv(git, repository_paths, staged=staged),
             stdout_limit=DIFF_STDOUT_LIMIT_BYTES,
+            stderr_limit=DEFAULT_GIT_STDERR_LIMIT_BYTES,
+            extra_environment=DIFF_ENVIRONMENT,
         )
-        # A child stopped at the timeout printed only part of the diff: an
-        # error, never a "shortened" diff. Past the cap, the runner drains
-        # and drops the rest, so an overflowing child still exits cleanly.
-        if (
-            result.timed_out
-            or result.termination_uncertain
-            or (result.returncode != 0 and not result.output_overflow)
-        ):
+        # Any non-zero exit is an error, overflowed or not (review M1): past
+        # the cap the runner drains and drops the rest, so a healthy child
+        # still exits 0, and ``git diff`` exits 0 with changes. A child
+        # stopped at the timeout printed only part of the diff: also an error.
+        if result.timed_out or result.termination_uncertain or result.returncode != 0:
             return SessionGitDiff(
                 staged,
                 "error",
                 message="Git could not produce this diff. Refresh, then try again.",
             )
         chunks: list[bytes | str] = [result.stdout]
-        overflow = result.output_overflow
+        # The runner folds a stderr overflow into the same flag; only stdout
+        # filling its cap means the diff itself was cut (review M4).
+        overflow = _stdout_overflowed(result, DIFF_STDOUT_LIMIT_BYTES)
         if not staged:
             tracked = await self._run_status_command(
-                repository, build_tracked_paths_argv(git, repository_paths)
+                repository,
+                build_tracked_paths_argv(git, repository_paths),
+                stdout_limit=DIFF_STDOUT_LIMIT_BYTES,
+                stderr_limit=DEFAULT_GIT_STDERR_LIMIT_BYTES,
+                extra_environment=DIFF_ENVIRONMENT,
             )
-            if not _command_succeeded(tracked):
+            if (
+                tracked.returncode != 0
+                or tracked.timed_out
+                or tracked.termination_uncertain
+                or _stdout_overflowed(tracked, DIFF_STDOUT_LIMIT_BYTES)
+            ):
                 return SessionGitDiff(
                     staged,
                     "error",
@@ -9467,7 +9497,7 @@ class FileNotesGitService:
             # Git's own cap, so many new files stay bounded too.
             retained = len(result.stdout)
             for raw_path in repository_paths:
-                if raw_path in listed:
+                if listed_by_git(raw_path, listed):
                     continue
                 if retained >= DIFF_STDOUT_LIMIT_BYTES:
                     overflow = True
@@ -10828,6 +10858,12 @@ def _map_session_endpoint(
             return None, "Non-regular endpoints are unsupported"
 
     return candidate.relative_to(worktree_root).as_posix(), None
+
+
+def _stdout_overflowed(result: GitCommandResult, limit: int) -> bool:
+    """Whether stdout itself hit ``limit`` (the runner fills it to the cap),
+    as opposed to a stderr overflow folded into the same flag."""
+    return result.output_overflow and len(result.stdout) >= limit
 
 
 def _command_succeeded(result: GitCommandResult) -> bool:
