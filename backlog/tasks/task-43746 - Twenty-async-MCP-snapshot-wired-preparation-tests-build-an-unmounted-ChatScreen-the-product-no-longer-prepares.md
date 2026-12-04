@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:53'
-updated_date: '2026-12-03 18:44'
+updated_date: '2026-12-04 07:05'
 labels:
 - follow-up
 - tests
@@ -75,3 +75,5 @@ Files: Tests/Chat/test_console_async_mcp_snapshot.py, Tests/UI/test_console_fall
 **Review round 1.** A1: the drift cases moved to the unpressed route left 077e5bfa09's pressed rule without a pin on the mounted route (`Tests/UI/test_console_fallback_pressed_draft.py` is red on dev, TASK-42240). `test_actual_wired_pressed_send_keeps_its_capture_and_the_edit[edit|edit_away_and_back]` pins it: the turn is accepted with the captured text, and the edit stays in the composer and the store. With both pressed exemptions in `_prepare_console_turn_to_runtime` removed (the reviewer's M1), both cases are red (`RecoveryRequired: console_snapshot_owner_changed`). A5: the file's extra EOF newline is gone.
 
 **After review round 1** (two pressed tests added, 63 tests, rebased onto dev f566302143): 379.9 s serially with the lane flags at load 23-29. Three of its slowest mounted tests timed back to back with and without TASK-43755's hold: 19.1/20.6 s with, 18.3 s without, so the rise is load and the two new mounted tests (18.6 s together).
+
+**Review round 2 (r31 mcpsend fix 2).** `_worker_entered` (Tests/MCP/test_external_catalog_worker_ownership.py) waited a fixed 4 s for the probe's entered signal; the probe traces every call, so under load the wait ran out by under 10 ms in five different nodes (Lens B: red once in each of three `-n 2` rounds and two serial runs). It now guards a hang (30 s), keeping every behaviour assertion; every caller shares the helper. The shared `_wait_for_production_console_ready` had three 10 s waits (one failed `[attachment]` setup in run 5 of the soak); they are 30 s, as its own settle loop already was (TASK-41530). Soak at `-n 2`, load 13-32: the async MCP file with the ownership file 4 of 4 green before that last helper fix, then the changed files together 3 of 3 (309 passed, 1 xfailed) after it. The sandboxed lane comment now carries the re-projection (base 152.9/190.1 s, head 470.9/305.0 s serially, about 21.7-24.6 of 35 min); the mounted tests' setup cost was not cut.

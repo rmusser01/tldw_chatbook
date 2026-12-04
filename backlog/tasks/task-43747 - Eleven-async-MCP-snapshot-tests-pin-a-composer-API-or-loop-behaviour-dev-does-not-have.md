@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:53'
-updated_date: '2026-12-03 18:44'
+updated_date: '2026-12-04 07:05'
 labels:
 - follow-up
 - tests
@@ -72,3 +72,5 @@ Verdicts, by item (evidence: `--runxfail` tracebacks on dev 6b4da075a2 at `-n 2`
 - `test_actual_queued_capture_rejects_replaced_controller_before_queue_or_draft_commit`: the unmounted fixture of TASK-43746 (`_worker_entered` never saw a native read). On the mounted fixture it passes unchanged.
 
 All strict xfails naming TASK-43747 are gone. File: Tests/Chat/test_console_async_mcp_snapshot.py.
+
+**Review round 2.** `Tests/UI/test_console_runtime_ownership.py` waits of 5 s (and one 10 s) in `native_acceptance_consumes_only_open_target_revision`, `cold_native_start_commits_both_receipts` and `accepted_agent_chat_start_has_visible_stop_in_mounted_target` are 30 s condition waits (they failed at load in 2 of 3 `-n 2` rounds at head, 1 of 2 at base); assertions unchanged. The file passed 3 of 3 at `-n 2` with the other changed files.

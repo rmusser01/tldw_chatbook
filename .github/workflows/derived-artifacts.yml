@@ -1485,8 +1485,11 @@ jobs:
       # TASK-42656 (round 30 review): the async MCP snapshot file (sandboxed,
       # 63 tests, 242-380 s serially at load 17-29 since TASK-43746 mounted 25 on
       # the Console (round 31); no xfails) moved here from architecture-guards, last among
-      # the sandboxed targets. Projected at this profile's slowest speed
-      # (x1.374): about 20.0 + 2.4 = 22.4 of 35 min.
+      # the sandboxed targets. Round 31 re-projection: this profile took
+      # 16.2-18.2 min on the 12-01..12-03 nightlies (TASK-43740's notes). The
+      # file alone, serial with these flags back to back: base f566302143
+      # 152.9 s / 190.1 s, head 470.9 s (1 red) / 305.0 s, so +152-281 s
+      # locally; at x1.374 that is +3.5-6.4 min, about 21.7-24.6 of 35 min.
       # TASK-43750 (round 31): the four Tests/DB targets are bootstrap_profile
       # by the conftest's directory rule, so they run after the sandboxed
       # targets, before the trace-recovery file.

@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:53'
-updated_date: '2026-12-03 18:44'
+updated_date: '2026-12-04 07:05'
 labels:
 - follow-up
 - tests
@@ -81,3 +81,5 @@ All xfail marks naming this task are gone. Files: Tests/UI/test_console_send_dra
 **Commits (round 31 review, B6).** The first commit carries TASK-43746, 43747 and 43748 together; the coordinator decided not to split it, because the three share `wired_case` and the same files, so per-task commits would not each be green.
 
 **Review round 1, A4.** The default-send file's docstring names the `writable` case's explicit light set and the `held_check` case.
+
+**Review round 2.** `test_refusal_recovery_restore_never_overwrites_another_visible_owner` went red once with `CancelledError` in Textual's `_prune` -> `gather(*children._task)` after its body passed (the test leaves the visible chat switched to B and exits at once). It now lets that widget swap settle (`pilot.pause()` and the composer selector) before shutdown. Not reproduced locally (0 of 5 serial runs red before the change), so the cause is the traceback's, not a measured race; it passed 3 of 3 at `-n 2` in the full set. `held_check` (default-send capture) waits for the product's hold to be entered instead of `sleep(1.5)` (see TASK-43755).
