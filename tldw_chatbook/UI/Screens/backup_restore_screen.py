@@ -2139,9 +2139,13 @@ class BackupRestoreScreen(Screen):
         review's do; ticks survive a Review that finds the same credentials.
         """
         codes = credentials.codes
-        if codes and codes == self._reviewed_restore_codes == self._restore_review_codes_seen:
-            return
         area = self.query_one("#backup-restore-credential-review", Vertical)
+        if (
+            codes
+            and codes == self._reviewed_restore_codes == self._restore_review_codes_seen
+            and self._reviewed_restore_boxes(area) == codes
+        ):
+            return
         if not codes:
             if (
                 self._reviewed_restore_codes
@@ -2152,7 +2156,12 @@ class BackupRestoreScreen(Screen):
                 self._restore_review_codes_seen = ()
             self._reviewed_restore_codes = ()
             return
-        self._reviewed_restore_codes = self._restore_review_codes_seen = codes
+        # Review r2 (cr2-F1): the codes are recorded only once their boxes are
+        # mounted. Recorded before the await below, a revision bump during it
+        # (a rollback-password keystroke, or a second Review) left the area
+        # empty with the codes kept, and every later Review returned early:
+        # nothing to tick, Start held for good.
+        self._reviewed_restore_codes = self._restore_review_codes_seen = ()
         await area.remove_children()
         if not self.is_mounted or revision != self._revision:
             return
@@ -2183,6 +2192,15 @@ class BackupRestoreScreen(Screen):
                 for row in listed
             )
         await area.mount(*widgets)
+        if self.is_mounted and area.display and self._reviewed_restore_boxes(area) == codes:
+            self._reviewed_restore_codes = self._restore_review_codes_seen = codes
+
+    @staticmethod
+    def _reviewed_restore_boxes(area):
+        """The codes whose acknowledgement boxes are mounted, in order."""
+        return tuple(
+            box.name for box in area.query(".backup-acknowledge-restore-credential")
+        )
 
     async def _show_restore_credential_review(
         self, operation, codes, *, installs_keys=False
