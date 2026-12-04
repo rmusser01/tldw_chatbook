@@ -783,6 +783,11 @@ class ConsoleProviderStreamSignals:
     provider_dispatch_callback: Callable[[], None] | None = field(
         default=None, repr=False, kw_only=True
     )
+    # The agent bridge's primary calls pass it to the gateway until one runs
+    # it: a Retry response's move to dispatch_started (TASK-33621.209).
+    before_provider_dispatch: Callable[[], Awaitable[None]] | None = field(
+        default=None, repr=False, kw_only=True
+    )
     # Usage for the provider call currently in flight. Key-merged, because a
     # single Anthropic call splits its usage across two SSE chunks
     # (message_start carries the input/cache buckets, message_delta the
@@ -6839,12 +6844,15 @@ class ConsoleProviderGateway:
             if planning._planning_gateway is not self:
                 raise PermissionError("original planning gateway required")
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[_QueueItem] = asyncio.Queue()
         stop_event = threading.Event()
         adapter_entry_gate = _ProviderAdapterEntryGate()
         voice_bounded = dispatch_purpose is ConsoleProviderCallPurpose.VOICE_PROVISIONAL
+        # Include callbacks waiting to enter the event loop in the delivery bound.
+        # Voice releases one item only after its downstream sink resumes.
+        delivery_limit = 1 if voice_bounded else 16
+        queue: asyncio.Queue[_QueueItem] = asyncio.Queue(maxsize=delivery_limit)
         delivery_condition = threading.Condition()
-        delivery_pending = False
+        delivery_pending = 0
         response_lock = threading.Lock()
         retained_response: Any = None
         close_requested = False
@@ -6925,19 +6933,17 @@ class ConsoleProviderGateway:
             return response_close_task
 
         def await_delivery() -> bool:
-            if voice_bounded:
-                with delivery_condition:
-                    delivery_condition.wait_for(
-                        lambda: not delivery_pending or stop_event.is_set()
-                    )
-            return not stop_event.is_set()
+            with delivery_condition:
+                delivery_condition.wait_for(
+                    lambda: delivery_pending < delivery_limit or stop_event.is_set()
+                )
+                return not stop_event.is_set()
 
         def acknowledge_delivery() -> None:
             nonlocal delivery_pending
-            if voice_bounded:
-                with delivery_condition:
-                    delivery_pending = False
-                    delivery_condition.notify_all()
+            with delivery_condition:
+                delivery_pending -= 1
+                delivery_condition.notify()
 
         delivered = False
 
@@ -6946,9 +6952,8 @@ class ConsoleProviderGateway:
             delivered = delivered or item.kind in {"content", "thinking", "tool_calls"}
             if not await_delivery():
                 return
-            if voice_bounded:
-                with delivery_condition:
-                    delivery_pending = True
+            with delivery_condition:
+                delivery_pending += 1
             if stop_event.is_set():
                 return
             with contextlib.suppress(RuntimeError):
@@ -7422,10 +7427,13 @@ class ConsoleProviderGateway:
             and signals.register_provider_work(worker_task, close_response_off_loop)
         )
         answer_noted = False
+        received = False
         try:
             while True:
-                acknowledge_delivery()
+                if received:
+                    acknowledge_delivery()
                 item = await queue.get()
+                received = True
                 if item.kind == "done":
                     if signals is not None:
                         signals.reply_received = True
@@ -7483,8 +7491,6 @@ class ConsoleProviderGateway:
                     yield _ProviderStreamEmission(item.text, synthetic=item.synthetic)
         finally:
             adapter_entry_gate.cancel()
-            stop_event.set()
-            acknowledge_delivery()
             close_completion = close_response_off_loop()
             if planning is not None:
                 cancellation = failure = None

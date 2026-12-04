@@ -75,6 +75,52 @@ def _create_request(value: str = "concise") -> ProfileProposeRequest:
     )
 
 
+def test_context_sends_do_not_authenticate_historical_proposal_bodies(
+    tmp_path, memory_protector, monkeypatch
+):
+    from collections import Counter
+    from tldw_chatbook.Personal_Context.context_service import (
+        ProfileContextRequest,
+        ProfileContextService,
+    )
+
+    repo, service, proposals, manifest, scope = _harness(tmp_path, memory_protector)
+    head = proposals.create(
+        _create_request(),
+        profile_id=manifest.profile_id,
+        scope_id=scope.scope_id,
+        turn_id="1",
+        session_id="1",
+    )
+    terminal = proposals.reject(head.proposal_id)
+    context = ProfileContextService(service, clock=lambda: NOW)
+    request = ProfileContextRequest("hello", 8192)
+    previous = 1
+    counts = []
+    observed = Counter()
+    original = repo._decrypt_row_authenticated
+
+    def counted(row):
+        observed[row["object_type"]] += 1
+        return original(row)
+
+    for total in (1, 16, 64):
+        for index in range(previous, total):
+            repo.commit_synced_proposal(
+                terminal.model_copy(update={"proposal_id": f"history-{index}"})
+            )
+        previous = total
+        observed.clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(repo, "_decrypt_row_authenticated", counted)
+            snapshot = context.build_snapshot(request)
+        assert snapshot.source_version_ids == () and not snapshot.serialized_block
+        counts.append((observed["manifest"], observed["proposal"]))
+        assert len(repo.read_export_snapshot()[3]) == total
+    assert counts[0][0] > 0
+    assert counts == [(counts[0][0], 0)] * len(counts)
+
+
 def test_service_owned_proposal_collaborator_creates_pending_canonical_proposal(
     tmp_path, memory_protector
 ) -> None:

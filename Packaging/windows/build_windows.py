@@ -16,13 +16,25 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from common.version import VERSION, COMPANY_NAME
 
 
-def check_requirements():
-    """Check if all required tools are installed"""
-    tools = {
-        "nuitka": "pip install nuitka",
-        "NSIS": "Download from https://nsis.sourceforge.io/Download",
-    }
+def find_nsis(explicit_path: str | None = None) -> str | None:
+    """Resolve the compiler for the installer, honoring a requested location."""
+    if explicit_path:
+        path = Path(explicit_path).resolve()
+        return str(path) if path.is_file() else None
+    on_path = shutil.which("makensis")
+    if on_path:
+        return on_path
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        directory = os.environ.get(variable)
+        if directory:
+            compiler = Path(directory) / "NSIS" / "makensis.exe"
+            if compiler.is_file():
+                return str(compiler)
+    return None
 
+
+def check_requirements():
+    """Check the runtime and compiler shared by both build formats."""
     # Check Python version
     if sys.version_info < (3, 12):
         print("ERROR: Python 3.12+ is required")
@@ -37,26 +49,7 @@ def check_requirements():
         )
         print("✓ Nuitka found")
     except (subprocess.CalledProcessError, FileNotFoundError):
-        print(f"✗ Nuitka not found. Install with: {tools['nuitka']}")
-        return False
-
-    # Check NSIS
-    nsis_path = shutil.which("makensis")
-    if not nsis_path:
-        # Try common locations
-        common_paths = [
-            r"C:\Program Files\NSIS\makensis.exe",
-            r"C:\Program Files (x86)\NSIS\makensis.exe",
-        ]
-        for path in common_paths:
-            if Path(path).exists():
-                nsis_path = path
-                break
-
-    if nsis_path:
-        print(f"✓ NSIS found at: {nsis_path}")
-    else:
-        print(f"✗ NSIS not found. {tools['NSIS']}")
+        print("✗ Nuitka not found. Install with: pip install nuitka")
         return False
 
     return True
@@ -101,29 +94,11 @@ def build_executables(mode):
     return result.returncode == 0
 
 
-def build_installer(nsis_path=None):
+def build_installer(nsis_path: str):
     """Build the NSIS installer"""
     print("\nBuilding NSIS installer...")
 
     nsi_script = Path(__file__).parent / "installer.nsi"
-
-    # Find makensis
-    if not nsis_path:
-        nsis_path = shutil.which("makensis")
-        if not nsis_path:
-            # Try common locations
-            common_paths = [
-                r"C:\Program Files\NSIS\makensis.exe",
-                r"C:\Program Files (x86)\NSIS\makensis.exe",
-            ]
-            for path in common_paths:
-                if Path(path).exists():
-                    nsis_path = path
-                    break
-
-    if not nsis_path:
-        print("ERROR: makensis not found")
-        return False
 
     # Run NSIS with version and publisher defines
     cmd = [
@@ -205,6 +180,12 @@ def main():
         print("\nBuild failed: Missing requirements")
         sys.exit(1)
 
+    nsis_path = None
+    if not args.portable:
+        nsis_path = find_nsis(args.nsis_path)
+        if not nsis_path:
+            parser.exit(1, "ERROR: NSIS compiler missing. Install makensis or set --nsis-path.\n")
+
     # Prepare assets
     if not create_icon():
         print("\nERROR: Failed to create/find icon file. Build cannot continue.")
@@ -223,7 +204,7 @@ def main():
             print("\nBuild failed: ZIP creation error")
             sys.exit(1)
     else:
-        if not build_installer(args.nsis_path):
+        if not build_installer(nsis_path):
             print("\nBuild failed: Installer creation error")
             sys.exit(1)
 

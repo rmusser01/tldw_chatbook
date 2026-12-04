@@ -10657,13 +10657,16 @@ DELETE FROM keywords
         search_term: str,
         limit: int = 10,
         fts_match_query: Optional[str] = None,
+        *,
+        offset: int = 0,
+        summary_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Searches character cards using Full-Text Search (FTS).
 
         The search is performed on the `character_cards_fts` table, matching against
         'name', 'description', 'personality', 'scenario', and 'system_prompt' fields.
-        Returns full card details for matching, non-deleted cards, ordered by relevance (rank).
+        Returns matching, non-deleted cards ordered by relevance (rank).
         JSON fields (see `_CHARACTER_CARD_JSON_FIELDS`) in the results are deserialized.
 
         TASK-19558: this method used to compute ``safe_search_term`` and then
@@ -10677,6 +10680,8 @@ DELETE FROM keywords
         bind did and a whole-query phrase would not.
 
         Args:
+            offset: Number of ranked results to skip.
+            summary_only: Return identifying and display fields with avatar presence only.
             search_term: Plain user-typed search text. Every token must
                 appear; FTS5 operators in it are inert.
             limit: The maximum number of results to return. Defaults to 10.
@@ -10700,17 +10705,23 @@ DELETE FROM keywords
         if not match_expression:
             return []
         visible = self._USER_VISIBLE_CHARACTER.format(a="cc")
+        columns = (
+            "cc.id, cc.name, cc.description, cc.tags, cc.version, cc.last_modified, "
+            "coalesce(length(cc.image), 0) > 0 AS has_avatar"
+            if summary_only
+            else "cc.*"
+        )
         query = f"""
-                SELECT cc.*
+                SELECT {columns}
                 FROM character_cards_fts fts
                          JOIN character_cards cc ON fts.rowid = cc.id
                 WHERE fts.character_cards_fts MATCH ? \
                   AND cc.deleted = 0
                   AND {visible}
-                ORDER BY rank LIMIT ? \
+                ORDER BY rank LIMIT ? OFFSET ? \
                 """
         try:
-            cursor = self.execute_query(query, (match_expression, limit))
+            cursor = self.execute_query(query, (match_expression, limit, offset))
             rows = cursor.fetchall()
             return [
                 self._deserialize_row_fields(row, self._CHARACTER_CARD_JSON_FIELDS)
@@ -13770,6 +13781,7 @@ DELETE FROM keywords
         fts_match_query: Optional[str] = None,
         *,
         archive_scope: str = "active",
+        character_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
         Searches conversations by message content using FTS.
@@ -13784,6 +13796,7 @@ DELETE FROM keywords
         (FTS5 joins bare terms with an implicit AND).
 
         Args:
+            character_id: Restrict the matches to this conversation owner before ranking.
             search_query: Plain user-typed content text. Every token is
                 quoted individually and the tokens are AND-ed
                 (``build_and_match_query``), so all of them must appear but
@@ -13826,6 +13839,11 @@ DELETE FROM keywords
         archive_clause = self._conversation_archive_scope_clause(archive_scope).replace(
             "archived", "c.archived"
         )
+        owner_clause = "AND c.character_id = ?" if character_id is not None else ""
+        params: list[Any] = [safe_search_query]
+        if character_id is not None:
+            params.append(character_id)
+        params.append(limit)
         query = f"""
             SELECT DISTINCT c.*, 
                    COUNT(m.id) as message_count,
@@ -13835,14 +13853,14 @@ DELETE FROM keywords
             JOIN conversations c ON m.conversation_id = c.id
             WHERE fts.messages_fts MATCH ?
               AND m.deleted = 0
-              AND c.deleted = 0 AND {archive_clause}
+              AND c.deleted = 0 AND {archive_clause} {owner_clause}
             GROUP BY c.id
             ORDER BY best_rank
             LIMIT ?
         """
 
         try:
-            cursor = self.execute_query(query, (safe_search_query, limit))
+            cursor = self.execute_query(query, tuple(params))
             results = []
             for row in cursor.fetchall():
                 conv_dict = dict(row)

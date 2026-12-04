@@ -108,7 +108,6 @@ PRE_EXISTING_DROPS: dict[str, str] = {
     "media_creation": "Media_Creation/swarmui_client.py:108",
     # (app_config or {}).get(...) -- the BoolOp receiver shape (fix round 1).
     "model_capabilities": "UI/Screens/settings_context_memory.py:305",
-    "network": "UI/Screens/settings_network_defaults.py:50",
     "provider_setup": "Chat/provider_setup_persistence.py:1131",
     "tldw_api": "config.py:1532",
     "transcription": "UI/Wizards/first_run_speech_step.py:179",

@@ -25,6 +25,7 @@ from tldw_chatbook.Workspaces.worktree_activity import (
     WorktreeActivity,
     WorktreeFootprint,
 )
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
 
 hook_file = _hook_file
 native_console = _native_console
@@ -60,8 +61,9 @@ async def preparation(native_console, hook_file, monkeypatch):
     rig = native_console
     _save_hooks(hook_file, {})
     await rig.install()
-    runtime = ConsoleRuntime(rig.controller.app)
+    runtime = ConsoleRuntime(bound_app(rig.controller))
     runtime.set_chat_store(rig.store)
+    bind_runtime_app(rig.controller, runtime)
     runtime.set_chat_controller(rig.controller)
     entered, release = threading.Event(), threading.Event()
     owners = []
@@ -341,7 +343,7 @@ async def test_unqualified_ordinary_preparation_uses_existing_path(
     monkeypatch.setattr(
         platform_files, "supports_native_process_groups", lambda: False
     )
-    runtime = ConsoleRuntime(rig.controller.app)
+    runtime = ConsoleRuntime(bound_app(rig.controller))
     runtime.set_chat_store(rig.store)
     # Keep the original live controller for source checks; the preceding dispose
     # sealed it, so this compatibility probe uses the real standalone service.
@@ -350,7 +352,8 @@ async def test_unqualified_ordinary_preparation_uses_existing_path(
     controller = ConsoleChatController(
         store=rig.store, provider_gateway=rig.gateway, skills_service=rig.skills
     )
-    controller.app = rig.controller.app
+    bind_app(controller, bound_app(rig.controller))
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     rig.release.set()
     try:

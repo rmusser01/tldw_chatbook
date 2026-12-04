@@ -524,6 +524,10 @@ def chat_call_impl(
                 getattr(effective_resolution, "may_emit_thinking", False)
             ),
         )
+        # A Retry response's move to dispatch_started, as its request goes out.
+        entry = getattr(self._provider_stream_signals, "before_provider_dispatch", None)
+        if entry is not None:
+            stream_kwargs["before_provider_dispatch"] = entry
         from tldw_chatbook.Chat.stream_stall_watchdog import (
             first_token_timeout_seconds,
             watch_content_stalls,

@@ -10,7 +10,7 @@ from pathlib import Path
 from Tests import network_guard
 network_guard.install()
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
-from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+from tldw_chatbook.RAG_Search.activation import RAGActivationRequired
 from tldw_chatbook.RAG_Search.simplified.vector_store import ChromaVectorStore
 from tldw_chatbook.RAG_Search.simplified import collection_indexes
 from chromadb.api.shared_system_client import SharedSystemClient
@@ -24,15 +24,19 @@ if route == 'unsupported_version':
 if route == 'paused':
     pause = storage._begin_local_pause()
     try:
+        # The constructor's activation guard admits storage first and reports a
+        # refused admission as its own family error (RecoveryAdmissionGuard).
         try:
             ChromaVectorStore(path)
-        except RecoveryRequired:
-            pass
+        except RAGActivationRequired as error:
+            assert error.args == ('rag_activation_required',)
         else:
             raise AssertionError('paused constructor created root')
         assert not path.exists()
     finally:
         pause.resume()
+    ChromaVectorStore(path).close()
+    assert path.is_dir(), 'the pause was not what refused the constructor'
 else:
     store = ChromaVectorStore(path, collection_name='owned')
     store.add(['one'], [[1.0, 0.0]], ['retained'], [{'doc_id': 'one'}])

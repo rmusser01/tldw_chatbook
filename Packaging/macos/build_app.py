@@ -201,12 +201,22 @@ DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
 # Check if running in Terminal.app
 if [[ "$TERM_PROGRAM" != "Apple_Terminal" && "$TERM_PROGRAM" != "iTerm.app" ]]; then
-    # Not in a proper terminal, launch in Terminal.app
-    osascript -e "tell application \\"Terminal\\" to do script \\"'$DIR/tldw_chatbook' $@\\""
+    exec osascript - "$DIR" "$@" <<'APPLESCRIPT'
+on run arguments
+    set launchCommand to "cd " & quoted form of (item 1 of arguments) & " && exec ./tldw_chatbook_exec"
+    repeat with i from 2 to count of arguments
+        set launchCommand to launchCommand & " " & quoted form of (item i of arguments)
+    end repeat
+    tell application "Terminal"
+        do script launchCommand
+        activate
+    end tell
+end run
+APPLESCRIPT
 else
     # Already in terminal, just run the renamed executable
-    cd "$DIR"
-    ./tldw_chatbook_exec "$@"
+    cd "$DIR" || exit 1
+    exec ./tldw_chatbook_exec "$@"
 fi
 """
 

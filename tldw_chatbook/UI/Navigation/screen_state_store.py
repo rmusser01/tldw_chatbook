@@ -210,6 +210,32 @@ class ScreenStateStore:
         canonical_route = self._canonical_key(route)
         self._entries.pop(canonical_route, None)
 
+    def snapshots(self) -> tuple[tuple[str, dict[str, Any]], ...]:
+        """Return every kept route and an outer copy of its snapshot.
+
+        Unlike ``restore`` this reads every runtime's entries and drops none,
+        for the backup probe (TASK-41049).
+
+        Raises:
+            RuntimeError: If called outside the owner thread.
+            TypeError: If an entry is not one ``save`` wrote.
+        """
+        self._assert_owner_thread()
+        if type(self._entries) is not dict:
+            raise TypeError("unknown screen entries")
+        for route, envelope in self._entries.items():
+            if (
+                type(route) is not str
+                or type(envelope) is not _SnapshotEnvelope
+                or envelope.canonical_route != route
+                or type(envelope.runtime_identity) is not RuntimeIdentity
+                or type(envelope.snapshot) is not dict
+            ):
+                raise TypeError("unknown retained screen shape")
+        return tuple(
+            (route, dict(envelope.snapshot)) for route, envelope in self._entries.items()
+        )
+
     def has_snapshots(self, runtime_identity: RuntimeIdentity) -> bool:
         """Return whether any compatible snapshot remains."""
         self._assert_owner_thread()

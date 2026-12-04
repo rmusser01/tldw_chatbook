@@ -2,6 +2,12 @@
 
 This directory contains example TOML configuration files for creating custom splash screens in TLDW Chatbook.
 
+From a source checkout, import the sample module before starting the app to register its Python effects. Select `example_fire`, `example_rainbow_wave` or `example_particles` as the animated card’s `effect` and provide its `content`.
+
+```python
+from Helper_Scripts.Examples.custom_splash_cards import custom_animation_effect
+```
+
 ## Available Examples
 
 1. **simple_static.toml** - A basic static ASCII art splash screen

@@ -23,6 +23,7 @@ from tldw_chatbook.Chat.console_conversation_hydration import (
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
 from tldw_chatbook.Chat.console_fleet_wake import ConsoleFleetWakeCoordinator
+from Tests.Chat.console_controller_factory import bind_fleet_marks
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -36,7 +37,8 @@ def replacement(rig):
     controller = rig[7]
     wake = ConsoleFleetWakeCoordinator(controller)
     controller._fleet_wake = wake
-    wake.wire(app=rig[1])
+    bind_fleet_marks(controller, rig[1])
+    wake.wire()
     return wake
 
 

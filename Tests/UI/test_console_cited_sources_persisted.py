@@ -57,6 +57,7 @@ from tldw_chatbook.Widgets.Console.console_citation_sources_modal import (
     CITATION_SOURCES_UNAVAILABLE_COPY,
     ConsoleCitationSourcesModal,
 )
+from Tests.Chat.console_controller_factory import update_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -705,7 +706,10 @@ async def test_authority_shrink_preserves_rank_or_dispatches_only_unlabelled_sur
                         )
                     )
                 else:
-                    app.library_rag_search_service = TwoNoteLibrary()
+                    update_app(
+                        console._console_runtime().chat_controller,
+                        library_rag_search_service=TwoNoteLibrary(),
+                    )
                     store = console._ensure_console_chat_store()
                     store.stage_session_library_policy(
                         store.active_session_id,

@@ -3757,6 +3757,64 @@ def test_stop_mid_final_answer_persists_cancelled_and_store_agrees(tmp_path):
 # live-run record for the conversation. --
 
 
+@pytest.mark.parametrize("rail_first", [True, False])
+def test_cold_resume_hydrates_full_agent_history_only_for_transcript(
+    tmp_path, monkeypatch, rail_first
+):
+    db = AgentRunsDB(tmp_path / "history.db", client_id="resume")
+    primary = db.create_run(conversation_id="c", agent_kind="primary")
+    child = db.create_run(
+        conversation_id="c", agent_kind="subagent", parent_run_id=primary, task="child"
+    )
+    old_steps = [{"kind": "model", "summary": f"old {n}"} for n in range(4)]
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE agent_runs SET steps = ? WHERE id = ?",
+            (json.dumps(old_steps), primary),
+        )
+        conn.execute(
+            "UPDATE agent_runs SET steps = ? WHERE id = ?",
+            (json.dumps(old_steps), child),
+        )
+    db.append_steps(
+        primary, [{"kind": "model", "summary": f"new {n}"} for n in range(3)]
+    )
+    db.append_steps(
+        child,
+        [
+            {"kind": "model", "summary": ""},
+            {"kind": "model", "summary": "recent child"},
+        ],
+    )
+    bridge = ConsoleAgentBridge(agent_runs_db=db, store=None, provider_gateway=None)
+    hydrated = []
+    hydrate = db._batch_hydrate_steps
+
+    def observe(conn, ids):
+        hydrated.append(tuple(ids))
+        return hydrate(conn, ids)
+
+    monkeypatch.setattr(db, "_batch_hydrate_steps", observe)
+    if rail_first:
+        snapshot = bridge.historical_snapshot("c")
+        bridge.resume_marker_messages("c")
+    else:
+        bridge.resume_marker_messages("c")
+        snapshot = bridge.historical_snapshot("c")
+    assert snapshot.step == 7
+    assert [step.text for step in snapshot.steps] == [
+        "old 2",
+        "old 3",
+        "new 0",
+        "new 1",
+        "new 2",
+    ]
+    assert [(item.run_id, item.detail) for item in snapshot.subagents] == [
+        (child, "recent child")
+    ]
+    assert hydrated == [(primary,)]
+
+
 def test_historical_snapshot_idle_when_conversation_never_ran(tmp_path):
     db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
     bridge = ConsoleAgentBridge(agent_runs_db=db, store=None, provider_gateway=None)
@@ -3839,23 +3897,23 @@ def test_historical_snapshot_caches_per_conversation_not_hit_every_call(
     db.set_status(primary_id, "done", result="ok")
 
     calls = []
-    original = db.list_runs
+    original = db.historical_presentation_rows
 
     def spy(conversation_id, *args, **kwargs):
         calls.append(conversation_id)
         return original(conversation_id, *args, **kwargs)
 
-    monkeypatch.setattr(db, "list_runs", spy)
+    monkeypatch.setattr(db, "historical_presentation_rows", spy)
     bridge = ConsoleAgentBridge(agent_runs_db=db, store=None, provider_gateway=None)
 
     first = bridge.historical_snapshot("conv-1")
     second = bridge.historical_snapshot("conv-1")
     assert first == second
-    assert calls == ["conv-1", "conv-1"]  # exact primary + exact subagent
+    assert calls == ["conv-1"]  # one scoped rail projection
 
     # A different conversation is a separate cache entry.
     bridge.historical_snapshot("conv-2")
-    assert calls == ["conv-1", "conv-1", "conv-2"]
+    assert calls == ["conv-1", "conv-2"]
 
 
 def test_bridge_run_consumers_never_issue_a_broad_secret_bearing_query(
@@ -3913,7 +3971,7 @@ def test_bridge_run_consumers_never_issue_a_broad_secret_bearing_query(
     snapshot = bridge.historical_snapshot("conv-1")
     assert snapshot.status == "done"
     assert [subagent.run_id for subagent in snapshot.subagents] == [subagent_id]
-    assert requested_kinds == ["primary", "subagent"]
+    assert requested_kinds == []  # the rail reads a scoped presentation projection
 
 
 # -- Plan-B final-review Medium-1: inline transcript TOOL markers re-derive

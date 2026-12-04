@@ -84,6 +84,63 @@ def _attach_membership(
     return membership_id
 
 
+@pytest.mark.asyncio
+async def test_sync_authority_converges_without_reading_return_only_memberships(
+    repository, monkeypatch
+) -> None:
+    from contextlib import contextmanager
+    import tldw_chatbook.Notes.note_folder_repository as folders
+    from tldw_chatbook.Notes.notes_scope_service import NotesScopeService, ScopeType
+    from tldw_chatbook.Notes.notes_sync_authority import NotesScopeSyncAuthority
+
+    folder = repository.create_folder(name="Tracked", parent_id=None)
+    desired = [(folder.folder_id, f"note-{i}") for i in range(16)]
+    for _, note_id in desired:
+        _insert_note(repository, note_id=note_id, title=note_id)
+    service = NotesScopeService(None, None, folder_repository=repository)
+    authority = NotesScopeSyncAuthority(
+        service, scope=ScopeType.LOCAL_NOTE, user_id="reviewer"
+    )
+    original_tx = repository.db.transaction
+    sql = []
+    hydrated = []
+    original_model = folders._membership_from_row
+
+    @contextmanager
+    def trace(*args, **kwargs):
+        with original_tx(*args, **kwargs) as cursor:
+            cursor.connection.set_trace_callback(sql.append)
+            try:
+                yield cursor
+            finally:
+                cursor.connection.set_trace_callback(None)
+
+    def record_model(row):
+        hydrated.append(row)
+        return original_model(row)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repository.db, "transaction", trace)
+        patch.setattr(folders, "_membership_from_row", record_model)
+        for count in (1, 8, 16, 2):
+            await authority.reconcile_managed_memberships(
+                owner_id="root", desired=desired[:count]
+            )
+    assert hydrated == []
+    assert not any(
+        "ORDER BY note_id, folder_id, ownership, owner_id, id" in q for q in sql
+    )
+    rows = repository.reconcile_managed(owner_id="root", desired=desired[:2])
+    assert {m.note_id for m in rows} == {"note-0", "note-1"}
+    with repository.db.transaction() as cursor:
+        assert (
+            cursor.execute(
+                "SELECT COUNT(*) FROM note_folder_memberships WHERE owner_id='root' AND deleted=1"
+            ).fetchone()[0]
+            == 14
+        )
+
+
 def _insert_note(
     repository: LocalNoteFolderRepository,
     *,

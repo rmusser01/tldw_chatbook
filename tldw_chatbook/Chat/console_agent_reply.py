@@ -601,7 +601,10 @@ async def _run_agent_reply(
         if self.prompt_queue_coordinator.continuation_cancelled(session_id):
             self._signal_stop(session_id=session_id)
             raise host.asyncio.CancelledError
-        if before_provider_dispatch is not None:
+        if getattr(before_provider_dispatch, "at_provider_entry", False):
+            # A Retry response's dispatch_started: the bridge runs it (TASK-33621.209).
+            stream_signals.before_provider_dispatch = before_provider_dispatch
+        elif before_provider_dispatch is not None:
             try:
                 await before_provider_dispatch()
             except host.asyncio.CancelledError:

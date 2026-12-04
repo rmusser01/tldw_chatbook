@@ -207,6 +207,36 @@ async def test_console_behavior_fallback_guide_stays_in_the_inspector_view(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
 @private_profile_test
+async def test_other_console_behavior_guides_fit_the_inspector_view(request, size):
+    """TASK-41057: the fields beside the fallbacks. Tool result display's guide
+    was two rows taller than the 211x44 view, so no scroll could show it."""
+    app = _build_test_app()
+    host = StyledSettingsDestinationHarness(app, "settings")
+    async with host.run_test(size=size) as pilot:
+        await _settle_settings_mount_storm(pilot)
+        await _open_settings_category(pilot, "#settings-category-console-behavior")
+        await _settle(pilot)
+        screen = _active_destination_screen(host)
+        for disclosure in screen.query("#settings-detail-pane-body Collapsible"):
+            disclosure.collapsed = False
+        await _settle(pilot, 5)
+        guided = set()
+        for widget in screen.query("#settings-detail-pane-body *"):
+            if not (widget.focusable and widget.id) or widget.id in CONSOLE_FALLBACKS:
+                continue
+            widget.focus()
+            await _settle(pilot, 4)
+            if screen._active_settings_field_id != widget.id:
+                continue  # an action button, or a control the guide never names
+            guided.add(widget.id)
+            _assert_rows_in_view(screen, "console-behavior", f"console {size}")
+        assert "settings-console-tool-result-display-chars" in guided, guided
+        assert len(guided) > 8, guided
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+@private_profile_test
 async def test_model_default_guide_stays_in_the_inspector_view(request, size):
     """AC#3/AC#4: "/" search, click and Tab, then a resize."""
     app = _build_test_app()

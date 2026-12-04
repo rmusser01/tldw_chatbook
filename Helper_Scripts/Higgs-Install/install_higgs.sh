@@ -29,14 +29,7 @@ print_warning() {
 
 # Check Python version
 print_status "Checking Python version..."
-python_version=$(python3 --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
-required_version="3.11"
-
-if [[ $(echo "$python_version < $required_version" | bc) -eq 1 ]]; then
-    print_error "Python $required_version or higher is required. Found: $python_version"
-    exit 1
-fi
-print_status "Python $python_version detected ✓"
+python3 "$(dirname "$0")/verify_higgs_installation.py" --check-python
 
 # Check if we're in a virtual environment
 if [[ -z "$VIRTUAL_ENV" ]]; then
@@ -81,16 +74,16 @@ fi
 # Step 2: Install Higgs Audio
 print_status "Installing Higgs Audio dependencies..."
 cd higgs-audio
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 
 print_status "Installing Higgs Audio..."
-pip install -e .
+python3 -m pip install -e .
 cd ..
 
 # Step 3: Install tldw_chatbook with Higgs support
 print_status "Installing tldw_chatbook with Higgs support..."
 if [ -f "pyproject.toml" ]; then
-    pip install -e ".[higgs_tts]"
+    python3 -m pip install -e ".[higgs_tts]"
 else
     print_error "pyproject.toml not found. Please run this script from the tldw_chatbook directory."
     exit 1
