@@ -6,6 +6,7 @@ import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -963,7 +964,7 @@ async def foreign_survivor_setup_journey(tmp_path, monkeypatch):
         [],
         [],
     )
-    database = rig.controller.app.chachanotes_db
+    database = bound_app(rig.controller).chachanotes_db
 
     def child_observe(frame, event, result):
         if causal:

@@ -384,7 +384,7 @@ def test_search_no_query_reports_has_avatar_unknown(env):
 
 
 def test_search_with_query_reports_real_has_avatar(env):
-    # search_characters does SELECT cc.* -- the real value is known.
+    # A ranked search summary includes the actual avatar-presence flag.
     tool, *_ = env
     tool.save({"name": "QueryAvatarZzz", "description": "unique marker text zzzqqq",
               "avatar": {"source": "generate"}})
@@ -614,8 +614,7 @@ def test_malformed_avatar_never_reaches_the_backend(env, avatar):
 
 
 def test_query_search_offset_is_capped(env):
-    # Qodo #4: the query path fetches offset + limit + 1 full cards (image
-    # blobs included) and slices in Python, so offset must be bounded.
+    # The public query contract bounds deep FTS offsets.
     tool, *_ = env
     cap = cts.CHARACTER_SEARCH_QUERY_MAX_OFFSET
     assert j(tool.search({"query": "x", "offset": cap}))["status"] == "ok"
@@ -628,9 +627,11 @@ def test_query_search_offset_is_capped(env):
 def test_query_search_never_offers_a_next_offset_past_the_cap(env, monkeypatch):
     tool, local, *_ = env
     rows = [{"id": n, "name": f"N{n}", "version": 1} for n in range(1, 400)]
-    monkeypatch.setattr(local, "search_characters", lambda q, limit: rows[:limit])
+    monkeypatch.setattr(local, "search_character_summaries",
+                        lambda q, *, limit, offset: rows[offset:offset + limit])
     cap = cts.CHARACTER_SEARCH_QUERY_MAX_OFFSET
     out = j(tool.search({"query": "n", "limit": 25, "offset": cap}))
+    assert len(out["items"]) == 25
     assert "next_offset" not in out
 
 
@@ -678,3 +679,33 @@ def test_unexpected_failure_logs_frames_but_no_message_text(env, caplog):
     logged = "\n".join(r.getMessage() for r in caplog.records)
     assert re.search(r"_run:\d+ > _search:\d+ > _boom:\d+", logged)
     assert "SECRET" not in logged and "/Users/someone" not in logged
+
+
+@pytest.mark.bootstrap_profile
+def test_ranked_search_pages_read_bounded_summaries_without_avatar_blobs(env, monkeypatch):
+    tool, local, db, *_ = env
+    for index in range(23):
+        db.add_character_card({
+            "name": f"Traveller {index:02}", "description": "Voyage",
+            "image": b"x" * 8192 if index % 2 == 0 else None,
+        })
+    full = local.search_characters("Voyage", limit=25)
+    assert len(full) == 23 and any(row["image"] for row in full)
+    read_rows = []
+    original = db._deserialize_row_fields
+
+    def capture(row, json_fields):
+        read_rows.append(dict(row))
+        return original(row, json_fields)
+
+    monkeypatch.setattr(db, "_deserialize_row_fields", capture)
+    for offset in (0, 20, 22):
+        read_rows.clear()
+        page = j(tool.search({"query": "Voyage", "limit": 1, "offset": offset}))
+        card, = page["items"]
+        expected = full[offset]
+        assert card["id"] == expected["id"]
+        assert card["has_avatar"] is bool(expected["image"])
+        assert page.get("next_offset") == (offset + 1 if offset + 1 < len(full) else None)
+        assert 1 <= len(read_rows) <= 2
+        assert all("image" not in row and "system_prompt" not in row for row in read_rows)

@@ -215,7 +215,11 @@ from ...Chat.console_context_compaction import (
     EffectiveMemoryKind,
     complete_durable_units,
 )
-from ...Chat.console_runtime import ensure_console_runtime
+from ...Chat.console_runtime import (
+    attachment_stash,
+    ensure_console_runtime,
+    keep_attachment_stash,
+)
 from ...Widgets.Console.console_canvas_card import (
     ConsoleCanvasCardOpenRequested,
     ConsoleCanvasOpenRecoveryCard,
@@ -15875,13 +15879,6 @@ class ChatScreen(BaseAppScreen):
         """
         return ConsoleMessageController._restore_console_message(payload)
 
-    # App-object attribute holding staged-but-unsent attachments across screen
-    # recreation. Full PendingAttachment objects (bytes included, so clipboard
-    # grabs survive too) live in process memory ONLY — the stash never enters
-    # screen-state serialization (the no-bytes-in-screen-state spec constraint)
-    # and dies with the app (restart drops pendings; accepted trade, TASK-218).
-    _CONSOLE_PENDING_STASH_ATTR = "_console_pending_attachment_stash"
-
     def _stash_console_pending_attachments(self, store: ConsoleChatStore) -> None:
         """Snapshot every session's staged attachments onto the app object.
 
@@ -15900,7 +15897,7 @@ class ChatScreen(BaseAppScreen):
                 continue
             if pendings:
                 stash[session.id] = tuple(pendings)
-        setattr(app, self._CONSOLE_PENDING_STASH_ATTR, stash)
+        keep_attachment_stash(app, stash)
         for completion in self._image._h3_image_edit_registry().completions():
             self._image._filter_h3_attachment_from_app_stash(
                 completion.session_id, completion.attachment_id
@@ -15927,8 +15924,8 @@ class ChatScreen(BaseAppScreen):
         app = getattr(self, "app_instance", None)
         if app is None:
             return
-        stash = getattr(app, self._CONSOLE_PENDING_STASH_ATTR, None)
-        setattr(app, self._CONSOLE_PENDING_STASH_ATTR, {})
+        stash = attachment_stash(app)
+        keep_attachment_stash(app, {})
         if not isinstance(stash, dict) or not stash:
             self._image._reconcile_h3_image_edit_completions(store)
             return

@@ -186,6 +186,7 @@ async def main():
   except asyncio.CancelledError:pass
   await app._shutdown_app_owned_lifecycles()
   await app.tts_service.close()
+  await app.tts_service.wait_closed()
 asyncio.run(main())
 print('retired and reopened')
 """

@@ -238,7 +238,7 @@ variable is unset, which means off.
 ### Splash Screen
 - 20+ animations in `UI/Splash_Screens/` (by category; `Utils/splash_animations.py` and `Utils/Splash_Screens/` are compat shims)
 - Config: `[splash_screen]` section
-- Custom cards in `examples/custom_splash_cards/`
+- Custom cards in `Helper_Scripts/Examples/custom_splash_cards/`
 
 ### Notes Sync
 - Bidirectional file ↔ DB, review-first: both-sides-changed is always a surfaced conflict (KEEP_FILE/KEEP_NOTE/KEEP_BOTH), never auto-resolved — not last-write-wins

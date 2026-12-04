@@ -168,16 +168,13 @@ def test_subscriptions_deps_require_beautifulsoup_for_route_import(monkeypatch):
     assert optional_deps.DEPENDENCIES_AVAILABLE["subscriptions"] is False
 
 
-def test_subscriptions_extra_declares_beautifulsoup_dependency():
-    """The install extra matches the route guard's BeautifulSoup dependency."""
-    pyproject = tomllib.loads(
-        (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    )
+def test_subscriptions_has_its_beautifulsoup_dependency_in_the_base_install():
+    """Subscriptions inherits the direct base dependency (ADR-360)."""
+    from packaging.requirements import Requirement
 
-    assert (
-        "beautifulsoup4"
-        in pyproject["project"]["optional-dependencies"]["subscriptions"]
-    )
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        project = tomllib.load(file)["project"]
+    assert "beautifulsoup4" in {Requirement(item).name for item in project["dependencies"]}
 
 
 def test_unavailable_feature_handler():

@@ -6,6 +6,7 @@ from tldw_chatbook.Chat.console_command_grammar import (
     CommandParse,
     default_console_registry,
 )
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -180,7 +181,7 @@ async def mounted_workflow(tmp_path, mode):
         )
 
     capacity = rig.runtime.execution_capacity
-    host = ConsoleHarness(rig.controller.app)
+    host = ConsoleHarness(bound_app(rig.controller))
 
     async def click(pilot, widget_id):
         button = host.screen.query_one(widget_id, Button)

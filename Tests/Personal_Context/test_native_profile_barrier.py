@@ -157,6 +157,7 @@ _READ_CALLS = [
     ("get_proposal", ("missing",), {}),
     ("list_proposals", (), {}),
     ("read_export_snapshot", (), {}),
+    ("read_export_snapshot", (), {"include_proposals": False}),
     ("get_runtime_policy", ("missing",), {}),
     ("get_runtime_policy_version", ("missing",), {}),
     ("get_scope_binding", ("missing",), {}),

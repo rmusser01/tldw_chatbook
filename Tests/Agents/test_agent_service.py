@@ -2746,6 +2746,83 @@ def test_replacement_updates_permission_set_in_lockstep(db):
 # the only checkpoint. ---
 
 
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize(
+    ("name", "refusal"),
+    [("t0", "Tool not permitted"), ("t2", "Call load_tools alone"), ("t1", "")],
+)
+def test_review_only_receives_allowed_and_loaded_catalog_proposals(
+    db, monkeypatch, native, name, refusal
+):
+    registry = ToolCatalogRegistry()
+    refusal_states = []
+    check_availability = agent_service._tool_availability_refusal
+
+    def observe_availability(*args):
+        result = check_availability(*args)
+        if result is not None:
+            refusal_states.append(result.dispatch_state)
+        return result
+
+    monkeypatch.setattr(
+        agent_service, "_tool_availability_refusal", observe_availability
+    )
+    provider = FakeBigProvider()
+    invoked = []
+    invoke = provider.invoke
+
+    def record_invoke(tool_id, args):
+        invoked.append(tool_id)
+        return invoke(tool_id, args)
+
+    provider.invoke = record_invoke
+    registry.register_provider(provider)
+    reviews = []
+
+    def review(calls, _run_id):
+        # Only this callback can create the human decision or store its verdict.
+        reviews.extend(call.name for call in calls)
+        return {call.call_id: "proceed" for call in calls}
+
+    proposal = (
+        {"content": "", "tool_calls": [native_call(name, {}, "proposal")]}
+        if native
+        else fence(name, {})
+    )
+    service = AgentService(
+        db=db,
+        registry=registry,
+        chat_call=ScriptedChat([proposal, "done"]),
+        review_tool_calls=review,
+    )
+    plan = dataclasses.replace(
+        _forced_discovery_plan(),
+        active_schemas=(provider.load_schema("fake:t1"),),
+    )
+    run_id, outcome = service.run_turn(
+        conversation_id="review-scope",
+        messages=[{"role": "user", "content": "review fixture"}],
+        config=dataclasses.replace(
+            CFG, allowed_tools=("t1", "t2"), native_tools=native
+        ),
+        first_request_schema_plan=plan,
+        api_endpoint="groq" if native else "llama_cpp",
+    )
+    assert outcome.status == RUN_DONE
+    results = [
+        step for step in db.get_run(run_id)["steps"] if step["kind"] == "tool_result"
+    ]
+    assert len(results) == 1
+    assert reviews == ([] if refusal else [name])
+    assert invoked == ([] if refusal else ["fake:t1"])
+    if refusal:
+        assert refusal in results[0]["result"]
+        assert results[0]["tool_outcome"] == "blocked"
+        assert refusal_states == ["not_started"]
+    else:
+        assert results[0]["result"] == "invoked fake:t1"
+
+
 def test_direct_disclosure_excludes_disallowed_tools(db):
     narrow = AgentConfig(
         model="m", system_prompt="s", allowed_tools=("calculator", SPAWN_TOOL_NAME)

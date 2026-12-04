@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import sqlite3
@@ -1047,12 +1048,20 @@ class ConsoleDispatchRepository:
     def _cas_state_uncoordinated(
         self, transition: ConsoleDispatchTransition
     ) -> ConsoleDispatchWriteResult:
-        """Apply an expected-revision accepted/dispatch-started transition."""
+        """Apply an expected-revision accepted/dispatch-started transition.
+
+        ``accepted -> accepted`` is only a Retry response's press rotating the
+        attempt of its own checkpoint (ADR-079 amendment 2026-11-30).
+        """
+        rotation = transition.new_state is ConsoleDispatchCheckpointState.ACCEPTED
         if (
             not isinstance(transition.expected_state, ConsoleDispatchCheckpointState)
             or not isinstance(transition.new_state, ConsoleDispatchCheckpointState)
-            or transition.new_state
-            is not ConsoleDispatchCheckpointState.DISPATCH_STARTED
+            or (
+                transition.new_state
+                is not ConsoleDispatchCheckpointState.DISPATCH_STARTED
+                and not (rotation and transition.expected_state is transition.new_state)
+            )
             or transition.expected_state
             not in {
                 ConsoleDispatchCheckpointState.ACCEPTED,
@@ -1075,6 +1084,18 @@ class ConsoleDispatchRepository:
                 return self._write_status(ConsoleDispatchResultStatus.NOT_FOUND)
             if not self._matches_transition(row, transition):
                 return self._write_status(ConsoleDispatchResultStatus.CONFLICT)
+            authority_json = row["frozen_authority_json"]
+            if rotation:
+                if row["attempt_id"] == transition.new_attempt_id:
+                    raise ConsoleDispatchCheckpointValidationError(
+                        "Invalid dispatch transition."
+                    )
+                # An accepted checkpoint names its frozen authority's attempt;
+                # only the attempt is new, as Retry's retrieval attempt is.
+                authority = parse_console_turn_library_authority_json(authority_json)
+                authority_json = dump_console_turn_library_authority_json(
+                    dataclasses.replace(authority, attempt_id=transition.new_attempt_id)
+                )
             next_message_version = transition.expected_assistant_message_version + 1
             now = self.db._get_current_utc_timestamp_iso()
             updated_message = cursor.execute(
@@ -1101,7 +1122,7 @@ class ConsoleDispatchRepository:
             updated_checkpoint = cursor.execute(
                 """
                 UPDATE console_dispatch_checkpoints
-                   SET state = ?, attempt_id = ?,
+                   SET state = ?, attempt_id = ?, frozen_authority_json = ?,
                        checkpoint_revision = checkpoint_revision + 1,
                        assistant_message_version = ?,
                        updated_at = CURRENT_TIMESTAMP
@@ -1112,6 +1133,7 @@ class ConsoleDispatchRepository:
                 (
                     transition.new_state.value,
                     transition.new_attempt_id,
+                    authority_json,
                     next_message_version,
                     transition.assistant_message_id,
                     transition.expected_state.value,
@@ -1958,6 +1980,7 @@ class ConsoleDispatchRepository:
             )
             and row["state"] == transition.expected_state.value
             and row["assistant_state"] == transition.expected_state.value
+            and transition.expected_attempt_id in (None, row["attempt_id"])
         )
 
     @classmethod

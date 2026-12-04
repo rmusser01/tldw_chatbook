@@ -1,7 +1,7 @@
 """Unit + fixture-parity tests for the pure local automation preview service."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -177,3 +177,69 @@ def test_fixture_parity(case_name: str):
     assert result.family.value == expected["family"]
     assert result.definition_id == expected["definition_id"]
     assert result.definition_version == expected["definition_version"]
+
+@pytest.mark.parametrize("schedule,field", [
+    ({"kind":"one_time","run_at":"2000-01-01T00:00:00+00:00"}, "schedule.run_at"),
+    ({"kind":"cron","cron":"0 9 31 2 *","timezone":"UTC"}, "schedule.cron"),
+])
+def test_preview_reports_a_schedule_that_can_never_arm(schedule, field):
+    payload = _valid_payload()
+    payload["schedule"] = schedule
+    result = preview_automation_definition(payload)
+    assert result.status.value == "invalid"
+    assert field in [error["field"] for error in result.validation_errors]
+
+
+@pytest.mark.asyncio
+async def test_reopened_local_schedules_keep_their_occurrences_and_rejected_edits(tmp_path):
+    from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
+    from tldw_chatbook.Scheduling.scheduler.queue import PriorityQueue
+    from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
+
+    now = datetime.now(timezone.utc)
+    tomorrow = (now + timedelta(days=1)).isoformat()
+    past = (now - timedelta(days=1)).isoformat()
+    path = tmp_path / "schedules.db"
+    db = ScheduledTasksDB(path)
+    try:
+        service = SchedulingService(db)
+        for schedule, field in [
+            ({"kind": "one_time", "run_at": past}, "schedule.run_at"),
+            ({"kind": "cron", "cron": "0 9 31 2 *", "timezone": "UTC"}, "schedule.cron"),
+        ]:
+            draft = {**_valid_payload(), "schedule": schedule}
+            outcome = await service.save_definition(draft, "local")
+            assert outcome.status == "invalid"
+            assert outcome.errors[0]["field"] == field
+        assert db.list_automation_definitions() == []
+        ids = []
+        for schedule in [
+            {"kind": "one_time", "run_at": tomorrow},
+            {"kind": "cron", "cron": "0 9 29 2 *", "timezone": "UTC"},
+        ]:
+            draft = {**_valid_payload(), "schedule": schedule}
+            preview = await service.preview_definition(draft, "local")
+            saved = await service.save_definition(draft, "local")
+            assert saved.status == "saved"
+            ids.append((saved.definition_id, preview.schedule_preview["next_occurrences"][0]))
+    finally:
+        db.close()
+
+    db = ScheduledTasksDB(path)
+    try:
+        queue = PriorityQueue(db)
+        queue.load()
+        due = queue.pop_due(now + timedelta(days=365 * 9))
+        assert {row["id"]: datetime.fromisoformat(row["next_run_at"]) for row in due} == {
+            identifier: datetime.fromisoformat(when) for identifier, when in ids
+        }
+        completed = ids[0][0]
+        db.update_automation_definition(completed, next_run_at=None)
+        previous = db.get_automation_definition(completed)
+        edit = {**_valid_payload(), "schedule": {"kind": "one_time", "run_at": past}}
+        result = await SchedulingService(db).save_definition(edit, "local", definition_id=completed)
+        assert result.status == "invalid"
+        assert db.get_automation_definition(completed) == previous
+        assert completed in {row["id"] for row in db.list_automation_definitions()}
+    finally:
+        db.close()

@@ -1779,18 +1779,22 @@ class LocalNoteFolderRepository:
         owner_id: str,
         desired: Iterable[tuple[str, str]],
         cursor: sqlite3.Cursor | None = None,
+        return_memberships: bool = True,
     ) -> tuple[NoteFolderMembership, ...]:
         """Converge only one sync owner's managed placements.
 
         ``desired`` is normalized here, once: the retried body must never
         re-consume a one-shot iterable, which would converge to an empty set
         and soft-delete the owner's placements (TASK-34000.28).
+        When `return_memberships` is false, the same transaction converges the
+        complete set and returns an empty tuple without reading back the rows.
         """
         _validate_owner_id(owner_id)
         return self._reconcile_managed_pairs(
             owner_id=owner_id,
             desired_pairs=_normalize_desired_memberships(desired),
             cursor=cursor,
+            return_memberships=return_memberships,
         )
 
     @_retry_owned_contention
@@ -1800,6 +1804,7 @@ class LocalNoteFolderRepository:
         owner_id: str,
         desired_pairs: tuple[tuple[str, str], ...],
         cursor: sqlite3.Cursor | None = None,
+        return_memberships: bool,
     ) -> tuple[NoteFolderMembership, ...]:
         """``reconcile_managed``'s transaction, over already-normalized pairs."""
         desired_set = set(desired_pairs)
@@ -1879,6 +1884,8 @@ class LocalNoteFolderRepository:
                             now=now,
                         )
 
+                if not return_memberships:
+                    return ()
                 result_rows = cursor.execute(
                     f"SELECT {_MEMBERSHIP_COLUMNS} FROM note_folder_memberships "
                     "WHERE ownership = 'managed' AND owner_id = ? "

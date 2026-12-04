@@ -88,6 +88,7 @@ async def main():
   await asyncio.gather(finishing,monitoring,return_exceptions=True)
   await app._shutdown_app_owned_lifecycles()
   await app.tts_service.close()
+  await app.tts_service.wait_closed()
 asyncio.run(main())
 print('retired and reopened')
 """
@@ -241,6 +242,7 @@ async def main():
   await asyncio.gather(*tasks,return_exceptions=True)
   await app._shutdown_app_owned_lifecycles()
   await app.tts_service.close()
+  await app.tts_service.wait_closed()
 asyncio.run(main())
 print('retired and reopened')
 """

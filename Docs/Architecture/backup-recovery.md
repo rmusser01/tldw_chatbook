@@ -46,6 +46,8 @@ See ADR-126/228's TASK-35582 AC23-B amendment.
 
 ## Restore (dataflow)
 
+The version 2 group-scope check validates payload membership before adding synthetic directory IDs. Directory checks then reuse the resulting set of admitted IDs throughout the manifest.
+
 1. `start_inspection` → bounded archive inspection (groups, profiles, scope).
 2. `preview_restore(mode = isolated | replace)` → a reviewed plan (`restore/retire/preserve/issues/safety_scope`); the CLI prints it and requires typing `restore`.
 3. Replace mode additionally requires verified capability, an explicit `--target-config`, typed confirmation, and a **fresh rollback password**.

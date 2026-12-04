@@ -62,6 +62,7 @@ from tldw_chatbook.Video_Generation.exceptions import (
     RemoteCancelOutcome,
     VideoBackendUnavailableError,
     VideoGenerationCancelled,
+    raise_if_cancelled_before_submit,
     VideoGenerationError,
 )
 from tldw_chatbook.Video_Generation.video_formats import normalize_video_mime
@@ -138,6 +139,7 @@ class MiniMaxVideoAdapter:
             VideoBackendUnavailableError: If the API key or base URL is
                 not configured.
         """
+        raise_if_cancelled_before_submit(cancel_event)
         output_format = request.format.lower()
         if output_format not in self.supported_formats:
             raise VideoGenerationError(f"unsupported output format: {output_format}")
@@ -155,6 +157,7 @@ class MiniMaxVideoAdapter:
             or DEFAULT_MINIMAX_VIDEO_MODEL
         )
 
+        raise_if_cancelled_before_submit(cancel_event)
         task_id = self._submit(base_url, api_key, model, request)
         task = self._poll_until_terminal(base_url, api_key, task_id, cancel_event)
         download_url = self._extract_download_url(task)

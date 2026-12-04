@@ -9,6 +9,8 @@ import pytest
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
 
+# The process_failure_session callers resolve real, profile-bound voice settings.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "pending_action",
@@ -222,6 +224,7 @@ async def test_replacement_waits_for_old_published_data_and_parent_credit(
                         accept_credit(receipt)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("newer_speech", [False, True])
 @pytest.mark.parametrize("previous_phrase", [False, True])
@@ -360,6 +363,7 @@ async def test_child_local_speech_limit_reaches_text_only_policy(
         assert h.faults == [] and h.parent._failure is None and not h.child.fenced
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 async def test_child_speech_limit_with_unsettled_owner_stays_fatal(
@@ -427,6 +431,7 @@ async def test_child_speech_limit_with_unsettled_owner_stays_fatal(
             release.set()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_accepted_handoff_waits_for_cancelled_provider_final_data(monkeypatch):
     from dataclasses import replace

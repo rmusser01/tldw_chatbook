@@ -374,6 +374,25 @@ def test_profile_without_data_resolves_every_core_dependency(tmp_path):
     assert builtin == ["unavailable"]
 
 
+def test_profiles_without_data_declare_no_shared_package_root(tmp_path):
+    """TASK-41034: both claimed the package's assets folder, which every profile
+    shares, so discovering them together reported a false undeclared_alias."""
+    from tldw_chatbook.Backup_Recovery import owner_registry
+
+    owner_registry.install_adapters()
+    first = config_file(tmp_path, "first", "one")
+    second = config_file(tmp_path, "second", "two")
+    result = discover((first, second))
+    roots = [
+        item.status
+        for item in result.items
+        if item.owner == "persona.visual_identity_builtin"
+        and item.logical_id.endswith(":persona.visual_identity_builtin")
+    ]
+    assert roots == ["unavailable", "unavailable"]
+    assert "undeclared_alias" not in result.issues
+
+
 def test_duplicate_registration_is_rejected(monkeypatch):
     from tldw_chatbook.Backup_Recovery import owner_registry
 

@@ -3,6 +3,7 @@
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -103,7 +104,7 @@ async def existing_journey(tmp_path, mode):
                 )
                 assert not rig.runtime.execution_capacity.snapshot().executions
         else:
-            host = ConsoleHarness(rig.controller.app)
+            host = ConsoleHarness(bound_app(rig.controller))
 
             async def until(pilot, predicate):
                 async with asyncio.timeout(8):

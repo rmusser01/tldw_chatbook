@@ -6,6 +6,17 @@
 
 **What to do.** Read the code after `RecoveryRequired`, not only the class: `raw_source_selection_changed` is the missing marker, `operation_provenance_invalid` is a transaction held across an await. To stand in for another app instance, hold its lock from another thread, never from the loop's.
 
+## A pytest plugin loaded with `-p` never runs in private-profile children (TASK-36947.4.1, 2026-11-30)
+
+**Incident.** TASK-36947.4.1 looked for tests that patch the app after a runtime-built Console controller holds it. It used a scratch pytest plugin, loaded with `-p`, that made `ConsoleChatController.app` a recording property. The first pass over 212 files recorded nothing from any `@private_profile_test` test, although 52 of those files hold 847 such tests. `Tests/private_profile.py` runs each of them in a child `python -m pytest` and builds that child's environment itself:
+- it passes explicit `-p` flags;
+- it sets `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`;
+- it removes `PYTEST_ADDOPTS`.
+
+So neither `-p` nor `PYTEST_ADDOPTS` reaches the child, and installed plugins do not load there either. An earlier planning probe for the same task was loaded the same way and had the same blind spot. What reached every process was installing the probe from an untracked `sitecustomize.py` in the root of a scratch worktree: the test runner put that worktree on `PYTHONPATH`, and the child keeps `PYTHONPATH`. That pass recorded 1,049 processes, 993 of them private children.
+
+**What to do.** A probe that must see full-app tests cannot rely on `-p`, `PYTEST_ADDOPTS` or plugin autoload. Install it from a `sitecustomize.py` on the child's `PYTHONPATH`, only in a worktree of your own, and remove it afterwards. Make the probe write one line per process when it installs, and count the child lines before you trust a silence. A probe that reports nothing from private tests has not looked at them.
+
 ## A change outside a workflow's `paths:` filter turned its test red on later, unrelated PRs (TASK-43010, 2026-11-29)
 
 **Incident.** `test_tool_pack_implementation_imports_only_in_deferred_worker` (`Tests/Performance/test_app_startup_performance.py`) asserted that Tool Pack composition fails on every Windows host. It failed there only because the receipt store's directory barrier called `os.open` on a directory, which Windows refuses. In CI the test runs on Windows in "Managed plugin qualification" (`plugin-qualification.yml`), whose `paths:` filter lists plugin, hooks and backup files, not `tldw_chatbook/Tool_Packs/**` or the test itself. PR #3711 (a port of #3684, merged 2026-11-22 22:52 UTC) made the barrier work on Windows (c6318cda7f), so composition succeeded, and that PR never ran the workflow. The next run of the workflow went red on the Windows leg, on the same PR #3455 whose previous run was the last green (run 45091069807, 2026-11-23). Later PRs into dev that matched the filter failed the same test, up to #3820 and #3575 on 2026-11-29. The last green and the first red ran on the same runner image (`windows-2025-vs2026` 20261116.315.1). #3345 (d9d5c4527c, 2026-11-24) and #3771 (812c1cf5b3) each corrected the test on their own branch and stopped failing it; dev kept the old expectation.
@@ -19,6 +30,12 @@
 **What to do.**
 - When tests stub the seam that opens a modal, keep one test that lets the real modal push and then dismisses it from the test. The stub replaces exactly the push, which is the part that crashes.
 - When you triage a W003 row, first check whether the tests stub its push. If they do, nothing has ever run that push: probe it before calling the row a false positive.
+
+## A dropped safety check sat seven weeks inside a suite that was red for test drift (TASK-41035, 2026-11-29)
+
+**Incident.** `test_operational_participant_lifetimes.py` had 29 red nodes and the task called them stale: the services had begun to hold connections, so `_connection` was gone. 23 were that kind of drift or leaked leases. Six were not: `SQLiteStoreKernel._get_connection` (TASK-33132, 2026-10-12) had lost the two gate re-checks that Workspace, AgentRuns and Library Collections made after an open, so a backup pause landing during an open returned the new handle. The loss had been found twice already, by the reviews of the Guardian and Dreams migrations, and repaired each time in that store's own setup (2b032864cb, bb87e38499); the shared `_get_connection` and the three stores migrated before them kept it. The nodes that pin it were in the file all along, red with `DID NOT RAISE RecoveryRequired`, beside two EventStateRepository nodes with the same message that really were drift (the test patched an opener the store no longer used). Two more nodes were green and pinned nothing: their patched first open had become the deferred schema's own handle (TASK-21105), and they passed with the store's re-checks deleted.
+
+**What to do.** Give every red node its own cause, even when its neighbour has the same message: read the product path the node drives, not the error text. `git show <refactor>^:<file>` on the function shows what it checked before. When a review finds a check lost in one user of a shared helper, fix the helper and ask which other users lost it. Then run a negative control on the green nodes around a drifted one too; a drift that turned one node red can have turned another vacuous.
 
 ## A red that dev shares in an earlier step skips the step your PR breaks (TASK-42659, 2026-11-27)
 
@@ -3843,6 +3860,15 @@ reads the file back (`load_cli_config_and_ensure_existence(force_reload=True)`,
 which keeps the table), and the new test feeds the step the in-memory shape the
 real app has: decrypted key, no `[encryption]`. If a section is deliberately not
 copied, a reader of it must not use `app_config` at all.
+
+**TASK-41050, 2026-11-29: a third time, and it would have shipped a security regression.**
+`[network]` was dropped too, so after a restart Settings ▸ Network showed "Verify" with
+verification saved off. Making **s** a no-op on an unedited category, as the task asked,
+removed the only one-step way back to verification. All 13 Network tests passed, five of
+them new, because they wrote `{"network": ...}` into `app_config` in place. The live
+check with a hand-edited scratch config showed it. The register of known drops
+(`PRE_EXISTING_DROPS` in `Tests/test_config_load_settings_table_guard.py`) already
+listed the table: read it before you change a screen that reads `app_config`.
 
 **TASK-34100.4 review round 1, 2026-10-06: the file read-back has its own trap.**
 Round 1 made Protect walk that read-back for every secret encryption would

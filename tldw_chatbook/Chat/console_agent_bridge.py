@@ -9618,19 +9618,9 @@ class ConsoleAgentBridge:
     ) -> AgentLiveSnapshot:
         # Keep the exact database captured before the worker was issued.
         database = self._db if database is None else database
-        primary_records = database.list_runs(
-            conversation_id,
-            include_superseded=False,
-            agent_kind=AGENT_KIND_PRIMARY,
-        )
-        if not primary_records:
+        primary, subagent_records = database.historical_presentation_rows(conversation_id)
+        if primary is None:
             return AgentLiveSnapshot()
-        primary = primary_records[0]
-        subagent_records = database.list_runs(
-            conversation_id,
-            include_superseded=False,
-            agent_kind=AGENT_KIND_SUBAGENT,
-        )
         steps = tuple(
             AgentLiveStep(
                 kind=str(step.get("kind") or ""),
@@ -9642,11 +9632,10 @@ class ConsoleAgentBridge:
         subagents = tuple(
             self.historical_subagent_summary(record)
             for record in subagent_records
-            if record.get("parent_run_id") == primary["id"]
         )
         return AgentLiveSnapshot(
             status=str(primary.get("status") or "idle"),
-            step=len(primary.get("steps") or []),
+            step=primary["step_count"],
             steps=steps,
             subagents=subagents,
         )

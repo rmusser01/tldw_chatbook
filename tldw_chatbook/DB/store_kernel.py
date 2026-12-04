@@ -157,14 +157,21 @@ class SQLiteStoreKernel:
         )
         register_core_connection(self, conn)
         try:
-            if operation_deadline is None:
-                return self._configure_connection(conn)
-            return self._configure_connection(
-                conn, operation_deadline=operation_deadline
+            # A pause that lands during the open or the setup refuses the handle,
+            # as the stores did before they moved onto the kernel (TASK-41035).
+            core_access(self)
+            conn = (
+                self._configure_connection(conn)
+                if operation_deadline is None
+                else self._configure_connection(
+                    conn, operation_deadline=operation_deadline
+                )
             )
+            core_access(self)
         except BaseException:
             conn.close()
             raise
+        return conn
 
     def _configure_connection(
         self, conn: sqlite3.Connection, *, operation_deadline: float | None = None

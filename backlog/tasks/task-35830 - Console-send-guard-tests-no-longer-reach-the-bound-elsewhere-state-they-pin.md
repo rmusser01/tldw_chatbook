@@ -1,14 +1,15 @@
 ---
 id: TASK-35830
 title: Console send-guard tests no longer reach the bound-elsewhere state they pin
-status: To Do
-assignee: []
-created_date: '2026-10-20 05:18'
-updated_date: '2026-11-23 07:09'
+status: Done
+assignee:
+- '@codex'
+created_date: 2026-10-20 05:18
+updated_date: 2026-12-02 19:58
 labels:
-  - console
-  - tabs-sessions
-  - tests
+- console
+- tabs-sessions
+- tests
 dependencies: []
 priority: medium
 ---
@@ -23,7 +24,24 @@ Five mounted tests in Tests/UI/test_console_tab_switch_binds_composer.py, added 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each send path the five tests cover (Enter, Send button, spoken send, Redirect, off-screen after two switches) has a mounted test that reaches the send guard's refusal and passes under the plain pytest command
-- [ ] #2 Each repaired test turns red when the send guard's refusal is removed (mutation-checked), and green again when restored
-- [ ] #3 No test in the file fails at a setup assertion; any path whose bound-elsewhere state can no longer occur is retired with the reason recorded in the task notes
+- [x] #1 Each send path the five tests cover (Enter, Send button, spoken send, Redirect, off-screen after two switches) has a mounted test that reaches the send guard's refusal and passes under the plain pytest command
+- [x] #2 Each repaired test turns red when the send guard's refusal is removed (mutation-checked), and green again when restored
+- [x] #3 No test in the file fails at a setup assertion; any path whose bound-elsewhere state can no longer occur is retired with the reason recorded in the task notes
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reproduce the five mounted guard fixtures; follow active session, transcript acknowledgment and composer ownership transitions.
+2. Arrange a real still-bound-elsewhere composer after allowed tab navigation, preserving all draft, dispatch and refusal assertions.
+3. Run the complete focused file and temporarily remove the refusal under the five targets to verify the mutation controls.
+ADR required: no
+ADR path: N/A
+Reason: repair test setup for the existing bound-composer send contract.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+The five mounted scenarios postpone only draft reconciliation's composer access while the actual store, highlighted tab and transcript change. Every send path now reaches the real bound-elsewhere refusal and retains the draft. All 27 tests in this file passed in a plain targeted pytest run. Mutating only ConsoleSessionController.refuse_send_from_unbound_composer to return False made all five refuse assertions fail after an observed dispatch/redirect. The prior five failures stopped at the setup precondition.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->

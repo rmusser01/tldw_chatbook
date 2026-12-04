@@ -68,6 +68,7 @@ from tldw_chatbook.Widgets.Console.console_staged_evidence_strip import (
     ConsoleStagedEvidenceStrip,
 )
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleMarkdownMessage
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -652,6 +653,7 @@ def _staged_close_runtime():
     runtime = ConsoleRuntime(SimpleNamespace(app_config={}))
     runtime.set_chat_store(store)
     controller = ConsoleChatController(store=store, provider_gateway=SimpleNamespace())
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     return runtime, store, controller
 

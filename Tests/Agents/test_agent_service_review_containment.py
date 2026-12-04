@@ -369,14 +369,9 @@ def test_failed_spawn_returns_its_slot_only_when_no_child_ran(
     elif case == "after_return":
         from tldw_chatbook.Agents.execution_capacity import ExecutionOwner
 
-        finished = set()
-
-        def second_finish(owner):
-            seen = owner in finished
-            finished.add(owner)
-            return owner.child and seen
-
-        fail_once(ExecutionOwner, "finish_root", second_finish)
+        # Only the spawn's own cleanup finishes an inline child's root: 11d71e5db5
+        # passes _run_owned finish_root=False.
+        fail_once(ExecutionOwner, "finish_root", lambda owner: owner.child)
     else:
         fail_once(
             AgentService, "_persist", lambda self, run_id, *a: run_id != "primary"
