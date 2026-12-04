@@ -105,6 +105,9 @@ permissions:
 jobs:
   preflight:
     name: CI preflight
+    # Skip Draft PRs unless explicitly opted in via ci:full so work-in-progress
+    # pushes do not saturate hosted runner capacity (ready_for_review re-runs).
+    if: github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')
     outputs:
       full: ${{ steps.tier.outputs.full }}
       light: ${{ steps.tier.outputs.light }}
@@ -132,6 +135,8 @@ jobs:
         id: tier
         env:
           TIERED_ENABLED: ${{ vars.CI_TIERED_ENABLED }}
+          MERGE_QUEUE: ${{ vars.MERGE_QUEUE }}
+          GH_TOKEN: ${{ github.token }}
         run: python scripts/ci/tier_policy.py
 
       # Every step below is `if: '!cancelled()'` rather than the default
@@ -2594,7 +2599,7 @@ jobs:
     # stable.
     name: Derived artifacts reproduce from their sources
     needs: [preflight, dev-light, release-qualification, pr-fast-lane, pr-fast-lane-admission, pr-fast-lane-admission-2, pr-fast-lane-admission-3, pr-fast-lane-admission-4, ui-fast-lane, ui-fast-lane-hybrid, plugins-recovery-ui, console-p0-gate, dreams-boundary, dreams-tracking, architecture-guards, pr-fast-lane-arch, recovered-suites]
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
     # Keep the immutable Python build available as ubuntu-latest advances.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10

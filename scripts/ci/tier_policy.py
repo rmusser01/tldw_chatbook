@@ -33,6 +33,8 @@ from pathlib import Path
 import subprocess
 import textwrap
 import tomllib
+import urllib.request
+from urllib.parse import quote
 import warnings
 
 # Representative subsystem checks; broader integration feedback moves to nightly.
@@ -1198,6 +1200,46 @@ def tier_summary(plan: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _pr_is_behind_base(
+    repo: str, base_ref: str, head_sha: str, token: str | None
+) -> tuple[bool, str | None]:
+    """Return True only when GitHub confirms `head_sha` is strictly behind `base_ref`.
+
+    Fail-safe: missing inputs, network errors, or non-JSON responses return
+    (False, None) so the UI Fast Lane is never skipped on a guess.
+    """
+    if (
+        not token
+        or not base_ref
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+        or not re.fullmatch(r"[0-9a-f]{40}", head_sha)
+    ):
+        return False, None
+    url = (
+        f"https://api.github.com/repos/{repo}/compare/"
+        f"{quote(base_ref, safe='')}...{head_sha}"
+    )
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "tldw-chatbook-tier-policy",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return False, None
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return False, None
+    behind_by = data.get("behind_by") if isinstance(data, dict) else None
+    if isinstance(behind_by, int) and behind_by > 0:
+        return True, f"PR head is {behind_by} commit(s) behind {base_ref}"
+    return False, None
+
+
 def main() -> None:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     kind = os.environ["GITHUB_EVENT_NAME"]
@@ -1233,6 +1275,24 @@ def main() -> None:
         changes = changed_paths(base or "", head)
         plan = select_changes(changes, Path.cwd())
         ui, ui_reason = ui_lane(changes, base, head)
+        if (
+            ui
+            and kind == "pull_request"
+            and pr.get("base", {}).get("ref") == "dev"
+            and os.environ.get("MERGE_QUEUE") == "on"
+        ):
+            behind, behind_reason = _pr_is_behind_base(
+                os.environ.get("GITHUB_REPOSITORY", ""),
+                "dev",
+                str(pr.get("head", {}).get("sha") or ""),
+                os.environ.get("GH_TOKEN"),
+            )
+            if behind:
+                ui = False
+                ui_reason = (
+                    f"Deferred while MERGE_QUEUE=on ({behind_reason}; "
+                    "UI Fast Lane runs after queue rebase)"
+                )
     plan["light"] = light and not plan["full"]
     plan["ui"] = ui and plan["light"]
     plan["ui_reason"] = ui_reason

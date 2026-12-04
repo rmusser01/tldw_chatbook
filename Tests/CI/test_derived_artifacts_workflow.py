@@ -389,10 +389,17 @@ def test_job_installs_nothing():
         ), "no pip cache is needed when nothing is installed"
 
 
+DRAFT_GUARD = (
+    "github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request' "
+    "|| !github.event.pull_request.draft "
+    "|| contains(github.event.pull_request.labels.*.name, 'ci:full')"
+)
+
+
 def test_preflight_must_pass_before_every_application_lane():
     jobs = _workflow()["jobs"]
     preflight = jobs["preflight"]
-    assert "needs" not in preflight and "if" not in preflight
+    assert "needs" not in preflight and preflight.get("if") == DRAFT_GUARD
     assert preflight["timeout-minutes"] == 10
     assert not preflight.get("continue-on-error", False)
     assert all(not step.get("continue-on-error", False) for step in preflight["steps"])
@@ -403,7 +410,7 @@ def test_preflight_must_pass_before_every_application_lane():
     verdict = next(step for step in _job()["steps"] if step.get("name") == "Require successful preflight")
     assert verdict["if"] == "${{ !cancelled() && needs.preflight.result != 'success' }}"
     assert "exit 1" in verdict["run"]
-    assert _job()["if"] == "${{ always() }}"
+    assert _job()["if"] == f"${{{{ always() && ({DRAFT_GUARD}) }}}}"
 
 
 def test_preflight_checks_selectors_without_installing_or_loading_the_application():
