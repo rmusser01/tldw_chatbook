@@ -953,6 +953,54 @@ async def test_external_generation_change_is_refused_not_overwritten(tmp_path) -
 
 
 @pytest.mark.asyncio
+async def test_settings_writes_leave_no_worker_handle_open(tmp_path) -> None:
+    """TASK-43744 review: the generation-settings and context-policy writes
+    ran through bare ``asyncio.to_thread`` calls; each executor thread's
+    handle (and storage lease) outlived its write."""
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+
+    db = CharactersRAGDB(tmp_path / "settings-owned-handles.db", "task-43744")
+
+    def worker_leases():
+        with storage._lock:
+            return {
+                lease
+                for lease in storage._live_leases
+                if str(lease.resource_path) == str(db.db_path)
+                and getattr(lease.resource_thread, "name", "") != "MainThread"
+            }
+
+    try:
+        service = ChatPersistenceService(db)
+        conversation_id = service.create_conversation(conversation_title="Owned")
+        store = ConsoleChatStore(persistence=service)
+        session = store.create_session(settings=_settings("old"))
+        store.publish_first_persisted_conversation(session.id, conversation_id)
+        commit = store.commit_console_settings_live(
+            _submission(
+                store,
+                session.id,
+                submission_id="both",
+                model="model-a",
+                compaction=ContextCompactionMode.AUTOMATIC,
+            )
+        )
+        before = worker_leases()
+
+        await store.persist_console_settings_commit_serialized(commit)
+
+        assert service.get_conversation_generation_settings(
+            conversation_id
+        ).snapshot.model == "model-a"
+        left = worker_leases() - before
+        assert not left, [
+            (lease.resource_path.name, lease.resource_thread.name) for lease in left
+        ]
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.asyncio
 async def test_generation_failure_captures_only_exact_safe_snapshot() -> None:
     persistence = _SettingsPersistence()
     persistence.fail_generation = True

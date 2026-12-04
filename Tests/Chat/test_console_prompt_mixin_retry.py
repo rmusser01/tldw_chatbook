@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from Tests.Chat.test_console_prompt_mixin_admission import A, Scope
+from Tests.Chat.test_console_prompt_mixin_admission import A, Scope, run_owned
 from Tests.Chat.test_console_trace_current_turn_transforms import (
     trace_harness as trace_harness,  # noqa: PLC0414 - shared native fixture
 )
@@ -349,7 +349,9 @@ async def test_temporary_attempts_promote_with_retry_lineage(
     with monkeypatch.context() as patch:
         patch.setattr(console_prompt_mixins, "write_attempt", fail_latest)
         with pytest.raises(RuntimeError, match="forced promotion rollback"):
-            await asyncio.to_thread(h.store.promote_ephemeral_session, "temp")
+            await asyncio.to_thread(
+                run_owned, h.db, h.store.promote_ephemeral_session, "temp"
+            )
     assert temporary.ephemeral and temporary.persisted_conversation_id is None
     assert tuple(temporary.prompt_mixin_attempts.values()) == batches
     assert (
@@ -358,7 +360,9 @@ async def test_temporary_attempts_promote_with_retry_lineage(
         .fetchone()[0]
         == 0
     )
-    conversation = await asyncio.to_thread(h.store.promote_ephemeral_session, "temp")
+    conversation = await asyncio.to_thread(
+        run_owned, h.db, h.store.promote_ephemeral_session, "temp"
+    )
     assert conversation
     rows = (
         h.db.get_connection()
@@ -995,10 +999,13 @@ async def test_result_seal_guards_rollback_gc_and_fork_authority(
         )
     _finish_legacy_migration(h.db)
     await asyncio.to_thread(
-        h.store.persistence.purge_console_trace,
-        conversation_id=conversation,
-        request_id="mixin-proof-gc",
-        detached_at="2026-11-01T22:00:00Z",
+        run_owned,
+        h.db,
+        lambda: h.store.persistence.purge_console_trace(
+            conversation_id=conversation,
+            request_id="mixin-proof-gc",
+            detached_at="2026-11-01T22:00:00Z",
+        ),
     )
     assert (
         h.db.get_connection()
@@ -1069,7 +1076,9 @@ async def test_promoted_history_gets_no_seal_and_first_durable_trace_can_retry_o
         if row.role.value == "assistant"
     )
     h.store.update_message_content(reply.id, "edited temporary result")
-    conversation = await asyncio.to_thread(h.store.promote_ephemeral_session, "temp")
+    conversation = await asyncio.to_thread(
+        run_owned, h.db, h.store.promote_ephemeral_session, "temp"
+    )
     with h.db.transaction() as cursor:
         assert all(
             tuple(row) == (None, None)

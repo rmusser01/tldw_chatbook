@@ -1762,7 +1762,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: lines; rebased onto dev 6b2d71de7a): LibraryScreen answers the backup
     #: check for its note and prompts: 33568 -> 33569 lines, 1315 -> 1316 methods
     #: (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33569, 1316),
+    #: 2026-12-03, TASK-43743 (same owner rule: dev's row + this branch's
+    #: growth): a Media entry waits for its loading first page, in the window
+    #: and past its close (bounded), until its landing holds. Rebased onto dev
+    #: bacc7da38f: dev's row 33569/1316 + this change's +52 lines = 33621;
+    #: methods unchanged at 1316.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33621, 1316),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

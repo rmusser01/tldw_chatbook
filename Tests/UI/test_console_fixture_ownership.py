@@ -564,3 +564,28 @@ async def test_prepared_close_profile_outlives_its_pending_owner_write(
                 handle.execute("SELECT 1")
     finally:
         await fixture.aclose()
+
+
+@pytest.mark.asyncio
+async def test_shared_selector_wait_checks_again_after_its_last_pause():
+    """TASK-43753 review: the shared ``_wait_for_selector``
+    (Tests/UI/test_destination_shells.py, imported across Tests/UI) left its
+    loop on the deadline without looking again, so a selector its last pause
+    had landed read as a timeout.
+    """
+    from Tests.UI.test_destination_shells import _wait_for_selector
+
+    landed = []
+
+    class _Screen:
+        def query(self, selector):
+            return list(landed) if selector == "#late" else []
+
+    class _Pilot:
+        async def pause(self, delay=None):
+            if delay:  # this pause outlasts the deadline, then the node lands
+                await asyncio.sleep(0.05)
+                landed.append(object())
+
+    await _wait_for_selector(_Screen(), _Pilot(), "#late", timeout=0.01)
+    assert landed

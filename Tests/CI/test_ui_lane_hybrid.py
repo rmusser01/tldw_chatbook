@@ -412,19 +412,46 @@ def test_a_stream_past_its_deadline_is_stopped_with_its_children(tmp_path, capsy
     assert _gone(pid), f"grandchild {pid} outlived its stream"
 
 
-def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_path):
+def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_path, monkeypatch):
     """Third review, minor 2: SIGINT first, so pytest stops at the hung test
     and still writes its junit and its short summary; the serial re-runs read
-    the FAILED lines from the stream's output."""
+    the FAILED lines from the stream's output.
+
+    TASK-43751: the stream's deadline wait ends when ``test_hangs`` has
+    started, so ``test_fails`` has a result. A fixed 10 s let a loaded
+    machine stop the child before it reported (output ending at
+    ``collected 2 items``); the stop, the junit and the summary stay real.
+    """
     import os
+    import subprocess
     import time
 
     tests = tmp_path / "Tests" / "UI"
     tests.mkdir(parents=True)
+    hanging = tmp_path / "test_hangs.started"
     (tests / "test_stop.py").write_text(
-        "import time\n\n\ndef test_fails():\n    assert False\n\n\ndef test_hangs():\n    time.sleep(120)\n",
+        "import pathlib, time\n\n\ndef test_fails():\n    assert False\n\n\n"
+        f"def test_hangs():\n    pathlib.Path({str(hanging)!r}).touch()\n    time.sleep(120)\n",
         encoding="utf-8",
     )
+
+    class _Stream(subprocess.Popen):
+        deadline_waited = False
+
+        def wait(self, timeout=None):
+            if timeout is None or self.deadline_waited:
+                return super().wait(timeout)
+            # run_tagged's deadline wait: it times out once test_hangs has
+            # started (or at the real deadline, a bound, if it never does).
+            self.deadline_waited = True
+            until = time.monotonic() + timeout
+            while not hanging.exists() and time.monotonic() < until:
+                if self.poll() is not None:
+                    return self.returncode
+                time.sleep(0.05)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", _Stream)
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS" and not k.startswith("PYTEST_XDIST")}
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     junit = tmp_path / "ui-stream-0.xml"
@@ -435,12 +462,13 @@ def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_pat
     started = time.monotonic()
     codes, outputs = runner.run_tagged(
         [("[stream 0] ", argv)], tmp_path, [env],
-        deadline=time.monotonic() + 10 + 2 * 2 + 2,  # stopped 10 s in
+        deadline=time.monotonic() + 120 + 2 * 2 + 2,  # a bound: see _Stream
         join_timeout=2,
         grace=2,
     )
-    assert codes == [runner.TIMEOUT_CODE]
-    assert time.monotonic() - started < 60
+    assert hanging.exists(), outputs[0]
+    assert codes == [runner.TIMEOUT_CODE], outputs[0]
+    assert time.monotonic() - started < 120
     assert runner.failed_tests(outputs[0]) == {"Tests/UI/test_stop.py": ["test_fails"]}, outputs[0]
     report = junit.read_text(encoding="utf-8")
     assert 'name="test_fails"' in report and "<failure" in report

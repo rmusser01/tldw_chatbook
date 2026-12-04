@@ -1485,6 +1485,9 @@ jobs:
       # naming TASK-43746/43747) moved here from architecture-guards, last among
       # the sandboxed targets. Projected at this profile's slowest speed
       # (x1.374): about 20.0 + 2.4 = 22.4 of 35 min.
+      # TASK-43750 (round 31): the four Tests/DB targets are bootstrap_profile
+      # by the conftest's directory rule, so they run after the sandboxed
+      # targets, before the trace-recovery file.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1498,7 +1501,6 @@ jobs:
             Tests/Chat/test_console_trace_domain_append_planner.py \
             Tests/Chat/test_continuation_destination_identity.py \
             Tests/Architecture/test_wizard_lifecycle_guards.py \
-            Tests/DB/test_chachanotes_v74_auxiliary_failure_reason.py \
             Tests/UI/test_console_composer_run_controls.py::test_disabled_reason_names_the_queue_state_not_send_or_setup \
             Tests/UI/test_console_composer_run_controls.py::test_queue_state_labels_match_the_prompt_queue_presentation \
             Tests/UI/test_console_composer_run_controls.py::test_palette_lists_stop_and_the_composer_menu_actions_class_safe \
@@ -1513,14 +1515,15 @@ jobs:
             Tests/UI/test_console_conversation_action_menu.py::test_unwritable_save_path_shows_an_error_and_keeps_the_app_running \
             "Tests/UI/test_console_conversation_action_menu.py::test_save_prompt_closes_without_writing_and_restores_focus[cancel]" \
             Tests/Chat/test_response_rules_preparation_custody.py \
-            "Tests/DB/test_response_rules_migration.py::test_historical_migrates_using_installed_sql_without_losing_history[80]" \
-            Tests/DB/test_response_rules_migration.py::test_rule_lookup_indexes_without_statistics \
             Tests/Backup_Recovery/test_canvas_recovery_validation.py \
             Tests/Chat/test_console_voice_pair_persistence.py::test_voice_promotion_response_rule_residue_refuses_without_mutation \
-            Tests/DB/test_private_sqlite_inventory.py::test_response_rule_import_dispatch_is_exact_and_validated \
             Tests/Dreams/test_query_synthesis.py \
             Tests/Chat/test_console_trace_chained_replacement.py \
             Tests/Chat/test_console_async_mcp_snapshot.py \
+            Tests/DB/test_chachanotes_v74_auxiliary_failure_reason.py \
+            "Tests/DB/test_response_rules_migration.py::test_historical_migrates_using_installed_sql_without_losing_history[80]" \
+            Tests/DB/test_response_rules_migration.py::test_rule_lookup_indexes_without_statistics \
+            Tests/DB/test_private_sqlite_inventory.py::test_response_rule_import_dispatch_is_exact_and_validated \
             Tests/UI/test_console_trace_recovery_after_provider_error.py \
             --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows \
             --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds \

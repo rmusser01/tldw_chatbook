@@ -232,6 +232,12 @@ _BOOTSTRAP_OK = (
     "Dreams contracts (admission-sensitive)",
 )
 
+#: The two console-p0-gate steps that run bootstrap_profile targets after
+#: their sandboxed ones; ``test_no_sandboxed_target_follows_a_bootstrap_profile_one``
+#: pins that order. The Tests/DB P0 targets (bootstrap_profile by the conftest's
+#: directory rule) run at the sandboxed step's tail (TASK-43750).
+_MIXED_OK = ("Console P0 gate (sandboxed)", "Console P0 gate (restore)")
+
 
 @lru_cache(maxsize=1)
 def _census_module():
@@ -323,12 +329,17 @@ def _overlaps(target: str, lane_targets: tuple[str, ...]) -> bool:
     )
 
 
-def _conftest_bootstrap_filenames(conftest: Path = CONFTEST) -> frozenset[str]:
+@lru_cache(maxsize=None)  # TASK-43750 review: parsed once per (file, expression)
+def _conftest_bootstrap_filenames(
+    conftest: Path = CONFTEST, left: str = "request.node.path.name"
+) -> frozenset[str]:
     """File names ``Tests/conftest.py`` keeps on the bootstrap profile.
 
     Read from its ``keep_bootstrap_profile`` expression: every string set it
-    compares ``request.node.path.name`` against. A file in that set behaves
-    like a ``bootstrap_profile``-marked one without carrying the marker.
+    compares ``left`` against. A file in that set behaves like a
+    ``bootstrap_profile``-marked one without carrying the marker. With
+    ``left="request.node.path.parent.name"`` it is the directory set
+    (TASK-43750).
     """
     tree = ast.parse(conftest.read_text(encoding="utf-8"))
     names: set[str] = set()
@@ -341,8 +352,7 @@ def _conftest_bootstrap_filenames(conftest: Path = CONFTEST) -> frozenset[str]:
         for compare in ast.walk(node.value):
             if not isinstance(compare, ast.Compare):
                 continue
-            left = ast.unparse(compare.left)
-            if left != "request.node.path.name":
+            if ast.unparse(compare.left) != left:
                 continue
             for comparator in compare.comparators:
                 if isinstance(comparator, ast.Set):
@@ -369,10 +379,15 @@ def _uses_bootstrap_profile(target: str, root: Path = PROJECT_ROOT) -> bool:
 
     The conftest's real rule: the ``bootstrap_profile`` marker (module
     ``pytestmark``, a class or the function's decorators -- read by AST, so a
-    comment naming it does not count) or a file name in its bootstrap set.
+    comment naming it does not count), a file name in its bootstrap set, or
+    a directory in its directory set (Tests/DB; TASK-43750).
     """
     path = root / _file(target)
-    if path.name in _conftest_bootstrap_filenames(root / "Tests" / "conftest.py"):
+    conftest = root / "Tests" / "conftest.py"
+    if path.name in _conftest_bootstrap_filenames(conftest) or (
+        path.parent.name
+        in _conftest_bootstrap_filenames(conftest, "request.node.path.parent.name")
+    ):
         return True
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -449,13 +464,14 @@ def test_bootstrap_profile_p0_tests_stay_out_of_sandboxed_invocations(task, targ
     the restore step its traced actions file (TASK-42560) and the
     default-config send file (TASK-42656), and the sandboxed step the
     trace-recovery file (TASK-33621.6; its mix-in and durable nodes moved out
-    with their whole files in round 30). The traced profile (TASK-43740) is
-    bootstrap_profile only.
+    with their whole files in round 30), and the four Tests/DB P0 targets
+    (TASK-43750), which is why a P0 one may sit in those two steps. The
+    traced profile (TASK-43740) is bootstrap_profile only.
     ``test_no_sandboxed_target_follows_a_bootstrap_profile_one`` keeps them
     last."""
     lanes = _lanes()
     found = [name for name, targets in lanes.items() if _selected_by(target, targets)]
-    assert found and set(found) <= set(_BOOTSTRAP_OK), (
+    assert found and set(found) <= set(_BOOTSTRAP_OK + _MIXED_OK), (
         f"{task}: {target} is bootstrap_profile but runs in {found}; gate it in "
         "an admission-sensitive step."
     )
@@ -530,6 +546,21 @@ def test_bootstrap_detection_uses_the_conftest_rule_not_a_substring():
     assert not _uses_bootstrap_profile("Tests/CI/test_console_p0_regression_gate.py")
     # Node-level marker: only the marked node of a mixed file is bootstrap.
     assert _uses_bootstrap_profile("Tests/Chat/test_console_compaction_failure.py")
+
+
+def test_bootstrap_detection_applies_the_conftest_directory_rule():
+    """TASK-43750: the conftest keeps every test under Tests/DB (and
+    Tests/ChaChaNotesDB) on the bootstrap profile, marker or not."""
+    assert {"DB", "ChaChaNotesDB"} <= _conftest_bootstrap_filenames(
+        left="request.node.path.parent.name"
+    )
+    # Unmarked, and not in the file-name set: only the directory rule holds it.
+    target = "Tests/DB/test_chachanotes_v74_auxiliary_failure_reason.py"
+    assert _uses_bootstrap_profile(target)
+    assert _uses_bootstrap_profile(
+        "Tests/DB/test_response_rules_migration.py::test_rule_lookup_indexes_without_statistics"
+    )
+    assert not _uses_bootstrap_profile("Tests/Chat/test_response_rules_preparation_custody.py")
 
 
 

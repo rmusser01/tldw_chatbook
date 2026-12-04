@@ -1329,6 +1329,110 @@ async def test_a_users_own_move_to_a_grip_disarms_the_list_entry(
         assert getattr(screen.focused, "id", None) == "library-browse-items-grip"
 
 
+def _slow_first_page(monkeypatch, *, delay: float) -> None:
+    """Make every Media page fetch arrive ``delay`` seconds late (TASK-43743)."""
+    search = LibraryMediaBrowseController._search
+
+    async def slow_search(self, scope):
+        await asyncio.sleep(delay)
+        return await search(self, scope)
+
+    monkeypatch.setattr(LibraryMediaBrowseController, "_search", slow_search)
+
+
+@pytest.mark.asyncio
+async def test_a_media_entry_waits_for_a_slow_first_page(monkeypatch):
+    """TASK-43743: a Media list whose first page is still loading is not an
+    empty one. The entry used to land on the empty page's ``type:`` filter
+    (the toolbar keeps it) when the page arrived after the first attempt, and
+    stayed there: the nightly UI shard 33 red ("media entry never settled").
+    """
+    _slow_first_page(monkeypatch, delay=0.5)
+    # Inside the window (4x the delay): the page lands while the entry is armed.
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 2.0
+    )
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == _FIRST_ROW["media"]
+            and not screen._library_pending_list_entry_focus,
+            message=lambda: f"media entry never settled: {screen.focused!r}",
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_empty_media_page_later_than_the_window_still_lands(monkeypatch):
+    """TASK-43743 review: an EMPTY first page that arrives after the entry's
+    window closed left nothing focused once the entry waited for it. The
+    window's close keeps a loading Media entry until its page settles, then
+    lands it as an in-window entry would: here the empty page's fallback.
+    """
+    # Later than the window and its ~1 s of close-time retries together.
+    _slow_first_page(monkeypatch, delay=2.5)
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 0.25
+    )
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes(), media=[])
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._library_media_browse_controller.loading
+            and not screen._library_pending_list_entry_focus
+            and screen.focused is not None
+            and screen.focused is screen._library_media_empty_list_fallback_target(),
+            message=lambda: f"empty media entry landed on: {screen.focused!r}",
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_media_entry_stops_waiting_for_a_page_that_never_settles(
+    monkeypatch,
+):
+    """TASK-43743 review: the window's close waits for a loading Media page
+    for a bounded number of ticks, not for as long as the page never comes.
+    """
+    never = asyncio.Event()
+
+    async def stuck_search(self, scope):
+        await never.wait()
+
+    monkeypatch.setattr(LibraryMediaBrowseController, "_search", stuck_search)
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 0.25
+    )
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES", 4
+    )
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes(), media=[])
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._library_media_browse_controller.loading
+            and not screen._library_pending_list_entry_focus
+            and screen._library_list_entry_focus_timer is None,
+            message=lambda: "a never-loading Media page kept the entry armed",
+        )
+
+
 @pytest.mark.asyncio
 async def test_a_no_op_focus_reset_records_no_landing():
     """TASK-42473 review: Textual's reset does nothing for a widget that
