@@ -168,6 +168,114 @@ async def test_without_the_opt_in_rag_mode_stays_blocked(monkeypatch, active_pro
     assert not notes.calls
 
 
+# -- Code review item 3: the fallback over a real notes seam ------------------
+
+_REAL_NOTES_USER = "task34100-35-keyword-user"
+_REAL_NOTES_CLIENT = "task34100-35-keyword-client"
+
+
+@pytest.fixture
+def real_notes_library(tmp_path):
+    """The search service over a REAL notes seam, seeded with two notes.
+
+    ``NotesScopeService`` over ``NotesInteropService`` over a real ChaChaNotes
+    database, wired the way the app wires it (the same shape as
+    test_library_keyword_and_then_prefix.py's ``seams``). The other tests here
+    use ``FakeNotesScopeService``, which returns its rows whatever the query,
+    so they cannot show that the fallback's query reaches FTS5 and decides
+    what comes back. The second note shares no word with the query: a seam
+    that ignored the query would return it too.
+
+    Yields:
+        ``(service, lighthouse_note_id)``.
+    """
+    from tldw_chatbook.Notes.Notes_Library import NotesInteropService
+    from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
+
+    notes_dir = tmp_path / "keyword_notes"
+    notes_dir.mkdir(mode=0o700, parents=True)
+    db = CharactersRAGDB(
+        tmp_path / "keyword_chachanotes.db", client_id=_REAL_NOTES_CLIENT
+    )
+    interop = NotesInteropService(
+        base_db_directory=notes_dir,
+        api_client_id=_REAL_NOTES_CLIENT,
+        global_db_to_use=db,
+    )
+    lighthouse = interop.add_note(
+        _REAL_NOTES_USER,
+        "Lighthouse code word",
+        "The lighthouse code word is TANGERINE-47.",
+    )
+    harbor = interop.add_note(
+        _REAL_NOTES_USER,
+        "Harbor gate",
+        "The harbor gate passphrase is MARIGOLD-93.",
+    )
+    assert lighthouse and harbor, "seeding the real notes database failed"
+    app = SimpleNamespace(
+        notes_scope_service=NotesScopeService(
+            local_notes_service=interop, server_service=None
+        ),
+        notes_user_id=_REAL_NOTES_USER,
+    )
+    try:
+        yield LibraryLocalRagSearchService.from_app(app), str(lighthouse)
+    finally:
+        for other in interop._db_instances.values():
+            if other is not db:
+                other.close_connection()
+        db.close_connection()
+
+
+@pytest.mark.asyncio
+async def test_the_fallback_finds_a_real_note_through_real_fts5(
+    monkeypatch, active_profile, real_notes_library
+):
+    """An opted-in rag search without the extras runs the real notes seam's
+    FTS5 query and returns only the note that matches it, marked as the
+    fallback."""
+    active_profile("hybrid_basic")
+    _extras(monkeypatch, False)
+    builds = _recording_factory(monkeypatch, _BuiltRuntime("hybrid", "Hybrid Basic"))
+    service, lighthouse_id = real_notes_library
+
+    assert await service.prewarm(keyword_fallback=True) is True
+    result = await service.search(
+        _QUERY, ("notes",), "rag", top_k=5, keyword_fallback=True
+    )
+
+    assert builds == []
+    assert not isinstance(result, LibraryRagSearchOutcome), result
+    assert result["runtime_backend"] == "local-fts"
+    rows = result["results"]
+    assert [row["source_id"] for row in rows] == [lighthouse_id]
+    assert "TANGERINE-47" in json.dumps(rows)
+    assert "MARIGOLD-93" not in json.dumps(rows)
+    assert _FALLBACK_NOTE in _route_notes(result)
+    assert result["diagnostics"]["keyword_fallback"] is True
+
+
+@pytest.mark.asyncio
+async def test_without_the_opt_in_the_real_notes_seam_stays_blocked(
+    monkeypatch, active_profile, real_notes_library
+):
+    """The negative control for the test above: the same service, notes and
+    query without ``keyword_fallback`` keep today's blocked outcome."""
+    active_profile("hybrid_basic")
+    _extras(monkeypatch, False)
+    _recording_factory(monkeypatch, _BuiltRuntime("hybrid", "Hybrid Basic"))
+    service, _lighthouse_id = real_notes_library
+
+    assert await service.prewarm() is False
+    result = await service.search(_QUERY, ("notes",), "rag", top_k=5)
+
+    assert isinstance(result, LibraryRagSearchOutcome)
+    assert result.status == "blocked"
+    assert result.recovery_state.status_label == "RAG unavailable"
+    assert not result.results
+
+
 def test_only_the_console_automatic_search_opts_into_the_fallback():
     """Review r1 g13-ev-3: the Console-only rule rests on the off default AND on
     no other caller passing the option. A Library screen, agent tool or
