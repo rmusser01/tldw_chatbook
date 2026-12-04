@@ -923,10 +923,12 @@ machine's own default profile.
   it. When the backup carries tokenizers you added, **Review restore** stops
   with "This backup includes custom tokenizers…"
   (`isolated_tokenizer_folder_required`) until that folder exists, is empty
-  and only you can open it. Create it with
-  `mkdir -m 700 ~/.config/tldw_cli/tokenizers` (if it is there and empty,
-  `chmod 700` it; if it holds tokenizers, move them elsewhere first), then
-  choose **Review restore** again. An empty tokenizers folder, which earlier
+  and only your user account can open it. On Windows the folder is
+  `%USERPROFILE%\.config\tldw_cli\tokenizers`. Create it with access for your
+  account only (if it holds tokenizers, move them elsewhere first), then
+  choose **Review restore** again. On macOS and Linux that is
+  `mkdir -m 700 ~/.config/tldw_cli/tokenizers`, or `chmod 700` it if it is
+  already there and empty. An empty tokenizers folder, which earlier
   versions created the first time Console opened, has nothing to restore and
   is skipped.
 - Do not remove a folder that a backup has included, such as that tokenizers
