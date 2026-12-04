@@ -115,9 +115,14 @@ async def handle_tts_request_event(app: TldwCli, event: TTSRequestEvent) -> None
         app: The running TldwCli.
         event: The request carrying the text (and optional voice) to speak.
     """
+    from tldw_chatbook.TTS.audio_output_ownership import OutputClosed
+
     app.loguru_logger.info(f"TTS request received for text: '{event.text[:50]}...'")
     if event.audio_intent is None:
-        event.audio_intent = begin_speech_intent(app)
+        try:
+            event.audio_intent = begin_speech_intent(app)
+        except OutputClosed:
+            return
     handler = await app._ensure_tts_handler()
     if handler:
         await handler.handle_tts_request(event)

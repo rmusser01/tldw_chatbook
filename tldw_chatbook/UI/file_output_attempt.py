@@ -116,13 +116,19 @@ class FileOutputSurface:
                 elif attempt.lease is None:
                     await run.retire()
 
+        def _consume_done(task: asyncio.Future[Any]) -> None:
+            if not task.cancelled():
+                task.exception()
+
         # File probe/native launch can outlive a Textual worker. The retained
         # task installs the exact cleanup hook even if its observer is cancelled.
         work = asyncio.create_task(prepare_and_start())
         try:
             return await asyncio.shield(work)
         except asyncio.CancelledError:
-            attempt.stop()
+            work.add_done_callback(_consume_done)
+            stop_future = attempt.stop()
+            stop_future.add_done_callback(_consume_done)
             raise
 
     def confirming(self) -> bool:
