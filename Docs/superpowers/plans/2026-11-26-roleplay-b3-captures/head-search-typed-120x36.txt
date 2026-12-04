@@ -1,0 +1,36 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm                                    Chat provider not ready · Settings ›   Local
+Characters — who the AI plays · 1
+ Kind:     Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                      │
+│ ╭─ Characters 1 of 28 ─────╮╭────────────────────────────────────────────────────────╮┌────────────────────────────┐ │
+│ │  Library      Import… <  ││           ▸ Try a test chat (nothing saved)            ││                            │ │
+│ │ █ Isol                   ││ Character                                              ││  Inspector             >   │ │
+│ │  Relevance Tag + New     ││  Name: Brother Anselm                                  ││ Selected: Brother Anselm   │ │
+│ │     Captain I…de Varga   ││                                                        ││ Type: character            │ │
+│ │                          ││  Description: A monastery brewer with strong           ││ Validation: OK             │ │
+│ │                          ││  opinions about hops and theology.                     ││ Conversations (0)          │ │
+│ │                          ││  First message: Peace be with you. Now taste this      ││   Search this              │ │
+│ │                          ││  and tell me it isn't divine.                          ││  No saved conversations.   │ │
+│ │                          ││ Tags: historical, comedy                               ││                            │ │
+│ │                          ││ Alternate greetings: 0                                 ││ Readiness                  │ │
+│ │                          ││                                                        ││ Chat now blocked: openai   │ │
+│ │                          ││  Voice & Speech                                        ││ is not ready: Missing API  │ │
+│ │                          ││  Use global default                               ▼    ││ key. Set OPENAI_API_KEY    │ │
+│ │                          ││  Using the global speech default.                      ││ or add api_key under       │ │
+│ │                          ││    Create                                              ││ [api_settings.openai].     │ │
+│ │                          ││ Avatar: none                                           ││         Chat now           │ │
+│ │                          ││                                                        ││   Send to Console draft    │ │
+│ │                          ││                                                        ││        Export JSON         │ │
+│ │                          ││                                                        ││        Export PNG        ▂ │ │
+│ │                          ││                                                        ││     Export Actor Pack      │ │
+│ │                          ││                                                        ││         Duplicate          │ │
+│ │                          ││                                                      ▆ ││          Delete            │ │
+│ │                          ││    Edit     Conversations (0)                          ││                            │ │
+│ ╰──────────────────────────╯╰────────────────────────────────────────────────────────╯└────────────────────────────┘ │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | enter go to list | esc leave field | after esc: c/p/d/l n i | F1 · F6 · Ctrl+P · Ctrl+Q
