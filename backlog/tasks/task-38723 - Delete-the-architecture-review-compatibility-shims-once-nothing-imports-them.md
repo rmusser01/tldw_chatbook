@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: 2026-11-04 02:52
-updated_date: 2026-12-04 04:22
+updated_date: 2026-12-04 04:50
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -35,7 +35,7 @@ Shims left by Phase 2:
 <!-- AC:BEGIN -->
 - [ ] #1 Every shim listed in the description is deleted, or the task notes name the in-repo importer or patch target that still needs it
 - [x] #2 No test or production module imports, patches or reads a moved name through a deleted path
-- [ ] #3 Tests/Architecture (serial) and preflight show no new failures against dev
+- [x] #3 Tests/Architecture (serial) and preflight show no new failures against dev
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -148,12 +148,21 @@ Importers were re-scanned at this base with the triage's AST scanner (`scan_shim
   - `Tests/Chat/test_workflow_activity_admission.py:1086`.
 
 **Evidence (macOS, through run.sh)**
-- Every changed test file, plus every test file that imports a changed module or a changed test helper: 593 files, `-n 4`.
-  - At head: 1062 failed, 18,610 passed and 94 errors in 3 h 16 min, about 1,130 failing ids. None of them is an import or attribute error for a deleted name.
-  - The head-failing ids were being re-run at base when this batch was handed back. The comparison is not finished.
-- `Tests/Architecture` (serial, `--timeout=2400`):
-  - at base, 6 failed and 1,593 passed: the 5 size-ratchet rows and `test_backup_owner_inventory`, as the brief lists;
-  - at head, the run was still going at handback and showed a run of F and E results near 78%. Those are not yet classified.
-- Preflight (Python 3.12) passed. `Tests/lint/ruff_gate.py` exits 0, and `ruff check tldw_chatbook --select F` is clean.
-- Criterion #2 was checked by AST and grep scans after each deletion: nothing imports, patches or reads a deleted name or module.
+- **A/B.** The set is every changed test file, plus every test file that imports a changed module or a changed test helper: 593 files, `-n 4`.
+  - **At head:** 1,062 failed, 18,610 passed and 94 errors, which is 1,130 failing ids. None is an import or attribute error for a deleted name.
+  - **The same ids at base:** 1,066 of them fail there too.
+  - **The 64 head-only ids, re-run at head:** 51 pass.
+  - **The 13 left, each run alone and serially at head and at base:**
+    - 9 `test_finite_db_retirement`/`test_merged_service_cache_retirement` ids pass on both sides. The original failures came from a storage lease another test left live in the same worker, so they depend on test order and load.
+    - 3 ids fail on both sides; they are dev's own: `test_console_dictionaries_screen::test_sync_native_console_chat_ui_does_not_resummarize_when_scope_is_unchanged`, and `test_console_internals_decomposition`'s `active_run_blocker_keeps_generic_placeholder` and `stop_button_hidden_unless_streaming`.
+    - `test_console_internals_decomposition::test_console_stop_button_tooltip_scopes_to_this_tab` is flaky on both sides. In 3 more solo runs each, head failed 1 and base failed 2.
+
+  No failing id is head-only.
+- **`Tests/Architecture`** (serial, `--timeout=2400`):
+  - base: 6 failed, 1,593 passed;
+  - head: 6 failed, 1,593 passed.
+
+  The failing ids are identical: the 5 size-ratchet rows and `test_backup_owner_inventory`, whose census diff is also identical. `agent_service.py` goes from 7,757 to 7,753 lines against a budget of 7,751, so that row stays red as it is on dev.
+- **Preflight** (Python 3.12) passed. `Tests/lint/ruff_gate.py` exits 0, and `ruff check tldw_chatbook --select F` is clean.
+- **Criterion #2** was checked by AST and grep scans after each deletion. Nothing imports, patches or reads a deleted name or module.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
