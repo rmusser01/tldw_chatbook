@@ -132,7 +132,43 @@ try:
     assert unchecked.unavailable == 'permission_denied' and not unchecked.rows, unchecked
     assert not service._credential_reviews, service._credential_reviews
 
+    # Review r2 (cr2-N3): the pass copies every credential-bearing original,
+    # so it checks the space first, as the safety copy does, and copies
+    # nothing when it is short. Only the pass's own check is made to fail.
+    from tldw_chatbook.Backup_Recovery import space, storage_admission
+    actual_capacity = space.require_capacity
+    actual_copy = storage_admission.copy_capture_file
+    copies = []
+    def short(requirements):
+        if any(path.name.startswith('credential-review-') for path in requirements):
+            raise ValueError('insufficient_space')
+        return actual_capacity(requirements)
+    def counted_copy(*args, **kwargs):
+        copies.append(args[1])
+        return actual_copy(*args, **kwargs)
+    space.require_capacity = short
+    storage_admission.copy_capture_file = counted_copy
+    try:
+        _, short_review = review()
+    finally:
+        space.require_capacity = actual_capacity
+    assert short_review.unavailable == 'insufficient_space' and not short_review.rows, short_review
+    assert copies == [], copies
+    assert not service._credential_reviews, service._credential_reviews
+
+    # Review r2 (cr2-N3): Review reuses its findings while the plan is
+    # unchanged apart from the acknowledgements, which change nothing the
+    # safety copy can keep. Each run of the pass is counted.
+    passes = []
+    actual_pass = credential_review.review_rollback_credentials
+    def counted_pass(*args, **kwargs):
+        passes.append(1)
+        return actual_pass(*args, **kwargs)
+    credential_review.review_rollback_credentials = counted_pass
+
     plan, found = review()
+    assert len(passes) == 1 and copies, (passes, copies)
+    copied = len(copies)
     codes = found.codes
     labels = {row.label for row in found.rows}
     # Every credential the safety copy cannot keep is named before Confirm.
@@ -181,6 +217,16 @@ try:
 
     plan, again = review(codes)
     assert set(again.codes) == set(codes)
+    # Two more Reviews with only the acknowledgements changed: no new pass,
+    # no new copy.
+    assert len(passes) == 1 and len(copies) == copied, (passes, len(copies), copied)
+    # A changed plan (the target config's content changed) runs it again.
+    set_config('nord')
+    plan, changed = review(codes)
+    assert len(passes) == 2 and len(copies) > copied, (passes, len(copies), copied)
+    assert set(changed.codes) == set(codes)
+    credential_review.review_rollback_credentials = actual_pass
+    storage_admission.copy_capture_file = actual_copy
     result = succeeded(service, service.start_restore(inspection, plan,
                                                        rollback_password=b'review-safety'))
     assert result['result']['restoration_validated'] is True

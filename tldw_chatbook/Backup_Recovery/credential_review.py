@@ -179,6 +179,18 @@ def _affected(plan):
     return _rollback_original_items(entries)
 
 
+def _stage_bytes(items) -> int:
+    """Bytes the stage takes: one copy per item, a SQLite WAL included."""
+    total = 0
+    for item in items:
+        total += os.stat(item.path).st_size
+        try:
+            total += os.stat(str(item.path) + "-wal").st_size
+        except FileNotFoundError:
+            pass
+    return total
+
+
 def review_rollback_credentials(
     plan, *, staging_parent: Path, cancel: Event | None = None
 ) -> CredentialReview:
@@ -210,6 +222,7 @@ def review_rollback_credentials(
     from .native_files import create_private_directory
     from .owner_registry import install_adapters
     from .restore_plan import RestorePlan
+    from .space import require_capacity
     from .staging import _copy
     from .storage_admission import (
         _config_capture_bindings,
@@ -245,6 +258,12 @@ def review_rollback_credentials(
         for item in included
     }
     selected = [item for item in included if item.owner in read]
+    if selected:
+        # Review r2 (cr2-N3): the stage receives a copy of every selected
+        # original, aliases included (the citation owner's whole chat
+        # database among them), so the space is checked first, as the safety
+        # copy's capture does, and nothing is copied when it is short.
+        require_capacity({stage: _stage_bytes(selected)})
     try:
         create_private_directory(stage)
         create_private_directory(stage / "payload")
