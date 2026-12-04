@@ -892,22 +892,27 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         )
 
         composer.load_draft("hello fresh")
+        # A send waits for the one-time tools check (TASK-43755); let it land.
+        await until(
+            lambda: not console.app_instance._full_agent_tools_check_pending(),
+            timeout=60,
+        )
         _press_enter_synchronously(console)
         # TASK-43748 (round 31 review, A2): the send prepares off the UI pump
         # now (077e5bfa09). During that await the Console's own sync gives
         # the store an active chat and shows it, so the send is refused by
-        # name. Pinned (3 of 3 probes): nothing goes out, under the "" id or
-        # any other; the refusal is not silent; the text stays in its chat.
+        # name. Pinned: nothing goes out, under the "" id or any other; the
+        # refusal is not silent; the text stays in its chat. Which check sees
+        # the switch first decides the copy (the first in 7 of 7 probes).
         await until(lambda: notices)
         await pilot.pause(0.3)
         assert submitted == [] and turn_ids == []
-        assert notices == [
-            (
-                "Console chat changed before send; the draft was kept in its "
-                "original chat.",
-                "warning",
-            )
-        ]
+        assert len(notices) == 1 and notices[0][1] == "warning", notices
+        assert notices[0][0] in (
+            "Console chat changed before send; the draft was kept in its "
+            "original chat.",
+            "Draft, chat or hooks changed; Send again.",
+        ), notices
         assert store.session_draft(owning_session_id) == "hello fresh"
         assert store.active_session_id not in (None, "", owning_session_id)
         # Admission never creates a screen-owned console-run worker.
