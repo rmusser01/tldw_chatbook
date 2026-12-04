@@ -1806,19 +1806,25 @@ async def test_composer_focused_buttons_primary_and_status_tokens_clear_contrast
                 f"is {ratio:.2f}:1 (needs {floor}:1)"
             )
 
-        app.theme = "textual-dark"
         primary_btn = app.query_one("#probe-primary", Button)
-        app.set_focus(None)
-        await pilot.pause()
-        fg_rest, bg_rest = _first_button_cell(app, primary_btn)
-        assert _ratio(fg_rest, bg_rest) >= AA, (
-            f"textual-dark primary rest: {fg_rest} on {bg_rest} is "
-            f"{_ratio(fg_rest, bg_rest):.2f}:1"
-        )
-        app.set_focus(primary_btn)
-        await pilot.pause()
-        fg_foc, bg_foc = _first_button_cell(app, primary_btn)
-        assert _ratio(fg_foc, bg_foc) >= AA, (
-            f"textual-dark primary focus: {fg_foc} on {bg_foc} is "
-            f"{_ratio(fg_foc, bg_foc):.2f}:1"
-        )
+        for theme_name in (
+            "textual-dark",
+            "textual-light",
+            "paper_light",
+            "high_contrast_yellow_black",
+        ):
+            app.theme = theme_name
+            app.set_focus(None)
+            await pilot.pause()
+            fg_rest, bg_rest = _first_button_cell(app, primary_btn)
+            assert _ratio(fg_rest, bg_rest) >= AA, (
+                f"{theme_name} primary rest: {fg_rest} on {bg_rest} is "
+                f"{_ratio(fg_rest, bg_rest):.2f}:1"
+            )
+            app.set_focus(primary_btn)
+            await pilot.pause()
+            fg_foc, bg_foc = _first_button_cell(app, primary_btn)
+            assert _ratio(fg_foc, bg_foc) >= AA, (
+                f"{theme_name} primary focus: {fg_foc} on {bg_foc} is "
+                f"{_ratio(fg_foc, bg_foc):.2f}:1"
+            )

@@ -643,3 +643,23 @@ async def test_narrow_80x24_raw_cli_and_long_attachment_protect_draft_floor_and_
         await console._sync_native_console_chat_ui()
         await pilot.pause(0.1)
         assert att_indicator.display is True
+
+
+def test_resolve_placeholder_color_guards_malformed_auto_tokens() -> None:
+    from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
+        resolve_placeholder_color,
+    )
+
+    assert resolve_placeholder_color({"surface": "#1E1E1E", "text-muted": "auto bad%"}) == "dim"
+    assert resolve_placeholder_color({"surface": "#1E1E1E", "text-muted": "auto %"}) == "dim"
+    assert resolve_placeholder_color({"surface": "#1E1E1E", "text-muted": "auto 60"}) == "dim"
+    assert resolve_placeholder_color({"surface": "#1E1E1E", "text-muted": "auto nan%"}) == "dim"
+    assert resolve_placeholder_color({"surface": "#1E1E1E", "text-muted": "auto 120%"}) == "dim"
+    resolved_valid = resolve_placeholder_color(
+        {"surface": "#1E1E1E", "text-muted": "auto 60%"}
+    )
+    assert resolved_valid.startswith("#") and len(resolved_valid) == 7
+    resolved_bare = resolve_placeholder_color(
+        {"surface": "#1E1E1E", "text-muted": "auto"}
+    )
+    assert resolved_bare.startswith("#") and len(resolved_bare) == 7

@@ -327,6 +327,28 @@ _SETUP_STRIP_COPY: Mapping[str, str] = {
     "endpoint_unreachable": "Send blocked — retry the connection to continue",
 }
 _SETUP_STRIP_FALLBACK = "Send blocked — finish provider setup to continue"
+_FIXED_EM_DASH_REASON_CHROME = frozenset(
+    {
+        "Send blocked — resolve response recovery first",
+        "Send blocked — delivering a sub-agent result",
+        "Send blocked — wait for the active run to finish",
+    }
+)
+
+
+def format_console_reason_chrome(text: str, *, dash: str = "—") -> str:
+    """Apply ``dash`` to fixed Console blocker/queue chrome while preserving dynamic tails."""
+    if not text or dash == "—":
+        return text
+    if (
+        text in {QUEUE_REASON_FULL, CONSOLE_EMERGENCY_STOP_SEND_REASON, _SETUP_STRIP_FALLBACK}
+        or text in _SETUP_STRIP_COPY.values()
+        or text in _FIXED_EM_DASH_REASON_CHROME
+    ):
+        return text.replace("—", dash)
+    if text.startswith("Send blocked — "):
+        return f"Send blocked {dash} {text.removeprefix('Send blocked — ')}"
+    return text
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,6 +511,7 @@ def build_console_disabled_reason(
     send_label: str = "Send",
     queue_blocked_reason: str = "",
     attachment_block: ConsoleAttachmentBlock | None = None,
+    dash: str = "—",
 ) -> str:
     """Return concise disabled copy for Console action controls.
 
@@ -530,6 +553,21 @@ def build_console_disabled_reason(
     """
     if action_id != "send":
         return ""
+    if dash != "—":
+        return format_console_reason_chrome(
+            build_console_disabled_reason(
+                action_id=action_id,
+                has_draft=has_draft,
+                send_blocked=send_blocked,
+                setup_blocked_reason=setup_blocked_reason,
+                wake_turn_active=wake_turn_active,
+                dispatch_recovery_blocked=dispatch_recovery_blocked,
+                send_label=send_label,
+                queue_blocked_reason=queue_blocked_reason,
+                attachment_block=attachment_block,
+            ),
+            dash=dash,
+        )
 
     if send_blocked and dispatch_recovery_blocked:
         return "Send blocked — resolve response recovery first"

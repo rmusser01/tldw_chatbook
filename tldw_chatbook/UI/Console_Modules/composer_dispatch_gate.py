@@ -37,6 +37,7 @@ from tldw_chatbook.Chat.console_display_state import (
     build_console_disabled_reason,
     console_blocked_reason,
     console_blocker_opens_setup,
+    format_console_reason_chrome,
 )
 
 DEFAULT_QUEUE_CAP = 10
@@ -88,9 +89,19 @@ def resolve_placeholder_color(theme_variables: Mapping[str, str] | None) -> str:
     if bg.a < 1 or bg.ansi is not None:
         return "dim"
     raw = str(muted_raw).strip()
-    if raw.startswith("auto"):
-        parts = raw.split()
-        alpha = float(parts[1].rstrip("%")) / 100 if len(parts) > 1 else 1.0
+    parts = raw.split()
+    if parts and parts[0] == "auto":
+        if len(parts) == 1:
+            alpha = 1.0
+        elif len(parts) == 2 and parts[1].endswith("%"):
+            try:
+                alpha = float(parts[1][:-1]) / 100
+            except ValueError:
+                return "dim"
+            if not (0.0 <= alpha <= 1.0):
+                return "dim"
+        else:
+            return "dim"
         return (bg + bg.get_contrast_text(alpha)).hex
     suffixed = _ALPHA_SUFFIX_RE.fullmatch(raw)
     try:
@@ -290,6 +301,9 @@ def derive_composer_dispatch_gate(
         )
     )
 
+    dash = resolve_glyph("—")
+    queue_reason_chrome = format_console_reason_chrome(queue_reason, dash=dash)
+
     if dispatch_recovery_blocked:
         return ComposerDispatchGate(
             mode="blocked",
@@ -299,7 +313,7 @@ def derive_composer_dispatch_gate(
             primary_variant="default",
             primary_disabled=True,
             primary_tooltip=DISPATCH_RECOVERY_TOOLTIP,
-            inline_consequence="Send blocked — resolve response recovery first",
+            inline_consequence=f"Send blocked {dash} resolve response recovery first",
             refusal_code="dispatch_recovery",
         )
     if wake_turn_active:
@@ -311,10 +325,13 @@ def derive_composer_dispatch_gate(
             primary_variant="default",
             primary_disabled=True,
             primary_tooltip=WAKE_TURN_TOOLTIP,
-            inline_consequence="Send blocked — delivering a sub-agent result",
+            inline_consequence=f"Send blocked {dash} delivering a sub-agent result",
             refusal_code="wake_turn",
         )
     if emergency_stop_held:
+        emergency_copy = format_console_reason_chrome(
+            CONSOLE_EMERGENCY_STOP_SEND_REASON, dash=dash
+        )
         return ComposerDispatchGate(
             mode="blocked",
             can_submit=False,
@@ -322,17 +339,20 @@ def derive_composer_dispatch_gate(
             primary_label=blocked_label,
             primary_variant="default",
             primary_disabled=True,
-            primary_tooltip=CONSOLE_EMERGENCY_STOP_SEND_REASON,
-            inline_consequence=CONSOLE_EMERGENCY_STOP_SEND_REASON,
+            primary_tooltip=emergency_copy,
+            inline_consequence=emergency_copy,
             refusal_code="emergency_stop",
         )
     if setup_reason:
         if setup_reason.code == CONSOLE_BLOCKER_IMAGE_UNSUPPORTED:
             notice = setup_reason.notice or "this model can't accept images"
-            inline = f"Send blocked — {notice}"
+            inline = f"Send blocked {dash} {notice}"
             refusal = "vision_attachment"
         else:
-            inline = _SETUP_STRIP_COPY.get(setup_reason.code, _SETUP_STRIP_FALLBACK)
+            inline = format_console_reason_chrome(
+                _SETUP_STRIP_COPY.get(setup_reason.code, _SETUP_STRIP_FALLBACK),
+                dash=dash,
+            )
             refusal = "setup"
         return ComposerDispatchGate(
             mode="blocked",
@@ -347,6 +367,7 @@ def derive_composer_dispatch_gate(
         )
 
     if is_queue_owned and (queue_count >= queue_cap or normalized_label == SEND_LABEL_QUEUE_FULL):
+        queue_full_copy = format_console_reason_chrome(QUEUE_REASON_FULL, dash=dash)
         return ComposerDispatchGate(
             mode="blocked",
             can_submit=False,
@@ -354,8 +375,8 @@ def derive_composer_dispatch_gate(
             primary_label=SEND_LABEL_QUEUE_FULL,
             primary_variant="default",
             primary_disabled=True,
-            primary_tooltip=queue_reason or QUEUE_REASON_FULL,
-            inline_consequence=QUEUE_REASON_FULL,
+            primary_tooltip=queue_reason_chrome or queue_full_copy,
+            inline_consequence=queue_full_copy,
             refusal_code="queue_full",
         )
     if is_queue_owned and (has_pending_attachments or has_staged_evidence):
@@ -380,12 +401,12 @@ def derive_composer_dispatch_gate(
             primary_variant="default",
             primary_disabled=True,
             primary_tooltip=att_block.reason,
-            inline_consequence=f"Send blocked — {notice}",
+            inline_consequence=f"Send blocked {dash} {notice}",
             refusal_code="vision_attachment",
         )
 
     if effective_sending and not is_queue_owned:
-        reason = queue_reason or QUEUE_REASON_PREPARING
+        reason = queue_reason_chrome or QUEUE_REASON_PREPARING
         return ComposerDispatchGate(
             mode="preparing",
             can_submit=False,
@@ -398,7 +419,7 @@ def derive_composer_dispatch_gate(
             refusal_code="preparing",
         )
     if effective_preparing and not is_queue_owned:
-        reason = queue_reason or QUEUE_REASON_PREPARING
+        reason = queue_reason_chrome or QUEUE_REASON_PREPARING
         return ComposerDispatchGate(
             mode="preparing",
             can_submit=False,
@@ -413,8 +434,8 @@ def derive_composer_dispatch_gate(
 
     if is_queue_owned:
         if send_blocked or queue_reason:
-            tooltip = queue_reason or RUN_BLOCKED_TOOLTIP
-            inline = queue_reason or "Send blocked — wait for the active run to finish"
+            tooltip = queue_reason_chrome or RUN_BLOCKED_TOOLTIP
+            inline = queue_reason_chrome or f"Send blocked {dash} wait for the active run to finish"
             return ComposerDispatchGate(
                 mode="blocked",
                 can_submit=False,
@@ -451,8 +472,8 @@ def derive_composer_dispatch_gate(
         )
 
     if send_blocked or queue_reason:
-        tooltip = queue_reason or RUN_BLOCKED_TOOLTIP
-        inline = queue_reason or "Send blocked — wait for the active run to finish"
+        tooltip = queue_reason_chrome or RUN_BLOCKED_TOOLTIP
+        inline = queue_reason_chrome or f"Send blocked {dash} wait for the active run to finish"
         return ComposerDispatchGate(
             mode="blocked",
             can_submit=False,
@@ -977,6 +998,7 @@ def apply_composer_action_state(
             wake_turn_active=wake_turn_active,
             dispatch_recovery_blocked=dispatch_recovery_blocked,
             send_label=gate.primary_label,
+            dash=resolve_glyph("—"),
         )
     reason_changed = reason != composer._send_disabled_reason
     composer._send_disabled_reason = reason

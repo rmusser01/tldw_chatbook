@@ -192,12 +192,23 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
     from textual.widgets import Button, Static
 
     from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
-    from tldw_chatbook.Chat.console_display_state import ConsoleControlState
+    from tldw_chatbook.Chat.console_display_state import (
+        CONSOLE_EMERGENCY_STOP_SEND_REASON,
+        QUEUE_REASON_FULL,
+        ConsoleAttachmentBlock,
+        ConsoleBlockedReason,
+        ConsoleControlState,
+        build_console_disabled_reason,
+    )
     from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
         derive_composer_dispatch_gate,
     )
     from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
         build_composer_menu_entries,
+    )
+    from tldw_chatbook.Widgets.Console.console_speech_controls import (
+        ConsoleSpeechControls,
+        ConsoleStateToggle,
     )
     from tldw_chatbook.Widgets.Console.console_status_chips import (
         ConsoleStatusChips,
@@ -217,7 +228,7 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         assert resolve_glyph(glyph) == substitute
         assert resolve_glyph_text(f"x {glyph}") == f"x {substitute}"
 
-    # Unarmed raw CLI primary label and menu entries use pure ASCII chrome.
+    # Unarmed raw CLI primary label, disabled-reason gates, and menu entries use pure ASCII chrome.
     unarmed = derive_composer_dispatch_gate(
         draft_text="! ls",
         raw_cli_kind="raw",
@@ -225,6 +236,65 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
     )
     assert unarmed.primary_label == "Arm..."
     assert unarmed.primary_label.isascii()
+
+    for gate in (
+        derive_composer_dispatch_gate(
+            draft_text="hi",
+            setup_blocked_reason=ConsoleBlockedReason("missing", code="provider_missing"),
+        ),
+        derive_composer_dispatch_gate(draft_text="hi", emergency_stop_held=True),
+        derive_composer_dispatch_gate(draft_text="hi", dispatch_recovery_blocked=True),
+        derive_composer_dispatch_gate(draft_text="hi", wake_turn_active=True),
+        derive_composer_dispatch_gate(
+            draft_text="hi", run_active=True, queue_count=10, queue_cap=10
+        ),
+        derive_composer_dispatch_gate(draft_text="hi", run_active=True, send_blocked=True),
+    ):
+        assert gate.inline_consequence.isascii(), gate.inline_consequence
+        assert gate.primary_tooltip.isascii(), gate.primary_tooltip
+
+    att_gate = derive_composer_dispatch_gate(
+        draft_text="hi",
+        attachment_block=ConsoleAttachmentBlock(
+            notice="foo—bar.png can't accept images",
+            reason="foo—bar.png can't accept images",
+        ),
+    )
+    assert att_gate.inline_consequence == "Send blocked - foo—bar.png can't accept images"
+    assert (
+        build_console_disabled_reason(
+            action_id="send",
+            has_draft=True,
+            send_blocked=True,
+            queue_blocked_reason=QUEUE_REASON_FULL,
+            send_label="Queue full",
+            dash=resolve_glyph("—"),
+        )
+        == "Queue full - manage it to make room"
+    )
+    assert (
+        build_console_disabled_reason(
+            action_id="send",
+            has_draft=True,
+            send_blocked=True,
+            setup_blocked_reason=ConsoleBlockedReason("missing", code="credential_missing"),
+            dash=resolve_glyph("—"),
+        )
+        == "Send blocked - add an API key to continue"
+    )
+    assert (
+        build_console_disabled_reason(
+            action_id="send",
+            has_draft=True,
+            send_blocked=True,
+            attachment_block=ConsoleAttachmentBlock(
+                notice="foo—bar.png can't accept images",
+                reason="foo—bar.png can't accept images",
+            ),
+            dash=resolve_glyph("—"),
+        )
+        == "Send blocked - foo—bar.png can't accept images"
+    )
 
     entries = build_composer_menu_entries(
         draft_available=True,
@@ -246,6 +316,7 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         CSS_PATH = str(BUNDLED_STYLESHEET)
 
         def compose(self) -> ComposeResult:
+            yield ConsoleSpeechControls(id="console-speech-controls")
             yield ConsoleComposerBar(
                 id="console-native-composer",
                 raw_cli_authority_provider=lambda: "unarmed",
@@ -260,12 +331,21 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
                     tools_label="Tools: 0 ready",
                     approvals_label="Approvals: 0 pending",
                 ),
+                ephemeral=True,
                 id="console-status-chips",
             )
 
     app = _ChromeApp()
-    async with app.run_test(size=(140, 16)) as pilot:
+    async with app.run_test(size=(140, 20)) as pilot:
         await pilot.pause()
+        controls = app.query_one("#console-speech-controls", ConsoleSpeechControls)
+        controls.sync_hands_free_state(True, starting=True)
+        await pilot.pause()
+        hf_switch = controls.query_one("#console-hands-free-switch", ConsoleStateToggle)
+        assert hf_switch.state_word == "Starting..."
+        assert str(hf_switch.render()) == "Starting..."
+        assert str(hf_switch.render()).isascii()
+
         composer = app.query_one("#console-native-composer", ConsoleComposerBar)
         collapse_label = str(
             composer.query_one("#console-composer-collapse", Button).label
@@ -278,6 +358,96 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         assert collapse_label.isascii()
         assert expand_label.isascii()
 
+        # Paste-confirm separator uses '-' in ASCII mode while preserving user label '·'.
+        composer.load_draft("")
+        composer.insert_file_segment("file body\n", "readme·1.md")
+        await pilot.pause()
+        await pilot.click("#console-command-visible-text", offset=(4, 0))
+        await pilot.pause()
+        assert (
+            composer._display_draft_text()
+            == "Expand readme·1.md? Ctrl+E: yes - Esc: no"
+        )
+        composer.load_draft("")
+        composer.insert_pasted_text("P" * (composer.paste_collapse_threshold + 1))
+        await pilot.pause()
+        await pilot.click("#console-command-visible-text", offset=(4, 0))
+        await pilot.pause()
+        paste_confirm = composer._display_draft_text()
+        assert paste_confirm.isascii(), paste_confirm
+        assert "Ctrl+E: yes - Esc: no" in paste_confirm
+
+        # Dictation tooltips, voice chip ellipses, and busy dictation copy emit ASCII chrome.
+        mic = composer.query_one("#console-dictation", Button)
+        voice_chip = composer.query_one("#console-voice-status", Static)
+        composer.sync_dictation_state("starting")
+        await pilot.pause()
+        assert str(mic.tooltip) == "Preparing the speech model - press to cancel."
+        assert voice_chip.render_line(0).text.strip().isascii()
+
+        composer.sync_dictation_state("transcribing")
+        await pilot.pause()
+        assert str(mic.label) == "Dictate..."
+        assert str(mic.tooltip) == "Transcribing..."
+        assert voice_chip.render_line(0).text.strip().isascii()
+
+        # Disabled-reason strip (run blocked, queue full, emergency stop, image-block preserving user filename).
+        composer.sync_dictation_state("idle")
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=True,
+            can_save_chatbook=False,
+            send_blocked=True,
+        )
+        await pilot.pause()
+        reason_strip = composer.query_one("#console-send-disabled-reason", Static)
+        assert reason_strip.content.plain == "Send blocked - wait for the active run to finish"
+        assert reason_strip.content.plain.isascii()
+
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=True,
+            can_save_chatbook=False,
+            send_blocked=True,
+            send_label="Queue full",
+            queue_blocked_reason=QUEUE_REASON_FULL,
+            queue_count=10,
+            queue_cap=10,
+            queue_owned=True,
+        )
+        await pilot.pause()
+        assert reason_strip.content.plain == "Queue full - manage it to make room"
+        assert reason_strip.content.plain.isascii()
+
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=False,
+            can_save_chatbook=False,
+            send_blocked=True,
+            emergency_stop_held=True,
+            queue_blocked_reason=CONSOLE_EMERGENCY_STOP_SEND_REASON,
+        )
+        await pilot.pause()
+        assert reason_strip.content.plain == "Send held - emergency stop is on"
+        assert reason_strip.content.plain.isascii()
+
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=False,
+            can_save_chatbook=False,
+            send_blocked=True,
+            attachment_block=ConsoleAttachmentBlock(
+                notice="foo—bar.png can't accept images",
+                reason="foo—bar.png can't accept images",
+            ),
+        )
+        await pilot.pause()
+        assert (
+            reason_strip.content.plain
+            == "Send blocked - foo—bar.png can't accept images"
+        )
+
+        # Collapsed raw-CLI badge hides inline and embeds separator in Send tooltip at 80 cols.
         composer.load_draft("! ls")
         composer._raw_cli_prefix_typed = True
         composer._sync_raw_cli_state()
@@ -291,7 +461,47 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         collapsed_status = composer._collapsed_status_text()
         assert collapsed_status.isascii(), collapsed_status
 
+        await pilot.resize_terminal(80, 20)
+        await pilot.pause()
+        assert composer._raw_cli_inline_collapsed is True
+        send_tooltip = str(composer.query_one("#console-send-message", Button).tooltip)
+        assert send_tooltip.startswith("RAW CLI - NOT ARMED - "), send_tooltip
+        assert send_tooltip.isascii(), send_tooltip
+
+        # Busy dictation chip and narrow per-segment transcribing label emit ASCII chrome.
+        composer.load_draft("")
+        composer.sync_dictation_state("starting")
+        composer.set_voice_preparing_message(
+            "Local transcription busy — dictation will run next."
+        )
+        await pilot.pause()
+        busy_painted = voice_chip.render_line(0).text.rstrip()
+        assert "Local transcription busy - queued." in busy_painted
+        assert busy_painted.isascii(), busy_painted
+        assert (
+            str(voice_chip.tooltip)
+            == "Local transcription busy - dictation will run next."
+        )
+
+        await pilot.resize_terminal(112, 20)
+        await pilot.pause()
+        composer.set_voice_status(
+            "listening", elapsed_seconds=7, segment_transcribing=True
+        )
+        await pilot.pause()
+        seg_painted = voice_chip.render_line(0).text.rstrip()
+        assert seg_painted.isascii(), seg_painted
+        assert "(~) Tr" in seg_painted and seg_painted.endswith("..."), seg_painted
+
         chips = app.query_one("#console-status-chips", ConsoleStatusChips)
+        temp_text = chips.segment_text("temporary")
+        assert temp_text == "Temporary - not saved - traces off"
+        assert temp_text.isascii(), temp_text
+        chips.sync_temporary_chip(True, capture_on=True)
+        await pilot.pause()
+        temp_capture = chips.segment_text("temporary")
+        assert temp_capture == "Temporary - not saved - capture on"
+        assert temp_capture.isascii(), temp_capture
         left_arrow = str(
             chips.query_one("#console-status-scroll-left", Button).label
         )

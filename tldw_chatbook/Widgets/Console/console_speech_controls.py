@@ -15,6 +15,8 @@ from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import Static, Switch
 
+from ..glyph_fallback import resolve_chrome_glyphs
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.app import RenderResult
 
@@ -64,11 +66,11 @@ class ConsoleStateToggle(Switch):
 
     def render(self) -> "RenderResult":
         """Paint the state word."""
-        return Content(self.state_word)
+        return Content(resolve_chrome_glyphs(self.state_word))
 
     def get_content_width(self, container: Size, viewport: Size) -> int:
         """Size to the word, so Paused and Starting… are never clipped."""
-        return cell_len(self.state_word)
+        return cell_len(resolve_chrome_glyphs(self.state_word))
 
     def show_state(self, word: str, *, paused: bool = False, starting: bool = False) -> None:
         """Set the word and the state classes the stylesheet colours.
@@ -78,7 +80,7 @@ class ConsoleStateToggle(Switch):
             paused: Auto-speak is on but paused after a failure.
             starting: Hands-free is on but waiting for the speech model.
         """
-        self.state_word = word
+        self.state_word = resolve_chrome_glyphs(word)
         self.set_class(paused, "-paused")
         self.set_class(starting, "-starting")
 
@@ -444,8 +446,10 @@ def set_composer_voice_status(
         return
 
     if state == "listening":
+        chip.remove_class("p-left-1")
         head = f"{_owner.resolve_glyph(_owner.GLYPH_VOICE_RECORDING)} {elapsed_seconds // 60}:{elapsed_seconds % 60:02d}"
-        room = width - len(head) - 3
+        pad_x = int(chip.styles.padding.left) + int(chip.styles.padding.right)
+        room = width - len(head) - 2 - max(pad_x, 1)
         if segment_transcribing and room > 8:
             # A right-truncating `[-room:]` slice (as used for `partial`
             # just below, correctly -- the newest recognizer words are
@@ -458,11 +462,12 @@ def set_composer_voice_status(
             # replace the cut-off end with an explicit ellipsis of our
             # own when the label doesn't fit whole -- the label's own
             # trailing "…" only ever survives when nothing was cut.
-            label = _owner.resolve_glyph_text(self.VOICE_CHIP_TRANSCRIBING_LABEL)
+            label = _owner.resolve_chrome_glyphs(self.VOICE_CHIP_TRANSCRIBING_LABEL)
             if len(label) <= room:
                 tail = label
             else:
-                tail = f"{label[: max(room - 1, 0)]}…"
+                ellipsis = _owner.resolve_glyph("…")
+                tail = f"{label[: max(room - len(ellipsis), 0)]}{ellipsis}"
             body = f"{head}  {tail}"
         elif partial and room > 8:
             tail = partial[-room:]
@@ -489,12 +494,19 @@ def set_composer_voice_status(
                 total_width - self._actions_row_width(attachment_visible=False) - 3,
             ),
         )
+        busy_full = (
+            f"Local transcription busy {_owner.resolve_glyph('—')} "
+            "dictation will run next."
+        )
+        is_busy_copy = body in {
+            "Local transcription busy — dictation will run next.",
+            busy_full,
+        }
+        if is_busy_copy:
+            body = busy_full
         chip.tooltip = body
-        if (
-            _owner.cell_len(body) + 1 > width
-            and body == "Local transcription busy — dictation will run next."
-        ):
-            compact = "Local transcription busy — queued."
+        if _owner.cell_len(body) + 1 > width and is_busy_copy:
+            compact = f"Local transcription busy {_owner.resolve_glyph('—')} queued."
             body = compact if _owner.cell_len(compact) + 1 <= width else "Queued"
     else:
         chip.tooltip = None

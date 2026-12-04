@@ -59,7 +59,7 @@ from ...Chat.console_display_state import (
     ConsoleAttachmentBlock,
     QUEUE_REASON_PREPARING,
     QUEUE_REASON_RECEIVED_PREPARING,
-    ConsoleBlockedReason,
+    ConsoleBlockedReason, format_console_reason_chrome,
 )
 from ...Chat.console_glyphs import GLYPH_VOICE_RECORDING, GLYPH_VOICE_WORKING  # noqa: F401 -- late-bound owner seam used by console_speech_controls
 from ...UI.Console_Modules.composer_dispatch_gate import (
@@ -2155,13 +2155,11 @@ class ConsoleComposerBar(Horizontal):
             token = f"Pasted text | {len(segment.text)} characters | {key} expand"
         elif segment.collapse_state == "confirm":
             name = segment.label or f"pasted text ({len(segment.text)} characters)"
-            token = f"Expand {name}? {key}: yes · Esc: no"
+            token = f"Expand {name}? {key}: yes {resolve_glyph('·')} Esc: no"
         else:
             return segment.text
         if segment.origin == "paste" and not segment.label:
-            leading, trailing = ConsoleComposerBar._paste_edge_line_breaks(
-                segment.text
-            )
+            leading, trailing = ConsoleComposerBar._paste_edge_line_breaks(segment.text)
             return leading + token + trailing
         return token
 
@@ -2432,13 +2430,14 @@ class ConsoleComposerBar(Horizontal):
             # safe by construction: the value is inserted as text and is
             # never re-parsed as markup, so a future reason carrying "[...]"
             # cannot smuggle in styling or a second action.
+            rendered = format_console_reason_chrome(reason, dash=resolve_glyph("—"))
             if self.has_class("console-composer-setup-blocked"):
                 reason_content = Content.from_markup(
                     "[@click=app.run_setup_wizard]$reason $arrow[/]",
-                    reason=reason, arrow=resolve_glyph("›"),
+                    reason=rendered, arrow=resolve_glyph("›"),
                 )
             else:
-                reason_content = Content(reason)
+                reason_content = Content(rendered)
             if strip.content != reason_content:
                 strip.update(reason_content)
             # TASK-24415: the cap is a function of the live row width so the
@@ -2842,11 +2841,11 @@ class ConsoleComposerBar(Horizontal):
             # A first-run model download is minutes long, so this phase needs a
             # way out. The button stays clickable here (unlike "transcribing",
             # where there is nothing left to cancel) and a press cancels.
-            "starting": "Preparing the speech model — press to cancel.",
+            "starting": f"Preparing the speech model {resolve_glyph('—')} press to cancel.",
             "recording": "Stop dictating and transcribe.",
             # No provider name here either: the transcribing phase runs on the
             # same resolved provider the idle tooltip declines to name.
-            "transcribing": "Transcribing…",
+            "transcribing": f"Transcribing{resolve_glyph('…')}",
         }
         # Unavailability is cosmetic-only, and only shown at idle: the button
         # stays real-clickable (never Textual `disabled`) so a press can
@@ -2888,7 +2887,7 @@ class ConsoleComposerBar(Horizontal):
             self.set_voice_status(
                 STATE_PREPARING,
                 message=self._voice_preparing_message
-                or resolve_glyph_text(self.VOICE_CHIP_PREPARING_LABEL),
+                or resolve_chrome_glyphs(self.VOICE_CHIP_PREPARING_LABEL),
             )
         elif state == "recording":
             if entering_recording:
@@ -2907,7 +2906,7 @@ class ConsoleComposerBar(Horizontal):
         elif state == "transcribing":
             self.set_voice_status(
                 STATE_FINISHING,
-                message=resolve_glyph_text(self.VOICE_CHIP_TRANSCRIBING_LABEL),
+                message=resolve_chrome_glyphs(self.VOICE_CHIP_TRANSCRIBING_LABEL),
             )
 
     def set_dictation_availability(self, *, available: bool, tooltip: str = "") -> None:
