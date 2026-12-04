@@ -868,6 +868,9 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
     """Review M1/M4: exit 5 warns and passes; any other non-zero fails, all reported."""
     trace_tests = "Tests/Chat/test_console_trace_action_calls.py"
     recovery_tests = "Tests/UI/test_console_trace_recovery_after_provider_error.py"
+    phase_wave = "Tests/Chat/test_workflow_phase_wave_native.py"
+    controls = "Tests/UI/test_console_workflow_controls.py"
+    scheduling = "Tests/Chat/test_console_workflow_scheduling.py"
     codes = {
         "Tests/CI": 0,
         "Tests/a.py": 5,
@@ -875,6 +878,9 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
         "Tests/c.py": 2,
         trace_tests: 0,
         recovery_tests: 0,
+        phase_wave: 1,
+        controls: 2,
+        scheduling: 0,
     }
     calls = []
 
@@ -884,15 +890,32 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
 
     monkeypatch.setenv(
         "CI_TEST_TARGETS",
-        json.dumps(["Tests/a.py", "Tests/b.py", "Tests/c.py", trace_tests, recovery_tests]),
+        json.dumps(
+            [
+                "Tests/a.py",
+                "Tests/b.py",
+                "Tests/c.py",
+                trace_tests,
+                recovery_tests,
+                phase_wave,
+                controls,
+                scheduling,
+            ]
+        ),
     )
     assert runner.main(run=fake_run) == 1
     out = capsys.readouterr().out
     assert "::warning::Tests/a.py collected no tests" in out
-    assert "Failed: Tests/b.py, Tests/c.py" in out
+    assert f"Failed: Tests/b.py, Tests/c.py, {phase_wave}, {controls}" in out
     assert all(argv[-2:] == ["--timeout=180", "--tb=short"] for argv in calls)
     parallel = [argv for argv in calls if "-n" in argv]
-    assert [argv[3] for argv in parallel] == ["Tests/CI", trace_tests, recovery_tests]
+    assert [argv[3] for argv in parallel] == [
+        "Tests/CI",
+        trace_tests,
+        recovery_tests,
+        phase_wave,
+        controls,
+    ]
     assert all(argv[4:6] == ["-n", "4"] for argv in parallel)
     monkeypatch.setenv("CI_TEST_TARGETS", json.dumps(["Tests/a.py"]))
     assert runner.main(run=fake_run) == 0
