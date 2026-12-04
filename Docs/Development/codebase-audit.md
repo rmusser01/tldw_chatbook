@@ -344,6 +344,17 @@ Each link opens the requested attempt or its individual job. A completed retry c
 | [#3965](https://github.com/rmusser01/tldw_chatbook/pull/3965) | [Dev smoke and affected contracts, attempt 2](https://github.com/rmusser01/tldw_chatbook/actions/runs/47053225355/attempts/2) | [passed](https://github.com/rmusser01/tldw_chatbook/actions/runs/47053225355/job/144403487829) |
 | [#3966](https://github.com/rmusser01/tldw_chatbook/pull/3966) | [UI latency guardrails, attempt 2](https://github.com/rmusser01/tldw_chatbook/actions/runs/47039629512/attempts/2) | [failed](https://github.com/rmusser01/tldw_chatbook/actions/runs/47039629512/job/144052559387) with the same dev `AgentRuns` retirement error · superseded head [50119e30](https://github.com/rmusser01/tldw_chatbook/commit/50119e303709c03e9f929ddf357dbe0ef893c7cc) |
 
+#### Follow-up on the twelve red PRs
+
+The December 3, 21:40 PST snapshot above is the starting point for this follow-up. All twelve heads were still open at 22:44 PST. GitHub accepted a refresh of the shared repair against dev `26fe383c42`. Its eight-file diff matched the locally tested merge tree. Preflight passed on the refreshed head. The full hosted matrix was queued. [Shared repair #3970](https://github.com/rmusser01/tldw_chatbook/pull/3970) · [Refreshed CI](https://github.com/rmusser01/tldw_chatbook/actions/runs/47279808090)
+
+| Failure family | Verified locally on the refreshed dev base | Hosted work to resume |
+| --- | --- | --- |
+| Study workspace scope | The exact failing server-contract node passed separately on all ten affected PR trees with the repair. On #3970 all three Study cases passed. | Follow shard 8 on each new head. |
+| Workspace Files | The remaining three original suites passed on #3970 with 3 project-index, 51 modal and 34 inspector cases. The #3948 integration also passed those suites with 3, 51 and 35 cases. Two inspector spies patched process-wide OS functions during temporary-directory teardown. An isolated spy fixes both and all 34 cases pass with immediate cleanup of passing-test directories. | Follow the smoke job on #3948 and #3970. An additional mounted suite exposed a first-use project-index write during inspection on clean dev. |
+| Console workflow controls and navigation | Both native children returned success while stale parent-side probes rejected their result. The detach fixture expected another session without creating one. The four original failing nodes passed with the candidate repair. | Follow the shared repair and smoke on #3930 and #3944. |
+| Other checks on #3970 | All 58 context-meter cases passed on refreshed dev. Holding the real SQLite read through a frame reproduced the Console retry-line failure. Delaying the first focus sample reproduced a wheel jump from 2 to 7 when returning to Database Notes. | Follow smoke and UI shards 2, 3, 8 and 17. Record final job links and timeout evidence. |
+
 ### Evidence for newly filed tasks
 
 **[TASK-44710](../../backlog/tasks/task-44710%20-%20Preserve-Web-page-and-Atom-sources-through-a-local-Watchlists-OPML-round-trip.md) · P2 · Preserve Web page and Atom sources through a local Watchlists OPML round trip.** The Sources form creates url, atom and rss sources. WatchlistOpmlService.export writes each type. parse rewrites the first two to rss. A fresh import into real SQLite created three RSS sources, making Web page checks take the feed path.
