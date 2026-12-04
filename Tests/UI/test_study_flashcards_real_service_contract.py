@@ -79,12 +79,13 @@ class _FakeServerFlashcardsClient:
     public callable here against the ``TLDWAPIClient`` method of the same
     name.
 
-    Which decks come back differs from the server in one case. For a request
-    that names no workspace and leaves ``include_workspace_items`` out, the
-    server's ``GET /api/v1/flashcards/decks`` takes the flag as False and
+    Which decks come back differs from the server for one kind of request:
+    one that names no workspace and leaves ``include_workspace_items`` out,
+    or sends it as a false value other than ``False``. The server's
+    ``GET /api/v1/flashcards/decks`` takes the flag as false there and
     returns global decks only; ``list_flashcard_decks`` here returns every
-    deck. The workspace test asserts that every deck request sends False, so
-    that answer never serves a passing run. The server's ordering by name,
+    deck. The workspace test asserts that every deck request sends ``False``
+    itself, so that answer never serves a passing run. The server's ordering by name,
     its ``include_deleted`` filter and its bounds on ``limit`` and ``offset``
     are not modelled either; no test here depends on them.
     ``list_flashcards`` models the deck filter alone and refuses a call

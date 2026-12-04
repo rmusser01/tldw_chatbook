@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-04T17:12:00Z'
-updated_date: '2026-12-04T19:51:00Z'
+updated_date: '2026-12-04T20:11:00Z'
 labels:
   - tests
   - study
@@ -32,7 +32,7 @@ This task turns the node green on dev in a pull request of its own, and makes th
 <!-- AC:BEGIN -->
 - [x] #1 The node test_real_service_workspace_scope_lists_and_creates_through_real_signatures passes on dev with no product code changed
 - [x] #2 The workspace test fails when the service sends no scope at all, names no workspace, leaves include_workspace_items out, or sends it as anything but False
-- [ ] #3 AWAITING THE OWNER. First written as: the fake's deck listing answers each scope as the server endpoint does (one workspace's decks for a workspace id, otherwise global decks only unless include_workspace_items is true). Not met as written. Proposed instead: the fake's deck listing returns the decks the server endpoint would for every request a passing run can send, and the one request it answers differently (no workspace, include_workspace_items left out) fails the test. The proposed text is met; the options and their costs are in the notes
+- [ ] #3 AWAITING THE OWNER. First written as: the fake's deck listing answers each scope as the server endpoint does (one workspace's decks for a workspace id, otherwise global decks only unless include_workspace_items is true). Not met as written. Proposed instead: the fake's deck listing returns the decks the server endpoint would for every request a passing run can send, and every request it answers differently (no workspace, and include_workspace_items left out or sent as a false value other than False) fails the test. The proposed text is met; the options and their costs are in the notes
 - [x] #4 A test fails when a public callable of the fake accepts a call that the TLDWAPIClient method of the same name rejects (missing method, sync against async, positional order, or a parameter's name, kind or default), with a control for each
 - [x] #5 The rest of the file and the three test files that import its helpers pass
 - [x] #6 Every open pull request that carries the shared repair still merges with dev without conflict after this change, and the one-file copies of it drop out on rebase
@@ -68,7 +68,7 @@ Test-only change, one file. No product code changed. The task stays In Progress 
 - Unchanged dev 41f8b6a4d1: the node fails, 1 of 1, with the `TypeError` from the description. On Linux the same failure is the one red node of "UI Fast Lane (8)" on PR 3993 (job 145099441076: 1 failed, 413 passed).
 - Commit 1 alone: the node passes.
 - The first push of this branch (d1ab8f5021) on Linux, run 47391859997, job 145257330204, Python 3.12.16: the file 4 passed, its three importers 6, 5 and 2 passed. Its UI Fast Lane was skipped ("No UI source change"), so the node has not run inside its shard on this branch.
-- The final test file, on dev c760598803: the file 15 passed. The file, its three importers (`test_study_controls_geometry.py`, `test_study_flashcards_quit_mid_rebuild.py`, `test_study_user_text_literal.py`), `Tests/tldw_api/test_flashcards_client.py`, `Tests/Study_Interop/test_typed_quiz_and_deck_contract.py`, `test_server_study_service.py`, `test_study_scope_service.py` and `Tests/Architecture/test_study_handler_service_keywords.py` in one run: 122 passed, 1 failed. The failure is `test_server_study_service.py::test_server_study_service_from_config_returns_provider_backed_service` (`RecoveryRequired: raw_source_selection_changed`). It fails the same way when its file runs alone, and this change does not touch that file or anything it imports.
+- The final test file, on dev c760598803: the file 15 passed. The file, its three importers (`test_study_controls_geometry.py`, `test_study_flashcards_quit_mid_rebuild.py`, `test_study_user_text_literal.py`), `Tests/tldw_api/test_flashcards_client.py`, `Tests/Study_Interop/test_typed_quiz_and_deck_contract.py`, `test_server_study_service.py`, `test_study_scope_service.py` and `Tests/Architecture/test_study_handler_service_keywords.py` in one run: 122 passed, 1 failed. The failure is `test_server_study_service.py::test_server_study_service_from_config_returns_provider_backed_service` (`RecoveryRequired: raw_source_selection_changed`). It fails the same way when its file runs alone, and this change does not touch that file or anything it imports. After the last rebase, onto dev 9c8342b6c3, the file and its three importers were run again: 28 passed.
 - Mutations of the product, one at a time, each put back afterwards:
 
   | Mutation | Shared repair only | Shared repair + first assertion | This change |
@@ -90,7 +90,7 @@ Test-only change, one file. No product code changed. The task stays In Progress 
 **Not verified.** The final head has not run on Linux when this was written; the Linux result above is the first push's. The node has not run inside "UI Fast Lane (8)" on this branch at all. GitHub's own mergeability after this merges, and its "update branch with rebase", were not observed for the carrying pull requests; the merge result is from local `git merge-tree`. Whether the lone `test_server_study_service.py` failure also happens on Linux was not checked.
 
 **Awaiting the owner (AC #3).** Two ways to finish, each measured:
-- Keep the shared line (this branch). The fake answers a request that names no workspace and leaves `include_workspace_items` out with every deck; the server answers it with global decks only. No passing run can send that request: all six product mutations above fail. Every open carrier merges cleanly with this branch (11 of 11).
+- Keep the shared line (this branch). The fake answers a request that names no workspace and leaves `include_workspace_items` out, or sends it as a false value other than `False`, with every deck; the server answers it with global decks only. No passing run can send such a request: all six product mutations above fail. Every open carrier merges cleanly with this branch (11 of 11).
 - Use the server's default in the fake (one line, `elif not include_workspace_items`). AC #3 is then met as first written. The first push did this: a three-way merge of each of the 20 heads that carried the repair then conflicted with that tree (20 of 20), and `scripts/merge_queue.py` evicts a conflicting pull request instead of rebasing it. It costs nothing once the carriers have merged or closed.
 
 AC #2 was corrected after review (its last clause misdescribed what the flag does for a request that names a workspace), and #4 and #6 were widened to what the change now does.
