@@ -1913,6 +1913,10 @@ class LibraryIngestCanvasState:
     #: button's label -- "Import N files" once a folder's verdict for the
     #: field's text is in and the gate is open, else "Start import".
     start_label: str = START_IMPORT_LABEL
+    #: TASK-34000.33 (L-33c): "Preparing search index — one-time model
+    #: download: <model> from <source>…" while a first import's indexing
+    #: downloads the embedding model; ``""`` otherwise.
+    index_preparation_line: str = ""
 
 
 def _basename(source_path: str) -> str:
@@ -3122,6 +3126,7 @@ def build_library_ingest_state(
     analyze_skipped_media_ids: tuple[str, ...] | None = None,
     analysis_action_ready: bool = False,
     analyze_running: bool = False,
+    index_preparation_line: str = "",
 ) -> LibraryIngestCanvasState:
     """Build the ingest canvas's full display state.
 
@@ -3148,6 +3153,8 @@ def build_library_ingest_state(
             by the caller (it can do I/O) -- never per row.
         analyze_running: Whether a bulk-Analyze run is already in flight,
             so the run-summary action should render disabled.
+        index_preparation_line: (TASK-34000.33) The registry's preparation
+            line; non-text is treated as none.
         runtime_source: The Library's active runtime scope (``"local"`` or
             ``"server"``); only affects ``server_quiet_line``, since local
             ingest always targets the local media store regardless of
@@ -3792,6 +3799,9 @@ def build_library_ingest_state(
         show_analyze_skipped=show_analyze_skipped,
         analyze_skipped_running=bool(analyze_running),
         start_label=start_label,
+        index_preparation_line=(
+            index_preparation_line if isinstance(index_preparation_line, str) else ""
+        ),
     )
 
 
