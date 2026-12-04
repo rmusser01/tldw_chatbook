@@ -193,8 +193,11 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   one — once, from Hugging Face. While it does, a line under the queue's
   "Latest run" line reads "Preparing search index — one-time model
   download: sentence-transformers/all-MiniLM-L6-v2 from Hugging Face…"
-  (the model and source your settings name); it goes away when the model
-  is ready. The import itself has already finished by then.
+  (the model your settings name, and a mirror if the `HF_ENDPOINT`
+  environment variable sets one); it goes away once the model is ready
+  and the first file is indexed. The import itself has already finished
+  by then. If that download fails, the next import tries again and shows
+  the line again.
   Empty state: "No import jobs yet."
   When a batch settles, one notification sums it up ("Import finished —
   3 imported · 1 failed", or "… · 54 cancelled" after a Cancel remaining),

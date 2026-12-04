@@ -39,11 +39,14 @@ LINE = f"Preparing search index — one-time model download: {REPO} from Hugging
 @pytest.fixture
 def hub(monkeypatch, tmp_path):
     """Online hub, empty cache, default endpoint -- the review's fresh profile."""
-    state = SimpleNamespace(offline=False, cached=set())
+    state = SimpleNamespace(offline=False, cached=set(), probes=0)
+
+    def model_cached(repo, cache_dir):
+        state.probes += 1
+        return repo in state.cached
+
     monkeypatch.setattr(disclosure, "_hub_offline", lambda: state.offline)
-    monkeypatch.setattr(
-        disclosure, "_model_cached", lambda repo, cache_dir: repo in state.cached
-    )
+    monkeypatch.setattr(disclosure, "_model_cached", model_cached)
     monkeypatch.setattr(disclosure, "_model_cache_dir", lambda: str(tmp_path / "models"))
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
     return state
@@ -142,11 +145,12 @@ class _RecordingService(FakeRAGService):
 
 
 @pytest.fixture
-def shared_build(monkeypatch, rag_config):
+def shared_build(monkeypatch, rag_config, hub):
     """The real ``get_shared_rag_service`` path; only its construction is recorded.
 
     ``create_rag_service`` is where a fresh profile's model loader runs, so the
-    recorder stands exactly where the download would be.
+    recorder stands exactly where the download would be -- and, like a
+    successful download, it leaves the model in the cache.
     """
     import tldw_chatbook.RAG_Search.simplified as simplified_pkg
 
@@ -154,6 +158,7 @@ def shared_build(monkeypatch, rag_config):
 
     def build(**kwargs):
         events.append(("build",))
+        hub.cached.add(REPO)
         return _RecordingService(events)
 
     monkeypatch.setattr(simplified_pkg, "create_rag_service", build)
@@ -221,6 +226,92 @@ def test_the_line_clears_when_the_build_or_the_indexing_fails(
         expected = [("line", LINE), ("build",), ("crash",), ("line", None)]
     _run_batches(tmp_path, shared_build, "1")
     assert shared_build == expected
+
+
+def test_a_failed_first_download_is_disclosed_again_on_the_next_import(
+    hub, shared_build, monkeypatch, tmp_path
+):
+    """Fix round 1, Minor 2 (AC#7 "whenever").
+
+    The first build's download fails, but ``RAGService`` swallows its
+    dimension probe and is built anyway, so the shared service exists with
+    no model in the cache. The next import's embed fetches again: its line
+    is back. Once the retried fetch has landed, later imports say nothing,
+    and a confirmed cache is not probed again.
+    """
+    import tldw_chatbook.RAG_Search.simplified as simplified_pkg
+
+    class _FirstFetchFails(_RecordingService):
+        embeds = 0
+
+        async def index_batch_optimized(self, documents, show_progress=True, batch_size=32):
+            type(self).embeds += 1
+            if type(self).embeds >= 2:
+                hub.cached.add(REPO)  # the retried fetch lands
+            return await super().index_batch_optimized(documents, show_progress, batch_size)
+
+    def build_without_the_model(**kwargs):
+        shared_build.append(("build",))
+        return _FirstFetchFails(shared_build)
+
+    monkeypatch.setattr(simplified_pkg, "create_rag_service", build_without_the_model)
+    _run_batches(tmp_path, shared_build, "1", "2", "3", "4")
+    assert shared_build == [
+        ("line", LINE),
+        ("build",),
+        ("embed",),
+        ("line", None),
+        ("line", LINE),
+        ("embed",),
+        ("line", None),
+        ("embed",),
+        ("embed",),
+    ]
+    assert hub.probes == 3
+
+
+def _hand_built_hub_cache(root, repo_id: str, files: dict[str, str]):
+    """A Hugging Face cache laid out as the hub writes it (``refs/main`` -> snapshot)."""
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    repo_dir = root / ("models--" + repo_id.replace("/", "--"))
+    (repo_dir / "refs").mkdir(parents=True)
+    (repo_dir / "refs" / "main").write_text(commit, encoding="utf-8")
+    snapshot = repo_dir / "snapshots" / commit
+    snapshot.mkdir(parents=True)
+    for name, text in files.items():
+        (snapshot / name).write_text(text, encoding="utf-8")
+    return snapshot
+
+
+def test_a_cached_sharded_checkpoint_is_not_a_download(monkeypatch, tmp_path, rag_config):
+    """Fix round 1, Minor 3. LOCAL EVIDENCE where ``huggingface_hub`` is absent (skips).
+
+    A large model is stored as an index plus shards. Fully cached, it is no
+    download; with a shard missing (a half-finished earlier fetch) it still is.
+    Real ``try_to_load_from_cache`` over a hand-built cache; nothing reaches
+    the network.
+    """
+    pytest.importorskip("huggingface_hub")
+    repo = "example-org/sharded-embedder"
+    shards = ("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors")
+    index = '{"metadata": {}, "weight_map": {"a": "%s", "b": "%s"}}' % shards
+    cache = tmp_path / "models"
+    snapshot = _hand_built_hub_cache(
+        cache,
+        repo,
+        {"config.json": "{}", "model.safetensors.index.json": index}
+        | {name: "weights" for name in shards},
+    )
+    monkeypatch.setattr(disclosure, "_hub_offline", lambda: False)
+    monkeypatch.setattr(disclosure, "_model_cache_dir", lambda: str(cache))
+    monkeypatch.delenv("HF_ENDPOINT", raising=False)
+    rag_config.embedding_model = repo
+
+    assert disclosure.pending_model_download() is None
+
+    (snapshot / shards[1]).unlink()
+    found = disclosure.pending_model_download()
+    assert found is not None and found.repo_id == repo
 
 
 def test_a_cached_model_builds_without_a_line(hub, shared_build, tmp_path):

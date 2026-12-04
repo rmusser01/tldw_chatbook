@@ -16,6 +16,7 @@ the suite runs with the hub offline, and its constant freezes at import).
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +29,9 @@ _HUB_HOST = "huggingface.co"
 #: Cached means its config AND one weights file: a half-finished earlier
 #: download still fetches.
 _WEIGHT_FILES = ("model.safetensors", "pytorch_model.bin")
+#: A large model's weights are shards listed in an index; it is cached when
+#: the index and every shard it names are.
+_SHARDED_WEIGHT_INDEXES = ("model.safetensors.index.json", "pytorch_model.bin.index.json")
 
 
 @dataclass(frozen=True)
@@ -101,12 +105,23 @@ def _model_cache_dir() -> str:
 def _model_cached(repo_id: str, cache_dir: str | None) -> bool:
     from huggingface_hub import try_to_load_from_cache
 
-    def cached(filename: str) -> bool:
-        return isinstance(
-            try_to_load_from_cache(repo_id, filename, cache_dir=cache_dir), str
-        )
+    def cached_path(filename: str) -> str | None:
+        path = try_to_load_from_cache(repo_id, filename, cache_dir=cache_dir)
+        return path if isinstance(path, str) else None
 
-    return cached("config.json") and any(cached(name) for name in _WEIGHT_FILES)
+    def sharded_cached(index_name: str) -> bool:
+        index = cached_path(index_name)
+        if index is None:
+            return False
+        with open(index, encoding="utf-8") as handle:
+            shards = set(json.load(handle).get("weight_map", {}).values())
+        return bool(shards) and all(cached_path(shard) for shard in shards)
+
+    if cached_path("config.json") is None:
+        return False
+    return any(cached_path(name) for name in _WEIGHT_FILES) or any(
+        sharded_cached(name) for name in _SHARDED_WEIGHT_INDEXES
+    )
 
 
 def _hub_source() -> str:
