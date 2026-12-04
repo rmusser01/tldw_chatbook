@@ -16,6 +16,7 @@ from pathlib import Path
 from datetime import datetime
 from dataclasses import dataclass
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 from loguru import logger
 
 # Third-party imports
@@ -86,10 +87,35 @@ _speech_intent: ContextVar["AudioOutputIntent | None"] = ContextVar(
 )
 
 
+_LATEST_SPEECH_INTENTS: WeakKeyDictionary[Any, "AudioOutputIntent"] = WeakKeyDictionary()
+
+
+def _speech_intent_key(app: Any) -> Any:
+    try:
+        return app.audio_output
+    except Exception:
+        return app
+
+
+def _record_latest_speech_intent(app: Any, ticket: "AudioOutputIntent") -> None:
+    try:
+        _LATEST_SPEECH_INTENTS[_speech_intent_key(app)] = ticket
+    except TypeError:
+        pass
+
+
+def latest_speech_intent(app: Any) -> "AudioOutputIntent | None":
+    """Return the most recent speech audio intent reserved for ``app``."""
+    try:
+        return _LATEST_SPEECH_INTENTS.get(_speech_intent_key(app))
+    except TypeError:
+        return None
+
+
 def begin_speech_intent(app: Any) -> "AudioOutputIntent":
     """Reserve a speech action on its originating loop before any preparation."""
     ticket = app.audio_output.begin_intent()
-    app._tts_latest_intent = ticket
+    _record_latest_speech_intent(app, ticket)
     return ticket
 
 
@@ -121,11 +147,21 @@ def _speech_action(method):
         )
         app = getattr(self, "app", None)
         if ticket is None and app is not None:
-            host = getattr(app, "audio_output", None)
+            from tldw_chatbook.TTS.audio_output_ownership import OutputClosed
+
+            try:
+                host = app.audio_output
+            except AttributeError:
+                host = None
+            except OutputClosed:
+                return None
             if host is not None:
-                ticket = begin_speech_intent(app)
+                try:
+                    ticket = begin_speech_intent(app)
+                except OutputClosed:
+                    return None
         if ticket is not None and ticket.is_current() and app is not None:
-            app._tts_latest_intent = ticket
+            _record_latest_speech_intent(app, ticket)
         token = _speech_intent.set(ticket)
         try:
             return await method(self, *args, **kwargs)
@@ -549,7 +585,7 @@ class TTSPlaybackEvent(Message):
         event.target_captured = True
         if ticket is not None:
             ticket.cancel()
-            handler = getattr(app, "_tts_handler", None)
+            handler = _app_tts_handler(app)
             for attempt in getattr(handler, "_speech_outputs", ()):
                 if (
                     attempt.ticket is ticket
@@ -569,13 +605,20 @@ class TTSPlaybackEvent(Message):
             logger.warning("TTS playback control callback failed")
 
 
+def _app_tts_handler(app: Any) -> Any:
+    try:
+        return app._tts_handler
+    except AttributeError:
+        return None
+
+
 def post_speech_stop(app: Any, *tickets: "AudioOutputIntent | None") -> None:
     """Post only the exact TTS targets present when capture or barge-in begins."""
     if not tickets:
-        handler = getattr(app, "_tts_handler", None)
+        handler = _app_tts_handler(app)
         active = getattr(handler, "_speech_outputs", ())
         tickets = (
-            getattr(app, "_tts_latest_intent", None),
+            latest_speech_intent(app),
             *(output.ticket for output in active),
         )
     captured = dict.fromkeys(ticket for ticket in tickets if ticket is not None)
@@ -3921,7 +3964,10 @@ class TTSEventHandler:
         """Keep an exact delegated file until the monotonic deadline actually passes."""
 
         async def delete_later() -> None:
-            while (remaining := self._remaining_handoff_retention(artifact_path)) > 0:
+            while True:
+                remaining = self._remaining_handoff_retention(artifact_path)
+                if remaining <= 0:
+                    break
                 await asyncio.sleep(remaining)
             if message_id is not None:
                 await self._cleanup_audio_file(

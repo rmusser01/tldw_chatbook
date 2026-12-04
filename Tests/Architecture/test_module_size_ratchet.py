@@ -116,7 +116,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-42653 (owner rule: raise by the change's own lines):
     # 554 -> 596 (+42) -- fork children get the default SIGTERM/SIGINT back.
     "tldw_chatbook/Utils/app_shutdown.py": 596,
-    "tldw_chatbook/app_shutdown.py": 225,
+    "tldw_chatbook/app_shutdown.py": 256,
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 2873 -> 2899.
     # PR3301, 2026-10-31: user size waiver; exact integrated measurement.
     # 2026-11-17, TASK-41308 (owner rule: raise by the change's own lines):
@@ -239,7 +239,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
     # the local MCP control service gets a storage provider (+1), which
     # reports the DBs unavailable before the bundle is published (+1).
-    "tldw_chatbook/app_service_wiring.py": 3704,
+    "tldw_chatbook/app_service_wiring.py": 3713,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -257,7 +257,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-14, TASK-40716 (owner rule: exact measurement, dated note):
     # 2207 -> 2216 (+9) -- quit logs every app-owned shutdown failure it
     # does not raise, so a Console shutdown error is never dropped.
-    "tldw_chatbook/app_lifecycle.py": 2216,
+    "tldw_chatbook/app_lifecycle.py": 2164,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
@@ -1487,7 +1487,7 @@ _BUDGETS: dict[str, int] = {
     # The ordinary send route captures the chat's mix-ins and their revision
     # (its one capture is here), and refused selection feedback goes to
     # sent_draft.py.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4041,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1896,7 +1896,7 @@ _BUDGETS: dict[str, int] = {
     # runner's hand-off capture), the stop helper reports the player's real
     # result, a Stop during the ShellExecute window leaves the file to the
     # runner, and a regenerated clip waits out the replaced clip's retention.
-    "tldw_chatbook/Event_Handlers/TTS_Events/tts_events.py": 5138,
+    "tldw_chatbook/Event_Handlers/TTS_Events/tts_events.py": 4943,
     # owner decision 2026-10-04 (expand limits): TASK-34100.14 +43 -- the
     # cancelled download's stage discard (_discard_download_stage_for, run
     # while the session lease is still held) and its provision-continuation

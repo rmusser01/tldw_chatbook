@@ -336,8 +336,12 @@ class PcmOutputRun(PreparedOutputRun):
                 if (
                     isinstance(event, (SinkDrained, SinkStopped, SinkFailed))
                     and self._loop is not None
+                    and not self._loop.is_closed()
                 ):
-                    self._loop.call_soon_threadsafe(self._terminal)
+                    try:
+                        self._loop.call_soon_threadsafe(self._terminal)
+                    except RuntimeError:
+                        pass
 
         self.sink = StreamingPcmSink(
             on_event=notify,
