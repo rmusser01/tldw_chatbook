@@ -1377,8 +1377,10 @@ class LibraryIngestController:
         skipped = max(0, counts.get("skipped", 0) - baseline_skipped)
         cancelled = max(0, counts.get("cancelled", 0) - baseline_cancelled)
         parts = []
-        if imported > 0:
-            parts.append(f"{imported} imported")
+        # TASK-34000.33 (AC#5): once anything was cancelled the receipt
+        # states the imported count too, "0 imported" included.
+        if imported > 0 or cancelled > 0:
+            parts.append(f"{max(0, imported)} imported")
         if matched > 0:
             # (task-2837) The forecast says "will match"; the toast
             # answers in the same word.
