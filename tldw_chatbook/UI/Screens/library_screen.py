@@ -21173,10 +21173,9 @@ class LibraryScreen(BaseAppScreen):
         """Persist one section preference and sync the rail body/header."""
         if section_id not in LIBRARY_RAIL_SECTION_IDS:
             return
-        from dataclasses import replace as dataclass_replace
-
-        preferences = dataclass_replace(
-            self._library_rail_preferences(), **{f"{section_id}_open": open_state}
+        key = f"{section_id}_open"
+        preferences = dataclasses.replace(
+            self._library_rail_preferences(), **{key: open_state}
         )
         serialized = serialize_library_rail_preferences(preferences)
         app_config = getattr(self.app_instance, "app_config", None)
@@ -21192,7 +21191,7 @@ class LibraryScreen(BaseAppScreen):
             if not isinstance(rail_state.get("sections"), dict):
                 rail_state["sections"] = {}
             rail_state["sections"].update(serialized)
-        self._save_library_rail_preferences(f"{section_id}_open", open_state)
+        self._save_library_rail_preferences(key, open_state)
         rail = self._active_library_rail()
         if rail is None:
             return
