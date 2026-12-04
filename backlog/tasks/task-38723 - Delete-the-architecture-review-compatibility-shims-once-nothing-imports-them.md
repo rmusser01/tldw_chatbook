@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: 2026-11-04 02:52
-updated_date: 2026-12-04 04:50
+updated_date: 2026-12-04 05:46
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -61,6 +61,12 @@ Deleted every shim that had no importer left at dev a0005ed972, and moved the im
 
 Importers were re-scanned at this base with the triage's AST scanner (`scan_shims.py`) and with untruncated greps. The open PRs' file lists and hunks were read with `gh api .../pulls/<n>/files` (read-only). The rule for an importer test file another PR changes: edit it only when the line sits outside that PR's hunks. The Chat codemod instead skips every test file an open PR touches, as the ruling says.
 
+Fix round 1 added a second check: does any open PR *add* a reader of a deleted name? The hunk check could not see that. For all 140 dev-based and stacked open PRs (the release and promote PRs excluded), two scans covered each PR's merge base with dev up to the PR head:
+- an AST scan of every changed `.py` file (`_arch-sdd/fs_scan_prs.py`);
+- a grep of every added line.
+
+Every name an open PR reads is restored, under "Kept for open PRs" below.
+
 **Deleted**
 - **8 `UI/Screens` alias modules** (all but `settings_config_adapter`) and **`UI/character_display_text.py`** (TASK-36944.6/.8).
   - Four test imports move to `state.settings_config_models` and `UI.Settings_Modules.settings_config_adapter`.
@@ -71,7 +77,7 @@ Importers were re-scanned at this base with the triage's AST scanner (`scan_shim
   - `PROVIDER_CONTRACT_MOVES` keeps only the five aliases that remain. The layering probe imports a separate `PROVIDER_CONTRACT_MODULES` list, so `Provider_Contract.sampling_params` is still checked.
   - Red with the old pins against the deleted alias: `test_old_provider_paths_are_the_moved_modules`, `ModuleNotFoundError`. Then 7/7 green.
 - **Participant private aliases** (TASK-36948.2):
-  - `participants`: 9 of 12;
+  - `participants`: 5 of 12 (`_core_access`, `_core_transaction`, `_core_closing`, `_retired_core_connections`, `_core_getter`);
   - `raw_participants`: all 18;
   - `async_file_participants._FileJob`;
   - `chat_source_participants._sidecar_identity` and `_validate`;
@@ -79,13 +85,37 @@ Importers were re-scanned at this base with the triage's AST scanner (`scan_shim
   - `visual_identity_participants._identity` and `_shape`.
 
   TASK-38724's state names are untouched.
-- **`chat_approval_card`**: drops the 10 formatting names it did not use. The 4 it uses (`CONTEXT_LABEL`, `SUMMARY_LABEL`, `_summarize_row_arguments`, `format_context_line`) are now its own imports. 6 sites in 4 test files read `Chat.approval_formatting`, and `test_widget_reexports_formatting_helpers` is retired.
+- **`chat_approval_card`**: drops the 4 re-exports nothing reads: `_ARGS_MIN_VALUE_LIMIT`, `_ARGS_SUMMARY_LIMIT`, `_ARGS_VALUE_LIMIT` and `_DESTINATION_TOKENS`. #3345's `Chat/approval_review.py` imports those from `Chat.approval_formatting`, not from the card. 6 sites in 4 test files now read `Chat.approval_formatting`; they sit outside #3345's hunks.
 - **`console_inspector_section`**: drops `RAIL_CONTENT_WIDTH_MIN` and `SINGLE_LINE_ROW_BUDGET`. Their 4 test importers read `Chat.console_inspector_state`, and `test_inspector_section_module_still_exports_moved_names` is retired.
   - The section uses the other five names itself, so that import is its own and the "re-exported" `noqa` goes.
-  - Importers that reach those five names through the widget module were left alone: `UI/Console_Modules/agent.py:169`, `right_rail.py:106`, `UI/Screens/chat_screen.py:617` and 8 test files. Moving them changes nothing at run time. `agent.py` and `right_rail.py` are in #3345, and `chat_screen.py` is in 14 open PRs.
+  - 11 importers reach those five names through the widget module, and they stay. They import the section's own names, which the section uses itself, not re-exports kept for importers. Moving them would change nothing at run time.
+    - Production: `UI/Console_Modules/agent.py:169` and `right_rail.py:106` (both in #3345), and `UI/Screens/chat_screen.py:617` (14 open PRs).
+    - Tests:
+      - `Tests/UI/test_console_automatic_work_pause.py:38` (#3989);
+      - `test_console_environment_section.py:37`;
+      - `test_console_environment_wiring.py:1831,1855,1907` (#3345);
+      - `test_console_fleet_history_navigation.py:20` (#3345, #3989);
+      - `test_console_fleet_targets.py:22` (#3345);
+      - `test_console_inspector_rail_deferral.py:44`;
+      - `test_console_inspector_section.py:38` (#3342);
+      - `test_console_rail_color_grammar.py:471`.
 - **`console_scope_picker_modal`**: the module uses all 12 `rag_scope` names, so only the "existing importers" comment and its `noqa: F401` go. `ruff --select F` is clean.
 - **`agent_service._WorkflowChildWait` and `_WorkflowLaunchReturn`**: 5 test files use `WorkflowChildWait` and `WorkflowLaunchReturn`.
 - The `console_inspector_state` and `approval_formatting` docstrings no longer say the widget re-exports their names.
+
+**Kept for open PRs: an open PR adds a reader (criterion #1's clause; restored in fix round 1)**
+- **#3345:**
+  - `participants._repository_types`: production `tldw_chatbook/Backup_Recovery/storage_admission.py:3049` (a lazy import in `require_repository`);
+  - `participants._retire_current_thread_caches`: `Tests/Backup_Recovery/test_runtime_startup_handoff.py:20` (a subprocess script);
+  - `chat_approval_card._is_destination_key` and `_snake_case`: #3345's new `Tests/UI/test_approval_argument_budget.py::test_shared_summary_extraction_preserves_native_public_exports`;
+  - `chat_approval_card.summarize_arguments`, `summarize_row_arguments`, `_summarize_arguments`, `RATIONALE_DISPLAY_CAP`, `CONTEXT_LABEL` and `format_context_line`: `Tests/Chat/test_approval_constants.py::test_widget_reexports_formatting_helpers`. #3345 extends that test, so it is restored unchanged. The `Chat.approval_formatting` docstrings that describe the re-export are restored too.
+- **#3570** (stacked on `codex/console-latency-continuation`, conflicting): `participants._close_settled_core_cache` and `_core_cached_connection`, imported at `tldw_chatbook/app_sqlite_retirement.py:12-13`.
+- Open-PR mentions of deleted paths that are not readers, named here only:
+  - #1655 (a draft, conflicting since 2026-10-17) edits the pre-move body of `UI/Screens/settings_speech_tts.py`. That edit already conflicts with the alias Phase 2 left, and the code now lives in `UI/Speech/settings_speech_tts.py`.
+    - Once the alias is deleted, git's rename detection places the same conflict on `UI/Speech/settings_speech_tts.py`; it is 7 conflicted files at both base and head.
+    - A `merge-tree` of every open PR onto head against onto base shows no other new conflicted file, and #3345 merges with 0 conflicts on both.
+  - #3345 adds `RETIRED:` rows for two alias paths and `raw_participants._remove_temporary` to `backlog/docs/backup-recovery-owner-inventory.md`, and `_core_closing` in prose to `Docs/Architecture/notes-sync.md`.
+  - #3572 and #3921 mention deleted paths only in evidence and audit documents.
 
 **Held back: an open PR changes the lines that still need them (criterion #1 stays open)**
 - **`UI/Screens/settings_config_adapter.py`**: still imported at `Tests/UI/test_settings_save_reach.py:543`, where #3345 adds a line directly above (its hunk covers 540-545).
@@ -118,7 +148,10 @@ Importers were re-scanned at this base with the triage's AST scanner (`scan_shim
   - **`thinking_blocks`** (8 files):
     - **#3345**: `Chat/test_console_conversation_hydration.py`, `Chat/test_console_dispatch_continuation_handoff.py`, `Chat/test_fleet_usage_reattach.py`, `DB/test_character_conversation_selected_branch_fts.py`, `UI/test_console_thinking_edit_wiring.py`;
     - `Chat/test_console_provider_gateway.py`, `Chat/test_console_rewind_summarize.py` and `UI/test_console_native_chat_flow.py` (same PRs as above).
-  - All paths above are under `Tests/`. Re-running `fs_codemod.py` over these files once their PRs land clears the aliases.
+  - All paths above are under `Tests/`.
+  - **Follow-up recipe:** after #3345 and #3572 merge, re-scan for alias importers at that base with an AST import scan. Do not re-run over these same 47 files: #3345 adds new importers outside them, for example `Tests/Backup_Recovery/test_mobile_*.py` and `Tests/Chat/test_mobile_imported_dispatch.py`. #3572 adds a `'tldw_chatbook.Chat.provider_setup_facts'` string. Then run `_arch-sdd/fs_codemod.py` over every hit.
+    - The codemod rewrites one-line `from tldw_chatbook.Chat import <alias>` imports and dotted paths.
+    - It refuses, as FAIL "hand edit", any parenthesised, multi-line or multi-name `from tldw_chatbook.Chat import ...` that names an alias. Proof inputs are in `_arch-sdd/fs-codemod-proof/`: the parenthesised and multi-name files FAIL with exit code 1, and the one-line file is rewritten.
   - **#3342** (a draft, conflicting since 2026-11-02) also edits the pre-move bodies of `Chat/provider_endpoint_contract.py` and `Chat/provider_setup_facts.py`. Those hunks already conflict with the alias files.
 
 **Kept under the coordinator's rulings, with the importers that still need them**
@@ -139,7 +172,7 @@ Importers were re-scanned at this base with the triage's AST scanner (`scan_shim
 
   19 test files also import it.
 - **`tool_catalog.ToolPathTarget`**: `Agents/code_review_service.py:72` and `Agents/local_tool_provider.py:101`, plus `tool_catalog`'s own uses.
-- **`participants._repository_participant`, `_core_operation` and `_register_core_connection`**: tests still read them (deleting only the importer-free aliases follows the ruling):
+- **`participants._repository_participant`, `_core_operation` and `_register_core_connection`**: dev's tests still read them (deleting only the importer-free aliases follows the ruling):
   - `Tests/App/test_app_sqlite_retirement_contract.py:11,130`;
   - `Tests/Chat/test_console_receipt_bootstrap.py:158`;
   - `Tests/Chat/test_console_workflow_scheduling.py:276,1004,1072`;
@@ -165,4 +198,9 @@ Importers were re-scanned at this base with the triage's AST scanner (`scan_shim
   The failing ids are identical: the 5 size-ratchet rows and `test_backup_owner_inventory`, whose census diff is also identical. `agent_service.py` goes from 7,757 to 7,753 lines against a budget of 7,751, so that row stays red as it is on dev.
 - **Preflight** (Python 3.12) passed. `Tests/lint/ruff_gate.py` exits 0, and `ruff check tldw_chatbook --select F` is clean.
 - **Criterion #2** was checked by AST and grep scans after each deletion. Nothing imports, patches or reads a deleted name or module.
+- **Fix round 1:**
+  - The covering tests for the restored files (approval, participants, retirement and shim test files), `-n 4`: 9 failed and 11 errors at head; the same command at base gives 9 failed and 16 errors.
+  - The 3 head-only ids pass alone, serially, at both head and base, so they are order or load dependent.
+  - `Tests/Architecture` participants guard, footprint, layer direction and size ratchet, serial: 257 passed; the 5 failures are dev's own size rows.
+  - Preflight (Python 3.12), `ruff_gate` and `ruff --select F` all pass.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
