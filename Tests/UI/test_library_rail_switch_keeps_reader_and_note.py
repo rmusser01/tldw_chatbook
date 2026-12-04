@@ -2284,7 +2284,8 @@ async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
         at_facet_sync: list[tuple] = []
 
         def held_sync(self, focus_identity):
-            # Only the facet RESULT's sync, told by its caller, and only once.
+            # Only the facet RESULT's sync, told by its caller, and only
+            # until the reset has landed.
             if sys._getframe(1).f_code.co_name == "_load_facets" and not reset_landed:
                 held_facet_syncs.append(lambda: sync(self, focus_identity))
                 return
