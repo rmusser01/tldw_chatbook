@@ -1428,6 +1428,9 @@ class ConsoleSettingsModal(
             rebuilt,
             thinking_history=state.thinking_history,
             breakdown_rows=state.breakdown_rows,
+            # TASK-38575: pass the honesty note through draft-override
+            # rebuilds; the note is display-only and never a draft value.
+            model_thresholds_note=state.model_thresholds_note,
         )
 
     @staticmethod
@@ -1974,6 +1977,16 @@ class ConsoleSettingsModal(
                                 ),
                                 id="console-context-target-percent",
                                 classes="console-settings-control",
+                            )
+                        # TASK-38575 (ADR-367): this preview merges without a
+                        # model id, so say when per-model thresholds may shift
+                        # the send-path ratios.
+                        if self._context_state.model_thresholds_note:
+                            yield Static(
+                                self._context_state.model_thresholds_note,
+                                id="console-context-model-thresholds-note",
+                                classes="console-settings-modal-row",
+                                markup=False,
                             )
                         with Horizontal(classes="console-settings-modal-row"):
                             yield self._modal_label("Summary response max")
@@ -2548,6 +2561,8 @@ class ConsoleSettingsModal(
             )
             else None
         )
+        app_config = self._app_config if isinstance(self._app_config, Mapping) else {}
+        console_config = app_config.get("console")
         rebuilt = build_console_context_control_state(
             settings=settings or self._settings,
             estimate=self._context_estimate,
@@ -2560,6 +2575,9 @@ class ConsoleSettingsModal(
             safety_margin_tokens=current.safety_margin_tokens,
             busy=current.busy,
             status_message=current.status_message,
+            # TASK-38575: re-derive the honesty note from the modal's config
+            # so draft-edit rebuilds carry it even from a note-less state.
+            console_config=console_config,
         )
         return replace(
             rebuilt,

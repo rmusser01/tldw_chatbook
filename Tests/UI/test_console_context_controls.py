@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from dataclasses import replace
 
 import pytest
@@ -31,6 +32,7 @@ from tldw_chatbook.Chat.console_context_repository import (
     MemoryCoverageKind,
     MemoryOriginKind,
 )
+from tldw_chatbook.Chat.console_cost_tracker import ConsoleCostState
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     ConsoleSettingsContextEstimate,
@@ -41,8 +43,13 @@ from tldw_chatbook.Chat.console_settings_apply import (
     ConsoleSettingsCommittedSubmission,
 )
 from tldw_chatbook.Chat.console_settings_defaults import build_console_default_intent
+from tldw_chatbook.UI.Screens.settings_context_memory import (
+    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY as SETTINGS_NOTE_COPY,
+)
 from tldw_chatbook.Widgets.Console.console_context_controls import (
+    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
     build_console_context_control_state,
+    build_console_context_cost_state,
 )
 from tldw_chatbook.Widgets.Console.console_model_popover import (
     CURRENT_MARK,
@@ -91,6 +98,7 @@ def _state(
     effective_memory: EffectiveMemoryResult | None = None,
     thinking_policy: str = "auto",
     effective_thinking_policy: str | None = None,
+    console_config: Mapping[str, object] | None = None,
 ):
     return build_console_context_control_state(
         settings=_settings(),
@@ -103,6 +111,7 @@ def _state(
         conversation_tokens=32_000,
         request_overhead_tokens=10_000,
         safety_margin_tokens=2_000,
+        console_config=console_config,
         effective_memory=(
             effective_memory
             if effective_memory is not None
@@ -469,9 +478,11 @@ async def test_full_modal_has_stable_views_and_saves_conversation_policy() -> No
             "#console-context-budget-mode", Select
         ).value = ContextBudgetMode.CUSTOM.value
         app.screen.query_one("#console-context-custom-budget").value = "70000"
+        # Pin a non-default choice (ADR-367 made AUTOMATIC the app default;
+        # sparse overrides omit fields matching inherited_policy).
         app.screen.query_one(
             "#console-context-compaction-mode", Select
-        ).value = ContextCompactionMode.AUTOMATIC.value
+        ).value = ContextCompactionMode.ASK.value
         await pilot.click("#console-settings-save")
         await pilot.pause()
 
@@ -479,7 +490,7 @@ async def test_full_modal_has_stable_views_and_saves_conversation_policy() -> No
     assert app.result.submission.action is ConsoleSettingsAction.APPLY_TO_CHAT
     assert (
         app.result.live_commit.context_policy_overrides.compaction_mode
-        is ContextCompactionMode.AUTOMATIC
+        is ContextCompactionMode.ASK
     )
     assert (
         app.result.live_commit.context_policy_overrides.custom_budget_tokens == 70_000
@@ -542,6 +553,123 @@ def test_thinking_history_required_copy_is_derived_from_effective_policy() -> No
     assert state.thinking_history.effective_label == "Required"
     assert state.thinking_history.required_reason is not None
     assert "provider continuation" in state.thinking_history.required_reason.lower()
+
+
+def test_cost_chip_notes_per_model_thresholds_only_when_mapped() -> None:
+    """TASK-38575: the note renders with the map present, never without it."""
+    cost = ConsoleCostState(
+        label="$0.00", compact_label="$0.00", tooltip="", alert=False, cold=False
+    )
+    active = _state(
+        console_config={
+            "compaction_model_thresholds": {
+                "model-a": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+            }
+        }
+    )
+    assert active.model_thresholds_note == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+    assert (
+        COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+        in build_console_context_cost_state(active, cost).tooltip
+    )
+
+    for quiet in (
+        _state(),
+        _state(console_config={"compaction_model_thresholds": {}}),
+        _state(
+            console_config={
+                "compaction_model_thresholds": {
+                    "bad-model": {"trigger_ratio": 0.3, "target_ratio": 0.5}
+                }
+            }
+        ),
+    ):
+        assert quiet.model_thresholds_note == ""
+        assert (
+            COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+            not in build_console_context_cost_state(quiet, cost).tooltip
+        )
+
+
+@pytest.mark.asyncio
+async def test_full_modal_renders_per_model_thresholds_note_with_map() -> None:
+    """TASK-38575: the live quick-settings context view shows the note.
+
+    The constructor rebuilds its context state through
+    ``_context_state_with_draft_overrides``, so a mounted note also proves the
+    note survives that draft-override pass-through.
+    """
+    console_map = {
+        "compaction_model_thresholds": {
+            "model-a": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+        }
+    }
+    app = _ContextHarness()
+    async with app.run_test(size=(120, 42)):
+        modal = ConsoleSettingsModal(
+            settings=_settings(),
+            app_config={"api_settings": {"llama_cpp": {}}, "console": console_map},
+            providers_models={"llama_cpp": ["model-a"]},
+            context_estimate=ConsoleSettingsContextEstimate(
+                42_000, 100_000, "42,000 / 100,000 tokens"
+            ),
+            context_state=_state(console_config=console_map),
+            can_save=True,
+            focus_context=True,
+        )
+        assert modal._context_state.model_thresholds_note == (
+            COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+        ), "constructor draft-override rebuild dropped the note"
+        await app.push_screen(modal, callback=app.capture)
+        note = app.screen.query_one("#console-context-model-thresholds-note", Static)
+        assert str(note.renderable) == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+
+        # Draft-edit rebuilds re-derive the note from the modal's own config
+        # even when the incoming state carried none.
+        quiet = ConsoleSettingsModal(
+            settings=_settings(),
+            app_config={"api_settings": {"llama_cpp": {}}, "console": console_map},
+            providers_models={"llama_cpp": ["model-a"]},
+            context_estimate=ConsoleSettingsContextEstimate(
+                42_000, 100_000, "42,000 / 100,000 tokens"
+            ),
+            context_state=_state(),
+            can_save=True,
+            focus_context=True,
+        )
+        rebuilt = quiet._context_state_with_overrides(ConsoleContextPolicyOverrides())
+        assert rebuilt.model_thresholds_note == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+
+
+@pytest.mark.asyncio
+async def test_full_modal_renders_no_per_model_thresholds_note_without_map() -> None:
+    """TASK-38575: no threshold map, no note row in the context view."""
+    app = _ContextHarness()
+    async with app.run_test(size=(120, 42)):
+        await app.push_screen(
+            ConsoleSettingsModal(
+                settings=_settings(),
+                app_config={"api_settings": {"llama_cpp": {}}},
+                providers_models={"llama_cpp": ["model-a"]},
+                context_estimate=ConsoleSettingsContextEstimate(
+                    42_000, 100_000, "42,000 / 100,000 tokens"
+                ),
+                context_state=_state(),
+                can_save=True,
+                focus_context=True,
+            ),
+            callback=app.capture,
+        )
+        assert len(app.screen.query("#console-context-model-thresholds-note")) == 0
+
+
+def test_model_thresholds_note_copy_is_identical_on_both_surfaces() -> None:
+    """TASK-38575: the note string is deliberately duplicated across the
+    Console controls and the Settings Context & memory surface (no clean
+    import direction exists between the two widgets). This pins the two
+    constants together so they cannot drift silently.
+    """
+    assert COMPACTION_MODEL_THRESHOLDS_NOTE_COPY == SETTINGS_NOTE_COPY
 
 
 @pytest.mark.asyncio
@@ -663,9 +791,11 @@ async def test_provider_default_submission_excludes_memory_and_prompt_ownership(
             ),
             callback=app.capture,
         )
+        # Pin a non-default choice (ADR-367 made AUTOMATIC the app default;
+        # sparse overrides omit fields matching inherited_policy).
         app.screen.query_one(
             "#console-context-compaction-mode", Select
-        ).value = ContextCompactionMode.AUTOMATIC.value
+        ).value = ContextCompactionMode.ASK.value
         await pilot.click("#console-settings-view-model")
         await pilot.pause()
         await pilot.click("#console-settings-save-default")
@@ -694,7 +824,7 @@ async def test_provider_default_submission_excludes_memory_and_prompt_ownership(
     )
     assert intent.endpoint_patch is None
     assert app.result.live_commit.context_policy_overrides.compaction_mode is (
-        ContextCompactionMode.AUTOMATIC
+        ContextCompactionMode.ASK
     )
 
 

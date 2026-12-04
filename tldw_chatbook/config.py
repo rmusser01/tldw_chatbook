@@ -4053,6 +4053,7 @@ _FREEFORM_CONFIG_PREFIXES: tuple[tuple[str, ...], ...] = (
     # as unknown (Qodo #13, PR #2301)
     ("console", "reasoning_history_overrides"),
     ("console", "reasoning_native_tool_overrides"),
+    ("console", "compaction_model_thresholds"),
     ("api_settings",),  # provider configs incl. user-added custom providers
     ("providers",),  # provider display sections + model lists
     ("model_capabilities", "models"),  # arbitrary model names
@@ -4162,7 +4163,7 @@ def format_config_key_report(findings: Sequence[ConfigKeyFinding]) -> str:
 #: carrying this version. An unversioned (pre-existing) file is treated as
 #: the baseline (0) and migrated forward, never rejected.
 CONFIG_SCHEMA_VERSION_KEY = "config_schema_version"
-_CURRENT_CONFIG_SCHEMA_VERSION = 3
+_CURRENT_CONFIG_SCHEMA_VERSION = 4
 #: TASK-42002: the path an earlier Settings saved with ``/v1`` appended on each
 #: provider's own (registry default) host. A migration is a frozen fix and
 #: config is kernel, so it keeps this copy instead of calling the endpoint
@@ -4218,6 +4219,21 @@ _CONFIG_MIGRATIONS: Dict[int, Any] = {
     2: _migrate_v1_appended_provider_bases,
     3: partial(_migrate_v1_appended_provider_bases, hosts=_V1_APPENDED_OTHER_HOSTS),
 }
+
+
+def _migrate_config_v3_to_v4(config_data: dict) -> dict:
+    """Schema v3 → v4 (ADR-367): untouched ask → automatic, only-if-equals.
+
+    A deliberate post-migration "ask" never re-flips: this entry runs only for
+    files whose recorded schema version is below 4.
+    """
+    console = config_data.get("console")
+    if isinstance(console, dict) and console.get("compaction_mode") == "ask":
+        console["compaction_mode"] = "automatic"
+    return config_data
+
+
+_CONFIG_MIGRATIONS[4] = _migrate_config_v3_to_v4
 
 
 def migrate_config_forward(

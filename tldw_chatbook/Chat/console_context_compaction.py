@@ -39,6 +39,8 @@ from tldw_chatbook.Chat.console_context_policy import (
     ContextCarryForwardMode,
     ContextCompactionMode,
     ResolvedConsoleContextPolicy,
+    compaction_model_keys,
+    parse_compaction_model_thresholds,
 )
 from tldw_chatbook.Chat.console_context_repository import (
     AuxiliaryAttemptStart,
@@ -3064,6 +3066,7 @@ class ConsoleCompactionPreflight:
         read_controller__block_context_preflight: Callable[[], Any],
         read_controller__blocked_visible_copy: Callable[[], Any],
         read_controller__compaction_admission: Callable[[], Any],
+        read_controller__compaction_model_thresholds: Callable[[], Any],
         read_controller__compaction_service: Callable[[], Any],
         read_controller__context_accounting_by_session: Callable[[], Any],
         read_controller__context_overflow_alert: Callable[[], Any],
@@ -3156,6 +3159,9 @@ class ConsoleCompactionPreflight:
         )
         self.read_controller__compaction_admission = (
             read_controller__compaction_admission
+        )
+        self.read_controller__compaction_model_thresholds = (
+            read_controller__compaction_model_thresholds
         )
         self.read_controller__compaction_service = read_controller__compaction_service
         self.read_controller__context_accounting_by_session = (
@@ -3571,6 +3577,14 @@ class ConsoleCompactionPreflight:
             global_overrides = self.read_controller__global_context_policy_overrides()()
         except Exception:
             global_overrides = None
+        # TASK-38575 (ADR-367): the per-model ratio layer is a standalone
+        # read at the send-path resolve sites; it never rides the nine-key
+        # override reader above. Parse failures drop entries individually.
+        try:
+            raw_model_thresholds = self.read_controller__compaction_model_thresholds()
+        except Exception:
+            raw_model_thresholds = None
+        model_thresholds = parse_compaction_model_thresholds(raw_model_thresholds)
         resolved = self.read_global_resolve_context_policy()(
             capacity=self.read_global_ConsoleContextCapacity()(
                 model_context_window_tokens=capacity.context_window_tokens,
@@ -3582,6 +3596,8 @@ class ConsoleCompactionPreflight:
             ),
             global_overrides=global_overrides,
             conversation_overrides=owner.context_policy_overrides,
+            model_keys=compaction_model_keys(resolution.provider, resolution.model),
+            model_thresholds=model_thresholds or None,
         )
 
         def prepare_main(request: self.read_global_PreparedConsoleRequest()):

@@ -202,6 +202,10 @@ def test_bare_stamp_does_not_persist(tmp_path, monkeypatch):
     _clear()
     target.write_text('[general]\nusers_name = "Alice"  # a comment\n')
     original = target.read_text()
+    # TASK-38574 registered the first real migration (v2), so the empty-
+    # registry case this test pins no longer holds by default; empty it to
+    # keep exercising the bare-stamp-must-not-rewrite guarantee.
+    monkeypatch.setattr(config_module, "_CONFIG_MIGRATIONS", {})
 
     assert config_module.migrate_config_file_if_needed() is None
     assert target.read_text() == original

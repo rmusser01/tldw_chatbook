@@ -27,6 +27,7 @@ from tldw_chatbook.Chat import provider_setup_persistence as provider_persistenc
 from tldw_chatbook.config import ConfigMutationResult
 from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 from tldw_chatbook.UI.Screens.settings_context_memory import (
+    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
     load_context_memory_values,
     load_show_model_thinking,
     load_thinking_history_policy_default,
@@ -105,6 +106,55 @@ async def test_thinking_visibility_label_is_fully_painted_at_100_columns(
         painted = _painted_text(host.export_screenshot(simplify=True))
         assert screen._workbench_compact is True
         assert "Show model thinking (On)" in painted
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_console_behavior_renders_per_model_thresholds_note_with_map(
+    request,
+) -> None:
+    """TASK-38575: the live Settings preview shows the note only with a map."""
+    app = _build_test_app()
+    app.app_config = {
+        "console": {
+            "compaction_model_thresholds": {
+                "gpt-5.2": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+            }
+        }
+    }
+    host = _StyledDestinationHarness(app, "settings")
+
+    async with host.run_test(size=(100, 30)) as pilot:
+        await pilot.app.workers.wait_for_complete()
+        screen = _active_destination_screen(host)
+        screen._select_category(SettingsCategoryId.CONSOLE_BEHAVIOR.value)
+        await pilot.pause()
+
+        note = screen.query_one(
+            "#settings-console-context-model-thresholds-note", Static
+        )
+        assert str(note.renderable) == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_console_behavior_renders_no_per_model_thresholds_note_without_map(
+    request,
+) -> None:
+    """TASK-38575: no threshold map in config, no note row in the preview."""
+    app = _build_test_app()
+    app.app_config = {"console": {}}
+    host = _StyledDestinationHarness(app, "settings")
+
+    async with host.run_test(size=(100, 30)) as pilot:
+        await pilot.app.workers.wait_for_complete()
+        screen = _active_destination_screen(host)
+        screen._select_category(SettingsCategoryId.CONSOLE_BEHAVIOR.value)
+        await pilot.pause()
+
+        assert (
+            len(screen.query("#settings-console-context-model-thresholds-note")) == 0
+        )
 
 
 @pytest.mark.parametrize(
@@ -363,7 +413,7 @@ async def test_thinking_visibility_overlapping_failure_matches_restart_value(
 def test_context_memory_defaults_and_saved_overrides_share_policy_contract() -> None:
     defaults = load_context_memory_values({})
     assert defaults.conversation_budget_mode == "automatic"
-    assert defaults.compaction_mode == "ask"
+    assert defaults.compaction_mode == "automatic"
     assert defaults.compaction_trigger_ratio == 0.80
     assert defaults.compaction_target_ratio == 0.55
 
@@ -382,6 +432,32 @@ def test_context_memory_defaults_and_saved_overrides_share_policy_contract() -> 
     assert saved.conversation_budget_tokens == 64000
     assert saved.compaction_mode == "automatic"
     assert saved.compaction_carry_forward_mode == "memory_with_latest_exchange"
+
+
+def test_context_memory_preview_notes_per_model_thresholds_only_when_mapped() -> None:
+    """TASK-38575: the preview's honesty note rides the map's presence only."""
+    with_map = load_context_memory_values(
+        {
+            "compaction_model_thresholds": {
+                "gpt-5.2": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+            }
+        }
+    )
+    assert with_map.model_thresholds_note == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+    assert (
+        "model_thresholds_note" not in with_map.to_mapping()
+    ), "the note must never stage as a form value"
+    assert load_context_memory_values({}).model_thresholds_note == ""
+    assert (
+        load_context_memory_values(
+            {
+                "compaction_model_thresholds": {
+                    "bad-model": {"trigger_ratio": 0.3, "target_ratio": 0.5}
+                }
+            }
+        ).model_thresholds_note
+        == ""
+    ), "an all-invalid map parses empty, so no note"
 
 
 @pytest.mark.parametrize(
@@ -564,13 +640,15 @@ async def test_console_memory_controls_mount_stage_and_fit_narrow_settings(
                 == expected
             )
         trigger.value = "85"
-        mode.value = "automatic"
+        # Pin a non-default choice: staging the (new) default "automatic"
+        # produces no sparse-override diff against the inherited value.
+        mode.value = "ask"
         representation.value = "hybrid"
         await pilot.pause()
 
         draft = screen._settings_drafts[SettingsCategoryId.CONSOLE_BEHAVIOR]
         assert draft.values["compaction_trigger_ratio"] == 0.85
-        assert draft.values["compaction_mode"] == "automatic"
+        assert draft.values["compaction_mode"] == "ask"
         assert draft.values["compaction_representation"] == "hybrid"
         safety = screen.query_one("#settings-console-context-safety-copy", Static)
         assert "extra model call" in _static_text(safety)
@@ -651,7 +729,7 @@ async def test_console_memory_save_routes_normalized_values_to_console_section(
             ).value = "64000"
             screen.query_one(
                 "#settings-console-context-compaction-mode", Select
-            ).value = "automatic"
+            ).value = "ask"
             screen.query_one(
                 "#settings-console-context-compaction-representation", Select
             ).value = "visual_transcript"
@@ -662,7 +740,7 @@ async def test_console_memory_save_routes_normalized_values_to_console_section(
     console_values, chat_defaults, _fallback = captured[0]
     assert console_values["conversation_budget_mode"] == "custom"
     assert console_values["conversation_budget_tokens"] == 64000
-    assert console_values["compaction_mode"] == "automatic"
+    assert console_values["compaction_mode"] == "ask"
     assert console_values["compaction_representation"] == "visual_transcript"
     assert chat_defaults == {}
 

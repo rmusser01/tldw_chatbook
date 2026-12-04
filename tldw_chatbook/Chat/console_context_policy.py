@@ -7,10 +7,12 @@ global defaults and sparse conversation overrides are persisted.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Any, Mapping
+
+from loguru import logger
 
 
 DEFAULT_COMPACTION_TRIGGER_RATIO = 0.80
@@ -56,7 +58,7 @@ class ConsoleContextPolicyDefaults:
 
     budget_mode: ContextBudgetMode = ContextBudgetMode.AUTOMATIC
     custom_budget_tokens: int | None = None
-    compaction_mode: ContextCompactionMode = ContextCompactionMode.ASK
+    compaction_mode: ContextCompactionMode = ContextCompactionMode.AUTOMATIC
     compaction_representation: ContextCompactionRepresentation = (
         ContextCompactionRepresentation.TEXT_SUMMARY
     )
@@ -165,6 +167,14 @@ class ConsoleContextPolicyOverrides:
 
 
 @dataclass(frozen=True)
+class ModelCompactionThreshold:
+    """Per-model trigger/target override (ADR-367; global-scope only)."""
+
+    trigger_ratio: float
+    target_ratio: float
+
+
+@dataclass(frozen=True)
 class ConsoleContextCapacity:
     """Request-time model/provider capacity facts; never persisted as policy."""
 
@@ -241,6 +251,50 @@ def context_policy_overrides_from_console_config(
     )
 
 
+def parse_compaction_model_thresholds(
+    raw: Mapping[str, object] | None,
+) -> dict[str, ModelCompactionThreshold]:
+    """Parse ``[console] compaction_model_thresholds`` with per-entry isolation.
+
+    An invalid entry is dropped with a warning; it must never raise through the
+    shared policy parse (whose failure fallback drops ALL global overrides).
+    """
+    if not isinstance(raw, Mapping):
+        return {}
+    parsed: dict[str, ModelCompactionThreshold] = {}
+    for raw_key, raw_value in raw.items():
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            logger.warning(
+                "Dropping invalid compaction_model_thresholds entry {}: {}",
+                raw_key,
+                "model key must be a non-empty string",
+            )
+            continue
+        key = raw_key.strip().casefold()
+        entry = raw_value if isinstance(raw_value, Mapping) else {}
+        try:
+            trigger = _optional_float(entry, "trigger_ratio")
+            target = _optional_float(entry, "target_ratio")
+            if trigger is None or target is None:
+                raise ContextPolicyError(
+                    "entry requires numeric trigger_ratio and target_ratio"
+                )
+            _validate_ratio("trigger_ratio", trigger)
+            _validate_ratio("target_ratio", target)
+            _validate_hysteresis(trigger, target)
+        except ContextPolicyError as exc:
+            logger.warning(
+                "Dropping invalid compaction_model_thresholds entry {}: {}",
+                raw_key,
+                exc,
+            )
+            continue
+        parsed[key] = ModelCompactionThreshold(
+            trigger_ratio=trigger, target_ratio=target
+        )
+    return parsed
+
+
 #: TASK-33620.15.1 -- the last global-overrides read: (installed config
 #: dict, reader, parser, parsed overrides).
 _LAST_GLOBAL_OVERRIDES: tuple[Any, Any, Any, Any] | None = None
@@ -302,13 +356,31 @@ def read_global_context_policy_overrides(
     return result
 
 
+def compaction_model_keys(
+    provider: str | None, model: str | None
+) -> tuple[str, ...]:
+    """Return per-model threshold lookup keys, most specific first."""
+    p = provider.strip() if isinstance(provider, str) else ""
+    m = model.strip() if isinstance(model, str) else ""
+    if not m:
+        return ()
+    return (f"{p}/{m}", m) if p else (m,)
+
+
 def merge_context_policy(
     *,
     application_defaults: ConsoleContextPolicyDefaults | None = None,
     global_overrides: ConsoleContextPolicyOverrides | None = None,
     conversation_overrides: ConsoleContextPolicyOverrides | None = None,
+    model_ratio_layer: ModelCompactionThreshold | None = None,
 ) -> ConsoleContextPolicyDefaults:
-    """Resolve field-by-field precedence: conversation > global > app."""
+    """Resolve field-by-field precedence: conversation > per-model > global > app.
+
+    The optional ``model_ratio_layer`` (ADR-367) sits between conversation and
+    global and adjusts only ``trigger_ratio``/``target_ratio`` so explicit
+    per-model thresholds apply over the global defaults materialized from
+    ``default_config.toml``.
+    """
     base = application_defaults or application_context_policy_defaults()
     global_policy = global_overrides or ConsoleContextPolicyOverrides()
     conversation = conversation_overrides or ConsoleContextPolicyOverrides()
@@ -317,6 +389,8 @@ def merge_context_policy(
         local_value = getattr(conversation, name)
         if local_value is not None:
             return local_value
+        if model_ratio_layer is not None and name in ("trigger_ratio", "target_ratio"):
+            return getattr(model_ratio_layer, name)
         global_value = getattr(global_policy, name)
         if global_value is not None:
             return global_value
@@ -341,13 +415,54 @@ def resolve_context_policy(
     application_defaults: ConsoleContextPolicyDefaults | None = None,
     global_overrides: ConsoleContextPolicyOverrides | None = None,
     conversation_overrides: ConsoleContextPolicyOverrides | None = None,
+    model_keys: Sequence[str] | None = None,
+    model_thresholds: Mapping[str, ModelCompactionThreshold] | None = None,
 ) -> ResolvedConsoleContextPolicy:
-    """Resolve policy and capacity without rewriting stored custom intent."""
-    policy = merge_context_policy(
-        application_defaults=application_defaults,
-        global_overrides=global_overrides,
-        conversation_overrides=conversation_overrides,
-    )
+    """Resolve policy and capacity without rewriting stored custom intent.
+
+    The per-model ratio layer is subordinate to conversation/global intent
+    (ADR-367): if merging the selected layer produces an invalid hysteresis
+    pair (each input was valid on its own, but the cross-layer mix is not),
+    resolution retries once without the layer, logging a warning, so the
+    layer alone can never fail the resolution.
+    """
+    model_ratio_layer: ModelCompactionThreshold | None = None
+    matched_model_key: str | None = None
+    if model_keys and model_thresholds:
+        for key in model_keys:
+            if not isinstance(key, str):
+                continue
+            normalized = key.strip().casefold()
+            if not normalized:
+                continue
+            entry = model_thresholds.get(normalized)
+            if entry is not None:
+                model_ratio_layer = entry
+                matched_model_key = key
+                break
+    try:
+        policy = merge_context_policy(
+            application_defaults=application_defaults,
+            global_overrides=global_overrides,
+            conversation_overrides=conversation_overrides,
+            model_ratio_layer=model_ratio_layer,
+        )
+    except ContextPolicyError as exc:
+        if model_ratio_layer is None:
+            raise
+        logger.warning(
+            "Compaction thresholds configured for model '{}' clash with "
+            "conversation/global ratio intent ({}); resolving without the "
+            "per-model layer.",
+            matched_model_key,
+            exc,
+        )
+        policy = merge_context_policy(
+            application_defaults=application_defaults,
+            global_overrides=global_overrides,
+            conversation_overrides=conversation_overrides,
+            model_ratio_layer=None,
+        )
     errors: list[str] = []
     warnings: list[str] = []
 

@@ -459,6 +459,51 @@ def test_draft_spend_refresh_is_wired_with_late_bound_screen_edges() -> None:
     assert cost_calls == ["cost"]
 
 
+def test_context_spend_state_reads_per_model_thresholds_note_config(
+    monkeypatch,
+) -> None:
+    """TASK-38575 (ADR-367): the context snapshot's honesty note follows the
+    screen's live ``[console]`` config through the wired controller."""
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSessionSettings,
+        ConsoleSettingsContextEstimate,
+    )
+    from tldw_chatbook.Widgets.Console.console_context_controls import (
+        COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
+    )
+
+    screen = _unmounted_console()
+    console_map = {
+        "compaction_model_thresholds": {
+            "model-a": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+        }
+    }
+    monkeypatch.setattr(
+        screen, "_provider_readiness_app_config", lambda: {"console": console_map}
+    )
+    # The no-session branch: enough seams for the snapshot build to run.
+    screen._ensure_console_chat_store = lambda: SimpleNamespace(active_session_id=None)
+    screen._session._ensure_active_console_session_settings = lambda: ConsoleSessionSettings(
+        provider="llama_cpp", model="model-a", max_tokens=256
+    )
+    estimate = ConsoleSettingsContextEstimate(
+        42_000, 100_000, "42,000 / 100,000 tokens"
+    )
+
+    state = screen._context_spend._active_console_context_control_state(
+        estimate=estimate
+    )
+    assert state.model_thresholds_note == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+
+    monkeypatch.setattr(
+        screen, "_provider_readiness_app_config", lambda: {"console": {}}
+    )
+    quiet = screen._context_spend._active_console_context_control_state(
+        estimate=estimate
+    )
+    assert quiet.model_thresholds_note == ""
+
+
 def test_realtime_controller_is_wired_late_bound_with_empty_owned_state() -> None:
     screen = _unmounted_console()
     controller = screen._realtime
