@@ -158,8 +158,16 @@ def repository_source(repository):
     return source
 
 
-def repository_bound(repository) -> bool:
-    """Whether ``bind_repository`` already bound this repository."""
+def repository_bound(repository: object) -> bool:
+    """Return whether ``bind_repository`` already bound this repository.
+
+    Args:
+        repository: A ``Persona_Visual.repository.PersonaVisualRepository``; typed
+            ``object`` so Backup_Recovery does not import the product layer.
+
+    Returns:
+        True when the repository has a participant binding.
+    """
     return repository in _repositories
 
 

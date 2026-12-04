@@ -157,7 +157,11 @@ definition_experiment_operation = participant.experiment_operation
 
 
 def definition_condition() -> threading.Condition:
-    """The condition the definition participant holds while it admits and settles work."""
+    """Return the definition participant's condition.
+
+    Returns:
+        The condition the participant holds while it admits and settles work.
+    """
     return participant._condition
 
 

@@ -23,6 +23,7 @@ import pytest
 PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 PARTICIPANT = re.compile(r"participants?$")
 
+
 def _bound_participant_modules(tree: ast.AST) -> dict[str, str]:
     bound = {}
     for node in ast.walk(tree):

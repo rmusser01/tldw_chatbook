@@ -404,9 +404,18 @@ def helper_allowed(state, helper, selected):
     return False
 
 
-def installed_binding(source) -> _Binding | None:
-    """What ``bind`` recorded for ``source``, or None.
+def installed_binding(source: object) -> _Binding | None:
+    """Return what ``bind`` recorded for ``source``.
 
     The record itself, with no freshness proof; ``binding`` re-checks it.
+
+    Args:
+        source: The MCP source object (for example a ``LocalMCPStore``).
+
+    Returns:
+        The installed binding, or None when ``source`` has none.
+
+    Raises:
+        TypeError: ``source`` cannot be weakly referenced.
     """
     return _BINDINGS.get(source)
