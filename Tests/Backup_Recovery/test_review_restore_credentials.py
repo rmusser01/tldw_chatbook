@@ -171,36 +171,39 @@ try:
     copied = len(copies)
     codes = found.codes
     labels = {row.label for row in found.rows}
-    # Every credential the safety copy cannot keep is named before Confirm.
-    for purpose in ('API key', 'bearer token', 'access token', 'refresh token'):
-        assert 'Server ' + purpose + ' for http://127.0.0.1:8000 (Profile settings)' in labels, labels
     generation = sum(label.startswith(('Image generation key: ', 'Video generation key: '))
                      for label in labels)
     if KEYCHAIN == 'secure':
         # Nothing stored: the four records of the shipped binding read as
-        # missing. This config names no generation slot, so each optional one
-        # reads None and is not a credential at all.
+        # missing, which proves there is nothing to keep. Review r2 (vr2-N1):
+        # they are not listed and need no tick. This config names no
+        # generation slot, so each optional one reads None and is not a
+        # credential at all.
         prefix = 'credential_missing'
-        assert generation == 0 and len(codes) == 4, labels
+        assert codes == () and not labels, labels
     else:
+        # Every credential the safety copy cannot keep is named before Confirm.
+        for purpose in ('API key', 'bearer token', 'access token', 'refresh token'):
+            assert 'Server ' + purpose + ' for http://127.0.0.1:8000 (Profile settings)' in labels, labels
         # Unavailable: an optional slot may still hold a key the keychain this
         # process cannot use would show, so every one is reported.
         prefix = 'credential_keychain_unavailable'
         assert generation == 8 and len(codes) == 12, labels
         assert 'No secure system keychain' in issue_message(prefix)
-    assert all(code.startswith(prefix + ':') for code in codes), codes
-    assert all(row.cause == issue_message(prefix) for row in found.rows)
+        assert all(code.startswith(prefix + ':') for code in codes), codes
+        assert all(row.cause == issue_message(prefix) for row in found.rows)
     # Review wrote nothing: no operation journal and no pending fence.
     assert journals() == [], journals()
     assert not bootstrap._records(bootstrap.default_bootstrap_root())[0]
-    # Confirming the unacknowledged plan is refused before any journal exists.
-    try:
-        service.start_restore(inspection, plan, rollback_password=b'review-safety')
-    except ValueError as refused:
-        assert refused.args == ('rollback_credential_review_required',), refused.args
-    else:
-        raise AssertionError('an unacknowledged reviewed omission started a replacement')
-    assert journals() == [], journals()
+    if codes:
+        # Confirming the unacknowledged plan is refused before any journal exists.
+        try:
+            service.start_restore(inspection, plan, rollback_password=b'review-safety')
+        except ValueError as refused:
+            assert refused.args == ('rollback_credential_review_required',), refused.args
+        else:
+            raise AssertionError('an unacknowledged reviewed omission started a replacement')
+        assert journals() == [], journals()
 
     # Review r1 (F2): an acknowledgement Review no longer lists (ticks kept
     # from an earlier Review whose list changed) is refused here too. The
@@ -248,6 +251,8 @@ def test_review_names_safety_copy_omissions_and_acknowledged_replace_completes(
     same unacknowledged plan's Confirm stopped after its journal in
     ``recovery_required``: with ``credential_unreadable`` codes keyring-off,
     and with ``credential_missing`` codes on a working keychain holding none.
+    Since review r2 (vr2-N1) the ``[secure]`` Review lists nothing: a keychain
+    that answers "nothing stored" leaves the safety copy nothing to keep.
     """
     _run(
         tmp_path,

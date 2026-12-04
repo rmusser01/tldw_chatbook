@@ -124,17 +124,24 @@ def test_other_store_construction_errors_stay_unreadable(tmp_path, monkeypatch):
     assert "synthetic-backend-secret" not in repr(issues)
 
 
-def test_secure_keychain_without_server_values_reports_missing(tmp_path, monkeypatch):
-    """The secure-keychain case (an in-memory backend, never the real keychain).
+def test_secure_keychain_without_server_values_is_not_a_safety_copy_omission(
+    tmp_path, monkeypatch
+):
+    """A keychain that answers "nothing stored" proves there is nothing to keep.
 
+    The secure-keychain case (an in-memory backend, never the real keychain).
     The four shipped server records read ``None`` there, so they are
-    ``missing``. That too differs from an empty acknowledgement, so before this
-    task a Replace of any profile with the shipped ``[tldw_api]`` binding also
+    ``missing``. Before this task that differed from an empty acknowledgement,
+    and a Replace of any profile with the shipped ``[tldw_api]`` binding
     stopped after its journal on a machine with a working keychain.
 
-    It describes base behaviour (it passes on base f566302143 too), so it is
-    not RED-before evidence; the regression guard for this case is
-    ``test_review_restore_credentials.py[secure]``.
+    Review r2 (vr2-N1): Review then listed them, each needing a tick, under
+    "Nothing is stored for it in the keychain, so there is nothing to keep."
+    The safety copy loses nothing for such a record, and a rollback brings
+    back the same absence, so the rollback pass no longer reports it: Review
+    does not list it and the safety copy does not wait for it. The record is
+    still written, as ``missing``. Include mode (Create backup) keeps
+    reporting it: an archive's coverage says what it could not carry.
     """
     from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
     from tldw_chatbook.runtime_policy.server_credentials import (
@@ -143,12 +150,17 @@ def test_secure_keychain_without_server_values_reports_missing(tmp_path, monkeyp
 
     store = KeyringServerCredentialStore(keyring_backend=FakeKeyring())
     monkeypatch.setattr(credentials, "_credential_store", lambda: store)
-    staging, inventory = _staged_config(tmp_path, _SHIPPED)
 
+    staging, inventory = _staged_config(tmp_path / "rollback", _SHIPPED)
     issues = process_credentials(
         staging, inventory, mode="rollback", encrypted=True
     )
+    assert issues == ()
+    records = _material(staging)
+    assert len(records) == 4 and {row["status"] for row in records} == {"missing"}
 
+    staging, inventory = _staged_config(tmp_path / "include", _SHIPPED)
+    issues = process_credentials(staging, inventory, mode="include", encrypted=True)
     assert len(issues) == 4
     assert all(code.startswith("credential_missing:") for code in issues)
 
