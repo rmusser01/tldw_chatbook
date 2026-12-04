@@ -429,8 +429,11 @@ def _build_receipt(executable: Path) -> dict:
         prefix = bytearray()
 
         def drain():
-            while chunk := process.stdout.read(1024):
-                prefix.extend(chunk[: max(0, 4096 - len(prefix))])
+            try:
+                while chunk := process.stdout.read(1024):
+                    prefix.extend(chunk[: max(0, 4096 - len(prefix))])
+            except (OSError, ValueError):
+                pass
 
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
