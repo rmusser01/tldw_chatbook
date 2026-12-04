@@ -921,16 +921,44 @@ def _no_real_audio_device(
     # device -- so stubbing the loop is the single chokepoint. Tests that
     # exercise `_pyaudio_recording_loop` / `_sounddevice_recording_loop`
     # directly with mocked backends are unaffected.
-    import tldw_chatbook.Audio.recording_service as recording_service
+    # Avoid eagerly importing `recording_service` (and `sounddevice` /
+    # PortAudio `Pa_Initialize()`, which can stall on headless macOS audio
+    # hosts) on every non-audio test: block `sounddevice` import while the
+    # guard is active, patch `recording_service` immediately if already
+    # imported, and lazily patch it on first import otherwise.
+    if "sounddevice" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "sounddevice", None)
 
     def _guarded_recording_loop(self) -> None:
         self.is_recording = False
 
-    monkeypatch.setattr(
-        recording_service.AudioRecordingService,
-        "_recording_loop",
-        _guarded_recording_loop,
-    )
+    rec_mod_name = "tldw_chatbook.Audio.recording_service"
+    existing_rec = sys.modules.get(rec_mod_name)
+    if existing_rec is not None:
+        monkeypatch.setattr(
+            existing_rec.AudioRecordingService,
+            "_recording_loop",
+            _guarded_recording_loop,
+        )
+    else:
+        import builtins
+
+        real_import = builtins.__import__
+
+        def _guarding_import(name, globals=None, locals=None, fromlist=(), level=0):
+            mod = real_import(name, globals, locals, fromlist, level)
+            rec = sys.modules.get(rec_mod_name)
+            if rec is not None and getattr(
+                rec.AudioRecordingService, "_recording_loop", None
+            ) is not _guarded_recording_loop:
+                monkeypatch.setattr(
+                    rec.AudioRecordingService,
+                    "_recording_loop",
+                    _guarded_recording_loop,
+                )
+            return mod
+
+        monkeypatch.setattr(builtins, "__import__", _guarding_import)
 
 
 @pytest.fixture(autouse=True)
