@@ -158,6 +158,12 @@ if TYPE_CHECKING:
 FileNotesPathTask = Literal["none", "new", "move", "save_copy"]
 FileNotesWorkMode = Literal["edit", "manage"]
 
+#: TASK-34000.30 (N-36): Review commit's staged diff could not be read.
+_REVIEW_DIFF_UNAVAILABLE = (
+    "The staged diff isn't available right now. "
+    "Cancel commit, Refresh, then review again."
+)
+
 
 def resolve_file_note_status_channels(
     *,
@@ -1640,6 +1646,9 @@ class LibraryFileNotesWorkspace(Vertical):
         self._git_status_task_binding: SessionBinding | None = None
         self._git_status_failure = ""
         self._git_action_running = ""
+        #: Counts admitted Stage/Unstage actions: a View diff read that a
+        #: later action could have raced is dropped (TASK-34000.30 N-36, M2).
+        self._git_index_serial = 0
         self._active = False
         self._refresh_lock = asyncio.Lock()
         self._save_lock = asyncio.Lock()
@@ -8857,9 +8866,16 @@ class LibraryFileNotesWorkspace(Vertical):
         service = self._session_git_service()
         if binding is None or service is None or self._navigator_mode != "git":
             return
+        # Review M1: say so at once, beside the button; the label is the
+        # row's display copy (controls already visible escapes) on a
+        # markup-free line.
+        self._git_panel_widget.set_action_status(f"Loading diff for {event.label}…")
         self.run_worker(
             self._show_session_git_diff(
-                service, binding, event.group_id, event.sides, event.label
+                service,
+                binding,
+                event,
+                self._git_index_serial,
             ),
             name="file-notes-git-diff",
             group="file-notes-git-diff",
@@ -8900,23 +8916,42 @@ class LibraryFileNotesWorkspace(Vertical):
         self,
         service: _SessionGitService,
         binding: SessionBinding,
-        group_id: int,
-        sides: tuple[bool, ...],
-        label: str,
+        request: LibraryFileNotesGitPanel.DiffRequested,
+        index_serial: int,
     ) -> None:
+        """Open the read diff, or drop it; either way the "Loading" line goes.
+
+        A superseded worker is cancelled inside the read and restores
+        nothing: the newer press owns the line now.
+        """
         from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
             SessionGitDiffDialog,
         )
 
+        group_id = request.group_id
         diffs = await self._read_session_git_diffs(
             service,
             binding,
             (group_id,),
-            sides,
+            request.sides,
             "Git is busy or unavailable. Close, Refresh, then View diff again.",
         )
-        if self._session_git_diff_still_wanted(binding, group_id):
-            self.app.push_screen(SessionGitDiffDialog(label, diffs))
+        if not self._session_git_diff_still_wanted(binding, group_id):
+            self._sync_git_last_action()
+            return
+        current_state = next(
+            (row.state for row in self._git_panel_widget.rows if row.group_id == group_id),
+            None,
+        )
+        # Review M2: the row's sides changed, or a Stage/Unstage could have
+        # changed the index under a status not yet re-read: never paint it.
+        if current_state != request.state or index_serial != self._git_index_serial:
+            self._git_panel_widget.set_action_status(
+                "Diff changed — press View diff again."
+            )
+            return
+        self._sync_git_last_action()
+        self.app.push_screen(SessionGitDiffDialog(request.label, diffs))
 
     def _session_git_diff_still_wanted(
         self,
@@ -8950,6 +8985,9 @@ class LibraryFileNotesWorkspace(Vertical):
         service = self._session_git_service()
         group_ids = tuple(note.group_id for note in projection.included_notes)
         if service is None or not group_ids or not self.is_mounted:
+            # Review M3: never leave "Loading the staged diff…" behind. (An
+            # unmounted panel ignores this; its remount loads again.)
+            self._git_panel_widget.render_commit_review_diff(_REVIEW_DIFF_UNAVAILABLE)
             return
         self.run_worker(
             self._load_commit_review_diff(service, binding, group_ids, projection),
@@ -8974,8 +9012,7 @@ class LibraryFileNotesWorkspace(Vertical):
             binding,
             group_ids,
             (True,),
-            "The staged diff isn't available right now. "
-            "Cancel commit, Refresh, then review again.",
+            _REVIEW_DIFF_UNAVAILABLE,
         )
         if (
             self.is_mounted
@@ -9061,6 +9098,7 @@ class LibraryFileNotesWorkspace(Vertical):
                 complete=True,
             )
             return
+        self._git_index_serial += 1
         action_key_after_admission = self._capture_git_action_key(binding)
         if action_key_after_admission != action_key:
             action_key = None

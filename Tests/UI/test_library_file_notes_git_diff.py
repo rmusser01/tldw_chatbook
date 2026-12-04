@@ -26,6 +26,7 @@ from Tests.UI.test_library_file_notes_git import (
     _PanelHarness,
     _RemountWorkspaceHarness,
     _WorkspaceHarness,
+    _open_git_and_stage_one,
     _open_guarded_commit_form,
     _review_guarded_commit,
     _row,
@@ -435,8 +436,11 @@ def _diff_service(git_service) -> list[tuple[tuple[int, ...], bool]]:
     return calls
 
 
-def _gated_diff_service(git_service) -> tuple[list[tuple[int, ...]], list[asyncio.Event]]:
-    """A fake ``start_diff`` whose every result waits for its own gate."""
+def _gated_diff_service(
+    git_service, *, fails: bool = False
+) -> tuple[list[tuple[int, ...]], list[asyncio.Event]]:
+    """A fake ``start_diff`` whose every result waits for its own gate;
+    with ``fails`` the read raises once its gate opens."""
     from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
 
     calls: list[tuple[int, ...]] = []
@@ -449,6 +453,8 @@ def _gated_diff_service(git_service) -> tuple[list[tuple[int, ...]], list[asynci
 
         async def produce():
             await gate.wait()
+            if fails:
+                raise RuntimeError("the read failed")
             return SessionGitDiff(staged, "ready", text=f"+diff of {tuple(group_ids)}\n")
 
         return asyncio.get_running_loop().create_task(produce())
@@ -511,6 +517,9 @@ async def test_a_diff_that_lands_after_the_user_moved_on_opens_nothing(
         await pilot.pause()
         assert not isinstance(pilot.app.screen, SessionGitDiffDialog)
         assert len(pilot.app.screen_stack) == 1
+        # Review fix round 1, M1: a dropped result clears its "Loading" line.
+        action = workspace.query_one("#file-notes-git-action-status", Static)
+        assert "Loading diff" not in _text(action)
     await workspace.shutdown()
     replica.close()
 
@@ -606,6 +615,200 @@ async def test_a_remounted_review_reloads_its_staged_diff(tmp_path: Path) -> Non
         )
         assert calls[-1] == ((1, 2), True)
         assert "Loading the staged diff" not in remounted.text
+    await workspace.shutdown()
+    owner.shutdown()
+    replica.close()
+
+
+# --- Review fix round 1 (TASK-34000.30 N-36, Minors 1-3) ---------------------
+
+
+async def _open_fake_session_git(workspace, git_service, pilot) -> Button:
+    await _wait_until(pilot, lambda: workspace.initialized, "scan did not finish")
+    await _show_manage(workspace, pilot)
+    workspace.query_one("#file-notes-session-changes", Button).press()
+    await _wait_until(pilot, lambda: len(git_service.status_calls) == 1, "no status")
+    await _wait_for_current_git_row_projection(workspace)
+    view = workspace.query_one("#file-notes-git-view-diff-selected", Button)
+    await _wait_until(
+        pilot, lambda: view.display and not view.disabled, "View diff not offered"
+    )
+    return view
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["ready", "fails"])
+async def test_view_diff_says_it_is_loading_until_the_dialog_opens(
+    tmp_path: Path, outcome: str
+) -> None:
+    """M1: the press shows "Loading diff for <name>…" at once, beside the
+    button; when the dialog opens (with the diff, or with why the read
+    failed) the line shows the retained Stage receipt again. RED before the
+    fix: the line never said it was loading."""
+    from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+        SessionGitDiffDialog,
+    )
+
+    root, owner, binding, replica, git_service, workspace = _workspace_fixture(tmp_path)
+    async with _WorkspaceHarness(workspace).run_test(size=(120, 40)) as pilot:
+        await _wait_until(pilot, lambda: workspace.initialized, "scan did not finish")
+        await _open_git_and_stage_one(workspace, git_service, pilot)
+        action = workspace.query_one("#file-notes-git-action-status", Static)
+        receipt = _text(action)
+        assert action.display and receipt.startswith("Last action:")
+        calls, gates = _gated_diff_service(git_service, fails=outcome == "fails")
+        view = workspace.query_one("#file-notes-git-view-diff-selected", Button)
+        await _wait_until(
+            pilot, lambda: view.display and not view.disabled, "View diff not offered"
+        )
+        view.press()
+        await _wait_until(pilot, lambda: calls == [(1,)], "View diff did not start")
+        await _wait_until(
+            pilot,
+            lambda: _text(action) == "Loading diff for note-1.md…",
+            f"no loading line: {_text(action)!r}",
+        )
+        assert action.display
+        gates[0].set()
+        await _wait_until(
+            pilot,
+            lambda: isinstance(pilot.app.screen, SessionGitDiffDialog),
+            "the dialog never opened",
+        )
+        text = pilot.app.screen.query_one("#file-notes-git-diff-text", TextArea).text
+        if outcome == "fails":
+            assert "Git is busy or unavailable. Close, Refresh, then View diff again." in text
+        else:
+            assert "+diff of (1,)" in text
+        assert _text(action) == receipt
+    await workspace.shutdown()
+    replica.close()
+
+
+@pytest.mark.asyncio
+async def test_view_diff_waits_while_the_index_is_being_updated() -> None:
+    """M2: a read started mid-Stage could show a side that no longer exists,
+    so View diff is unavailable while the index is updating, as Stage is.
+    RED before the fix: View diff stayed enabled."""
+    panel = LibraryFileNotesGitPanel()
+    panel.styles.display = "block"
+    app = _DiffPanelHarness(panel)
+    async with app.run_test(size=(120, 40)) as pilot:
+        panel.render_status(_status(_row("unstaged", group_id=3, stage_action="stage")))
+        view = panel.query_one("#file-notes-git-view-diff-selected", Button)
+        await _wait_until(
+            pilot, lambda: view.display and not view.disabled, "View diff not offered"
+        )
+        panel.set_mutating(True, "Stage in progress…")
+        await pilot.pause()
+        assert view.display and view.disabled
+        panel.set_mutating(False)
+        await pilot.pause()
+        assert not view.disabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "after"),
+    [("stage", "owned"), ("stage", "unstaged"), ("refresh", "external_staged")],
+)
+async def test_a_diff_read_across_an_index_change_never_opens_stale(
+    tmp_path: Path, change: str, after: str
+) -> None:
+    """M2: View diff on an unstaged row, then the index changes before the
+    read lands. A Stage whose refreshed row now reads staged ("owned") or
+    still reads unstaged (the index changed under a status not yet re-read),
+    or a Refresh that finds the row staged outside Chatbook: each result is
+    dropped with "Diff changed — press View diff again." instead of a dialog
+    showing the side as it was. RED before the fix: the stale dialog
+    opened."""
+    from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+        SessionGitDiffDialog,
+    )
+
+    root, owner, binding, replica, git_service, workspace = _workspace_fixture(tmp_path)
+    calls, gates = _gated_diff_service(git_service)
+    async with _WorkspaceHarness(workspace).run_test(size=(120, 40)) as pilot:
+        view = await _open_fake_session_git(workspace, git_service, pilot)
+        view.press()
+        await _wait_until(pilot, lambda: calls == [(1,)], "View diff did not start")
+        (worker,) = _diff_workers(workspace)
+        git_service.rows = (
+            _row(
+                after,
+                group_id=1,
+                stage_action="stage" if after == "unstaged" else None,
+                unstage_eligible=after == "owned",
+                disabled_reason=(
+                    "External index state" if after == "external_staged" else None
+                ),
+            ),
+            _row("unstaged", group_id=2, stage_action="stage"),
+        )
+        if change == "stage":
+            workspace.query_one("#file-notes-git-stage-selected", Button).press()
+        else:
+            workspace.query_one("#file-notes-git-refresh", Button).press()
+        await _wait_until(
+            pilot,
+            lambda: git_service.stage_calls == ([(1,)] if change == "stage" else [])
+            and len(git_service.status_calls) == 2,
+            f"{change} did not finish and refresh",
+        )
+        for attribute in ("_git_action_worker", "_git_status_worker"):
+            running = getattr(workspace, attribute)
+            if running is not None:
+                await running.wait()
+        await _wait_for_current_git_row_projection(workspace)
+        panel = workspace._git_panel_widget
+        assert panel.selected_group_id == 1
+        assert [row.state for row in panel.rows][0] == after
+        gates[0].set()
+        await _wait_until(pilot, lambda: worker.is_finished, "the diff never settled")
+        await pilot.pause()
+        assert not isinstance(pilot.app.screen, SessionGitDiffDialog)
+        action = workspace.query_one("#file-notes-git-action-status", Static)
+        assert _text(action) == "Diff changed — press View diff again."
+    await workspace.shutdown()
+    replica.close()
+
+
+@pytest.mark.asyncio
+async def test_a_review_diff_that_cannot_start_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M3: when the staged-diff load cannot start (here the owner's Git
+    service is gone by the time the review lands), the disclosure says so
+    instead of "Loading the staged diff…" forever. RED before the fix."""
+    from textual.widgets import Input
+
+    root, owner, binding, replica, git_service, workspace = _workspace_fixture(tmp_path)
+    async with _WorkspaceHarness(workspace).run_test(size=(120, 40)) as pilot:
+        await _wait_until(pilot, lambda: workspace.initialized, "scan did not finish")
+        await _open_guarded_commit_form(workspace, git_service, pilot)
+        git_service.review_release = asyncio.Event()
+        workspace.query_one("#file-notes-git-commit-subject", Input).value = "Subject"
+        await pilot.pause()
+        workspace.query_one("#file-notes-git-commit-review", Button).press()
+        await _wait_until(
+            pilot, lambda: len(git_service.review_calls) == 1, "review did not start"
+        )
+        monkeypatch.setattr(workspace, "_session_git_service", lambda: None)
+        git_service.review_release.set()
+        await _wait_until(
+            pilot,
+            lambda: workspace._git_panel_widget.commit_phase == "review",
+            "the review did not land",
+        )
+        diff = workspace.query_one("#file-notes-git-commit-review-diff", TextArea)
+        await _wait_until(
+            pilot, lambda: "Loading" not in diff.text, f"stuck on: {diff.text!r}"
+        )
+        assert diff.text == (
+            "The staged diff isn't available right now. "
+            "Cancel commit, Refresh, then review again."
+        )
+        monkeypatch.undo()
     await workspace.shutdown()
     owner.shutdown()
     replica.close()

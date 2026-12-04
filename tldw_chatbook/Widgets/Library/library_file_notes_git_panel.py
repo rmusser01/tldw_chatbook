@@ -1172,10 +1172,15 @@ class LibraryFileNotesGitPanel(Vertical):
     class DiffRequested(Message):
         """Request a read-only diff of one session group (TASK-34000.30 N-36)."""
 
-        def __init__(self, group_id: int, sides: tuple[bool, ...], label: str) -> None:
+        def __init__(
+            self, group_id: int, sides: tuple[bool, ...], label: str, state: str
+        ) -> None:
             self.group_id = group_id
             self.sides = sides
             self.label = label
+            #: The row state the sides were chosen for; a read that lands
+            #: after it changed is dropped (review M2).
+            self.state = state
             super().__init__()
 
     class CommitStagedRequested(Message):
@@ -3457,14 +3462,17 @@ class LibraryFileNotesGitPanel(Vertical):
         unstage_selected.label = "Unstage"
         unstage_selected.disabled = not can_mutate
         # TASK-34000.30 (N-36): any row with a staged or unstaged change can
-        # be read as a diff; a read, so it waits only for current rows.
+        # be read as a diff, once its rows are current and no Stage/Unstage
+        # is changing the index under it (review M2).
         show_diff = (
             self._trusted
             and selected is not None
             and selected.state in _DIFF_SIDES_BY_ROW_STATE
         )
         view_diff.display = show_diff
-        view_diff.disabled = not self._status_ready or self._replacing_rows
+        view_diff.disabled = (
+            not self._status_ready or self._replacing_rows or self._mutating
+        )
         selected_actions.display = show_stage or show_unstage or show_diff
         # Ruling R4: a row Git cannot diff says why where View diff would be.
         diff_blocked = (
@@ -3764,7 +3772,9 @@ class LibraryFileNotesGitPanel(Vertical):
         sides = _DIFF_SIDES_BY_ROW_STATE.get(row.state, ()) if row is not None else ()
         if row is not None and sides:
             self.post_message(
-                self.DiffRequested(row.group_id, sides, _group_path_for_display(row))
+                self.DiffRequested(
+                    row.group_id, sides, _group_path_for_display(row), row.state
+                )
             )
 
     @on(Button.Pressed, "#file-notes-git-stage-all")
