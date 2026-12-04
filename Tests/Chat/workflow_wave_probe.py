@@ -841,8 +841,6 @@ async def exercise():
                         "original tool finish was not released"
                     )
 
-            threading.setprofile(hold_original_tool_finish)
-
         if cancel_after_baseline:
             from tldw_chatbook.Workspaces.change_review_ownership import _SnapshotTicket
 
@@ -998,6 +996,9 @@ async def exercise():
                     await asyncio.sleep(0.01)
             assert len(set(owners.values())) == 2
             assert all(owner.child and owner.run_id for owner in owners.values())
+            if held_tool:
+                # Both providers are parked. Their first replies will create the tool workers.
+                threading.setprofile(hold_original_tool_finish)
             if shutdown_held:
                 shutdown = asyncio.create_task(runtime.dispose())
                 await asyncio.sleep(0.05)

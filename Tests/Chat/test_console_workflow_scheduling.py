@@ -3075,6 +3075,12 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 and not submissions
                 and not provider.wake_calls
             )
+            # These fleet children outlive their turn and can still write to
+            # AgentRuns. Let them drain before releasing metadata to disposal.
+            for _id, thread, _run_id, owner in children:
+                await asyncio.to_thread(thread.join, 5)
+                assert not thread.is_alive() and not owner.is_admitted
+            check_observer()
             queued_release.set()
             await asyncio.shield(run.driver)
             await asyncio.shield(approval)
@@ -3145,13 +3151,6 @@ async def mixed_wake_journey(tmp_path, monkeypatch):
                 charges = rig.service.db.automatic_work.snapshot(service._work_chain_id)
                 assert charges.used["generation"] == charges.used["model_call"] == 0
                 assert not charges.uncertain
-            # Same bounded joins as ordinary success/finally, while original
-            # target-return observation remains installed. A failed bound still
-            # fails even if the mandatory finally cleanup later returns.
-            for _id, thread, _run_id, _owner in children:
-                await asyncio.to_thread(thread.join, 5)
-                assert not thread.is_alive()
-            check_observer()
             assert all(
                 any(
                     row[0] is thread and row[1] is saved["targets"][thread]
