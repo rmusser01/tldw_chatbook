@@ -3185,6 +3185,7 @@ def test_behind_pr_defers_ui_lane_only_when_merge_queue_is_on(tmp_path, monkeypa
     )
     monkeypatch.setattr(policy, "select_changes", lambda c, r: {"full": False, "targets": policy.BASE_TESTS, "reason": "Sanity"})
     monkeypatch.setattr(policy, "ui_lane", lambda c, b, h: (True, "UI source"))
+    monkeypatch.setattr(policy, "tested_base", lambda head: base_sha)
 
     def run_case(*, merge_queue, behind_result):
         out_file.write_text("")

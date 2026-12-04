@@ -139,4 +139,6 @@ Files: `scripts/ci/tier_policy.py`, `Tests/CI/test_tiered_ci.py`, `scripts/ci/RE
 - The tests that asserted the full run now assert the note. A new test pins that the recorded base would add the UI lane for `dev`'s UI change and the PR's own range does not.
 
 The measurements above are unchanged; they describe the selector before TASK-43230.
+
+**Rebased onto `dev` `b29d18c84f` (2026-12-04).** `dev` commit `a68a410b68` (PR #3997) defers the UI Fast Lane while `MERGE_QUEUE=on` and GitHub's compare API says the PR head is behind `dev`. It conflicted with this task's range lines in `main()`. The resolution keeps both: the range is computed as above, then that deferral runs on whatever UI decision either branch made (the PR head it asks about does not depend on the range). Its test calls `main()` with a made-up `GITHUB_SHA`, so it now stubs `tested_base` as well.
 <!-- SECTION:NOTES:END -->
