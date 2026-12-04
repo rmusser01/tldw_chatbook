@@ -267,7 +267,13 @@ def test_home_worker_retirement(tmp_path, route, outcome):
     _run(tmp_path, route, outcome)
 
 
-def _run(
+def _run(tmp_path, route, outcome, **kwargs):
+    result = _run_child(tmp_path, route, outcome, **kwargs)
+    assert result.returncode == 0, result.stdout[-7000:]
+    assert "retired and reopened" in result.stdout
+
+
+def _run_child(
     tmp_path,
     route,
     outcome,
@@ -276,7 +282,8 @@ def _run(
     timeout=45,
     installed_package=None,
     expect_restart=False,
-):
+) -> subprocess.CompletedProcess[str]:
+    """Return the original process outcome and its combined output."""
     root = tmp_path.resolve()
     test_root = Path(__file__).resolve().parents[2]
     for name in ("home", "config", "data"):
@@ -343,6 +350,4 @@ def _run(
                 primary.add_note("restart_cleanup_error:" + type(cleanup).__name__)
         raise
     stdout = log.read_text(encoding="utf-8", errors="replace")
-    # stderr is merged into the log, so the whole tail comes from it (TASK-41717).
-    assert returncode == 0, stdout[-7000:]
-    assert "retired and reopened" in stdout
+    return subprocess.CompletedProcess(process.args, returncode, stdout=stdout)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Backup_Recovery.test_home_citation_retirement import _run, _run_child
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
 from Tests.Chat.console_controller_factory import bound_app
 
@@ -229,8 +229,8 @@ async def capacity_race_journey(tmp_path, monkeypatch):
     import time
     import types
 
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Agents.agent_service import (
-        AgentService,
         WorkflowChildReceipt,
         _WorkflowLaunchReturn,
     )
@@ -254,8 +254,8 @@ async def capacity_race_journey(tmp_path, monkeypatch):
     second.update(id="task-2", instructions="Execute task-2")
     rig.provider.plan["phases"][0]["tasks"].append(second)
     first_launched, second_waited = threading.Event(), threading.Event()
-    original_launch = AgentService._workflow_launch_result.__code__
-    original_finish = AgentService._finish_workflow_launch.__code__
+    original_launch = agent_native_execution._workflow_launch_result.__code__
+    original_finish = agent_native_execution._finish_workflow_launch.__code__
     observer_errors = []
     originals = {}
     waits = []
@@ -7258,17 +7258,43 @@ async def planning_release_integrity_journey(tmp_path, monkeypatch):
 
 def _expect_retained_planning_child(args, kwargs, *markers):
     """The exact original process succeeded, but its required creator did not return."""
-    with pytest.raises(AssertionError) as missing:
-        _run(*args, **kwargs)
-    tb = missing.value.__traceback__
-    while tb.tb_next is not None:
-        tb = tb.tb_next
-    assert tb.tb_frame.f_code is _run.__code__
-    original = tb.tb_frame.f_locals
-    assert original["result"].returncode == 0
-    rows = original["stdout"].splitlines()
-    assert "retired and reopened" not in original["stdout"]
-    assert all(rows.count(marker) == 1 for marker in markers)
+    result = _run_child(*args, **kwargs)
+    assert result.returncode == 0, result.stdout[-7000:]
+    assert "retired and reopened" not in result.stdout
+    rows = result.stdout.splitlines()
+    for marker in markers:
+        assert rows.count(marker) == 1, marker
+
+
+@pytest.mark.parametrize(
+    ("rows", "returncode"),
+    [
+        (["REFUSED", "RETAINED"], 1),
+        (["REFUSED", "RETAINED", "retired and reopened"], 0),
+        (["RETAINED"], 0),
+        (["REFUSED"], 0),
+        (["REFUSED", "REFUSED", "RETAINED"], 0),
+        (["REFUSED", "RETAINED", "RETAINED"], 0),
+    ],
+    ids=[
+        "child-error",
+        "creator-returned",
+        "no-refusal",
+        "no-retention",
+        "duplicate-refusal",
+        "duplicate-retention",
+    ],
+)
+def test_retained_planning_child_rejects_invalid_evidence(tmp_path, rows, returncode):
+    output = "\n".join(rows)
+    script = f"print({output!r})\nraise SystemExit({returncode})"
+    with pytest.raises(AssertionError):
+        _expect_retained_planning_child(
+            (tmp_path, "planning", "retained"),
+            {"script": script},
+            "REFUSED",
+            "RETAINED",
+        )
 
 
 @pytest.mark.parametrize("mode", ["source", "partial", "membership"])
