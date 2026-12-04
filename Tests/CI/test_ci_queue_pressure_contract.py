@@ -1583,7 +1583,12 @@ def _assert_required_aggregation(workflow: dict) -> None:
         "pr-fast-lane-arch",
         "recovered-suites",
     ]
-    assert required["if"] == "${{ always() }}"
+    draft_guard = (
+        "github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request' "
+        "|| !github.event.pull_request.draft "
+        "|| contains(github.event.pull_request.labels.*.name, 'ci:full')"
+    )
+    assert required["if"] == f"${{{{ always() && ({draft_guard}) }}}}"
     assert not required.get("continue-on-error", False)
     reports = [step for step in required["steps"] if step.get("name") == "Report qualification cost"]
     assert len(reports) == 1 and reports[0]["continue-on-error"] is True
@@ -1594,7 +1599,7 @@ def _assert_required_aggregation(workflow: dict) -> None:
     preflight = workflow["jobs"]["preflight"]
     assert not preflight.get("continue-on-error", False)
     assert all(not step.get("continue-on-error", False) for step in preflight["steps"])
-    assert "if" not in preflight and "needs" not in preflight
+    assert preflight.get("if") == draft_guard and "needs" not in preflight
     preflight_verdict = _named_step(required, "Require successful preflight")
     assert preflight_verdict["if"] == "${{ !cancelled() && needs.preflight.result != 'success' }}"
     assert "exit 1" in preflight_verdict["run"]

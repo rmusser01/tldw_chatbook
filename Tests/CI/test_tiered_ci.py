@@ -2821,3 +2821,92 @@ def test_pyproject_runs_the_ui_lane_only_for_project_dependencies(
     git("commit", "-qam", "broken")
     decided, reason = policy.ui_lane([("M", "pyproject.toml")], head, git("rev-parse", "HEAD"))
     assert decided and reason.startswith("UI change detection failed (TOMLDecodeError")
+
+
+def test_behind_pr_defers_ui_lane_only_when_merge_queue_is_on(tmp_path, monkeypatch):
+    """When MERGE_QUEUE=on, a PR strictly behind dev defers UI Fast Lane until queue rebase."""
+    event_file = tmp_path / "event.json"
+    out_file = tmp_path / "output.txt"
+    base_sha, head_sha = "a" * 40, "b" * 40
+    event_file.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "base": {"ref": "dev", "sha": base_sha},
+                    "head": {"sha": head_sha},
+                    "labels": [],
+                    "draft": False,
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(
+        policy, "changed_paths", lambda b, h: [("M", "tldw_chatbook/UI/screen.py")]
+    )
+    monkeypatch.setattr(policy, "select_changes", lambda c, r: {"full": False, "targets": policy.BASE_TESTS, "reason": "Sanity"})
+    monkeypatch.setattr(policy, "ui_lane", lambda c, b, h: (True, "UI source"))
+
+    def run_case(*, merge_queue, behind_result):
+        out_file.write_text("")
+        monkeypatch.setattr(policy, "_pr_is_behind_base", lambda *a: behind_result)
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_SHA", head_sha)
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+        monkeypatch.setenv("GITHUB_REPOSITORY", "rmusser01/tldw_chatbook")
+        monkeypatch.setenv("TIERED_ENABLED", "true")
+        monkeypatch.setenv("MERGE_QUEUE", merge_queue)
+        monkeypatch.setenv("GH_TOKEN", "tok")
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        policy.main()
+        return dict(
+            line.split("=", 1) for line in out_file.read_text().splitlines() if "=" in line
+        )
+
+    # Behind + MERGE_QUEUE=on -> defers UI lane, keeps light sanity check.
+    deferred = run_case(merge_queue="on", behind_result=(True, "PR head is 3 commit(s) behind dev"))
+    assert deferred["light"] == "true" and deferred["ui"] == "false"
+
+    # Up-to-date + MERGE_QUEUE=on -> runs UI lane.
+    current = run_case(merge_queue="on", behind_result=(False, None))
+    assert current["light"] == "true" and current["ui"] == "true"
+
+    # Behind + MERGE_QUEUE=off -> runs UI lane.
+    queue_off = run_case(merge_queue="off", behind_result=(True, "PR head is 3 commit(s) behind dev"))
+    assert queue_off["light"] == "true" and queue_off["ui"] == "true"
+
+
+def test_pr_is_behind_base_fails_safe_on_errors(monkeypatch):
+    # Missing token or invalid SHA -> fail safe (False, None).
+    assert policy._pr_is_behind_base("rmusser01/tldw_chatbook", "dev", "b" * 40, None) == (False, None)
+    assert policy._pr_is_behind_base("rmusser01/tldw_chatbook", "dev", "not-a-sha", "tok") == (False, None)
+
+    class _FakeResp:
+        status = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps(self._payload).encode("utf-8")
+
+    monkeypatch.setattr(policy.urllib.request, "urlopen", lambda req, timeout=10: _FakeResp({"behind_by": 4}))
+    assert policy._pr_is_behind_base("rmusser01/tldw_chatbook", "dev", "b" * 40, "tok") == (
+        True,
+        "PR head is 4 commit(s) behind dev",
+    )
+
+    monkeypatch.setattr(policy.urllib.request, "urlopen", lambda req, timeout=10: _FakeResp({"behind_by": 0}))
+    assert policy._pr_is_behind_base("rmusser01/tldw_chatbook", "dev", "b" * 40, "tok") == (False, None)
+
+    def _boom(*a, **k):
+        raise OSError("network down")
+
+    monkeypatch.setattr(policy.urllib.request, "urlopen", _boom)
+    assert policy._pr_is_behind_base("rmusser01/tldw_chatbook", "dev", "b" * 40, "tok") == (False, None)
