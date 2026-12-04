@@ -137,6 +137,9 @@ async def _accept_remaining_workflow_phase(
     if not native_workflow_qualified():
         raise AutomaticWorkRefused("workflow_platform_unqualified")
     runtime = read_console_runtime(controller.app)
+    # TASK-43755: before any claim or cell exists, so a timeout leaves nothing
+    # to clean up; the sync source scope below cannot wait.
+    await runtime.hold_automatic_work_for_tools_check()
     bridge, store = controller._agent_bridge, controller.store
     service = runtime.ensure_workflow_service()
     ledger, database = bridge.runs_db.automatic_work, bridge.runs_db
@@ -347,7 +350,7 @@ async def _accept_remaining_workflow_phase(
                 owner.mark_cleanup_unproven()
             raise
 
-    async with runtime._first_send_source_scope_async():  # TASK-43755: held
+    with runtime._first_send_source_scope():
         error = None
         try:
             await run_preparation_read(

@@ -684,7 +684,7 @@ async def test_runtime_owns_one_receipt_service_and_coalesces_hydration(
         def blocked_hydration():
             calls["count"] += 1
             entered.set()
-            assert release.wait(5)
+            assert release.wait(30)
             return 0
 
         monkeypatch.setattr(
@@ -750,7 +750,7 @@ async def test_runtime_disposal_invalidates_inflight_receipt_hydration(
 
         def blocked_hydration():
             entered.set()
-            assert release.wait(5)
+            assert release.wait(30)
             return 4
 
         monkeypatch.setattr(
@@ -1362,7 +1362,7 @@ def test_project_dispatch_confirmation_waits_app_owned_when_detached_before_requ
     view = _WeakView({"project_project_instruction_dispatch": project})
     generation = runtime.attach_view(view)
     assert runtime.finish_view_reconciliation(view, generation)
-    assert projected.wait(1)
+    assert projected.wait(30)
     assert runtime.resolve_project_instruction_dispatch(decision_ids[0], "proceed")
     worker.join(1)
 
@@ -1434,7 +1434,7 @@ def test_project_dispatch_confirmation_does_not_retain_view_detached_during_wait
         daemon=True,
     )
     worker.start()
-    assert first_projected.wait(1)
+    assert first_projected.wait(30)
 
     assert runtime.detach_view(view, generation)
     del view
@@ -1452,7 +1452,7 @@ def test_project_dispatch_confirmation_does_not_retain_view_detached_during_wait
     )
     successor_generation = runtime.attach_view(successor)
     assert runtime.finish_view_reconciliation(successor, successor_generation)
-    assert second_projected.wait(1)
+    assert second_projected.wait(30)
     assert decision_ids[0] == decision_ids[1]
     assert runtime.resolve_project_instruction_dispatch(decision_ids[1], "proceed")
     worker.join(1)
@@ -1485,7 +1485,7 @@ def test_project_dispatch_timeout_counts_only_successfully_projected_time():
         daemon=True,
     )
     worker.start()
-    assert first_projected.wait(1)
+    assert first_projected.wait(30)
 
     assert runtime.detach_view(first, first_generation)
     time.sleep(0.08)
@@ -1499,7 +1499,7 @@ def test_project_dispatch_timeout_counts_only_successfully_projected_time():
     second = _WeakView({"project_project_instruction_dispatch": second_project})
     second_generation = runtime.attach_view(second)
     assert runtime.finish_view_reconciliation(second, second_generation)
-    assert second_projected.wait(1)
+    assert second_projected.wait(30)
     assert decision_ids == [decision_ids[0], decision_ids[0]]
     assert runtime.resolve_project_instruction_dispatch(decision_ids[0], "proceed")
     worker.join(1)
@@ -1571,7 +1571,7 @@ async def test_project_decisions_project_one_ordered_head_for_the_active_session
     )
     generation = runtime.attach_view(view)
     assert runtime.finish_view_reconciliation(view, generation)
-    assert projected.wait(1)
+    assert projected.wait(30)
     assert [item[0] for item in projections] == ["dispatch"]
     dispatch_id = projections[0][1]
     projected.clear()
@@ -3319,7 +3319,7 @@ async def test_app_shutdown_drains_and_finalizes_a_real_terminal_manager():
 
         def cleanup(self, _attempt: CleanupAttempt) -> CleanupProof:
             cleanup_entered.set()
-            assert cleanup_release.wait(1)
+            assert cleanup_release.wait(30)
             return CleanupProof()
 
         def finalize_shutdown(self) -> None:

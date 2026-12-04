@@ -1933,6 +1933,29 @@ async def test_a_queue_dispatch_waiting_on_the_check_is_refused_by_name(monkeypa
     assert commits == []
 
 
+def _counting(runtime):
+    """Count the hold's polls: the positive signal that a hold is waiting."""
+    polls: list[int] = []
+    inner = runtime._tools_check_pending
+
+    def pending():
+        polls.append(1)
+        return inner()
+
+    runtime._tools_check_pending = pending
+    return polls
+
+
+async def _until(condition) -> None:
+    import asyncio
+
+    for _ in range(600):  # 30 s hang guard
+        if condition():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("condition never held")
+
+
 def _undo_provider(runtime):
     return SimpleNamespace(_undo_native=SimpleNamespace(runtime=runtime))
 
@@ -1978,8 +2001,10 @@ async def test_an_undo_held_for_the_check_captures_after_it_wrote_and_is_not_ref
 
     monkeypatch.setattr(owner, "_UndoConfirmation", _Confirmation)
     gate = _boot_gate("in_flight")
-    task = asyncio.create_task(owner.capture_undo(_undo_provider(_scope_runtime(gate))))
-    await asyncio.sleep(0.3)
+    runtime = _scope_runtime(gate)
+    polls = _counting(runtime)
+    task = asyncio.create_task(owner.capture_undo(_undo_provider(runtime)))
+    await _until(lambda: len(polls) >= 2)  # the hold is polling the check
     assert not task.done() and baselines == [], "captured while the check could write"
     monkeypatch.setattr(config, "_CONFIG_GENERATION", config._CONFIG_GENERATION + 1)
     gate.complete(_CHECK)  # the check wrote, then its worker ended
@@ -2035,13 +2060,116 @@ async def test_a_send_pressed_before_ui_ready_waits_for_the_check() -> None:
     )
     runtime = _scope_runtime(None)
     runtime._tools_check_pending = lambda: TldwCli._full_agent_tools_check_pending(app)
+    polls = _counting(runtime)
     entered: list[bool] = []
     task = asyncio.create_task(_enter(runtime, entered))
-    await asyncio.sleep(0.3)
+    await _until(lambda: len(polls) >= 2)  # held on the pre-gate predicate
     assert not entered
     app._ui_ready, app._boot_worker_gate = True, _boot_gate("in_flight")
-    await asyncio.sleep(0.15)
+    seen = len(polls)
+    await _until(lambda: len(polls) >= seen + 2)  # still held on the real gate
     assert not entered, "went on while the check could still write"
     app._boot_worker_gate.complete(_CHECK)
     await asyncio.wait_for(task, 30)
     assert entered == [True]
+
+
+def test_a_failed_post_mount_setup_ends_the_pre_ready_hold() -> None:
+    import asyncio
+
+    from tldw_chatbook.app import TldwCli
+
+    async def boom():
+        raise RuntimeError("setup failed")
+
+    app = SimpleNamespace(
+        _boot_worker_gate=None,
+        _initial_screen_pushed=True,
+        _ui_ready=False,
+        _shutting_down=False,
+        _post_mount_failed=False,
+        _push_initial_screen=boom,
+    )
+    assert TldwCli._full_agent_tools_check_pending(app) is True
+    asyncio.run(TldwCli._run_no_splash_post_mount_setup(app))
+    assert TldwCli._full_agent_tools_check_pending(app) is False
+
+
+def _workflow_decision():
+    from tldw_chatbook.Agents.workflow_models import WorkflowDecision
+
+    return WorkflowDecision(
+        id="d1",
+        workflow_id="w1",
+        plan_revision=1,
+        control_revision=1,
+        phase_id="p1",
+        action="resume",
+        reason="remaining_ready",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_remaining_workflow_phase_waits_for_the_check_then_proceeds(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    from tldw_chatbook.Chat import console_workflow_runs as runs
+
+    monkeypatch.setattr(runs, "native_workflow_qualified", lambda: True)
+    gate = _boot_gate("in_flight")
+    runtime = _scope_runtime(gate)
+    polls = _counting(runtime)
+    monkeypatch.setattr(runs, "read_console_runtime", lambda _app: runtime)
+    controller = SimpleNamespace(app=object())  # no _agent_bridge: ends past the hold
+    task = asyncio.create_task(
+        runs._accept_remaining_workflow_phase(
+            controller, _workflow_decision(), command_id="c", session_id="s", binding=None
+        )
+    )
+    await _until(lambda: len(polls) >= 2)
+    assert not task.done(), "proceeded while the check could still write"
+    gate.complete(_CHECK)
+    with pytest.raises(AttributeError):  # the first line after the hold
+        await asyncio.wait_for(task, 30)
+
+
+@pytest.mark.asyncio
+async def test_a_remaining_workflow_phase_the_check_outlasts_is_refused_by_name(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+    from tldw_chatbook.Chat import console_workflow_runs as runs
+
+    _short_hold(monkeypatch)
+    monkeypatch.setattr(runs, "native_workflow_qualified", lambda: True)
+    runtime = _scope_runtime(_boot_gate("in_flight"))
+    monkeypatch.setattr(runs, "read_console_runtime", lambda _app: runtime)
+    with pytest.raises(AutomaticWorkRefused) as refused:
+        await runs._accept_remaining_workflow_phase(
+            SimpleNamespace(app=object()),
+            _workflow_decision(),
+            command_id="c",
+            session_id="s",
+            binding=None,
+        )
+    assert refused.value.reason == "tools_check_pending"
+    assert runtime._first_send_sources == 0
+
+
+@pytest.mark.asyncio
+async def test_a_goal_iteration_the_check_outlasts_is_refused_before_it_captures(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    _short_hold(monkeypatch)
+    runtime = _scope_runtime(_boot_gate("in_flight"))
+    runtime._chat_controller = SimpleNamespace()  # touched after the hold only
+    with pytest.raises(AutomaticWorkRefused) as refused:
+        await ConsoleRuntime._submit_goal_iteration(
+            runtime, "handoff", session_id="s", goal_authorization=None
+        )
+    assert refused.value.reason == "tools_check_pending"

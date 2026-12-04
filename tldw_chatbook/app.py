@@ -1542,6 +1542,7 @@ class TldwCli(
 
         self._ui_ready = False  # Track if UI is fully composed
         self._initial_screen_pushed = False
+        self._post_mount_failed = False  # set when the no-splash setup raised
         self._shutting_down = False  # Track if app is shutting down
         self._quit_in_progress = False
 
@@ -4379,6 +4380,8 @@ class TldwCli(
             await self._push_initial_screen()
             await self._post_mount_setup()
         except Exception as e:
+            # The app keeps running with no boot gate: end the pre-ready hold.
+            self._post_mount_failed = True
             logger.opt(exception=True).error(f"No-splash post-mount setup failed: {e}")
 
     async def _post_mount_setup(self) -> None:
@@ -4793,6 +4796,7 @@ class TldwCli(
                 getattr(self, "_initial_screen_pushed", False) is True
                 and not getattr(self, "_ui_ready", True)
                 and not getattr(self, "_shutting_down", False)
+                and not getattr(self, "_post_mount_failed", False)
             )
         return gate.holds(FULL_AGENT_TOOLS_UPGRADE_KEY)
 
