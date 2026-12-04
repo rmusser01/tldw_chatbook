@@ -14,8 +14,9 @@ from tldw_chatbook.Widgets.Library.library_ingest_canvas import LibraryIngestCan
 # `_queue_host`), whose `load_settings()` the per-test TLDW_CONFIG_PATH
 # redirect refuses when this file runs on its own (RecoveryRequired
 # raw_source_selection_changed). No test here saves config or writes into
-# `app.app_config` (reader-preference persistence is replaced), so keep the
-# collection-time sandbox profile, as app_factory's docstring asks.
+# `app.app_config` (the first test asserts reader-preference persistence never
+# runs), so keep the collection-time sandbox profile, as app_factory's
+# docstring asks.
 pytestmark = pytest.mark.bootstrap_profile
 
 

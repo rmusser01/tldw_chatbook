@@ -6,15 +6,16 @@
 
 **What to do.** Before calling a worker stuck, take a Python-level dump of each one. A `SIGINFO` handler that writes `sys._current_frames()` and each asyncio task's `cr_await` chain is enough. Native `sample` cannot show Python depth, because 3.11+ runs Python-to-Python calls in one C frame. `Tests/private_profile.py`'s `pytest_timeout_set_timer` wrapper now repeats the alarm and ends a test still running 2.5 timeouts after its first arming, by name, with its stacks. Under `--dist loadfile` or `loadscope`, xdist puts the crashed test back in the queue with its file, so a test that always hangs crashes once per allowed worker restart. Pass `--max-worker-restart`; the release qualification uses 3.
 
-## On the `bootstrap_profile` route the app itself writes into the cached `app_config`; probe the test's own writes (TASK-43600, 2026-12-03)
+## On the `bootstrap_profile` route the factory and the app write into the cached `app_config`; probe the test's own writes (TASK-43600, 2026-12-03)
 
 **Incident.** TASK-43600's criterion #2 reads "no test writes the shared session profile's config or its cached `app_config` dict". It routes files that neither save config nor write `app.app_config` to `bootstrap_profile`, as app_factory's docstring does. To check the route, a temporary `-p` plugin snapshotted the dict `build_test_app_config` returned and hashed `TLDW_CONFIG_PATH` around each test call. The dict changed in every one of the 55 bootstrap nodes, though no test body touched it:
+- `build_test_app_config` itself writes into the dict `load_settings()` caches before the constructor runs (`Tests/UI/app_factory.py`): it merges `tldw_api.base_url`, sets `first_run.setup_completed` and pops `_first_run`. The probe's baseline was the dict the factory returned, so it could not see these writes; a review found them;
 - `TldwCli.__init__` stamps `library.rail_state` in place (`_stamp_new_profile_library_lifecycle`; the factory patches out only its file write);
 - a full app boot adds `console.rail_state` and `console.conversation_browser`.
 
 The config file stayed byte-identical. Read literally, the criterion fails for every factory-built app on that route.
 
-**What to do.** Read "writes `app_config`" in a route rule or criterion as the test's own writes, and say so in the notes. To show it holds, record two facts per test: the config file's bytes before and after the call, and the dict's changed key paths at the end of `TldwCli.__init__` against the end of the call. The conftest drops config.py's caches after each bootstrap test (TASK-36478), so the constructor's stamp does not leak. A test whose own body writes the dict takes `@private_profile_test`.
+**What to do.** Read "writes `app_config`" in a route rule or criterion as the test's own writes, and say so in the notes. To show it holds, record two facts per test: the config file's bytes before and after the call, and the dict's changed key paths at the end of `TldwCli.__init__` against the end of the call. Take that baseline after the factory returns, since the factory's own writes are always there. The conftest drops config.py's caches after each bootstrap test (TASK-36478), so neither the factory's writes nor the constructor's stamp leak. A test whose own body writes the dict takes `@private_profile_test`.
 
 ## A selector keyed by `str(path)` found no dependents on Windows, and its tests could only go red where CI does not run (TASK-42689, 2026-11-27)
 
