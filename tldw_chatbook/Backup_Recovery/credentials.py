@@ -50,18 +50,14 @@ from .models import Inventory
 
 _MAX_BYTES = 16 * 1024**2
 _MATERIAL = "credential-recovery.json"
-# Omission issue code per uncaptured record status. A store that cannot be
-# built has its own code, as plan_rollback_credential's refusal does
-# (TASK-34100.16.1.3): "no secure keychain" is not "the keychain refused".
-# Its code is one nothing else raises: plan_credential_scopes's bare
-# ``credential_store_unavailable`` is an install failure, not an omission.
-_STATUS_ISSUES = MappingProxyType(
-    {
-        "missing": "credential_missing",
-        "unreadable": "credential_unreadable",
-        "unavailable": "credential_keychain_unavailable",
-    }
-)
+# Omission issue code when no secure keychain store can be built, as
+# plan_rollback_credential's refusal has its own (TASK-34100.16.1.3): "no
+# secure keychain" is not "the keychain refused". It is a code nothing else
+# raises: plan_credential_scopes's bare ``credential_store_unavailable`` is an
+# install failure, not an omission. The record itself keeps version 1's
+# ``unreadable`` status (review r2, cr2-N1): older builds refuse any other
+# status, so only this issue code carries the cause.
+_KEYCHAIN_UNAVAILABLE = "credential_keychain_unavailable"
 
 
 def _credential_store():
@@ -127,6 +123,7 @@ def _capture_record(record, material, issues, *, optional=False, check=None):
     if len(material) >= 10000:
         raise ValueError("credential_resource_limit")
     record["id"] = _fingerprint(record)
+    cause = None
     try:
         store = _credential_store()
     except CredentialStoreUnavailable:
@@ -134,7 +131,8 @@ def _capture_record(record, material, issues, *, optional=False, check=None):
         # keyring), so nothing can be read and the value cannot be kept. A
         # keychain this process cannot use may still hold one, so the record
         # is reported under its own cause, never dropped as absent.
-        record["status"] = "unavailable"
+        record["status"] = "unreadable"
+        cause = _KEYCHAIN_UNAVAILABLE
     except Exception:  # noqa: BLE001 - backend errors can contain secret values
         record["status"] = "unreadable"
     else:
@@ -160,7 +158,9 @@ def _capture_record(record, material, issues, *, optional=False, check=None):
             # opaque coverage code leaves this boundary; no interpolation.
             record["status"] = "unreadable"
     if record["status"] != "captured":
-        issues.append(_STATUS_ISSUES[record["status"]] + ":" + record["id"])
+        issues.append(
+            (cause or "credential_" + record["status"]) + ":" + record["id"]
+        )
     elif not record["remappable"]:
         issues.append("credential_manual_recovery_required:" + record["id"])
     material.append(record)
@@ -322,7 +322,7 @@ def _material(staging):
             not isinstance(record.get("file"), str)
             or type(record.get("remappable")) is not bool
             or record.get("status")
-            not in {"captured", "missing", "unreadable", "unavailable", "locked"}
+            not in {"captured", "missing", "unreadable", "locked"}
         ):
             raise ValueError("unsupported_credential_material")
         if record.get("kind") not in {
@@ -571,11 +571,7 @@ def restore_credential_values(
         for key, record in captured.items():
             check(record, plans[key])
         issues = [
-            # The same code capture reported for this status; ``locked`` keeps
-            # its historical ``credential_locked`` here.
-            _STATUS_ISSUES.get(record["status"], "credential_" + record["status"])
-            + ":"
-            + record["id"]
+            "credential_" + record["status"] + ":" + record["id"]
             for record in records
             if record["status"] != "captured"
         ]
