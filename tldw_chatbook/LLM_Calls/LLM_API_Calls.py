@@ -25,7 +25,7 @@
 import hashlib
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, List, Any, Optional, Tuple, Dict, Union
 from urllib.parse import urlparse
@@ -291,6 +291,29 @@ def _normalize_openai_responses_payload(
     )
 
     return _normalize_openai_responses_payload(response_data, model=model)
+
+
+def _own_response_until_iteration(
+    response: requests.Response, chunks: Generator[str, None, None]
+) -> Generator[str, None, None]:
+    """Release an eager HTTP response even if the caller stops before reading.
+
+    A fresh generator has no active finally block. Prime only this ownership
+    handoff. Once iteration starts, the adapter's existing finally closes the
+    response at its usual point, including when the consumer cancels.
+    """
+
+    def owned() -> Generator[str, None, None]:
+        try:
+            yield ""  # Internal handoff, consumed below without reading the socket.
+        except BaseException:
+            response.close()
+            raise
+        yield from chunks
+
+    stream = owned()
+    next(stream)
+    return stream
 
 
 def _responses_stream_to_chat_sse(response, *, model: str):
@@ -2308,7 +2331,7 @@ def chat_with_anthropic(
                 # raises 'generator ignored GeneratorExit' and skips the close above.
                 yield "data: [DONE]\n\n"
 
-            return stream_generator()
+            return _own_response_until_iteration(response, stream_generator())
         else:
             # ... (non-streaming logic remains the same) ...
             logger.debug("Anthropic: Non-streaming request successful.")
@@ -3088,11 +3111,10 @@ def chat_with_cohere(
                 "cohere_api_success", labels={"model": final_model, "streaming": "true"}
             )
 
-            def stream_generator_cohere_sse(response_iterator):
+            def stream_generator_cohere_sse():
                 completion_id = f"chatcmpl-cohere-{time.time_ns()}"
                 created_ts = int(time.time())
-                stream_properly_closed = False
-                accumulated_text_for_log = []
+                text_fragments = 0
                 # task-267 Task 4: tool-call streaming state. `tool_plan_text`
                 # accumulates tool-plan-delta text so it can ride on the
                 # FIRST tool-call fragment (mirrors the shipped
@@ -3115,7 +3137,7 @@ def chat_with_cohere(
                     "TOOL_CALL": "tool_calls",
                 }
                 try:
-                    for line_bytes in response_iterator:
+                    for line_bytes in response.iter_lines():
                         if not line_bytes:
                             continue
                         decoded_line = (
@@ -3140,7 +3162,7 @@ def chat_with_cohere(
                             cohere_event = json.loads(json_data_str)
                         except json.JSONDecodeError:
                             logger.warning(
-                                f"Cohere Stream: JSON decode error for data: '{json_data_str}'"
+                                "Cohere Stream: Ignoring a malformed JSON record."
                             )
                             continue
 
@@ -3156,7 +3178,7 @@ def chat_with_cohere(
                                 "text"
                             )
                             if text_chunk:
-                                accumulated_text_for_log.append(text_chunk)
+                                text_fragments += 1
                                 sse_delta["content"] = text_chunk
                         elif event_type == "tool-plan-delta":
                             plan_chunk = message_delta.get("tool_plan")
@@ -3212,7 +3234,6 @@ def chat_with_cohere(
                                     }
                                 ]
                         elif event_type == "message-end":
-                            stream_properly_closed = True
                             raw_finish_reason = delta.get(
                                 "finish_reason"
                             ) or cohere_event.get("finish_reason")
@@ -3227,7 +3248,7 @@ def chat_with_cohere(
                             )
                             logger.info(
                                 f"Cohere stream: 'message-end' event. Finish: {raw_finish_reason} "
-                                f"(Mapped: {finish_reason}). Fragments: {len(accumulated_text_for_log)}"
+                                f"(Mapped: {finish_reason}). Fragments: {text_fragments}"
                             )
                         elif event_type in (
                             "message-start",
@@ -3264,35 +3285,22 @@ def chat_with_cohere(
                                 yield "data: [DONE]\n\n"
                                 return  # End generator
 
-                except requests.exceptions.ChunkedEncodingError as e:
-                    logger.warning(
-                        f"Cohere stream: ChunkedEncodingError: {e}. Stream may have been interrupted."
-                    )
-                except Exception as e_stream:
-                    logger.opt(exception=True).error(
-                        f"Cohere stream: Error during streaming: {e_stream}"
-                    )
-                finally:  # Ensure the response is closed even on a Stop
-                    if not stream_properly_closed:
-                        logger.warning(
-                            "Cohere stream generator loop finished without explicit 'message-end'."
-                        )
+                except Exception as exc:
+                    raise ChatProviderError(
+                        provider="cohere",
+                        message="Cohere stream interrupted before message-end.",
+                    ) from exc
+                finally:
                     logger.debug(
-                        f"Cohere SSE stream_generator for {final_model} finished. Total text: {''.join(accumulated_text_for_log)[:100]}..."
+                        f"Cohere SSE stream for {final_model} finished. Fragments: {text_fragments}"
                     )
-                    if response:
-                        response.close()
-                # TASK-32805.1: the guarded terminator is emitted AFTER the
-                # finally, not inside it. The 'message-end' branch already
-                # emits [DONE] on the happy path (Qodo #690-3); this covers a
-                # loop that ended without it. A consumer Stop closes the
-                # generator with GeneratorExit, so yielding inside finally
-                # would raise 'generator ignored GeneratorExit' and skip the
-                # response.close() above.
-                if not stream_properly_closed:
-                    yield "data: [DONE]\n\n"
+                    response.close()
 
-            return stream_generator_cohere_sse(response.iter_lines())
+                raise ChatProviderError(
+                    provider="cohere", message="Cohere stream ended before message-end."
+                )
+
+            return _own_response_until_iteration(response, stream_generator_cohere_sse())
         else:  # Non-streaming
             # The session.post will use the retry strategy and timeout for each attempt.
             response = session.post(
@@ -4132,7 +4140,7 @@ def chat_with_google(
                 # raises 'generator ignored GeneratorExit' and skips the close above.
                 yield "data: [DONE]\n\n"
 
-            return stream_generator()
+            return _own_response_until_iteration(response, stream_generator())
         else:  # Non-streaming
             response_data = response.json()
             logger.debug("Google Gemini: Non-streaming request successful.")
@@ -4324,11 +4332,9 @@ def chat_with_google(
                     or "The prompt was blocked" in detail
                     or "SAFETY" in detail.upper()
                 ):
-                    raise ChatProviderError(
+                    raise ChatBadRequestError(
                         provider="google",
                         message=f"Content blocked by API: {detail[:200]}",
-                        status_code=status_code,
-                        is_content_filter=True,
                     ) from e
                 raise ChatBadRequestError(
                     provider="google",
@@ -4850,7 +4856,7 @@ def chat_with_huggingface(
                 # so every completion ends with exactly one sentinel.
                 yield "data: [DONE]\n\n"
 
-            return stream_generator_huggingface()
+            return _own_response_until_iteration(response, stream_generator_huggingface())
         else:  # Non-streaming
             logger.debug(
                 "HuggingFace: Posting non-streaming request to "
