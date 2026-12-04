@@ -3382,7 +3382,8 @@ def test_persona_buddy_is_app_owned_and_shutdown_after_console_producers():
         "eager Buddy construction is back in __init__ (TASK-21103 regression)"
     )
     slot = initializer.index("self._persona_buddy_controller")
-    console_runtime = initializer.index("= ConsoleRuntime(self)")
+    # TASK-43755: the construction also passes the tools check's predicate.
+    console_runtime = initializer.index("= ConsoleRuntime(")
     assert slot < console_runtime, (
         "the controller slot must exist before ConsoleRuntime reads the "
         "persona_buddy_controller property"
