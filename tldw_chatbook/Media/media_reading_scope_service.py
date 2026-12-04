@@ -764,8 +764,9 @@ class MediaReadingScopeService:
         """
         normalized_mode = self._normalize_mode(mode)
         if rag_evidence:
-            if normalized_mode != MediaReadingBackend.LOCAL or not filters.get(
-                "fts_match_query"
+            if (
+                normalized_mode != MediaReadingBackend.LOCAL
+                or not str(filters.get("fts_match_query") or "").strip()
             ):
                 raise ValueError("Keyword excerpts require a local FTS match query.")
             filters["rag_evidence"] = True
