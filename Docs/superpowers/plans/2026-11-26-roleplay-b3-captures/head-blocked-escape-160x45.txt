@@ -1,0 +1,45 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm                                                                            Chat provider not ready · Settings ›   Local
+Characters — who the AI plays · 28
+ Kind:     Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                                                              │
+│ ╭─ Characters 28 ─────────────────────╮╭────────────────────────────────────────────────────────────────────────────╮┌─────────────────────────────────────┐ │
+│ │  Library                 Import… <  ││                     ▸ Try a test chat (nothing saved)                      ││                                     │ │
+│ │ │ Search… /          Name Tag + New ││ Character                                                                  ││  Inspector                       >  │ │
+│ │ █   Ada (Debugging Partner)         ││  Name: Brother Anselm                                                      ││ Selected: Brother Anselm            │ │
+│ │ █   ARIA-7                          ││                                                                            ││ Type: character                     │ │
+│ │ █▸  Brother Anselm                  ││  Description: A monastery brewer with strong opinions about hops and       ││ Validation: OK                      │ │
+│ │ █   Captain Isolde Varga            ││  theology.                                                                 ││ Conversations (0)                   │ │
+│ │ █   Chef Auguste                    ││  First message: Peace be with you. Now taste this and tell me it isn't     ││   Search this character's chats     │ │
+│ │ █   Coach Pemberton                 ││  divine.                                                                   ││  No saved conversations.            │ │
+│ │ █   Default Assistant               ││ Tags: historical, comedy                                                   ││                                     │ │
+│ │ █   Detective Rosa Calderón         ││ Alternate greetings: 0                                                     ││ Readiness                           │ │
+│ │ █   Dungeon Master Vex              ││                                                                            ││ Chat now blocked: openai is not     │ │
+│ │ █   Grumpy Barista Bot              ││  Voice & Speech                                                            ││ ready: Missing API key. Set         │ │
+│ │ █   Hana Kobayashi                  ││  Use global default                                                   ▼    ││ OPENAI_API_KEY or add api_key under │ │
+│ │ █   Kestrel                         ││  Using the global speech default.                                          ││ [api_settings.openai].              │ │
+│ │ █   Lady Evangeline Thornwood       ││    Create                                                                  ││              Chat now               │ │
+│ │ █   Luna — Night Marke…une Teller   ││ Avatar: none                                                               ││        Send to Console draft        │ │
+│ │ █   Marisol the Herbalist           ││                                                                            ││             Export JSON             │ │
+│ │ █   Mo                              ││                                                                            ││             Export PNG              │ │
+│ │ █   Nyx                             ││                                                                            ││          Export Actor Pack          │ │
+│ │ █   Old Man Willow                  ││                                                                            ││              Duplicate              │ │
+│ │ █   Pip the Courier                 ││                                                                            ││               Delete                │ │
+│ │ █   pixel-migu                      ││                                                                            ││            Manage Buddy             │ │
+│ │ █   Professor Bartholo…th Archive   ││                                                                            ││             Show Buddy              │ │
+│ │ █   Samira “Sammy” Vadem            ││                                                                            ││             Close Buddy             │ │
+│ │ █   Ser Corwin of the Ashen Vale    ││                                                                            ││            Disable Buddy            │ │
+│ │ █   Sir Reginald the Unready        ││                                                                            ││                                     │ │
+│ │ █   Spanish Tutor Elena             ││                                                                            ││                                     │ │
+│ │ █   The Lighthouse Keeper           ││                                                                            ││                                     │ │
+│ │ █   Wren Halloway                   ││                                                                            ││                                     │ │
+│ │ █   Zed, the Retired Assassin       ││                                                                          ▅ ││                                     │ │
+│ │ █                                   ││                                                                            ││                                     │ │
+│ │ █                                   ││    Edit     Conversations (0)                                              ││                                     │ │
+│ ╰────────────────────────── #3 of 28 ─╯╰────────────────────────────────────────────────────────────────────────────╯└─────────────────────────────────────┘ │
+│                                                                                                                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark | s sort | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit
