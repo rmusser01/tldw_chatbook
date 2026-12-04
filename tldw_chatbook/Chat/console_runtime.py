@@ -3282,6 +3282,28 @@ class ConsoleRuntime:
                 self._first_send_sources -= 1
             self._wake_first_send()
 
+    def tools_check_is_pending(self) -> bool:
+        """Whether the one-time tools check can still write config."""
+        pending = self._tools_check_pending
+        return pending is not None and pending()
+
+    async def hold_automatic_work_for_tools_check(self) -> None:
+        """Hold automatic work (goal, workflow, chat start) for the check.
+
+        Raises:
+            AutomaticWorkRefused: ``tools_check_pending``, before the work
+                captures or starts anything, so its state is kept.
+        """
+        from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+        from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+            FullAgentToolsCheckPending,
+        )
+
+        try:
+            await self.hold_for_tools_check()
+        except FullAgentToolsCheckPending:
+            raise AutomaticWorkRefused("tools_check_pending") from None
+
     async def hold_for_tools_check(self, *, copy: str | None = None) -> None:
         """Wait for the one-time tools check (TASK-43755).
 
@@ -5464,6 +5486,7 @@ class ConsoleRuntime:
         controller = self._chat_controller
         if controller is None:
             raise RuntimeError("Console controller is unavailable for goal custody.")
+        await self.hold_automatic_work_for_tools_check()  # TASK-43755
         from .console_configuration_preparation import publish_cold_skill_trust
 
         # The capture below is synchronous, as a launch wake's is (TASK-41903).

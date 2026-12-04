@@ -415,7 +415,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # Chat/console_runtime.py: 24655 -> 24652.
     # 2026-12-04, TASK-43755 review round 3 (growth only): 24652 -> 24665 (+13),
     # exact measurement; the visible send holds for the tools check.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24665, 744),
+    # 2026-12-04, TASK-43755 review round 4 (growth only): 24665 -> 24682 (+17),
+    # exact measurement; the hold moved into the raw-CLI branch.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24682, 744),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

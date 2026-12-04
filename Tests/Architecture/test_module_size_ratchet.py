@@ -213,7 +213,9 @@ _BUDGETS: dict[str, int] = {
     # check's pending predicate (5,739 -> 5,747).
     # 2026-12-04, TASK-43755 review round 3 (growth only): 5747 -> 5757 (+10),
     # exact measurement; the hold also covers first paint to _ui_ready.
-    "tldw_chatbook/app.py": 5757,
+    # 2026-12-04, TASK-43755 review round 4 (growth only): 5757 -> 5761 (+4),
+    # exact measurement; a failed no-splash setup ends the pre-ready hold.
+    "tldw_chatbook/app.py": 5761,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -1714,7 +1716,9 @@ _BUDGETS: dict[str, int] = {
     # exact measurement. hold_for_tools_check is the one hold every route calls.
     # 2026-12-04, TASK-43755 review round 3 (growth only): 7180 -> 7182 (+2),
     # exact measurement; the scope's backstop comment (its copy= param went).
-    "tldw_chatbook/Chat/console_runtime.py": 7182,
+    # 2026-12-04, TASK-43755 review round 4 (growth only): 7182 -> 7205 (+23),
+    # exact measurement; automatic work (goal) holds for the tools check.
+    "tldw_chatbook/Chat/console_runtime.py": 7205,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
