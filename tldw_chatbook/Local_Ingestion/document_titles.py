@@ -19,7 +19,11 @@ from typing import Any
 MARKDOWN_SUFFIXES: frozenset[str] = frozenset({".md", ".markdown"})
 UNKNOWN_AUTHOR = "Unknown"
 #: What document tools write when they have no real title or author.
-_PLACEHOLDERS = frozenset({"untitled", "untitled document", "unknown", "anonymous"})
+#: "document" is Emmet's default ``<title>``; "home" and "index" are a site
+#: template's (TASK-34000.33 final review M2).
+_PLACEHOLDERS = frozenset(
+    {"untitled", "untitled document", "document", "home", "index", "unknown", "anonymous"}
+)
 #: "Microsoft Word - draft.docx", "paper.pdf": a file name, not a title.
 #: Behind Word's own prefix a name may hold spaces ("Microsoft Word - Q3
 #: report v2.docx"); without it, a space means a title ("Converting .md to
