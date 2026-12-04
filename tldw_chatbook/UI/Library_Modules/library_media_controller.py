@@ -7706,7 +7706,15 @@ class LibraryMediaController:
         viewer = self._mounted_library_media_viewer()
         if viewer is not None:
             viewer.sync_list_failed(self._library_media_list_unselectable())
-        synced_media_canvas = _sync_library_canvas(self, "media", then=then)
+        # TASK-45086: the armed entry's re-request does nothing once the
+        # entry is disarmed, so it joins a follow-up already queued (a page
+        # result's first-row restore) and never takes its place.
+        synced_media_canvas = _sync_library_canvas(
+            self,
+            "media",
+            then=then,
+            then_composes=pending_entry_focus_generation is not None,
+        )
         if not synced_media_canvas and pending_entry_focus_generation is not None:
             # Projection-suppressed and failed targeted syncs do not run the
             # queued callback (the media-trash path below releases the same
