@@ -565,6 +565,23 @@ def _schedule_conflict_refresh_expiry(
     page_ready = asyncio.Event()
     release_page = asyncio.Event()
     partial_page = order in {"partial-page", "prune-gap"}
+    held_slice = NotesBranchKey(recipes, "placements")
+
+    def held_page_ready(row: Button) -> bool:
+        # This placement must be the final outstanding slice so another
+        # folder response cannot repaint the Unfiled row before the expiry.
+        loading = {
+            key
+            for key, state in screen._notes_state.tree_branches.items()
+            if state.loading
+        }
+        return (
+            page_ready.is_set()
+            and loading == {held_slice}
+            and bool(row.region.area)
+            and not row.folder_id
+        )
+
     if partial_page:
         service = screen.app_instance.notes_scope_service
         page_placements = service.page_note_placements
@@ -582,13 +599,17 @@ def _schedule_conflict_refresh_expiry(
         sync_tree = screen._sync_library_notes_tree_canvas_if_present
 
         def sync_after_folder_expiry(**kwargs):
-            if deliveries == ["entry"] and not screen._library_notes_rows_reloading(
-                screen._notes_state
+            held = screen._notes_state.tree_branches.get(held_slice)
+            if (
+                deliveries == ["entry"]
+                and held is not None
+                and held.freshness == "fresh"
+                and not held.loading
+                and (rows := _note_rows(screen))
+                and not rows[0].folder_id
             ):
-                # The final page is accepted, but the old Unfiled row is
-                # still the first rendered placement until this sync paints.
+                # The held page is accepted, and Unfiled is still painted.
                 deliveries.append("folder accepted")
-                assert not _note_rows(screen)[0].folder_id
                 screen._expire_library_list_entry_focus()
             sync_tree(**kwargs)
 
@@ -627,10 +648,7 @@ def _schedule_conflict_refresh_expiry(
             if (
                 not rows
                 or library_screen_module._library_entry_target_replaced(rows.first())
-                or (
-                    partial_page
-                    and (not page_ready.is_set() or not rows.first().region.area)
-                )
+                or (partial_page and not held_page_ready(rows.first()))
                 or folder is None
                 or folder.folder_version != refreshed_version
             ):
@@ -811,12 +829,20 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             rows = list(screen.query(".library-notes-row"))
             return rows[0] if rows else None
 
+        expected_deliveries = ["entry"] if expiry_order else []
         if expiry_order in {"partial-page", "prune-gap"}:
+            expected_deliveries.append("folder accepted")
+            if expiry_order == "prune-gap":
+                expected_deliveries.append("children removed")
             await _wait(
                 pilot,
-                lambda: (row := first_note_row()) is not None
+                lambda: expiry_deliveries == expected_deliveries
+                and (row := first_note_row()) is not None
                 and row.folder_id == recipes,
-                "the expanded folder's notes to appear ahead of the unfiled notes",
+                lambda: (
+                    "the expanded folder to paint after the scheduled expiries "
+                    f"(observed {expiry_deliveries!r})"
+                ),
             )
 
         await _wait(
@@ -831,11 +857,6 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
                 f"{screen._library_pending_list_entry_focus}"
             ),
         )
-        expected_deliveries = ["entry"] if expiry_order else []
-        if expiry_order in {"partial-page", "prune-gap"}:
-            expected_deliveries.append("folder accepted")
-        if expiry_order == "prune-gap":
-            expected_deliveries.append("children removed")
         assert expiry_deliveries == expected_deliveries
         landed = screen.focused
         # And a real key still works on the recomposed screen: Tab moves on.
