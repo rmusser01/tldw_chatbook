@@ -5475,7 +5475,7 @@ async def test_a_skipped_reply_that_changes_before_binding_is_refused(
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("how", ["refused", "error", "own"])
+@pytest.mark.parametrize("how", ["refused", "error", "own", "outside"])
 async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
     tmp_path, monkeypatch, how
 ):
@@ -5485,7 +5485,9 @@ async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
     raised after the record was kept back, that record is written; when the
     re-record plan records its own refusal, only that one is (TASK-33621.216).
     Since owner decision 15 (TASK-33621.240) the real first plan admits this
-    journey, so the test makes it refuse as the shape planner does.
+    journey, so the test makes it refuse as the shape planner does. A first
+    refusal outside `_REFUSALS_A_RERECORD_MAY_LIFT` (`outside`) is never
+    re-recorded: no re-record plan runs, and that refusal stands.
     """
     from tldw_chatbook.Chat import (
         console_send_diagnostics,
@@ -5506,6 +5508,7 @@ async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
 
             monkeypatch.setattr(console_trace_runtime, "after_action_call", failed)
         service = console_trace_service.ConsoleTraceService
+        rerecords = []
 
         def planned(self, *args, **kwargs):
             if not getattr(kwargs.get("after_action"), "rerecord", None):
@@ -5516,7 +5519,12 @@ async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
                         surface_refusal_kind="count_or_span",
                     )
                 )
-                raise ValueError("unsupported_surface_change")
+                raise ValueError(
+                    "completed_tool_turn_policy"
+                    if how == "outside"
+                    else "unsupported_surface_change"
+                )
+            rerecords.append(how)
             if how == "refused":
                 raise ValueError("trace_turn_unavailable")
             kwargs["deferred_refusals"].append(
@@ -5543,11 +5551,13 @@ async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
                 "refused": "trace_turn_unavailable",
                 "error": "disk I/O error",
                 "own": "unsupported_surface_change",
+                "outside": "completed_tool_turn_policy",
             }[how]
         ]
         assert [kind for kind in kinds if kind is not None] == [
             "own" if how == "own" else "count_or_span"
         ]
+        assert rerecords == ([how] if how in {"refused", "own"} else [])
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

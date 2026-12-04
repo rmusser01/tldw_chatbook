@@ -1775,20 +1775,16 @@ Within the rules above; no new kind of row, no schema change.
      replacement row (same writer: the origin call, sequence 0, its route, the
      run's turn and policy).
    - The send after an action's run (2026-11-26, point 5) is recognised by a
-     replacement that started at a user row. A Continue's instruction is no
-     user row (point 3: a provider-only artifact), so a send that replaced it
-     is planned as any send after a send, by the completed-turn transition. The
-     ledger names the instruction by its stored text only: the request side
-     (`continued_turn_index`) also checks the call's action, the
-     `active_request` source and the saved replies before it, and the agent
-     path stores no action. So a user's own transformed message (a mix-in or
-     dictionary transform) whose text ends with the instruction reads as one
-     too; the send after it is then proven by the completed-turn transition
-     rather than the after-action rule, and is captured all the same. A PII
-     rule that masks the text makes the send read as after an action's run,
-     whose proof then refuses (`unsupported_surface_change`). A send that replaced a deleted message's
-     user row still reads as after an action's run, and the rewritten tail
-     proves the next send.
+     replacement that started at a user row, a transformed (`active_request`
+     or `prompt_mixins`) row included. A send's one-item replacement of a
+     deleted message's user row, or of a Continue's instruction (an
+     `active_request` artifact), therefore reads as an action's run, and the
+     rewritten tail proves the next send. After a stopped Continue that
+     proof's oldest row, the run's user, hangs off the stopped Continue's
+     empty reply, which owner decision 15 (below) admits. A first build
+     named the instruction by its stored text so that this send went to the
+     completed-turn transition instead; with decision 15 that clause decided
+     no measured journey, and review round 3 removed it.
 3. **Measured** (real controller, agent bridge, gateway, store and trace
    factory; only the hosted provider faked; two messages each). After a deleted
    message: bare, AGENTS.md, mix-ins and both chats, agent and plain path, with
@@ -1813,7 +1809,10 @@ Within the rules above; no new kind of row, no schema change.
    - After the message that followed a deleted message, deleting that
      message's reply, then a message, on the agent path with AGENTS.md or
      prompt mix-ins (AGENTS.md, mix-ins, both; the bare agent chat and the
-     plain path are captured): `unsupported_surface_change`, the same on dev.
+     plain path are captured): `unsupported_surface_change`. At dev
+     6b4da075a2 the AGENTS.md agent chats stop the same way; the mix-ins
+     agent chat stops one step earlier (the message after the deleted
+     message is itself refused `surface_replacement_checkpoint_unavailable`).
      That send reads as after an action's run (it replaced a user row), whose
      proof carries the run's verified reply. Send without capture sends it but
      does not clear it; a Regenerate of the last reply does (TASK-33621.243).

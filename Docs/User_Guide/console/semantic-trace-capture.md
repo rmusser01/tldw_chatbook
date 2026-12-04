@@ -381,10 +381,11 @@ transcript:
   instead. On the agent path, **Compact now** right after such a Continue
   makes your next captured messages stop at **Trace capture could not start**
   (TASK-33621.242): **Send without capture** sends one, but the next stops
-  again, and a Continue or Regenerate of the last reply is not sent. A message you send
-  with Capture off right after a Stop changes nothing, with one exception:
-  after a stopped message (not a Continue) in a chat with prompt mix-ins,
-  your next captured message stops at **Trace capture could not start**.
+  again, and a Continue or Regenerate of the last reply is not sent. A
+  message you send with Capture off right after a Stop changes nothing, with
+  one exception: after a stopped message (not a Continue) in a chat with
+  prompt mix-ins, your next captured message stops at **Trace capture could
+  not start**.
   **Send without capture** sends it, but the next captured message stops
   again, and a Continue or Regenerate of the last reply is not sent. To clear
   it, delete the empty reply the Stop left (or the Capture off message), or

@@ -20,7 +20,6 @@ This module reads the ledger only; it writes nothing.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -199,34 +198,17 @@ def _starts_with_user(
 ) -> bool:
     node = cursor.execute(
         "SELECT component_kind, reference_kind, semantic_revision_id, "
-        "omission_reason_code, artifact_id FROM console_trace_surface_nodes "
-        "WHERE node_id = ?",
+        "omission_reason_code FROM console_trace_surface_nodes WHERE node_id = ?",
         (node_id,),
     ).fetchone()
     if node is None:
         return False
-    kind, reference, revision_id, omission, artifact_id = node
+    kind, reference, revision_id, omission = node
     if reference == "omission":
         # A chained replacement's final link starts at its placeholders.
         return omission == TraceOmissionReason.REPLACEMENT_CHAIN_LINK.value
     if reference == "artifact":
-        # A Continue's instruction is no user row (ADR-337 amendment
-        # 2026-11-26, point 3): a send that replaced it is a send
-        # (TASK-33621.221).
-        # ponytail: read by its stored text only; the request's rule also
-        # checks the action and the saved replies before it, which the
-        # agent path does not store. A user's own transformed message
-        # ending with that text reads as one too (the send after it is then
-        # proven by the completed-turn transition, captured all the same),
-        # and a PII rule that masks the text makes it a user row (refused).
-        artifact = service.repository.get_artifact(cursor, artifact_id or "")
-        try:
-            content = json.loads(artifact.sanitized_bytes).get("content")
-        except (AttributeError, TypeError, ValueError):
-            content = None
-        return kind in {"active_request", "prompt_mixins"} and not (
-            isinstance(content, str) and content.endswith(CONTINUE_INSTRUCTION)
-        )
+        return kind in {"active_request", "prompt_mixins"}
     revision = service.repository.get_semantic_revision(cursor, revision_id)
     return revision is not None and revision.normalized_role == "user"
 
@@ -244,10 +226,11 @@ def after_action_call(
     The run's first call wrote its turn's user row as the first row of a
     replacement that started at that turn's earlier user row: an action's
     call does. A normal send's user row is appended, or replaces earlier
-    project or tool rows, a Continue's instruction, or a deleted message's
-    user row (TASK-33621.222); only the last reads as an action's run, and
-    the rewritten tail proves the send after it all the same. Every call
-    after it belongs to the run, and the latest call is settled.
+    project or tool rows; a send's one-item replacement of a deleted
+    message's user row or of a Continue's instruction (TASK-33621.222, .221)
+    reads as an action's run too, and the rewritten tail proves the send
+    after it all the same. Every call after it belongs to the run, and the
+    latest call is settled.
 
     Args:
         service: The trace service.
