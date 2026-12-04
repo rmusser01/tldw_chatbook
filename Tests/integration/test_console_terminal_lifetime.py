@@ -13,10 +13,12 @@ import time
 from typing import Callable
 
 import pytest
+from textual.widgets import Button
 
-from Tests.UI.app_factory import _build_test_app, attach_chachanotes_db
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_native_chat_flow import (
     CapturingGateway,
+    _build_console_send_test_app,
     _configure_native_ready_console,
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
@@ -28,6 +30,7 @@ from tldw_chatbook.Terminal.contracts import (
 from tldw_chatbook.Terminal.session_manager import TerminalSessionManager
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_terminal_workspace import (
     ConsoleTerminalWorkspace,
     TerminalViewport,
@@ -92,9 +95,11 @@ async def _send_terminal_command(
     await pilot.press("enter")
 
 
+@private_profile_test
 @pytest.mark.asyncio
 async def test_posix_mounted_real_terminal_focus_input_and_navigation(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     """Prove real PTY I/O survives mounted Console and app lifetimes."""
     assert TERMINAL_CHILD.is_file()
@@ -104,8 +109,8 @@ async def test_posix_mounted_real_terminal_focus_input_and_navigation(
 
     working = tmp_path / "retained cwd"
     working.mkdir()
-    app = _build_test_app()
-    attach_chachanotes_db(app)
+    # Sends go through the provider gateway, not the agent runtime.
+    app = _build_console_send_test_app()
     _configure_native_ready_console(app)
     assert config_module.save_settings_to_cli_config(
         {"console": {"raw_cli_permitted": True}}
@@ -163,12 +168,14 @@ async def test_posix_mounted_real_terminal_focus_input_and_navigation(
                 pilot,
                 lambda: "PRIMARY-RESTORED" in _selected_terminal_text(manager, console),
             )
-            compact = _selected_terminal_text(manager, console).replace("\n", "")
-            assert str(working) in compact
-            assert '"stdin_tty": true' in compact
-            assert '"stdout_tty": true' in compact
-            assert '"stderr_tty": true' in compact
-            assert f'"value": {json.dumps("café-終")}' in compact
+            # A row keeps no trailing blank, so a wrap that falls on a space
+            # loses it; compare without whitespace (TASK-43105).
+            compact = "".join(_selected_terminal_text(manager, console).split())
+            assert "".join(str(working).split()) in compact
+            assert '"stdin_tty":true' in compact
+            assert '"stdout_tty":true' in compact
+            assert '"stderr_tty":true' in compact
+            assert f'"value":{json.dumps("café-終")}' in compact
             assert "HISTORY-OLDEST" in compact
             assert "PRIMARY-RESTORED" in compact
             state = manager.view_state(console._terminal._view)
@@ -220,7 +227,10 @@ async def test_posix_mounted_real_terminal_focus_input_and_navigation(
             assert await pilot.click("#console-terminal-return")
             await _wait_for_selector(console, pilot, "#console-native-transcript")
             before_turn = manager.projection(session_id)
-            await console._submit_console_native_draft("ordinary model turn")
+            console.query_one(
+                "#console-native-composer", ConsoleComposerBar
+            ).load_draft("ordinary model turn")
+            console.query_one("#console-send-message", Button).press()
             await _wait_until(pilot, lambda: bool(gateway.sent_messages))
             assert manager.projection(session_id) == before_turn
 

@@ -72,7 +72,9 @@ def test_hard_parent_death_does_not_release_child_inherited_ownership(
     path = tmp_path / "lifetime.lock"
     release = tmp_path / "release"
     repo = Path(__file__).resolve().parents[2]
-    child_code = "import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); print('child',flush=True);\nwhile not p.exists(): time.sleep(.01)"
+    # The child must outlive its parent. A killed pytest never writes the
+    # release file, so it waits 60 s at most (TASK-43103).
+    child_code = "import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); end=time.monotonic()+60; print('child',flush=True);\nwhile not p.exists() and time.monotonic()<end: time.sleep(.01)"
     parent_code = f"""import sys,subprocess
 sys.path.insert(0,{str(repo)!r})
 from tldw_chatbook.Workspaces.project_index.lifetime import BindingLifetime
