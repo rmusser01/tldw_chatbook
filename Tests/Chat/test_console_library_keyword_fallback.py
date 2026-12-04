@@ -168,6 +168,49 @@ async def test_without_the_opt_in_rag_mode_stays_blocked(monkeypatch, active_pro
     assert not notes.calls
 
 
+def test_only_the_console_automatic_search_opts_into_the_fallback():
+    """Review r1 g13-ev-3: the Console-only rule rests on the off default AND on
+    no other caller passing the option. A Library screen, agent tool or
+    Scheduling caller that opted in would fall back silently, with nothing to
+    catch it. This census lists every place the option is passed by keyword,
+    and every exact "keyword_fallback" string literal (a mapping key, a
+    subscript, a getattr name); a new one must be a deliberate edit here."""
+    import ast
+    from pathlib import Path
+
+    root = Path(service_module.__file__).resolve().parents[1]
+    found: set[tuple[str, str]] = set()
+    for path in sorted(root.rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "keyword_fallback" not in source:
+            continue
+        where = path.relative_to(root).as_posix()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call):
+                for keyword in node.keywords:
+                    if keyword.arg == "keyword_fallback":
+                        value = ast.unparse(keyword.value)
+                        found.add((where, f"keyword_fallback={value}"))
+            elif isinstance(node, ast.Constant) and node.value == "keyword_fallback":
+                found.add((where, "string literal"))
+
+    assert found == {
+        # `automatic_search_outcome`: the first send and the Retry.
+        ("Chat/console_library_search.py", "keyword_fallback=True"),
+        # `run_bounded_library_search` forwards its own (default-off) argument
+        # as `{"keyword_fallback": True}` to a service that declares it.
+        ("Chat/console_library_search.py", "string literal"),
+        # `search` hands its argument on to `_search_rag`.
+        (
+            "Library/library_local_rag_search_service.py",
+            "keyword_fallback=keyword_fallback",
+        ),
+        # LIBRARY_RAG_KEYWORD_FALLBACK_KEY: the result's diagnostic, which
+        # records that the fallback ran; not the option.
+        ("Library/library_rag_state.py", "string literal"),
+    }
+
+
 # -- AC#2: never while a runtime exists or the extras are installed -----------
 
 
@@ -461,7 +504,14 @@ async def test_a_retry_of_a_keyword_turn_searches_by_keyword_and_keeps_the_mark(
     tmp_path, monkeypatch, active_profile, owned_console_databases
 ):
     """Owner decision 2026-11-29 (ADR-079): a Retry of an Automatic turn searches
-    again. Its replaced record must still say keyword ran."""
+    again. Its replaced record must still say keyword ran.
+
+    The provider gateway is a stand-in that honours the real gateway's contract
+    (await ``before_provider_dispatch``, then call the run's
+    ``provider_dispatch_callback``); the Retry's record is written only on that
+    callback, so a real gateway that stopped calling it would not turn this
+    red. The real gateway was exercised in the live Retry run (task notes,
+    evidence g13v6-retry/06; review r1 g13-ev-2)."""
     active_profile("hybrid_basic")
     _extras(monkeypatch, False)
     builds = _recording_factory(monkeypatch, _BuiltRuntime("hybrid", "Hybrid Basic"))
