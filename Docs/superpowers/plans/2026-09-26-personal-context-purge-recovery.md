@@ -995,9 +995,8 @@ Logs: `/private/tmp/chatbook-purge-interop-real-14.log` and
 TASK-33000.40's three bounded stages are complete and committed normally as
 `593de72e21956b9e46e9a8c1ef34e2da3c9d899e`. Its owned completed implementation
 plan is removed; this historical parent plan and Stage 4 remain open.
-Native custody, operational old-process stop/upgrade, retained canaries and
-whole-branch rollout remain open; no ordinary-sync-v1, full parity, push/PR/merge
-qualification.
+At that checkpoint, native custody, operational old-process stop/upgrade,
+retained canaries, and whole-branch rollout remained open.
 
 Stage 4 reuses the existing Stage 2 baseline-writer proof rather than adding a
 duplicate test. At Chatbook `052c40608bfd028ffe071b1e7f86c638e8ae2dd1`, the full
@@ -1018,10 +1017,61 @@ processes before rollout: SQLite guards cannot revoke their cached keys,
 in-memory content, or unfenced provider sends. No runtime or test changes were
 needed for this qualification.
 
+On 2026-12-04, TASK-33000.44 restored the standalone Chatbook branch at
+`07703f22cc` and verified both upstream tips against GitHub. A trial merge
+with Chatbook `dev` at `c76059880306c0ef9fc755837405984f8267b7da` reported
+36 conflicting paths, including the canonical repository, Sync state,
+provider dispatch, and Settings. The tests for this checkpoint target the
+restored branch.
+
+Server `dev` at `98f5f922f6b135b34eef807030124d3c057ac9a3` does not contain
+the qualified October peer revision `d47a545c4b`. Its signed versioned purge
+route returns HTTP 409 `personal_context_ongoing_sync_unavailable`. Source
+comparison also confirms that the archived or activation-loss purge-only pull
+fallback and archived purge ACK access from the October peer are absent.
+These are concrete compatibility blockers for rerunning that HTTP scenario
+against current `dev`.
+
+The retained-artifact canary uses encrypted record, proposal, Undo,
+quarantined content, canonical outbox, draft, and staged/retry payloads.
+Sync heads, conflict reviews and links carry only routing metadata. The test
+reads each ciphertext class before cleanup, scans the owned database, WAL,
+log and recovery files for its plaintext markers, and verifies deletion,
+retirement of cached target keys, and preservation of unrelated Notes, Chat,
+account, draft, and link-key state. The installation fence still applies to
+ordinary reads of the preserved draft.
+
+The restart tests exit a fresh worker after receipt admission, after each
+canonical/draft/Sync owner commits before its phase checkpoint, after the
+canonical key file is unlinked before its deletion is confirmed, and before
+the final `keys_removed` checkpoint. Fresh recovery owners authenticate the
+same journal, preserve unrelated Sync rows, and converge to an idempotent
+`keys_removed`. The receipt, canonical and draft stores use real passphrase
+bundles. The test restores only the identity of the volatile link custodian
+after its process exits. Separate fault tests check SQLite FULL, rollback and
+key-file directory synchronization. This evidence covers process exit on
+macOS. Native keyring behavior, physical power loss, external backup and
+provider copies, and coherent rollback of databases and keys remain outside
+the tested scope.
+
+The two canary/restart modules passed 8 cases in 277.43s. After adding an
+explicit no-key-creation assertion to the unlink case, that case passed
+again in 27.85s (5 cases deselected). The selected existing durability and
+isolation regressions passed 15 cases in 76.32s. Logs are
+`/private/tmp/chatbook-purge-canary-20261204-06.log`,
+`/private/tmp/chatbook-purge-canary-no-recreation-20261204.log`, and
+`/private/tmp/chatbook-purge-durability-20261204.log`. The non-audio test
+runner excluded the optional `sounddevice` import after the inherited audio
+fixture stalled inside CoreAudio initialization. Ruff, format, AST, and
+whitespace checks pass. Bandit reports zero findings or errors on the two
+test modules with only pytest assertions excluded. Independent review's
+four test gaps were addressed and rechecked. Stage 4 remains In Progress.
+
 **Files:**
 - Create: `Tests/Sync_Interop/test_personal_context_purge_interop.py` (actual peer test, opt-in external dependency).
 - Modify: `Tests/Sync_Interop/test_personal_context_purge_state.py` (created in Stage 2; baseline-writer test is local and never inherits a missing-peer skip).
 - Modify: `Tests/Personal_Context/test_repository_plaintext_canary.py` (retained artifacts and unreadability).
+- Create: `Tests/Personal_Context/test_purge_process_restart.py` (abrupt exit at committed-owner boundaries).
 - Modify: `Docs/User_Guide/settings/personal-context-profile.md`, `Docs/Development/personal-context-profile.md`, `Docs/superpowers/plans/2026-08-28-personal-context-implementation-index.md` (milestone/evidence, not a broad parity claim).
 - Update: this plan, proposed ADR-190 after explicit human acceptance, and TASK-33000 through official Backlog tooling.
 
@@ -1030,7 +1080,7 @@ needed for this qualification.
 - [ ] Write `test_server_generated_purge_cleanup_ack_round_trip`, `test_archived_dataset_and_activation_loss_deliver_only_purge`, and `test_duplicate_delivery_and_lost_ack_do_not_recreate_profile`. Use the real `TLDWAPIClient` HTTP serializer/deserializer against an isolated test server at `d47a545c4b`, seeded through server owners and its signed-purge contract. Do not fabricate home-authority metadata or stub the ACK response. Reuse existing server AuthNZ/database fixtures; do not hand-roll production databases or edit server files. A disposable fixture process may have provider calls mocked; the purge/pull/ACK owners are real.
 - [x] Run the peer RED/diagnostic command: `python -m pytest -o addopts='' -p pytest_asyncio.plugin Tests/Sync_Interop/test_personal_context_purge_interop.py -q`. Configure fixture URL/credentials/expected revision through environment. Without a real peer, report a named skip and leave Stage 4/rollout acceptance outstanding; a skipped interoperability suite never satisfies the gate. With the peer, failures identify the real wire boundary.
 - [x] Reuse and run the existing equivalent `test_actual_baseline_reopen_and_already_open_connection_are_guarded` rather than add `test_baseline_sync_writer_is_blocked_by_migrated_fence`. The read-only Sync baseline has identical source to `c4225b5`; its isolated subprocess tests reopening and an already-open idle connection against task-owned migrated databases without altering the dirty checkout. Pair this bounded database-trigger proof with ADR-190's stop/upgrade requirement; no schema-bump, cached-key, provider-send or whole-old-binary guarantee.
-- [ ] Add unique canaries for record/proposal/Undo/quarantine/interview/outbox/head/conflict/retry/link artifacts. Scan owned DB/WAL/log/recovery artifacts before/after purge; assert no plaintext persistence, no readable retained copies after every independent old key is gone, and unchanged other-account/Notes/Chat/draft sentinels. Verify FULL commit ordering with process termination/fault injection; do not label it a physical power-cut test. Enumerate external-backup/provider/platform/coherent-rollback exclusions.
+- [x] Qualify the retained-content canaries and process restart locally in TASK-33000.44. Scan owned DB/WAL/log/recovery files before and after cleanup, require positive pre-purge reads and loss of access through the original content owners, and preserve unrelated rows and keys. Check FULL ordering with scoped regressions and abrupt worker exit at the journal, owner, and key-confirmation boundaries. Scope and exclusions are recorded above.
 - [ ] Run GREEN against the configured peer, then all new tests and focused existing Personal Context/Sync/UI/private-path tests from earlier stages. Run lint on touched scope with available project tooling, `git diff --check`, and `python -m bandit -r tldw_chatbook/Personal_Context tldw_chatbook/Sync_Interop -f json -o /private/tmp/bandit_chatbook_purge.json`; also scan individually touched client/app/panel/Agents/Chat/Utils Python modules in a second scoped report. Fix new findings; distinguish pre-existing findings. Do not run a whole-repository test/lint sweep without asking.
 - [ ] Mount the actual F9 Settings action at normal and narrow terminal widths; record screenshots/action evidence and status after forced cleanup/ACK failure and retry. Do not describe unit tests as native/live UI verification or claim production keyring/platform coverage from in-memory tests.
 - [ ] Update user/developer docs: receive-only explicit check/retry, cleanup-before-ACK, local-only owner-wide startup fencing, server commit prerequisite, old-process stop/upgrade, post-journal versus pre-journal Removed limitations, and ordinary ongoing sync v0. Paused devices require the existing explicit server resume path. Global deletion may await other non-revoked devices; this ACK is not global completion. No erase guarantee for offline/stolen devices or external/provider copies.
