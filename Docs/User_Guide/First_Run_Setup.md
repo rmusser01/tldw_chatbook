@@ -468,8 +468,9 @@ out" until you choose **Retry**.
 Without the optional search extras both choices can still be picked. The
 line under them says what **Search my Library automatically** does then:
 keyword mode. Console's automatic search finds Library passages that contain
-every word of your message (small words like "the" aside), not ones that only
-mean the same thing, so a few key words find more than a whole sentence does.
+every word of your message (small words like "the" are skipped, but
+contractions like "what's" are not), not ones that only mean the same thing,
+so a few key words find more than a whole sentence does.
 A turn searched by keyword because the extras are missing is marked "keyword
 search"; a BM25 Only profile always searches by keyword and its turns carry no
 mark. Nothing is downloaded for it, and the model line reads **Embedding model

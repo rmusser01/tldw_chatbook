@@ -6164,4 +6164,13 @@ seen "0 matches · keyword search" with the answer sitting in a note.
 the feature, write down why it had to be tailored, then check the
 user-facing copy against an untailored input: a sentence a user would really
 type. The tailoring is a limit, and the copy has to state it ("contain every
-word of your message (small words like "the" aside)"), not the best case.
+word of your message (small words like "the" are skipped, but contractions
+like "what's" are not)"), not the best case.
+
+**Then check the stated limit against every input that failed.** Review r1's
+copy said "(small words like "the" aside)". Review r2 found that this
+was still too generous. In r1's own probe, the only thing that stopped "what's
+the code word for the lighthouse" was "what's". The rescue drops "the" and
+"for", but FTS5 reads "what's" as "what" followed by "s", which no list
+entry matches. The probe output showed the culprit (`"what's"*` was left in
+the prefix form), but the copy was written from the passing inputs.

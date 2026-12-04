@@ -220,11 +220,13 @@ CONSOLE_RAG_DEFAULTS_COPY = (
     "Existing conversations keep their own local policy."
 )
 #: Review r1 R1-1: the Library's keyword query needs every word of the message
-#: (its prefix rescue drops only small function words).
+#: (its prefix rescue drops only small function words; review r2 V2-F3: never
+#: a contraction such as "what's").
 CONSOLE_AUTOMATIC_KEYWORD_COPY = (
     "The optional search extras aren't installed, so Automatic retrieval uses "
     "keyword search: it finds passages that contain every word of the message "
-    '(small words like "the" aside), not ones that only mean the same thing.'
+    '(small words like "the" are skipped, but contractions like "what\'s" are '
+    "not), not ones that only mean the same thing."
 )
 
 

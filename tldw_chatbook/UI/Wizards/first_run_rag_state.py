@@ -51,10 +51,13 @@ SEARCH_AUTOMATIC_LABEL = "Search my Library automatically"
 #: (its prefix rescue drops only small function words), so the copy says that
 #: rather than "shares your words" (R1-1); and only the fallback marks a turn,
 #: not a BM25 Only profile's keyword search, so the mark is scoped (R1-2).
+#: Review r2 V2-F3: a contraction such as "what's" is never dropped, so the
+#: copy says so rather than implying every small word is.
 SEARCH_KEYWORD_MODE_COPY = (
     "Keyword mode: the optional search extras aren't installed, so automatic "
     "search finds Library passages that contain every word of your message "
-    '(small words like "the" aside), not ones that only mean the same thing. '
+    '(small words like "the" are skipped, but contractions like "what\'s" are '
+    "not), not ones that only mean the same thing. "
     "A message searched by keyword because the extras are missing is marked "
     '"keyword search".'
 )

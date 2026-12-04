@@ -84,7 +84,8 @@ To change one existing conversation, use the Console's Library chip.
 Without the optional search extras (`tldw_chatbook[embeddings_rag]`) the
 card's first line adds that **Automatic retrieval** uses keyword search: it
 finds passages that contain every word of the message (small words like "the"
-aside), not ones that only mean the same thing. In the Console, a turn
+are skipped, but contractions like "what's" are not), not ones that only mean
+the same thing. In the Console, a turn
 searched by keyword because the extras are missing is marked "keyword search";
 a BM25 Only profile searches by keyword anyway and its turns carry no mark.
 

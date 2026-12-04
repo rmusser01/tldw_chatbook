@@ -327,3 +327,58 @@ def test_an_unresolved_model_line_without_the_extras_keeps_the_qualifier() -> No
     assert rag_state.embedding_model_line(None) == (
         f"Embedding model: see {rag_state.SEARCH_SETTINGS_PATH}."
     )
+
+
+# -- Review r2 V2-F3: the matching rule the copy states, contractions included --
+
+
+@pytest.mark.asyncio
+async def test_the_copy_says_contractions_are_not_skipped_because_the_search_needs_them(
+    tmp_path,
+) -> None:
+    """The setup line and the Settings sentence said a passage must contain
+    "every word of your message (small words like "the" aside)". That holds
+    for the listed function words, but a contraction is never dropped: FTS5
+    reads "What's" as "what" followed by "s", so the word must be in the
+    passage. The copy states it, and this pins the copy to the real rule.
+
+    Real FTS5 over a real note, through the keyword seams' own control flow
+    (``_rows_with_prefix_fallback``: the strict AND, then the prefix rescue
+    that drops function words). If the rescue ever drops contractions
+    (TASK-34100.35.3), the second assertion fails and the copy must change
+    with it."""
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.Library.library_local_rag_search_service import (
+        _rows_with_prefix_fallback,
+    )
+    from tldw_chatbook.UI.Screens.settings_library_rag_defaults import (
+        CONSOLE_AUTOMATIC_KEYWORD_COPY,
+    )
+
+    db = CharactersRAGDB(tmp_path / "keyword-contractions.sqlite", "task34100-35-r2")
+    db.add_note(
+        title="Lighthouse code word",
+        content="The lighthouse code word is TANGERINE-47.",
+    )
+
+    async def run_match(expression: str) -> list:
+        return list(
+            db.execute_query(
+                "SELECT n.id FROM notes_fts f JOIN notes n ON n.rowid = f.rowid "
+                "WHERE notes_fts MATCH ?",
+                (expression,),
+            ).fetchall()
+        )
+
+    async def found(query: str) -> int:
+        return len(await _rows_with_prefix_fallback(query, run_match))
+
+    # "what", "is" and "the" are small words the rescue drops...
+    assert await found("What is the lighthouse code word?") == 1
+    # ...but "what's" is not, with a straight or a curly apostrophe.
+    assert await found("What's the lighthouse code word?") == 0
+    assert await found("What’s the lighthouse code word?") == 0
+
+    for copy in (rag_state.SEARCH_KEYWORD_MODE_COPY, CONSOLE_AUTOMATIC_KEYWORD_COPY):
+        assert 'small words like "the" are skipped' in copy
+        assert "contractions like \"what's\" are not" in copy
