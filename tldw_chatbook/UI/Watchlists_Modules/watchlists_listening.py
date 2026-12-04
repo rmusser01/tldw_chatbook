@@ -11,6 +11,7 @@ from textual.css.query import NoMatches
 from textual.widgets import Button, Input, Static, TextArea
 
 from ...Subscriptions.article_listening_lease import ListeningBusy
+from ...Subscriptions.article_listening_models import ListeningConflict
 from ...Subscriptions.watchlist_normalizers import normalize_watchlist_item
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from .artifacts_pane import (
@@ -229,9 +230,24 @@ class WatchlistsListening:
                 and self.screen.runtime_backend == "local"
                 and view_is_current()
             ):
-                await service.listen(
-                    item_id, runtime_backend="local", expected_revision=revision
-                )
+                try:
+                    await service.listen(
+                        item_id, runtime_backend="local", expected_revision=revision
+                    )
+                except SQLiteError:
+                    self.screen.app_instance.notify(
+                        listening_reason("article_audio_database_unavailable"),
+                        severity="warning",
+                        markup=False,
+                    )
+                    return
+                except (ListeningConflict, ListeningBusy, ValueError, OSError) as error:
+                    self.screen.app_instance.notify(
+                        listening_reason(error.args[0] if error.args else None),
+                        severity="warning",
+                        markup=False,
+                    )
+                    return
                 if self._active() and self.service is service:
                     self._preview_key = None
                     self.refresh()
@@ -322,7 +338,10 @@ class WatchlistsListening:
         self._refresh_brief(service, snapshot, host)
 
     async def _probe_output(self, service: ArticleListeningService) -> None:
-        issue = await output_issue()
+        try:
+            issue = await output_issue()
+        except (ListeningConflict, ListeningBusy, ValueError, OSError, SQLiteError):
+            issue = listening_reason("article_audio_unavailable")
         if self.service is service and self.screen.is_attached:
             self._issue = issue
             self.refresh()

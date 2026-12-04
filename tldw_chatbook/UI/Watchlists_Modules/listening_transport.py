@@ -148,7 +148,7 @@ async def run_transport(
             severity="warning",
             markup=False,
         )
-    except (ListeningConflict, ListeningBusy, OSError) as error:
+    except (ListeningConflict, ListeningBusy, ValueError, OSError) as error:
         app.notify(
             listening_reason(error.args[0] if error.args else None),
             severity="warning",
