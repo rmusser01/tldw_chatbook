@@ -1231,11 +1231,15 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-42857 (owner rule 2026-10-04: raise by the change's own
     # lines): +7, the v89->v90 step indexing provider-call chains by run_id, and
     # its dispatch row. Dev's 22,891 + 7 = 22,898, exact measurement.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22898,
+    # Measured 2026-12-03. Ranked summaries and owner-scoped searches in
+    # #3871 (763d38786c) added 18 lines on dev, from 22898 to 22916.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22916,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4006,
+    # Measured 2026-12-03. The bounded SQLite history read in #3918
+    # (bacc7da38f) added 71 lines on dev, from 4006 to 4077.
+    "tldw_chatbook/DB/AgentRuns_DB.py": 4077,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1887,8 +1891,11 @@ _BUDGETS: dict[str, int] = {
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-11-19, rebased onto dev a6df4d8d48: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5220,
-    "tldw_chatbook/Personal_Context/repository.py": 4997,
+    # Measured 2026-12-03. Tracking per-file Notes refusals in #3886
+    # (8956fe8f12) added 33 lines on dev, from 5220 to 5253.
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5253,
+    # Shared snapshot decoding in #3919 reduced the pin to 4990 on 2026-12-03.
+    "tldw_chatbook/Personal_Context/repository.py": 4990,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040
     # fix rounds 2 and 3, 4968 -> 5138 (+170) -- a clip handed to the default
     # app is kept for the hand-off bound instead of deleted on Stop (the
