@@ -68,6 +68,13 @@ files, and each completed export has its own path.
 
 ## Backends
 
+Meetings and local ingestion resolve the SpeechBrain diarization loader
+directory under the active user's `models/diarization/speechbrain` directory.
+Both use the exact model source to identify its workspace. SpeechBrain retains
+its native shared download-cache configuration and links fetched assets into
+that workspace. Starting the app in a different directory reuses the same
+workspace.
+
 | Backend | Transport | Notes |
 | --- | --- | --- |
 | audio.cpp (native adapter) | HTTP; external URL or managed child process | managed mode launches/supervises one process; transient HTTP statuses retried once; PCM16 WAV bodies validated |
