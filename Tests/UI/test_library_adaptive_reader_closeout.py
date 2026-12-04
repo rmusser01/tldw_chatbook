@@ -2034,6 +2034,15 @@ async def _open_the_list_beside_the_open_item(
     def layout():
         return operator.attrgetter(layout_name)(screen)
 
+    async def click_items_grip(grip: Button) -> None:
+        # Textual ignores repeat clicks while the previous press is active.
+        await _wait_for_condition(
+            pilot,
+            lambda: not grip.has_class("-active"),
+            message="the Items grip did not finish its previous press",
+        )
+        assert await pilot.click(grip), "the click did not hit the Items grip"
+
     for width in widths:
         await pilot.resize_terminal(width, 30)
 
@@ -2054,7 +2063,7 @@ async def _open_the_list_beside_the_open_item(
         await pilot.pause()
         shell = screen.query_one(selector)
         if layout().items_open:
-            await pilot.click(shell.items_grip)
+            await click_items_grip(shell.items_grip)
             await _wait_for_condition(
                 pilot,
                 lambda: not layout().items_open and shell.work.display,
@@ -2082,7 +2091,7 @@ async def _open_the_list_beside_the_open_item(
         reading = painted_reading_target()
         screen.set_focus(reading)
         await pilot.pause()
-        await pilot.click(shell.items_grip)
+        await click_items_grip(shell.items_grip)
         await _wait_for_condition(
             pilot,
             lambda: layout().items_open and shell.items.display,
@@ -2103,7 +2112,7 @@ async def _open_the_list_beside_the_open_item(
         focused = screen.focused
         assert focused is not None and _work_cells(focused) > 0, (width, focused)
 
-        await pilot.click(shell.items_grip)
+        await click_items_grip(shell.items_grip)
         await _wait_for_condition(
             pilot,
             lambda: (
