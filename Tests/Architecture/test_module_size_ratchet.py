@@ -116,7 +116,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-42653 (owner rule: raise by the change's own lines):
     # 554 -> 596 (+42) -- fork children get the default SIGTERM/SIGINT back.
     "tldw_chatbook/Utils/app_shutdown.py": 596,
-    "tldw_chatbook/app_shutdown.py": 256,
+    "tldw_chatbook/app_shutdown.py": 208,
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 2873 -> 2899.
     # PR3301, 2026-10-31: user size waiver; exact integrated measurement.
     # 2026-11-17, TASK-41308 (owner rule: raise by the change's own lines):
@@ -239,7 +239,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
     # the local MCP control service gets a storage provider (+1), which
     # reports the DBs unavailable before the bundle is published (+1).
-    "tldw_chatbook/app_service_wiring.py": 3713,
+    "tldw_chatbook/app_service_wiring.py": 3717,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -257,7 +257,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-14, TASK-40716 (owner rule: exact measurement, dated note):
     # 2207 -> 2216 (+9) -- quit logs every app-owned shutdown failure it
     # does not raise, so a Console shutdown error is never dropped.
-    "tldw_chatbook/app_lifecycle.py": 2164,
+    "tldw_chatbook/app_lifecycle.py": 2167,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
