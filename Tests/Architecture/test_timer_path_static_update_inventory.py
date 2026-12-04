@@ -1657,6 +1657,14 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "HomeScreen",
             "_home_auto_refresh_tick",
         ),
+        # Controlled audio output confirmation modal request-liveness poll
+        # (TASK-41034); dismisses if superseded, no `.update(` reachable.
+        (
+            "set_interval",
+            "tldw_chatbook/UI/audio_output_admission.py",
+            "_PlaybackConfirmation",
+            "_check_request",
+        ),
         # Meetings screen: the 5 Hz level/clock tick and the 1 Hz enrollment
         # countdown. The clock and countdown writes are equality-gated
         # (TASK-35028); the other two writes are one-shot/equality-gated.
