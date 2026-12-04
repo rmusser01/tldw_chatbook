@@ -388,8 +388,28 @@ async def _pick(
     )
     await pilot.press("down", "enter")
     await _wait(pilot, lambda: host.screen is screen, "the picker to choose")
-    await _wait(pilot, lambda: len(outcomes) > ran, f"{what!r}'s mutation to run")
-    return outcomes[-1]
+    # Dispatch has a short UI deadline. Reconciliation can still be opening
+    # SQLite readers after the move commits, so join this action's worker.
+    def running_mutation():
+        return next(
+            (
+                worker for worker in screen.workers
+                if worker.node is screen
+                and worker.group == "library_note_mutation"
+                and worker.is_running
+            ),
+            None,
+        )
+
+    await _wait(
+        pilot,
+        lambda: len(outcomes) > ran or running_mutation(),
+        f"{what!r}'s mutation to start",
+    )
+    if mutation := running_mutation():
+        await mutation.wait()
+    assert len(outcomes) == ran + 1
+    return outcomes[ran]
 
 
 def _painted_text_of(host, widget) -> str:
@@ -542,6 +562,7 @@ def _schedule_conflict_refresh_expiry(
     if order is None:
         return deliveries
 
+    page_ready = asyncio.Event()
     release_page = asyncio.Event()
     partial_page = order in {"partial-page", "prune-gap"}
     if partial_page:
@@ -549,9 +570,13 @@ def _schedule_conflict_refresh_expiry(
         page_placements = service.page_note_placements
 
         async def hold_recipes(**kwargs):
+            page = await page_placements(**kwargs)
             if kwargs["parent_id"] == recipes:
+                # Start the forced expiry once SQLite has produced its page.
+                # Only its delivery belongs to this repaint ordering.
+                page_ready.set()
                 await release_page.wait()
-            return await page_placements(**kwargs)
+            return page
 
         monkeypatch.setattr(service, "page_note_placements", hold_recipes)
         sync_tree = screen._sync_library_notes_tree_canvas_if_present
@@ -602,7 +627,10 @@ def _schedule_conflict_refresh_expiry(
             if (
                 not rows
                 or library_screen_module._library_entry_target_replaced(rows.first())
-                or (partial_page and not rows.first().region.area)
+                or (
+                    partial_page
+                    and (not page_ready.is_set() or not rows.first().region.area)
+                )
                 or folder is None
                 or folder.folder_version != refreshed_version
             ):
@@ -846,6 +874,13 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             True,
             UPDATED,
         ), outcomes
+
+        with sqlite3.connect(tmp_path / "notes.sqlite3") as connection:
+            stored = connection.execute(
+                "SELECT parent_id, version FROM note_folders WHERE id = ?",
+                (recipes,),
+            ).fetchone()
+        assert stored == (seeded.folder_ids["Research"], loaded_version + 2)
 
 
 async def test_new_note_keeps_focus_after_a_targeted_notes_refresh(tmp_path) -> None:
