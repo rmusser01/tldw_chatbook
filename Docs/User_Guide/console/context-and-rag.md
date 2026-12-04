@@ -1150,9 +1150,10 @@ RAG profile ([Settings ▸ RAG](../settings/rag.md)):
   does: "lighthouse code word" finds a note that "Tell me the lighthouse code
   word please" misses. The turn's line says **keyword
   search** (below); a BM25 Only turn has no such mark. This fallback is
-  the Console's automatic search only; Library ▸ Search / RAG in RAG mode still
-  reports RAG unavailable without the extras. With the extras installed nothing
-  changes: if the service fails to start, the send still pauses.
+  the Console's automatic search only. Without the extras, the Console's own
+  **Search Library** (the Live work sources card, above) and Library ▸ Search /
+  RAG in RAG mode still report RAG unavailable. With the extras installed
+  nothing changes: if the service fails to start, the send still pauses.
 
 Successful evidence is staged and then consumed by that send. **Zero results**
 is a completed retrieval, so the send continues without evidence.
