@@ -1789,19 +1789,7 @@ class LibraryMediaController:
             != (geometry.size, geometry.virtual_size, geometry.container_size)
         ):
             return False
-        last_outcome = self._library_media_last_settlement_outcome
-        if (
-            last_outcome is not None
-            and last_outcome[0] == request.request_id
-            and last_outcome[2] == geometry.revision
-        ):
-            return True
-        last_exact = self._library_media_last_exact_settlement
-        if (
-            last_exact is not None
-            and last_exact[0].request_id == request.request_id
-            and last_exact[1] >= geometry.revision
-        ):
+        if self._media_state.has_return_outcome(request.request_id, geometry.revision):
             return True
         desired = request.receipt.scroll_offset
         if desired is None:
@@ -1845,34 +1833,24 @@ class LibraryMediaController:
         ):
             return
         request = self._library_media_return_settlement
+        if request is not None and request.request_id != request_id:
+            return
+        receipt = self._library_pending_list_entry_media_return
         if request is None:
-            ownership = self._media_state.successful_focus_ownership
-            receipt = self._library_pending_list_entry_media_return
+            row_return = self._media_state.settled_row_return(receipt, outer_generation)
             if (
-                ownership is not None
-                and ownership.outer_generation == outer_generation
-                and receipt is not None
-                and ownership.request.receipt is receipt
-                and receipt.final_focus_policy == "row"
+                row_return is not None
                 and self.focused is None
                 and any(
                     canvas.has_pending_recompose_callback
                     for canvas in self.query("#library-media-canvas")
                 )
             ):
-                # A queued repaint cleared a row the return already focused.
-                # Its geometry window is over. Keep only its row identity so
-                # the new page can land on that row or its first survivor.
-                self._arm_library_list_entry_focus(
-                    media_return=dataclasses.replace(receipt, scroll_offset=None)
-                )
+                self._arm_library_list_entry_focus(media_return=row_return)
             else:
                 self._disarm_library_list_entry_focus()
             return
-        if request.request_id != request_id:
-            return
         tree = self._library_media_settlement_tree()
-        receipt = self._library_pending_list_entry_media_return
         if (
             tree is None
             or receipt is None
