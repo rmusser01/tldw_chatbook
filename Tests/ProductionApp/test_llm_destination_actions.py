@@ -7,17 +7,17 @@ import io
 import logging
 import os
 import subprocess
-import sys
 import textwrap
 import threading
 import time
 from pathlib import Path
-from types import ModuleType
+from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button, Input, RichLog, TextArea
 
 import tldw_chatbook.app as app_module
+from Tests.private_profile import private_profile_test
 from Tests.app_module_patches import set_app_global
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Constants import TAB_LLM
@@ -978,6 +978,7 @@ def _rich_log_text(log: RichLog) -> str:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_lifecycle_generations_survive_window_replacement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1240,6 +1241,7 @@ async def test_production_llm_lifecycle_generations_survive_window_replacement(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_async_results_require_current_owner_and_generation(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1425,7 +1427,9 @@ async def test_production_llm_async_results_require_current_owner_and_generation
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_transformers_browse_and_list_preserve_provider_cache_and_selected_root(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -1436,20 +1440,9 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
             return False
         return real_get_cli_setting(section, key, default)
 
-    class Picker:
-        def __init__(self, *, location: str, select_dirs: bool, title: str) -> None:
-            self.location = location
-            self.select_dirs = select_dirs
-            self.title = title
+    from tldw_chatbook.Third_Party.textual_fspicker import SelectDirectory
 
     set_app_global(monkeypatch, "get_cli_setting", get_cli_setting_without_splash)
-    picker_module = ModuleType("textual_fspicker")
-    picker_module.FileOpen = Picker
-    monkeypatch.setitem(
-        sys.modules,
-        "textual_fspicker",
-        picker_module,
-    )
     app = TldwCli()
     app.app_config["_first_run"] = False
     app.app_config.setdefault("first_run", {})["setup_completed"] = True
@@ -1462,9 +1455,12 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
             await pilot.click("#lab-models-row-transformers")
             await pilot.pause()
 
-            pushed: list[tuple[Picker, object]] = []
+            pushed: list = []
+            push = app.push_screen
 
             async def capture_picker(picker, callback=None):
+                assert isinstance(picker, SelectDirectory)
+                await push(picker)
                 pushed.append((picker, callback))
 
             monkeypatch.setattr(app, "push_screen", capture_picker)
@@ -1475,14 +1471,12 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
 
             cache_root = tmp_path / "provider-cache" / "hub"
             cache_root.mkdir(parents=True)
-            assert transformers_events.hf_constants is not None
             monkeypatch.setattr(
-                transformers_events.hf_constants,
-                "HF_HUB_CACHE",
-                str(cache_root),
+                transformers_events, "hf_constants", SimpleNamespace(HF_HUB_CACHE=str(cache_root))
             )
             await window.on_button_pressed(Button.Pressed(browse_button))
-            assert pushed[-1][0].location == str(cache_root)
+            assert app.screen.query_one("#path_input", Input).value == str(cache_root)
+            await app.pop_screen()
 
             cache_parent = tmp_path / "existing-cache-parent"
             cache_parent.mkdir()
@@ -1493,7 +1487,8 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
                 str(missing_cache),
             )
             await window.on_button_pressed(Button.Pressed(browse_button))
-            assert pushed[-1][0].location == str(cache_parent)
+            assert app.screen.query_one("#path_input", Input).value == str(cache_parent)
+            await app.pop_screen()
 
             missing_cache = tmp_path / "missing-cache-parent" / "hub"
             monkeypatch.setattr(
@@ -1503,7 +1498,8 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
             )
             await window.on_button_pressed(Button.Pressed(browse_button))
             picker, callback = pushed[-1]
-            assert picker.location == str(Path.home())
+            assert picker.query_one("#path_input", Input).value == str(Path.home())
+            await app.pop_screen()
             assert callable(callback)
 
             selected_root = tmp_path / "arbitrary-external-transformers-root"
@@ -1571,6 +1567,7 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_duplicate_starts_are_reserved_for_every_provider(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1670,6 +1667,7 @@ async def test_production_llm_duplicate_starts_are_reserved_for_every_provider(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_destination_owns_navigation_actions_and_recovery(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

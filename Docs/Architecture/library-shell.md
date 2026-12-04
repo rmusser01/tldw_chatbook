@@ -30,6 +30,11 @@ are absent or still describe the older widget set. Settled canvases retain the
 in-place patch path. This keeps the current generation/route completion fence
 intact when onboarding refreshes the retained landing during snapshot rendering.
 
+After a folder conflict in Notes, Refresh asks the screen to focus the first
+reloaded note. The screen records that intent before replacing the canvas. A
+whole-screen repaint preserves it, and a user's keystroke or click during the
+reload takes precedence.
+
 ## Notes-sync preparation
 
 Library construction reuses an already-built Notes-sync owner without invoking

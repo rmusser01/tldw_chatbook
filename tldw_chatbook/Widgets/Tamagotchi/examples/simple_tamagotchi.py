@@ -12,13 +12,13 @@ from textual.widgets import Header, Footer, Button, Static, Label
 from textual.binding import Binding
 from textual import on
 
-# Import from parent directory
-import sys
-from pathlib import Path
+if not __package__:
+    import sys
+    from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from Tamagotchi import (
+from tldw_chatbook.Widgets.Tamagotchi import (
     Tamagotchi,
     CompactTamagotchi,
     TamagotchiInteraction,
