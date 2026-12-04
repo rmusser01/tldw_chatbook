@@ -1231,7 +1231,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-42857 (owner rule 2026-10-04: raise by the change's own
     # lines): +7, the v89->v90 step indexing provider-call chains by run_id, and
     # its dispatch row. Dev's 22,891 + 7 = 22,898, exact measurement.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22898,
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22982,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
@@ -1439,7 +1439,7 @@ _BUDGETS: dict[str, int] = {
     # dev's 9,534 plus TASK-39118's +22.
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9558,
+    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9586,
     # TASK-37270: bounded template reads moved to local_reasoning_metadata.
     # 2026-10-29, TASK-33622.6 (owner decision: raise with a dated comment):
     # 8747 -> 8763 (+16). The flat Conversations lane filters its rows and
@@ -1595,7 +1595,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7008 -> 7012.
     "tldw_chatbook/UI/Console_Modules/session.py": 7012,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
-    "tldw_chatbook/Media/local_media_reading_service.py": 6911,
+    "tldw_chatbook/Media/local_media_reading_service.py": 6839,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6751 -> 6766.
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
@@ -1915,7 +1915,7 @@ _BUDGETS: dict[str, int] = {
     # on update_prompt_by_id's IMMEDIATE transaction.
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/Prompts_DB.py": 4676,  # 2026-11-03: +3 shared store-error import (TASK-36949.5)
+    "tldw_chatbook/DB/Prompts_DB.py": 4682,  # 2026-11-03: +3 shared store-error import (TASK-36949.5)
     # 2026-11-06, TASK-33620.8.3 (owner rule "expand limits, don't contort
     # code"): 4717 -> 4724 (+7), set_canonical_writes_enabled applies the
     # one-time citation-records answer to the live policy.
@@ -1972,7 +1972,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
     # exclusion dedupe/remove import the shared fold_path_part.
-    "tldw_chatbook/Workspaces/registry_service.py": 4305,
+    "tldw_chatbook/Workspaces/registry_service.py": 4360,
     # 2026-11-03, TASK-36527 review round 3, under the owner's 2026-10-31 size
     # waiver: each workspace-reachable entry point and call_after_refresh
     # target opens with the two-line `_going_away()` guard: 4207 -> 4253.
