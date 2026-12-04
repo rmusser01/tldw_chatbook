@@ -66,13 +66,20 @@ from tldw_chatbook.Utils.input_validation import (
 # ``tldw_chatbook.Chat.approval_constants``.
 from tldw_chatbook.Chat.approval_constants import TOOL_DESCRIPTION_CAPTURE_CAP  # noqa: F401
 
-# The formatting helpers live in the Textual-free ``Chat.approval_formatting``
-# (TASK-36944.3).
-from tldw_chatbook.Chat.approval_formatting import (
+# The formatting helpers moved to the Textual-free ``Chat.approval_formatting``
+# (TASK-36944.3); re-exported under their old names for existing importers.
+# Drop a name here once nothing imports it from this module.
+from tldw_chatbook.Chat.approval_formatting import (  # noqa: F401
     CONTEXT_LABEL,
+    RATIONALE_DISPLAY_CAP,
     SUMMARY_LABEL,
+    _is_destination_key,
+    _snake_case,
+    _summarize_arguments,
     _summarize_row_arguments,
     format_context_line,
+    summarize_arguments,
+    summarize_row_arguments,
 )
 
 _APPROVE_ONCE_LABEL = "Allow once"

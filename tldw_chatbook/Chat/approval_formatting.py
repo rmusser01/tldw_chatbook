@@ -2,7 +2,7 @@
 
 Argument summarising/redaction and advisory-line clipping, shared by the
 approval card widget and ``permission_summary_service``. Kept free of any
-widget import so non-UI modules can use it; the widget imports the names it uses.
+widget import so non-UI modules can use it; the widget re-exports the names.
 """
 
 from __future__ import annotations
@@ -206,7 +206,8 @@ def summarize_row_arguments(entry: Mapping[str, Any]) -> str:
     return "\n".join(unique)
 
 
-# Historical underscore names, kept for the widget and the existing suites.
+# Historical underscore names, kept for the widget and the existing suites,
+# which import them (directly or via chat_approval_card's re-exports).
 _summarize_arguments = summarize_arguments
 _summarize_row_arguments = summarize_row_arguments
 
