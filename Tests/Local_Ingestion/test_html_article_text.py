@@ -265,8 +265,8 @@ PROSE_CTA_PAGE = (
     + f"<p>{SHORT_CALL_TO_ACTION}</p><p>Everything else is optional.</p>"
     "</main></body></html>"
 )
-# Final review M1: a <header> inside a <section> holds that section's
-# heading -- section-level, not page chrome.
+# Final review M1: a <header> inside one of several sibling <section>s holds
+# that section's heading -- section-level, not page chrome.
 SECTION_TEXT = (
     "Methods first: each participant reviewed forty cards a day for six weeks "
     "on a fixed schedule.",
@@ -288,6 +288,35 @@ ARTICLE_HEADER_STORY_PAGE = (
     "<article><header><h1>Story</h1><p class=byline>By A. Reporter</p></header>"
     "<p>The body of the story is long enough to read as an article, and it "
     f"follows the byline.</p><p>{LEAD}</p></article></body></html>"
+)
+# Final review round 2, N-1: a theme wraps the whole page -- site header,
+# content and site footer -- in one <section>. That section is a page
+# wrapper, not a content division, so its header and footer stay chrome.
+WRAPPER_CHROME = ("SiteBrand", "NavArchive", "Tagline of the site", "Copyright SiteBrand")
+WRAPPER_TEXT = (
+    "Recall improves when each review is spaced out, because a little forgetting "
+    "makes the next retrieval do more work."
+)
+
+
+def _section_wrapped_page(content: str) -> str:
+    return (
+        "<!doctype html><html><head><title>Post title | SiteBrand</title></head><body>"
+        "<section class='page'><header class='site-header'><a href='/'>SiteBrand</a>"
+        "<nav><a href='/a'>NavArchive</a></nav><p>Tagline of the site</p></header>"
+        f"{content}<footer><p>Copyright SiteBrand 2026</p></footer></section>"
+        "</body></html>"
+    )
+
+
+# Short, as in the review's probe: trafilatura's wild-text pass then reads the
+# unpruned wrapper header ("Tagline of the site") even with <main> present.
+_WRAPPED_CONTENT = f"<h1>Post title</h1><p>{WRAPPER_TEXT}</p>"
+SECTION_WRAPPED_MAIN_PAGE = _section_wrapped_page(f"<main>{_WRAPPED_CONTENT}</main>")
+SECTION_WRAPPED_PLAIN_PAGE = _section_wrapped_page(_WRAPPED_CONTENT)
+# Long enough that trafilatura reads <main> without its short-page passes.
+SECTION_WRAPPED_LONG_MAIN_PAGE = _section_wrapped_page(
+    f"<main>{_WRAPPED_CONTENT}<p>{LEAD}</p></main>"
 )
 
 
@@ -727,10 +756,11 @@ def test_the_boilerplate_filter_drops_only_short_standalone_lines(line, dropped)
 
 
 def test_a_section_header_keeps_its_heading(extractor, tmp_path):
-    """Final review M1: a ``<header>``/``<footer>`` inside a ``<section>``
-    belongs to that section, not the page; the built-in reader dropped both
-    headings (and the section's footer). Page-level header and footer still
-    go. The ``fallback`` arm is the PR-CI pin."""
+    """Final review M1: a ``<header>``/``<footer>`` inside one of several
+    sibling ``<section>``s belongs to that section, not the page; the
+    built-in reader dropped both headings (and the section's footer).
+    Page-level header and footer still go. The ``fallback`` arm is the PR-CI
+    pin."""
     source = tmp_path / "study.html"
     source.write_text(SECTION_HEADER_PAGE, encoding="utf-8")
 
@@ -778,3 +808,41 @@ def test_a_placeholder_title_does_not_hide_the_h1(extractor, placeholder):
     )
 
     assert html_article_text.extract_html_article(page).title == HEADING
+
+
+@pytest.mark.parametrize(
+    ("page", "trafilatura_keeps_the_h1"),
+    [
+        (SECTION_WRAPPED_MAIN_PAGE, False),
+        (SECTION_WRAPPED_PLAIN_PAGE, False),
+        (SECTION_WRAPPED_LONG_MAIN_PAGE, True),
+    ],
+    ids=["with-main", "without-main", "with-main-long"],
+)
+def test_a_page_wrapping_section_does_not_exempt_the_site_chrome(
+    extractor, tmp_path, page, trafilatura_keeps_the_h1
+):
+    """Final review round 2, N-1: the M1 fix let ANY ``<section>`` ancestor
+    exempt a header/footer, so a theme that wraps the whole page in one
+    ``<section>`` leaked its site header and footer (and trafilatura lost
+    the ``<main>`` h1). Only a content division -- a section with a sibling
+    section and no ``<main>``/``<article>`` inside -- keeps its own header
+    and footer. The ``fallback`` arm is the PR-CI pin; the ``trafilatura``
+    arm is LOCAL EVIDENCE."""
+    source = tmp_path / "post.html"
+    source.write_text(page, encoding="utf-8")
+
+    content = parse_local_file_for_ingest(str(source), {})["content"]
+
+    for chrome in WRAPPER_CHROME:
+        assert chrome not in content, (chrome, content)
+    assert content.count(WRAPPER_TEXT) == 1, content
+    headings = [line for line in content.splitlines() if "Post title" in line]
+    if extractor == "fallback" or trafilatura_keeps_the_h1:
+        assert headings == ["# Post title"], content
+    else:
+        # trafilatura 2.0 drops this h1 on its own: on the short page with
+        # the wrapper header pruned (its output is the same under the
+        # ca4bfd7b9c prune), and on any page with no <main>/<article>.
+        assert headings == [], content
+

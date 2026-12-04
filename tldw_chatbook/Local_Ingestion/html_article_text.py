@@ -45,16 +45,23 @@ _FORM_CONTROL_TAGS: tuple[str, ...] = (
     "datalist",
 )
 #: Page chrome only at PAGE level: an article's own ``<header>`` holds its
-#: heading and byline, a ``<section>``'s holds that section's heading, and
-#: their own ``<footer>`` belongs to them. A header or footer inside any of
-#: these is kept; ``nav`` and ``aside`` go wherever they are.
+#: heading and byline, and its own ``<footer>`` belongs to it; so do a
+#: content division's -- a ``<section>`` with a sibling ``<section>`` and no
+#: ``<main>``/``<article>`` inside (TASK-34000.33 final review M1). A lone
+#: section, or one holding the main content, may be a theme's page wrapper
+#: around the site header and footer, so it exempts nothing (round 2,
+#: N-1). ``nav`` and ``aside`` go wherever they are.
 _PAGE_LEVEL_TAGS: tuple[str, ...] = ("header", "footer")
-_SECTIONING_ANCESTORS: tuple[str, ...] = ("article", "main", "section")
-_NOT_INSIDE_A_SECTION = " or ".join(f"ancestor::{tag}" for tag in _SECTIONING_ANCESTORS)
+_CONTENT_ANCESTORS: tuple[str, ...] = ("article", "main")
+_INSIDE_OWNED_SCOPE = (
+    "ancestor::article or ancestor::main or "
+    "ancestor::section[not(.//main or .//article)]"
+    "[preceding-sibling::section or following-sibling::section]"
+)
 _PRUNE_XPATHS: tuple[str, ...] = (
     "//nav",
     "//aside",
-    *(f"//{tag}[not({_NOT_INSIDE_A_SECTION})]" for tag in _PAGE_LEVEL_TAGS),
+    *(f"//{tag}[not({_INSIDE_OWNED_SCOPE})]" for tag in _PAGE_LEVEL_TAGS),
 )
 #: Whitespace and Markdown markup, stripped from a block AND from the page's
 #: visible text before they are compared (``drop_repeated_blocks``).
@@ -366,8 +373,23 @@ def _drop_page_chrome(soup: Any) -> None:
     for form in soup.find_all("form"):
         form.unwrap()
     for tag in soup.find_all(list(_PAGE_LEVEL_TAGS)):
-        if not tag.decomposed and tag.find_parent(list(_SECTIONING_ANCESTORS)) is None:
+        if not tag.decomposed and not _inside_owned_scope(tag):
             tag.decompose()
+
+
+def _inside_owned_scope(tag: Any) -> bool:
+    """``_INSIDE_OWNED_SCOPE`` for BeautifulSoup: the header or footer
+    belongs to an article, the main content, or a content-division section."""
+    if tag.find_parent(list(_CONTENT_ANCESTORS)) is not None:
+        return True
+    return any(
+        section.find(list(_CONTENT_ANCESTORS)) is None
+        and (
+            section.find_previous_sibling("section") is not None
+            or section.find_next_sibling("section") is not None
+        )
+        for section in tag.find_parents("section")
+    )
 
 
 def _trafilatura_article(
