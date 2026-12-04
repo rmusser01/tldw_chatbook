@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import pytest
-from pytest_timeout import _get_item_settings, get_env_settings
+from pytest_timeout import _get_item_settings, get_env_settings, is_debugging
 
 _CHILD_NODE = "TLDW_TEST_PRIVATE_PROFILE_NODE"
 _CHILD_STACKS = "TLDW_TEST_PRIVATE_PROFILE_STACKS"
@@ -463,3 +463,79 @@ def pytest_exception_interact(node, call, report):
     if settings.method == "signal" and threading.current_thread() is threading.main_thread():
         # Fire again every `timeout` seconds until the protocol's cancel.
         signal.setitimer(signal.ITIMER_REAL, settings.timeout, settings.timeout)
+
+
+#: How many of its own timeouts a test may run before its process is ended
+#: (TASK-41029). The SIGALRM failure repeats at each timeout, so this leaves it
+#: two tries and half a timeout for the second one's unwinding.
+_BACKSTOP_TIMEOUTS = 2.5
+
+
+def _end_the_hung_test(item: pytest.Item, settings, after: float) -> None:
+    """Last resort for a test its SIGALRM failures did not end (TASK-41029).
+
+    Runs on a timer thread, so it needs nothing from the blocked main thread.
+    It names the test, writes every thread's stack to the real stderr and ends
+    the process. Under xdist the controller then reports the item as the one
+    its worker crashed on and starts another worker, instead of waiting on an
+    idle one for hours.
+
+    Args:
+        item: The test still running.
+        settings: Its pytest-timeout settings.
+        after: Seconds since its timeout was armed.
+    """
+    if not settings.disable_debugger_detection and is_debugging():
+        return
+    with contextlib.suppress(Exception):
+        capture = item.config.pluginmanager.getplugin("capturemanager")
+        if capture is not None:
+            capture.suspend_global_capture(in_=True)
+    text = (
+        f"\n+++ Timeout backstop: {item.nodeid} still running {after:.0f}s after "
+        f"its {settings.timeout:g}s timeout was armed; its SIGALRM failures did "
+        "not end it (TASK-41029)\n" + _stacks_text("at the timeout backstop")
+    )
+    with contextlib.suppress(OSError):
+        os.write(2, text.encode("utf-8", "replace"))
+    os._exit(1)
+
+
+@pytest.hookimpl(wrapper=True, optionalhook=True)
+def pytest_timeout_set_timer(item, settings):
+    """Repeat the SIGALRM failure, and back it with a thread (TASK-41029).
+
+    pytest-timeout's signal method raises its failure once, wherever the main
+    thread is. In an asyncio task that is not the test's, that task dies and
+    the test waits on; in code that waits again on its way out (a thread
+    pool's exit join), the wait goes on. Either way the test was then blocked
+    with no timer left, and an xdist worker sat idle for hours. The failure
+    now repeats every ``timeout`` seconds until pytest-timeout cancels it, and
+    a test still running after ``_BACKSTOP_TIMEOUTS`` of them is ended by
+    ``_end_the_hung_test``. The thread method ends the process itself at the
+    timeout and is left alone. It acts wherever this module is a plugin:
+    ``-p Tests.private_profile``, or an import into ``Tests/conftest.py`` like
+    ``pytest_exception_interact``'s. ``Tests/CI/test_pytest_timeout_rearm.py``
+    pins it.
+    """
+    armed = yield
+    if (
+        settings.method != "signal"
+        or threading.current_thread() is not threading.main_thread()
+    ):
+        return armed
+    signal.setitimer(signal.ITIMER_REAL, settings.timeout, settings.timeout)
+    after = settings.timeout * _BACKSTOP_TIMEOUTS
+    backstop = threading.Timer(after, _end_the_hung_test, (item, settings, after))
+    backstop.daemon = True
+    backstop.name = f"timeout backstop {item.nodeid}"
+    backstop.start()
+    cancel = getattr(item, "cancel_timeout", None)
+
+    def cancel_both():
+        backstop.cancel()
+        if cancel is not None:
+            cancel()
+
+    item.cancel_timeout = cancel_both
+    return armed
