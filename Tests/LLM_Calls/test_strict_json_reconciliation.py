@@ -56,7 +56,7 @@ def test_wire_and_storage_agree_on_a_duplicate_key_payload():
     assert hc._strict_json_loads(dup) is hc._JSON_DECODE_FAILED
 
     # Storage family (provider_continuation): rejected by raising.
-    from tldw_chatbook.Chat import provider_continuation as pc
+    from tldw_chatbook.Provider_Contract import provider_continuation as pc
 
     with pytest.raises(pc._InvalidContinuation):
         pc._strict_json_loads(dup)
@@ -67,7 +67,7 @@ def test_wire_and_storage_agree_on_a_valid_payload():
     valid = '{"expression": "2 + 2", "note": "ok"}'
 
     from tldw_chatbook.LLM_Calls import hosted_chat as hc
-    from tldw_chatbook.Chat import provider_continuation as pc
+    from tldw_chatbook.Provider_Contract import provider_continuation as pc
 
     decoded = strict_json_loads(valid)
     assert hc._strict_json_loads(valid) == decoded

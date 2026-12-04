@@ -22,7 +22,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 from tldw_chatbook.LLM_Calls.LLM_API_Calls import chat_with_mistral
 

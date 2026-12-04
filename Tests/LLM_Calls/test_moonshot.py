@@ -7,12 +7,12 @@ from collections.abc import Iterator
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatBadRequestError,
     ChatConfigurationError,
     ChatProviderError,
 )
-from tldw_chatbook.Chat.provider_continuation import parse_provider_continuation_json
+from tldw_chatbook.Provider_Contract.provider_continuation import parse_provider_continuation_json
 from tldw_chatbook.LLM_Calls.moonshot import (
     MoonshotFinishPolicy,
     MoonshotResolution,

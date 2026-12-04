@@ -18,7 +18,7 @@ from tldw_chatbook.Agents.fallback_chain import (
     is_credit_terminal,
     resolve_fallback_chain,
 )
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatAuthenticationError,
     ChatBadRequestError,
     ChatProviderError,

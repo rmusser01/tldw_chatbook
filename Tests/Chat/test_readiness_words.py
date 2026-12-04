@@ -25,7 +25,7 @@ from tldw_chatbook.Chat.console_session_settings import (
     readiness_words,
     verdict_readiness_words,
 )
-from tldw_chatbook.Chat.provider_endpoint_contract import (
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     canonical_connection_identity,
 )
 from tldw_chatbook.Chat.provider_test_evidence import (

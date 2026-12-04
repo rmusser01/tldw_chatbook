@@ -38,7 +38,7 @@ from tldw_chatbook.Agents.agent_models import (
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationRound,
     ProviderContinuationCheckpoint,

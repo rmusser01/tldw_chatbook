@@ -38,7 +38,7 @@ from tldw_chatbook.Chat.console_provider_support import (
 from tldw_chatbook.Chat.console_session_settings import settings_provider_catalog
 from tldw_chatbook.Chat.local_reasoning_metadata import read_local_reasoning_metadata
 from tldw_chatbook.Chat.provider_catalog import provider_display_name
-from tldw_chatbook.Chat.provider_endpoint_contract import resolve_provider_endpoint
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import resolve_provider_endpoint
 from tldw_chatbook.Chat.provider_readiness import (
     KEYLESS_PROVIDER_KEYS,
     get_provider_readiness,

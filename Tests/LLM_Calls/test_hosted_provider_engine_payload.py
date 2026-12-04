@@ -22,8 +22,8 @@ from dataclasses import replace
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract import ChatBadRequestError
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationResult,
     ContinuationRound,

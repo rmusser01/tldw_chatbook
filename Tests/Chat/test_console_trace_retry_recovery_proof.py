@@ -21,7 +21,7 @@ from Tests.Chat.test_console_trace_runtime import (
 from Tests.Chat.test_console_trace_runtime import (
     make_gateway as _gateway_fixture,
 )
-from tldw_chatbook.Chat.Chat_Deps import ChatAPIError, ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatAPIError, ChatProviderError
 from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderResolution,

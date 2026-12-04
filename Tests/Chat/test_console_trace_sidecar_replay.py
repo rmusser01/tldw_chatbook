@@ -23,12 +23,12 @@ from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
 from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
 from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRound,
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ThinkingEnvelope,
     parse_thinking_blocks_json,

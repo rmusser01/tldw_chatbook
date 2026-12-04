@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.LLM_Calls import hosted_provider_engine
 from tldw_chatbook.LLM_Calls.hosted_chat import HostedChatProtocolError
 from tldw_chatbook.LLM_Calls.hosted_chat_streaming import SSERecord

@@ -1081,7 +1081,7 @@ async def test_koboldcpp_root_and_prefix_root_list_where_switch_model_probes(
     Switch model probes. AC#2: for an endpoint the contract refuses, the line
     beside Discover names the contract's reason, and points at the native
     /api/v1/generate route koboldcpp's sends need."""
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         ConnectionProbeAvailability,
         connection_probe_availability,
         resolve_provider_endpoint,

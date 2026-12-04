@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.LLM_Calls.qwencloud import normalize_qwencloud_base_url
 from tldw_chatbook.LLM_Provider_Catalog import openai_compatible_model_discovery
 from tldw_chatbook.LLM_Provider_Catalog.model_discovery_merge import (
@@ -438,7 +438,7 @@ def test_native_kobold_generate_lists_where_the_endpoint_contract_says(
     """TASK-35832, rewritten on purpose (was refused as native): koboldcpp's
     template endpoint lists at the URL Switch model probes, its root's
     /v1/models, which the endpoint contract names."""
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         resolve_provider_endpoint,
     )
 
@@ -457,7 +457,7 @@ def test_native_kobold_generate_lists_where_the_endpoint_contract_says(
 )
 def test_kobold_generate_the_endpoint_contract_refuses_is_not_eligible(endpoint):
     """TASK-35832 AC#3: an API suffix before the native route is ambiguous."""
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         resolve_provider_endpoint,
     )
 
@@ -490,7 +490,7 @@ def test_kobold_root_and_prefix_roots_list_where_switch_model_probes(
     """TASK-36380 AC#1, rewritten on purpose (TASK-35832 pinned the prefix
     roots refused): Switch model probes a koboldcpp root's or prefix root's
     /v1/models, and Discover lists from that same URL."""
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         ConnectionProbeAvailability,
         connection_probe_availability,
         resolve_provider_endpoint,
@@ -526,7 +526,7 @@ def test_kobold_root_and_prefix_roots_list_where_switch_model_probes(
 def test_kobold_discovery_lists_exactly_where_switch_model_probes(endpoint):
     """TASK-36380: one source of truth. koboldcpp's Discover models is
     eligible exactly when Switch model's probe is, at the contract's URL."""
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         ConnectionProbeAvailability,
         connection_probe_availability,
         resolve_provider_endpoint,
@@ -557,7 +557,7 @@ def test_kobold_shapes_discoverys_url_checks_refuse_stay_refused(endpoint):
     and refuse a non-final request tail, a double escape or an endpoint over
     2,000 characters, though Switch model probes them. None is a shape
     koboldcpp's native send uses; Settings shows its generic copy."""
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         ConnectionProbeAvailability,
         connection_probe_availability,
     )

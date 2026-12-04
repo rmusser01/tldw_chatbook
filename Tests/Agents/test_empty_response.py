@@ -184,7 +184,7 @@ def test_an_empty_turn_never_persists_a_final_continuation():
     it before persisting anything about it.
     """
     from tldw_chatbook.Agents.agent_models import ContinuationEventContext
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationRound,
         ProviderContinuationCheckpoint,
     )

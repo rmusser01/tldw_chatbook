@@ -40,7 +40,7 @@ from Tests.Chat.test_console_dispatch_recovery import _database, _insert, _start
 from tldw_chatbook.Agents.agent_models import FinalContinuation
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRound,
     ProviderContinuationCheckpoint,
     parse_provider_continuation_json,

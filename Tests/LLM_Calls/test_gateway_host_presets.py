@@ -26,7 +26,7 @@ from Tests.LLM_Calls.test_doc_derived_presets import (
     _replay,
     _resolution,
 )
-from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError, ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatBadRequestError, ChatProviderError
 from tldw_chatbook.LLM_Calls.hosted_chat import HostedChatProtocolError
 from tldw_chatbook.LLM_Calls.hosted_provider_engine import build_hosted_chat_payload
 from tldw_chatbook.provider_registry import RECORDS_BY_KEY

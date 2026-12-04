@@ -160,7 +160,7 @@ def test_private_owner_and_active_native_pair_are_indivisible():
         ReviewHistoryCheckpoint,
         project_verifier_history,
     )
-    from tldw_chatbook.Chat.provider_continuation import ContinuationOwnerGroup
+    from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationOwnerGroup
 
     private = _checkpoint(_pending_call("call"))
     owner = ContinuationOwnerGroup("owner", private, private.rounds)
@@ -216,7 +216,7 @@ def test_finished_reasoning_owner_is_not_removed_by_checkpoint():
         ReviewHistoryCheckpoint,
         project_verifier_history,
     )
-    from tldw_chatbook.Chat.provider_continuation import ContinuationOwnerGroup
+    from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationOwnerGroup
 
     private = _checkpoint(state="complete")
     owner = ContinuationOwnerGroup("owner", private, private.rounds)

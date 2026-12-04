@@ -265,7 +265,7 @@ async def test_thinking_setting_updates_mounted_console_without_altering_evidenc
         ConsoleHarness,
     )
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-    from tldw_chatbook.Chat.thinking_blocks import ThinkingEnvelope
+    from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingEnvelope
     from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
     from tldw_chatbook.Widgets.Console.console_assistant_turn import (
         ConsoleActivityDisclosure,

@@ -187,7 +187,7 @@ def test_only_a_setup_that_asks_carries_records():
 
 
 def _clear_provider_environment(monkeypatch) -> None:
-    from tldw_chatbook.Chat.provider_setup_facts import provider_setup_facts
+    from tldw_chatbook.Provider_Contract.provider_setup_facts import provider_setup_facts
 
     for provider_key in persistence_module._CANONICAL_PROVIDER_KEYS:
         env_var = provider_setup_facts(provider_key).env_var

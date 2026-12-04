@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 import tldw_chatbook.Chatbooks.chatbook_importer as importer_module
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     dump_provider_continuation_json,
     parse_provider_continuation_json,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_BLOCKS,
     MAX_THINKING_TEXT_BYTES,
     DisplayableThinkingBlock,

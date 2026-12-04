@@ -89,7 +89,17 @@ def test_old_ephemeral_origin_and_tool_catalog_paths_still_resolve():
     assert same is True
 
 
-# The package's modules, and the old Chat module each one used to be (TASK-36944.1).
+# The package's modules (TASK-36944.1).
+PROVIDER_CONTRACT_MODULES = (
+    "tldw_chatbook.Provider_Contract",
+    "tldw_chatbook.Provider_Contract.provider_continuation",
+    "tldw_chatbook.Provider_Contract.provider_endpoint_contract",
+    "tldw_chatbook.Provider_Contract.provider_setup_facts",
+    "tldw_chatbook.Provider_Contract.sampling_params",
+    "tldw_chatbook.Provider_Contract.thinking_blocks",
+)
+# The old Chat module each one used to be, for the aliases still kept. TASK-38723
+# deleted Chat.sampling_params; the rest keep test importers that open PRs change.
 PROVIDER_CONTRACT_MOVES = {
     "tldw_chatbook.Provider_Contract": "tldw_chatbook.Chat.Chat_Deps",
     "tldw_chatbook.Provider_Contract.provider_continuation": (
@@ -100,9 +110,6 @@ PROVIDER_CONTRACT_MOVES = {
     ),
     "tldw_chatbook.Provider_Contract.provider_setup_facts": (
         "tldw_chatbook.Chat.provider_setup_facts"
-    ),
-    "tldw_chatbook.Provider_Contract.sampling_params": (
-        "tldw_chatbook.Chat.sampling_params"
     ),
     "tldw_chatbook.Provider_Contract.thinking_blocks": (
         "tldw_chatbook.Chat.thinking_blocks"
@@ -139,7 +146,7 @@ def _probe(code: str, marker: str) -> object:
 def test_provider_contract_loads_no_higher_layer():
     loaded = _probe(
         "import importlib, json, sys\n"
-        f"for name in {sorted(PROVIDER_CONTRACT_MOVES)!r}:\n"
+        f"for name in {sorted(PROVIDER_CONTRACT_MODULES)!r}:\n"
         "    importlib.import_module(name)\n"
         "print('LOADED=' + json.dumps(sorted(sys.modules)))\n",
         "LOADED=",

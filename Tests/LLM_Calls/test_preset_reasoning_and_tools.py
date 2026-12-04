@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError
+from tldw_chatbook.Provider_Contract import ChatBadRequestError
 from tldw_chatbook.LLM_Calls.hosted_provider_engine import (
     HostedProviderResolution,
     build_hosted_chat_payload,
@@ -150,7 +150,7 @@ def test_fireworks_tool_turn_reasoning_is_kept_and_replayed(monkeypatch: pytest.
     """Fireworks requires reasoning_content back on interleaved tool turns: the
     tool-call response keeps it in the continuation, and the next request
     restores it on the assistant message (Qodo #2915)."""
-    from tldw_chatbook.Chat.provider_continuation import parse_provider_continuation_json
+    from tldw_chatbook.Provider_Contract.provider_continuation import parse_provider_continuation_json
     from tldw_chatbook.LLM_Calls import hosted_provider_engine
 
     resolution = HostedProviderResolution(

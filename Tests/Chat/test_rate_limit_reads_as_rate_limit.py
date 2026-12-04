@@ -30,7 +30,7 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError, ChatRateLimitError
+from tldw_chatbook.Provider_Contract import ChatProviderError, ChatRateLimitError
 from tldw_chatbook.Chat.console_provider_gateway import safe_provider_error_copy
 from tldw_chatbook.Chat.refused_stream import REFUSED_STREAM_ADVICE
 
@@ -508,7 +508,7 @@ def test_an_anthropic_retired_model_keeps_its_404() -> None:
     400, so readiness never recorded 'model not found' (AC#2: a 404 takes the
     model out of Ready) and the copy said 'bad request'. The real 4xx is
     carried (ChatBadRequestError accepts it, TASK-25902)."""
-    from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError
+    from tldw_chatbook.Provider_Contract import ChatBadRequestError
     from tldw_chatbook.LLM_Calls import LLM_API_Calls
 
     body = {

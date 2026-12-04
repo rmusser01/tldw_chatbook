@@ -295,7 +295,7 @@ async def test_a_reopened_thinking_reply_keeps_its_stored_id_and_renders() -> No
     from tldw_chatbook.Chat.console_conversation_hydration import (
         console_messages_from_conversation_tree,
     )
-    from tldw_chatbook.Chat.thinking_blocks import (
+    from tldw_chatbook.Provider_Contract.thinking_blocks import (
         DisplayableThinkingBlock,
         ThinkingEnvelope,
         dump_thinking_blocks_json,

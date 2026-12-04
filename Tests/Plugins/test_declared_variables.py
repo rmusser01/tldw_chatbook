@@ -382,7 +382,7 @@ async def test_unavailable_guard_survives_actual_child_and_sealed_resume(
     from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
     from tldw_chatbook.Agents.run_context import CurrentRunActor, use_run_actor
     from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         parse_provider_continuation_json,
     )
     from tldw_chatbook.MCP.permission_store import EffectiveToolState
@@ -928,7 +928,7 @@ async def test_legacy_resume_issues_only_empty_native_requirement_custody(
     variable_case,
 ):
     from Tests.Chat.test_provider_continuation import _checkpoint
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         parse_provider_continuation_json,
     )
 
@@ -980,7 +980,7 @@ async def test_legacy_resume_refuses_native_rows_without_captured_custody(
     variable_case,
 ):
     from Tests.Chat.test_provider_continuation import _checkpoint
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         parse_provider_continuation_json,
     )
     from tldw_chatbook.Plugins.admission import PluginUnavailable

@@ -12,7 +12,7 @@ import pytest
 import requests
 from loguru import logger
 
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 import tldw_chatbook.LLM_Calls.qwencloud as qwencloud
 import tldw_chatbook.LLM_Calls.qwencloud_streaming as qwencloud_streaming
 import tldw_chatbook.LLM_Calls.hosted_chat_streaming as hosted_streaming

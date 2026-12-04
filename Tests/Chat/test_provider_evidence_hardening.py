@@ -12,7 +12,7 @@ from __future__ import annotations
 import sys
 import threading
 
-from tldw_chatbook.Chat import provider_endpoint_contract
+from tldw_chatbook.Provider_Contract import provider_endpoint_contract
 from tldw_chatbook.Chat import provider_test_evidence as evidence_module
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,

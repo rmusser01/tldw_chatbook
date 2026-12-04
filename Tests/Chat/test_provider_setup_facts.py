@@ -14,7 +14,7 @@ import pytest
 
 from tldw_chatbook.Chat.console_session_settings import settings_provider_catalog
 from tldw_chatbook.Chat.provider_readiness import PROVIDERS_REQUIRING_BASE_URL_KEYS
-from tldw_chatbook.Chat.provider_setup_facts import (
+from tldw_chatbook.Provider_Contract.provider_setup_facts import (
     KEY_URL_UNCONFIRMED,
     KEY_URLS,
     key_help_text,
@@ -93,9 +93,9 @@ def test_the_route_suffix_has_one_owner_the_endpoint_contract_reads():
     own hard-coded {'zai'} beside the facts' ROUTE_SUFFIXES, so the two
     could drift. Every preset the facts give a route suffix resolves its chat
     URL as <saved base> + that suffix, and the contract owns no other."""
-    from tldw_chatbook.Chat import provider_endpoint_contract as contract
-    from tldw_chatbook.Chat.provider_endpoint_contract import resolve_provider_endpoint
-    from tldw_chatbook.Chat.provider_setup_facts import ROUTE_SUFFIXES
+    from tldw_chatbook.Provider_Contract import provider_endpoint_contract as contract
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import resolve_provider_endpoint
+    from tldw_chatbook.Provider_Contract.provider_setup_facts import ROUTE_SUFFIXES
     from tldw_chatbook.provider_registry import RECORDS_BY_KEY
 
     assert set(contract._route_owning_presets()) == set(ROUTE_SUFFIXES)
@@ -113,6 +113,6 @@ def test_first_run_hides_exactly_the_aliases_the_console_calls_legacy():
     an alias dev adds later would be hidden in one surface and shown in the
     other. This fails until both lists move together."""
     from tldw_chatbook.Chat.provider_catalog import PROVIDER_LEGACY_ALIAS_KEYS
-    from tldw_chatbook.Chat.provider_setup_facts import LEGACY_PROVIDER_KEYS
+    from tldw_chatbook.Provider_Contract.provider_setup_facts import LEGACY_PROVIDER_KEYS
 
     assert LEGACY_PROVIDER_KEYS == PROVIDER_LEGACY_ALIAS_KEYS | {"custom_2"}

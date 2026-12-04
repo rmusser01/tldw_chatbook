@@ -29,7 +29,7 @@ from Tests.UI.test_settings_connect_rows import (
     _until,
 )
 from Tests.UI.test_settings_narrow_layout import _SettingsCssHarness
-from tldw_chatbook.Chat.provider_setup_facts import key_help_text, provider_setup_facts
+from tldw_chatbook.Provider_Contract.provider_setup_facts import key_help_text, provider_setup_facts
 
 _KEY_URL = "#settings-provider-key-url"
 

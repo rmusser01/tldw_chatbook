@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
 from tldw_chatbook.Agents.session_todo_store import SessionTodoStore

@@ -640,7 +640,7 @@ async def test_koboldcpps_native_endpoint_lists_at_v1_models_and_sends_unchanged
     endpoint stays the native route."""
     from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-    from tldw_chatbook.Chat.provider_endpoint_contract import (
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
         ConnectionProbeAvailability,
         connection_probe_availability,
         resolve_provider_endpoint,

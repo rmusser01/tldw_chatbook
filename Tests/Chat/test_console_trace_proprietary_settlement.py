@@ -10,8 +10,8 @@ from Tests.Chat.test_console_trace_sidecar_replay import (
 )
 from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
 from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
-from tldw_chatbook.Chat.provider_continuation import ContinuationRound
-from tldw_chatbook.Chat.thinking_blocks import ProprietaryThinkingBlock
+from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationRound
+from tldw_chatbook.Provider_Contract.thinking_blocks import ProprietaryThinkingBlock
 from tldw_chatbook.LLM_Calls.hosted_chat import HostedChatTurn
 from tldw_chatbook.LLM_Calls.moonshot import MoonshotResponse
 

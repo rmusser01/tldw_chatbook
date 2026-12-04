@@ -315,7 +315,7 @@ async def test_actual_root_membership_and_generation_invalidate_managed_resume(
     import threading
 
     from Tests.Chat.test_provider_continuation import _checkpoint
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         parse_provider_continuation_json,
     )
 

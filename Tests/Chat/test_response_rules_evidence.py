@@ -61,7 +61,7 @@ def test_capture_rejects_wrong_branch_or_changed_source(change):
 
 @pytest.mark.parametrize("observed,size", [(True, 10), (False, 10), (True, 70000)])
 def test_capture_pairs_provider_bound_body_with_host_dispatch_facts(observed, size):
-    from tldw_chatbook.Chat.provider_continuation import (
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
         ContinuationCall,
         ContinuationResult,
         ContinuationRound,

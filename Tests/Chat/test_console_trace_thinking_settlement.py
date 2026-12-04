@@ -26,7 +26,7 @@ from tldw_chatbook.Chat.console_trace_service import _response_projection_profil
 from tldw_chatbook.Chat.console_trace_settlement import (
     ConsoleTraceSettlementCoordinator,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ProprietaryThinkingBlock,
     ThinkingEnvelope,

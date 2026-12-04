@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-import tldw_chatbook.Chat.provider_continuation as continuation_module
-from tldw_chatbook.Chat.provider_continuation import (
+import tldw_chatbook.Provider_Contract.provider_continuation as continuation_module
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationConflictError,
     ContinuationOwnerGroup,

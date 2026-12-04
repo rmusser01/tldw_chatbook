@@ -149,7 +149,7 @@ async def test_adapter_proof_survives_native_route_and_retry_is_bounded(
 
     spec = importlib.util.find_spec("tldw_chatbook.LLM_Calls.provider_outcomes")
     assert spec is not None, "typed adapter pre-effect contract missing"
-    from tldw_chatbook.Chat.Chat_Deps import ChatRateLimitError
+    from tldw_chatbook.Provider_Contract import ChatRateLimitError
     from tldw_chatbook.LLM_Calls.provider_outcomes import (
         PreEffectPermanentError,
         PreEffectRateLimitError,

@@ -14,7 +14,7 @@ import pytest
 
 from Tests.Backup_Recovery.config_test_support import install_config_source
 from tldw_chatbook.Chat import Chat_Functions
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
 from tldw_chatbook.LLM_Calls import LLM_API_Calls_Local as local
 from tldw_chatbook.LLM_Calls import Summarization_General_Lib as sgl

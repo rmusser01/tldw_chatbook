@@ -7,7 +7,7 @@ from tldw_chatbook.config import RuntimeConfigSnapshot
 
 # Define exception classes if they don't exist in Chat_Deps
 try:
-    from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError, ChatProviderError
+    from tldw_chatbook.Provider_Contract import ChatConfigurationError, ChatProviderError
 except ImportError:
     # Define minimal exception classes for testing
     class ChatConfigurationError(Exception):

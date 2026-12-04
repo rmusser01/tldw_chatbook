@@ -23,7 +23,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     DerivedTraceProvenance,
     SavedRevisionTraceProvenance,
 )
-from tldw_chatbook.Chat.thinking_blocks import (
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
     ThinkingEnvelope,
 )

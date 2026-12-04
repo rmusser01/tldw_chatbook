@@ -12,7 +12,7 @@ from Tests.Chat.test_console_trace_runtime import (
     make_database as _make_database_fixture,
 )
 from Tests.Chat.test_console_trace_runtime import make_gateway as _make_gateway_fixture
-from tldw_chatbook.Chat.Chat_Deps import ChatRateLimitError
+from tldw_chatbook.Provider_Contract import ChatRateLimitError
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 from tldw_chatbook.Chat.console_trace_models import FrozenTracePolicy, new_opaque_id

@@ -365,7 +365,7 @@ async def test_full_message_selection_then_copy_preserves_offscreen_text():
 @pytest.mark.asyncio
 async def test_collapsed_response_and_chat_copy_use_the_same_complete_trace():
     from Tests.Chat.test_console_response_trace import thinking, tool
-    from tldw_chatbook.Chat.thinking_blocks import ThinkingEnvelope
+    from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingEnvelope
 
     answer = ConsoleChatMessage(
         ConsoleMessageRole.ASSISTANT, "the final answer", id="answer"

@@ -9,12 +9,12 @@ import pytest
 
 import tldw_chatbook.LLM_Calls.LLM_API_Calls as legacy_adapters
 import tldw_chatbook.LLM_Calls.zai as zai
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatBadRequestError,
     ChatConfigurationError,
     ChatProviderError,
 )
-from tldw_chatbook.Chat.provider_continuation import parse_provider_continuation_json
+from tldw_chatbook.Provider_Contract.provider_continuation import parse_provider_continuation_json
 from tldw_chatbook.LLM_Calls.hosted_chat import (
     HostedChatProtocolError,
     HostedChatStream,

@@ -26,7 +26,7 @@ from tldw_chatbook.LLM_Calls.hosted_provider_engine import (
     HostedProviderResolution,
     resolve_hosted_request,
 )
-from tldw_chatbook.Chat.Chat_Deps import ChatConfigurationError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
 from tldw_chatbook.provider_registry import DATABRICKS, TOGETHER
 

@@ -9,7 +9,7 @@ from unittest.mock import patch, MagicMock, Mock
 
 # Import the functions we're testing
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
-from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+from tldw_chatbook.Provider_Contract import ChatProviderError
 
 # Import our mock responses
 from .mock_api_responses import OPENAI_CHAT_RESPONSE, ANTHROPIC_CHAT_RESPONSE

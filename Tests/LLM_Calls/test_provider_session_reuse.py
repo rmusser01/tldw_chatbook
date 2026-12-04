@@ -359,7 +359,7 @@ def test_owned_json_post_payload_unchanged_after_successful_call(
 def test_owned_json_post_payload_unchanged_after_exhausted_retries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+    from tldw_chatbook.Provider_Contract import ChatProviderError
 
     _track_hosted_sessions(monkeypatch)
     payload = _sample_payload()

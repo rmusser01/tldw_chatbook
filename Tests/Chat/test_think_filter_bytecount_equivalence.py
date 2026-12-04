@@ -18,7 +18,7 @@ import builtins
 
 import pytest
 
-from tldw_chatbook.Chat.thinking_blocks import MAX_THINKING_TEXT_BYTES
+from tldw_chatbook.Provider_Contract.thinking_blocks import MAX_THINKING_TEXT_BYTES
 from tldw_chatbook.Chat.llamacpp_think_filter import StartAnchoredThinkSplitter
 
 

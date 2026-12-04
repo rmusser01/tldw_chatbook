@@ -17,7 +17,7 @@ import pytest
 import requests
 
 import tldw_chatbook.Chat.Chat_Functions as chat_functions
-from tldw_chatbook.Chat.Chat_Deps import (
+from tldw_chatbook.Provider_Contract import (
     ChatBadRequestError,
     ChatRateLimitError,
 )

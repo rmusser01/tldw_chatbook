@@ -12,7 +12,7 @@ from tldw_chatbook.Chat.console_history_budget import (
     count_provider_continuation_tokens,
     provider_continuation_owner_groups,
 )
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationConflictError,
     ContinuationRestoreTarget,
     parse_provider_continuation_json,

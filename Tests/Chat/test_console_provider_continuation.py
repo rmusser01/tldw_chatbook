@@ -28,7 +28,7 @@ from tldw_chatbook.Chat.console_chat_store import (
     ContinuationDurabilityResult,
 )
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
-from tldw_chatbook.Chat.provider_continuation import (
+from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationRestoreTarget,
     ContinuationRound,
