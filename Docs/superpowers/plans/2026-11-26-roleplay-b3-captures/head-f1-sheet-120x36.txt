@@ -1,0 +1,36 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+──────────────────────╭──────────────────────────────────────────────────────────────────────────╮──────────────────────
+ Roleplay  Characters │                                                                          │· Settings ›   Local
+Characters — who the A│  Roleplay keys — Characters · list (Brother Anselm open)                 │
+ Kind:     Characters │  Notes:                                                                  │
+┌─────────────────────│  - Escape never leaves Roleplay: a field > leave it (an editor's field   │─────────────────────┐
+│                     │  > its Cancel) · a chat transcript > back to chats · an open editor >    │                     │
+│ ╭─ Characters 28 ───│  cancel the edit · the work pane > the list · the list > clear the       │───────────────────┐ │
+│ │  Library      Impo│  search, then the marks, then the kind strip · the kind strip >          │                   │ │
+│ │ │ Search character│  nothing.                                                                │or             >   │ │
+│ │  Name Tag + New   │  - Letters act on the kind strip, a list or a pane grip only: never      │: Brother Anselm   │ │
+│ │ █   Ada (Debu…Part│  while typing, never on a button. More: User Guide > Roleplay.           │aracter            │ │
+│ │ █   ARIA-7        │  - ctrl+s saves the character or persona editor you are in; anywhere     │on: OK             │ │
+│ │ █▸  Brother Anselm│  else it does nothing.                                                   │tions (0)          │ │
+│ │ █   Captain I…de V│  Shortcuts:                                                              │ this              │ │
+│ │ █   Chef Auguste  │    Now (Characters list):                                                │d conversations.   │ │
+│ │ █   Coach Pemberto│      enter: open                                                         │                   │ │
+│ │ █   Default Assist│      n: new                                                              │s                  │ │
+│ │ █   Detective…Cald│      i: import                                                           │ blocked: openai   │ │
+│ │ █   Dungeon Master│      m: mark                                                             │eady: Missing API  │ │
+│ │ █   Grumpy Barista│      s: sort                                                             │ OPENAI_API_KEY    │ │
+│ │ █   Hana Kobayashi│      del: delete row or marked (asks)                                    │pi_key under       │ │
+│ │ █   Kestrel       │      esc: Kind strip                                                     │tings.openai].     │ │
+│ │ █   Lady Evan…horn│    Find and move:                                                        │Chat now           │ │
+│ │ █   Luna — Ni…e Te│      c p d l: Characters, Personas, Chat dictionaries, Lore books        │o Console draft    │ │
+│ │ █   Marisol t…erba│      [ ]: previous/next kind                                             │xport JSON         │ │
+│ │ █   Mo            │      /: search this kind                                                 │xport PNG        ▂ │ │
+│ │ █   Nyx           │      ctrl+f: search this kind                                         ▆  │rt Actor Pack      │ │
+│ │ █   Old Man Willow│      ctrl+n: new                                                         │Duplicate          │ │
+│ │ █   Pip the Courie│                                                                          │ Delete            │ │
+│ │ █   pixel-migu    │       Close                                                              │                   │ │
+│ ╰─────────────── #3 │                                                                          │───────────────────┘ │
+│                     ╰──────────────────────────────────────────────────────────────────────────╯                     │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark | s sort | F1 · F6 · Ctrl+P · Ctrl+Q
