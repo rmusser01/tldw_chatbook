@@ -1660,8 +1660,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 134,
-      "diagnostic_digest": "518326aa7c3e6b76e5f3",
+      "call_count": 131,
+      "diagnostic_digest": "46e252b7cd7b50c9c229",
       "owner": "TASK-492",
       "path": "tldw_chatbook/LLM_Calls/LLM_API_Calls.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"

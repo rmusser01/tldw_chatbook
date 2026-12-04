@@ -212,7 +212,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from textual.timer import Timer
@@ -647,3 +647,34 @@ class LibraryMediaState:
     #: conversation reader's metadata) and keyed by item id so a stale
     #: receipt can never stand beside a different item.
     link_receipt: LibraryMediaLinkReceipt | None = None
+
+    def has_return_outcome(self, request_id: int, revision: int) -> bool:
+        """Recognize this revision's outcome or a newer exact settlement."""
+        outcome = self.last_settlement_outcome
+        if (
+            outcome is not None
+            and outcome[0] == request_id
+            and outcome[2] == revision
+        ):
+            return True
+        exact = self.last_exact_settlement
+        return (
+            exact is not None
+            and exact[0].request_id == request_id
+            and exact[1] >= revision
+        )
+
+    def settled_row_return(
+        self, receipt: _LibraryMediaReturnReceipt | None, outer_generation: int
+    ) -> _LibraryMediaReturnReceipt | None:
+        """Keep an owned row's identity when its exact scroll deadline expires."""
+        ownership = self.successful_focus_ownership
+        if (
+            ownership is not None
+            and ownership.outer_generation == outer_generation
+            and receipt is not None
+            and ownership.request.receipt is receipt
+            and receipt.final_focus_policy == "row"
+        ):
+            return replace(receipt, scroll_offset=None)
+        return None
