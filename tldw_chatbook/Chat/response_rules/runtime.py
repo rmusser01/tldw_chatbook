@@ -19,6 +19,7 @@ from tldw_chatbook.DB.base_db import run_owned_db_call
 from .builder import ResponseRuleBuilder
 from .corrections import NativeCorrectionProposal
 from .evaluator import (
+    EMERGENCY_STOP_UNVERIFIED_REASON,
     ResponseRuleEvaluator,
     _unverified,
     aggregate_checks,
@@ -555,8 +556,23 @@ class ResponseRuleRuntime:
         inputs = self._capture_input(source)
         rules = self.pinned_rules(source)
         resolution = self._boundaries[source.session_id][1]
-        self._project(source.session_id, phase="checking", reason="")
         semantic = any(check_deterministic(rule, inputs) is None for rule in rules)
+        # TASK-33620.1.1: judging a semantic rule is an automatic model call,
+        # so none runs while the emergency stop holds; those rules are saved
+        # unverified with the reason. Deterministic rules are still checked.
+        # Read before "checking" is shown: a cancellation during this read
+        # (a Stop or a teardown cancelling the check) leaves no stale chip.
+        judge_held = None
+        if semantic:
+            from tldw_chatbook.Chat.console_automatic_submission import (
+                emergency_stop_turn_refusal,
+            )
+
+            if await emergency_stop_turn_refusal() is not None:
+                judge_held = EMERGENCY_STOP_UNVERIFIED_REASON
+            if not self.acceptance_current(source):
+                return None
+        self._project(source.session_id, phase="checking", reason="")
         waiting = self.queue.registry.snapshot(source.session_id).waiting_count
         deadline = self.queue.native_helper_deadline(
             source.session_id, source.parent_turn_id
@@ -572,12 +588,17 @@ class ResponseRuleRuntime:
                     deadline = None
         lease = (
             self.helpers.try_acquire(source, purpose="checking", deadline=deadline)
-            if semantic and not waiting and deadline is not None
+            if semantic and judge_held is None and not waiting and deadline is not None
             else None
         )
         try:
             assessment = await self.evaluator.assess(
-                source, inputs, rules, resolution=resolution, lease=lease
+                source,
+                inputs,
+                rules,
+                resolution=resolution,
+                lease=lease,
+                judge_held=judge_held,
             )
         except asyncio.CancelledError:
             if lease is not None:

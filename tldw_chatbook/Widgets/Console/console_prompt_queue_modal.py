@@ -55,6 +55,7 @@ def _queue_state_text(
         PromptQueuePauseReason.STOPPED: "Paused · Turn stopped",
         PromptQueuePauseReason.CONTEXT_CHANGED: "Paused · Context changed",
         PromptQueuePauseReason.DISPATCH_REFUSED: "Paused · Start refused",
+        PromptQueuePauseReason.EMERGENCY_STOP: "Paused · Emergency stop",
     }.get(reason, "Paused")
 
 

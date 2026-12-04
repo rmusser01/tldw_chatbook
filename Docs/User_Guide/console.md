@@ -1649,7 +1649,20 @@ already on its way when the stop landed is refused with the stop's message
 before its UserPromptSubmit hooks run.
 `/research` is refused while the stop is active, and a research run that is
 already going stops at its next step ("Stopped by the emergency stop"),
-keeping what it had saved. The stop is durable (it survives a restart) and
+keeping what it had saved. Automatic turns wait too: prompts queued behind a
+running turn stay queued (the queue shows **Emergency stop**) and drain by
+themselves once you clear the stop, and a follow-up turn for finished
+sub-agent results waits and is delivered after Clear. A goal starts no new
+iteration (none is charged) and pauses as `iteration_emergency_stop`; a
+workflow finishes the task it is running, then pauses before its next step,
+and planning, approving or repairing one is refused with the stop's message.
+`/rewind` summaries, Summarize to note and `/compact` are refused too. A reply
+that finishes during the stop is still checked against literal response rules,
+but rules that need the judge model are not run: its status reads
+**Couldn't verify: the emergency stop was on**.
+A paused goal stays paused after Clear (its view says "Paused by the emergency stop. After the stop is cleared, choose Resume to continue."); resume it, or a paused workflow, as you would any paused one. A stop cleared from another Chatbook window, or by deleting its file, is noticed within a few seconds, and held queues and follow-ups continue.
+[Run lifecycle webhooks](console/agent-runs-and-tools.md#run-lifecycle-webhooks-are-bounded-and-best-effort)
+still fire during the stop: they carry no content and start no work. The stop is durable (it survives a restart) and
 fail-safe: if its state can't be read, the app treats it as stopped rather
 than proceeding. When even the stop's location can't be reached (for example
 while a backup or restore holds the data folder), each tool call says "the

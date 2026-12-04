@@ -329,6 +329,48 @@ async def emergency_stop_turn_refusal() -> str | None:
     return emergency_stop.held_copy(state) if state.active else None
 
 
+class EmergencyStopHeld(PermissionError):
+    """Automatic work the emergency stop refused to start (TASK-33620.1.1).
+
+    ``copy`` is the stop's held copy (it may carry the reason the user typed),
+    kept off ``args`` so error summaries never log it.
+    """
+
+    def __init__(self, copy: str) -> None:
+        super().__init__("emergency_stop_held")
+        self.copy = copy
+
+
+async def refuse_during_emergency_stop() -> None:
+    """Raise ``EmergencyStopHeld`` while the emergency stop holds new work.
+
+    Raises:
+        EmergencyStopHeld: The stop is active, or its state cannot be read.
+    """
+    held = await emergency_stop_turn_refusal()
+    if held is not None:
+        raise EmergencyStopHeld(held)
+
+
+async def resume_after_emergency_stop(controller) -> None:
+    """Continue the automatic turns the emergency stop held, once it is clear.
+
+    TASK-33620.1.1, run by the Console when its view of the stop turns from
+    held to clear. Queued prompts the stop paused drain again; a waiting wake
+    is retried at once (it fires if it is still due). Goals and workflows the
+    stop paused resume the way any paused one does.
+
+    Args:
+        controller: The Console chat controller.
+    """
+    coordinator = getattr(controller, "prompt_queue_coordinator", None)
+    if coordinator is not None:
+        await coordinator.resume_after_emergency_stop()
+    wake = getattr(controller, "fleet_wake", None)
+    if wake is not None:
+        wake.retry_soon()
+
+
 async def submission_hook_input(
     controller, draft, origin, provider_messages=()
 ) -> list[dict[str, Any]]:

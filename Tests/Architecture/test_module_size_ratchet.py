@@ -436,7 +436,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
+    # 2026-12-03, TASK-33620.1.1 rebased onto dev: +96, exact 29142.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29142,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1376,6 +1377,7 @@ _BUDGETS: dict[str, int] = {
     # alternate that keeps the child's target (+9), 7752 -> 7761.
     # 2026-11-29, TASK-41040: the late progress reader moves to
     # fleet_message_tools.py, shared with the preview: -10 (7,761 -> 7,751).
+    # 2026-11-28: re-measured after rebasing onto dev cf788f548e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7761 -> 7754.
     "tldw_chatbook/Agents/agent_service.py": 7751,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.

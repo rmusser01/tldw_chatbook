@@ -1359,3 +1359,39 @@ def test_a_deferred_refresh_runs_once_with_its_latest_call(monkeypatch):
     contender.start()
     contender.join(3)
     assert acquired_during_render == [False, False, True, True]
+
+
+@pytest.mark.parametrize(
+    ("literal_passes", "expected"),
+    [
+        (True, "Couldn't verify: the emergency stop was on"),
+        (False, "Rule violation · some checks not run: the emergency stop was on"),
+    ],
+)
+def test_a_check_skipped_for_the_emergency_stop_says_so(literal_passes, expected):
+    """TASK-33620.1.1: a semantic rule left unjudged because the emergency stop
+    held the judge call names the stop instead of the generic copy."""
+    from dataclasses import replace
+
+    from Tests.Chat.response_rules_fixtures import inputs, revision, source
+    from Tests.Chat.test_response_rules_semantic import semantic
+    from tldw_chatbook.Chat.response_rules.evaluator import (
+        EMERGENCY_STOP_UNVERIFIED_REASON,
+        _unverified,
+        aggregate_checks,
+        check_deterministic,
+    )
+    from tldw_chatbook.Chat.response_rules.models import RuleRuntimeState
+    from tldw_chatbook.UI.Console_Modules.response_rules import rule_status
+
+    answer = inputs("Evidence: ran it" if literal_passes else "Missing proof")
+    literal = check_deterministic(revision(), answer)
+    held = _unverified(semantic(rule_id="judged"), EMERGENCY_STOP_UNVERIFIED_REASON)
+    assessment = aggregate_checks(source(), (literal, held), inputs=answer)
+    state = RuleRuntimeState("idle", assessment, None, "")
+
+    assert rule_status(state) == expected
+    # Any other unverified reason keeps the existing copy.
+    other = replace(held, reason="judge_unavailable")
+    generic = aggregate_checks(source(), (literal, other), inputs=answer)
+    assert "emergency stop" not in rule_status(replace(state, assessment=generic))

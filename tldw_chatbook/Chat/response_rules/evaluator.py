@@ -77,6 +77,11 @@ def _unique_keys(pairs):
     return result
 
 
+#: TASK-33620.1.1: the unverified reason of a semantic rule left unjudged
+#: because the emergency stop holds every automatic model call.
+EMERGENCY_STOP_UNVERIFIED_REASON = "emergency_stop"
+
+
 def _unverified(rule: RuleRevision, reason: str) -> RuleCheck:
     applicability: Literal["applicable", "unknown"] = (
         "unknown" if rule.candidate.applicability.kind == "semantic" else "applicable"
@@ -105,8 +110,14 @@ class ResponseRuleEvaluator:
         *,
         resolution: ConsoleProviderResolution,
         lease: RuleHelperLease | None,
+        judge_held: str | None = None,
     ) -> RuleAssessment:
-        """Assess the whole pinned set; missing evidence never supplies success."""
+        """Assess the whole pinned set; missing evidence never supplies success.
+
+        ``judge_held`` names why no judge call may run (the emergency stop,
+        TASK-33620.1.1): deterministic rules are still checked, and every
+        semantic rule is recorded unverified with that reason.
+        """
         if len(rules) > MAX_EFFECTIVE_RULES or len({r.rule_id for r in rules}) != len(
             rules
         ):
@@ -119,7 +130,12 @@ class ResponseRuleEvaluator:
             )
         checks = {rule.rule_id: check_deterministic(rule, inputs) for rule in rules}
         semantic = tuple(rule for rule in rules if checks[rule.rule_id] is None)
-        if semantic:
+        if semantic and judge_held is not None:
+            if lease is not None:
+                lease.release_unused()
+            for rule in semantic:
+                checks[rule.rule_id] = _unverified(rule, judge_held)
+        elif semantic:
             judged = await self._batch(
                 semantic, {"answer": inputs}, resolution=resolution, lease=lease
             )

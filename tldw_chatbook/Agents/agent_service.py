@@ -36,8 +36,6 @@ FutureTimeoutError = _futures.TimeoutError
 
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
     from tldw_chatbook.Personal_Context.context_service import ProfileContextSnapshot
     from tldw_chatbook.Workspaces.worktree_activity import WorktreeActivityClaim
@@ -2652,9 +2650,6 @@ class AgentService:
         self._on_step = on_step
         self._on_tool_activity = on_tool_activity
         self._on_resolved_target = on_resolved_target
-        # TASK-33620.1.12: the emergency stop's file, resolved on the first
-        # tool call (a worker thread) and kept for this service's runs.
-        self._emergency_stop_path: Path | None = None
         self.skill_runner = skill_runner
         # task-3 (skills-foundation): per-run authorization + reader for the
         # skill_file runtime tool. `None` (the default, and every caller
@@ -3528,10 +3523,8 @@ class AgentService:
         from . import tool_refusals
 
         try:
-            path = self._emergency_stop_path
-            if path is None:
-                path = emergency_stop.default_emergency_stop_path()
-                self._emergency_stop_path = path
+            # One path for every reader and writer (resolved and cached once).
+            path = emergency_stop.resolved_emergency_stop_path()
             state = emergency_stop.read_emergency_stop(path)
         except Exception as exc:  # noqa: BLE001 -- doubt holds the call
             # The type only: a path-resolution error's message names the data dir.

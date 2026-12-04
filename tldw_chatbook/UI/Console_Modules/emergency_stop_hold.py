@@ -39,8 +39,8 @@ from loguru import logger
 from tldw_chatbook.emergency_stop import (
     EmergencyStopState,
     clear_emergency_stop,
-    default_emergency_stop_path,
     read_emergency_stop,
+    resolved_emergency_stop_path,
     set_emergency_stop,
 )
 
@@ -87,6 +87,94 @@ def note_state(
     if changed and screen.is_mounted:
         # Header, strip, Send and the empty transcript all re-read the copy.
         screen._sync_console_control_bar()
+    if changed and not copy:
+        _resume_held_work(screen)
+    if changed and copy:
+        _watch_while_held(screen)
+
+
+#: TASK-33620.1.1: while the view says held, the stop is re-read this often,
+#: off the UI loop, so a stop cleared elsewhere (another instance, or the file
+#: deleted by hand) is noticed and the work it held resumes by itself.
+HELD_POLL_SECONDS = 3.0
+
+
+def _watch_while_held(screen: Any) -> None:
+    """Start the held view's poll, unless one is already running."""
+    task = getattr(screen, "_console_emergency_stop_watch", None)
+    if task is not None and not task.done():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    screen._console_emergency_stop_watch = loop.create_task(_poll_while_held(screen))
+
+
+async def _poll_while_held(screen: Any) -> None:
+    """Re-read the stop until the view is clear or the screen is unmounted.
+
+    Each read is ``refresh``'s worker-thread read; a clear it sees runs the
+    same held-to-clear transition as this Console's own Clear.
+    """
+    failure = None
+    while True:
+        await asyncio.sleep(HELD_POLL_SECONDS)
+        if not screen.is_mounted or not held(screen):
+            return
+        try:
+            await refresh(screen)
+        except Exception as exc:  # noqa: BLE001 -- one failed step never ends the poll
+            if type(exc).__name__ != failure:
+                failure = type(exc).__name__
+                # The type only: an error's message may name a path.
+                logger.warning(
+                    "emergency-stop poll step failed (error_type={}); still polling",
+                    failure,
+                )
+        else:
+            failure = None
+
+
+#: TASK-33620.1.1: resumes in flight, kept until they finish.
+_RESUMES: set[asyncio.Task] = set()
+
+
+def _resume_held_work(screen: Any) -> None:
+    """The stop was cleared: the automatic turns it held continue.
+
+    TASK-33620.1.1. Queued prompts it paused drain again and a waiting wake is
+    retried (``console_automatic_submission.resume_after_emergency_stop``),
+    whoever cleared the stop: this Console's command or strip, or another
+    instance whose clear a read here observed.
+    """
+    controller = getattr(screen, "_console_chat_controller", None)
+    if controller is None:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    from tldw_chatbook.Chat.console_automatic_submission import (
+        resume_after_emergency_stop,
+    )
+
+    task = loop.create_task(resume_after_emergency_stop(controller))
+    _RESUMES.add(task)
+    task.add_done_callback(_resume_finished)
+
+
+def _resume_finished(task: asyncio.Task) -> None:
+    _RESUMES.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        # The type only: an error's message may name a path or a prompt.
+        logger.warning(
+            "resume after the emergency stop failed (error_type={})",
+            type(error).__name__,
+        )
 
 
 def _note_newer_view(screen: Any) -> None:
@@ -99,7 +187,7 @@ def _view_serial(screen: Any) -> int:
 
 
 def _read_default_stop() -> tuple[Path, EmergencyStopState]:
-    path = default_emergency_stop_path()
+    path = resolved_emergency_stop_path()
     return path, read_emergency_stop(path)
 
 
@@ -230,11 +318,12 @@ async def _write_off_loop(screen: Any, state: EmergencyStopState) -> bool:
             severity="warning",
         )
         return False
-    known = getattr(screen, "_console_emergency_stop_path", None)
     _note_newer_view(screen)  # An arrival read already in flight is older.
 
     def write() -> tuple[Path, EmergencyStopState, Exception | None]:
-        path = known if known is not None else default_emergency_stop_path()
+        # The one cached path every reader shares, not the path pinned at
+        # arrival: after a data-folder move the readers follow the new one.
+        path = resolved_emergency_stop_path()
         try:
             if state.active:
                 set_emergency_stop(path, reason=state.reason)
