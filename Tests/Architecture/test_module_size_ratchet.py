@@ -1309,7 +1309,15 @@ _BUDGETS: dict[str, int] = {
     # +183, exact: 9,115.
     # Round-24 stack: over #3519's +145 and #3430's +3 (9,080), plus this
     # branch's +183, exact: 9,263.
-    "tldw_chatbook/config.py": 9263,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.2.2 +4 (the dated
+    # comment above API_MODELS_BY_PROVIDER["OpenRouter"], net of the four
+    # dropped ids; 9,263 -> 9,267 on dev f566302143).
+    # owner decision 2026-10-04 (expand limits): TASK-34100.2.2 +1 (review r1
+    # F1: the comment above the legacy openrouter_api default; 9,267 -> 9,268).
+    # owner decision 2026-10-04 (expand limits): TASK-34100.2.2 +1 (review r2
+    # N3: the OpenRouter comment reflowed so no removed id breaks across a
+    # line; 9,268 -> 9,269).
+    "tldw_chatbook/config.py": 9269,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):

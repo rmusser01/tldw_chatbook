@@ -315,8 +315,9 @@ def chat_with_openrouter(
         raise ChatConfigurationError(
             provider="openrouter", message="OpenRouter API Key required."
         )
+    # TASK-34100.2.2: the shipped default, in the casing OpenRouter lists.
     current_model = model or openrouter_config.get(
-        "model", "mistralai/mistral-7b-instruct:free"
+        "model", "meta-llama/llama-3.1-8b-instruct"
     )
     current_temp = (
         temp if temp is not None else float(openrouter_config.get("temperature", 0.7))
