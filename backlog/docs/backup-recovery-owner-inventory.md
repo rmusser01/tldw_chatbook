@@ -320,7 +320,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Backup_Recovery/raw_participants.py | remove_temporary | os.unlink | 2 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
 | tldw_chatbook/Backup_Recovery/raw_participants.py | replace | os.replace | 2 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
 | tldw_chatbook/Backup_Recovery/raw_participants.py | replace | os.unlink | 2 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
-| tldw_chatbook/Backup_Recovery/raw_participants.py | _unlink | os.unlink | 1 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
+| tldw_chatbook/Backup_Recovery/raw_participants.py | unlink | os.unlink | 1 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
 | tldw_chatbook/Chat_Grammars_Interop/local_chat_grammars_service.py | LocalChatGrammarsService._persist | dump | 1 | unsupported | phase4 raw source lifetime; runtime composition pending |
 | tldw_chatbook/Feedback_Interop/local_feedback_service.py | LocalFeedbackService._persist | dump | 1 | unsupported | phase4 raw source lifetime; runtime composition pending |
 | tldw_chatbook/Notes/template_store.py | merge_templates | dump | 1 | unsupported | notes.templates phase8 raw source lifetime; runtime composition pending |

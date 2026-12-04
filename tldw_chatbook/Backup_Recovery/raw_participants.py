@@ -81,6 +81,22 @@ class _TaskLocal(threading.local):
 _local = _TaskLocal()
 
 
+def current_operation() -> "_RawOperation | None":
+    """The raw operation open on this thread and asyncio task, or None.
+
+    Discovery only: ``check`` still proves the operation's pid, thread and task.
+    """
+    return getattr(_local, "operation", None)
+
+
+def set_current_operation(operation: "_RawOperation | None") -> None:
+    """Make ``operation`` (or None) this thread and task's discoverable raw operation.
+
+    The caller restores the value it replaced, as ``scope`` does.
+    """
+    _local.operation = operation
+
+
 class _RawParticipant:
     __slots__ = ("__weakref__",)
 
@@ -462,6 +478,16 @@ class _State:
 
 
 _states = {}
+
+
+def operation_state(operation: _RawOperation) -> _State:
+    """The live state record of an issued raw operation; KeyError once it retired.
+
+    This is the record itself, not a copy: a caller that marks it ``uncertain``
+    or adds a descriptor changes the operation. Readers that must agree with the
+    coordinator hold ``storage._lock`` around the call.
+    """
+    return _states[operation]
 
 
 def live_state(operation, path, writing):
@@ -1568,7 +1594,7 @@ def service_file(source, mode):
     return operation
 
 
-def _unlink(operation, path):
+def unlink(operation: _RawOperation, path: Path) -> None:
     """Delete only an admitted regular entry whose observed identity still holds."""
     state = check(operation, path, writing=True)
     path = lexical_path(path)
@@ -1805,3 +1831,12 @@ _CONSOLE_PERMISSION_LOAD_GUARDS = tuple(
         ("check", check, (check,)),
     )
 )
+
+
+def console_permission_load_guards() -> tuple:
+    """Definition-time witnesses of ``scope`` and ``check``: (name, callback, bodies).
+
+    The Console's owned MCP permission load compares them before it trusts this
+    module (``MCP.permission_store``).
+    """
+    return _CONSOLE_PERMISSION_LOAD_GUARDS

@@ -132,7 +132,7 @@ def _original_catalog_body_current(owner: type, name: str) -> bool:
 
 def _source_identity(source: Any) -> tuple[Any, ...]:
     """Name exact installed metadata; the actual reader still proves it natively."""
-    bound = sources._BINDINGS.get(source)
+    bound = sources.installed_binding(source)
     if bound is None or type(source) is not bound.source_type:
         raise RecoveryRequired("mcp_source_not_installed")
     config = bound.config
@@ -293,7 +293,7 @@ def unbound_console_sources(service: Any) -> bool:
     """
     return (
         standard_console_sources(service, _bound=False)
-        and service.local_service.store not in sources._BINDINGS
+        and sources.installed_binding(service.local_service.store) is None
     )
 
 
@@ -347,7 +347,7 @@ def _checked_read(source: Any, call: Callable[[], Any]) -> tuple[Any, tuple[Any,
     # The receipt is captured from the actual issued scope while the original
     # source method and all its fresh native guards execute inside that scope.
     with raw.scope(source, sources.ROUTE, writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         if state.source is not source or state.participant is None:
             raise RecoveryRequired("mcp_source_not_installed")
         before = _source_identity(source)
@@ -388,7 +388,7 @@ class _CapturedLocalCatalog:
             standard_local_catalog_sources(self.local, self.store)
             and self.local.store is self.store
             and self.local.policy_enforcer is self.policy
-            and sources._BINDINGS.get(self.store) is self.binding
+            and sources.installed_binding(self.store) is self.binding
             and _source_identity(self.store) == self.identity
             and all(
                 _same_callback(current, original)
@@ -500,15 +500,15 @@ class _CapturedSources:
             )
             and self.local.manifest_provider is self.manifest_provider
             and self.local.policy_enforcer is self.policy_enforcer
-            and sources._BINDINGS.get(self.store) is self.store_binding
+            and sources.installed_binding(self.store) is self.store_binding
             and (
                 self.permission is None
-                or sources._BINDINGS.get(self.permission) is self.permission_binding
+                or sources.installed_binding(self.permission) is self.permission_binding
             )
             and (
                 not include_log
                 or self.log is None
-                or sources._BINDINGS.get(self.log) is self.log_binding
+                or sources.installed_binding(self.log) is self.log_binding
             )
             and self.service.local_service is self.local
             and self.local.store is self.store
@@ -608,8 +608,8 @@ class _CapturedSources:
                         or function.__code__ is not code
                         for name, function, code in method_codes
                     )
-                    or sources._BINDINGS.get(self.store) is not self.store_binding
-                    or sources._BINDINGS.get(candidate) is not identity[3]
+                    or sources.installed_binding(self.store) is not self.store_binding
+                    or sources.installed_binding(candidate) is not identity[3]
                     or ordinary is not None
                     and (
                         ordinary.permission is not None
@@ -659,7 +659,7 @@ class _CapturedSources:
             ](permission, captured):
                 raise RecoveryRequired("mcp_source_selection_changed")
             return helpers["_load_in_owned_scope"](
-                permission, getattr(raw._local, "operation", None), captured
+                permission, raw.current_operation(), captured
             )
 
         result, receipt = _checked_read(permission, read)

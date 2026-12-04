@@ -2216,7 +2216,7 @@ def consume_native_mcp_permission_publication(source):
         raise RuntimeError("Original MCP permission publication changed.")
     from tldw_chatbook.Backup_Recovery import mcp_source_participants
 
-    if mcp_source_participants._BINDINGS.get(candidate) is not binding:
+    if mcp_source_participants.installed_binding(candidate) is not binding:
         raise RuntimeError("Original MCP permission binding changed.")
     updated = (*witness[:-1], current)
     if claimed is None:

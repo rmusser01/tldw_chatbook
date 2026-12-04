@@ -158,6 +158,11 @@ def repository_source(repository):
     return source
 
 
+def repository_bound(repository) -> bool:
+    """Whether ``bind_repository`` already bound this repository."""
+    return repository in _repositories
+
+
 def repository_guard(function):
     @wraps(function)
     def guarded(repository, *args, **kwargs):

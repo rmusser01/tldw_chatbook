@@ -156,6 +156,11 @@ definition_operation = participant.operation
 definition_experiment_operation = participant.experiment_operation
 
 
+def definition_condition() -> threading.Condition:
+    """The condition the definition participant holds while it admits and settles work."""
+    return participant._condition
+
+
 def retained_issues(app):
     """Inspect loaded owners without constructing managers or securing paths."""
     from .unsaved_editors import UnsavedEditor

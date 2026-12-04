@@ -25,9 +25,9 @@ from ..Backup_Recovery.storage_admission import acquire_storage
 from ..Utils.atomic_file_ops import atomic_write_text
 from ..Backup_Recovery.bootstrap import RecoveryRequired
 from ..Backup_Recovery.rag_definition_participant import (
+    definition_condition,
     definition_experiment_operation,
     definition_operation,
-    participant,
 )
 from ..config import get_user_data_dir
 from ..Metrics.metrics_logger import log_counter, log_histogram
@@ -219,7 +219,7 @@ class ConfigProfileManager:
     @classmethod
     def live_instances(cls):
         """Snapshot initialized managers without constructing owners."""
-        with participant._condition:
+        with definition_condition():
             return tuple(cls._live_instances)
 
     @definition_operation
@@ -244,7 +244,7 @@ class ConfigProfileManager:
 
         # Load custom profiles
         self._load_custom_profiles()
-        with participant._condition:
+        with definition_condition():
             ConfigProfileManager._live_instances.add(self)
 
     def _load_builtin_profiles(self):

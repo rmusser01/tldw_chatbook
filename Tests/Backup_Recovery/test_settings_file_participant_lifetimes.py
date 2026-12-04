@@ -737,14 +737,14 @@ def test_pet_prune_rechecks_observed_identity(tmp_path, local_root, monkeypatch)
     )
     old = source.filepath.with_suffix(".backup_20000101_010101.json")
     old.write_text("old")
-    original = raw._unlink
+    original = raw.unlink
 
     def raced(operation, path):
         path.rename(path.with_suffix(".moved"))
         path.write_text("new owner")
         return original(operation, path)
 
-    monkeypatch.setattr(raw, "_unlink", raced)
+    monkeypatch.setattr(raw, "unlink", raced)
     source.save("one", {"name": "One"})
     assert old.read_text() == "new owner"
     assert not storage._raw_operations

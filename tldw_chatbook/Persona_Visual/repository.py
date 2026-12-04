@@ -187,7 +187,7 @@ class PersonaVisualRepository:
     """Read and atomically write Persona Visual graphs; migrations own schema."""
 
     def __init__(self, db: CharactersRAGDB) -> None:
-        if self in visual_lifetime._repositories:
+        if visual_lifetime.repository_bound(self):
             raise RuntimeError("persona_visual_repository_reinitialized")
         self.db = db
         visual_lifetime.bind_repository(self)

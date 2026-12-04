@@ -402,3 +402,11 @@ def helper_allowed(state, helper, selected):
     if helper == "open_private_text_append_stream":
         return selected == state.selected
     return False
+
+
+def installed_binding(source) -> _Binding | None:
+    """What ``bind`` recorded for ``source``, or None.
+
+    The record itself, with no freshness proof; ``binding`` re-checks it.
+    """
+    return _BINDINGS.get(source)

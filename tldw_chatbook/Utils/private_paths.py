@@ -812,7 +812,7 @@ def _allocate_native_descriptor(operation, args, kwargs, _outcome):
         voice.opened(fd)
     if operation is not None:
         raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-        raw._states[operation].descriptors.add(fd)
+        raw.operation_state(operation).descriptors.add(fd)
     return fd
 
 
@@ -832,7 +832,7 @@ def _native_close(fd):
         os.close(fd)
     else:
         raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-        raw.close_descriptor(raw._states[operation], fd)
+        raw.close_descriptor(raw.operation_state(operation), fd)
 
 
 # Capture definitions once; optional module metadata cannot restamp this witness.
@@ -945,7 +945,7 @@ def _bind_parent_walk(definition):
                 or sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants") is not raw
                 or _voice_operation() is not None
                 or _visual_native_scope()[1] is not None
-                or getattr(raw._local, "operation", None) is not operation
+                or raw.current_operation() is not operation
             ):
                 raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
             for name, callback, code, defaults, keywords, defining_globals, cells, values in raw_callbacks:
@@ -1138,7 +1138,7 @@ def _release_artifact_parent(descriptor: int) -> None:
 def _close_runtime_stream(operation, stream):
     """Retire a source stream only after an explicitly successful close."""
     raw = sys.modules["tldw_chatbook.Backup_Recovery.raw_participants"]
-    state = raw._states[operation]
+    state = raw.operation_state(operation)
     try:
         stream.close()
         if not stream.closed:
@@ -1566,7 +1566,7 @@ def atomic_private_write_bytes(
                     os.replace(temporary, selected)
             except BaseException:
                 if operation is not None:
-                    state = raw._states[operation]
+                    state = raw.operation_state(operation)
                     if state.files or fd in state.descriptors:
                         state.uncertain = True
                     if not state.uncertain:
@@ -1730,7 +1730,7 @@ def atomic_private_write_bytes(
             if voice is not None:
                 voice.uncertain = True
             if operation is not None:
-                raw._states[operation].uncertain = True
+                raw.operation_state(operation).uncertain = True
             raise
         if _voice_operation() is not None:
             _voice_operation().changed += 1
@@ -1755,7 +1755,7 @@ def atomic_private_write_bytes(
         if operation is not None and raw.mcp_sources.history_operation(
             raw.check(operation)
         ):
-            raw._states[operation].mcp_publications[selected] = (
+            raw.operation_state(operation).mcp_publications[selected] = (
                 temporary_stat.st_dev,
                 temporary_stat.st_ino,
             )
@@ -1777,7 +1777,7 @@ def atomic_private_write_bytes(
         if published and _voice_operation() is not None:
             _voice_operation().uncertain = True
         if operation is not None and published:
-            raw._states[operation].uncertain = True
+            raw.operation_state(operation).uncertain = True
         if isinstance(exc, OSError) and not isinstance(exc, PrivatePathError):
             raise _private_path_error_from_oserror(selected, exc) from None
         raise
