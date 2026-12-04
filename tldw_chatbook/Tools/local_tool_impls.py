@@ -1781,25 +1781,24 @@ def _grep_relative_files(
         except (UnicodeDecodeError, OSError):
             continue  # binary/unreadable — skip
         rel = str(relative)
-        hits = []
+        hits = 0
         for i, line in enumerate(text.splitlines(), 1):
             if rx.search(line):
-                hits.append(f"{i}:{line}")
+                hits += 1
+                if mode == "files":
+                    break
+                if mode == "content":
+                    total += 1
+                    if len(shown) < max_results:
+                        shown.append(f"{rel}:{i}:{line}")
             elif rx_ci.search(line):
                 ci_near_total += 1
                 if ci_near_example is None:
                     ci_near_example = f"{rel}:{i}"
-        if not hits:
-            continue
-        if mode == "content":
-            for hit in hits:
-                total += 1
-                if len(shown) < max_results:
-                    shown.append(f"{rel}:{hit}")
-        else:
+        if hits and mode != "content":
             total += 1
             if len(shown) < max_results:
-                shown.append(rel if mode == "files" else f"{rel}:{len(hits)}")
+                shown.append(rel if mode == "files" else f"{rel}:{hits}")
     if total > max_results:
         shown.append(f"… ({total - max_results} more, truncated)")
     if shown:
