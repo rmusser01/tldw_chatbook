@@ -184,9 +184,15 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   `inbox — 6 files` for an import of `inbox/`, whatever order the scan
   walked its subfolders in — then `active` plus exact state counts
   (`1 queued · 1 done · 1 failed`) rather than adding a contradictory
-  `running` synonym. Empty state: "No import jobs yet."
+  `running` synonym.
+  While a folder import on this machine still has files waiting, its header
+  carries **"Cancel remaining (N)"**: it stops the N files that have not
+  started (their rows read "⊘ cancelled"); files already importing finish
+  and are kept, and finished ones stay as they are.
+  Empty state: "No import jobs yet."
   When a batch settles, one notification sums it up ("Import finished —
-  3 imported · 1 failed"), not one per file.
+  3 imported · 1 failed", or "… · 54 cancelled" after a Cancel remaining),
+  not one per file.
   When jobs are left needing attention, the Library landing's card names
   the counts rather than just flagging them: "Last import: 4 files
   failed, 2 skipped." with a **Review** button back to the queue.
