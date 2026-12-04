@@ -19129,7 +19129,6 @@ class ChatScreen(BaseAppScreen):
         """Launch a video path with the platform default player."""
         import subprocess
         import sys
-
         if sys.platform == "darwin":
             subprocess.Popen(["open", str(path)])  # nosec B603
         elif sys.platform.startswith("win"):
