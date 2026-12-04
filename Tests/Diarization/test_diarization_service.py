@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import numpy as np
+import pytest
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -19,6 +20,7 @@ from tldw_chatbook.Local_Ingestion.diarization_service import (
 )
 
 
+@pytest.mark.bootstrap_profile
 class TestDiarizationService(unittest.TestCase):
     """Test cases for DiarizationService."""
 
@@ -102,12 +104,17 @@ class TestDiarizationService(unittest.TestCase):
 
     def test_segment_creation(self):
         """Test creating analysis segments."""
-        # Create dummy waveform
-        waveform = MagicMock()
-        waveform.__getitem__ = lambda _, idx: MagicMock()
+        from tldw_chatbook.Local_Ingestion import diarization_service
 
         speech_timestamps = [{"start": 0.0, "end": 5.0}, {"start": 6.0, "end": 10.0}]
+        if not diarization_service.TORCH_AVAILABLE:
+            with self.assertRaisesRegex(DiarizationError, "PyTorch not available"):
+                self.service._create_segments(None, speech_timestamps, 16000)
+            return
 
+        import torch
+
+        waveform = torch.zeros(10 * 16000)
         segments = self.service._create_segments(waveform, speech_timestamps, 16000)
 
         # Should create overlapping segments
@@ -165,13 +172,13 @@ class TestDiarizationService(unittest.TestCase):
         embeddings2 = np.random.randn(5, 192) + np.array([-1.0] * 192)
         embeddings = np.vstack([embeddings1, embeddings2])
 
-        # Normalize
-        from sklearn.preprocessing import normalize
+        from tldw_chatbook.Local_Ingestion import diarization_service
 
-        embeddings = normalize(embeddings, axis=1, norm="l2")
-
-        # Estimate speakers
+        embeddings /= np.linalg.norm(embeddings, axis=1, keepdims=True)
         num_speakers = self.service._estimate_num_speakers(embeddings)
+        if not diarization_service.SKLEARN_AVAILABLE:
+            self.assertEqual(num_speakers, 2)  # Documented fallback.
+            return
 
         # Should detect approximately 2 speakers
         self.assertGreaterEqual(num_speakers, 2)

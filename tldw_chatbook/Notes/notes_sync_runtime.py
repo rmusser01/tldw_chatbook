@@ -118,6 +118,11 @@ CUTOVER_MARKER = "notes-sync-cutover-v1"
 _AUTOMATIC_ACTIONS = NOTES_SYNC_MANUAL_APPLY_ACTION_KINDS
 _EXECUTABLE_ACTIONS = NOTES_SYNC_MANUAL_APPLY_ACTION_KINDS
 _SYNC_FILE_EXTENSIONS = frozenset({".md", ".markdown", ".txt"})
+_DISCOVERY_FILE_GATES = {
+    "max_file_bytes_exceeded": "max_file_bytes_exceeded",
+    "nested_symlink": "link_or_reparse",
+    "nested_not_regular": "non_regular",
+}
 
 
 def _display_path_suffix(display_path: str) -> str:
@@ -1121,11 +1126,15 @@ class _ProductionRuntimeAdapter:
             discover_import_sources,
             (Path(root.canonical_path),),
             self._discovery_bounds,
+            skip_oversized_files=True,
         )
-        if discovery.failures:
+        unlisted = sum(
+            f.reason_code not in _DISCOVERY_FILE_GATES for f in discovery.failures
+        )
+        if unlisted:
             raise NotesSyncRootRefused(
                 "root_discovery_incomplete",
-                detail=f"{len(discovery.failures)} paths could not be listed",
+                detail=f"{unlisted} paths could not be listed",
             )
         # task-32535: the walk already reports the vault marker, so the pass
         # costs no extra filesystem read -- and a folder that stops being a
@@ -1152,11 +1161,22 @@ class _ProductionRuntimeAdapter:
         # own stat, so a bound binding whose file was RENAMED onto a refused
         # path is recognised as that file (a skip), never as a deleted one.
         refused_identities: dict[str, str] = {}
+        for failure in discovery.failures:
+            relative_path = failure.source_path.relative_to(
+                root.canonical_path
+            ).as_posix()
+            refused[relative_path] = _DISCOVERY_FILE_GATES[failure.reason_code]
+            if failure.identity is not None:
+                refused_identities[
+                    NotesSyncExecutor.identity_digest(
+                        failure.identity.device, failure.identity.inode
+                    )
+                ] = relative_path
         # Fix round 2 (R2-2): the refused files that are a BOUND binding's own
         # file (by path, or by identity after a rename). Only these hold a
         # migration's activation; the rest are plain per-file rows.
         refused_bound: set[str] = set()
-        syncable_files = 0
+        syncable_files = len(refused)
         for candidate in discovery.candidates:
             relative_path = candidate.source.source_path.relative_to(
                 Path(root.canonical_path)
@@ -1306,6 +1326,13 @@ class _ProductionRuntimeAdapter:
                     if binding.normalized_relative_path in refused
                     else refused_identities.get(binding.stable_identity_digest)
                 )
+                if refused and refused_file_path is None and file is None:
+                    # A directory replaced by a link/pipe cannot establish
+                    # that any of the bound files beneath it were deleted.
+                    for parent in Path(binding.normalized_relative_path).parents:
+                        if parent.as_posix() in refused:
+                            refused_file_path = parent.as_posix()
+                            break
                 if file is None and refused_file_path is not None:
                     refused_bound.add(refused_file_path)
                     # TASK-34000.16: the bound file EXISTS -- at its own path
@@ -1539,6 +1566,12 @@ class _ProductionRuntimeAdapter:
                     f"\0{identity.changed_ns}\0"
                 ).encode("utf-8", "surrogatepass")
             )
+        for failure in discovery.failures:
+            fingerprint.update(
+                f"{failure.display_path}\0{failure.reason_code}\0".encode(
+                    "utf-8", "surrogatepass"
+                )
+            )
         return (fingerprint.hexdigest(),)
 
     def changed_root_ids(self, roots: Mapping[str, str]) -> tuple[str, ...]:
@@ -1548,7 +1581,7 @@ class _ProductionRuntimeAdapter:
         for root_id, path in roots.items():
             try:
                 discovery = discover_import_sources(
-                    (Path(path),), self._discovery_bounds
+                    (Path(path),), self._discovery_bounds, skip_oversized_files=True
                 )
                 signature: tuple[object, ...] = self._discovery_signature(discovery)
             except (ImportSelectionError, OSError):

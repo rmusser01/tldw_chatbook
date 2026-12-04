@@ -1062,8 +1062,9 @@ class NotesScopeService:
         desired: Sequence[tuple[str, str]],
         user_id: str | None = None,
         sync_v2_profile: Optional[Mapping[str, Any]] = None,
+        return_memberships: bool = True,
     ) -> tuple[NoteFolderMembership, ...]:
-        """Converge one lasting-sync owner's managed memberships."""
+        """Converge one owner's placements, optionally returning the active rows."""
 
         repository = self._folder_repository_for_action(
             scope=scope,
@@ -1071,19 +1072,19 @@ class NotesScopeService:
             action="update",
             operation="membership",
         )
+        arguments = {"owner_id": owner_id, "desired": tuple(desired)}
+        if not return_memberships:
+            arguments["return_memberships"] = False
         profile_scope = self._organization_profile_scope(sync_v2_profile)
         if self.organization_sync_service is not None and profile_scope is not None:
             return await self._run_folder_repository(
                 self.organization_sync_service.mutate_managed_folder_links,
                 folder_repository=repository,
                 mutation_method="reconcile_managed",
-                owner_id=owner_id,
-                desired=tuple(desired),
+                **arguments,
                 **profile_scope,
             )
-        return await self._run_folder_repository(
-            repository.reconcile_managed, owner_id=owner_id, desired=tuple(desired)
-        )
+        return await self._run_folder_repository(repository.reconcile_managed, **arguments)
 
     def record_sync_mirror_report(
         self,

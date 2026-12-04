@@ -372,6 +372,7 @@ class NotesOrganizationSyncService:
         mutation_method: str,
         owner_id: str,
         desired: Sequence[tuple[str, str]] = (),
+        return_memberships: bool = True,
         **scope: Any,
     ) -> Any:
         """Run a managed-owner mutation and journal only effective-union changes."""
@@ -380,6 +381,8 @@ class NotesOrganizationSyncService:
         arguments: dict[str, Any] = {"owner_id": owner_id}
         if mutation_method == "reconcile_managed":
             arguments["desired"] = tuple(desired)
+            if not return_memberships:
+                arguments["return_memberships"] = False
         profile = self._profile(**scope)
         if profile is None:
             return mutate(**arguments)

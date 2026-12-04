@@ -13,6 +13,7 @@ from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.UI.Console_Modules.raw_cli import ConsoleRawCliController
 from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleDraftStash
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -560,6 +561,7 @@ async def test_unproven_required_terminal_keeps_real_worker_and_storage(
     )
 
     chat = SimpleNamespace(run_terminal_rows={})
+    bind_runtime_app(chat, h.runtime)
     h.runtime.set_chat_controller(chat)
     assert h.controller.start_user_command(stash())
     call = next(iter(h.runtime.raw_cli_source.pending))

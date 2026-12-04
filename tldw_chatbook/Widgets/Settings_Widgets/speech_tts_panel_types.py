@@ -42,6 +42,7 @@ from tldw_chatbook.UI.Speech.settings_speech_tts import (
     GlobalSpeechTTSValidationError,
     build_global_speech_tts_save_proposal,
     count_global_speech_tts_unsaved_fields,
+    global_speech_tts_has_unsaved_fields,
 )
 
 
@@ -416,6 +417,12 @@ class SpeechTTSPanelDraftSnapshot:
             self,
             "pipeline_voice_original",
             _validated_pipeline_voice_draft_copy(self.pipeline_voice_original),
+        )
+
+    def has_unsaved_fields(self) -> bool:
+        """Whether a field, or a given plaintext consent, is not saved."""
+        return self.unsaved_field_count() > 0 or global_speech_tts_has_unsaved_fields(
+            self.original_state, self.state
         )
 
     def unsaved_field_count(self) -> int:

@@ -75,6 +75,7 @@ from tldw_chatbook.Chat.console_library_policy import (
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionCloseImpact
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+from Tests.Chat.console_controller_factory import bound_app
 
 #: Wide enough that every tab and its ✕ is mounted and hit-testable.
 _SIZE = (160, 44)
@@ -764,7 +765,7 @@ def _prepare_surviving_child(controller, session_id):
     source.persisted_conversation_id = controller.store.persistence.create_conversation(
         conversation_title=source.title
     )
-    runs = controller.app._pending_close_runs
+    runs = bound_app(controller)._pending_close_runs
     parent = runs.create_run(
         conversation_id=source.persisted_conversation_id,
         agent_kind="primary",

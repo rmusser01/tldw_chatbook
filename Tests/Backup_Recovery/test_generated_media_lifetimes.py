@@ -39,7 +39,12 @@ async def main():
     try:
         await runtime.settle_producers(time.monotonic() + 15)
         runtime.retire_local_caches()
-        assert runtime.pause.drain(time.monotonic())
+        from tldw_chatbook.Backup_Recovery.participants import retire_current_thread_caches
+        drained_by = time.monotonic() + 30
+        while not runtime.pause.drain(time.monotonic()):
+            assert time.monotonic() < drained_by, 'native resources did not settle'
+            await asyncio.sleep(0.01)
+            retire_current_thread_caches(runtime.pause)
         try:
             await save()
         except RecoveryRequired:
@@ -61,6 +66,7 @@ async def main():
             pass
         try:
             await app.tts_service.close()
+            await app.tts_service.wait_closed()
         except asyncio.CancelledError:
             pass
     assert not blocked_attempts()
@@ -143,7 +149,12 @@ async def main():
             await runtime.settle_producers(time.monotonic() + 20)
             assert native_finished.is_set()
             runtime.retire_local_caches()
-            assert runtime.pause.drain(time.monotonic())
+            from tldw_chatbook.Backup_Recovery.participants import retire_current_thread_caches
+            drained_by = time.monotonic() + 30
+            while not runtime.pause.drain(time.monotonic()):
+                assert time.monotonic() < drained_by, 'native resources did not settle'
+                await asyncio.sleep(0.01)
+                retire_current_thread_caches(runtime.pause)
             state['paused'] = True
             await resumed.wait()
         finally:
@@ -188,6 +199,7 @@ async def main():
             pass
         try:
             await app.tts_service.close()
+            await app.tts_service.wait_closed()
         except asyncio.CancelledError:
             pass
     assert not blocked_attempts()

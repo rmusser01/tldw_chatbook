@@ -3654,6 +3654,14 @@ class MCPInspector(VerticalScroll):
             payload.text = self._action_templates.get(selected, "{}")
             hint.display = False
 
+    def has_unsaved_payload(self) -> bool:
+        """Whether Advanced holds payload text its action's template did not put
+        there (TASK-41049)."""
+        for payload in self.query("#mcp-adv-payload").results(TextArea):
+            action = self.query_one("#mcp-adv-action-select", Select).value
+            return payload.text != self._action_templates.get(str(action), "{}")
+        return False
+
     def _action_allowed(self, descriptor: dict[str, Any]) -> bool:
         """Mirror the legacy panel's policy gate; permissive only when seams absent.
 

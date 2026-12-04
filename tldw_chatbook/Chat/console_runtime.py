@@ -1115,6 +1115,26 @@ CONSOLE_VIEW_HOOK_SLOTS: tuple[ConsoleViewHookSlot, ...] = (
 _RUNTIME_MAINTENANCE_SOURCE = _maintenance_source_sys.modules[__name__]
 
 
+def attachment_stash(app: Any, default: Any = None) -> Any:
+    """ChatScreen's stash of staged, unsent attachments, or ``default``.
+
+    The app keeps it across screen recreation. Full PendingAttachment objects
+    (bytes included, so clipboard grabs survive too) live in process memory
+    ONLY: the stash never enters screen-state serialization (the
+    no-bytes-in-screen-state spec constraint) and dies with the app (restart
+    drops pendings; accepted trade, TASK-218). Only these two functions name it.
+    """
+    try:
+        return app._console_pending_attachment_stash
+    except AttributeError:  # nothing stashed yet
+        return default
+
+
+def keep_attachment_stash(app: Any, stash: dict[str, tuple[Any, ...]]) -> None:
+    """Replace the app's stash of unsent attachments."""
+    app._console_pending_attachment_stash = stash
+
+
 class ConsoleRuntime:
     """The app-owned holder for one Console runtime.
 
@@ -1332,6 +1352,28 @@ class ConsoleRuntime:
     def app(self) -> Any:
         """The app this runtime is bound to."""
         return self._app
+
+    def has_unsaved_attachment_stash(self) -> bool:
+        """Whether ChatScreen's navigation stash holds unsent attachments.
+
+        For the backup probe (TASK-41049): the stash lives on the app, where
+        it can be the sole owner of clipboard bytes while there is neither a
+        view nor a restored store. Read only.
+
+        Raises:
+            TypeError: The stash is not what ChatScreen writes.
+        """
+        from .attachment_core import PendingAttachment
+
+        stash = attachment_stash(self.app, {})
+        if type(stash) is not dict:
+            raise TypeError("unknown app attachment stash")
+        for session_id, attachments in stash.items():
+            if type(session_id) is not str or type(attachments) is not tuple:
+                raise TypeError("unknown app attachment stash")
+            if any(type(item) is not PendingAttachment for item in attachments):
+                raise TypeError("unknown stashed attachment")
+        return any(stash.values())
 
     @property
     def chat_store(self) -> "ConsoleChatStore | None":

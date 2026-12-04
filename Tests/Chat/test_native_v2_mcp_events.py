@@ -29,6 +29,7 @@ from Tests.MCP.test_typed_tool_results import (
 from tldw_chatbook.Agents.hooks_v2.validation import parse_handlers
 from tldw_chatbook.Chat.console_workflow_runs import native_workflow_qualified
 from tldw_chatbook.MCP.hub_tool_catalog import HubTool
+from Tests.Chat.console_controller_factory import update_app
 
 event_case = _event_case
 hook_file = _hook_file
@@ -99,7 +100,7 @@ def mcp_handler(
 async def mcp_case(event_case, tmp_path):
     async with controlled_stdio_client(tmp_path) as client:
         service = await controlled_service(tmp_path, client)
-        event_case.rig.controller.app.unified_mcp_service = service
+        update_app(event_case.rig.controller, unified_mcp_service=service)
         tool = HubTool(
             server_key="local:fixture",
             server_label="fixture",
@@ -563,9 +564,9 @@ async def test_actual_plugin_required_settlement_failure_retains_original_protec
 
 async def test_pending_actual_hook_approval_cancel_does_not_dispatch_or_leak(mcp_case):
     case = mcp_case
-    case.rig.controller.app.call_from_thread = lambda callback, *args, **kwargs: (
+    update_app(case.rig.controller, call_from_thread=lambda callback, *args, **kwargs: (
         callback(*args, **kwargs)
-    )
+    ))
     case.service.set_tool_state("local:fixture", "fixture", "ask", tool=case.tool)
     engine = case.runtime.ensure_hooks_v2(
         case.rig.session.id, (mcp_handler(),), lambda *_: True

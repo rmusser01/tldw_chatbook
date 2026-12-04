@@ -18,6 +18,10 @@
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 !define PRODUCT_UNINST_ROOT_KEY "HKLM"
 
+!if /FileExists "dist\tldw-serve.exe"
+  !define HAVE_WEB_SERVER
+!endif
+
 ; MUI Settings
 !define MUI_ABORTWARNING
 !define MUI_ICON "assets\icon.ico"
@@ -77,7 +81,7 @@ Section "Core Application (required)" SEC01
   File "dist\tldw-cli.exe"
   
   ; Copy batch wrappers
-  File "dist\*.bat"
+  File "dist\tldw-cli.bat"
   
   ; Copy documentation
   File "dist\README.txt"
@@ -94,20 +98,17 @@ Section "Core Application (required)" SEC01
   CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\tldw-cli.bat" "" "$INSTDIR\tldw-cli.exe" 0
 SectionEnd
 
+!ifdef HAVE_WEB_SERVER
 Section "Web Server Support" SEC02
-  ; Check if tldw-serve.exe was built
-  ${If} ${FileExists} "dist\tldw-serve.exe.dist\*.*"
-    SetOutPath "$INSTDIR"
-    File /r "dist\tldw-serve.exe.dist\*.*"
-    
-    ; Create web server shortcuts
-    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME} (Web Browser).lnk" "$INSTDIR\tldw-serve.bat" "" "$INSTDIR\tldw-serve.exe" 0
-    
-    ; Add firewall rule
-    DetailPrint "Adding Windows Firewall rule..."
-    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${PRODUCT_NAME} Web Server" dir=in action=allow program="$INSTDIR\tldw-serve.exe" enable=yes'
-  ${EndIf}
+  SetOutPath "$INSTDIR"
+  File /nonfatal /r "dist\tldw-serve.exe.dist\*.*"
+  File "dist\tldw-serve.exe"
+  File "dist\tldw-serve.bat"
+  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME} (Web Browser).lnk" "$INSTDIR\tldw-serve.bat" "" "$INSTDIR\tldw-serve.exe" 0
+  DetailPrint "Adding Windows Firewall rule..."
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${PRODUCT_NAME} Web Server" dir=in action=allow program="$INSTDIR\tldw-serve.exe" enable=yes'
 SectionEnd
+!endif
 
 Section "Windows Terminal Integration" SEC03
   ; Check if Windows Terminal is installed by looking for wt.exe in PATH
@@ -152,15 +153,21 @@ SectionEnd
 ; Section descriptions
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC01} "The core application files (required)"
+!ifdef HAVE_WEB_SERVER
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC02} "Web server support for browser-based access"
+!endif
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC03} "Integration with Windows Terminal for better TUI experience"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Uninstaller
 Section Uninstall
   ; Remove firewall rule
+!ifdef HAVE_WEB_SERVER
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${PRODUCT_NAME} Web Server"'
   
+  Delete "$INSTDIR\tldw-serve.exe"
+!endif
+
   ; Remove files and directories
   Delete "$INSTDIR\${PRODUCT_NAME}.url"
   Delete "$INSTDIR\uninst.exe"

@@ -153,6 +153,30 @@ def close_owned_runs_db(db: AgentRunsDB) -> None:
 class AgentsSettingsPanel(Vertical):
     """List + form editor over the agent_definitions table."""
 
+    #: The forms their buttons read. Nothing stages an edit in them, so each
+    #: is compared with what it last loaded or saved (TASK-41049).
+    FORMS = {
+        "definition": (
+            "agents-name-input",
+            "agents-description-input",
+            "agents-instructions-area",
+            "agents-model-input",
+            "agents-provider-select",
+            "agents-params-area",
+            "agents-fallback-models-area",
+            "agents-wall-seconds-input",
+            "agents-tools-input",
+            "agents-enabled-switch",
+        ),
+        "routing": (
+            "agents-default-provider-select",
+            "agents-default-model-input",
+            "agents-override-enabled-checkbox",
+            "agents-override-allowlist-area",
+        ),
+        "reviewer": ("agents-review-preset", "agents-review-focus"),
+    }
+
     def __init__(
         self,
         app_instance: Any | None,
@@ -186,7 +210,34 @@ class AgentsSettingsPanel(Vertical):
         self._routing_readiness = routing_readiness
         from tldw_chatbook.Agents.code_review_models import ReviewTeam
 
-        self._review_team = ReviewTeam()
+        self._review_team = self._saved_review_team = ReviewTeam()
+        self._saved_forms: dict[str, tuple[object, ...]] = {}
+
+    def _form_values(self, form: str) -> tuple[object, ...]:
+        controls = (self.query_one(f"#{name}") for name in self.FORMS[form])
+        return tuple(
+            control.text if isinstance(control, TextArea) else control.value
+            for control in controls
+        )
+
+    def _note_form(self, form: str) -> None:
+        """Take the form's values as its loaded or saved ones."""
+        self._saved_forms[form] = self._form_values(form)
+
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether a definition, the routing or the review team is unsaved.
+
+        Raises:
+            KeyError: A form has not loaded yet.
+        """
+        if self._runs_db is None:
+            return False  # the notice alone is shown
+        verifier = self.query_one("#agents-review-verifier", Select).value
+        return (
+            any(self._form_values(form) != self._saved_forms[form] for form in self.FORMS)
+            or self._review_team != self._saved_review_team
+            or verifier != (self._review_team.verifier_preset_id or Select.NULL)
+        )
 
     def compose(self) -> ComposeResult:
         if self._runs_db is None:
@@ -374,6 +425,8 @@ class AgentsSettingsPanel(Vertical):
 
     async def on_mount(self) -> None:
         await self._reload_list()
+        if self._runs_db is not None:
+            self._note_form("definition")
         self._load_routing_controls()
         await self._load_review_team()
         # TASK-32804.10 AC#3: run the deferred orphan-reconcile sweep off the
@@ -478,6 +531,7 @@ class AgentsSettingsPanel(Vertical):
                 choice = self._review_team.reviewers[index]
                 self.query_one("#agents-review-preset", Select).value = choice.preset_id
                 self.query_one("#agents-review-focus", Input).value = choice.focus
+                self._note_form("reviewer")
             return
         definition_id = event.item.name
         row = next((r for r in self._rows if r["id"] == definition_id), None)
@@ -507,6 +561,7 @@ class AgentsSettingsPanel(Vertical):
             row["tool_allowlist"]
         )
         self.query_one("#agents-enabled-switch", Switch).value = bool(row["enabled"])
+        self._note_form("definition")
 
     # -- buttons ----------------------------------------------------------
     async def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -543,6 +598,7 @@ class AgentsSettingsPanel(Vertical):
         self.query_one("#agents-wall-seconds-input", Input).value = ""
         self.query_one("#agents-tools-input", Input).value = ""
         self.query_one("#agents-enabled-switch", Switch).value = True
+        self._note_form("definition")
         self._set_status("")
 
     def _load_preset(self, preset: AgentDefinition) -> None:
@@ -638,6 +694,7 @@ class AgentsSettingsPanel(Vertical):
             message = str(exc).replace("max_wall_seconds", "Child time cap (seconds)")
             self._set_status(message)
             return
+        self._note_form("definition")
         notice = f"Saved '{defn.name}'."
         if omitted_runtime_tools:
             notice += (
@@ -675,10 +732,11 @@ class AgentsSettingsPanel(Vertical):
                 return
             status.update(f"{exc.reason}: repair [agents.code_review] before saving.")
             save.disabled = True
+            self._note_form("reviewer")
             return
         if any(not control.is_attached or control._pruning for control in controls):
             return
-        self._review_team = team
+        self._review_team = self._saved_review_team = team
         save.disabled = False
         await self._render_review_team()
         if any(not control.is_attached or control._pruning for control in controls):
@@ -686,6 +744,7 @@ class AgentsSettingsPanel(Vertical):
         first = team.reviewers[0] if team.reviewers else None
         preset.value = first.preset_id if first else Select.NULL
         focus.value = first.focus if first else ""
+        self._note_form("reviewer")
 
     def _review_preset_label(self, preset_id: str) -> str:
         row = next((row for row in self._rows if row["id"] == preset_id), None)
@@ -705,8 +764,11 @@ class AgentsSettingsPanel(Vertical):
         options = [(Text(self._review_preset_label(pid)), pid) for pid in ids]
         select = self.query_one("#agents-review-preset", Select)
         current = select.value
+        edited = self._form_values("reviewer") != self._saved_forms.get("reviewer")
         select.set_options(options)
         select.value = current if current in ids else Select.NULL
+        if not edited:  # a preset that left the list is no edit
+            self._note_form("reviewer")
         verifier = self.query_one("#agents-review-verifier", Select)
         verifier_value = self._review_team.verifier_preset_id
         verifier.set_options(options)
@@ -814,6 +876,8 @@ class AgentsSettingsPanel(Vertical):
         except ReviewRefused as exc:
             self.query_one("#agents-review-team-status", Static).update(exc.reason)
             return
+        if action in {"add", "apply"} and choice in rows:
+            self._note_form("reviewer")  # in the team now, saved with it
         await self._render_review_team(index)
 
     async def _save_review_team(self) -> None:
@@ -845,7 +909,7 @@ class AgentsSettingsPanel(Vertical):
             },
         )
         if saved:
-            self._review_team = team
+            self._review_team = self._saved_review_team = team
         if not status.is_attached or status._pruning:
             return
         status.update(
@@ -873,6 +937,7 @@ class AgentsSettingsPanel(Vertical):
         self.query_one("#agents-override-allowlist-area", TextArea).text = "\n".join(
             routing.spawn_override_allowlist
         )
+        self._note_form("routing")
 
     def _parse_allowlist(self, text: str) -> tuple[list[str], list[str]]:
         """Split the allowlist draft into ``(entries, problems)``.
@@ -945,6 +1010,8 @@ class AgentsSettingsPanel(Vertical):
         note = None
         if not save_settings_to_cli_config({"agents": values}):
             note = "Could not write the [agents] routing keys to config.toml."
+        elif not problems:
+            self._note_form("routing")
         if problems:
             warning.update(
                 "Override allowlist NOT saved — fix or remove: " + "; ".join(problems)

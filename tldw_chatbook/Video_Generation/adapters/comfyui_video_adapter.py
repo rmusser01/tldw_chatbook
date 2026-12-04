@@ -50,6 +50,7 @@ from tldw_chatbook.Video_Generation.config import (
 from tldw_chatbook.Video_Generation.exceptions import (
     VideoBackendUnavailableError,
     VideoGenerationCancelled,
+    raise_if_cancelled_before_submit,
     VideoGenerationError,
 )
 from tldw_chatbook.Video_Generation.video_formats import (
@@ -121,7 +122,7 @@ class ComfyUIVideoAdapter:
             request: A normalized request. The configured workflow supplies
                 its model paths; only documented node titles are mutated.
             cancel_event: Optional cooperative-cancellation event. On cancel,
-                ComfyUI is interrupted best-effort and local generation stops.
+                only the returned prompt ID is eligible for remote cancellation.
 
         Returns:
             The generated video or animated-image content without a saved URL.
@@ -133,6 +134,7 @@ class ComfyUIVideoAdapter:
             VideoGenerationError: For malformed workflows, queue/poll/upload/
                 download failures, timeout, or unsupported output.
         """
+        raise_if_cancelled_before_submit(cancel_event)
         output_format = request.format
         try:
             canonical_video_extension(output_format)
@@ -150,6 +152,7 @@ class ComfyUIVideoAdapter:
 
         image_name = self._resolve_uploaded_image(request.reference_assets)
         prepared = self._parameterize_workflow(workflow, request, image_name)
+        raise_if_cancelled_before_submit(cancel_event)
         prompt_id = self._queue_prompt(base_url, prepared.graph)
         descriptor = self._poll_for_output(
             base_url, prompt_id, cancel_event, prepared.graph, output_format
@@ -850,9 +853,9 @@ class ComfyUIVideoAdapter:
             if remaining <= 0:
                 break
             if cancel_event is not None and cancel_event.is_set():
-                self._interrupt(base_url)
+                confirmed = self._cancel_prompt(base_url, prompt_id)
                 raise VideoGenerationCancelled(
-                    "ComfyUI video generation cancelled by user"
+                    "ComfyUI video generation cancelled by user", remote_cancel="cancelled" if confirmed else "unconfirmed"
                 )
             try:
                 history = fetch_json(
@@ -884,19 +887,19 @@ class ComfyUIVideoAdapter:
                 time.sleep(wait_seconds)
         raise VideoGenerationError("timed out waiting for ComfyUI video result")
 
-    def _interrupt(self, base_url: str) -> None:
-        """Best-effort interrupt of the current ComfyUI execution."""
+    def _cancel_prompt(self, base_url: str, prompt_id: str) -> bool:
+        """Ask ComfyUI to cancel this job only, including when it is queued."""
         try:
-            fetch_json(
+            response = fetch_json(
                 method="POST",
-                url=f"{base_url}/interrupt",
-                timeout=self._timeout(),
+                url=f"{base_url}/api/jobs/{prompt_id}/cancel",
+                timeout=min(self._timeout(), 5.0),
                 trusted_origins=self._trusted_origins(base_url),
             )
         except Exception:
-            # Local cancellation must never wait on or be masked by an
-            # already-finished/unreachable ComfyUI server.
-            return
+            # Older servers lack the job-scoped endpoint.
+            return False
+        return isinstance(response, dict) and response.get("cancelled") is True
 
     def _upload_image(self, asset: ResolvedReferenceAsset) -> str:
         """Upload one in-memory image through ComfyUI's multipart endpoint."""

@@ -85,7 +85,15 @@ async def live_capture():
   await participant._maintenance_resume()
   await runtime.settle_producers(time.monotonic()+10)
   runtime.retire_local_caches()
-  assert runtime.pause.drain(time.monotonic()+2)
+  # Drain as monitor_app does (runtime_maintenance.py), not once: a Console
+  # attention read in flight at the pause keeps this thread's ChaChaNotes cache,
+  # so the caches are revisited until the drain holds (TASK-41117, TASK-41034).
+  from tldw_chatbook.Backup_Recovery.participants import retire_current_thread_caches
+  drained_by=time.monotonic()+30
+  while not runtime.pause.drain(time.monotonic()):
+   assert time.monotonic()<drained_by,'native resources did not settle'
+   await asyncio.sleep(.01)
+   retire_current_thread_caches(runtime.pause)
   reviewed=preview_capture((source,),options=options)
   pending=asyncio.create_task(asyncio.to_thread(capture,(source,),reviewed.scope_digest,Path.home()/'backup.tldw-backup.zip',options=options,cancel=Event()))
   while not storage._local_pause_requested():
@@ -97,6 +105,7 @@ async def live_capture():
   await runtime.resume()
   await app._shutdown_app_owned_lifecycles()
   await app.tts_service.close()
+  await app.tts_service.wait_closed()
 preview=preview_capture((source,),options=options)
 items=[i for i in preview.items if i.owner=='rag.projections']
 assert all(i.status in {'included','included_directory'} for i in items), [(str(i.path),i.status) for i in items]

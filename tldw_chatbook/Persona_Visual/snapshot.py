@@ -9,6 +9,7 @@ import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from io import BytesIO
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -70,6 +71,16 @@ def _validate_manifest(
             for asset in assets
         },
     )
+
+
+def _reviewed_archive_current(
+    path: Path, identity: tuple[int, int, int, int, int], digest: str
+) -> bool:
+    """Reopen only the reviewed archive under its own read-only storage admission."""
+    from tldw_chatbook.Backup_Recovery import persona_visual_participants
+
+    with persona_visual_participants.files(None, (path,)):
+        return importer._source_identity_current(path, identity, digest)
 
 
 def read_buddy_archive(
@@ -176,7 +187,7 @@ def read_buddy_archive(
             frozen_assets,
             artwork,
             source.sha256,
-            lambda: importer._source_identity_current(
+            lambda: _reviewed_archive_current(
                 source_path, source_identity, source_digest
             ),
             tuple(
