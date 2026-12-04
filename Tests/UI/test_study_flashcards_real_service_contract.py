@@ -79,12 +79,16 @@ class _FakeServerFlashcardsClient:
     public callable here against the ``TLDWAPIClient`` method of the same
     name.
 
-    One answer is not the server's. When ``include_workspace_items`` is left
-    out, the server's ``GET /api/v1/flashcards/decks`` takes that as False and
+    Which decks come back differs from the server in one case. For a request
+    that names no workspace and leaves ``include_workspace_items`` out, the
+    server's ``GET /api/v1/flashcards/decks`` takes the flag as False and
     returns global decks only; ``list_flashcard_decks`` here returns every
     deck. The workspace test asserts that every deck request sends False, so
-    that answer never serves a passing run. ``list_flashcards`` models the
-    deck filter alone and refuses a call without a deck or with a search text.
+    that answer never serves a passing run. The server's ordering by name,
+    its ``include_deleted`` filter and its bounds on ``limit`` and ``offset``
+    are not modelled either; no test here depends on them.
+    ``list_flashcards`` models the deck filter alone and refuses a call
+    without a deck or with a search text.
     """
 
     def __init__(self) -> None:
@@ -582,6 +586,9 @@ async def test_real_service_workspace_scope_lists_and_creates_through_real_signa
         deck_scopes = _deck_request_scopes(client)
         assert ("workspace-1", False) in deck_scopes, deck_scopes
         assert set(deck_scopes) <= {(None, False), ("workspace-1", False)}, deck_scopes
+        # ``is``, as the fake tests the flag: 0 equals False, passes the line
+        # above, and gets every deck from the fake.
+        assert all(flag is False for _workspace_id, flag in deck_scopes), deck_scopes
 
 
 def test_fake_server_client_takes_only_real_client_parameters():
@@ -628,6 +635,9 @@ def _control_fakes() -> dict[str, type]:
 
     class OtherDefault:
         async def send(self, request_data, *, limit: int = 50): ...
+
+    class KeywordOnlyMadePositional:
+        async def send(self, request_data, limit: int = 100): ...
 
     class SyncMethod:
         def send(self, request_data): ...
