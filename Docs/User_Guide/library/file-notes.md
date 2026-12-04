@@ -355,8 +355,8 @@ titled "Trust repository for session changes?" appears:
 list as soon as the first status arrives, so the panel's own line is true
 from where it leaves you: **Up/Down** moves between rows, **Tab** steps into
 that row's actions, **Enter** runs the focused one. The actions render
-directly under the rows — **Stage** / **Unstage**, then bulk actions, then
-**Commit staged (N)** — rather than at the floor of the pane.
+directly under the rows — **Stage** / **Unstage** and **View diff**, then bulk
+actions, then **Commit staged (N)** — rather than at the floor of the pane.
 
 **Rows.** Each file edited this session gets a row whose second line states
 where it stands:
@@ -377,6 +377,20 @@ dropped: an ignored row reads "BLOCKED · fix ignore, then Refresh", a conflict
 row "BLOCKED · Conflict: use Git; Refresh", and a Git unavailable row
 "BLOCKED · Restore Git first; Refresh".
 
+**Seeing what changed.** **View diff** opens a read-only diff of the
+selected row: its staged changes, its unstaged changes, or both, each under
+its own heading. A file Git does not track yet is shown whole, as added
+lines; a file in a Git conflict shows Git's unmerged diff. A row in a nested
+repository, or one Chatbook cannot map safely, says "Diff unavailable —
+\<reason\>" where the button would be. Long diffs are shortened at the same
+limit as the sync comparison, and the heading says so. Control characters in
+a file or its name are shown as visible escapes such as `\x1b`, never sent to
+the terminal. Git runs with external diff tools, textconv, the pager and
+colour switched off, never rewrites the index, and receives the file's name
+as a literal path, so no name can change the command. Showing unstaged
+changes still runs the repository's clean filters, as **Refresh** does.
+Escape or **Close** returns to **View diff**.
+
 With no session edits the panel says "No current-session Git changes."
 
 **Staging and committing.** Use **Stage** / **Unstage** on a row, or
@@ -392,8 +406,10 @@ plus the hook and signing policy. **Recovery** explains when to edit, cancel,
 or use **Check again** without retrying an uncertain commit. **Technical
 details** is collapsed by default and holds filesystem-identity audit evidence;
 **Show included notes (N)** remains a separate disclosure for every file going
-in. Finish with **Confirm commit**, or step back with **Edit message** /
-**Cancel commit**.
+in. **Show staged diff**, beside it and collapsed by default, discloses the
+staged diff of exactly those notes, so you can read what will be recorded
+before **Confirm commit**. Finish with **Confirm commit**, or step back with
+**Edit message** / **Cancel commit**.
 
 The commit review states the exact scope — for example, "2 session notes will
 be committed; unrelated changes untouched", or "1 session note will be

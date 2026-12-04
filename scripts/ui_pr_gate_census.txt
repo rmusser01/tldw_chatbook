@@ -4542,3 +4542,12 @@ Tests/UI/test_library_notes_sync_comparison_copy.py
 # first-row landing (TASK-41504), and a user who moves before the reveal
 # finishes keeps their focus.
 Tests/UI/test_library_notes_view_imported_reveals_destination.py
+# TASK-34000.30 N-36 (2026-12-03): Session Git's View diff asks for each side
+# the selected row has (a conflict row its worktree side), a row Git cannot
+# diff says "Diff unavailable — <reason>" in its place, focus leaves a hidden
+# View diff; a '-'-named unstaged note and a staged note read from real git,
+# read-only, with ESC shown as an escape; Review commit discloses the real
+# staged diff before Confirm commit; a diff that lands after the user moved
+# on opens nothing, a second View diff supersedes the first, and a remounted
+# review reloads its staged diff.
+Tests/UI/test_library_file_notes_git_diff.py

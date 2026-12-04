@@ -195,6 +195,12 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         170,
         "Widgets/Library/library_file_notes_workspace.py",
     ),
+    # TASK-34000.30 N-36: the Session Git diff, the conflict dialog's sibling (base 110)
+    (
+        "#file-notes-git-diff-dialog",
+        170,
+        "Widgets/Library/library_file_notes_git_diff_dialog.py",
+    ),
     ("#console-run-log-modal", 170, "css/features/_console_panels.tcss"),
     ("#console-citation-sources-modal", 170, "css/features/_console.tcss"),
     ("#console-side-chat-modal", 170, "Widgets/Console/console_side_chat_modal.py"),

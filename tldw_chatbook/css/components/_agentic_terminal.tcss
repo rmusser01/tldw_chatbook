@@ -2093,6 +2093,10 @@ App.-wide-viewport #file-notes-conflict-dialog {
   width: $ds-percent-85;
   max-width: $ds-size-170;
 }
+App.-wide-viewport #file-notes-git-diff-dialog {
+  width: $ds-percent-85;
+  max-width: $ds-size-170;
+}
 App.-wide-viewport #console-run-log-modal {
   width: $ds-percent-85;
   max-width: $ds-size-170;

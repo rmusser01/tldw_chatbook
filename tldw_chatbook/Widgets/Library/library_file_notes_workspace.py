@@ -11,7 +11,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from threading import Event, Lock, RLock
 from time import monotonic
-from typing import Any, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from uuid import uuid4
 
 from loguru import logger
@@ -150,6 +150,10 @@ from tldw_chatbook.Widgets.Library.library_file_notes_events import (
     FileNotesRootChanged,
     FileNotesSaveStateChanged,
 )
+
+if TYPE_CHECKING:
+    # TASK-34000.30 (N-36): imported where used, never at boot (ADR-097).
+    from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
 
 FileNotesPathTask = Literal["none", "new", "move", "save_copy"]
 FileNotesWorkMode = Literal["edit", "manage"]
@@ -627,6 +631,14 @@ class _SessionGitService(Protocol):
         binding: SessionBinding,
         group_ids: Collection[int],
     ) -> asyncio.Task[GitActionResult]: ...
+
+    def start_diff(
+        self,
+        binding: SessionBinding,
+        group_ids: Collection[int],
+        *,
+        staged: bool,
+    ) -> asyncio.Task[SessionGitDiff]: ...
 
     def start_commit_review(
         self,
@@ -5449,6 +5461,9 @@ class LibraryFileNotesWorkspace(Vertical):
             and self._commit_review_projection is not None
         ):
             self._git_panel_widget.render_commit_review(self._commit_review_projection)
+            # TASK-34000.30 (N-36, ruling R4): the re-render resets the staged
+            # diff to "Loading…"; load it again for this review.
+            self._start_commit_review_diff(binding, self._commit_review_projection)
             return True
         if (
             self._commit_view_phase == "result"
@@ -8447,6 +8462,7 @@ class LibraryFileNotesWorkspace(Vertical):
             self._commit_review_projection = projection
             self._commit_view_phase = "review"
             self._git_panel_widget.render_commit_review(projection)
+            self._start_commit_review_diff(key.binding, projection)
             self._set_action_status("Commit review ready.")
             return
         self._commit_review_handle = None
@@ -8824,6 +8840,151 @@ class LibraryFileNotesWorkspace(Vertical):
     ) -> None:
         event.stop()
         await self._start_git_action("unstage", event.group_ids, bulk=event.bulk)
+
+    @on(LibraryFileNotesGitPanel.DiffRequested)
+    def _session_git_view_diff(
+        self,
+        event: LibraryFileNotesGitPanel.DiffRequested,
+    ) -> None:
+        """Load the selected row's read-only diff (TASK-34000.30 N-36).
+
+        One exclusive worker: another View diff supersedes it, and Textual
+        cancels it when the workspace unmounts. Git and the escaping run off
+        the event loop in the service; the worker only awaits them.
+        """
+        event.stop()
+        binding = self._session_binding
+        service = self._session_git_service()
+        if binding is None or service is None or self._navigator_mode != "git":
+            return
+        self.run_worker(
+            self._show_session_git_diff(
+                service, binding, event.group_id, event.sides, event.label
+            ),
+            name="file-notes-git-diff",
+            group="file-notes-git-diff",
+            exclusive=True,
+        )
+
+    async def _read_session_git_diffs(
+        self,
+        service: _SessionGitService,
+        binding: SessionBinding,
+        group_ids: tuple[int, ...],
+        sides: tuple[bool, ...],
+        failure: str,
+    ) -> tuple[SessionGitDiff, ...]:
+        """Read each side; a refused or failed read becomes ``failure`` copy.
+
+        Shielded as Stage is: a superseded view drops the result, and the
+        service's bounded Git child finishes and is reaped as usual instead
+        of being orphaned mid-read.
+        """
+        from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
+
+        diffs = []
+        for staged in sides:
+            try:
+                diffs.append(
+                    await asyncio.shield(
+                        service.start_diff(binding, group_ids, staged=staged)
+                    )
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - admission refusal; the view says so
+                diffs.append(SessionGitDiff(staged, "unavailable", message=failure))
+        return tuple(diffs)
+
+    async def _show_session_git_diff(
+        self,
+        service: _SessionGitService,
+        binding: SessionBinding,
+        group_id: int,
+        sides: tuple[bool, ...],
+        label: str,
+    ) -> None:
+        from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+            SessionGitDiffDialog,
+        )
+
+        diffs = await self._read_session_git_diffs(
+            service,
+            binding,
+            (group_id,),
+            sides,
+            "Git is busy or unavailable. Close, Refresh, then View diff again.",
+        )
+        if self._session_git_diff_still_wanted(binding, group_id):
+            self.app.push_screen(SessionGitDiffDialog(label, diffs))
+
+    def _session_git_diff_still_wanted(
+        self,
+        binding: SessionBinding,
+        group_id: int,
+    ) -> bool:
+        """Open a row's diff only where the user still is: same row, same list."""
+        panel = self._git_panel_widget
+        return (
+            self._active
+            and self.is_mounted
+            and self.screen is self.app.screen
+            and binding == self._session_binding
+            and self._navigator_mode == "git"
+            and panel.commit_phase == "list"
+            and panel.push_phase == "list"
+            and panel.selected_group_id == group_id
+            and all(
+                node.display
+                for node in panel.ancestors_with_self
+                if isinstance(node, Widget)
+            )
+        )
+
+    def _start_commit_review_diff(
+        self,
+        binding: SessionBinding,
+        projection: CommitPanelReviewProjection,
+    ) -> None:
+        """Load the staged diff of exactly the reviewed notes (N-36)."""
+        service = self._session_git_service()
+        group_ids = tuple(note.group_id for note in projection.included_notes)
+        if service is None or not group_ids or not self.is_mounted:
+            return
+        self.run_worker(
+            self._load_commit_review_diff(service, binding, group_ids, projection),
+            name="file-notes-git-review-diff",
+            group="file-notes-git-review-diff",
+            exclusive=True,
+        )
+
+    async def _load_commit_review_diff(
+        self,
+        service: _SessionGitService,
+        binding: SessionBinding,
+        group_ids: tuple[int, ...],
+        projection: CommitPanelReviewProjection,
+    ) -> None:
+        from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+            session_git_diff_text,
+        )
+
+        diffs = await self._read_session_git_diffs(
+            service,
+            binding,
+            group_ids,
+            (True,),
+            "The staged diff isn't available right now. "
+            "Cancel commit, Refresh, then review again.",
+        )
+        if (
+            self.is_mounted
+            and self._commit_view_phase == "review"
+            and self._commit_review_projection is projection
+        ):
+            self._git_panel_widget.render_commit_review_diff(
+                session_git_diff_text(diffs)
+            )
 
     async def _start_git_action(
         self,
