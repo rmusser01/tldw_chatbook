@@ -182,12 +182,15 @@ def durable_commit_started_at(store: object) -> float | None:
 async def commit_durable_turn_owned(
     store: ConsoleChatStore,
     acceptance: ConsoleDurableTurnAcceptance,
+    owned: Callable[[], bool] | None = None,
 ) -> ConsoleNativeCommitCompletion:
     """Finish the captured save before reporting any caller cancellation.
 
     Args:
         store: Original store whose callback and persistence binding are captured.
         acceptance: Exact already-admitted ordinary turn.
+        owned: Whether the acceptance still owns the turn (the reply lock's
+            reservation, ``locked_durable_commit``).
 
     Returns:
         The original callback result or error, plus observed caller cancellation.
@@ -202,8 +205,41 @@ async def commit_durable_turn_owned(
     binding = _ConsoleNativeBinding(store, acceptance, persistence, database)
     with durable_commit_window(store):
         return ConsoleNativeCommitCompletion(
-            *await _run_owned_native_call(binding, lambda: callback(acceptance))
+            *await _run_owned_native_call(
+                binding,
+                lambda: locked_durable_commit(store, callback, acceptance, owned),
+            )
         )
+
+
+def locked_durable_commit(store, callback, acceptance, owned=None):
+    """Take the reply's dispatch lock, then commit its checkpoint (TASK-33621.195).
+
+    Another window must never read this turn's ``accepted`` checkpoint unlocked
+    while this window still prepares to send it. The reservation lives while
+    ``owned`` says the acceptance still owns the turn (see
+    ``_controller_accept_durable_turn``); a failed commit, or one that finishes
+    after its acceptance ended (a cancelled chat start), releases it here.
+    """
+    from .console_dispatch_repository import (
+        dispatch_reservation_owned,
+        end_dispatch_lock_reservation,
+        reserve_dispatch_lock,
+    )
+
+    reply_id = acceptance.assistant_message_id
+    reserved = reserve_dispatch_lock(store, reply_id, owned)
+    if reserved is None:
+        raise RuntimeError("Another window is writing this reply.")
+    committed = False
+    try:
+        result = callback(acceptance)
+        committed = True
+        return result
+    finally:
+        # Never a lock an earlier save of this turn still holds (reserved False).
+        if reserved and not (committed and dispatch_reservation_owned(owned)):
+            end_dispatch_lock_reservation(store, reply_id)
 
 
 async def settle_accepted_durable_turn_owned(
@@ -767,6 +803,23 @@ async def _controller_accept_durable_turn(
         if chat_start_authorization is None
         else None
     )
+    # TASK-33621.195: the reply's lock is reserved before its checkpoint commits
+    # and lives while this acceptance owns the turn: until it returns, or while
+    # it leaves a retained postcommit continuation (a paused turn whose card
+    # still owns it). However it ends without publishing an owner, the release
+    # in the finally below lets the lock go.
+    acceptance_running = [True]
+    commit_store = (
+        self.store
+        if chat_start_authorization is None
+        else chat_start_authorization.store
+    )
+
+    def acceptance_owns_turn() -> bool:
+        return acceptance_running[0] or (
+            preparation.preparation_id in self._durable_postcommit_continuations
+        )
+
     try:
         if chat_start_authorization is not None:
             if not await self._chat_start.accept(chat_start_authorization):
@@ -793,10 +846,19 @@ async def _controller_accept_durable_turn(
                 owned_store = chat_start_authorization.store
                 owned_database = owned_store.persistence.db
                 async def commit_owned_start():
+                    # TASK-33621.195: the reply's lock, then its checkpoint.
+                    callback = owned_store.commit_durable_turn
                     if getattr(owned_database, "is_memory_db", False):
-                        return owned_store.commit_durable_turn(acceptance)
+                        return locked_durable_commit(
+                            owned_store, callback, acceptance, acceptance_owns_turn
+                        )
                     return await run_owned_db_call(
-                        owned_database, owned_store.commit_durable_turn, acceptance
+                        owned_database,
+                        locked_durable_commit,
+                        owned_store,
+                        callback,
+                        acceptance,
+                        acceptance_owns_turn,
                     )
                 chat_start_authorization.commit_worker = _source_controller.asyncio.create_task(
                     commit_owned_start()
@@ -811,7 +873,7 @@ async def _controller_accept_durable_turn(
                         native_owner
                     )
                 completion = await commit_durable_turn_owned(
-                    native_owner.store, acceptance
+                    native_owner.store, acceptance, acceptance_owns_turn
                 )
                 native_owner.caller_cancelled = (
                     completion.caller_cancelled or native_owner.explicit_stop
@@ -1075,6 +1137,10 @@ async def _controller_accept_durable_turn(
         return await self.resume_durable_postcommit(preparation.preparation_id)
     finally:
         self._release_ordinary_native_commit(native_owner)
+        acceptance_running[0] = False
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(commit_store)
 
 
 def _store_pause_unreserved_failed_commit(
@@ -1561,4 +1627,7 @@ def _store_settle_dispatch_recovery(
         self._dispatch_recovery_message_baselines.pop(session_id, None)
         self._dispatch_recovery_generation_tokens.pop(session_id, None)
         self._dispatch_recovery_queue_hydration_pending.discard(session_id)
+    from .console_dispatch_repository import release_dispatch_lock
+
+    release_dispatch_lock(self, assistant_message_id)  # TASK-33621.195: settled
     return True

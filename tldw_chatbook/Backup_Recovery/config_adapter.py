@@ -1066,6 +1066,33 @@ class _CollectionsScaffolding(_RawDeclaration):
         )
 
 
+class _ConsoleDispatchLocks(_Definition):
+    """Per-reply Console dispatch locks are liveness state, never captured.
+
+    TASK-33621.195: one empty OS-locked file per reply a window is writing, in
+    ``console_dispatch_locks/`` beside the ChaChaNotes database
+    (``Chat.console_dispatch_repository.dispatch_lock_directory``). They belong
+    to the live process (a crash releases them) and a restore must never bring
+    one back, so the whole directory is excluded from every capture.
+
+    The two places differ on purpose. This owner names the profile's data
+    directory, where the database lives by default; it cannot follow the
+    database path, because a detached source re-points that path at a
+    normalized working copy outside the source (the detached-layout tests pin
+    the profile path). When ``chachanotes_db_path`` names another directory,
+    the locks follow the database there, outside every tree a capture walks:
+    the database owner captures only the database file itself, so those locks
+    are never captured either.
+    """
+
+    def discover(self, config):
+        return (
+            _excluded_root(
+                config, self.owner_id, self._definition_path(config), kind="directory"
+            ),
+        )
+
+
 class _TransientRuntimeFile(_Definition):
     """Exact process diagnostics/liveness files are excluded from all captures."""
 
@@ -1095,6 +1122,9 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
         _TransientRuntimeFile("runtime.crash_forensics", leaf="faulthandler.log"),
         _TransientRuntimeFile(
             "runtime.scheduler_heartbeat", leaf="scheduler_heartbeat.json"
+        ),
+        _ConsoleDispatchLocks(
+            "runtime.console_dispatch_locks", leaf="console_dispatch_locks", tree=True
         ),
         _Definition("chat.prompt_history", leaf="prompt_history.jsonl"),
         _Definition(
