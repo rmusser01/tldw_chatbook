@@ -536,6 +536,25 @@ class IndexEntry:
 
 
 @dataclass(frozen=True)
+class _CommittedMedia:
+    """A durable media row to read on the indexing worker's own connection."""
+
+    owner: Any
+    item_id: str
+    source_path: Path
+    item_type = ITEM_TYPE_MEDIA
+
+    def read(self) -> IndexEntry | IndexRemoval:
+        entry = media_index_entry(self.owner.get_media_by_id(int(self.item_id)))
+        if entry is None:
+            # A delete, trash or empty replacement can overtake the queued read.
+            return IndexRemoval(
+                self.item_id, self.item_type, f"media_{self.item_id}", self.source_path
+            )
+        return replace(entry, source_path=self.source_path)
+
+
+@dataclass(frozen=True)
 class IndexRemoval:
     """A post-commit request to remove one derived index projection."""
 
@@ -800,6 +819,21 @@ async def index_entries(
     # service's embedding wrapper as its persistent cache (ADR-223). Even a
     # fully-skipped batch attaches, so the next run's queries/chunks hit it.
     _attach_embedding_cache_store(service, indexing_db)
+
+    # One chunk ID namespace per source. If two committed revisions arrive in
+    # one batch, Chroma may retain the first payload for their shared chunk
+    # IDs. A later arrival wins a timestamp tie. The worker splits batches at
+    # removals so an explicit delete/restore remains an ordered barrier.
+    latest: dict[tuple[str, str], IndexEntry] = {}
+    for entry in entries:
+        key = (entry.item_type, entry.item_id)
+        previous = latest.get(key)
+        if previous is None or _coerce_timestamp(entry.last_modified) >= _coerce_timestamp(
+            previous.last_modified
+        ):
+            latest[key] = entry
+    summary["skipped"] += len(entries) - len(latest)
+    entries = list(latest.values())
 
     to_index: List[IndexEntry] = []
     if indexing_db is None:
@@ -1112,7 +1146,7 @@ class IngestionIndexer:
 
     # --- public API ---
 
-    def submit(self, entry: Optional[IndexEntry]) -> bool:
+    def submit(self, entry: IndexEntry | _CommittedMedia | None) -> bool:
         """Enqueue an entry for background indexing. Never blocks, never raises.
 
         Returns:
@@ -1322,6 +1356,26 @@ class IngestionIndexer:
             return
         indexing_db = self._get_indexing_db()
 
+        # Only this batch can hold hydrated source bodies. The post-commit
+        # writer enqueues row identities even while embedding work is stalled.
+        resolved: list[IndexEntry | IndexRemoval] = []
+        owners = {}
+        try:
+            for work in batch:
+                if isinstance(work, _CommittedMedia):
+                    owners[id(work.owner)] = work.owner
+                    try:
+                        work = work.read()
+                    except Exception as exc:
+                        self._record_batch_failure(
+                            [work], f"reading committed media failed: {type(exc).__name__}"
+                        )
+                        continue
+                resolved.append(work)
+        finally:
+            for owner in owners.values():
+                owner.close_connection()
+        batch = resolved
         position = 0
         while position < len(batch):
             is_removal = isinstance(batch[position], IndexRemoval)
@@ -1519,14 +1573,19 @@ def suppress_ingestion_indexing() -> Iterator[None]:
 def _media_post_ingest_hook(db: Any, media_id: int, media_uuid: Optional[str]) -> None:
     """Post-commit callback wired into MediaDatabase.add_media_with_keywords.
 
-    Runs on the ingesting thread: cheap availability check, one row read
-    (thread-local sqlite connection), then a non-blocking queue submit. Any
+    File-backed sources enqueue a lightweight row reference. Thread-private
+    in-memory databases need a snapshot on their owning thread. Any
     error is swallowed -- ingestion must never be affected (AC #4/#5).
     """
     try:
         if _ingestion_indexing_suppressed.get():
             return
         if not semantic_indexing_available():
+            return
+        if not db.is_memory_db:
+            get_ingestion_indexer().submit(
+                _CommittedMedia(db, str(media_id), db.db_path)
+            )
             return
         media = db.get_media_by_id(media_id)
         entry = media_index_entry(media)

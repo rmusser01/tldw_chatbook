@@ -13,6 +13,7 @@ from Tests.Chat.test_console_first_send_atomicity import _controller
 from tldw_chatbook.Chat import console_workflow_runs
 from tldw_chatbook.Utils import platform_files
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 hook_file = _hook_file
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
@@ -84,6 +85,7 @@ async def test_enabled_flag_cannot_accept_unqualified_native_authority_but_histo
     )
     controller._agent_bridge = bridge
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.set_agent_bridge(bridge)
     session = store.sessions()[0]

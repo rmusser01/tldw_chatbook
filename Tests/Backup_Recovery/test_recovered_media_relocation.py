@@ -272,7 +272,9 @@ async def main():
  print('actual app-created catalog retains source and resolves selected destination profile')
  try:await app._shutdown_app_owned_lifecycles()
  except asyncio.CancelledError:pass
- try:await app.tts_service.close()
+ try:
+  await app.tts_service.close()
+  await app.tts_service.wait_closed()
  except asyncio.CancelledError:pass
  assert not blocked_attempts()
 asyncio.run(main())

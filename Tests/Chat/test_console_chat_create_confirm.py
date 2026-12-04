@@ -19,6 +19,7 @@ from Tests.Chat.test_console_chat_create_integration import (
     child_new_chat_rig,
     real_db_controller,
 )
+from Tests.Chat.console_controller_factory import bind_app, bound_app
 
 
 #: Event waits and worker joins share the existing bounded race-test deadline.
@@ -32,7 +33,7 @@ def make_controller():
     def _make() -> ConsoleChatController:
         store = ConsoleChatStore()
         controller = ConsoleChatController(store=store, provider_gateway=object())
-        controller.app = _FakeApp()
+        bind_app(controller, _FakeApp())
         controller.pending_chat_create_payloads = []
         controller.set_pending_chat_create = controller.pending_chat_create_payloads.append
         made.append(controller)
@@ -113,7 +114,7 @@ def test_remember_grants_session_scope(make_controller):
 
 def test_no_ui_fails_closed_immediately(make_controller):
     controller = make_controller()
-    controller.app = None
+    bind_app(controller, None)
     controller.set_pending_chat_create = None
     decision = controller.request_chat_create_confirm(_payload())
     assert decision == {"allow": False, "remember": False}
@@ -194,8 +195,8 @@ def test_chat_create_confirm_without_a_running_app_is_refused_promptly(
     Nothing reaches the App: no card, no park toast, no badge.
     """
     controller = make_controller()
-    controller.app = make_app()
-    assert not controller.app.is_running
+    bind_app(controller, make_app())
+    assert not bound_app(controller).is_running
     toasts, badges = [], []
     controller.park_pending_approval = toasts.append
     controller.add_pending_round = lambda *args, **kwargs: badges.append(args)
@@ -225,7 +226,7 @@ def test_chat_create_confirm_without_a_running_app_is_refused_promptly(
     assert result["decision"] == {"allow": False, "remember": False}
     assert controller.pending_chat_create_ids() == []
     assert controller.pending_chat_create_payloads == []  # no card was shown
-    assert controller.app.marshalled == []
+    assert bound_app(controller).marshalled == []
     assert toasts == [] and badges == []
 
 
@@ -240,7 +241,7 @@ async def test_chat_create_confirm_with_a_running_app_waits_for_its_answer(
     controller = make_controller()
     app = App()
     async with app.run_test():
-        controller.app = app
+        bind_app(controller, app)
         result = {}
         t = threading.Thread(
             target=lambda: result.update(
@@ -285,7 +286,7 @@ def real_db_confirm(tmp_path):
     persistence = ChatPersistenceService(db)
     store = ConsoleChatStore(persistence=persistence)
     controller = ConsoleChatController(store=store, provider_gateway=object())
-    controller.app = _FakeApp()
+    bind_app(controller, _FakeApp())
     controller.pending_chat_create_payloads = []
     controller.set_pending_chat_create = controller.pending_chat_create_payloads.append
     try:

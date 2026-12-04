@@ -21,6 +21,7 @@ import pytest
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Chat import console_native_commit
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -201,6 +202,7 @@ async def test_a_temporary_chat_closed_during_agent_setup_ends_the_turn_closed(
     controller._agent_runtime_enabled = False
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     entered, release = threading.Event(), threading.Event()
     original_chain = runs.automatic_work.create_chain

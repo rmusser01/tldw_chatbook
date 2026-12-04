@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -35,6 +36,7 @@ async def test_reopened_goal_chat_can_send_and_close(
     conversation_id = old.persisted_conversation_id
     runtime = ConsoleRuntime(app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     goal = SimpleNamespace(
         conversation_id=conversation_id,

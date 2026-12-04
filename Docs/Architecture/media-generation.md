@@ -42,8 +42,14 @@ outcome: cancelled, current-status refusal, terminal record deletion, or
 unconfirmed. Refusal establishes no running/rendering state; deletion implies
 neither success nor a certain charge. Cancellation is still checked at inherited
 poll boundaries: Stop during an in-flight GET/download can finish as a result or
-failure (TASK-33621.45). Preventing terminal DELETE, paid Regenerate consent, and
-pre-submit Stop remain TASK-33621.50.1/.2/.3.
+failure (TASK-33621.45). A Stop before submission sends no generation request.
+ComfyUI Stop targets the returned prompt through `POST /api/jobs/{job_id}/cancel`.
+Older servers or ambiguous responses produce an unconfirmed stop. Preventing
+terminal DELETE and paid Regenerate consent remain TASK-33621.50.1/.2.
+
+Model Studio image generation in auto mode submits asynchronously after a
+synchronous endpoint rejects the method (HTTP 405). Output download errors and
+ambiguous submission failures surface on the original request.
 
 ## Chat integration
 

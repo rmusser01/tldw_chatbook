@@ -7,6 +7,7 @@ import pytest
 
 from Tests.DB.test_workflow_runs import planned
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -210,6 +211,7 @@ async def test_actual_startup_owner_projects_workflows_once_before_ready(
         ),
     )
     runtime = ConsoleRuntime(None)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     wake = ConsoleFleetWakeCoordinator(controller)
     wake._recovery_projection = runtime._project_workflow_recovery
@@ -342,6 +344,7 @@ async def test_startup_scopes_historical_protection_and_reconciliation_releases_
         store=SimpleNamespace(persistence=persistence, sessions=list),
     )
     runtime = ConsoleRuntime(None)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     wake = ConsoleFleetWakeCoordinator(controller)
     wake._recovery_projection = runtime._project_workflow_recovery

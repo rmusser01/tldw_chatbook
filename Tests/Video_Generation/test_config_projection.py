@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import os
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 import tldw_chatbook.config as app_config
-from tldw_chatbook.Video_Generation import adapter_registry, config as video_config
+from Tests.private_profile import private_profile_test
+from tldw_chatbook.Video_Generation import adapter_registry
+from tldw_chatbook.Video_Generation import config as video_config
 from tldw_chatbook.Video_Generation.adapter_registry import get_registry
 from tldw_chatbook.Video_Generation.config import (
     get_video_generation_config,
@@ -28,7 +31,7 @@ timeout_seconds = 321
 
 
 @contextmanager
-def _scratch_video_config(tmp_path: Path, monkeypatch):
+def _scratch_video_config(config_path: Path):
     """Point real config/runtime caches at a scratch profile, then restore them."""
     cache_state = {
         "config_cache": app_config._CONFIG_CACHE,
@@ -40,19 +43,12 @@ def _scratch_video_config(tmp_path: Path, monkeypatch):
         "video_config_cache": video_config._config_cache,
         "registry": adapter_registry._registry,
     }
-    config_path = tmp_path / "video-generation-config.toml"
     config_path.write_text(
         _video_toml("minimax_h3_t2v_spectrum.json"), encoding="utf-8"
     )
-    original_path = os.environ.get("TLDW_CONFIG_PATH")
     try:
-        monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
         yield config_path, cache_state
     finally:
-        if original_path is None:
-            monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
-        else:
-            monkeypatch.setenv("TLDW_CONFIG_PATH", original_path)
         app_config._CONFIG_CACHE = cache_state["config_cache"]
         app_config._CONFIG_CACHE_SOURCE = cache_state["config_cache_source"]
         app_config._SETTINGS_CACHE = cache_state["settings_cache"]
@@ -63,10 +59,12 @@ def _scratch_video_config(tmp_path: Path, monkeypatch):
         adapter_registry._registry = cache_state["registry"]
 
 
-def test_persisted_video_settings_project_to_runtime_and_refresh(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+@private_profile_test
+async def test_persisted_video_settings_project_to_runtime_and_refresh(request):
     """A profile's global and nested video tables drive fresh runtime instances."""
-    with _scratch_video_config(tmp_path, monkeypatch) as (config_path, cache_state):
-        settings = app_config.load_settings()
+    with _scratch_video_config(app_config.get_cli_config_path()) as (config_path, cache_state):
+        settings = app_config.load_settings(force_reload=True)
         assert settings["video_generation"] == {
             "default_backend": "comfyui",
             "enabled_backends": ["comfyui"],

@@ -2,20 +2,11 @@
 
 Briefing audio is synthesized one turn at a time (one speaker, one voice, one
 provider request per turn) and must be joined into a single playable file.
-:meth:`tldw_chatbook.TTS.audiobook_generator.AudioBookGenerator._combine_segments`
-concatenates *encoded* bytes (``combined += segment``); for WAV that produces
-a file whose RIFF header still describes only the first segment, so most
-players report the wrong length and stop early. The only correct decode-based
-concat in the repo today is welded inside
-:meth:`tldw_chatbook.TTS.audio_service.AudioService.create_m4b_with_chapters`
-and is M4B-specific. :func:`concat_wav_segments` is that same
-decode-then-re-encode idea, generalized: it decodes every input with pydub,
-joins the decoded segments (with silence between them), and re-encodes once.
+:func:`concat_wav_segments` decodes and stitches briefing audio with pydub.
+Audiobooks use :func:`write_wav_segments` to stream compatible PCM from
+staged chapter files and record chapter offsets in the assembled timeline.
 
-:func:`wav_duration_seconds` reports the duration of a WAV payload via pydub
-rather than :meth:`tldw_chatbook.TTS.audiobook_generator.AudioBookGenerator._get_audio_duration`,
-which is a private method on a heavyweight class whose mutagen/size-estimate
-ladder is built for files already on disk.
+:func:`wav_duration_seconds` reports the duration of a WAV payload via pydub.
 
 **pydub is optional, and this module must import cleanly without it.** pydub
 is only installed via the ``audio``/``local_tts`` extras (see
@@ -59,8 +50,10 @@ to use this module; ffmpeg is not.
 
 from __future__ import annotations
 
+import wave
 from collections.abc import Sequence
 from io import BytesIO
+from pathlib import Path
 
 from loguru import logger
 
@@ -113,6 +106,68 @@ class AudioStitchError(RuntimeError):
     def __init__(self, message: str, *, segment_index: int | None = None) -> None:
         super().__init__(message)
         self.segment_index = segment_index
+
+
+def write_wav_segments(
+    parts: Sequence[bytes | Path], destination: Path | BytesIO, *, gap_ms: int
+) -> list[int]:
+    """Write PCM to one WAV and return chapter starts plus the end, in milliseconds.
+
+    Compatible inputs stream in frame blocks. A mixed-format input is converted
+    to the first input's PCM layout with the optional audio extra.
+    """
+    if not parts:
+        raise AudioStitchError("No audio segments to assemble")
+    offsets = [0]
+    total_frames = 0
+    with wave.open(
+        str(destination) if isinstance(destination, Path) else destination, "wb"
+    ) as output:
+        for index, part in enumerate(parts):
+            source = str(part) if isinstance(part, Path) else BytesIO(part)
+            with wave.open(source, "rb") as reader:
+                layout = (
+                    reader.getnchannels(),
+                    reader.getsampwidth(),
+                    reader.getframerate(),
+                )
+                if index == 0:
+                    channels, width, rate = layout
+                    output.setparams((*layout, 0, "NONE", "not compressed"))
+                if layout == (channels, width, rate):
+                    while frames := reader.readframes(65536):
+                        output.writeframesraw(frames)
+                        total_frames += len(frames) // (channels * width)
+                else:
+                    _require_pydub()
+                    data = str(part) if isinstance(part, Path) else BytesIO(part)
+                    audio = AudioSegment.from_file(data, format="wav")
+                    audio = (
+                        audio.set_frame_rate(rate)
+                        .set_channels(channels)
+                        .set_sample_width(width)
+                    )
+                    # pydub uses signed 8-bit PCM internally. Its WAV exporter
+                    # restores the unsigned midpoint required by the container.
+                    converted = BytesIO()
+                    audio.export(converted, format="wav")
+                    converted.seek(0)
+                    with wave.open(converted, "rb") as normalized:
+                        total_frames += normalized.getnframes()
+                        while frames := normalized.readframes(65536):
+                            output.writeframesraw(frames)
+                if index + 1 < len(parts) and gap_ms > 0:
+                    remaining = round(rate * gap_ms / 1000)
+                    total_frames += remaining
+                    silent_frame = (
+                        b"\x80" if width == 1 else b"\x00" * width
+                    ) * channels
+                    while remaining:
+                        count = min(remaining, 65536)
+                        output.writeframesraw(silent_frame * count)
+                        remaining -= count
+                offsets.append(round(total_frames * 1000 / rate))
+    return offsets
 
 
 def _require_pydub() -> None:

@@ -7,13 +7,13 @@ trace card. It is now traced as a new run of its turn: it freezes the
 Capture-On request an action does (:mod:`console_action_capture`), on the RETRY
 route. A shape the trace cannot record is refused with copy before anything
 changes; a refusal before dispatch sends nothing, leaves the failed reply as it
-was and brings a recovery card back (a Retry response's as Retry anyway,
-TASK-33621.209).
+was and brings its recovery card back as it was (TASK-33621.209).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from tldw_chatbook.Chat import console_action_capture
@@ -36,6 +36,7 @@ from tldw_chatbook.Chat.console_action_capture import (
     saved_rows,
     turn_user_id,
 )
+from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleTraceCaptureMode,
     TraceProvenancePersistenceError,
@@ -46,6 +47,67 @@ if TYPE_CHECKING:
         ConsoleChatController,
         ConsoleSubmitResult,
     )
+
+
+class RetryDispatchCheckpoint:
+    """A Retry response's move to ``dispatch_started``, as its request goes out.
+
+    ADR-079 step 4 and its 2026-11-30 amendment (owner decision 14): the press
+    only rotates the accepted checkpoint's attempt, which the mix-in attempt
+    save and the trace's call binding need. A Retry response that stops before
+    its request goes out (the trace refused it, its task was cancelled) keeps
+    an accepted card that offers Retry response (TASK-33621.209). This is the
+    stream's ``before_provider_dispatch``: the gateway runs it after the
+    trace's dispatch commit, before the adapter; on the agent path the
+    bridge's calls carry it until one runs it. It writes once, on the
+    controller's loop, then runs ``then`` there: a Retry's Library record
+    (TASK-33621.83), which it arms only once the checkpoint says the request
+    may have gone out, so the record never claims a request the checkpoint
+    calls unsent.
+    """
+
+    at_provider_entry = True
+
+    def __init__(
+        self,
+        store: Any,
+        session_id: str,
+        reply_id: str,
+        attempt_id: str,
+        *,
+        then: Callable[[], Awaitable[None]] | None = None,
+    ):
+        self._write = lambda: store.transition_dispatch_recovery_for_retry(
+            session_id,
+            assistant_message_id=reply_id,
+            new_attempt_id=attempt_id,
+            expected_attempt_id=attempt_id,  # its own press's, not a later one's
+        )
+        self._then = then
+        self._loop = asyncio.get_running_loop()
+        self._written = self.refused = False
+
+    async def __call__(self) -> None:
+        if self._written:  # started: the run's later calls go out (review round 3)
+            return
+        if asyncio.get_running_loop() is not self._loop:  # the agent bridge's
+            if not self._loop.is_running():
+                raise RuntimeError("The Console stopped before provider entry.")
+            future = asyncio.run_coroutine_threadsafe(self(), self._loop)
+            return await asyncio.wrap_future(future)
+        # Unstarted, and its press ended (review round 2) or its write was
+        # refused. The press marks it on this loop, so the two never interleave.
+        if self.refused:
+            raise TraceCallPersistenceError(reservation_status="not_established")
+        if self._write() is None:
+            # The checkpoint changed under it (a later press rotated it, or
+            # another writer): nothing went out. Both reply paths hand a trace
+            # refusal back, and stream_retry passes it on (review A-m1).
+            self.refused = True
+            raise TraceCallPersistenceError(reservation_status="not_established")
+        self._written = True
+        if self._then is not None:
+            await self._then()
 
 
 def freeze_retry_capture(
@@ -210,7 +272,6 @@ async def stream_retry(
     from tldw_chatbook.Chat.console_prompt_mixin_models import (
         MixinSnapshotUnavailableError,
     )
-    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 
     turn_context = stream["turn_context"]
     session_id = turn_context.session_id
@@ -234,6 +295,9 @@ async def stream_retry(
 
         return _keep_failed_reply(controller, session_id, before, TURN_CHANGED_COPY)
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
+        if getattr(stream.get("before_provider_dispatch"), "at_provider_entry", False):
+            # A refused start comes back on the agent path too (review round 2).
+            stream = stream | {"propagate_trace_call_persistence_errors": True}
         return await _stream_uncaptured(controller, stream, snapshot, notes)
     user_id = turn_user_id(controller, session_id, assistant_id)
     undo = _turn_undo(
@@ -317,6 +381,8 @@ async def stream_retry(
     except TraceProvenancePersistenceError:
         return refused()
     except TraceCallPersistenceError as exc:
+        if getattr(stream.get("before_provider_dispatch"), "refused", False):
+            raise  # its start was refused: nothing went out, the card comes back
         if not _dispatch_may_have_started(exc):
             return refused(exc)
         once.use_up_choice()
@@ -325,4 +391,4 @@ async def stream_retry(
         return fail_stopped()
 
 
-__all__ = ["freeze_retry_capture", "stream_retry"]
+__all__ = ["RetryDispatchCheckpoint", "freeze_retry_capture", "stream_retry"]

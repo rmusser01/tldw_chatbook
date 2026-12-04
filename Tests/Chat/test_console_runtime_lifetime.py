@@ -40,6 +40,7 @@ from tldw_chatbook.Chat.console_turn_context import (
     ConsoleTurnCustodyRequest,
 )
 from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
 
 
 def test_view_hook_slot_keeps_canonical_model_and_historical_runtime_identity() -> None:
@@ -252,10 +253,13 @@ class _View:
         return dict(self._hooks)
 
 
-def _runtime_with(controller: ConsoleChatController, view: _View) -> ConsoleRuntime:
-    """A runtime holding `controller`, attached to `view`."""
-    runtime = ConsoleRuntime(app=None)
+def _runtime_with(
+    controller: ConsoleChatController, view: _View, app: object | None = None
+) -> ConsoleRuntime:
+    """A runtime over `app` holding `controller`, attached to `view`."""
+    runtime = ConsoleRuntime(app=app)
     runtime.set_chat_store(controller.store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     view.attachment_generation = runtime.attach_view(view)
     runtime.finish_view_reconciliation(view, view.attachment_generation)
@@ -441,6 +445,7 @@ async def test_native_post_transfer_cancellation_recovers_same_attachment():
     gateway = HeldResolution()
     controller = ConsoleChatController(store=store, provider_gateway=gateway)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     task = None
     try:
@@ -779,10 +784,11 @@ async def test_leaving_console_does_not_resolve_a_pending_approval_round():
     controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
     controller.mcp_approval_timeout_seconds = lambda: 60.0
     # Without an app the round never reaches the poll loop -- see `_ThreadApp`.
-    controller.app = _ThreadApp()
+    bind_app(controller, _ThreadApp())
     mounted = threading.Event()
     view = _View({"set_pending_approval": lambda payload: mounted.set()})
-    runtime = _runtime_with(controller, view)
+    # The runtime's app is the controller's (TASK-36947.4.1, plan section 1.8).
+    runtime = _runtime_with(controller, view, app=bound_app(controller))
 
     decisions: dict[str, str] = {}
 
@@ -857,8 +863,8 @@ async def test_approval_round_with_an_app_that_never_ran_is_refused_promptly():
     session = store.ensure_session()
     controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
     controller.mcp_approval_timeout_seconds = lambda: 0.0  # ADR-314: no deadline
-    controller.app = App()
-    assert not controller.app.is_running
+    bind_app(controller, App())
+    assert not bound_app(controller).is_running
 
     worker, box = _request_round_in_thread(controller, session.id)
     await asyncio.to_thread(worker.join, 10)
@@ -878,7 +884,7 @@ async def test_approval_round_requested_after_the_app_exited_is_refused_promptly
     app = App()
     async with app.run_test():
         pass
-    controller.app = app
+    bind_app(controller, app)
     assert not app.is_running
 
     worker, box = _request_round_in_thread(controller, session.id)
@@ -895,8 +901,9 @@ def _runtime_owned_controller(app, view: _View | None = None):
     controller.mcp_approval_timeout_seconds = lambda: 0.0  # ADR-314: no deadline
     runtime = ConsoleRuntime(app=app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
-    assert controller.app is app
+    assert bound_app(controller) is app
     if view is not None:
         view.attachment_generation = runtime.attach_view(view)
         runtime.finish_view_reconciliation(view, view.attachment_generation)
@@ -1027,6 +1034,7 @@ async def test_the_wake_exemption_never_outlives_its_turn():
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(controller.provider_gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     try:
         with pytest.raises(PermissionError):
@@ -1076,7 +1084,7 @@ async def test_a_round_from_the_previous_visit_is_not_resurrected():
     controller = ConsoleChatController(store=store, provider_gateway=_StalledGateway())
     controller.mcp_approval_timeout_seconds = lambda: 60.0
     # Without an app the round never reaches the poll loop -- see `_ThreadApp`.
-    controller.app = _ThreadApp()
+    bind_app(controller, _ThreadApp())
     runtime = _runtime_with(controller, _View())
 
     decisions: dict[str, str] = {}
@@ -1277,6 +1285,7 @@ async def test_dispose_shuts_the_controller_down_and_closes_the_gateway():
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.attach_view(_View())
 
@@ -1305,6 +1314,7 @@ async def test_dispose_does_not_let_a_late_ensure_rebuild_the_runtime():
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.attach_view(_View())
 
@@ -1358,6 +1368,7 @@ async def test_leaving_console_does_not_close_the_provider_gateway():
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     runtime.attach_view(_View())
 

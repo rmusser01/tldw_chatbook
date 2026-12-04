@@ -246,6 +246,7 @@ class _ScannedEntry:
 @dataclass(slots=True)
 class _DiscoveryState:
     bounds: ImportBounds
+    skip_oversized_files: bool = False
     candidates: list[DiscoveredImportSource] = field(default_factory=list)
     failures: list[ImportDiscoveryFailure] = field(default_factory=list)
     total_bytes: int = 0
@@ -266,6 +267,7 @@ def discover_import_sources(
     bounds: ImportBounds,
     *,
     obsidian_mode: bool = False,
+    skip_oversized_files: bool = False,
     filesystem: WindowsReadOnlyFilesystem = OS_WINDOWS_FILESYSTEM,
 ) -> ImportDiscovery:
     """Discover sources through bounded, non-following Windows path checks.
@@ -307,7 +309,11 @@ def discover_import_sources(
         )
         _reject(bounds, reason_code)
 
-    state = _DiscoveryState(bounds=bounds, obsidian_mode=obsidian_mode)
+    state = _DiscoveryState(
+        bounds=bounds,
+        obsidian_mode=obsidian_mode,
+        skip_oversized_files=skip_oversized_files,
+    )
     if directory_count:
         selected_root = selected[0]
         root_label = selected_root.path.name
@@ -771,6 +777,15 @@ def _admit_file(
 ) -> None:
     size = metadata.st_size
     if size < 0 or size > state.bounds.max_file_bytes:
+        if state.skip_oversized_files and kind is ImportSourceKind.DIRECTORY_MEMBER:
+            _add_failure(
+                state,
+                path,
+                display_path,
+                "max_file_bytes_exceeded",
+                _identity_from_stat(metadata),
+            )
+            return
         _reject(state.bounds, "max_file_bytes_exceeded")
     if len(state.candidates) >= state.bounds.max_files:
         _reject(state.bounds, "max_files_exceeded")
@@ -796,6 +811,7 @@ def _add_failure(
     source_path: Path,
     display_path: str,
     reason_code: str,
+    identity: SourceIdentity | None = None,
 ) -> None:
     state.failures.append(
         ImportDiscoveryFailure(
@@ -803,6 +819,7 @@ def _add_failure(
             reason_code=reason_code,
             user_message=_bounded_message(state.bounds, reason_code),
             source_path=source_path,
+            identity=identity,
         )
     )
 

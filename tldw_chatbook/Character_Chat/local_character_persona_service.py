@@ -779,6 +779,15 @@ class LocalCharacterPersonaService:
         return self._require_db().search_character_cards(query, limit=limit)
 
     @_chat_sources.guarded
+    def search_character_summaries(
+        self, query: str, *, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        """Return one ranked page of tool summaries, including avatar presence."""
+        return self._require_db().search_character_cards(
+            query, limit=limit, offset=offset, summary_only=True
+        )
+
+    @_chat_sources.guarded
     def get_character(self, character_id: int) -> Any:
         record = self._require_db().get_character_card_by_id(int(character_id))
         if record is None:

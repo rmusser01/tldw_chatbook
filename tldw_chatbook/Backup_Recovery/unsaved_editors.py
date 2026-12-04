@@ -3,8 +3,6 @@
 import sys
 from dataclasses import dataclass, fields
 
-from textual.containers import Vertical
-from textual.css.query import QueryError
 from textual.widgets import Input, TextArea
 
 
@@ -29,7 +27,7 @@ def _text(value: object) -> bool:
     return len(value) != 0
 
 
-def _settings_drafts_dirty(drafts) -> bool:
+def settings_drafts_dirty(drafts) -> bool:
     from tldw_chatbook.state.settings_config_models import (
         SettingsCategoryId,
         SettingsDraft,
@@ -52,7 +50,7 @@ def _settings_drafts_dirty(drafts) -> bool:
     return dirty
 
 
-def _speech_snapshot_dirty(snapshot) -> bool:
+def speech_snapshot_dirty(snapshot) -> bool:
     if snapshot is None:
         return False
     if not _exact(
@@ -73,42 +71,13 @@ def _speech_snapshot_dirty(snapshot) -> bool:
         draft = original.removeprefix("original_").replace("_original", "_draft")
         if draft not in values:
             raise TypeError("unknown speech settings snapshot")
-        dirty = values.pop(original) != values.pop(draft) or dirty
+        differs = values.pop(original) != values.pop(draft)
+        # The state holds Input text, which may parse to the saved number; the
+        # snapshot's own answer knows.
+        dirty = (differs and original != "original_state") or dirty
     if values:
         raise TypeError("unknown speech settings snapshot")
-    return dirty
-
-
-def _clean_settings_form(owner) -> bool:
-    """Qualify only source-backed Overview/Storage forms, without UI sync."""
-    if owner._category_pane_swap_pending is not False:
-        raise TypeError("settings pane transition unresolved")
-    if owner._speech_tts_draft_snapshot is None and (
-        owner._speech_tts_draft_state is not None
-        or owner._speech_tts_original_state is not None
-    ):
-        raise TypeError("unqualified cached speech draft")
-    if owner.active_category == "overview":
-        if type(owner.query_one("#settings-overview-card", Vertical)) is not Vertical:
-            raise TypeError("unknown overview control")
-        return True
-    if owner.active_category == "storage":
-        from tldw_chatbook.UI.Screens.settings_storage_defaults import (
-            STORAGE_FIELD_LABELS,
-        )
-
-        values = type(owner)._storage_loaded_values(owner)
-        if set(values) != set(STORAGE_FIELD_LABELS):
-            raise TypeError("unknown storage form")
-        for key, value in values.items():
-            selector = type(owner)._storage_field_selector(owner, key)
-            control = owner.query_one(selector, Input)
-            if type(control) is not Input:
-                raise TypeError("unknown storage control")
-            if control.value != str(value):
-                return False
-        return True
-    raise TypeError("unqualified settings form")
+    return dirty or snapshot.has_unsaved_fields()
 
 
 def _console_snapshot_dirty(state) -> bool:
@@ -213,7 +182,7 @@ SETTINGS_SNAPSHOT_KEYS = frozenset(
 )
 
 
-def _is_panel_state(category, values) -> bool:
+def is_settings_panel_state(category, values) -> bool:
     from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 
     return (
@@ -221,16 +190,6 @@ def _is_panel_state(category, values) -> bool:
         and type(values) is dict
         and all(type(key) is str and type(value) is str for key, value in values.items())
     )
-
-
-def _settings_panels_dirty(owner) -> bool:
-    """A registered panel's staged edit, answered as the screen answers it."""
-    states = owner._category_panel_states
-    if type(states) is not dict or any(
-        not _is_panel_state(category, values) for category, values in states.items()
-    ):
-        raise TypeError("unknown settings panel state")
-    return any(type(owner)._category_has_unsaved_changes(owner, c) for c in states)
 
 
 def _settings_snapshot_dirty(state: dict) -> bool:
@@ -268,12 +227,12 @@ def _settings_snapshot_dirty(state: dict) -> bool:
         raise TypeError("unknown retained discovered pick")
     panel_states = state.get("category_panel_states", {})
     if type(panel_states) is not dict or any(
-        not _is_panel_state(category, values)
+        not is_settings_panel_state(category, values)
         for category, values in panel_states.items()
     ):
         raise TypeError("unknown retained Settings panel state")
-    dirty = _settings_drafts_dirty(state.get("settings_drafts", {}))
-    dirty = _speech_snapshot_dirty(state.get("speech_tts_panel_draft")) or dirty
+    dirty = settings_drafts_dirty(state.get("settings_drafts", {}))
+    dirty = speech_snapshot_dirty(state.get("speech_tts_panel_draft")) or dirty
     if "web_search_session" in state:
         from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 
@@ -281,7 +240,7 @@ def _settings_snapshot_dirty(state: dict) -> bool:
         if not _exact(session, "UI.Settings_Modules.settings_web_search", "WebSearchSettings"):
             raise TypeError("unknown retained web search session")
         drafts = {SettingsCategoryId.WEB_SEARCH: session.draft}
-        dirty = _settings_drafts_dirty(drafts) or dirty
+        dirty = settings_drafts_dirty(drafts) or dirty
     if "raw_config_session" in state:
         session = state["raw_config_session"]
         module = "UI.Settings_Modules.settings_advanced_config"
@@ -316,26 +275,8 @@ def _settings_snapshot_dirty(state: dict) -> bool:
 def _retained_editors(store) -> list[UnsavedEditor]:
     if not _exact(store, "UI.Navigation.screen_state_store", "ScreenStateStore"):
         raise TypeError("unknown screen state owner")
-    store._assert_owner_thread()
-    if type(store._entries) is not dict:
-        raise TypeError("unknown screen entries")
     issues = []
-    for route, envelope in store._entries.items():
-        if (
-            type(route) is not str
-            or not _exact(
-                envelope, "UI.Navigation.screen_state_store", "_SnapshotEnvelope"
-            )
-            or envelope.canonical_route != route
-            or not _exact(
-                envelope.runtime_identity,
-                "UI.Navigation.screen_state_store",
-                "RuntimeIdentity",
-            )
-            or type(envelope.snapshot) is not dict
-        ):
-            raise TypeError("unknown retained screen shape")
-        state = envelope.snapshot
+    for route, state in store.snapshots():
         if route == "settings":
             dirty = _settings_snapshot_dirty(state)
         elif route == "chat":
@@ -353,7 +294,7 @@ def _retained_editors(store) -> list[UnsavedEditor]:
             if (
                 loaded is None
                 or type(axes) is not dict
-                or loaded._bounded_playground_axes(axes) != axes
+                or loaded.bounded_playground_axes(axes) != axes
             ):
                 raise TypeError("unknown retained Speech axes")
             dirty = False
@@ -431,7 +372,7 @@ def _library_snapshot(state) -> None:
 
             if (
                 value is not None
-                and LibraryScreen._restore_library_continue_receipt(value) != value
+                and LibraryScreen.restore_library_continue_receipt(value) != value
             ):
                 raise TypeError("unknown retained Library continuation")
         elif key == "conversation_archive_scope":
@@ -551,23 +492,13 @@ def _console(runtime: object) -> list[UnsavedEditor]:
     if not _exact(runtime, "Chat.console_runtime", "ConsoleRuntime"):
         return [UnsavedEditor("Console", "unknown-editor-state")]
     issues = []
-    # ChatScreen's navigation stash can be the sole owner of clipboard bytes
-    # while the runtime has neither a view nor a restored store.
-    stash = getattr(runtime.app, "_console_pending_attachment_stash", {})
-    if type(stash) is not dict:
-        raise TypeError("unknown app attachment stash")
-    for session_id, attachments in stash.items():
-        if type(session_id) is not str or type(attachments) is not tuple:
-            raise TypeError("unknown app attachment stash")
-        if any(
-            not _exact(item, "Chat.attachment_core", "PendingAttachment")
-            for item in attachments
-        ):
-            raise TypeError("unknown stashed attachment")
-        if attachments:
-            issues.append(
-                UnsavedEditor("Console attachment stash", "needs-user-save-discard")
-            )
+    stashed = runtime.has_unsaved_attachment_stash()
+    if type(stashed) is not bool:
+        raise TypeError("unknown attachment stash state")
+    if stashed:
+        issues.append(
+            UnsavedEditor("Console attachment stash", "needs-user-save-discard")
+        )
     store = runtime.chat_store
     if store is not None:
         if not _exact(store, "Chat.console_chat_store", "ConsoleChatStore"):
@@ -605,13 +536,9 @@ def _editor(owner: object) -> list[UnsavedEditor]:
     elif _exact(owner, "Widgets.Console.console_composer_bar", "ConsoleComposerBar"):
         label, dirty = "Console composer", _text(owner.draft_text())
     elif _exact(owner, "UI.Screens.library_screen", "LibraryScreen"):
-        label = "Database Notes"
-        snapshot = owner._library_note_session.snapshot
-        if snapshot is not None:
-            dirty = snapshot.dirty or snapshot.saving or snapshot.in_conflict
-        # Library also owns prompt/recipe authoring. That editor has no installed
-        # read-only dirty baseline here, so an active authoring canvas refuses.
-        if owner._prompts_state.mutation_in_flight:
+        label, dirty = "Database Notes", owner.has_unsaved_editor_state()
+        if dirty is None:
+            # Prompt/recipe authoring has no read-only dirty baseline.
             return [UnsavedEditor("Library prompts", "unknown-editor-state")]
     elif _exact(owner, "Widgets.Library.library_notes_canvas", "LibraryNotesCanvas") or _exact(
         owner, "Widgets.Library.library_note_work_pane", "LibraryNoteWorkPane"
@@ -637,66 +564,26 @@ def _editor(owner: object) -> list[UnsavedEditor]:
         "Widgets.Library.library_file_notes_workspace",
         "LibraryFileNotesWorkspace",
     ):
-        label = "File Notes"
-        if owner.save_state not in {
-            "idle",
-            "dirty",
-            "saving",
-            "saved",
-            "conflict",
-            "error",
-        }:
-            raise TypeError("unknown file notes state")
-        dirty = owner.save_state in {"dirty", "saving", "conflict", "error"}
-        if owner._opened is not None:
-            dirty = owner._editor_widget.text != owner._opened.body or dirty
-        else:
-            dirty = _text(owner._editor_widget.text) or dirty
+        label, dirty = "File Notes", owner.has_unsaved_editor_state()
     elif _exact(owner, "UI.Evals.bench_editor", "BenchEditor") or _exact(
         owner, "UI.Evals.character_bench_editor", "CharacterBenchEditor"
     ):
         label, dirty = "Evaluation bench", owner.is_dirty()
     elif _exact(owner, "UI.Screens.settings_screen", "SettingsScreen"):
-        label = "Settings"
-        dirty = _settings_drafts_dirty(owner._settings_drafts)
-        dirty = _speech_snapshot_dirty(owner._speech_tts_draft_snapshot) or dirty
-        dirty = _settings_panels_dirty(owner) or dirty
-        if not dirty:
-            dirty = not _clean_settings_form(owner)
+        # Every category answers, showing or not; what it cannot prove raises.
+        label, dirty = "Settings", owner.has_unsaved_editor_state()
     elif _exact(owner, "UI.Screens.personas_screen", "PersonasScreen"):
-        label = "Personas"
-        dirty = (
-            owner.state.has_unsaved_changes
-            or owner._persona_visual_has_unsaved_authoring()
-            or owner._visual_identity_has_unsaved_authoring()
-        )
-        if not dirty:
+        label, dirty = "Personas", owner.has_unsaved_editor_state()
+        if not dirty:  # it never proves itself clean
             return [UnsavedEditor(label, "unknown-editor-state")]
     elif _exact(owner, "UI.Screens.stts_screen", "STTSScreen"):
         if not _exact(owner.stts_window, "UI.STTS_Window", "STTSWindow"):
             raise TypeError("Speech body unresolved")
         return _editor(owner.stts_window)
     elif _exact(owner, "UI.STTS_Window", "STTSWindow"):
-        if owner._view_mount_lock.locked() or owner._mounted_view != owner.current_view:
-            raise TypeError("Speech pane transition unresolved")
-        if owner._pending_adopted_preset is not None:
-            return [UnsavedEditor("Studio preferences", "needs-user-save-discard")]
-        panes = {
-            "settings": ("UI.Speech.speech_settings_pane", "SpeechSettingsPane"),
-            "profiles": ("UI.stts_profile_library", "STTSProfileLibrary"),
-            "playground": ("UI.Speech.speech_playground_pane", "SpeechPlaygroundPane"),
-        }
-        if owner.current_view not in panes:
-            raise TypeError("unqualified Speech tool")
-        module, name = panes[owner.current_view]
-        loaded = sys.modules.get("tldw_chatbook." + module)
-        cls = vars(loaded).get(name) if loaded is not None else None
-        if cls is None:
-            raise TypeError("Speech pane unavailable")
-        pane = owner.query_one(cls)
-        if not _exact(pane, module, name):
-            raise TypeError("unknown Speech pane")
-        return _editor(pane)
+        label, dirty = "Studio preferences", owner.has_unsaved_editor_state()
+        if dirty is False:
+            return _editor(owner.editor_pane())
     elif _exact(owner, "UI.Speech.speech_settings_pane", "SpeechSettingsPane"):
         label, dirty = "Studio preferences", owner.is_dirty
     elif _exact(owner, "UI.stts_profile_library", "STTSProfileLibrary"):
@@ -720,33 +607,7 @@ def _editor(owner: object) -> list[UnsavedEditor]:
                 raise TypeError("unknown Speech profile field")
             dirty = control.value != initial or dirty
     elif _exact(owner, "UI.Speech.speech_playground_pane", "SpeechPlaygroundPane"):
-        from tldw_chatbook.UI.Speech.speech_playback_mixin import EXAMPLE_TEXTS
-
-        label = "Speech Playground"
-        control = owner.query_one("#tts-text-input", TextArea)
-        if type(control) is not TextArea:
-            raise TypeError("unknown Speech text editor")
-        dirty = control.text not in ("", *EXAMPLE_TEXTS)
-        # No clone/reference draft has a persisted baseline here. Preserve it
-        # for explicit user action even if the synthesis text is the example.
-        dirty = (
-            any(
-                value is not None
-                for value in (
-                    owner.reference_audio_path,
-                    owner.higgs_reference_audio_path,
-                    owner._clone_setup_source_path,
-                    owner._clone_setup_canonical,
-                )
-            )
-            or dirty
-        )
-        if (
-            owner._active_profile_name_modal is not None
-            or owner._clone_setup_validation_task is not None
-            or owner._clone_setup_retained_tasks
-        ):
-            raise TypeError("Speech draft operation unresolved")
+        label, dirty = "Speech Playground", owner.has_unsaved_editor_state()
     else:
         for module, name, known_label in (
             ("UI.Screens.stts_screen", "STTSScreen", "Speech Studio"),
@@ -781,23 +642,25 @@ def probe_unsaved_editors(
 
     The app coordinator supplies authoring screens AND their mounted controls;
     this function does not discover/open screens or claim enumeration coverage.
-    Unknown/custom owner types and unavailable controls refuse conservatively.
+    Unknown/custom owner types and unavailable controls refuse conservatively,
+    and so does an owner that raises or has no answer: whatever it raised, it
+    is unknown here, never clean.
     No user text, source path, or attachment bytes are returned.
     """
     issues = []
     if screen_state_store is not None:
         try:
             issues.extend(_retained_editors(screen_state_store))
-        except (AttributeError, TypeError, KeyError, RuntimeError):
+        except Exception:  # noqa: BLE001 - an owner that fails has not answered
             issues.append(UnsavedEditor("Retained screens", "unknown-editor-state"))
     if console_runtime is not None:
         try:
             issues.extend(_console(console_runtime))
-        except (AttributeError, TypeError, KeyError, QueryError):
+        except Exception:  # noqa: BLE001 - an owner that fails has not answered
             issues.append(UnsavedEditor("Console", "unknown-editor-state"))
     for owner in editors:
         try:
             issues.extend(_editor(owner))
-        except (AttributeError, TypeError, KeyError, QueryError):
+        except Exception:  # noqa: BLE001 - an owner that fails has not answered
             issues.append(UnsavedEditor("Editor", "unknown-editor-state"))
     return tuple(dict.fromkeys(issues))
