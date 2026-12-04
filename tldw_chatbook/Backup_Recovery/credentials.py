@@ -1308,6 +1308,16 @@ def process_credentials(
             if len(encoded.encode()) > _MAX_BYTES:
                 raise ValueError("credential_resource_limit")
             _write(staging / _MATERIAL, encoded)
+        if mode == "rollback":
+            # TASK-34100.16.1.3 review r2 (vr2-N1): a keychain that answered
+            # and holds nothing for a record proves there is no value. The
+            # safety copy loses nothing and a rollback brings back the same
+            # absence, so it is not an omission for Review to list or for the
+            # safety copy to wait on. The record stays in the material as
+            # ``missing``; include mode still reports it as archive coverage.
+            issues = [
+                code for code in issues if not code.startswith("credential_missing:")
+            ]
         return tuple(issues)
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return ("credential_processing_unavailable",)

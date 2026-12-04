@@ -121,6 +121,8 @@ class BackupRestoreScreen(Screen):
         self._restore_review_codes_seen = ()
         # Codes Review listed itself (TASK-34100.16.1.3), not after a failure.
         self._reviewed_restore_codes = ()
+        # Their ticks, kept for the next rebuild of that list (review r2).
+        self._reviewed_restore_ticks = frozenset()
         self._restore_retention_accepted = False
         # Personal Context locked cases ticked before Review's own list
         # replaced them (TASK-34100.16.1.3 review r1).
@@ -1689,6 +1691,7 @@ class BackupRestoreScreen(Screen):
         self._requested_restore_operation = None
         self._restore_review_codes_seen = ()
         self._reviewed_restore_codes = ()
+        self._reviewed_restore_ticks = frozenset()
         self._restore_retention_accepted = False
         self._restore_locks_accepted = ()
         self.query_one("#backup-restore-credential-review").display = False
@@ -2136,14 +2139,18 @@ class BackupRestoreScreen(Screen):
         TASK-34100.16.1.3: each row names the credential (kind, purpose and
         server or service, never its value) under its cause. A tick reads
         back as an acknowledgement on the next Review, as the after-failure
-        review's do; ticks survive a Review that finds the same credentials.
+        review's do. Ticks survive a Review that finds the same credentials,
+        and since review r2 (vr2-N1) a rebuilt list keeps the ticks of the
+        credentials it still lists; a cause with several rows gets one
+        control that ticks them all.
         """
         codes = credentials.codes
         area = self.query_one("#backup-restore-credential-review", Vertical)
+        mounted = self._reviewed_restore_boxes(area)
         if (
             codes
             and codes == self._reviewed_restore_codes == self._restore_review_codes_seen
-            and self._reviewed_restore_boxes(area) == codes
+            and set(mounted) == set(codes)
         ):
             return
         if not codes:
@@ -2155,12 +2162,22 @@ class BackupRestoreScreen(Screen):
                 area.display = False
                 self._restore_review_codes_seen = ()
             self._reviewed_restore_codes = ()
+            self._reviewed_restore_ticks = frozenset()
             return
+        if mounted:
+            # Only ticks the last recorded list still reads back carry over.
+            self._reviewed_restore_ticks = frozenset(
+                name
+                for name, ticked in mounted.items()
+                if ticked and name in self._restore_review_codes_seen
+            )
+        kept = self._reviewed_restore_ticks
         # Review r2 (cr2-F1): the codes are recorded only once their boxes are
         # mounted. Recorded before the await below, a revision bump during it
         # (a rollback-password keystroke, or a second Review) left the area
         # empty with the codes kept, and every later Review returned early:
-        # nothing to tick, Start held for good.
+        # nothing to tick, Start held for good. The ticks wait in
+        # ``_reviewed_restore_ticks`` for the next rebuild.
         self._reviewed_restore_codes = self._restore_review_codes_seen = ()
         await area.remove_children()
         if not self.is_mounted or revision != self._revision:
@@ -2173,7 +2190,8 @@ class BackupRestoreScreen(Screen):
                 "Before replacing anything, the safety copy was checked: it cannot "
                 "keep these credentials, and nothing has been changed yet. The "
                 "replacement goes ahead only once each one is checked: check each "
-                "to replace without it, then choose Review restore again.",
+                "to replace without it (Check all ticks every row under a cause), "
+                "then choose Review restore again.",
                 markup=False,
             )
         ]
@@ -2183,24 +2201,55 @@ class BackupRestoreScreen(Screen):
         for (code, cause), listed in causes.items():
             # The cause with its code, as the screen's other refusals show one.
             widgets.append(Static(f"{cause} ({code})", markup=False))
+            if len(listed) > 1:
+                widgets.append(
+                    Button(
+                        Text(f"Check all {len(listed)} listed under this cause"),
+                        name=code,
+                        classes="backup-acknowledge-restore-cause "
+                        "backup-restore-screen-button",
+                    )
+                )
             widgets.extend(
                 Checkbox(
                     Text("Replace without: " + row.label),
+                    value=row.code in kept,
                     name=row.code,
                     classes="backup-acknowledge-restore-credential",
                 )
                 for row in listed
             )
         await area.mount(*widgets)
-        if self.is_mounted and area.display and self._reviewed_restore_boxes(area) == codes:
+        if (
+            self.is_mounted
+            and area.display
+            and set(self._reviewed_restore_boxes(area)) == set(codes)
+        ):
             self._reviewed_restore_codes = self._restore_review_codes_seen = codes
 
     @staticmethod
     def _reviewed_restore_boxes(area):
-        """The codes whose acknowledgement boxes are mounted, in order."""
-        return tuple(
-            box.name for box in area.query(".backup-acknowledge-restore-credential")
-        )
+        """Each mounted acknowledgement box's code and whether it is ticked."""
+        return {
+            box.name: box.value
+            for box in area.query(".backup-acknowledge-restore-credential")
+        }
+
+    @on(Button.Pressed, ".backup-acknowledge-restore-cause")
+    def _check_restore_cause(self, event):
+        """Tick every row Review lists under one cause (review r2, vr2-N1).
+
+        Like ticking each row, this acknowledges nothing until the next
+        Review reads the ticks back; Start stays held until then.
+        """
+        cause = event.button.name
+        for box in self.query(".backup-acknowledge-restore-credential"):
+            if (
+                box.name in self._reviewed_restore_codes
+                and box.name.split(":", 1)[0] == cause
+                and not box.disabled
+            ):
+                box.value = True
 
     async def _show_restore_credential_review(
         self, operation, codes, *, installs_keys=False

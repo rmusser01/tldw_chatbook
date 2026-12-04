@@ -236,8 +236,12 @@ async def test_review_holds_start_when_the_listed_credentials_changed(
 
     Review round r1 (F2). The safety copy accepts only an acknowledged set
     equal to what it finds. When a second Review finds fewer credentials, the
-    plan still carries the earlier ticks while the list is rebuilt unticked;
-    Start was enabled, and Confirm stopped after its journal.
+    plan still carries the earlier ticks; Start was enabled, and Confirm
+    stopped after its journal.
+
+    Review round r2 (vr2-N1): the rebuilt list keeps the ticks of credentials
+    it still lists, so after a changed Review only a new row needs a tick and
+    the stale-set refusal covers just the rows that dropped out.
     """
     from textual.widgets import Button, Checkbox, Select, Static
 
@@ -256,6 +260,11 @@ async def test_review_holds_start_when_the_listed_credentials_changed(
     rows = (
         CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
         CredentialReviewRow("credential_keychain_unavailable:" + "2" * 64, _IMAGE, unavailable),
+    )
+    added = CredentialReviewRow(
+        "credential_keychain_unavailable:" + "4" * 64,
+        "Video generation key: minimax (Profile settings)",
+        unavailable,
     )
     found = [rows]
     service = RecoveryService(tmp_path / "control")
@@ -322,14 +331,24 @@ async def test_review_holds_start_when_the_listed_credentials_changed(
             assert "rollback_credential_review_changed" in preview
             boxes = list(area.query(Checkbox))
             assert [box.name for box in boxes] == [rows[0].code]
-            assert not boxes[0].value
+            # Review r2: the row still listed keeps its tick.
+            assert boxes[0].value
 
-            # Ticking what is listed now settles it.
-            boxes[0].value = True
-            await pilot.pause()
+            # Reviewing again, with nothing re-ticked, settles it.
             await review(pilot, screen)
             assert screen._restore_plan.acknowledged_credential_issues == (rows[0].code,)
             assert not screen.query_one("#backup-start-restore", Button).disabled
+
+            # A Review that adds a credential keeps the existing tick and
+            # leaves only the new row to tick.
+            found.append((rows[0], added))
+            await review(pilot, screen)
+            boxes = {box.name: box.value for box in area.query(Checkbox)}
+            assert boxes == {rows[0].code: True, added.code: False}
+            assert screen._restore_availability == (
+                False,
+                "rollback_credential_review_required",
+            )
     finally:
         await asyncio.to_thread(service.close)
 
@@ -551,6 +570,126 @@ async def test_a_revision_bump_while_rows_rebuild_does_not_strand_review(
                 box.value = True
             await pilot.pause()
             await review(pilot, screen, until=lambda: screen._restore_plan is not None)
+            assert set(screen._restore_plan.acknowledged_credential_issues) == {
+                row.code for row in rows
+            }
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+    finally:
+        await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_check_all_ticks_every_row_listed_under_one_cause(tmp_path, monkeypatch):
+    """One control per cause ticks its rows (review r2, vr2-N1).
+
+    A fresh profile that never stored a credential needed 21 separate ticks
+    under one cause in the live run (8 generation slots, 5 citation keys, the
+    shipped ``[tldw_api]`` binding's 4 server tokens and the MCP target's 4).
+    Each cause with more than one row now has "Check all N listed under this
+    cause". It ticks only that cause's rows, and Start still waits for a
+    Review that reads every tick back.
+    """
+    from textual.widgets import Button, Checkbox, Select
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        CredentialReview,
+        CredentialReviewRow,
+    )
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        issue_message,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    unavailable = issue_message("credential_keychain_unavailable")
+    unreadable = issue_message("credential_unreadable")
+    keychain = tuple(
+        CredentialReviewRow(
+            "credential_keychain_unavailable:" + str(digit) * 64,
+            f"Image generation key: slot{digit} (Profile settings)",
+            unavailable,
+        )
+        for digit in range(1, 4)
+    )
+    other = CredentialReviewRow(
+        "credential_unreadable:" + "9" * 64,
+        "Citation provenance key (Notes and chats)",
+        unreadable,
+    )
+    rows = (*keychain, other)
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **c: _plan(c["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **choices: (plan, CredentialReview(rows)),
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        screen._restore_plan = None
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 60)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            await review(pilot, screen)
+            area = screen.query_one("#backup-restore-credential-review")
+            controls = list(area.query(".backup-acknowledge-restore-cause"))
+            # One control for the cause with three rows; none for a lone row.
+            assert [str(control.label) for control in controls] == [
+                "Check all 3 listed under this cause"
+            ]
+            controls[0].focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            ticked = {box.name: box.value for box in area.query(Checkbox)}
+            assert ticked == {
+                **{row.code: True for row in keychain},
+                other.code: False,
+            }
+            # Ticks change nothing until Review reads them back.
+            assert screen.query_one("#backup-start-restore", Button).disabled
+            await review(pilot, screen)
+            assert set(screen._restore_plan.acknowledged_credential_issues) == {
+                row.code for row in keychain
+            }
+            assert screen._restore_availability == (
+                False,
+                "rollback_credential_review_required",
+            )
+            assert screen.query_one("#backup-start-restore", Button).disabled
+            next(box for box in area.query(Checkbox) if box.name == other.code).value = True
+            await pilot.pause()
+            await review(pilot, screen)
             assert set(screen._restore_plan.acknowledged_credential_issues) == {
                 row.code for row in rows
             }
