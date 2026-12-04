@@ -27,7 +27,7 @@ The Roleplay one-picker preflight (`UI/Persona_Modules/roleplay_import_sniff.py`
 2. **Container decode** (`extract_json_from_image_file`):
    - PNG: card JSON in `tEXt`/`zTXt`/`iTXt` chunks under keys `chara` / `ccv3`. SillyTavern writes these chunks **after IDAT**, so a forced `img_obj.load()` re-probe is required; decode is pixel-bounded against decode bombs.
    - WebP/JPEG: base64 card JSON in the EXIF `UserComment` tag.
-3. **JSON parse** (`import_character_card_from_json_string`): V2 detection via `spec == "chara_card_v2"`, `spec_version` starting `"2."`, or a heuristic `data` node with `name`. Structural validation is advisory — parsing continues leniently; only `name` is strictly required. The field map normalizes to the DB schema (`first_mes` → `first_message`, `mes_example` → `message_example`, …). Fallback chain: V1 parser → the multi-format detector, with an explicit reject when the detector's "Unknown" placeholder is the only name (prevents merging nameless cards).
+3. **JSON parse** (`import_character_card_from_json_string`): Source normalization first preserves Chub metadata as card extensions and converts authored Agnai persona attributes to personality text. V2 detection via `spec == "chara_card_v2"`, `spec_version` starting `"2."`, or a heuristic `data` node with `name`. Structural validation is advisory — parsing continues leniently; only `name` is strictly required. The field map normalizes to the DB schema (`first_mes` → `first_message`, `mes_example` → `message_example`, …). Fallback chain: V1 parser → the multi-format detector, with an explicit reject when the detector's "Unknown" placeholder is the only name (prevents merging nameless cards).
 4. **V3**: there is no dedicated v3 parser module (the empty `ccv3_parser.py` placeholder was deleted, task-34894). V3 support is implicit: `ccv3` chunks are read, `spec == "chara_card_v3"` is accepted, and V3 bodies ride the lenient V2 reader.
 5. **Embedded lorebook**: a V2 `character_book` (top-level or legacy `extensions.character_book`) converts into a managed character world-book snapshot; the legacy key is dropped only when at least one entry imported.
 6. **Persist**: `Chat_Functions.save_character` upserts by name with `expected_version` optimistic concurrency, normalizes alias keys, decodes base64 `image` to bytes.
@@ -245,3 +245,10 @@ row. Measured compact layout alone removes that row. The existing rail allocator
 subtracts frame borders and identification/status rows before contain fitting.
 Character captions and workbench labels render as plain text, including card names
 that resemble Rich markup. Source styles use design tokens and generated CSS.
+
+
+The Personas dictionary list reads 200 matching names per page. Its item count
+and Also in count cover every eligible dictionary. Name search uses literal,
+Unicode-lowercased substrings. End and selecting a later item load through the
+existing fenced window worker. Create, copy and import check candidate names
+independently of the visible search or page.

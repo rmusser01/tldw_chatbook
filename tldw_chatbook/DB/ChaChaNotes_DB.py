@@ -3105,6 +3105,9 @@ DELETE FROM keywords
                     # the manager's explicit BEGIN [IMMEDIATE] is the only
                     # transaction owner; ``commit()``/``rollback()`` outside an
                     # explicit BEGIN are no-ops.
+                    # SQLite lower() only folds ASCII. Dictionary searches have always
+                    # matched literal substrings using Python's Unicode lower().
+                    conn.create_function("tldw_dictionary_lower", 1, str.lower, deterministic=True)
                     conn.isolation_level = None
                     self._local.semantic_mutation_authorization = (
                         register_semantic_mutation_guard(conn)

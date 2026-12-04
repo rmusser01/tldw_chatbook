@@ -10721,13 +10721,10 @@ class LibraryScreen(BaseAppScreen):
     ) -> None:
         """Close the settle window; a Notes entry still waiting lands first.
 
-        TASK-41129: a Notes list that is still loading keeps the entry
-        waiting for its first row. If the window closes before the rows
-        arrive and nothing holds focus -- or only a pane grip, where
-        Textual's reset parks it when a recompose removes the focused
-        control -- the empty-list target takes it, so focus is never left
-        unset. Review of TASK-42422: a target a repaint is replacing waits
-        for it, one retry tick at a time; after ``retries`` it lands anyway.
+        Deliver the first laid-out Notes row. An expanded branch can still
+        insert notes ahead of a painted row, so keep ownership through its
+        load and repaint within the existing retry bound. A still-empty
+        tree or a retiring row at the last retry uses the empty control.
         """
         focused = self.focused
         if (
@@ -10735,18 +10732,45 @@ class LibraryScreen(BaseAppScreen):
             and (
                 focused is None
                 or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+                or focused.has_class("library-notes-row")
             )
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
         ):
             chain = self.focus_chain
             for selector in (
+                ".library-notes-row",
                 self._library_pending_list_entry_empty_target,
                 "#library-notes-filter",
             ):
                 found = self.query(selector)
-                if not found:
+                note_row = selector == ".library-notes-row"
+                target = found.first() if found else None
+                if target is None and not note_row:
                     continue
-                if retries > 0 and _library_entry_target_replaced(found.first()):
+                settling = target is not None and (
+                    _library_entry_target_replaced(target)
+                    or (note_row and (not target.region.area or target not in chain))
+                )
+                if note_row:
+                    # A committed page can still show the old row, or no rows
+                    # at all between pruning the canvas and mounting its children.
+                    projection = self._build_library_notes_tree_projection()
+                    if projection is not None:
+                        first_placement = next(
+                            (
+                                row.placement_id
+                                for row in projection.rows
+                                if row.kind == "note"
+                            ),
+                            None,
+                        )
+                        settling = settling or first_placement != getattr(
+                            target, "placement_id", None
+                        )
+                if retries > 0 and (
+                    settling
+                    or (note_row and self._library_notes_rows_reloading(self._notes_state))
+                ):
                     # The handle a disarm stops (a key or click still wins).
                     if self._library_list_entry_focus_timer is not None:
                         self._library_list_entry_focus_timer.stop()
@@ -10755,8 +10779,8 @@ class LibraryScreen(BaseAppScreen):
                         partial(self._expire_library_list_entry_focus, retries - 1),
                     )
                     return
-                if found.first() in chain:
-                    self.set_focus(found.first())
+                if target is not None and target in chain and not (note_row and settling):
+                    self.set_focus(target)
                     break
         self._disarm_library_list_entry_focus()
 
@@ -11177,6 +11201,9 @@ class LibraryScreen(BaseAppScreen):
                     if self.focused is control:
                         return
             if row_class == "library-media-row":
+                if self._library_media_browse_controller.loading:
+                    self._retry_library_list_entry_focus_while_armed()
+                    return
                 control = self._library_media_empty_list_fallback_target()
                 if control is not None:
                     if _library_entry_target_replaced(control):

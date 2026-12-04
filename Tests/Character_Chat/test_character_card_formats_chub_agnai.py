@@ -78,3 +78,48 @@ def test_agnai_persona_string_unchanged():
 
     assert parsed is not None
     assert parsed["data"]["personality"] == "gruff mercenary"
+
+
+def test_personas_import_persists_source_fields_through_export(tmp_path):
+    import json
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.UI.CCP_Modules.ccp_character_handler import (
+        import_character_card_with_outcome,
+    )
+    from tldw_chatbook.Character_Chat.Character_Chat_Lib import (
+        export_character_card_to_json,
+    )
+
+    db = CharactersRAGDB(tmp_path / "people.db", "personas-test")
+    try:
+        agnai = {
+            "name": "Seraphina",
+            "greeting": "Welcome.",
+            "persona": {"kind": "person", "attributes": {"species": "elf"}},
+        }
+        for source, field, expected in (
+            (
+                _chub_card(),
+                "extensions",
+                {
+                    "chub": {"id": 42, "slug": "chub-char"},
+                    "rating": 4.5,
+                    "version_history": ["1.0", "1.1"],
+                },
+            ),
+            (agnai, "personality", "species: elf"),
+        ):
+            path = tmp_path / f"{field}.json"
+            path.write_text(json.dumps(source))
+            result = import_character_card_with_outcome(db, str(path))
+            assert result.created
+            row = db.get_character_card_by_id(result.character_id)
+            assert row[field] == expected
+            exported = json.loads(
+                export_character_card_to_json(
+                    db, result.character_id, include_image=False
+                )
+            )
+            assert exported["data"][field] == expected
+    finally:
+        db.close_connection()

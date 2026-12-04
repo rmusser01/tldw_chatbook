@@ -207,16 +207,24 @@ async def _open_inspect(screen, pilot) -> None:
     await _settle(pilot)
 
 
-def _assert_staged(screen, count: int) -> None:
+async def _assert_source_chip(screen, count: int) -> None:
+    """Wait for the control bar to render the current staged count."""
+    from Tests.UI.test_console_hook_review_send_freeze import _until
+
+    expected = f"Sources: {count}"
+    assert await _until(lambda: _chip_text(screen) == expected, 15), _chip_text(screen)
+
+
+async def _assert_staged(screen, count: int) -> None:
     strip = screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
     assert strip.display is True
     assert f"Staged for next send · {count} sources" in _strip_text(screen)
-    assert f"Sources: {count}" in _chip_text(screen)
+    await _assert_source_chip(screen, count)
     assert f"Sources: {count} staged" in _summary_text(screen)
     assert screen.query(f"#{PENDING_LAUNCH_CARD_ID}")
 
 
-def _assert_nothing_staged(screen, *, sent: int | None) -> None:
+async def _assert_nothing_staged(screen, *, sent: int | None) -> None:
     """Strip, chip and every Inspect source card agree nothing is staged.
 
     ``sent`` is the accepted captured source count the Run card may report for this chat's
@@ -226,7 +234,7 @@ def _assert_nothing_staged(screen, *, sent: int | None) -> None:
     assert strip.display is False, _strip_text(screen)
     assert "Staged for next send" not in _strip_text(screen)
     assert "Evidence sent with this message" not in _strip_text(screen)
-    assert "Sources: 0" in _chip_text(screen)
+    await _assert_source_chip(screen, 0)
     assert "Sources: None staged" in _summary_text(screen)
     tray = screen.query_one("#console-staged-context-tray", ConsoleStagedContextTray)
     assert tray.state.is_empty is True
@@ -360,7 +368,7 @@ async def test_a_send_in_one_chat_leaves_another_chats_staging_alone(
         assert "Sources (" not in _reply_footers(console)[0]
         await console._session._activate_native_console_session(first_chat)
         await _settle(pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
 
 @pytest.mark.asyncio
@@ -384,14 +392,14 @@ async def test_a_temporary_chats_send_shows_its_staged_sources_on_its_reply(
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
         await _settle(pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
         await _send(console, pilot, "question", replies=1)
         assert capture.await_count == 1
         assert capture.await_args_list[0].args[1] is launch
         assert EVIDENCE in _last_request_text(gateway)
-        _assert_nothing_staged(console, sent=2)
+        await _assert_nothing_staged(console, sent=2)
         assert _reply_footers(console) == ["Sources (2) · attached to this turn"]
 
 
@@ -411,47 +419,47 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
         await _settle(pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
         await _send(console, pilot, "question", replies=1)
         assert capture.await_count == 1
         assert capture.await_args_list[0].args[1] is launch
         assert EVIDENCE in _last_request_text(gateway)
-        _assert_nothing_staged(console, sent=2)
+        await _assert_nothing_staged(console, sent=2)
         assert _reply_footers(console) == ["Sources (2) · attached to this turn"]
 
         # A later send with nothing staged claims no evidence anywhere.
         await _send(console, pilot, "follow up", replies=2)
         assert capture.await_count == 1
         assert EVIDENCE not in _last_request_text(gateway)
-        _assert_nothing_staged(console, sent=None)
+        await _assert_nothing_staged(console, sent=None)
         assert _reply_footers(console)[0] == "Sources (2) · attached to this turn"
         assert "Sources (" not in _reply_footers(console)[1]
 
         # Evidence staged here stays in this chat ...
         console._retrieval._stage_console_library_rag_launch(_launch(3))
         await _settle(pilot)
-        _assert_staged(console, 3)
+        await _assert_staged(console, 3)
 
         # ... a new Ctrl+T tab starts clean ...
         await pilot.press("ctrl+t")
         await _wait_for_new_chat(store, pilot, first_chat)
         new_tab = store.active_session_id
         await _settle(pilot)
-        _assert_nothing_staged(console, sent=None)
+        await _assert_nothing_staged(console, sent=None)
 
         # ... so does a newly entered workspace chat ...
         console._workspace._activate_console_session_for_workspace("workspace-u15")
         await _settle(pilot)
         assert store.active_session_id not in (first_chat, new_tab)
-        _assert_nothing_staged(console, sent=None)
+        await _assert_nothing_staged(console, sent=None)
 
         # ... and the first chat still has its own staging when it returns.
         await console._session._activate_native_console_session(first_chat)
         await _settle(pilot)
         assert store.active_session_id == first_chat
-        _assert_staged(console, 3)
+        await _assert_staged(console, 3)
 
 
 @pytest.mark.asyncio
@@ -478,7 +486,7 @@ async def test_unstage_on_a_strip_with_nothing_staged_hides_it(capture) -> None:
 
         assert strip.display is False, _strip_text(console)
         assert "Evidence sent with this message" not in _strip_text(console)
-        _assert_nothing_staged(console, sent=2)
+        await _assert_nothing_staged(console, sent=2)
 
 
 @pytest.mark.asyncio
@@ -513,7 +521,7 @@ async def test_unstage_on_a_stale_strip_redraws_every_staged_surface(
         console.query_one(UNSTAGE_ID, Button).press()
         await _settle(pilot)
 
-        _assert_nothing_staged(console, sent=2)
+        await _assert_nothing_staged(console, sent=2)
 
 
 def test_a_retried_reply_drops_the_sources_line_its_retry_did_not_send() -> None:

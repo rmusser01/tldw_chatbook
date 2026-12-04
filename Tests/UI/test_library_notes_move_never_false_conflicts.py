@@ -17,6 +17,7 @@ file: about 3 s a move does not fit this lane.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import time
 from dataclasses import replace
@@ -61,6 +62,7 @@ from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderTargetDialog,
 )
+from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -386,8 +388,28 @@ async def _pick(
     )
     await pilot.press("down", "enter")
     await _wait(pilot, lambda: host.screen is screen, "the picker to choose")
-    await _wait(pilot, lambda: len(outcomes) > ran, f"{what!r}'s mutation to run")
-    return outcomes[-1]
+    # Dispatch has a short UI deadline. Reconciliation can still be opening
+    # SQLite readers after the move commits, so join this action's worker.
+    def running_mutation():
+        return next(
+            (
+                worker for worker in screen.workers
+                if worker.node is screen
+                and worker.group == "library_note_mutation"
+                and worker.is_running
+            ),
+            None,
+        )
+
+    await _wait(
+        pilot,
+        lambda: len(outcomes) > ran or running_mutation(),
+        f"{what!r}'s mutation to start",
+    )
+    if mutation := running_mutation():
+        await mutation.wait()
+    assert len(outcomes) == ran + 1
+    return outcomes[ran]
 
 
 def _painted_text_of(host, widget) -> str:
@@ -532,8 +554,143 @@ async def test_after_deleting_the_selected_note_move_and_add_act_on_nothing(
         assert outcomes == []
 
 
+def _schedule_conflict_refresh_expiry(
+    screen, monkeypatch, recipes: str, refreshed_version: int, order: str | None
+) -> list[str]:
+    """Deliver the real expiry around a row layout, replacement, or partial page."""
+    deliveries: list[str] = []
+    if order is None:
+        return deliveries
+
+    page_ready = asyncio.Event()
+    release_page = asyncio.Event()
+    partial_page = order in {"partial-page", "prune-gap"}
+    held_slice = NotesBranchKey(recipes, "placements")
+
+    def held_page_ready(row: Button) -> bool:
+        # This placement must be the final outstanding slice so another
+        # folder response cannot repaint the Unfiled row before the expiry.
+        loading = {
+            key
+            for key, state in screen._notes_state.tree_branches.items()
+            if state.loading
+        }
+        return (
+            page_ready.is_set()
+            and loading == {held_slice}
+            and bool(row.region.area)
+            and not row.folder_id
+        )
+
+    if partial_page:
+        service = screen.app_instance.notes_scope_service
+        page_placements = service.page_note_placements
+
+        async def hold_recipes(**kwargs):
+            page = await page_placements(**kwargs)
+            if kwargs["parent_id"] == recipes:
+                # Start the forced expiry once SQLite has produced its page.
+                # Only its delivery belongs to this repaint ordering.
+                page_ready.set()
+                await release_page.wait()
+            return page
+
+        monkeypatch.setattr(service, "page_note_placements", hold_recipes)
+        sync_tree = screen._sync_library_notes_tree_canvas_if_present
+
+        def sync_after_folder_expiry(**kwargs):
+            held = screen._notes_state.tree_branches.get(held_slice)
+            if (
+                deliveries == ["entry"]
+                and held is not None
+                and held.freshness == "fresh"
+                and not held.loading
+                and (rows := _note_rows(screen))
+                and not rows[0].folder_id
+            ):
+                # The held page is accepted, and Unfiled is still painted.
+                deliveries.append("folder accepted")
+                screen._expire_library_list_entry_focus()
+            sync_tree(**kwargs)
+
+        monkeypatch.setattr(
+            screen, "_sync_library_notes_tree_canvas_if_present", sync_after_folder_expiry
+        )
+
+    if order == "prune-gap":
+        mount_all = LibraryNotesCanvas.mount_all
+
+        def expire_before_remount(canvas, *args, **kwargs):
+            if (
+                canvas.id == "library-notes-canvas"
+                and deliveries == ["entry", "folder accepted"]
+            ):
+                # Textual removed the old children inside recompose. The
+                # new accepted first placement has no focusable widget yet.
+                assert canvas.lock.is_locked
+                assert not screen.query(".library-notes-row, #library-notes-filter")
+                tree = screen._build_library_notes_tree_projection()
+                first = next(row for row in tree.rows if row.kind == "note")
+                assert first.folder_id == recipes
+                assert screen._library_pending_list_entry_focus
+                deliveries.append("children removed")
+                screen._expire_library_list_entry_focus()
+            return mount_all(canvas, *args, **kwargs)
+
+        monkeypatch.setattr(LibraryNotesCanvas, "mount_all", expire_before_remount)
+
+    land = screen._focus_library_list_entry_if_current
+
+    def expire_then_land(generation: int) -> None:
+        if not deliveries and screen._library_pending_list_entry_focus:
+            rows = screen.query(".library-notes-row")
+            folder = _folder_row(screen, recipes)
+            if (
+                not rows
+                or library_screen_module._library_entry_target_replaced(rows.first())
+                or (
+                    not partial_page
+                    and (
+                        screen._library_notes_rows_reloading(screen._notes_state)
+                        or rows.first().folder_id != recipes
+                    )
+                )
+                or (partial_page and not held_page_ready(rows.first()))
+                or folder is None
+                or folder.folder_version != refreshed_version
+            ):
+                screen._retry_library_list_entry_focus_while_armed()
+                return
+            deliveries.append("entry")
+            if order == "retiring-row":
+                land(generation)
+                assert screen.focused is rows.first()
+                screen.query_one("#library-notes-canvas").refresh(recompose=True)
+            screen._expire_library_list_entry_focus()
+            release_page.set()
+        land(generation)
+
+    monkeypatch.setattr(screen, "_focus_library_list_entry_if_current", expire_then_land)
+    return deliveries
+
+
+@pytest.mark.parametrize(
+    ("repaint_shell", "expiry_order"),
+    [
+        (False, None),
+        (True, None),
+        (True, "before-row"),
+        (True, "retiring-row"),
+        (True, "partial-page"),
+        (True, "prune-gap"),
+    ],
+    ids=[
+        "canvas", "shell", "shell-at-entry-expiry", "shell-retiring-row",
+        "shell-partial-page", "shell-pruned-children",
+    ],
+)
 async def test_a_genuine_conflict_offers_a_working_refresh(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, repaint_shell: bool, expiry_order: str | None
 ) -> None:
     """AC#6: a folder changed behind the tree -> the notice names it, in full,
     with a Refresh control; Refresh reloads the tree and clears the notice,
@@ -604,15 +761,20 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
         screen.set_focus(refresh)
         await _wait(pilot, lambda: screen.focused is refresh, "Refresh focused")
         assert screen._library_notes_semantic_role(refresh) == "notice-refresh"
+        previous_trash = screen._notes_state.trash
         screen._refresh_library_notes_trash()
         await _wait(
             pilot,
             lambda: (
-                screen.focused is not None
-                and screen.focused is not refresh
-                and screen.focused.id == "library-notes-notice-refresh"
+                screen._notes_state.trash is not previous_trash
+                and not screen._library_notes_rows_reloading(screen._notes_state)
+                and (focused := screen.focused) is not None
+                and focused is not refresh
+                and focused.id == "library-notes-notice-refresh"
+                and focused.region.area
+                and not library_screen_module._library_entry_target_replaced(focused)
             ),
-            lambda: f"focus kept on the recomposed Refresh: {screen.focused!r}",
+            lambda: f"Refresh focused after the Trash repaint: {screen.focused!r}",
         )
         assert (
             screen._library_notes_role_target(
@@ -624,6 +786,24 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
                 )
             )
             is screen.focused
+        )
+
+        if repaint_shell:
+            # A background screen repaint can replace the Notes canvas while its
+            # Refresh callback is still queued on the old children.
+            controller = screen._notes_controller
+            handle_refresh = controller.handle_library_notes_notice_refresh
+
+            def refresh_and_repaint(event):
+                handle_refresh(event)
+                screen.refresh(recompose=True)
+
+            monkeypatch.setattr(
+                controller, "handle_library_notes_notice_refresh", refresh_and_repaint
+            )
+
+        expiry_deliveries = _schedule_conflict_refresh_expiry(
+            screen, monkeypatch, recipes, loaded_version + 1, expiry_order
         )
 
         # A real Enter on the focused Refresh.
@@ -656,6 +836,22 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             rows = list(screen.query(".library-notes-row"))
             return rows[0] if rows else None
 
+        expected_deliveries = ["entry"] if expiry_order else []
+        if expiry_order in {"partial-page", "prune-gap"}:
+            expected_deliveries.append("folder accepted")
+            if expiry_order == "prune-gap":
+                expected_deliveries.append("children removed")
+            await _wait(
+                pilot,
+                lambda: expiry_deliveries == expected_deliveries
+                and (row := first_note_row()) is not None
+                and row.folder_id == recipes,
+                lambda: (
+                    "the expanded folder to paint after the scheduled expiries "
+                    f"(observed {expiry_deliveries!r})"
+                ),
+            )
+
         await _wait(
             pilot,
             lambda: (
@@ -668,7 +864,10 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
                 f"{screen._library_pending_list_entry_focus}"
             ),
         )
+        assert expiry_deliveries == expected_deliveries
         landed = screen.focused
+        if expiry_order:
+            assert landed.folder_id == recipes
         # And a real key still works on the recomposed screen: Tab moves on.
         await pilot.press("tab")
         await _wait(
@@ -705,6 +904,13 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             True,
             UPDATED,
         ), outcomes
+
+        with sqlite3.connect(tmp_path / "notes.sqlite3") as connection:
+            stored = connection.execute(
+                "SELECT parent_id, version FROM note_folders WHERE id = ?",
+                (recipes,),
+            ).fetchone()
+        assert stored == (seeded.folder_ids["Research"], loaded_version + 2)
 
 
 async def test_new_note_keeps_focus_after_a_targeted_notes_refresh(tmp_path) -> None:
