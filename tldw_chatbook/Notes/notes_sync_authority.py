@@ -548,6 +548,7 @@ class NotesScopeSyncAuthority:
                 owner_id=owner_id,
                 desired=desired,
                 user_id=self._user_id,
+                return_memberships=False,
             )
         except Exception as exc:
             raise NotesSyncAuthorityError(

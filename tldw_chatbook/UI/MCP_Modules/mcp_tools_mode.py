@@ -628,6 +628,17 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
         """Identify the current draft without keeping its widget in a receipt."""
         return self._workspace_root_origin, self._workspace_root_revision
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether the root field holds text Save root has not kept (TASK-41049).
+
+        Raises:
+            TypeError: A root save has not landed.
+        """
+        if self._workspace_root_pending:
+            raise TypeError("a tool root save is in flight")
+        shown = self.query_one("#mcp-tools-workspace-root", Input).value
+        return shown != (self._workspace_root_saved or "")
+
     def set_workspace_root_status(self, message: str, *, error: bool) -> None:
         """Keep root outcomes independent of the local-tool master switch."""
         status = self.query_one("#mcp-tools-workspace-status", Static)

@@ -6659,17 +6659,6 @@ class AgentService:
             )
             run_tools.hook_run = hook_run
 
-            runtime_tool_names = frozenset(schema.name for schema in runtime_schemas)
-
-            def prepare_hook_call(call: ToolCall) -> ToolCall | ToolResult:
-                if call.name not in runtime_tool_names:
-                    refusal = _tool_availability_refusal(
-                        call.name, config.allowed_tools, disclosed_names, self.registry
-                    )
-                    if refusal is not None:
-                        return refusal
-                return hook_run.prepare_call(call)
-
             if self._hooks_v2_engine.mcp_executor is not None:
                 from .hooks_v2.mcp_executor import MCPHookContext
 
@@ -6690,6 +6679,19 @@ class AgentService:
                     ),
                     run_id=run_id,
                 )
+        runtime_tool_names = frozenset(schema.name for schema in runtime_schemas)
+
+        def prepare_catalog_or_hook_call(call: ToolCall) -> ToolCall | ToolResult:
+            # Human review cannot make a missing or undisclosed catalog tool
+            # available. Runtime-owned tools have their own admission rules.
+            if call.name not in runtime_tool_names:
+                refusal = _tool_availability_refusal(
+                    call.name, config.allowed_tools, disclosed_names, self.registry
+                )
+                if refusal is not None:
+                    return refusal
+            return hook_run.prepare_call(call) if hook_run is not None else call
+
         recovery_search = recovery_restore = None
         if (
             agent_kind == AGENT_KIND_PRIMARY
@@ -6737,7 +6739,11 @@ class AgentService:
             validate_tool_call=functools.partial(
                 check_current_task_call, registry=self.registry
             ),
-            prepare_hook_call=prepare_hook_call if hook_run else None,
+            prepare_hook_call=(
+                prepare_catalog_or_hook_call
+                if hook_run is not None or self.review_tool_calls is not None
+                else None
+            ),
             accept_hook_preparation=hook_run.validate_dispatch if hook_run else None,
             validate_hook_dispatch=(
                 (lambda call: hook_run.validate_dispatch(call, accept_context=False))

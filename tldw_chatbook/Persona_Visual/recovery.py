@@ -139,17 +139,19 @@ class _Assets(_Definition):
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             # TASK-41125: an unreadable core leaves the selection unknown. Keep
             # the root the core depends on, blocking, as the other persona
-            # owners do; discover() adds the references_unavailable item.
-            references, status = (), "unavailable"
+            # owners do; discover() adds the references_unavailable item. It
+            # claims no path: every profile shares the package's folder, so two
+            # profiles would report undeclared_alias (TASK-41034).
+            references, status, declared = (), "unavailable", None
         else:
-            status = "unused"
+            status, declared = "unused", root
         selected = frozenset(locator for locator, _, _ in references)
         if not selected:
             return (
                 StorageItem(
                     self.owner_id,
                     storage_logical_id(context, self.owner_id),
-                    root,
+                    declared,
                     status,
                     (),
                 ),

@@ -38,6 +38,7 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Tools import character_tool_service
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
+from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCard
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 
 #: A real 1x1 PNG, so the local service's image validation accepts it.
@@ -51,9 +52,7 @@ _TOOLS = ("character_search", "character_get", "character_save")
 
 def _tool_fence(name: str, arguments: dict) -> str:
     return (
-        "```tool_call\n"
-        + json.dumps({"name": name, "arguments": arguments})
-        + "\n```"
+        "```tool_call\n" + json.dumps({"name": name, "arguments": arguments}) + "\n```"
     )
 
 
@@ -63,6 +62,7 @@ class _ScriptedCharacterGateway:
     def __init__(self) -> None:
         self.calls: list[list[dict]] = []
         self.stage = 0
+        self.planning_error = ""
 
     def cached_context_window(self, settings):
         """The real gateway's offline metadata fallback (the Console screen
@@ -91,6 +91,24 @@ class _ScriptedCharacterGateway:
         del tools
         self.calls.append(copy.deepcopy(messages))
         self.stage += 1
+        if self.stage in (2, 3):
+            prior_tool = "find_tools" if self.stage == 2 else "load_tools"
+            prefix = f"Tool result for {prior_tool}:"
+            result = next(
+                (
+                    str(message.get("content", ""))
+                    for message in reversed(messages)
+                    if str(message.get("content", "")).startswith(prefix)
+                ),
+                "",
+            )
+            missing = [name for name in _TOOLS if name not in result]
+            if missing or (self.stage == 3 and "loaded:" not in result):
+                self.planning_error = (
+                    f"{prior_tool} failed to expose {_TOOLS!r}: {result!r}"
+                )
+                yield "The scripted discovery fixture stopped."
+                return
         if self.stage == 1:
             yield _tool_fence("find_tools", {"query": "character cards"})
         elif self.stage == 2:
@@ -140,6 +158,10 @@ async def test_mounted_console_creates_a_character_through_an_approved_save(
     )
     assert persist_provider_setup(mutation).fully_applied is True
 
+    assert app_config.save_setting_to_cli_config(
+        "tools", "full_agent_tools_enabled", True
+    )
+
     app = _build_test_app(configured_default="chat")
     profile = tmp_path / "profile"
     profile.mkdir()
@@ -176,11 +198,12 @@ async def test_mounted_console_creates_a_character_through_an_approved_save(
         console.query_one("#console-send-message", Button).press()
 
         approved_round_ids: set[str] = set()
-        approved_names: set[str] = set()
+        approved_names: list[str] = []
         save_card_text = ""
         save_calls: list = []
         deadline = time.monotonic() + 40.0
         while time.monotonic() < deadline:
+            assert not gateway.planning_error, gateway.planning_error
             console = app.screen
             pending_approval = (
                 console._task_resume_state.pending_approval
@@ -201,36 +224,36 @@ async def test_mounted_console_creates_a_character_through_an_approved_save(
                 )
                 if isinstance(call, dict)
             }
-            matching_button = None
-            matched_name = ""
-            if isinstance(console, ChatScreen):
-                for row in console.query(".approval-row"):
-                    header = " ".join(
-                        str(item.renderable)
-                        for item in row.query(".approval-row-header")
+            if round_id and round_id not in approved_round_ids:
+                for card in console.query(ChatApprovalCard):
+                    if card._batch_round_id != round_id or not card.has_class(
+                        "approval-single"
+                    ):
+                        continue
+                    buttons = list(
+                        card.query(
+                            "#approval-single-actions .approval-row-fast-approve"
+                        )
                     )
-                    names = [name for name in call_names if name and name in header]
-                    buttons = list(row.query(".approval-row-fast-approve"))
-                    if names and buttons:
-                        matched_name = names[0]
-                        matching_button = buttons[0]
-                        if matched_name == "character_save":
-                            save_calls = copy.deepcopy(
-                                [c for c in pending_approval.get("calls", [])
-                                 if isinstance(c, dict)]
-                            )
-                            save_card_text = " ".join(
-                                str(item.renderable) for item in row.query("Static")
-                            )
-                        break
-            if (
-                round_id
-                and round_id not in approved_round_ids
-                and matching_button is not None
-            ):
-                approved_round_ids.add(round_id)
-                approved_names.add(matched_name)
-                matching_button.press()
+                    if (
+                        len(buttons) != 1
+                        or buttons[0].is_disabled
+                        or not buttons[0].is_on_screen
+                    ):
+                        continue
+                    assert len(call_names) == 1
+                    name = call_names.pop()
+                    if name == "character_save":
+                        assert db.get_character_card_by_name("Maren") is None
+                        save_calls = copy.deepcopy(pending_approval["calls"])
+                        save_card_text = " ".join(
+                            str(item.renderable)
+                            for item in card.query(".approval-row Static")
+                        )
+                    approved_round_ids.add(round_id)
+                    approved_names.append(name)
+                    buttons[0].press()
+                    break
             if gateway.stage >= 5 and _DONE_MARKER in _visible_text(console):
                 break
             await pilot.pause(0.03)
@@ -245,7 +268,7 @@ async def test_mounted_console_creates_a_character_through_an_approved_save(
     # card showed the summary -- name and field sizes -- never the field text.
     # The card clips each value, so the untruncated source it renders (the
     # pending call's ``arguments``) is checked too.
-    assert "character_save" in approved_names
+    assert approved_names.count("character_save") == 1
     assert "Maren" in save_card_text
     assert '"changed_fields"' in save_card_text
     assert "CARD-FIE" not in save_card_text

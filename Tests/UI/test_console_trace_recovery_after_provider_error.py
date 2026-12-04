@@ -66,6 +66,7 @@ from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
 from tldw_chatbook.Widgets.Console.console_send_authority_summary import (
     project_console_send_authority,
 )
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -515,7 +516,7 @@ def select_a_mixin(h, monkeypatch):
     scope = Scope()
     scope.release.set()
     scope.records[A.record_uuid]["prompt_definition"]["body"] = "body A"
-    monkeypatch.setattr(h.controller.app, "prompt_scope_service", scope, raising=False)
+    monkeypatch.setattr(bound_app(h.controller), "prompt_scope_service", scope, raising=False)
     service = h.controller.prompt_mixin_service()
     service.replace_preferences(
         h.session.id,
@@ -550,7 +551,7 @@ def search_automatically(h, *found: str | None) -> list[str]:
         return {"runtime_backend": "local", "results": [_row(text, note_id)]}
 
     swap_app_aliases(
-        h.controller.app,
+        bound_app(h.controller),
         chachanotes_db=h.database,
         library_rag_search_service=SimpleNamespace(search=search),
     )

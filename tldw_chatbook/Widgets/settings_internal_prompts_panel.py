@@ -161,7 +161,11 @@ class InternalPromptsPanel(Vertical):
         if result is None:
             return
         # schedule the async apply (worker + refresh)
-        self.run_worker(self._apply_editor_result(prompt_id, result), exclusive=False)
+        self.run_worker(
+            self._apply_editor_result(prompt_id, result),
+            group="settings-internal-prompt-save",  # TASK-41049: a save in flight
+            exclusive=False,
+        )
 
     async def _apply_editor_result(self, prompt_id: str, result: dict) -> None:
         action = result.get("action")

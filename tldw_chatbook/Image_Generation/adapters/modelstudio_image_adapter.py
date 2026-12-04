@@ -7,6 +7,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from loguru import logger
 
 from tldw_chatbook.Image_Generation import http_client
@@ -40,6 +41,10 @@ fetch_json = http_client.fetch_json
 evaluate_url_policy = http_client.evaluate_url_policy
 
 
+class _SyncModeUnsupported(ImageGenerationError):
+    """The provider explicitly rejected submission to the synchronous endpoint."""
+
+
 class ModelStudioImageAdapter:
     name = "modelstudio"
     supported_formats = {"png", "jpg", "webp"}
@@ -71,21 +76,8 @@ class ModelStudioImageAdapter:
 
         try:
             content, content_type = self._generate_sync(request)
-        except ImageGenerationError as sync_exc:
-            logger.info(
-                "Model Studio auto mode sync path failed; falling back to async"
-            )
-            try:
-                content, content_type = self._generate_async(request)
-            except ImageGenerationError as async_exc:
-                logger.warning(
-                    "Model Studio auto mode failed on both paths: sync_error={} async_error={}",
-                    sync_exc,
-                    async_exc,
-                )
-                raise ImageGenerationError(
-                    "Model Studio generation failed in auto mode"
-                ) from async_exc
+        except _SyncModeUnsupported:
+            content, content_type = self._generate_async(request)
         return self._finalize_result(content, content_type, output_format)
 
     def _finalize_result(
@@ -122,6 +114,12 @@ class ModelStudioImageAdapter:
                 # data, so its host is trusted.
                 trusted_origins=origin_set(url),
             )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 405:
+                raise _SyncModeUnsupported(
+                    "Model Studio declined synchronous submission"
+                ) from exc
+            raise ImageGenerationError("Model Studio sync request failed") from exc
         except Exception as exc:
             logger.warning("Model Studio sync request failed: {}", exc)
             raise ImageGenerationError("Model Studio sync request failed") from exc

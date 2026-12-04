@@ -13,7 +13,7 @@ from collections.abc import (
     Iterable,
     Mapping,
 )
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -606,21 +606,36 @@ def _record_cleanup_failure(
     )
 
 
+def _settled_error(task: asyncio.Task[Any]) -> BaseException | None:
+    return asyncio.CancelledError() if task.cancelled() else task.exception()
+
+
+def _was_cancelled(task: asyncio.Task[Any] | None) -> bool:
+    """Whether the task was cancelled; a step can raise the same error unasked."""
+    return task is not None and task.cancelled() and task.cancelling() > 0
+
+
 async def _join_retained_task(task: asyncio.Task[None]) -> None:
     """Join a retained cleanup task without abandoning it on cancellation.
 
     Args:
         task: Cleanup task owned by the TTS service or registry.
     """
-    await join_retained_task(
-        task,
-        on_failure_after_cancellation=_record_cleanup_failure,
-    )
+
+    def record(cancellation: BaseException, failure: BaseException) -> None:
+        # A loop teardown cancels the task beside its joiner: that is the joiner's
+        # cancellation again, not a cleanup failure (TASK-41034).
+        if not _was_cancelled(task):
+            _record_cleanup_failure(cancellation, failure)
+
+    await join_retained_task(task, on_failure_after_cancellation=record)
 
 
 async def _cleanup_preserving_primary(
     cleanup: Callable[[], Awaitable[None]],
     primary_error: BaseException,
+    *,
+    joined: asyncio.Task[Any] | None = None,
 ) -> None:
     waiter = asyncio.current_task()
     cancellation_requests = waiter.cancelling() if waiter is not None else 0
@@ -629,6 +644,8 @@ async def _cleanup_preserving_primary(
     except asyncio.CancelledError as cleanup_error:
         if waiter is not None and waiter.cancelling() > cancellation_requests:
             raise
+        if isinstance(primary_error, asyncio.CancelledError) and _was_cancelled(joined):
+            return  # The joined task was cancelled beside this waiter (TASK-41034).
         _record_cleanup_failure(primary_error, cleanup_error)
     except BaseException as cleanup_error:
         _record_cleanup_failure(primary_error, cleanup_error)
@@ -753,7 +770,12 @@ class _ManagedAudioResponse(TTSAudioResponse):
             try:
                 await self._response.aclose()
             except BaseException as error:
-                await _cleanup_preserving_primary(self._resources.close, error)
+                try:
+                    await _cleanup_preserving_primary(self._resources.close, error)
+                except asyncio.CancelledError as cancellation:
+                    if not isinstance(error, asyncio.CancelledError):
+                        _record_cleanup_failure(cancellation, error)
+                    raise
                 raise
             else:
                 await self._resources.close()
@@ -3725,7 +3747,13 @@ class TTSService:
             raise sanitized_error from None
 
     async def wait_closed(self) -> None:
-        """Join service-owned cleanup and report sanitized shutdown failures."""
+        """Join service-owned cleanup and report sanitized shutdown failures.
+
+        Raises:
+            RuntimeError: Cleanup failed; the message names only the error types.
+            asyncio.CancelledError: The caller was cancelled, or the shutdown
+                itself was: its cleanup failures are then only logged.
+        """
         _, shutdown_task = self._start_close()
         await _join_retained_task(shutdown_task)
 
@@ -3846,11 +3874,14 @@ class TTSService:
                 *publication_tasks,
                 *lifecycle_tasks,
             )
-            results = await asyncio.gather(
-                *terminal_shutdown_tasks,
-                *late_operation_tasks,
-                return_exceptions=True,
-            )
+            # TASK-41034: no await here may skip the steps after it. A cancelled
+            # gather settles its tasks first; the cancellation is re-raised last.
+            with suppress(asyncio.CancelledError):
+                await asyncio.gather(
+                    *terminal_shutdown_tasks,
+                    *late_operation_tasks,
+                    return_exceptions=True,
+                )
             for publication_lease in tuple(self._settings_publication_leases):
                 try:
                     await publication_lease.release()
@@ -3862,11 +3893,12 @@ class TTSService:
             # Its joined resource error remains available to that cleanup path and
             # must not be promoted ahead of the unfinished execution.
             failures.extend(
-                result
-                for result in results[: len(terminal_shutdown_tasks)]
-                if isinstance(result, BaseException)
+                error
+                for task in terminal_shutdown_tasks
+                if (error := _settled_error(task)) is not None
             )
-            await asyncio.sleep(0)
+            with suppress(asyncio.CancelledError):
+                await asyncio.sleep(0)
             for response_task in response_tasks:
                 if not response_task.done():
                     response_task.add_done_callback(self._observe_shutdown_result)
@@ -3892,6 +3924,16 @@ class TTSService:
                     await supervisor.wait_closed()
                 except BaseException as error:
                     failures.append(error)
+        shutdown_task = asyncio.current_task()
+        if shutdown_task is not None and shutdown_task.cancelling():
+            # Joins shield this retained task, so its canceller (the loop's own
+            # teardown) asked for the cancellation its steps saw. It ends
+            # cancelled; a real failure beside it is only logged (TASK-41034).
+            cancellation = asyncio.CancelledError()
+            for error in failures:
+                if not isinstance(error, asyncio.CancelledError):
+                    _record_cleanup_failure(cancellation, error)
+            raise cancellation
         if failures:
             raise _sanitized_shutdown_error(*failures) from None
 
@@ -4019,7 +4061,9 @@ async def _close_bound_service(service: TTSService) -> None:
         try:
             await service.close()
         except BaseException as error:
-            await _cleanup_preserving_primary(service.wait_closed, error)
+            await _cleanup_preserving_primary(
+                service.wait_closed, error, joined=service._shutdown_task
+            )
             raise
         else:
             await service.wait_closed()

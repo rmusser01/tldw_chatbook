@@ -161,6 +161,7 @@ async def main():
             pass
         try:
             await app.tts_service.close()
+            await app.tts_service.wait_closed()
         except asyncio.CancelledError:
             pass
     assert not blocked_attempts()

@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from tldw_chatbook.TTS.TTS_Backends import TTSBackendManager
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.TTS.backends import kokoro
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
+from tldw_chatbook.TTS.TTS_Backends import TTSBackendManager
 from tldw_chatbook.Utils.private_paths import (
     PrivatePathError,
     PrivatePathResult,
@@ -47,41 +51,47 @@ def _cli_setting_for_blend_directory(blend_directory: Path | str):
     return get_cli_setting
 
 
+async def _check_manager_blend_directory() -> None:
+    manager = TTSBackendManager({})
+    try:
+        with patch.object(KokoroTTSBackend, "initialize", new_callable=AsyncMock):
+            backend = await manager.get_backend("local_kokoro_onnx")
+        assert isinstance(backend, KokoroTTSBackend)
+        profile = Path(os.environ["TLDW_CONFIG_PATH"]).parent
+        assert backend.voice_blends_dir == profile / "kokoro_voice_blends"
+    finally:
+        await manager.close_all_backends()
+
+
+def test_manager_backends_keep_default_blends_in_their_profile(tmp_path: Path) -> None:
+    """Start an actual manager in each separately admitted process."""
+    for name in ("first", "second"):
+        profile = tmp_path / name
+        profile.mkdir(mode=0o700)
+        env = {
+            **os.environ,
+            "HOME": str(profile),
+            "USERPROFILE": str(profile),
+            "XDG_CONFIG_HOME": str(profile),
+            "XDG_DATA_HOME": str(profile / "data"),
+            "TLDW_CONFIG_PATH": str(profile / "config.toml"),
+        }
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import asyncio; from Tests.TTS.test_kokoro_backend_profile_paths "
+                "import _check_manager_blend_directory; asyncio.run(_check_manager_blend_directory())",
+            ],
+            env=env,
+            check=True,
+            timeout=30,
+        )
+
+
 @pytest.mark.asyncio
-async def test_manager_backends_keep_default_blends_in_their_profile(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Actual manager sessions give each default backend its own profile path."""
-    first_config = tmp_path / "first" / "config.toml"
-    second_config = tmp_path / "second" / "config.toml"
-    first_config.parent.mkdir(mode=0o700)
-    second_config.parent.mkdir(mode=0o700)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-
-    async def initialize_without_model(self: KokoroTTSBackend) -> None:
-        """Avoid loading model weights while preserving manager construction."""
-
-    monkeypatch.setattr(KokoroTTSBackend, "initialize", initialize_without_model)
-
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(first_config))
-    first_manager = TTSBackendManager({})
-    first_backend = await first_manager.get_backend("local_kokoro_onnx")
-
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(second_config))
-    second_manager = TTSBackendManager({})
-    second_backend = await second_manager.get_backend("local_kokoro_onnx")
-
-    assert isinstance(first_backend, KokoroTTSBackend)
-    assert isinstance(second_backend, KokoroTTSBackend)
-    assert first_backend is not second_backend
-    assert first_backend.voice_blends_dir == first_config.parent / "kokoro_voice_blends"
-    assert (
-        second_backend.voice_blends_dir == second_config.parent / "kokoro_voice_blends"
-    )
-
-
-def test_explicit_backend_blend_directory_is_preserved(tmp_path: Path) -> None:
+@private_profile_test
+def test_explicit_backend_blend_directory_is_preserved(request, tmp_path: Path) -> None:
     """A configured backend blend directory remains unchanged."""
     explicit = tmp_path / "configured-blends"
 
@@ -90,7 +100,10 @@ def test_explicit_backend_blend_directory_is_preserved(tmp_path: Path) -> None:
     assert backend.voice_blends_dir == explicit
 
 
-def test_configured_blend_directory_rejects_dangerous_path_syntax(
+@pytest.mark.asyncio
+@private_profile_test
+async def test_configured_blend_directory_rejects_dangerous_path_syntax(
+    request,
     tmp_path: Path,
 ) -> None:
     """Configured blend paths pass through the shared boundary validator.
@@ -108,7 +121,10 @@ def test_configured_blend_directory_rejects_dangerous_path_syntax(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX mode regression")
+@pytest.mark.asyncio
+@private_profile_test
 def test_missing_configured_blend_directory_is_private_under_permissive_umask(
+    request,
     tmp_path: Path,
 ) -> None:
     """A newly created configured directory remains writable by private JSON."""
@@ -127,7 +143,10 @@ def test_missing_configured_blend_directory_is_private_under_permissive_umask(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX mode regression")
+@pytest.mark.asyncio
+@private_profile_test
 def test_existing_shared_writable_configured_blend_directory_is_rejected(
+    request,
     tmp_path: Path,
 ) -> None:
     """An unsafe existing configured directory fails before blend loading."""
@@ -205,7 +224,10 @@ def test_empty_configured_blend_directory_preserves_legacy_current_directory(
     assert blend_file.exists()
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_path_configured_blend_directory_is_preserved_without_hardening(
+    request,
     tmp_path: Path,
 ) -> None:
     """A Path-valued directory keeps its historical mkdir and writer behavior."""
@@ -220,7 +242,10 @@ def test_path_configured_blend_directory_is_preserved_without_hardening(
     assert blend_file.exists()
 
 
-def test_save_voice_blend_restores_memory_when_private_write_fails(
+@pytest.mark.asyncio
+@private_profile_test
+async def test_save_voice_blend_restores_memory_when_private_write_fails(
+    request,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -261,7 +286,10 @@ def test_save_voice_blend_restores_memory_when_private_write_fails(
     assert blend_file.read_text(encoding="utf-8") == original_text
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_delete_voice_blend_restores_memory_when_private_write_fails(
+    request,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -301,7 +329,10 @@ def test_delete_voice_blend_restores_memory_when_private_write_fails(
     assert blend_file.read_text(encoding="utf-8") == original_text
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_save_voice_blend_restores_memory_when_save_method_raises(
+    request,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -321,7 +352,10 @@ def test_save_voice_blend_restores_memory_when_save_method_raises(
     assert blend_file.read_text(encoding="utf-8") == original_text
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_delete_voice_blend_restores_memory_when_save_method_raises(
+    request,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:

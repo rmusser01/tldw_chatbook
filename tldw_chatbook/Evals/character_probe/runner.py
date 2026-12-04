@@ -19,7 +19,7 @@ of when a run was stopped.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence, cast
 
 from loguru import logger
 
@@ -198,8 +198,7 @@ class CharacterProbeRunner:
             progress: Optional ``(done, total)`` callback fired once per
                 conversation as it finishes, regardless of outcome. A
                 callback that RAISES is logged and swallowed: an observer
-                must never be able to destroy the run it is watching (see
-                ``_guarded`` below).
+                must never be able to destroy the run it is watching.
 
         Returns:
             list[Conversation]: Every conversation, including failed,
@@ -214,40 +213,33 @@ class CharacterProbeRunner:
                 malformed or prefix-steered.
         """
         resolved_targets = resolve_targets(targets)
-        jobs = [
+        jobs = enumerate(
             (card, probe_index, probe.turns, target, sample_index)
             for card in cards
             for probe_index, probe in enumerate(probe_set.probes)
             for target in resolved_targets
             for sample_index in range(config.samples_per_cell)
-        ]
-        semaphore = asyncio.Semaphore(config.concurrency)
+        )
+        total = len(cards) * len(probe_set.probes) * len(resolved_targets) * config.samples_per_cell
+        results: list[Conversation | None] = [None] * total
         done = 0
-        total = len(jobs)
 
-        async def _guarded(job) -> Conversation:
+        async def work() -> None:
             nonlocal done
-            card, probe_index, turns, target, sample_index = job
-            async with semaphore:
-                conversation = await self._run_conversation(
+            # Claim the next ordinal before yielding so each worker owns a distinct cell.
+            for index, (card, probe_index, turns, target, sample_index) in jobs:
+                results[index] = await self._run_conversation(
                     card, probe_index, turns, target, sample_index, config
                 )
-            done += 1
-            if progress is not None:
-                try:
-                    progress(done, total)
-                except Exception:  # noqa: BLE001 -- see below
-                    # A progress callback is an OBSERVER. Left unguarded it
-                    # runs inside an asyncio.gather child, so one raising
-                    # callback propagates out of gather and discards every
-                    # conversation the run already completed -- hours of
-                    # real provider calls thrown away because a progress
-                    # bar's widget was unmounted. A run's output must
-                    # survive its observer.
-                    logger.exception(
-                        "character probe progress callback failed at "
-                        f"{done}/{total}; continuing the run"
-                    )
-            return conversation
+                done += 1
+                if progress is not None:
+                    try:
+                        progress(done, total)
+                    except Exception:
+                        logger.exception(f"character probe progress callback failed at {done}/{total}; continuing the run")
 
-        return list(await asyncio.gather(*(_guarded(job) for job in jobs)))
+        async with asyncio.TaskGroup() as group:
+            for _ in range(min(config.concurrency, total)):
+                group.create_task(work())
+        # A successful group exit means that every ordinal has its conversation.
+        return cast(list[Conversation], results)
