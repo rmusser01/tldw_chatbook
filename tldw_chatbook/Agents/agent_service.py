@@ -797,10 +797,6 @@ class WorkflowLaunchReturn:
     duplicate: bool = False
 
 
-_WorkflowChildWait = WorkflowChildWait
-_WorkflowLaunchReturn = WorkflowLaunchReturn
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class _PreparedWorkflowChild:
     service: Any = dataclasses.field(repr=False)

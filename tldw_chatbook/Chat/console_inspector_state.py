@@ -2,7 +2,7 @@
 
 Moved out of ``Widgets/Console/console_inspector_section.py`` (TASK-36944.4) so
 non-widget modules can import the value objects and width budgets without
-loading Textual. The widget module re-exports every name here.
+loading Textual. The widget module imports the names it uses from here.
 """
 
 from __future__ import annotations

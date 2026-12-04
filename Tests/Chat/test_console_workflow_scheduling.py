@@ -232,7 +232,7 @@ async def capacity_race_journey(tmp_path, monkeypatch):
     from tldw_chatbook.Agents.agent_service import (
         AgentService,
         WorkflowChildReceipt,
-        _WorkflowLaunchReturn,
+        WorkflowLaunchReturn,
     )
     from tldw_chatbook.Agents.goal_storage_lifetime import owned_goal_storage
     from tldw_chatbook.Chat.console_workflow_preparation import _PreparedWorkflowReply
@@ -333,7 +333,7 @@ async def capacity_race_journey(tmp_path, monkeypatch):
             )
             if (
                 frame.f_code is expected_result
-                and type(result) is _WorkflowLaunchReturn
+                and type(result) is WorkflowLaunchReturn
             ):
                 entry = result.entry
                 if entry.authorization.task.id == "task-2":
@@ -384,7 +384,7 @@ async def capacity_race_journey(tmp_path, monkeypatch):
                 assert first_launched.wait(10)
         elif frame.f_code is original_finish and normal:
             returned = frame.f_locals["result"]
-            assert type(returned) is _WorkflowLaunchReturn
+            assert type(returned) is WorkflowLaunchReturn
             entry = returned.entry
             authorization, native = entry.authorization, entry.native
             if entry.wave is not installed[0]:

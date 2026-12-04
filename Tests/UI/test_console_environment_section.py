@@ -33,8 +33,8 @@ from tldw_chatbook.Chat.console_environment_state import (
     GitEnvState,
     project_environment_section,
 )
+from tldw_chatbook.Chat.console_inspector_state import RAIL_CONTENT_WIDTH_MIN
 from tldw_chatbook.Widgets.Console.console_inspector_section import (
-    RAIL_CONTENT_WIDTH_MIN,
     ConsoleInspectorSection,
     ConsoleInspectorSectionRow,
     ConsoleInspectorSectionState,

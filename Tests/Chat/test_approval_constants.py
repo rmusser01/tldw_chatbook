@@ -81,12 +81,3 @@ def test_approval_formatting_importable_without_textual() -> None:
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-
-
-def test_widget_reexports_formatting_helpers() -> None:
-    from tldw_chatbook.Chat import approval_formatting as fmt
-    from tldw_chatbook.Widgets.Chat_Widgets import chat_approval_card as card
-
-    for name in ("summarize_arguments", "summarize_row_arguments", "format_context_line",
-                 "_summarize_arguments", "RATIONALE_DISPLAY_CAP", "CONTEXT_LABEL"):
-        assert getattr(card, name) is getattr(fmt, name)

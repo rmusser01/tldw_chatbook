@@ -157,7 +157,7 @@ def test_redaction_has_no_io_or_config_dependency():
 
 def test_approval_card_does_not_render_a_shape_matched_secret():
     """Display path. The card is where a human reads tool arguments."""
-    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+    from tldw_chatbook.Chat.approval_formatting import (
         _summarize_arguments,
     )
 

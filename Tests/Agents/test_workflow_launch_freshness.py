@@ -403,7 +403,7 @@ async def test_preparation_and_launch_cover_real_dependency_shell_and_sources(
 async def test_contention_retry_keeps_original_reservation_and_duplicate_skips_reads(
     native_host, monkeypatch
 ):
-    from tldw_chatbook.Agents.agent_service import _WorkflowChildWait
+    from tldw_chatbook.Agents.agent_service import WorkflowChildWait
     from tldw_chatbook.Agents.execution_capacity import WorkOrigin
 
     h = native_host
@@ -436,7 +436,7 @@ async def test_contention_retry_keeps_original_reservation_and_duplicate_skips_r
         claim = h.runtime.worktree_activity.try_acquire(owner=owner, footprint=writer)
         assert claim is not None
         try:
-            with pytest.raises(_WorkflowChildWait, match="activity busy"):
+            with pytest.raises(WorkflowChildWait, match="activity busy"):
                 await native_tests._launch_native_for_test(h, prepared)
             assert calls == []
             assert auth._native_launch == []

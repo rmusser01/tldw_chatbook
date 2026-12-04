@@ -31,10 +31,12 @@ from Tests.UI.test_console_parallel_runs import (
     _assert_painted_at_own_region,
     _assert_widget_and_ancestors_displayed,
 )
-from tldw_chatbook.Widgets.Console.console_inspector_section import (
+from tldw_chatbook.Chat.console_inspector_state import (
     RAIL_CONTENT_WIDTH_MIN,
-    ROW_INDENT_COLUMNS,
     SINGLE_LINE_ROW_BUDGET,
+)
+from tldw_chatbook.Widgets.Console.console_inspector_section import (
+    ROW_INDENT_COLUMNS,
     ConsoleInspectorSection,
     ConsoleInspectorSectionRow,
     ConsoleInspectorSectionState,
