@@ -142,6 +142,10 @@ def __getattr__(name: str):
         from . import console_settings_modal
 
         return console_settings_modal.ConsoleSettingsModal
+    if name == "ConsoleDraftTextArea":
+        from .console_draft_text_area import ConsoleDraftTextArea
+
+        return ConsoleDraftTextArea
     if name in {
         "ConsoleTerminalSessionModal",
         "TerminalSessionFormResult",
@@ -213,6 +217,7 @@ __all__ = [
     "ConsoleStagedSourceOpenRequested",
     "ConsoleStagedEvidenceStrip",
     "ConsoleDeckTray",
+    "ConsoleDraftTextArea",
     "ConsoleTerminalActionRequested",
     "ConsoleTerminalInputRequested",
     "ConsoleTerminalSessionModal",

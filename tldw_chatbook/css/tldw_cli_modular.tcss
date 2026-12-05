@@ -10210,6 +10210,9 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .workflow-actions { height: $ds-control-height; }
 .workflow-actions Button.workflow-action { width: $ds-width-fill; min-width: $ds-size-9; }
 #console-workflow-line { height: $ds-control-height-compact; width: $ds-width-full; border: none; text-align: left; }
+#console-draft-input{min-width:$ds-size-0;padding:$ds-space-0;background:$ds-surface-raised;color:$ds-text-primary;}
+#console-draft-input:focus{border:none;outline:none;background:$ds-input-focus-bg;}
+#console-draft-input .text-area--placeholder{color:$ds-text-placeholder;}
 
 /* ===== MODULE: features/_console_popovers.tcss ===== */
 
