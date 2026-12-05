@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 import base64
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -1326,12 +1326,15 @@ class LocalWorkspaceRegistryService:
         """
 
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
-        target_workspace = self.get_workspace(safe_workspace_id)
-        if target_workspace is None or target_workspace.archived:
-            raise WorkspaceNotFound(safe_workspace_id)
         now = self._now_factory()
         try:
-            with self.db.transaction() as conn:
+            with self.db.transaction(immediate=True) as conn:
+                target = conn.execute(
+                    "SELECT archived FROM workspace_records WHERE workspace_id = ?",
+                    (safe_workspace_id,),
+                ).fetchone()
+                if target is None or target["archived"]:
+                    raise WorkspaceNotFound(safe_workspace_id)
                 conn.execute("UPDATE workspace_records SET active = 0")
                 conn.execute(
                     """
@@ -1544,62 +1547,67 @@ class LocalWorkspaceRegistryService:
                 )
                 if cursor.rowcount == 0:
                     return False
-                if safe_role != "source":
-                    return True
-
-                row = conn.execute(
-                    """
-                    SELECT payload
-                    FROM workspace_rag_scopes
-                    WHERE workspace_id = ?
-                    """,
-                    (safe_workspace_id,),
-                ).fetchone()
-                if row is None:
-                    return True
-                try:
-                    raw_scope = json.loads(row["payload"])
-                except (TypeError, ValueError):
-                    return True
-                scope = parse_scope(raw_scope)
-                if scope is None:
-                    return True
-                remaining = tuple(
-                    item
-                    for item in scope.items
-                    if not (
-                        item.source_type == safe_item_type
-                        and item.source_id == safe_item_id
+                if safe_role == "source":
+                    self._remove_unlinked_scope_item(
+                        conn, safe_workspace_id, safe_item_type, safe_item_id
                     )
-                )
-                if remaining == scope.items:
-                    return True
-                if not remaining and not scope.empty_is_scoped:
-                    conn.execute(
-                        "DELETE FROM workspace_rag_scopes WHERE workspace_id = ?",
-                        (safe_workspace_id,),
-                    )
-                    return True
-                updated_scope = RagScope(
-                    items=remaining,
-                    updated_at=self._now_factory(),
-                    empty_is_scoped=scope.empty_is_scoped,
-                )
-                conn.execute(
-                    """
-                    UPDATE workspace_rag_scopes
-                    SET payload = ?, updated_at = ?
-                    WHERE workspace_id = ?
-                    """,
-                    (
-                        json.dumps(serialize_scope(updated_scope)),
-                        updated_scope.updated_at,
-                        safe_workspace_id,
-                    ),
-                )
-                return True
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
+
+        self._bump_mutation_generation()
+        return True
+
+    def _remove_unlinked_scope_item(
+        self, conn: sqlite3.Connection, workspace_id: str, item_type: str, item_id: str
+    ) -> None:
+        """Narrow an explicit scope in the transaction that removed its membership."""
+        row = conn.execute(
+            """
+            SELECT payload
+            FROM workspace_rag_scopes
+            WHERE workspace_id = ?
+            """,
+            (workspace_id,),
+        ).fetchone()
+        if row is None:
+            return
+        try:
+            raw_scope = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            return
+        scope = parse_scope(raw_scope)
+        if scope is None:
+            return
+        remaining = tuple(
+            item
+            for item in scope.items
+            if not (item.source_type == item_type and item.source_id == item_id)
+        )
+        if remaining == scope.items:
+            return
+        if not remaining and not scope.empty_is_scoped:
+            conn.execute(
+                "DELETE FROM workspace_rag_scopes WHERE workspace_id = ?",
+                (workspace_id,),
+            )
+            return
+        updated_scope = RagScope(
+            items=remaining,
+            updated_at=self._now_factory(),
+            empty_is_scoped=scope.empty_is_scoped,
+        )
+        conn.execute(
+            """
+            UPDATE workspace_rag_scopes
+            SET payload = ?, updated_at = ?
+            WHERE workspace_id = ?
+            """,
+            (
+                json.dumps(serialize_scope(updated_scope)),
+                updated_scope.updated_at,
+                workspace_id,
+            ),
+        )
 
     def get_item_memberships(
         self,
@@ -1648,6 +1656,21 @@ class LocalWorkspaceRegistryService:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         return tuple(_membership_from_row(row) for row in rows)
 
+    def list_workspace_media_source_ids(self, workspace_id: str) -> tuple[str, ...]:
+        """List the exact implicit Research selection without hydrating other associations."""
+        workspace_id = _normalize_required_text(workspace_id, "workspace_id")
+        try:
+            with self.db.connection() as conn:
+                rows = conn.execute(
+                    """SELECT item_id FROM workspace_memberships
+                       WHERE workspace_id = ? AND item_type = 'media' AND role = 'source'
+                       ORDER BY created_at ASC, item_id ASC""",
+                    (workspace_id,),
+                )
+                return tuple(row["item_id"] for row in rows)
+        except sqlite3.Error as exc:
+            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
+
     def list_workspace_source_memberships(
         self,
         workspace_id: str,
@@ -1691,6 +1714,26 @@ class LocalWorkspaceRegistryService:
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         return tuple(_membership_from_row(row) for row in rows), total
+
+    def iter_workspace_note_ids(self, workspace_id: str) -> Iterator[tuple[str, ...]]:
+        """Stream ordered Quick Note membership IDs from one SQLite read cursor."""
+        workspace_id = _normalize_required_text(workspace_id, "workspace_id")
+        try:
+            with (
+                self.db.connection() as conn,
+                closing(
+                    conn.execute(
+                        """SELECT item_id FROM workspace_memberships
+                   WHERE workspace_id = ? AND item_type = 'note' AND role = 'note'
+                   ORDER BY created_at DESC, item_id ASC, membership_id ASC""",
+                        (workspace_id,),
+                    )
+                ) as cursor,
+            ):
+                while rows := cursor.fetchmany(100):
+                    yield tuple(row["item_id"] for row in rows)
+        except sqlite3.Error as exc:
+            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
 
     def list_workspace_note_memberships(
         self,
@@ -2654,24 +2697,30 @@ class LocalWorkspaceRegistryService:
     ) -> WorkspaceMembership | None:
         """Return one source membership by its association identity."""
 
+        memberships = self.get_workspace_source_memberships(workspace_id, (membership_id,))
+        return next(iter(memberships.values()), None)
+
+    def get_workspace_source_memberships(
+        self, workspace_id: str, membership_ids: tuple[str, ...]
+    ) -> dict[str, WorkspaceMembership]:
+        """Resolve a bounded page of Media source association identities."""
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
-        safe_membership_id = _normalize_required_text(membership_id, "membership_id")
+        if len(membership_ids) > 100:
+            raise ValueError("source_ids must be a bounded tuple")
+        safe_ids = [_normalize_required_text(item, "membership_id") for item in membership_ids]
+        if not safe_ids:
+            return {}
         try:
             with self.db.connection() as conn:
-                row = conn.execute(
-                    """
-                    SELECT *
-                    FROM workspace_memberships
-                    WHERE workspace_id = ?
-                        AND membership_id = ?
-                        AND item_type = 'media'
-                        AND role = 'source'
-                    """,
-                    (safe_workspace_id, safe_membership_id),
-                ).fetchone()
+                rows = conn.execute(
+                    """SELECT * FROM workspace_memberships
+                       WHERE workspace_id = ? AND item_type = 'media' AND role = 'source'
+                       AND membership_id IN (SELECT value FROM json_each(?))""",
+                    (safe_workspace_id, json.dumps(safe_ids)),
+                ).fetchall()
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
-        return _membership_from_row(row) if row is not None else None
+        return {row["membership_id"]: _membership_from_row(row) for row in rows}
 
     def list_workspace_conversations(
         self,
@@ -3690,7 +3739,10 @@ class LocalWorkspaceRegistryService:
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
 
-    def set_workspace_scope(self, workspace_id: str, scope: RagScope | None) -> None:
+    def set_workspace_scope(
+        self, workspace_id: str, scope: RagScope | None, *,
+        require_attached_media: bool = False,
+    ) -> None:
         """Persist or clear a workspace's RAG retrieval scope.
 
         ``scope=None`` deletes the stored row entirely. A zero-item scope
@@ -3709,6 +3761,8 @@ class LocalWorkspaceRegistryService:
         Args:
             workspace_id: Workspace identifier.
             scope: The scope to persist, or ``None``/empty to clear it.
+            require_attached_media: Require every Research selection to still be
+                an attached Media source when the scope is committed.
 
         Raises:
             WorkspaceNotFound: If ``scope`` is non-empty and ``workspace_id``
@@ -3720,7 +3774,19 @@ class LocalWorkspaceRegistryService:
         if scope is not None and not scope.items and not scope.empty_is_scoped:
             scope = None
         try:
-            with self.db.transaction() as conn:
+            with self.db.transaction(immediate=require_attached_media) as conn:
+                if require_attached_media and scope is not None and scope.items:
+                    desired = [
+                        item.source_id for item in scope.items if item.source_type == "media"
+                    ]
+                    admitted = conn.execute(
+                        """SELECT COUNT(*) FROM workspace_memberships
+                           WHERE workspace_id = ? AND role = 'source' AND item_type = 'media'
+                             AND item_id IN (SELECT value FROM json_each(?))""",
+                        (safe_workspace_id, json.dumps(desired)),
+                    ).fetchone()[0]
+                    if admitted != len(scope.items):
+                        raise ValueError("source_ids must use attached canonical Media ids")
                 if scope is None:
                     conn.execute(
                         "DELETE FROM workspace_rag_scopes WHERE workspace_id = ?",

@@ -6,15 +6,23 @@ import asyncio
 import base64
 import inspect
 import json
+import os
 import threading
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import portalocker
+
 from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
+from tldw_chatbook.TTS.local_speech import (
+    generate_local_speech,
+    speech_content_type,
+    speech_provider_for_model,
+)
 
 _history_lock = threading.RLock()
 _history_closed = False
@@ -50,6 +58,9 @@ def _maintenance_resume() -> None:
 class LocalAudioServicesService:
     """Expose local audio availability and immediate TTS generation."""
 
+    _tts_content_type = staticmethod(speech_content_type)
+    _tts_provider_for_model = staticmethod(speech_provider_for_model)
+
     def __init__(
         self,
         *,
@@ -69,8 +80,6 @@ class LocalAudioServicesService:
         )
         self.policy_enforcer = policy_enforcer
         self._history_records: list[dict[str, Any]] = []
-        self._next_history_id = 1
-        self._load_history()
 
     @contextmanager
     def _history_write(self):
@@ -144,78 +153,61 @@ class LocalAudioServicesService:
             return dict(request_data)
         raise TypeError("local_tts_request_must_be_mapping")
 
-    def _load_history(self) -> None:
-        if self.history_store_path is None or not self.history_store_path.exists():
-            return
+    def _read_history(self, *, strict: bool = False) -> list[dict[str, Any]]:
+        if self.history_store_path is None:
+            return self._history_records
         try:
             payload = json.loads(self.history_store_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            self._history_records = []
-            self._next_history_id = 1
-            return
-        records = (
-            payload.get("items", payload) if isinstance(payload, dict) else payload
-        )
-        if not isinstance(records, list):
-            return
-        self._history_records = [
-            dict(item) for item in records if isinstance(item, dict)
-        ]
-        max_id = max(
-            (int(item.get("id", 0) or 0) for item in self._history_records), default=0
-        )
-        self._next_history_id = max_id + 1
+            records = payload.get("items") if isinstance(payload, dict) else payload
+            if not isinstance(records, list):
+                raise ValueError("invalid_local_audio_history")
+            return [item for item in records if isinstance(item, dict)]
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError):
+            if strict:
+                raise
+            return []
 
-    def _persist_history(self) -> None:
+    @asynccontextmanager
+    async def _edit_history(self):
+        """Lock the current file generation only while applying and publishing an edit."""
+        path = self.history_store_path
+        if path is None:
+            with _history_lock:
+                yield self._history_records
+            return
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = path.with_name(path.name + ".lock")
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(lock_path, flags, 0o600), "r+b") as handle:
+            while True:
+                try:
+                    portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
+                    break
+                except portalocker.exceptions.AlreadyLocked:
+                    await asyncio.sleep(0.01)
+            try:
+                records = self._read_history(strict=True)
+                yield records
+                self._persist_history(records)
+            finally:
+                portalocker.unlock(handle)
+
+    def _persist_history(self, records: list[dict[str, Any]]) -> None:
         with self._history_write():
             if self.history_store_path is None:
                 return
-            self.history_store_path.parent.mkdir(parents=True, exist_ok=True)
-            payload = {"items": self._history_records}
-            temp_path = self.history_store_path.with_suffix(
-                self.history_store_path.suffix + ".tmp"
+            from tldw_chatbook.Utils.atomic_file_ops import atomic_write_text
+
+            atomic_write_text(
+                self.history_store_path,
+                json.dumps({"items": records}, indent=2, sort_keys=True),
+                private=True,
+                privacy_safe_log=True,
             )
-            temp_path.write_text(
-                json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
-            )
-            temp_path.replace(self.history_store_path)
-
-    @staticmethod
-    def _tts_provider_for_model(model: str) -> str:
-        normalized = str(model or "").strip().lower()
-        if normalized in {"kokoro", "chatterbox", "alltalk", "higgs"}:
-            return normalized
-        if normalized.startswith("elevenlabs"):
-            return "elevenlabs"
-        return "openai"
-
-    @staticmethod
-    def _tts_internal_model_id(model: str) -> str:
-        normalized = str(model or "").strip().lower()
-        if normalized in {"tts-1", "tts-1-hd"}:
-            return f"openai_official_{normalized}"
-        if normalized == "kokoro":
-            return "local_kokoro_default_onnx"
-        if normalized == "chatterbox":
-            return "local_chatterbox_default"
-        if normalized == "alltalk":
-            return "alltalk_default"
-        if normalized == "higgs":
-            return "local_higgs_default"
-        if normalized.startswith("elevenlabs"):
-            return f"elevenlabs_{normalized}"
-        return normalized
-
-    @staticmethod
-    def _tts_content_type(response_format: str) -> str:
-        return {
-            "mp3": "audio/mpeg",
-            "opus": "audio/opus",
-            "aac": "audio/aac",
-            "flac": "audio/flac",
-            "wav": "audio/wav",
-            "pcm": "application/octet-stream",
-        }.get(response_format, "application/octet-stream")
+            self._history_records = records
 
     @staticmethod
     def _normalize_response_format(value: Any) -> str:
@@ -243,50 +235,16 @@ class LocalAudioServicesService:
             "has_text": bool(record.get("text")),
         }
 
-    def _find_history_record(self, history_id: int) -> dict[str, Any]:
-        for record in self._history_records:
+    @staticmethod
+    def _find_history_record(
+        records: list[dict[str, Any]], history_id: int
+    ) -> dict[str, Any]:
+        for record in records:
             if int(record.get("id", 0) or 0) == int(history_id) and not record.get(
                 "deleted"
             ):
                 return record
         raise ValueError(f"local_tts_history_not_found:{history_id}")
-
-    async def _default_tts_audio_generator(
-        self,
-        *,
-        text: str,
-        model: str,
-        voice: str,
-        response_format: str,
-        stream: bool,
-        speed: float | None,
-    ) -> bytes:
-        from tldw_chatbook.TTS import OpenAISpeechRequest, get_tts_service
-
-        app_config = {
-            "app_tts": {
-                "default_provider": self._tts_provider_for_model(model),
-                "default_voice": voice,
-                "default_model": model,
-                "default_format": response_format,
-                "default_speed": speed or 1.0,
-            }
-        }
-        service = await get_tts_service(app_config)
-        request = OpenAISpeechRequest(
-            model=model,
-            input=text,
-            voice=voice,
-            response_format=response_format,  # type: ignore[arg-type]
-            stream=stream,
-            speed=speed or 1.0,
-        )
-        chunks: list[bytes] = []
-        async for chunk in service.generate_audio_stream(
-            request, self._tts_internal_model_id(model)
-        ):
-            chunks.append(bytes(chunk))
-        return b"".join(chunks)
 
     def get_tts_health(self) -> dict[str, Any]:
         self._enforce("audio.health.observe.local")
@@ -345,7 +303,7 @@ class LocalAudioServicesService:
             stream = bool(payload.get("stream", True))
             speed = float(payload.get("speed", 1.0) or 1.0)
 
-            generator = self.tts_audio_generator or self._default_tts_audio_generator
+            generator = self.tts_audio_generator or generate_local_speech
             audio = await self._maybe_await(
                 generator(
                     text=text,
@@ -360,31 +318,35 @@ class LocalAudioServicesService:
                 raise ValueError("local_tts_generator_must_return_bytes")
 
             audio_bytes = bytes(audio)
-            history_id = self._next_history_id
-            self._next_history_id += 1
-            filename = str(
-                payload.get("filename") or f"local_speech_{history_id}.{response_format}"
-            )
-            content_type = self._tts_content_type(response_format)
-            record = {
-                "id": history_id,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "provider": self._tts_provider_for_model(model),
-                "model": model,
-                "voice": voice,
-                "response_format": response_format,
-                "filename": filename,
-                "content_type": content_type,
-                "size_bytes": len(audio_bytes),
-                "input_characters": len(text),
-                "text_preview": text[:160],
-                "text": text,
-                "favorite": False,
-                "content_base64": base64.b64encode(audio_bytes).decode("ascii"),
-                "deleted": False,
-            }
-            self._history_records.append(record)
-            self._persist_history()
+            encoded_audio = base64.b64encode(audio_bytes).decode("ascii")
+            async with self._edit_history() as records:
+                history_id = (
+                    max((int(item.get("id", 0) or 0) for item in records), default=0)
+                    + 1
+                )
+                filename = str(
+                    payload.get("filename")
+                    or f"local_speech_{history_id}.{response_format}"
+                )
+                content_type = self._tts_content_type(response_format)
+                record = {
+                    "id": history_id,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "provider": self._tts_provider_for_model(model),
+                    "model": model,
+                    "voice": voice,
+                    "response_format": response_format,
+                    "filename": filename,
+                    "content_type": content_type,
+                    "size_bytes": len(audio_bytes),
+                    "input_characters": len(text),
+                    "text_preview": text[:160],
+                    "text": text,
+                    "favorite": False,
+                    "content_base64": encoded_audio,
+                    "deleted": False,
+                }
+                records.append(record)
             return {
                 "content": audio_bytes,
                 "content_type": content_type,
@@ -404,7 +366,7 @@ class LocalAudioServicesService:
         model = kwargs.get("model")
         voice = kwargs.get("voice")
         records = [
-            record for record in self._history_records if not record.get("deleted")
+            record for record in self._read_history() if not record.get("deleted")
         ]
         if provider:
             records = [
@@ -427,7 +389,7 @@ class LocalAudioServicesService:
 
     async def get_tts_history_entry(self, history_id: int) -> dict[str, Any]:
         self._enforce("audio.history.detail.local")
-        record = self._find_history_record(history_id)
+        record = self._find_history_record(self._read_history(), history_id)
         detail = self._history_summary(record)
         detail["text"] = record.get("text")
         content_base64 = record.get("content_base64")
@@ -440,9 +402,9 @@ class LocalAudioServicesService:
         with self._history_write():
             self._enforce("audio.history.update.local")
             payload = self._dump_request(request_data)
-            record = self._find_history_record(history_id)
-            record["favorite"] = bool(payload.get("favorite", False))
-            self._persist_history()
+            async with self._edit_history() as records:
+                record = self._find_history_record(records, history_id)
+                record["favorite"] = bool(payload.get("favorite", False))
             detail = self._history_summary(record)
             detail["text"] = record.get("text")
             return detail
@@ -450,7 +412,7 @@ class LocalAudioServicesService:
     async def delete_tts_history_entry(self, history_id: int) -> dict[str, Any]:
         with self._history_write():
             self._enforce("audio.history.delete.local")
-            record = self._find_history_record(history_id)
-            record["deleted"] = True
-            self._persist_history()
+            async with self._edit_history() as records:
+                record = self._find_history_record(records, history_id)
+                record["deleted"] = True
             return {"id": int(history_id), "deleted": True}

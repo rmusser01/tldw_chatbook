@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import uuid
 import json
@@ -57,6 +58,7 @@ class LocalKanbanService:
         self.is_memory_db = str(db_path) == ":memory:"
         self.db_path = ":memory:" if self.is_memory_db else lexical_path(db_path)
         self.policy_enforcer = policy_enforcer
+        self._batch_connections: dict[asyncio.Task | threading.Thread, Any] = {}
         # TASK-21105: file-backed schema creation (24 DDL statements + FTS5
         # probe) is deferred to the first connect(). Construction resolves
         # the path only; no file is created until first feature use.
@@ -112,12 +114,39 @@ class LocalKanbanService:
     @core_transaction
     @contextmanager
     def transaction(self) -> Iterator[Any]:
+        if self._batch_connections:
+            connection = self._batch_connections.get(self._write_owner())
+            if connection is not None:
+                yield connection
+                return
         with self.connection() as conn:
             try:
                 with transaction(conn) as tx:
                     yield tx
             finally:
                 conn.close()
+
+    @staticmethod
+    def _write_owner() -> asyncio.Task | threading.Thread:
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:
+            task = None
+        return task or threading.current_thread()
+
+    @contextmanager
+    def _write_batch(self) -> Iterator[None]:
+        """Keep this async operation's guarded writes on one SQLite transaction."""
+        owner = self._write_owner()
+        if owner in self._batch_connections:
+            yield
+            return
+        with self.transaction() as conn:
+            self._batch_connections[owner] = conn
+            try:
+                yield
+            finally:
+                del self._batch_connections[owner]
 
     def _enforce(self, action_id: str) -> None:
         if self.policy_enforcer is None:
@@ -1408,11 +1437,17 @@ class LocalKanbanService:
                         card_payload["checklists"] = self._checklists_for_card(
                             conn, card_row["id"]
                         )
-                        card_payload["comments"] = (
-                            await self.list_comments(
-                                card_row["id"], include_deleted=request.include_deleted
+                        comments = []
+                        offset = 0
+                        while offset is not None:
+                            page = await self.list_comments(
+                                card_row["id"],
+                                include_deleted=request.include_deleted,
+                                offset=offset,
                             )
-                        )["comments"]
+                            comments.extend(page["comments"])
+                            offset = page["pagination"]["next_offset"]
+                        card_payload["comments"] = comments
                         card_payload["links"] = (
                             await self.list_card_links(card_row["id"])
                         )["links"]
@@ -1435,6 +1470,10 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("import_board"))
         request = KanbanBoardImportRequest(**dict(request_data or {}))
+        with self._write_batch():
+            return await self._import_board(request)
+
+    async def _import_board(self, request: Any) -> dict[str, Any]:
         data = request.data
         source_board = data.get("board") or {}
         board = await self.create_board(
@@ -1481,12 +1520,27 @@ class LocalKanbanService:
                         "client_id": card_payload.get("client_id")
                         or f"import-card-{self._new_uuid()}",
                         "description": card_payload.get("description"),
+                        "start_date": card_payload.get("start_date"),
+                        "due_date": card_payload.get("due_date"),
                         "position": card_payload.get("position"),
                         "priority": card_payload.get("priority"),
                         "metadata": card_payload.get("metadata"),
                     },
                 )
                 cards_imported += 1
+                if card_payload.get("due_complete"):
+                    await self.update_card(
+                        created_card["id"],
+                        {"due_complete": card_payload["due_complete"]},
+                    )
+                for link in card_payload.get("links") or []:
+                    await self.add_card_link(
+                        created_card["id"],
+                        {
+                            "linked_type": link["linked_type"],
+                            "linked_id": link["linked_id"],
+                        },
+                    )
                 for label_payload in card_payload.get("labels") or []:
                     mapped_label_id = label_map.get(int(label_payload["id"]))
                     if mapped_label_id is not None:
@@ -2336,16 +2390,17 @@ class LocalKanbanService:
         self._enforce(self._local_action_id("bulk_move_cards"))
         request = KanbanBulkMoveCardsRequest(**dict(request_data or {}))
         cards = []
-        for card_id in request.card_ids:
-            cards.append(
-                await self.move_card(
-                    card_id,
-                    {
-                        "target_list_id": request.target_list_id,
-                        "position": request.position,
-                    },
+        with self._write_batch():
+            for card_id in request.card_ids:
+                cards.append(
+                    await self.move_card(
+                        card_id,
+                        {
+                            "target_list_id": request.target_list_id,
+                            "position": request.position,
+                        },
+                    )
                 )
-            )
         return {"success": True, "moved_count": len(cards), "cards": cards}
 
     async def bulk_archive_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2354,8 +2409,9 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_archive_cards"))
         request = KanbanBulkArchiveCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            await self.archive_card(card_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                await self.archive_card(card_id)
         return {"success": True, "archived_count": len(request.card_ids)}
 
     async def bulk_unarchive_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2364,8 +2420,9 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_unarchive_cards"))
         request = KanbanBulkArchiveCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            await self.unarchive_card(card_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                await self.unarchive_card(card_id)
         return {"success": True, "unarchived_count": len(request.card_ids)}
 
     async def bulk_delete_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2374,8 +2431,9 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_delete_cards"))
         request = KanbanBulkDeleteCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            await self.delete_card(card_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                await self.delete_card(card_id)
         return {"success": True, "deleted_count": len(request.card_ids)}
 
     async def bulk_label_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2384,11 +2442,12 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_label_cards"))
         request = KanbanBulkLabelCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            for label_id in request.add_label_ids or []:
-                await self.assign_label_to_card(card_id, label_id)
-            for label_id in request.remove_label_ids or []:
-                await self.remove_label_from_card(card_id, label_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                for label_id in request.add_label_ids or []:
+                    await self.assign_label_to_card(card_id, label_id)
+                for label_id in request.remove_label_ids or []:
+                    await self.remove_label_from_card(card_id, label_id)
         return {"success": True, "updated_count": len(request.card_ids)}
 
     async def filter_board_cards(

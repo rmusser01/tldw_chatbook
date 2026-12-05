@@ -97,6 +97,10 @@ class RecordingRegistry:
         self.calls: list[tuple[object, ...]] = []
         self.receipts: dict[str, SimpleNamespace] = {}
 
+    def iter_workspace_note_ids(self, workspace_id):
+        self.calls.append(("scan", workspace_id))
+        yield tuple(item.item_id for item in self.memberships)
+
     def list_workspace_note_memberships(self, workspace_id, *, limit, offset):
         self.calls.append(("list", workspace_id, limit, offset))
         page = self.memberships[offset : offset + limit]
@@ -454,6 +458,10 @@ class RecordingNotesScope:
         }
         self.conflict = False
 
+    def research_note_rows(self, *, user_id, note_ids):
+        self.calls.append(("batch", {"user_id": user_id, "scope": "local_note"}))
+        return {key: self.rows[key] for key in note_ids if key in self.rows}
+
     async def get_note_detail(self, **kwargs):
         self.calls.append(("get", kwargs))
         return self.rows.get(str(kwargs["note_id"]))
@@ -593,7 +601,7 @@ async def test_local_notes_are_paged_by_workspace_membership_and_keep_qualified_
             source_ids=("source-1",),
         ),
     )
-    assert registry.calls == [("list", "workspace-local", 100, 0)]
+    assert registry.calls == [("scan", "workspace-local")]
     assert all(kwargs["scope"] == "local_note" for _, kwargs in notes.calls)
     assert all(kwargs["user_id"] == "chatbook-user" for _, kwargs in notes.calls)
 
@@ -787,6 +795,8 @@ async def test_local_delete_retry_cleans_membership_when_owner_returns_false() -
     assert registry.get_item_memberships("note", "note-1") == ()
 
 
+# Opening a real per-user Notes owner reads recovery-managed profile settings.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_note_round_trip_uses_real_sqlite_owners_and_cleans_membership(
     tmp_path,
@@ -880,6 +890,7 @@ async def test_local_note_round_trip_uses_real_sqlite_owners_and_cleans_membersh
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_create_receipt_recovers_after_link_failure_reopen_and_concurrent_retry(
     tmp_path,
@@ -973,6 +984,7 @@ async def test_local_create_receipt_recovers_after_link_failure_reopen_and_concu
         reopened_notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_pending_create_receipt_with_atomic_owner_row_recovers_after_reopen(
     tmp_path,
@@ -1053,6 +1065,7 @@ async def test_pending_create_receipt_with_atomic_owner_row_recovers_after_reope
         reopened_notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_delete_retry_cleans_membership_after_owner_already_deleted(
     tmp_path,
@@ -1480,6 +1493,7 @@ async def test_controller_explicit_note_save_keeps_captured_qualified_owner() ->
     assert controller.selected_ref != LOCAL_REF
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_create_token_is_qualified_by_workspace_and_notes_owner_with_real_sqlite(
     tmp_path,
@@ -1528,6 +1542,7 @@ async def test_local_create_token_is_qualified_by_workspace_and_notes_owner_with
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_note_and_keywords_are_one_owner_transaction_on_keyword_failure(
     tmp_path, monkeypatch
@@ -1570,6 +1585,7 @@ async def test_local_note_and_keywords_are_one_owner_transaction_on_keyword_fail
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_note_update_and_keyword_replacement_roll_back_together(
     tmp_path, monkeypatch
@@ -1626,6 +1642,7 @@ async def test_local_note_update_and_keyword_replacement_roll_back_together(
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_existing_canonical_row_with_mismatched_metadata_is_never_promoted(
     tmp_path,
@@ -1680,6 +1697,7 @@ async def test_existing_canonical_row_with_mismatched_metadata_is_never_promoted
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_delete_receipt_reopen_cleans_all_roles_and_rag_scope_globally(
     tmp_path,
@@ -1967,6 +1985,7 @@ def test_registry_rejects_non_v4_and_blank_qualified_identity_axes(tmp_path) -> 
         registry_db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_preexisting_exact_payload_without_owner_proof_never_promotes(
     tmp_path,
@@ -2387,6 +2406,7 @@ async def test_poison_receipt_backoff_does_not_starve_later_actionable_receipt(
         registry_db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change_after_restore", [False, True])
 async def test_delete_reconciliation_blocks_aba_restored_active_owner(
@@ -2540,6 +2560,7 @@ def test_receipt_updated_at_never_regresses_when_wall_clock_moves_backward(
         registry_db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_internal_receipt_proof_is_atomic_hidden_and_never_logged(
     tmp_path,
@@ -2640,6 +2661,7 @@ async def test_internal_receipt_proof_is_atomic_hidden_and_never_logged(
         logger.remove(sink)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_private_proof_failure_rolls_back_canonical_note_and_sync_log(
     tmp_path,
@@ -2686,6 +2708,7 @@ async def test_private_proof_failure_rolls_back_canonical_note_and_sync_log(
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_create_reopens_from_projection_committed_and_removes_private_proof(
     tmp_path,
@@ -2793,6 +2816,7 @@ async def test_create_reopens_from_projection_committed_and_removes_private_proo
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_create_reopens_after_proof_cleanup_before_receipt_completion(
     tmp_path,
@@ -2868,6 +2892,7 @@ async def test_create_reopens_after_proof_cleanup_before_receipt_completion(
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_writer_blocked_past_work_lease_leaves_recoverable_owner_commit(
     tmp_path,
@@ -2966,3 +2991,74 @@ def test_keyword_operations_never_log_raw_tag_or_provenance(tmp_path) -> None:
         db.close_connection()
         logger.remove(sink)
     assert sentinel not in "\n".join(messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_filtered_quick_notes_scan_complete_membership_in_bounded_batches(
+    tmp_path, monkeypatch
+):
+    count = 10103
+    stamp = "2026-01-01T00:00:00Z"
+    registry_db = WorkspaceDB(tmp_path / "workspace.sqlite")
+    registry = LocalWorkspaceRegistryService(registry_db)
+    registry.create_workspace(workspace_id=LOCAL_REF.workspace_id, name="Research")
+    ids = [f"note-{i:05}" for i in range(count)]
+    with registry_db.transaction() as conn:
+        conn.executemany(
+            """INSERT INTO workspace_memberships
+               (membership_id, workspace_id, item_type, item_id, role, transfer_policy, created_at)
+               VALUES (?, ?, 'note', ?, 'note', 'reference', ?)""",
+            [(item, LOCAL_REF.workspace_id, item, stamp) for item in ids],
+        )
+    notes_db = CharactersRAGDB(str(tmp_path / "notes.sqlite"), client_id="notes")
+    with notes_db.transaction() as cur:
+        cur.executemany(
+            """INSERT INTO notes (id,title,content,last_modified,client_id,version,deleted,created_at)
+               VALUES (?,?,?,?,'notes',1,0,?)""",
+            [
+                (
+                    item,
+                    "Straße" if i == count - 3 else "Ordinary",
+                    "STRASSE" if i == count - 2 else "Body",
+                    stamp,
+                    stamp,
+                )
+                for i, item in enumerate(ids)
+            ],
+        )
+    keyword = notes_db.add_keyword("strasse")
+    notes_db.link_note_to_keyword(ids[-1], keyword)
+    interop = NotesInteropService(tmp_path, "notes", global_db_to_use=notes_db)
+    scope = NotesScopeService(interop, None)
+    adapter = LocalResearchWorkspaceAdapter(
+        registry, notes_scope_service=scope, notes_user_id="notes"
+    )
+    batches = []
+    batched_read = getattr(scope, "research_note_rows", None)
+
+    def observe(*, user_id, note_ids):
+        batches.append(len(note_ids))
+        return batched_read(user_id=user_id, note_ids=note_ids)
+
+    monkeypatch.setattr(scope, "research_note_rows", observe, raising=False)
+    monkeypatch.setattr(
+        scope, "get_note_detail", lambda **kwargs: pytest.fail("read individual note")
+    )
+    for query, expected in (("sTrAsSe", ids[-3:]), ("absent", [])):
+        batches.clear()
+        page = await adapter.list_notes(
+            LOCAL_REF, ResearchNotePageRequest(query=query, limit=5)
+        )
+        assert [note.note_id for note in page.items] == expected
+        assert page.total == len(expected)
+        assert page.has_more is False
+        assert sum(batches) == count and max(batches) <= 100 and len(batches) == 102
+    page = await adapter.list_notes(
+        LOCAL_REF, ResearchNotePageRequest(query="strasse", limit=1, offset=1)
+    )
+    assert [item.note_id for item in page.items] == [ids[-2]]
+    assert page.has_more and page.total is None
+    notes_db.close_connection()
+    interop.close_all_user_connections()
+    registry_db.close()

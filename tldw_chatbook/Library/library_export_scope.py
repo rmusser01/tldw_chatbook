@@ -4,12 +4,8 @@ The Library canvases render capped snapshots of each source
 (``LIBRARY_SOURCE_PAGE_SIZES`` in ``UI/Screens/library_screen.py``: notes
 100, media 50, conversations 50, prompts 50 rows). Resolving a bulk export from those
 rendered snapshots would silently truncate any library larger than the
-page size. This module -- and the ``get_all_*`` DB methods it calls
-(``Client_Media_DB_v2.MediaDatabase.get_all_active_media_ids``,
-``DB.ChaChaNotes_DB.CharactersRAGDB.get_all_conversation_ids``/
-``get_all_note_ids``, ``DB.Prompts_DB.PromptsDatabase.get_all_active_prompt_ids``)
--- deliberately never reads a rendered snapshot: every count/resolve call
-issues a fresh, uncapped id query against the database.
+page size. Preview counts use scalar queries against the owning stores.
+Submission resolves fresh uncapped ID lists using the same eligibility filters.
 
 Pure module: stdlib + ``Chatbooks.chatbook_models.ContentType`` +
 ``Library.library_media_state``'s backing-id coercion + type hints only. DB
@@ -77,11 +73,17 @@ class ExportScope:
 class MediaIdSource(Protocol):
     """The subset of ``Client_Media_DB_v2.MediaDatabase`` this module needs."""
 
+    def count_active_media(self, media_type: str | None = None) -> int: ...
+
     def get_all_active_media_ids(self, media_type: str | None = None) -> list[int]: ...
 
 
 class ChaChaNotesIdSource(Protocol):
     """The subset of ``DB.ChaChaNotes_DB.CharactersRAGDB`` this module needs."""
+
+    def count_active_conversations(self) -> int: ...
+
+    def count_notes(self) -> int: ...
 
     def get_all_conversation_ids(self) -> list[str]: ...
 
@@ -90,6 +92,8 @@ class ChaChaNotesIdSource(Protocol):
 
 class PromptIdSource(Protocol):
     """The subset of ``DB.Prompts_DB.PromptsDatabase`` this module needs."""
+
+    def count_active_prompts(self) -> int: ...
 
     def get_all_active_prompt_ids(self) -> list[int]: ...
 
@@ -152,15 +156,13 @@ def count_export_scope(
         counts[scope.kind] = len(scope.ids)
         return counts
     if scope.kind in ("everything", "media"):
-        counts["media"] = len(
-            media_db.get_all_active_media_ids(_effective_media_type(scope))
-        )
+        counts["media"] = media_db.count_active_media(_effective_media_type(scope))
     if scope.kind in ("everything", "conversations"):
-        counts["conversations"] = len(chachanotes_db.get_all_conversation_ids())
+        counts["conversations"] = chachanotes_db.count_active_conversations()
     if scope.kind in ("everything", "notes"):
-        counts["notes"] = len(chachanotes_db.get_all_note_ids())
+        counts["notes"] = chachanotes_db.count_notes()
     if prompts_db is not None and scope.kind in ("everything", "prompts"):
-        counts["prompts"] = len(prompts_db.get_all_active_prompt_ids())
+        counts["prompts"] = prompts_db.count_active_prompts()
     return counts
 
 

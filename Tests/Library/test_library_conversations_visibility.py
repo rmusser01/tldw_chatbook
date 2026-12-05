@@ -291,6 +291,9 @@ def test_export_everything_counts_every_conversation_the_rail_counts(tmp_path) -
         def get_all_active_media_ids(self, media_type=None):
             return []
 
+        def count_active_media(self, media_type=None):
+            return 0
+
     counts = count_export_scope(
         ExportScope(kind="everything"), _NoMedia(), mine, None
     )

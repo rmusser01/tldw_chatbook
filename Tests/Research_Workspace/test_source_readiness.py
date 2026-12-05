@@ -97,7 +97,7 @@ def test_missing_embeddings_is_honest_fts_only_not_hybrid() -> None:
         catalog_item_id="12",
         detail={
             "has_transcript": True,
-            "has_chunks": True,
+            "fts_ready": True,
             "chunking_status": "completed",
             "vector_processing": False,
         },
@@ -333,7 +333,7 @@ def test_readiness_diagnostics_do_not_expose_secret_material() -> None:
 NOW = "2026-08-24T12:00:00Z"
 
 
-def _associated_operation(store, *, index=1):
+def _associated_operation(store, *, index=1, media_id=None, membership_id=None):
     operation = store.create(
         ResearchSourceOperation(
             operation_id=f"operation-{index}",
@@ -351,14 +351,14 @@ def _associated_operation(store, *, index=1):
         stage=SourceOperationStage.CATALOG,
         status=SourceOperationStatus.SUCCEEDED,
         expected_revision=operation.revision,
-        canonical_item_id=str(100 + index),
+        canonical_item_id=media_id or str(100 + index),
     )
     return store.advance_stage(
         operation.operation_id,
         stage=SourceOperationStage.ASSOCIATION,
         status=SourceOperationStatus.SUCCEEDED,
         expected_revision=operation.revision,
-        workspace_source_id=f"membership-{index}",
+        workspace_source_id=membership_id or f"membership-{index}",
     )
 
 
@@ -720,15 +720,9 @@ async def test_local_readiness_receipt_converges_for_membership_after_row_100(
     )
 
     class TargetMediaScope:
-        async def get_media_detail(self, **kwargs):
-            assert kwargs["media_id"] == "9999"
-            return {
-                "content": "ready",
-                "has_transcript": True,
-                "has_chunks": True,
-                "chunking_status": "completed",
-                "vector_processing": False,
-            }
+        async def local_research_source_metadata(self, *, media_ids):
+            assert media_ids == ("9999",)
+            return {"9999": {"has_transcript": True, "fts_ready": True}}
 
     adapter = LocalResearchWorkspaceAdapter(
         registry, media_scope_service=TargetMediaScope()
@@ -922,3 +916,196 @@ async def test_readiness_startup_resume_reports_each_isolated_failure() -> None:
     assert "RuntimeError" in reported[0]
     assert "unreadable" not in reported[0]
     assert not [message for message in messages if "op-fine" in message]
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_real_local_source_receipt_tracks_fts_trash_restore_and_missing(tmp_path):
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
+    from tldw_chatbook.Media.media_reading_scope_service import MediaReadingScopeService
+
+    media = MediaDatabase(":memory:", client_id="owner")
+    registry = LocalWorkspaceRegistryService(WorkspaceDB(tmp_path / "workspace.sqlite"))
+    registry.create_workspace(workspace_id=REF.workspace_id, name="Research")
+    store = ResearchSourceOperationStore(registry.db)
+    items = {}
+    for term in ("quartz", "opal", "granite", "slate"):
+        content = term + " transcript"
+        media_id, _, _ = media.add_media_with_keywords(
+            title=term,
+            media_type="document",
+            content=content,
+            chunks=[{"text": content, "metadata": {}}] if term == "slate" else None,
+        )
+        items[term] = registry.link_membership(
+            REF.workspace_id, item_type="media", item_id=str(media_id), title=term
+        )
+    conn = media.get_connection()
+    quartz = items["quartz"]
+    assert conn.execute(
+        "SELECT rowid FROM media_fts WHERE media_fts MATCH 'quartz'"
+    ).fetchone()[0] == int(quartz.item_id)
+    assert conn.execute(
+        "SELECT m.chunking_status FROM media_fts JOIN Media m ON m.id = media_fts.rowid "
+        "WHERE media_fts MATCH 'slate' AND EXISTS "
+        "(SELECT 1 FROM UnvectorizedMediaChunks c WHERE c.media_id = m.id)"
+    ).fetchone()[0] == "completed"
+    conn.execute(
+        "INSERT INTO media_fts(media_fts, rowid, title, content) VALUES ('delete', ?, ?, ?)",
+        (int(items["opal"].item_id), "opal", "opal transcript"),
+    )
+    conn.execute(
+        "UPDATE Media SET vector_processing = 1, version = version + 1 WHERE id = ?",
+        (int(items["granite"].item_id),),
+    )
+    conn.commit()
+    registry.link_membership(
+        REF.workspace_id, item_type="media", item_id="999", title="Missing"
+    )
+    scope = MediaReadingScopeService(LocalMediaReadingService(media), None)
+    adapter = LocalResearchWorkspaceAdapter(registry, media_scope_service=scope)
+    page = await adapter.list_sources(REF)
+    assert {row.title for row in page.items if row.ready} == {"quartz", "granite", "slate"}
+    states = {row.catalog_item_id: row for row in await adapter.get_readiness(REF)}
+    assert states[quartz.item_id].state is SourceReadinessState.FTS_READY
+    assert states[items["slate"].item_id].state is SourceReadinessState.FTS_READY
+    assert not states[items["opal"].item_id].fts_ready
+    assert states["999"].state is SourceReadinessState.UNAVAILABLE
+    assert states[items["granite"].item_id].state is SourceReadinessState.VECTOR_READY
+    assert effective_source_ids(
+        page.desired_source_ids, tuple(states.values()), mode=RetrievalMode.HYBRID
+    ) == (items["granite"].item_id,)
+    from textual.widgets import Select, Static
+    from Tests.UI.test_research_sources_region import _SourcesHarness
+    from tldw_chatbook.UI.Research_Workspace_Modules.sources_region import (
+        ResearchSourcesRegion,
+    )
+
+    app = _SourcesHarness()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        region = app.query_one(ResearchSourcesRegion)
+        region.sync_workspace(
+            page,
+            readiness=tuple(states.values()),
+            capabilities={},
+            folders=(),
+            operations=(),
+        )
+        region.query_one("#research-source-filter-status", Select).value = "ready"
+        await pilot.pause()
+        from tldw_chatbook.UI.Research_Workspace_Modules.source_list import _ResearchSourceRowSlot
+
+        shown = {
+            str(label.render())
+            for row in region.query(_ResearchSourceRowSlot) if row.display
+            for label in row.query(Static) if (label.id or "").startswith("research-source-row-title-")
+        }
+        assert any("quartz" in title for title in shown), shown
+        assert not any("opal" in title or "Missing" in title for title in shown), shown
+    op = _associated_operation(
+        store, media_id=quartz.item_id, membership_id=quartz.membership_id
+    )
+    coordinator = ResearchSourceReadinessCoordinator(
+        operation_store=store, adapters={WorkspaceDataSource.LOCAL: adapter}
+    )
+    assert (
+        await coordinator.resume(op.operation_id)
+    ).readiness_status is SourceOperationStatus.SUCCEEDED
+    assert (
+        store.get(op.operation_id).readiness_status is SourceOperationStatus.SUCCEEDED
+    )
+    assert media.mark_as_trash(int(quartz.item_id))
+    trashed = await adapter.get_readiness(REF, source_ids=(quartz.membership_id,))
+    assert trashed[0].state is SourceReadinessState.UNAVAILABLE
+    assert "restore" in trashed[0].next_action.lower()
+    assert (
+        effective_source_ids((quartz.item_id,), trashed, mode=RetrievalMode.FTS) == ()
+    )
+    assert media.restore_from_trash(int(quartz.item_id))
+    restored = await adapter.get_readiness(REF, source_ids=(quartz.membership_id,))
+    assert restored[0].fts_ready
+    media.close_connection()
+    registry.db.close()
+
+
+@pytest.mark.parametrize("body_size", [131072, 1048576])
+def test_source_metadata_reads_presence_below_sqlites_body_byte_limit(body_size):
+    import sqlite3
+
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+
+    media = MediaDatabase(":memory:", client_id="owner")
+    try:
+        ids = []
+        for index, content in enumerate(("", " ", "字" * body_size)):
+            media_id, _, _ = media.add_media_with_keywords(
+                title=f"Item {index}", media_type="document", content=content
+            )
+            ids.append(str(media_id))
+        conn = media.get_connection()
+        # These bodies exceed the engine's limit for a materialized SQLite value.
+        old_limit = conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 8192)
+        try:
+            rows = media.research_source_metadata(ids)
+        finally:
+            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, old_limit)
+        assert [bool(rows[key]["has_transcript"]) for key in ids] == [False, True, True]
+    finally:
+        media.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("size", [25, 100])
+async def test_real_local_source_refresh_reads_two_metadata_pages_and_preview_body(
+    tmp_path, size, monkeypatch
+):
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
+    from tldw_chatbook.Media.media_reading_scope_service import MediaReadingScopeService
+
+    media = MediaDatabase(":memory:", client_id="owner")
+    registry = LocalWorkspaceRegistryService(WorkspaceDB(tmp_path / "workspace.sqlite"))
+    registry.create_workspace(workspace_id=REF.workspace_id, name="Research")
+    for index in range(size):
+        media_id, _, _ = media.add_media_with_keywords(
+            title=f"Source {index}",
+            media_type="document",
+            content=f"{index} " + "a" * 131072,
+        )
+        registry.link_membership(
+            REF.workspace_id, item_type="media", item_id=str(media_id)
+        )
+    service = LocalMediaReadingService(media)
+    adapter = LocalResearchWorkspaceAdapter(
+        registry, media_scope_service=MediaReadingScopeService(service, None)
+    )
+    statements = []
+    media.get_connection().set_trace_callback(statements.append)
+    with monkeypatch.context() as patch:
+        for name in ("get_media_detail", "get_reading_progress"):
+            patch.setattr(
+                service,
+                name,
+                lambda *args: pytest.fail("requested full detail or reading progress"),
+            )
+        patch.setattr(
+            media,
+            "get_media_read_it_later_state",
+            lambda *args: pytest.fail("requested Read Later"),
+        )
+        page = await adapter.list_sources(REF, limit=size)
+        readiness = await adapter.get_readiness(
+            REF, source_ids=tuple(item.source_id for item in page.items)
+        )
+    media.get_connection().set_trace_callback(None)
+    reads = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
+    assert len(reads) == 2
+    assert len(page.desired_source_ids) == len(readiness) == size
+    assert all(item.fts_ready and not item.vector_ready for item in readiness)
+    preview = await adapter.preview_source(REF, page.items[0].source_id)
+    assert "aaaa" in preview.text
+    media.close_connection()
+    registry.db.close()

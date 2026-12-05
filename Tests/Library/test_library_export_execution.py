@@ -112,6 +112,12 @@ class _PromptIdSource:
         self.error = error
         self.calls = 0
 
+    def count_active_prompts(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return len(self.ids)
+
     def get_all_active_prompt_ids(self):
         self.calls += 1
         if self.error is not None:
