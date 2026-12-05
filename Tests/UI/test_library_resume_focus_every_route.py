@@ -42,12 +42,13 @@ from Tests.UI.test_library_prompts_canvas import (
     _open_prompt_editor,
     _real_prompt_scope_service,
 )
+from tldw_chatbook import config
 from tldw_chatbook.Library.library_content_evidence import LibraryEvidenceStatus
-from tldw_chatbook.Library.library_shell_state import build_library_shell_state
-from tldw_chatbook.UI.Library_Modules import library_navigation_controller
-from tldw_chatbook.UI.Library_Modules.library_artifacts_controller import (
-    LibraryArtifactsController,
+from tldw_chatbook.Library.library_shell_state import (
+    LIBRARY_ROW_BROWSE_PROMPTS,
+    build_library_shell_state,
 )
+from tldw_chatbook.UI.Library_Modules import library_navigation_controller
 from tldw_chatbook.UI.Library_Modules.library_collections_controller import (
     LibraryCollectionsController,
 )
@@ -353,10 +354,10 @@ async def test_the_re_check_stays_on_the_route_it_was_armed_for(
     held here and fired once the user has moved on, as the timer fires.
     """
 
-    async def keep_in_memory(self, *args) -> None:
-        return None  # the pane choice stays in app_config; nothing on disk
+    def keep_in_memory(_section: str, _key: str, _value: object) -> bool:
+        return True  # the pane choice stays in app_config
 
-    monkeypatch.setattr(LibraryArtifactsController, "_persist", keep_in_memory)
+    monkeypatch.setattr(config, "save_setting_to_cli_config", keep_in_memory)
     profile = _Profile(tmp_path, monkeypatch)
     host = profile.host()
     try:
@@ -614,6 +615,23 @@ def _declares(row: str, widget_id: str | None) -> bool:
     )
 
 
+def _prompt_browse_settled(screen) -> bool:
+    """Wait for the selected Prompt page and its own recompose callback."""
+    result = screen._library_prompt_browse_controller.result
+    canvases = list(screen.query("#library-prompts-canvas"))
+    if result.status != "ready" or len(canvases) != 1:
+        return False
+    canvas = canvases[0]
+    return (
+        canvas.is_mounted
+        and canvas.display
+        and canvas.mode == "list"
+        and canvas.browse_result == result
+        and not canvas._recompose_required
+        and not canvas.has_pending_recompose_callback
+    )
+
+
 async def _walk_routes(tmp_path, monkeypatch, group: int) -> list[str]:
     """Resume over nothing focused on every row of one group; report misses.
 
@@ -663,6 +681,13 @@ async def _walk_routes(tmp_path, monkeypatch, group: int) -> list[str]:
                 await _until(
                     pilot, lambda row=row: screen._library_selected_row_id == row, row
                 )
+                if row == LIBRARY_ROW_BROWSE_PROMPTS:
+                    await _until(
+                        pilot,
+                        lambda: _prompt_browse_settled(screen),
+                        "the current Prompts page and its focus restore to settle",
+                    )
+                # Let its queued native focus write run before clearing focus.
                 await pilot.pause()
                 screen._disarm_library_list_entry_focus()
                 await _clear_focus(screen, pilot)

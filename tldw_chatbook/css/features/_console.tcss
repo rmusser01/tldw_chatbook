@@ -1871,6 +1871,27 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
     overflow: hidden;
 }
 
+#console-workspace-files-index-row {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    width: $ds-width-full;
+}
+
+#console-workspace-files-index-status {
+    width: $ds-width-fill;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    color: $ds-text-muted;
+    overflow: hidden;
+}
+
+#console-workspace-files-index-settings {
+    width: auto;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin-left: $ds-space-1;
+}
+
 #console-workspace-files-binding-row,
 #console-workspace-files-filter-row,
 #console-workspace-files-actions {
@@ -1905,7 +1926,7 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 #console-workspace-files-body {
     width: $ds-width-full;
     height: $ds-height-fill;
-    min-height: $ds-size-10;
+    min-height: $ds-size-8;
 }
 
 #console-workspace-files-tree,

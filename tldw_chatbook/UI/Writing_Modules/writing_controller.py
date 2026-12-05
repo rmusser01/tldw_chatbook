@@ -61,9 +61,14 @@ class WritingController:
     ) -> Mapping[str, Any]:
         service = self._require_scope_service()
         structure = await self._call(
-            service.get_project_structure, project_id, mode=source
+            service.get_structure, project_id=project_id, mode=source
         )
-        self.current_structure = dict(structure or {})
+        project = await self._call(
+            service.get_project, mode=source, project_id=project_id
+        )
+        if project is None:
+            raise ValueError("This writing project is unavailable.")
+        self.current_structure = {**dict(structure or {}), "project": project}
         return self.current_structure
 
     async def select_node(self, node_data: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -75,8 +80,6 @@ class WritingController:
         source: str,
         entity_kind: str,
         entity_id: str,
-        *,
-        include_deleted: bool = False,
     ) -> Any:
         service = self._require_scope_service()
         method_name = {
@@ -88,9 +91,7 @@ class WritingController:
         if method_name is None:
             raise ValueError(f"Unsupported writing entity kind: {entity_kind}")
         method = getattr(service, method_name)
-        return await self._call(
-            method, entity_id, mode=source, include_deleted=include_deleted
-        )
+        return await self._call(method, mode=source, **{f"{entity_kind}_id": entity_id})
 
     async def autosave_current(
         self,
@@ -100,17 +101,11 @@ class WritingController:
         payload: Mapping[str, Any],
         expected_version: int | None,
     ) -> Any:
-        service = self._require_scope_service()
         data = dict(payload)
         if entity_kind == "scene" and "body_markdown" in data:
-            return await self._call(
-                service.autosave_scene,
-                entity_id,
-                mode=source,
-                body_markdown=str(data.get("body_markdown") or ""),
-                expected_version=expected_version,
-            )
-        data.pop("body_markdown", None)
+            data["content_markdown"] = str(data.pop("body_markdown") or "")
+        else:
+            data.pop("body_markdown", None)
         return await self.save_current(
             source,
             entity_kind,
@@ -134,14 +129,14 @@ class WritingController:
         if parent_kind == "project":
             return await self._call(
                 service.create_manuscript,
-                parent_context["id"],
+                project_id=parent_context["id"],
                 mode=source,
                 **dict(payload),
             )
         if parent_kind in {"manuscript", "unassigned_chapters"}:
             return await self._call(
                 service.create_chapter,
-                parent_context["project_id"],
+                project_id=parent_context["project_id"],
                 mode=source,
                 manuscript_id=parent_context.get("id")
                 if parent_kind == "manuscript"
@@ -149,12 +144,14 @@ class WritingController:
                 **dict(payload),
             )
         if parent_kind == "chapter":
+            fields = dict(payload)
+            if "body_markdown" in fields:
+                fields["content_markdown"] = fields.pop("body_markdown")
             return await self._call(
                 service.create_scene,
-                parent_context["project_id"],
                 mode=source,
                 chapter_id=parent_context["id"],
-                **dict(payload),
+                **fields,
             )
         raise ValueError(f"Unsupported writing parent kind: {parent_kind}")
 
@@ -177,7 +174,11 @@ class WritingController:
             raise ValueError(f"Unsupported writing entity kind: {entity_kind}")
         method = getattr(service, method_name)
         return await self._call(
-            method, entity_id, dict(payload), expected_version, mode=source
+            method,
+            mode=source,
+            expected_version=expected_version,
+            **{f"{entity_kind}_id": entity_id},
+            **dict(payload),
         )
 
     async def delete_current(
@@ -198,7 +199,10 @@ class WritingController:
             raise ValueError(f"Unsupported writing entity kind: {entity_kind}")
         method = getattr(service, method_name)
         return await self._call(
-            method, entity_id, expected_version=expected_version, mode=source
+            method,
+            mode=source,
+            expected_version=expected_version,
+            **{f"{entity_kind}_id": entity_id},
         )
 
     async def assign_chapter(
@@ -212,12 +216,12 @@ class WritingController:
     ) -> Any:
         service = self._require_scope_service()
         return await self._call(
-            service.assign_chapter,
-            chapter_id,
-            manuscript_id,
+            service.update_chapter,
+            chapter_id=chapter_id,
+            manuscript_id=manuscript_id,
             mode=source,
             expected_version=expected_version,
-            sort_order=sort_order,
+            **({"sort_order": sort_order} if sort_order is not None else {}),
         )
 
     async def reorder_items(
@@ -229,7 +233,11 @@ class WritingController:
     ) -> Any:
         service = self._require_scope_service()
         return await self._call(
-            service.reorder_items, project_id, entity_type, items, mode=source
+            service.reorder_entities,
+            project_id=project_id,
+            entity_type=entity_type,
+            items=list(items),
+            mode=source,
         )
 
     async def move_scene(
@@ -243,29 +251,18 @@ class WritingController:
         sort_order: float | None = None,
     ) -> Any:
         service = self._require_scope_service()
+        capability = self.get_capability(source, action="reparent", entity_kind="scene")
+        if not capability.supported:
+            raise NotImplementedError(capability.reason)
         return await self._call(
-            service.move_scene,
-            scene_id,
-            manuscript_id,
-            chapter_id,
+            service.update_scene,
+            scene_id=scene_id,
             mode=source,
+            manuscript_id=manuscript_id,
+            chapter_id=chapter_id,
             expected_version=expected_version,
-            sort_order=sort_order,
+            **({"sort_order": sort_order} if sort_order is not None else {}),
         )
-
-    async def search_project(
-        self,
-        source: str,
-        project_id: str,
-        query: str,
-        *,
-        limit: int = 20,
-    ) -> list[Any]:
-        service = self._require_scope_service()
-        results = await self._call(
-            service.search_project, project_id, query, mode=source, limit=limit
-        )
-        return list(results or [])
 
     def get_capability(self, source: str, **kwargs: Any) -> Any:
         service = self._require_scope_service()
@@ -282,8 +279,8 @@ class WritingController:
         service = self._require_scope_service()
         return await self._call(
             service.create_version,
-            entity_kind,
-            entity_id,
+            entity_type=entity_kind,
+            entity_id=entity_id,
             mode=source,
             label=label,
         )
@@ -296,7 +293,10 @@ class WritingController:
     ) -> list[Any]:
         service = self._require_scope_service()
         versions = await self._call(
-            service.list_versions, entity_kind, entity_id, mode=source
+            service.list_versions,
+            entity_type=entity_kind,
+            entity_id=entity_id,
+            mode=source,
         )
         return list(versions or [])
 
@@ -304,16 +304,18 @@ class WritingController:
         self,
         source: str,
         entity_kind: str,
-        version_id: str,
+        entity_id: str,
+        version_number: int,
         *,
         expected_version: int | None = None,
     ) -> Any:
         service = self._require_scope_service()
         return await self._call(
-            service.restore_version_to_working_state,
-            version_id,
+            service.restore_version,
+            entity_id=entity_id,
+            version_number=version_number,
             mode=source,
-            entity_kind=entity_kind,
+            entity_type=entity_kind,
             expected_version=expected_version,
         )
 
@@ -323,8 +325,29 @@ class WritingController:
         project_id: str | None,
     ) -> list[Any]:
         service = self._require_scope_service()
-        entries = await self._call(service.list_trash, project_id, mode=source)
-        return list(entries or [])
+        entries = await self._call(service.list_trash, mode=source)
+        result = []
+        for entry in entries or []:
+            if not isinstance(entry, Mapping):
+                if (
+                    project_id is None
+                    or getattr(entry, "project_id", None) == project_id
+                ):
+                    result.append(entry)
+                continue
+            kind = str(entry.get("record_type") or "").removeprefix("writing_") or entry.get("entity_type")
+            entity_id = entry.get("entity_id") or entry.get("id")
+            parent = entity_id if kind == "project" else entry.get("project_id")
+            if project_id is None or parent == project_id:
+                result.append(
+                    {
+                        **entry,
+                        "entity_kind": kind,
+                        "entity_id": entity_id,
+                        "project_id": parent,
+                    }
+                )
+        return result
 
     async def restore_deleted(
         self,
@@ -335,15 +358,10 @@ class WritingController:
         expected_version: int | None = None,
     ) -> Any:
         service = self._require_scope_service()
-        method_name = {
-            "project": "restore_project",
-            "manuscript": "restore_manuscript",
-            "chapter": "restore_chapter",
-            "scene": "restore_scene",
-        }.get(entity_kind)
-        if method_name is None:
-            raise ValueError(f"Unsupported writing entity kind: {entity_kind}")
-        method = getattr(service, method_name)
         return await self._call(
-            method, entity_id, mode=source, expected_version=expected_version
+            service.restore_trash,
+            mode=source,
+            entity_type=entity_kind,
+            entity_id=entity_id,
+            expected_version=expected_version,
         )

@@ -4,7 +4,6 @@
 [card]
 name = "simple_static"
 type = "static"
-effect = null  # No animation for static cards
 
 # The ASCII art content to display
 content = """
