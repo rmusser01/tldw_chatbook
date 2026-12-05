@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from pathlib import Path
 import threading
 import time
@@ -11,7 +10,7 @@ from typing import Any, AsyncIterator
 import pytest
 from textual.binding import Binding
 from textual.command import DiscoveryHit, Hit
-from textual.widgets import Button, Input, OptionList, Static, TextArea
+from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.text_area import Selection
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
