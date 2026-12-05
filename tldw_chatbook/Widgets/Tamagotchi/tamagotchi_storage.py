@@ -226,7 +226,7 @@ class JSONStorage(StorageAdapter):
         """Read all data from JSON file."""
         try:
             if self.filepath.exists():
-                with raw.file(raw._local.operation, self.filepath, "r") as f:
+                with raw.file(raw.current_operation(), self.filepath, "r") as f:
                     return json.load(f)
         except (json.JSONDecodeError, IOError) as e:
             logger.error("Error reading JSON storage: %s", e)
@@ -235,7 +235,7 @@ class JSONStorage(StorageAdapter):
     @pet_operation
     def _write_data(self, data: Dict[str, Dict[str, Any]]) -> bool:
         """Write all data to JSON file."""
-        operation = raw._local.operation
+        operation = raw.current_operation()
         temporary = raw.check(operation).temporary
         try:
             with raw.file(operation, temporary, "w") as f:
@@ -257,7 +257,7 @@ class JSONStorage(StorageAdapter):
     @pet_operation
     def _create_backup(self) -> None:
         """Create a backup of the current JSON file."""
-        operation = raw._local.operation
+        operation = raw.current_operation()
         state = raw.check(operation)
         if not self.filepath.exists():
             return
@@ -278,11 +278,11 @@ class JSONStorage(StorageAdapter):
     @pet_operation
     def _cleanup_old_backups(self) -> None:
         """Prune only exact timestamp entries observed before mutation."""
-        operation = raw._local.operation
+        operation = raw.current_operation()
         state = raw.check(operation)
         backups = sorted(state.observed_files)
         for oldest in backups[:max(0, len(backups) - max(0, self.max_backups))]:
-            raw._unlink(operation, oldest)
+            raw.unlink(operation, oldest)
             logger.debug(f"Removed old backup: {oldest}")
 
     @pet_operation

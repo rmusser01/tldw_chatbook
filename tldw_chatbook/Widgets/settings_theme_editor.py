@@ -1450,7 +1450,7 @@ class SettingsThemeEditor(Vertical):
         with raw.scope(
             self, "theme_file", writing=True, selected_read=theme_path
         ) as operation:
-            raw._unlink(operation, theme_path)
+            raw.unlink(operation, theme_path)
 
     def _show_name(self, name: str) -> None:
         """Put ``name`` in the Name box; a no-op once the editor is gone

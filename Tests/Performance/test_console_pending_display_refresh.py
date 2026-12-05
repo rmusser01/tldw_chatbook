@@ -229,7 +229,7 @@ async def test_original_expired_display_pending_refresh(tmp_path, request, kind)
 
         def operation_current():
             with storage._lock:
-                active = getattr(raw._local, "operation", None)
+                active = raw.current_operation()
                 return (
                     active is not None
                     and active in raw._states
@@ -273,7 +273,7 @@ async def test_original_expired_display_pending_refresh(tmp_path, request, kind)
         def render():
             rendered.append(screen._provider_readiness_app_config() is original_mapping)
             rendered_with_live_owner.append(
-                getattr(raw._local, "operation", None) is not None
+                raw.current_operation() is not None
             )
 
         def checked_sync():

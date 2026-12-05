@@ -639,7 +639,7 @@ def test_warm_raw_operation_owns_and_retires_actual_parent_fd(mcp_sources, monke
     monkeypatch.setattr(storage, "_EVIDENCE_SETTLE_NS", 0)
     _warm(source.load)
     with raw.scope(source, mcp_source_participants.ROUTE, writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         fd = state.pins[source.path.parent]
         actual = os.fstat(fd)
         current = source.path.parent.stat()

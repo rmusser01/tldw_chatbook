@@ -344,7 +344,7 @@ class ConsoleReadinessConfigProjection:
                             pass
                     after = participants.checked_config_identity(config, active)
                     with storage._lock:
-                        participant = raw._states[active].participant
+                        participant = raw.operation_state(active).participant
                         participant_state = raw.participant_identity(participant)
                 proof = None
                 if (

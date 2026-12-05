@@ -117,7 +117,7 @@ async def test_unqualified_native_display_retires_before_contention_retry(
         pytest.fail("contended display helper tried synchronous fallback")
 
     def render():
-        operations.append(getattr(raw._local, "operation", None))
+        operations.append(raw.current_operation())
         assert operations[0] in raw._states
         # Native entry was required by the unqualified copy. Once this body
         # restores its genuine proof, busy metadata must still refuse and the

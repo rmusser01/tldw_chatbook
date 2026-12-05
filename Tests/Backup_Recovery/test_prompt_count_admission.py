@@ -19,7 +19,7 @@ def test_prompt_count_retains_one_scope_and_reads_changes_next_time(
     observed = []
 
     def state(prompt_id):
-        operation = getattr(raw_participants._local, "operation", None)
+        operation = raw_participants.current_operation()
         assert operation is not None, "prompt count reopened config for every value"
         observed.append(operation)
         return original(prompt_id)
@@ -54,7 +54,7 @@ def test_prompt_count_retires_scope_when_resolution_fails(source, monkeypatch):
     failure = ValueError("synthetic resolution failure")
 
     def fail(prompt_id):
-        observed.append(getattr(raw_participants._local, "operation", None))
+        observed.append(raw_participants.current_operation())
         raise failure
 
     monkeypatch.setattr(authoring, "override_state", fail)
@@ -63,4 +63,4 @@ def test_prompt_count_retires_scope_when_resolution_fails(source, monkeypatch):
     assert caught.value is failure
     assert observed[0] is not None
     assert observed[0] not in raw_participants._states
-    assert getattr(raw_participants._local, "operation", None) is None
+    assert raw_participants.current_operation() is None

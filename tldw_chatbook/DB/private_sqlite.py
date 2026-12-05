@@ -1461,7 +1461,7 @@ def _independent_sqlite_helpers() -> Iterator[None]:
         return
     # This is discovery suspension only: the outer source remains registered,
     # locked and leased. Native SQLite checks use its separately acquired lease.
-    raw._local.operation = None
+    raw.set_current_operation(None)
     try:
         yield
     finally:
@@ -1478,7 +1478,7 @@ def _independent_sqlite_helpers() -> Iterator[None]:
             else:
                 raise
         finally:
-            raw._local.operation = previous
+            raw.set_current_operation(previous)
 
 
 def _with_storage_admission(function):

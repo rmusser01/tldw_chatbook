@@ -14,11 +14,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
 from functools import wraps
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tldw_chatbook.Utils.platform_files import os
 
 from . import bootstrap, profile_paths
 from . import storage_admission as storage
+
+if TYPE_CHECKING:
+    from ..Persona_Visual.repository import PersonaVisualRepository
 
 _local = threading.local()
 _sources = weakref.WeakKeyDictionary()
@@ -156,6 +160,18 @@ def repository_source(repository):
         raise bootstrap.RecoveryRequired("persona_visual_repository_changed")
     repository_participant(db)
     return source
+
+
+def repository_bound(repository: "PersonaVisualRepository") -> bool:
+    """Return whether ``bind_repository`` already bound this repository.
+
+    Args:
+        repository: The Persona Visual repository to look up.
+
+    Returns:
+        True when the repository has a participant binding.
+    """
+    return repository in _repositories
 
 
 def repository_guard(function):

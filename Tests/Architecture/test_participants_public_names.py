@@ -3,9 +3,10 @@
 Covers every Backup_Recovery module whose name contains "participant".  Three forms
 are flagged in production code: ``from ...x_participants import _name``,
 ``module._name`` attribute reads and ``getattr(module, "_name")`` /
-``vars(module).get("_name")``.  Module STATE that is rebound or shared
-(not a def/class) stays private and is listed in ``STATE_ALLOWLIST`` until it has
-an accessor API.
+``vars(module).get("_name")``.  TASK-38724: module state is read through the
+owning module's accessors too (``raw_participants.operation_state`` and
+``current_operation``, ``mcp_source_participants.installed_binding``, ...), so
+nothing is exempt.
 
 TASK-36948.1: stores declare their own registration (``@declare_store``);
 ``participants.py`` keeps no store table, and the declared set is frozen here.
@@ -21,17 +22,6 @@ import pytest
 
 PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 PARTICIPANT = re.compile(r"participants?$")
-
-# (module, attribute) -> why it is still read privately from outside Backup_Recovery.
-STATE_ALLOWLIST = {
-    ("raw_participants", "_states"): "module state table; mutated in place by callers and tests, which need an accessor API",
-    ("raw_participants", "_local"): "thread-local state; needs an accessor API",
-    ("raw_participants", "_unlink"): "patched by tests via setattr",
-    ("raw_participants", "_CONSOLE_PERMISSION_LOAD_GUARDS"): "provenance data tuple, not a helper",
-    ("mcp_source_participants", "_BINDINGS"): "module state registry",
-    ("participant", "_condition"): "lock on the imported rag_definition participant singleton, not a helper",
-    ("persona_visual_participants", "_repositories"): "module state registry",
-}
 
 
 def _bound_participant_modules(tree: ast.AST) -> dict[str, str]:
@@ -58,8 +48,7 @@ def _private(name: object) -> bool:
     return isinstance(name, str) and name.startswith("_") and not name.startswith("__")
 
 
-def private_participant_uses(root: Path = PACKAGE, allowlist=None) -> list[str]:
-    allowlist = STATE_ALLOWLIST if allowlist is None else allowlist
+def private_participant_uses(root: Path = PACKAGE) -> list[str]:
     found = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root)
@@ -70,8 +59,7 @@ def private_participant_uses(root: Path = PACKAGE, allowlist=None) -> list[str]:
         bound = _bound_participant_modules(tree)
 
         def flag(node, module, name, form):
-            if (module, name) not in allowlist:
-                found.append(f"{rel}:{node.lineno} {module}.{name} ({form})")
+            found.append(f"{rel}:{node.lineno} {module}.{name} ({form})")
 
         for node in ast.walk(tree):
             if (
@@ -122,13 +110,6 @@ def test_no_private_participant_use_outside_backup_recovery():
     assert private_participant_uses() == []
 
 
-def test_allowlist_entries_are_still_needed():
-    raw_hits = {
-        tuple(row.split(" ")[1].split(".", 1)) for row in private_participant_uses(allowlist={})
-    }
-    assert set(STATE_ALLOWLIST) <= raw_hits, sorted(set(STATE_ALLOWLIST) - raw_hits)
-
-
 def test_guard_detects_injected_private_uses(tmp_path):
     (tmp_path / "store.py").write_text(
         "from tldw_chatbook.Backup_Recovery.participants import _core_access\n"
@@ -146,6 +127,7 @@ def test_guard_detects_injected_private_uses(tmp_path):
         "store.py:2 raw_participants._scope (import)",
         "store.py:3 rag_definition_participant._x (import)",
         "store.py:6 raw_participants._live_state (attribute)",
+        "store.py:7 raw_participants._states (attribute)",
         "store.py:8 raw_participants._check_temporary_identity (getattr)",
         "store.py:9 raw_participants._scope (vars().get)",
     ]

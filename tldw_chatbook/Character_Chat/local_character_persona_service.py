@@ -301,7 +301,7 @@ class LocalCharacterPersonaService:
                 if _chat_sources.binding(self) is not None:
                     state.observed_files[selected] = _chat_sources.sidecar_identity(selected)
             finally:
-                state = raw._states[token]
+                state = raw.operation_state(token)
                 if temporary in state.created_files and not state.uncertain:
                     raw.remove_temporary(token, temporary)
 
@@ -479,7 +479,7 @@ class LocalCharacterPersonaService:
                 from tldw_chatbook.Backup_Recovery import raw_participants as raw
 
                 with _chat_sources.operation(self) as token:
-                    raw._unlink(token, self.persona_store_path)
+                    raw.unlink(token, self.persona_store_path)
             else:
                 restored_bytes = self._persona_store_bytes(restored_payload)
                 if hashlib.sha256(restored_bytes).hexdigest() != old_store_sha256:

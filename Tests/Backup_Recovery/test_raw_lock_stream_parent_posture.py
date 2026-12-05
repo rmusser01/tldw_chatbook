@@ -155,7 +155,7 @@ def test_actual_lock_refuses_post_creation_posture_drift(lock_case, monkeypatch,
             ) as operation,
         ):
             assert config_snapshot.profile_data_dir == case.parent
-            state = raw._states[operation]
+            state = raw.operation_state(operation)
             leases = tuple(state.leases)
             operations.append(operation)
             with monkeypatch.context() as injection:

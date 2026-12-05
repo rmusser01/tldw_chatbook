@@ -55,7 +55,7 @@ class _NativeLedger:
 
     def attach(self, operation):
         self.operation = operation
-        self.state = raw._states[operation]
+        self.state = raw.operation_state(operation)
         for fd in self.state.pins.values():
             self.opened(fd, "retained-pin")
 
@@ -65,7 +65,7 @@ class _NativeLedger:
         if self.state is None or threading.get_ident() != self.thread:
             return
         try:
-            active = getattr(raw._local, "operation", None) is self.operation
+            active = raw.current_operation() is self.operation
             if (frame.f_code in (self.raw_close, self.native_close)
                     and result is raw.os.close and event.startswith("c_")):
                 owned = (frame.f_locals.get("state") is self.state

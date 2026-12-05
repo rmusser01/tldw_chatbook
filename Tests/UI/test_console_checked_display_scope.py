@@ -73,7 +73,7 @@ def _actual_calls():
             elif native_open_code is not None and frame.f_code is native_open_code:
                 calls["main_opens"] += 1
             elif frame.f_code is read_code:
-                calls["disk_reads"].append(getattr(raw._local, "operation", None))
+                calls["disk_reads"].append(raw.current_operation())
         elif (
             event == "return"
             and frame.f_code is operation_code
@@ -103,7 +103,7 @@ async def test_actual_warm_display_opens_no_redundant_native_scope(
 
         def render():
             rendered.append(screen._provider_readiness_app_config())
-            operations.append(getattr(raw._local, "operation", None))
+            operations.append(raw.current_operation())
 
         with _actual_calls() as calls:
             for _ in range(6):
@@ -129,7 +129,7 @@ async def test_default_config_sync_still_enters_real_native_scope(tmp_path):
         await _warm(screen, tasks)
         with _actual_calls() as calls:
             assert run_console_config_sync(
-                lambda: observed.append(getattr(raw._local, "operation", None)),
+                lambda: observed.append(raw.current_operation()),
                 maintenance_paused=False,
                 defer=lambda: pytest.fail("fresh default entry deferred"),
             )
@@ -150,7 +150,7 @@ async def test_warm_display_nested_disk_reader_keeps_its_own_fresh_scope(tmp_pat
         await _warm(screen, tasks)
 
         def read():
-            before_read.append(getattr(raw._local, "operation", None))
+            before_read.append(raw.current_operation())
             serialized.append(config.read_cli_config_serialized())
 
         with _actual_calls() as calls:
@@ -189,7 +189,7 @@ async def test_genuine_display_expiry_defers_until_fresh_checked_read(
             assert (
                 run_console_presentation_sync(
                     screen,
-                    lambda: observed.append(getattr(raw._local, "operation", None)),
+                    lambda: observed.append(raw.current_operation()),
                 )
                 is False
             )
@@ -201,7 +201,7 @@ async def test_genuine_display_expiry_defers_until_fresh_checked_read(
             assert (
                 run_console_presentation_sync(
                     screen,
-                    lambda: observed.append(getattr(raw._local, "operation", None)),
+                    lambda: observed.append(raw.current_operation()),
                 )
                 is True
             )
@@ -224,7 +224,7 @@ async def test_direct_coalesced_control_bar_queues_checked_refresh_without_nativ
     screen._console_control_bar_replay_whole_sync = False
     screen._console_control_bar_sync_scheduled = True
     screen._sync_console_control_bar_under_config = lambda _rail: rendered.append(
-        getattr(raw._local, "operation", None)
+        raw.current_operation()
     )
     for name in (
         "_request_console_control_bar_sync",
@@ -323,7 +323,7 @@ async def test_unqualified_display_uses_fresh_native_lifetime(
             projection.read_current = lambda: actual()
         with _actual_calls() as calls:
             assert run_console_presentation_sync(
-                screen, lambda: observed.append(getattr(raw._local, "operation", None))
+                screen, lambda: observed.append(raw.current_operation())
             )
         assert calls["main_scopes"] == 1 and calls["main_opens"] > 0
         assert len(observed) == 1 and observed[0] is not None
@@ -342,7 +342,7 @@ async def test_foreign_ui_loop_retains_fresh_native_scope(tmp_path):
 
         async def other_loop():
             assert run_console_presentation_sync(
-                screen, lambda: observed.append(getattr(raw._local, "operation", None))
+                screen, lambda: observed.append(raw.current_operation())
             )
 
         await asyncio.to_thread(lambda: asyncio.run(other_loop()))
@@ -488,7 +488,7 @@ async def test_actual_concurrent_saved_generation_invalidates_display(tmp_path):
         thread = threading.Thread(target=write, name="checked-display-real-save")
 
         def render():
-            rendered.append(getattr(raw._local, "operation", None))
+            rendered.append(raw.current_operation())
             thread.start()
             assert finished.wait(
                 15
@@ -519,7 +519,7 @@ async def test_warm_display_body_error_retains_identity_and_native_failure_state
         before = config._CONFIG_PERSISTENCE_ERROR
 
         def render():
-            assert getattr(raw._local, "operation", None) is None
+            assert raw.current_operation() is None
             raise failure
 
         with pytest.raises(RuntimeError) as caught, _actual_calls() as calls:
@@ -655,7 +655,7 @@ async def test_borrowed_same_class_key_requires_original_native_lifetime(tmp_pat
         projection._key = other._key
         with _actual_calls() as calls:
             assert run_console_presentation_sync(
-                screen, lambda: observed.append(getattr(raw._local, "operation", None))
+                screen, lambda: observed.append(raw.current_operation())
             )
         assert len(observed) == 1 and observed[0] is not None
         assert calls["main_scopes"] == 1 and calls["main_opens"] > 0
@@ -720,7 +720,7 @@ async def test_arbitrary_injected_proof_stays_on_fresh_native_route(tmp_path, ki
         projection._display_proof = [] if kind == "unhashable" else UnexpectedHash()
         with _actual_calls() as calls:
             assert run_console_presentation_sync(
-                screen, lambda: observed.append(getattr(raw._local, "operation", None))
+                screen, lambda: observed.append(raw.current_operation())
             )
         assert len(observed) == 1 and observed[0] is not None
         assert calls["main_scopes"] == 1 and calls["main_opens"] > 0
@@ -800,7 +800,7 @@ async def test_spoofed_bound_key_attributes_retain_fresh_native_scope(tmp_path):
         projection._key = SpoofedKey()
         with _actual_calls() as calls:
             assert run_console_presentation_sync(
-                screen, lambda: observed.append(getattr(raw._local, "operation", None))
+                screen, lambda: observed.append(raw.current_operation())
             )
         assert len(observed) == 1 and observed[0] is not None
         assert calls["main_scopes"] == 1 and calls["main_opens"] > 0

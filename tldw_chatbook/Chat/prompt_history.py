@@ -289,7 +289,7 @@ class PromptHistory:
                 # An interrupted append may already have changed durable bytes.
                 # Keep the source/native evidence for recovery rather than claim drain.
                 if append_started:
-                    raw._states[operation].uncertain = True
+                    raw.operation_state(operation).uncertain = True
                 raise
             finally:
                 if rewrite:

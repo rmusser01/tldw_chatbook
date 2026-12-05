@@ -41,7 +41,7 @@ def _record_discoveries(monkeypatch):
         operation = original(path)
         if operation is not None:
             seen.append(
-                (operation, raw._states[operation].task, asyncio.current_task())
+                (operation, raw.operation_state(operation).task, asyncio.current_task())
             )
         return operation
 
@@ -65,15 +65,15 @@ async def test_guarded_config_read_ignores_a_scope_another_task_holds_across_an_
             await release.wait()
             # The owner's discovery and its strict check survive the other
             # task's read and its write.
-            assert raw._local.operation is operation
+            assert raw.current_operation() is operation
             assert raw.check(operation).task is asyncio.current_task()
-        assert raw._local.operation is None
+        assert raw.current_operation() is None
 
     async def reader():
         await held.wait()
         try:
             operation = owner["operation"]
-            state = raw._states[operation]
+            state = raw.operation_state(operation)
             assert state.active and operation in storage._raw_operations
             assert state.participant is not None, "the held scope is not registered"
             seen.clear()
@@ -84,7 +84,7 @@ async def test_guarded_config_read_ignores_a_scope_another_task_holds_across_an_
                 "general", "users_name", "second task"
             )
             discoveries = list(seen)
-            assert raw._local.operation is None
+            assert raw.current_operation() is None
             assert raw.runtime_operation() is None
             # Not weakened: presenting the owner's operation is still refused.
             with pytest.raises(
@@ -133,7 +133,7 @@ async def test_task_started_eagerly_inside_a_config_scope_reads_under_its_own_op
             started = asyncio.create_task(worker())
             assert started.done(), "the worker's first step ran outside the scope"
             worker_task, text = started.result()
-            assert raw._local.operation is operation
+            assert raw.current_operation() is operation
             assert raw.check(operation).task is asyncio.current_task()
     finally:
         loop.set_task_factory(previous)
@@ -144,7 +144,7 @@ async def test_task_started_eagerly_inside_a_config_scope_reads_under_its_own_op
     for discovered, owning_task, caller in seen:
         assert discovered is not operation
         assert owning_task is started and caller is started
-    assert raw._local.operation is None
+    assert raw.current_operation() is None
     assert set(storage._raw_operations) == before
 
 
@@ -206,7 +206,7 @@ async def test_config_write_from_a_task_started_inside_the_write_lock_is_refused
     loop.set_task_factory(asyncio.eager_task_factory)
     try:
         with source._config_write_lock(path):
-            operation = raw._local.operation
+            operation = raw.current_operation()
             registered = set(storage._raw_operations)
             error = source._CONFIG_PERSISTENCE_ERROR
             started = asyncio.create_task(writer())
@@ -224,7 +224,7 @@ async def test_config_write_from_a_task_started_inside_the_write_lock_is_refused
             assert set(storage._raw_operations) == registered
             assert source._CONFIG_PERSISTENCE_ERROR is error
             # The holder still owns its operation and the lock.
-            assert raw._local.operation is operation
+            assert raw.current_operation() is operation
             assert raw.check(operation).task is asyncio.current_task()
     finally:
         loop.set_task_factory(previous)

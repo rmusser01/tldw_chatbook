@@ -48,8 +48,8 @@ async def test_actual_witness_disk_read_does_not_hold_storage_coordinator(permis
             return
         # No callable/facade is replaced. Stop the real installed function at
         # its native reader boundary, while its original source scope is live.
-        operation = raw._local.operation
-        state = raw._states[operation]
+        operation = raw.current_operation()
+        state = raw.operation_state(operation)
         assert state.source is permission and state.participant is not None
         captured.append(operation)
         entered.set()
@@ -110,8 +110,8 @@ async def test_native_parent_proof_cannot_return_revoked_custody(
             parent = parent.f_back
         if check is None or proof is None:
             return
-        operation = raw._local.operation
-        state = raw._states[operation]
+        operation = raw.current_operation()
+        state = raw.operation_state(operation)
         if (
             state.source is not permission
             or check.f_locals.get("operation") is not operation
@@ -237,7 +237,7 @@ async def test_maintenance_metadata_gates_do_not_reacquire_during_accepted_pause
     def update():
         with raw.scope(permission, "mcp_store", writing=True) as operation:
             operations.append(operation)
-            assert raw._states[operation].participant is participant
+            assert raw.operation_state(operation).participant is participant
             entered.set()
             assert release.wait(10)
             permission.set_kill_switch(True)
@@ -271,7 +271,7 @@ def test_retained_mcp_observation_rejects_real_lease_for_another_path(permission
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 
     with raw.scope(permission, "mcp_store", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         original = state.mcp_observation_lease
         sibling = state.mcp_canonical.with_name("different-canonical.json")
         other = storage.acquire_storage(sibling)
@@ -309,8 +309,8 @@ async def test_retained_observation_rechecks_source_after_actual_lease_validatio
             or frame.f_back.f_code is not observation_code
         ):
             return
-        operation = raw._local.operation
-        state = raw._states[operation]
+        operation = raw.current_operation()
+        state = raw.operation_state(operation)
         captured.append((operation, state, state.source, state.mcp_canonical))
         entered.set()
         assert release.wait(10)
@@ -322,7 +322,7 @@ async def test_retained_observation_rechecks_source_after_actual_lease_validatio
             try:
                 published.append(
                     raw.mcp_observation(
-                        permission, raw._states[operation].mcp_canonical
+                        permission, raw.operation_state(operation).mcp_canonical
                     )
                 )
             except RecoveryRequired as error:

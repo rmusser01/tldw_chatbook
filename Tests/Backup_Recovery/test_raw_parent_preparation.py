@@ -32,7 +32,7 @@ def _ancestor(frame, code):
 @contextmanager
 def _original_parent_work(operation, *, selected=None, after_component=None):
     """Observe original walk/check/component/close bodies, never replace them."""
-    state = raw._states[operation]
+    state = raw.operation_state(operation)
     walker_code = private._open_verified_parent.__code__
     body_code = getattr(
         private, "_walk_verified_parent", private._open_verified_parent
@@ -104,7 +104,7 @@ def test_original_parent_walk_checks_source_at_two_boundaries(
     selected = configured_source._get_effective_config_path()
     expected = selected.read_bytes()
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline_descriptors = set(state.descriptors)
         leases = tuple(state.leases)
         assert state.active and state.participant is not None and state.pins
@@ -178,7 +178,7 @@ def test_original_walk_refuses_drift_before_another_directory_or_return(
     with raw.scope(
         configured_source, route, writing=True, selected_read=target
     ) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline = set(state.descriptors)
         with monkeypatch.context() as patch:
 
@@ -246,7 +246,7 @@ def test_explicit_parent_callbacks_keep_original_walk_gates(
         {"_open": open_directory} if callback == "open" else {"_close": close_directory}
     )
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline = set(state.descriptors)
         with _original_parent_work(operation) as observed:
             parent, leaf = private._open_verified_parent(
@@ -277,7 +277,7 @@ def test_finite_directory_opener_refuses_foreign_copy_and_expired_use(
     selected = configured_source._get_effective_config_path()
     failures, captured = [], []
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline = set(state.descriptors)
 
         def attempt(_observed, actual, _walker, frame):
@@ -348,7 +348,7 @@ async def test_walk_uncertain_close_retains_actual_descriptors_and_leases(
     original_close = raw.os.close
     targets, attempts = [], []
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         pins, leases = dict(state.pins), tuple(state.leases)
 
         def fail_close(fd):
@@ -377,7 +377,7 @@ async def test_walk_uncertain_close_retains_actual_descriptors_and_leases(
                 raw.os.fstat(targets[0])
         else:
             raw.os.fstat(targets[0])
-    assert not state.active and raw._states[operation] is state
+    assert not state.active and raw.operation_state(operation) is state
     assert operation in storage._raw_operations
     assert state.descriptors and all(lease in storage._live_leases for lease in leases)
     pause = storage._begin_local_pause()
@@ -398,7 +398,7 @@ def test_final_parent_source_check_refuses_and_closes_completed_walk(
     code = private._walk_verified_parent.__code__
     returned, delivered = [], []
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline = set(state.descriptors)
         with monkeypatch.context() as patch:
             previous = sys.getprofile()
@@ -453,7 +453,7 @@ def test_changed_directory_open_default_preserves_original_callback(
         return private._native_open(*args, **kwargs)
 
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline = set(state.descriptors)
         with monkeypatch.context() as patch:
             patch.setitem(keywords, "_open", directory_open)
@@ -509,7 +509,7 @@ def test_transient_parent_substitution_refuses_and_retires_returned_descriptor(
     swapped = restored = False
     returned, final_checks, delivered, refusals = [], [], [], []
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline = set(state.descriptors)
         leases = tuple(state.leases)
         pin = state.pins[parent]
@@ -631,7 +631,7 @@ def test_unpinned_private_parent_keeps_original_walk_checks(configured_source, r
     try:
         assert stat.S_IMODE(raw.os.stat(directory).st_mode) == 0o700
         with raw.scope(configured_source, "config", writing=True) as operation:
-            state = raw._states[operation]
+            state = raw.operation_state(operation)
             baseline = set(state.descriptors)
             leases = tuple(state.leases)
             assert selected.parent in state.pins and directory not in state.pins
@@ -687,7 +687,7 @@ def test_original_returned_parent_descriptor_substitution_refuses_and_retires(
         )
         substitute_identity = raw.os.fstat(substitute)
         with raw.scope(configured_source, "config", writing=True) as operation:
-            state = raw._states[operation]
+            state = raw.operation_state(operation)
             baseline = set(state.descriptors)
             leases = tuple(state.leases)
             pin = state.pins[selected.parent]
@@ -797,7 +797,7 @@ def test_final_parent_identity_read_refuses_late_real_lease_revocation(
     fstat_code = getattr(fstat, "__code__", None)
     identity_reads, returned, revoked, delivered, refusals = [], [], [], [], []
     with raw.scope(configured_source, "config", writing=True) as operation:
-        state = raw._states[operation]
+        state = raw.operation_state(operation)
         baseline = set(state.descriptors)
         leases = tuple(state.leases)
         pin = state.pins[selected.parent]

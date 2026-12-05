@@ -573,7 +573,7 @@ async def test_repeated_readiness_cancellation_waits_for_actual_raw_native_retir
         if event == "return" and frame.f_code is code:
             returns += 1
             if returns == 2:
-                observed.append(raw._states[frame.f_locals["active"]])
+                observed.append(raw.operation_state(frame.f_locals["active"]))
                 entered.set()
                 assert release.wait(10)
 

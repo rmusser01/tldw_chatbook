@@ -9,11 +9,12 @@ import sys
 import threading
 import time
 import weakref
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
-from types import ModuleType
+from types import CodeType, ModuleType
 
 from tldw_chatbook.Utils.platform_files import os
 
@@ -79,6 +80,28 @@ class _TaskLocal(threading.local):
 
 
 _local = _TaskLocal()
+
+
+def current_operation() -> "_RawOperation | None":
+    """Return the raw operation open on this thread and asyncio task.
+
+    Discovery only: ``check`` still proves the operation's pid, thread and task.
+
+    Returns:
+        The operation ``scope`` made discoverable here, or None when there is none.
+    """
+    return getattr(_local, "operation", None)
+
+
+def set_current_operation(operation: "_RawOperation | None") -> None:
+    """Make ``operation`` this thread and task's discoverable raw operation.
+
+    The caller restores the value it replaced, as ``scope`` does.
+
+    Args:
+        operation: The operation to expose, or None to expose none.
+    """
+    _local.operation = operation
 
 
 class _RawParticipant:
@@ -462,6 +485,25 @@ class _State:
 
 
 _states = {}
+
+
+def operation_state(operation: _RawOperation) -> _State:
+    """Return the live state record of an issued raw operation.
+
+    This is the record itself, not a copy: a caller that marks it ``uncertain``
+    or adds a descriptor changes the operation. Readers that must agree with the
+    coordinator hold ``storage._lock`` around the call.
+
+    Args:
+        operation: An operation ``scope`` or ``service_file`` issued.
+
+    Returns:
+        The operation's state record.
+
+    Raises:
+        KeyError: The operation retired, or this module never issued it.
+    """
+    return _states[operation]
 
 
 def live_state(operation, path, writing):
@@ -1568,7 +1610,7 @@ def service_file(source, mode):
     return operation
 
 
-def _unlink(operation, path):
+def unlink(operation: _RawOperation, path: Path) -> None:
     """Delete only an admitted regular entry whose observed identity still holds."""
     state = check(operation, path, writing=True)
     path = lexical_path(path)
@@ -1773,8 +1815,16 @@ parent_walk_operation, check_directory_allocation = _bind_parent_walk_source(_PA
 del _bind_parent_walk_source
 
 
+# One witnessed body: (function, its code, its globals, its module,
+# (defaults, kwdefaults, kwdefault items, closure, closure cells with contents)).
+_GuardBody = tuple[
+    Callable[..., object], CodeType, dict[str, object], ModuleType, tuple[object, ...]
+]
+# (module attribute name, the callback bound there, its witnessed bodies).
+_ConsolePermissionLoadGuard = tuple[str, Callable[..., object], tuple[_GuardBody, ...]]
+
 # Definition-time provenance; no retained source authority.
-_CONSOLE_PERMISSION_LOAD_GUARDS = tuple(
+_CONSOLE_PERMISSION_LOAD_GUARDS: tuple[_ConsolePermissionLoadGuard, ...] = tuple(
     (
         name,
         callback,
@@ -1805,3 +1855,15 @@ _CONSOLE_PERMISSION_LOAD_GUARDS = tuple(
         ("check", check, (check,)),
     )
 )
+
+
+def console_permission_load_guards() -> tuple[_ConsolePermissionLoadGuard, ...]:
+    """Return the definition-time witnesses of ``scope`` and ``check``.
+
+    The Console's owned MCP permission load compares them before it trusts this
+    module (``MCP.permission_store``).
+
+    Returns:
+        One ``(name, callback, bodies)`` entry each for ``scope`` and ``check``.
+    """
+    return _CONSOLE_PERMISSION_LOAD_GUARDS

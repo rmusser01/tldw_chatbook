@@ -3048,10 +3048,10 @@ def _console_owned_load_current(source, captured) -> bool:
         or vars(package).get("raw_participants") is not raw
     ):
         return False
-    guards = getattr(raw, "_CONSOLE_PERMISSION_LOAD_GUARDS", None)
+    guards = getattr(raw, "console_permission_load_guards", None)
     if guards is None:
         return False
-    for name, callback, bodies in guards:
+    for name, callback, bodies in guards():
         if (
             vars(raw).get(name) is not callback
             or name == "scope"
@@ -3070,7 +3070,7 @@ def _console_owned_load_current(source, captured) -> bool:
     _, binding, selected, lock = captured
     if (
         binding is None
-        or mcp_sources._BINDINGS.get(source) is not binding
+        or mcp_sources.installed_binding(source) is not binding
         or binding.source_type is not type(source)
         or type(selected) is not type(binding.selected)  # native immutable Path metadata.
         or binding.selected != selected
@@ -3094,7 +3094,7 @@ def _capture_console_owned_load(source) -> tuple[Any, ...] | None:
     ):
         return None
     try:
-        binding = mcp_sources._BINDINGS.get(source)
+        binding = mcp_sources.installed_binding(source)
         if binding is None or type(source.path) is not type(binding.selected):  # custom path protocols retain ordinary calls.
             return None
         captured = (source, binding, source.path, source._path_lock)
@@ -3123,7 +3123,7 @@ def _load_in_owned_scope(source, operation, captured) -> dict[str, Any]:
         ):
             raise mcp_sources.bootstrap.RecoveryRequired("mcp_source_selection_changed")
         with storage._lock:
-            if getattr(raw._local, "operation", None) is not operation:
+            if raw.current_operation() is not operation:
                 raise mcp_sources.bootstrap.RecoveryRequired(
                     "raw_operation_provenance_invalid"
                 )

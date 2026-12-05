@@ -105,7 +105,7 @@ class _HistoryFlushObservation:
             key = (thread, id(frame))
             if code is self.file_body.__code__:
                 operation = frame.f_locals["operation"]
-                state = raw._states[operation]
+                state = raw.operation_state(operation)
                 if state.source is not self.history:
                     return
                 assert len(self.rows) < 4

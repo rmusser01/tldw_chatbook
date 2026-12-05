@@ -723,14 +723,14 @@ async def test_cache_observer_preserves_checked_display_for_real_import_orders(
 
             def render():
                 rendered.append(screen._provider_readiness_app_config())
-                enclosing.append(getattr(actual.raw._local, "operation", None))
+                enclosing.append(actual.raw.current_operation())
 
             with actual._actual_calls() as warm_calls:
                 for _ in range(6):
                     assert actual.ChatScreen._run_console_config_sync(screen, render)
 
             def nested_read():
-                before_nested.append(getattr(actual.raw._local, "operation", None))
+                before_nested.append(actual.raw.current_operation())
                 serialized.append(config.read_cli_config_serialized())
 
             with actual._actual_calls() as nested_calls:

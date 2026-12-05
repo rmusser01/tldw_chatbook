@@ -432,7 +432,7 @@ def _original_scope_acquisitions(source):
             and type(result) is raw._RawOperation
             and frame.f_locals.get("previous") is not result
         ):
-            state = raw._states[result]
+            state = raw.operation_state(result)
             assert state.active and state.pinned and state.participant is not None
             assert state.source is source and state.leases and state.pins
             assert all(lease in storage._live_leases for lease in state.leases)

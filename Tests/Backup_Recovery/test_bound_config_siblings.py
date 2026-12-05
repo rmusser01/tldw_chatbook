@@ -114,7 +114,7 @@ elif case=='foreign':
 else:
  other=selected.with_name('other.toml');other.write_bytes(selected.read_bytes());other.chmod(0o600)
  with raw.scope(source,route,writing=True) as operation:
-  state=raw._states[operation]
+  state=raw.operation_state(operation)
   participant=state.participant
   if case=='no_participant':state.participant=None
   try:
