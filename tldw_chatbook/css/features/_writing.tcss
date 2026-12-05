@@ -23,12 +23,12 @@ WritingScreen.-writing-quiet #writing-editor-column {
 }
 
 #writing-editor-shell.-measure-focused {
-    max-width: 82;
+    max-width: $ds-writing-measure-focused;
     width: $ds-width-fill;
 }
 
 #writing-editor-shell.-measure-wide {
-    max-width: 108;
+    max-width: $ds-writing-measure-wide;
     width: $ds-width-fill;
 }
 
@@ -229,35 +229,35 @@ WritingScreen.-agent-hidden #writing-agent-panel {
 }
 
 #writing-quick-jump-dialog {
-    width: 72;
+    width: $ds-writing-list-modal-width;
     max-width: $ds-percent-94;
-    height: 88%;
+    height: $ds-writing-modal-height;
     max-height: $ds-size-22;
 }
 
 #writing-metadata-dialog {
-    width: 68;
+    width: $ds-writing-metadata-modal-width;
     max-width: $ds-percent-94;
     max-height: $ds-percent-92;
     height: $ds-height-auto;
 }
 
 #writing-versions-dialog {
-    width: 72;
+    width: $ds-writing-list-modal-width;
     max-width: $ds-percent-94;
     height: $ds-percent-92;
     max-height: $ds-size-24;
 }
 
 #writing-trash-dialog {
-    width: 72;
+    width: $ds-writing-list-modal-width;
     max-width: $ds-percent-94;
-    height: 88%;
+    height: $ds-writing-modal-height;
     max-height: $ds-size-22;
 }
 
 #writing-name-dialog {
-    width: 56;
+    width: $ds-writing-name-modal-width;
     max-width: $ds-percent-92;
     height: $ds-height-auto;
 }

@@ -306,6 +306,13 @@ $ds-approval-decision-width: 28;
 
 $ds-approval-compact-body-height: 6;
 
+$ds-writing-measure-focused: 82;
+$ds-writing-measure-wide: 108;
+$ds-writing-list-modal-width: 72;
+$ds-writing-metadata-modal-width: 68;
+$ds-writing-name-modal-width: 56;
+$ds-writing-modal-height: 88%;
+
 
 .tldw-agentic-split-preamble-end { }
 

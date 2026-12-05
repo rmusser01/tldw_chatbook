@@ -97,10 +97,10 @@ def format_status_strip(
     segments = [mode_label, source_label, measure_label, save_label, words_text]
     if in_command_state:
         segments.append("[Command]")
+    if status_notice:
+        segments.append(status_notice)
     if fidelity_warning:
         segments.append(fidelity_warning)
-    elif status_notice:
-        segments.append(status_notice)
     return " | ".join(segments)
 
 
@@ -113,6 +113,15 @@ def compute_leader_capabilities(
     chapter_id: str | None,
 ) -> dict[str, bool]:
     """Compute feature availability flags for the Leader Popup and palette."""
+    if getattr(controller, "scope_service", None) is None:
+        return {
+            "new_project": False,
+            "new_manuscript": False,
+            "new_chapter": False,
+            "new_scene": False,
+            "versions": False,
+            "trash": False,
+        }
     has_project = bool(project_id)
     has_manuscript = bool(manuscript_id)
     has_chapter = bool(chapter_id)
