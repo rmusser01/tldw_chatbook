@@ -996,7 +996,7 @@
     },
     {
       "call_count": 55,
-      "diagnostic_digest": "844a856dd889bd9227d5",
+      "diagnostic_digest": "d82414b0c18db36f5f0c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Chatbooks/chatbook_creator.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5643,16 +5643,6 @@
           "method": "info",
           "path_expressions": [
             "configured_temp_dir"
-          ],
-          "scope": "ChatbookCreator.__init__",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "aee1aaacf0acb264",
-          "method": "warning",
-          "path_expressions": [
-            "configured_temp_dir",
-            "fallback_root"
           ],
           "scope": "ChatbookCreator.__init__",
           "status": "legacy_unreviewed"
