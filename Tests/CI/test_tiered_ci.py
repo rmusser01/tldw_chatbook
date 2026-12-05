@@ -3340,7 +3340,11 @@ def test_a_gate_file_with_an_untimed_entry_never_runs_this_way(tmp_path, monkeyp
         monkeypatch.setattr(policy, "GATED_BUDGET_SECONDS", budget)
         plan = policy.select_changes([("M", _STUDY)], root)
         assert _gated(plan) == {"Tests/UI/test_timed.py"}, budget
-        assert _gate_note(1, 4) in plan["reason"]
+        # The reason tells a stale recording from cost (TASK-45217 review 2).
+        assert (
+            f"{_gate_note(1, 4)}, 3 of them not yet timed in {policy.UI_DURATIONS};"
+            in plan["reason"]
+        )
 
 
 def test_a_gate_file_listed_by_node_runs_those_nodes_and_costs_their_sum(tmp_path):
@@ -3461,7 +3465,9 @@ def test_real_gate_importers_stay_within_the_budget_and_the_file_cap():
     timed = {
         entry
         for entry, row in rows["entries"].items()
-        if isinstance(row, dict) and isinstance(row.get("seconds"), (int, float))
+        if isinstance(row, dict)
+        and isinstance(row.get("seconds"), (int, float))
+        and not isinstance(row.get("seconds"), bool)  # as the selector reads it
     }
     for module in (
         "tldw_chatbook/app.py",

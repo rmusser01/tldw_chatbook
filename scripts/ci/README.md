@@ -123,7 +123,8 @@ Everything else runs light:
   left of 120 s (`GATED_BUDGET_SECONDS`) and of the 20-file cap, after
   everything above. A file listed in the census by node runs those nodes. With
   UI source in the change the UI lane runs the whole census instead, and
-  without a readable recording nothing is added. The reason says how many ran.
+  without a readable recording nothing is added. The reason says how many ran,
+  and how many of them are not yet timed.
   It is a sample: a file dearer than the budget or not yet timed (the
   recording is refreshed by hand), and a test that reaches the module only
   through another application module, are left to the nightly.

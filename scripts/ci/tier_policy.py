@@ -1061,10 +1061,14 @@ def select_changes(
                 more.append(queue)
             queues = more
         if gated:
-            notes.append(
+            note = (
                 f"ran {len(gated & set(own))} of {len(gated)} UI-gate files that import"
                 f" the changed application modules ({GATED_BUDGET_SECONDS} s budget)"
             )
+            untimed = sum(cost[f] == math.inf for f in gated)
+            if untimed:  # left out until the recording is refreshed, not for cost
+                note += f", {untimed} of them not yet timed in {UI_DURATIONS}"
+            notes.append(note)
     for e in samples:
         ran = sum(f in own for f in e["sample"])
         path, kind = e["path"], e["kind"]
