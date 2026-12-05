@@ -371,6 +371,20 @@ def _sync_character_context_presentation(
         sync_rail_visibility()
 
 
+def _sync_idle_draft_settings_summary(screen: Any) -> None:
+    """Use checked settings for the idle timer and replay a deferred summary."""
+    from .config_sync import replay_whole_console_sync, run_console_presentation_sync
+
+    if not screen.is_attached:
+        # A direct refresh before mount has no message pump for a projection worker.
+        if not (screen._closing or screen._closed):
+            screen._sync_console_settings_summary()
+        return
+    if not run_console_presentation_sync(screen, screen._sync_console_settings_summary):
+        # A control-bar-only replay would leave the draft summary stale.
+        replay_whole_console_sync(screen)
+
+
 def _displayed_console_composer_draft(screen: Any) -> str | None:
     """Return the draft from the Console composer receiving user input."""
     try:
@@ -3395,7 +3409,7 @@ def build_console_controllers(
     )
     screen._console_draft_spend_refresh = ConsoleDraftSpendRefresh(
         schedule_timer=lambda delay, callback: screen.set_timer(delay, callback),
-        sync_settings_summary=lambda: screen._sync_console_settings_summary(),
+        sync_settings_summary=partial(_sync_idle_draft_settings_summary, screen),
         sync_cost_chip=lambda: screen._sync_console_cost_chip(),
     )
 
