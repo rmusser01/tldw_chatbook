@@ -13649,8 +13649,14 @@ def test_paste_collapse_label_still_defaults_to_character_count():
     assert composer._display_draft_text() == "Pasted text | 10 characters | Ctrl+E expand"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_attachment_indicator_visibility_follows_label():
+    """On ConsoleDeckTray-mounted Console screens, bulk #console-clear-attachment
+    and the duplicate inline indicator stay retired/suppressed while per-item
+    attachments surface cleanly inside #console-deck-tray."""
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -13658,31 +13664,37 @@ async def test_attachment_indicator_visibility_follows_label():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
 
-        composer.set_pending_attachment_label("photo.png · 240 KB")
-        await pilot.pause()
+        assert list(composer.query("#console-clear-attachment")) == []
         indicator = console.query_one("#console-attachment-indicator", Static)
-        clear_button = console.query_one("#console-clear-attachment", Button)
-        assert "photo.png" in str(indicator.renderable)
-        assert indicator.styles.display != "none"
-        assert clear_button.styles.display != "none"
 
-        composer.set_pending_attachment_label(None)
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session()
+        att = _staged_image_attachment()
+        store.set_pending_attachment(session.id, att)
+        await _sync_console_control_bar_now(console)
+        await pilot.pause()
+
+        assert str(indicator.renderable) == ""
+        assert composer._pending_attachment_label == att.label
+        assert indicator.styles.display == "none"
+        assert tray.display is True
+        assert any("photo.png" in it.summary_full for it in tray.state.items)
+
+        store.clear_pending_attachments(session.id)
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
         assert indicator.styles.display == "none"
-        assert clear_button.styles.display == "none"
+        assert tray.display is False
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_staged_attachment_count_stays_visible_after_attach_moved_to_the_menu():
-    """TASK-380's guarantee, re-homed: the staged count stays legible.
+    """TASK-380's guarantee via ADR-375 ConsoleDeckTray: each staged file and count stays visible."""
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
 
-    The original test pinned it on the Attach button's own label/tooltip
-    ("Attach +", "2 of 5"). Attach now lives in the composer's ☰ menu, so
-    the count reads off the indicator beside the row -- which is where a
-    user looks for it anyway -- and off the ✕ control that acts on it.
-    TASK-380's actual defect (staging morphing a CONTROL into an "attached
-    OK" status glyph) cannot recur for a control that is no longer there."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -13690,21 +13702,33 @@ async def test_staged_attachment_count_stays_visible_after_attach_moved_to_the_m
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         assert not console.query("#console-attach-context")
-        clear_button = console.query_one("#console-clear-attachment", Button)
+        assert not composer.query("#console-clear-attachment")
         indicator = console.query_one("#console-attachment-indicator", Static)
 
-        composer.set_pending_attachment_label("2 files", count=2, total=5)
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session()
+        att1 = _staged_image_attachment()
+        att2 = _staged_image_attachment()
+        from dataclasses import replace as dc_replace
+        att2 = dc_replace(att2, attachment_id="img-2", display_name="diagram.png")
+        store.add_pending_attachment(session.id, att1)
+        store.add_pending_attachment(session.id, att2)
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
-        # The count is on the indicator, and the control that acts on it.
-        assert "2 files" in str(indicator.renderable)
-        assert clear_button.styles.display == "block"
-        assert "2 pending attachments" in str(clear_button.tooltip)
 
-        composer.set_pending_attachment_label("photo.png · 240 B", count=1, total=5)
+        assert indicator.styles.display == "none"
+        assert composer._pending_attachment_label == "2 files"
+        assert tray.display is True
+        assert any("diagram.png" in it.summary_full for it in tray.state.items)
+
+        store.consume_pending_attachment(session.id, att2.attachment_id)
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
-        assert "photo.png" in str(indicator.renderable)
-        assert str(clear_button.tooltip) == "Remove the pending attachment."
+        assert composer._pending_attachment_label == att1.label
+        assert any("photo.png" in it.summary_full for it in tray.state.items)
+        assert len(tray.query(".console-deck-tray-action")) >= 1
 
 
 @pytest.mark.asyncio
@@ -14494,6 +14518,7 @@ def test_restore_generation_metadata_survives_stale_session_key_in_payload():
     assert len(restored[0].generation_metadata) == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_clear_attachment_button_resyncs_composer_blocked_state(monkeypatch):
     """Verify clicking Clear on a staged image resyncs the composer's blocked visuals.
@@ -14527,7 +14552,7 @@ async def test_clear_attachment_button_resyncs_composer_blocked_state(monkeypatc
         assert composer._send_blocked is True
         assert send_button.tooltip and "can't accept images" in send_button.tooltip
 
-        await pilot.click("#console-clear-attachment")
+        await pilot.click("#console-attachment-block-remove")
         await pilot.pause()
 
         assert store.pending_attachment(session.id) is None

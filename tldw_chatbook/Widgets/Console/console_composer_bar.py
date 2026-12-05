@@ -417,8 +417,8 @@ MIC_SEND_GAP = 2
 #: instead of three over, and the draft keeps its 32-cell floor.
 BASE_ACTIONS_WIDTH = 6 + MIC_SEND_GAP + 11 + 6
 
-#: Width while an attachment is staged, adding the ✕ clear control (4).
-ATTACHMENT_ACTIONS_WIDTH = BASE_ACTIONS_WIDTH + 4
+#: Retired #console-clear-attachment width helper kept aliased at BASE_ACTIONS_WIDTH (ADR-375).
+ATTACHMENT_ACTIONS_WIDTH = BASE_ACTIONS_WIDTH
 
 #: TASK-33625.1: Redirect's cells ("Redirect" + button padding). TASK-28227
 #: showed Redirect beside Stop without adding it to the budget above, so the
@@ -1026,6 +1026,17 @@ class ConsoleComposerBar(Horizontal):
         actions.styles.min_width = width
         actions.styles.max_width = width
 
+    def _deck_tray_owns_attachments(self) -> bool:
+        """Return True when a mounted `#console-deck-tray` renders attachment chips."""
+        try:
+            screen = self.screen
+        except Exception:
+            return False
+        try:
+            return bool(screen.query("#console-deck-tray"))
+        except Exception:
+            return False
+
     def _actions_row_width(
         self,
         *,
@@ -1037,17 +1048,15 @@ class ConsoleComposerBar(Horizontal):
         Stop's cells are always part of ``BASE_ACTIONS_WIDTH`` (budgeted even
         while hidden). TASK-33625.1: Redirect's are added wherever the row
         reserves them -- also at rest, exactly like Stop's, so a run starting
-        or ending never shifts Send or Dictate.
+        or ending never shifts Send or Dictate. Bulk ``#console-clear-attachment``
+        retired under ADR-375 (per-file removal lives in ``#console-deck-tray``).
         """
-
-        if attachment_visible is None:
-            attachment_visible = self._pending_attachment_label is not None
+        del attachment_visible  # bulk ✕ control retired from #console-composer-actions
         if redirect_budgeted is None:
             redirect_budgeted = self._redirect_budgeted
         return (
             BASE_ACTIONS_WIDTH
             + (self._send_button_width - 6)
-            + (4 if attachment_visible else 0)
             + (REDIRECT_ACTION_WIDTH if redirect_budgeted else 0)
         )
 
@@ -1235,7 +1244,7 @@ class ConsoleComposerBar(Horizontal):
             self._sync_raw_cli_state()
             self._sync_current_action_state()
 
-    def _sync_raw_cli_state(self) -> None:
+    def _sync_raw_cli_state(self, *, _from_action_sync: bool = False) -> None:
         """Project trusted raw mode into one persistent, text-labeled danger state."""
         active = self._raw_cli_prefix_typed and self.draft_text().startswith("! ")
         if self._raw_cli_prefix_typed and not active:
@@ -1245,17 +1254,17 @@ class ConsoleComposerBar(Horizontal):
         label = self._raw_cli_status_label() if active else ""
         show_raw, _show_att, _att_cap = self._inline_advisory_caps(
             active_raw_label=label,
-            has_attachment=self._pending_attachment_label is not None,
+            has_attachment=(
+                self._pending_attachment_label is not None
+                and not self._deck_tray_owns_attachments()
+            ),
         )
         previous_collapsed = self._raw_cli_inline_collapsed
         self._raw_cli_inline_collapsed = bool(active and not show_raw)
         render_key = (label, show_raw)
-        # task-24453: `active` is False for every keystroke that is not part of
-        # a raw-CLI draft, which is nearly all of them. The status row's
-        # content and geometry below are a pure function of it and row width,
-        # so re-asserting them per keypress only bought a `Static.update` and
-        # four style writes on an already-hidden row.
         if render_key == self._raw_cli_status_visible:
+            if previous_collapsed != self._raw_cli_inline_collapsed and not _from_action_sync:
+                self._sync_current_action_state()
             return
         try:
             status = self.query_one("#console-raw-cli-status", Static)
@@ -1277,7 +1286,7 @@ class ConsoleComposerBar(Horizontal):
         if self._pending_attachment_label is not None:
             att_label, att_count, att_total = self._last_attachment_args
             self.set_pending_attachment_label(att_label, count=att_count, total=att_total)
-        if previous_collapsed != self._raw_cli_inline_collapsed:
+        if previous_collapsed != self._raw_cli_inline_collapsed and not _from_action_sync:
             self._sync_current_action_state()
 
     def _canonical_draft_text(self) -> str:
@@ -2776,6 +2785,8 @@ class ConsoleComposerBar(Horizontal):
             self.focus_draft_from(stop_button)
         if redirect_button is not None and not redirect_visible:
             self.focus_draft_from(redirect_button)
+        if self._raw_cli_prefix_typed:
+            self._sync_raw_cli_state(_from_action_sync=True)
 
         # Attach and Save Chatbook no longer live in this row -- their
         # enabled/disabled presentation (including the temporary-chat block
@@ -6670,10 +6681,10 @@ class ConsoleComposerBar(Horizontal):
         self._sync_collapsed_presentation()
         try:
             indicator = self.query_one("#console-attachment-indicator", Static)
-            clear_button = self.query_one("#console-clear-attachment", Button)
             actions = self.query_one("#console-composer-actions", Horizontal)
         except NoMatches:
             return
+        deck_owned = self._deck_tray_owns_attachments()
         raw_active_label = (
             self._raw_cli_status_label()
             if (self._raw_cli_prefix_typed and self.draft_text().startswith("! "))
@@ -6681,15 +6692,16 @@ class ConsoleComposerBar(Horizontal):
         )
         _show_raw, show_att, att_max_width = self._inline_advisory_caps(
             active_raw_label=raw_active_label,
-            has_attachment=normalized is not None,
+            has_attachment=(normalized is not None and not deck_owned),
         )
         effective_show_att = bool(
-            normalized and show_att and not self._voice_full_width_preparing
+            normalized and show_att and not deck_owned and not self._voice_full_width_preparing
         )
         effective_max_width = att_max_width if effective_show_att else 0
         render_key = (
-            normalized,
-            count,
+            normalized if not deck_owned else None,
+            count if not deck_owned else 0,
+            deck_owned,
             self._voice_full_width_preparing,
             effective_show_att,
             effective_max_width,
@@ -6697,15 +6709,11 @@ class ConsoleComposerBar(Horizontal):
         if render_key == self._attachment_render_key:
             return
         self._attachment_render_key = render_key
-        # The Attach button moved into the composer Menu, so the count-aware
-        # "Attach +" relabel it used to carry moved with it -- the staged
-        # count now reads off the indicator beside this row, which is where
-        # a user looks for it anyway. ✕ stays: it is the only control that
-        # is meaningless until something is staged, so it costs nothing at
-        # rest and burying it would hide the way to undo a visible thing.
-        # TASK-33620.15.7: every 0.2 s run tick re-applies this label; an
-        # unchanged one must not request a whole-screen reflow.
-        text = escape(resolve_glyph_text(f"📎 {normalized}")) if normalized else ""
+        text = (
+            escape(resolve_glyph_text(f"📎 {normalized}"))
+            if (normalized and not deck_owned)
+            else ""
+        )
         if indicator.content != text:
             indicator.update(text)
         if effective_show_att:
@@ -6717,27 +6725,7 @@ class ConsoleComposerBar(Horizontal):
             _swap_size_class(indicator, "w-", "w-0")
             indicator.styles.max_width = 0
 
-        if normalized:
-            clear_button.styles.display = (
-                "none" if self._voice_full_width_preparing else "block"
-            )
-            self._set_actions_row_width(
-                actions,
-                self._actions_row_width(
-                    attachment_visible=not self._voice_full_width_preparing
-                ),
-            )
-            # CN-04 (TASK-2154.13): one phrase with the compose-time tooltip
-            # ("Remove the pending attachment."), not a second "Clear" verb.
-            if count > 1:
-                clear_button.tooltip = f"Remove all {count} pending attachments."
-            else:
-                clear_button.tooltip = "Remove the pending attachment."
-        else:
-            clear_button.styles.display = "none"
-            self._set_actions_row_width(
-                actions, self._actions_row_width(attachment_visible=False)
-            )
+        self._set_actions_row_width(actions, self._actions_row_width())
         if self._voice_full_width_preparing:
             self._sync_full_width_voice_presentation(True)
         elif prev_has_attachment != (normalized is not None) and self._raw_cli_prefix_typed:
@@ -7098,25 +7086,6 @@ class ConsoleComposerBar(Horizontal):
                 stop_button.styles.line_pad = 0
                 stop_button.styles.display = "none"
                 yield stop_button
-                # Attach and Save Chatbook moved into the composer Menu: this
-                # row is width-bounded, so every always-present button here is
-                # space the draft never gets back. What remains is Send,
-                # Dictate, and the two CONDITIONAL controls (Stop while a run
-                # is active, ✕ while an attachment is staged) -- those cost
-                # nothing at rest, are time-critical when shown, and sit
-                # AFTER Dictate in Stop's budgeted slot so toggling them never
-                # shifts Send or Dictate.
-                clear_attachment = self._bounded_button(
-                    resolve_glyph("✕"),
-                    width=4,
-                    id="console-clear-attachment",
-                    classes=(
-                        "destination-action-button console-clear-attachment-button"
-                    ),
-                    tooltip="Remove the pending attachment.",
-                )
-                clear_attachment.styles.display = "none"
-                yield clear_attachment
 
         collapsed = Horizontal(
             id="console-composer-collapsed",

@@ -205,12 +205,13 @@ def test_attach_and_save_chatbook_left_the_action_row_for_the_menu():
     source = inspect.getsource(console_composer_bar.ConsoleComposerBar.compose)
     assert 'id="console-attach-context"' not in source
     assert 'id="console-save-chatbook"' not in source
-    # The controls that stay: Send and Mic always, plus the two conditional
-    # ones whose whole point is that they appear only when actionable.
+    # The controls that stay: Send and Mic always, plus the conditional Stop
+    # button whose whole point is that it appears only when actionable.
+    # Bulk #console-clear-attachment retired in favor of per-item ConsoleDeckTray chips.
     assert 'id="console-send-message"' in source
     assert 'id="console-dictation"' in source
     assert 'id="console-stop-generation"' in source
-    assert 'id="console-clear-attachment"' in source
+    assert 'id="console-clear-attachment"' not in source
 
 
 @pytest.mark.unit

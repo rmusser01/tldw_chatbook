@@ -39,6 +39,7 @@ from tldw_chatbook.Chat.console_display_state import (
 from tldw_chatbook.Chat.console_prompt_queue import MAX_CONSOLE_QUEUE_ENTRIES
 
 DEFAULT_QUEUE_CAP = MAX_CONSOLE_QUEUE_ENTRIES
+RAW_CLI_NARROW_PROMOTE_COLS = 110
 
 SEND_READY_TOOLTIP = "Send the active Console session draft."
 SEND_EMPTY_TOOLTIP = "Type a message to send."
@@ -714,7 +715,7 @@ def compute_inline_advisory_caps(
         return False, False, 0
 
     show_raw = False
-    if active_raw_label:
+    if active_raw_label and row_width >= RAW_CLI_NARROW_PROMOTE_COLS:
         raw_needed = cell_len(active_raw_label) + 2
         if raw_needed <= remaining:
             show_raw = True

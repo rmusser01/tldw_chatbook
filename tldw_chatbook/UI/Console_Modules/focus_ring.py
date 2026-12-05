@@ -23,6 +23,7 @@ _NON_FOCUSABLE_CONTAINER_IDS = frozenset(
         "console-transcript-surface",
         "console-right-rail",
         "console-inspector-rail-handle",
+        "console-deck-tray",
         "console-staged-evidence-strip",
         "console-dispatch-recovery",
         "console-prompt-queue",

@@ -145,9 +145,9 @@ async def test_restored_recovery_can_discard_after_refusal(
             composer.load_draft("next message")
             console._sync_console_composer_action_state(can_save_chatbook=False)
             await pilot.pause()
-            region = console.query_one(
-                "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-            )
+            from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+            region = console.query_one("#console-deck-tray", ConsoleDeckTray)
             assert region.display is True
             assert composer.query_one("#console-send-message", Button).disabled
             before = store.dispatch_recovery_for_session(session_id)

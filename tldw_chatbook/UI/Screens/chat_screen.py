@@ -137,7 +137,7 @@ from ..Console_Modules.agent import (
     CONSOLE_AGENT_FLEET_SECTION_ID,
     apply_console_agent_status_state,
 )
-from ..Console_Modules.prompt_queue import ConsolePromptQueueRegion
+from ..Console_Modules.deck_tray import AttachmentUndoSlot
 from ..Console_Modules.realtime import CONSOLE_REALTIME_CHIP_MESSAGES
 from ..Console_Modules.review_selection import (
     ConsoleTurnUndoAmbiguousError,
@@ -145,7 +145,6 @@ from ..Console_Modules.review_selection import (
     run_console_turn_undo,
     prepare_console_turn_undo,
 )
-from ..Console_Modules.dispatch_recovery import ConsoleDispatchRecoveryRegion
 from ..Console_Modules.left_rail import (
     CONSOLE_DISCARD_DEFAULT_RETRY_ID,
     CONSOLE_DISMISS_DEFAULT_REFRESH_ID,
@@ -556,7 +555,6 @@ from ...Widgets.Console import (
     ConsoleSessionSurface,
     ConsoleSetupModal,
     ConsoleStagedContextTray,
-    ConsoleStagedEvidenceStrip,
     ConsoleTranscript,
     ConsoleWorkspaceContextTray,
     ConsoleWorkspaceTree,
@@ -568,6 +566,18 @@ from ...Widgets.Console import (
     WorkspaceTreeRetryRequested,
     WorkspaceTreeStarRequested,
     WorkspaceTreeWorkspaceSelected,
+)
+from ...Widgets.Console.console_deck_tray import (
+    ConsoleDeckTray,
+    collapse_expanded_deck_tray_on_escape,
+    focused_in_console_deck_tray,
+    handle_console_deck_tray_event,
+    initial_deck_tray_state_for_compose,
+    sync_console_deck_tray,
+    sync_console_deck_tray_if_raw_cli_changed,
+    toggle_console_deck_tray,
+    undo_deck_attachment_if_fresh,
+    undo_last_deck_attachment,
 )
 from ...Widgets.Console.console_transcript import (
     derive_console_memory_banner_presentation,
@@ -929,10 +939,7 @@ CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
     ("console-transcript-region",),
     ("console-inspector-rail-handle", "console-right-rail"),
     (
-        "console-staged-evidence-strip",
-        "console-dispatch-recovery",
-        "console-prompt-queue",
-        "console-attachment-block",
+        "console-deck-tray",
         "console-status-chips",
         "console-native-composer",
     ),
@@ -944,6 +951,7 @@ CONSOLE_FOCUS_PANE_FOR_WIDGET = {
     "console-control-bar": "console-top-bar",
     "console-native-tab-strip": "console-top-bar",
     "console-transcript-region": "console-transcript-surface",
+    "console-deck-tray": "console-native-composer",
     "console-staged-evidence-strip": "console-native-composer",
     "console-dispatch-recovery": "console-native-composer",
     "console-prompt-queue": "console-native-composer",
@@ -1742,6 +1750,7 @@ class ChatScreen(BaseAppScreen):
         # swallowed by the focused transcript's own bindings, so it rides
         # the alt chord like its sibling.
         Binding("alt+c", "toggle_console_context_rail", "Context", show=True),
+        Binding("alt+d", "toggle_console_deck_tray", "Deck tray", show=False),
         Binding("alt+v", "paste_clipboard_image", "Paste image", show=True),
         # ctrl+shift+h, not alt+h: on macOS terminals "alt" is the Option
         # key, which types a composed character (˙) unless the profile
@@ -1845,6 +1854,10 @@ class ChatScreen(BaseAppScreen):
     async def action_stop_console_run(self) -> None:
         """Stop this tab's run: the stop key, palette and /stop (TASK-33625.1)."""
         await run_controls.stop_this_tab_run(self)
+
+    def action_toggle_console_deck_tray(self) -> None:
+        """Toggle expanded mode on `#console-deck-tray` (Alt+D & palette)."""
+        toggle_console_deck_tray(self)
 
     def action_abandon_console_tool_call(self) -> None:
         """task-31386: the activity line's "abandon call" click.
@@ -5838,6 +5851,8 @@ class ChatScreen(BaseAppScreen):
             return
         if self._dismiss_console_conversation_action_menus():
             return
+        if collapse_expanded_deck_tray_on_escape(self):
+            return
         if self._console_terminal_open:  # TASK-33622.5: composer collapsed
             self._focus_open_console_terminal()
             return
@@ -9282,11 +9297,11 @@ class ChatScreen(BaseAppScreen):
         return console_sent_source_count(launch, result)
 
     def _clear_console_evidence_sent_notice(self) -> None:
-        """Drop the last send's source receipt and refresh only the strip."""
+        """Drop the last send's source receipt and refresh only the tray."""
         if self._console_evidence_sent_notice is None:
             return
         self._console_evidence_sent_notice = None
-        self._sync_console_staged_evidence_strip()
+        sync_console_deck_tray(self)
 
     def _sync_console_chat_core_state(self) -> ConsoleProviderSelection:
         """Push current workspace/provider selection into native Console services."""
@@ -14355,7 +14370,7 @@ class ChatScreen(BaseAppScreen):
         if not self._console_live_work_card_swap_scheduled:
             self._console_live_work_card_swap_scheduled = True
             self.call_later(self._apply_console_live_work_card_swap)
-        self._sync_console_staged_evidence_strip()
+        sync_console_deck_tray(self)
         self._sync_console_staged_context_tray()
         self._request_console_control_bar_sync()
         self._sync_console_workspace_context()
@@ -14370,42 +14385,14 @@ class ChatScreen(BaseAppScreen):
         """Build the composer-level staged-evidence strip state."""
         return build_console_staged_evidence_strip_state(pending_launch)
 
-    def _sync_console_staged_evidence_strip(self) -> None:
-        """Refresh the mounted staged-evidence strip from the launch context."""
-        try:
-            strip = self.query_one(
-                "#console-staged-evidence-strip", ConsoleStagedEvidenceStrip
-            )
-        except QueryError:
-            return
-        strip.sync_state(
-            self._build_console_staged_evidence_strip_state(
-                self._pending_console_launch_context
-            )
-        )
-
-    @on(Button.Pressed, "#console-unstage-evidence")
-    def handle_console_unstage_evidence(self, event: Button.Pressed) -> None:
-        """Drop the whole staged live-work context from the main surface.
-
-        One button clears the entire launch (not per-reference): the bundle
-        is staged, prompted, and captured as ONE unit, so a partial un-stage
-        would advertise a granularity the send path does not have.
-        """
+    @on(ConsoleDeckTray.DeckActionRequested)
+    @on(ConsoleDeckTray.DeckChipRemoveRequested)
+    @on(ConsoleDeckTray.DeckExpandToggled)
+    @on(ConsoleDeckTray.DeckActiveItemChanged)
+    async def _handle_console_deck_tray_message(self, event: Message) -> None:
+        """Delegate Command Deck tray events to the deck tray controller."""
         event.stop()
-        if self._pending_console_launch_context is None:
-            # Nothing is staged, so the strip is stale (a redraw that never
-            # reached this view): heal every staged-evidence surface, not
-            # only the strip (M4; TASK-33620.7), instead of a silent no-op.
-            if not self._sync_console_pending_launch_surfaces():
-                self.refresh(recompose=True)
-            return
-        self._pending_console_launch_context = None
-        self._pending_console_launch_auto_open_inspector = False
-        self._console_evidence_sent_notice = None
-        if not self._sync_console_pending_launch_surfaces():
-            self.refresh(recompose=True)
-        self.notify("Staged evidence cleared")
+        await handle_console_deck_tray_event(self, event)
 
     async def _apply_console_live_work_card_swap(self) -> None:
         """Swap the inspector-rail live-work card to match the launch context.
@@ -15031,45 +15018,13 @@ class ChatScreen(BaseAppScreen):
                 id="console-status-chips",
                 classes="ds-panel",
             )
-            # RAG-40: staged evidence belongs on the MAIN surface -- not only
-            # in an Inspector rail the staging path never opens. task-17661:
-            # ALL transient strips (staged evidence, prompt queue) sit at the
-            # TOP of the control deck, above the status line, so the area
-            # around the composer stays visually quiet.
-            yield ConsoleStagedEvidenceStrip(
-                self._build_console_staged_evidence_strip_state(pending_launch),
-                id="console-staged-evidence-strip",
+            # ADR-375 (F-01, F-02, F-03, F-14): replace the 4 competing deck strips
+            # with the single priority-multiplexed Layer 1 ConsoleDeckTray.
+            yield ConsoleDeckTray(
+                initial_deck_tray_state_for_compose(self, pending_launch),
+                id="console-deck-tray",
                 classes="ds-panel",
             )
-            store = self._console_chat_store
-            recovery = None
-            if store is not None and store.active_session_id is not None:
-                recovery = store.dispatch_recovery_for_presentation(
-                    store.active_session_id
-                )
-            yield ConsoleDispatchRecoveryRegion(
-                recovery,
-                session_id=(store.active_session_id if store is not None else ""),
-                id="console-dispatch-recovery",
-                classes="ds-panel",
-                on_action=self._dispatch_console_recovery_action,
-            )
-            yield ConsolePromptQueueRegion(
-                id="console-prompt-queue",
-                on_manage_requested=self._open_console_prompt_queue,
-                on_primary_requested=(
-                    lambda session_id, revision, action: self.app.run_worker(
-                        self._prompt_queue.handle_primary_intent(
-                            session_id,
-                            action=action,
-                            expected_revision=revision,
-                        ),
-                        # TASK-33621.19: never exclusive -- Pause must not kill a Resume's drain.
-                        group="console-prompt-queue-shelf",
-                    )
-                ),
-            )
-            yield run_controls.attachment_block_strip()  # TASK-33620.2
             if status_chips_position == STATUS_CHIPS_POSITION_ABOVE:
                 yield status_chips
             composer = ConsoleComposerBar(
@@ -19395,6 +19350,7 @@ class ChatScreen(BaseAppScreen):
                 )
             )
         )
+        sync_console_deck_tray_if_raw_cli_changed(self)
 
     @on(Button.Pressed, "#console-composer-collapse")
     def handle_console_composer_collapse(self, event: Button.Pressed) -> None:
@@ -19690,27 +19646,6 @@ class ChatScreen(BaseAppScreen):
             self.app_instance.notify(
                 f"{escape_markup(attachment.display_name)} attached"
             )
-        self._sync_console_control_bar()
-
-    @on(Button.Pressed, "#console-clear-attachment, #console-attachment-block-remove")
-    def handle_console_clear_attachment(self, event: Button.Pressed) -> None:
-        """Remove the pending native Console attachment."""
-        event.stop()
-        store = self._ensure_console_chat_store()
-        had_pending_attachment = False
-        if store.active_session_id is not None:
-            try:
-                had_pending_attachment = (
-                    store.pending_attachment(store.active_session_id) is not None
-                )
-                store.clear_pending_attachment(store.active_session_id)
-            except KeyError:
-                had_pending_attachment = False
-        composer = self._console_composer_or_none()
-        if composer is not None:
-            composer.set_pending_attachment_label(None)
-        if had_pending_attachment:
-            self.app_instance.notify("Attachment cleared")
         self._sync_console_control_bar()
 
     @on(Button.Pressed, "#console-save-chatbook")
@@ -21084,6 +21019,11 @@ class ChatScreen(BaseAppScreen):
     #: hand-built-fixture reason as its neighbors; assignment always lands
     #: on the instance, so screens never share a cache.
     _console_suggestion_usage_cache: tuple[int, dict[str, int]] | None = None
+    _console_deck_tray_active_item_id: str | None = None
+    _console_deck_tray_top_priority: int | None = None
+    _console_deck_tray_expanded: bool = False
+    _console_deck_undo_slot: AttachmentUndoSlot | None = None
+    _last_deck_raw_cli_banner: Any = None
 
     def _sync_console_command_popup(self) -> None:
         """Show/hide the slash-command popup from the current composer draft.
@@ -21226,6 +21166,7 @@ class ChatScreen(BaseAppScreen):
         # re-sync so the Chats list re-fills its share of the new space.
         # The sync's own state-equality guard makes no-op resizes cheap.
         self._sync_console_workspace_context()
+        sync_console_deck_tray_if_raw_cli_changed(self)
 
     def _persist_console_composer_draft_after_history_navigation(
         self, composer: ConsoleComposerBar
@@ -21266,8 +21207,11 @@ class ChatScreen(BaseAppScreen):
         """
         if not self._session._console_composer_history_session_synced():
             return
+        if undo_deck_attachment_if_fresh(self):
+            return
         composer = self._console_composer_or_none()
         if composer is None or not composer.undo():
+            undo_last_deck_attachment(self)
             return
         self._persist_console_composer_draft_after_history_navigation(composer)
 
@@ -21395,30 +21339,10 @@ class ChatScreen(BaseAppScreen):
                 send_blocked = (
                     not queue_presentation.send_enabled or dispatch_recovery_blocked
                 )
-                try:
-                    queue_region = self.query_one(
-                        "#console-prompt-queue", ConsolePromptQueueRegion
-                    )
-                except QueryError:
-                    pass
-                else:
-                    queue_region.sync_presentation(active_id, queue_presentation)
                 composer.sync_prompt_queue_state(
                     count=queue_presentation.count,
                     paused=queue_presentation.paused,
                 )
-                try:
-                    recovery_region = self.query_one(
-                        "#console-dispatch-recovery",
-                        ConsoleDispatchRecoveryRegion,
-                    )
-                except QueryError:
-                    pass
-                else:
-                    recovery_region.sync_recovery(
-                        active_id,
-                        controller.store.dispatch_recovery_for_presentation(active_id),
-                    )
         # task-3401.5: an in-flight video generation shows the same Stop
         # affordance (it sets the adapter's cooperative cancel event).
         store_for_videogen = self._console_chat_store
@@ -21523,6 +21447,11 @@ class ChatScreen(BaseAppScreen):
             attachment_label,
             count=len(pendings),
             total=MAX_PENDING_ATTACHMENTS,
+        )
+        sync_console_deck_tray(
+            self,
+            queue_presentation=queue_presentation,
+            attachment_block=attachment_block,
         )
 
     def _focus_console_composer_if_needed(self, *, force: bool = False) -> None:
@@ -21846,6 +21775,11 @@ class ChatScreen(BaseAppScreen):
             event.prevent_default()
             return
         focused = self.focused
+        if event.key == "ctrl+z" and focused_in_console_deck_tray(self, focused):
+            if undo_last_deck_attachment(self):
+                event.stop()
+                event.prevent_default()
+                return
         if (
             event.key == "m"
             and isinstance(focused, Button)
@@ -22045,6 +21979,7 @@ class ChatScreen(BaseAppScreen):
         """
         event.stop()
         self._sync_console_workbench_actions_from_draft()
+        sync_console_deck_tray_if_raw_cli_changed(self)
         if event.is_insertion:
             self._dismiss_console_guidance()
 

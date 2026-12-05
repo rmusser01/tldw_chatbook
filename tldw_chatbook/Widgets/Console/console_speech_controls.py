@@ -551,14 +551,22 @@ def sync_full_width_composer_voice_presentation(
         attachment_indicator = self.query_one(
             "#console-attachment-indicator", _owner.Static
         )
-        clear_attachment = self.query_one("#console-clear-attachment", _owner.Button)
         actions = self.query_one("#console-composer-actions", _owner.Horizontal)
     except _owner.NoMatches:
         return
 
     for control in controls:
         control.styles.display = "none" if active else "block"
-    attachment_visible = not active and self._pending_attachment_label is not None
+    deck_owned = (
+        self._deck_tray_owns_attachments()
+        if hasattr(self, "_deck_tray_owns_attachments")
+        else False
+    )
+    attachment_visible = (
+        not active
+        and self._pending_attachment_label is not None
+        and not deck_owned
+    )
     raw_active_label = ""
     if (
         not active
@@ -579,10 +587,9 @@ def sync_full_width_composer_voice_presentation(
         attachment_indicator, "w-", "w-auto" if (attachment_visible and show_att) else "w-0"
     )
     attachment_indicator.styles.max_width = att_cap
-    clear_attachment.styles.display = "block" if attachment_visible else "none"
     self._set_actions_row_width(
         actions,
-        self._actions_row_width(attachment_visible=attachment_visible),
+        self._actions_row_width(),
     )
     if not active and hasattr(self, "_sync_raw_cli_state"):
         self._sync_raw_cli_state()

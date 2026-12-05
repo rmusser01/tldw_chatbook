@@ -637,12 +637,16 @@ async def test_narrow_80x24_raw_cli_and_long_attachment_protect_draft_floor_and_
         assert raw_status.display is True
         assert "RAW CLI · HOST ACCESS" in str(raw_status.renderable)
 
-        # Clearing raw draft with attachment staged at 120x40 restores inline attachment badge.
+        # Clearing raw draft with attachment staged at 120x40 leaves attachment owned by ConsoleDeckTray.
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
         composer.load_draft("ordinary draft")
         assert store.add_pending_attachment(session_id, attachment)
         await console._sync_native_console_chat_ui()
         await pilot.pause(0.1)
-        assert att_indicator.display is True
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        assert tray.display is True
+        assert not att_indicator.display
 
 
 def test_resolve_placeholder_color_guards_malformed_auto_tokens() -> None:

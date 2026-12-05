@@ -146,13 +146,15 @@ async def test_a_queued_send_over_the_ask_trigger_returns_to_the_queue_not_faile
             assert "/compact" in refusal
             frame = _frame(host)
             assert "waiting for dispatch" not in frame
-            summary = console.query_one("#console-prompt-queue-summary", Static)
+            summary = None
             for _ in range(50):
-                if "Start refused" in str(summary.content):
+                matches = list(console.query("#console-prompt-queue-summary"))
+                if matches and "Start refused" in str(matches[0].content):
+                    summary = matches[0]
                     break
                 await console._sync_native_console_chat_ui()
                 await pilot.pause(0.1)
-            assert "Start refused" in str(summary.content), summary.content
+            assert summary is not None and "Start refused" in str(summary.content), summary
             shown = {str(b.label) for b in console.query(Button) if b.region.area}
             assert not shown & {"Retry response", "Discard"}
     finally:
@@ -250,15 +252,17 @@ async def test_a_sigil_composer_send_without_capture_is_refused_before_commit(
             # panel's Retry response.
             (entry,) = runtime.recoveries_for_session(session.id)
             assert (entry.draft, entry.reason) == (draft, systems[-1])
-            summary = console.query_one("#console-prompt-queue-summary", Static)
+            summary = None
             for _ in range(50):
-                if summary.region.width:
+                matches = list(console.query("#console-prompt-queue-summary"))
+                if matches and matches[0].region.width:
+                    summary = matches[0]
                     break
                 await console._sync_native_console_chat_ui()
                 await pilot.pause(0.1)
-            assert str(summary.render()).startswith(
+            assert summary is not None and str(summary.render()).startswith(
                 "Not sent: this chat reached its compaction"
-            ), summary.render()
+            ), summary
             frame = _frame(host)
             assert "waiting for dispatch" not in frame
             shown = {str(b.label) for b in console.query(Button) if b.region.area}

@@ -337,27 +337,24 @@ async def test_busy_presentation_suppresses_and_restores_staged_attachment():
         composer = app.query_one(ConsoleComposerBar)
         indicator = composer.query_one("#console-attachment-indicator", Static)
         draft = composer.query_one("#console-command-visible-text", Static)
-        clear_button = composer.query_one("#console-clear-attachment")
         actions = composer.query_one("#console-composer-actions")
+        # ADR-375 Task 6 retired bulk #console-clear-attachment from the composer action bar.
+        assert list(composer.query("#console-clear-attachment")) == []
 
         # ADR-375 Interim F-01: at 80 cols the inline attachment chip yields to
-        # preserve the draft floor while the clear control remains available.
+        # preserve the draft floor.
         composer.set_pending_attachment_label("2 files", count=2, total=5)
         await pilot.pause()
         assert not _visible(indicator)
         assert draft.content_region.width >= 19
-        assert _visible(clear_button)
-        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
-        assert actions.region.width == 37
+        assert actions.region.width == 33
 
-        # Widening to >=120 cols restores the inline attachment indicator cleanly.
+        # Widening to >=120 cols restores the standalone inline attachment indicator cleanly.
         await pilot.resize_terminal(120, 12)
         await pilot.pause()
         assert "2 files" in _painted(indicator)
         assert _visible(indicator)
-        assert _visible(clear_button)
-        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
-        assert actions.region.width == 37
+        assert actions.region.width == 33
 
         composer.set_voice_status(
             STATE_PREPARING,
@@ -369,10 +366,8 @@ async def test_busy_presentation_suppresses_and_restores_staged_attachment():
         await pilot.pause()
 
         assert not _visible(indicator)
-        assert not _visible(clear_button)
         assert actions.region.width == 33
         assert "2 files" in str(indicator.renderable)
-        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
 
         expanded = composer.query_one("#console-composer-expanded")
         collapsed = composer.query_one("#console-composer-collapsed")
@@ -387,14 +382,11 @@ async def test_busy_presentation_suppresses_and_restores_staged_attachment():
 
         assert "2 files" in _painted(indicator)
         assert _visible(indicator)
-        assert _visible(clear_button)
-        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
-        assert actions.region.width == 37
+        assert actions.region.width == 33
 
         composer.set_pending_attachment_label(None)
         await pilot.pause()
         assert not _visible(indicator)
-        assert not _visible(clear_button)
         assert actions.region.width == 33
 
 

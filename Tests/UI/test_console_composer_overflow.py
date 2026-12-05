@@ -612,24 +612,14 @@ async def test_compact_viewport_clamps_draft_to_3_rows_and_keeps_composer_onscre
         ConsoleDispatchRecoveryState,
     )
     from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
-    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
-        ConsoleDispatchRecoveryRegion,
-    )
-    from tldw_chatbook.Widgets.Console.console_staged_evidence_strip import (
-        ConsoleStagedEvidenceStrip,
-    )
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
 
     app, _ = _ready_host()
     host = _CssTrueConsoleHarness(app)
     async with host.run_test(size=(80, 24)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        recovery = console.query_one(
-            "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-        )
-        evidence = console.query_one(
-            "#console-staged-evidence-strip", ConsoleStagedEvidenceStrip
-        )
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         footer = console.query_one("#screen-footer-status")
 
         controller = console._ensure_console_chat_controller()
@@ -684,8 +674,8 @@ async def test_compact_viewport_clamps_draft_to_3_rows_and_keeps_composer_onscre
 
         assert composer.effective_max_draft_rows() == 3
         assert composer.region.height <= 4, composer.region
-        assert recovery.display is True and recovery.region.height <= 3, recovery.region
-        assert evidence.display is True and evidence.region.height <= 2, evidence.region
+        assert tray.display is True and tray.region.height == 1, tray.region
+        assert len(tray.state.items) == 2
         assert composer.region.bottom <= footer.region.y, (
             composer.region,
             footer.region,

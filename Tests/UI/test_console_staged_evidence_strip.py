@@ -312,9 +312,27 @@ async def test_strip_widget_sync_state_hides_once_nothing_is_staged() -> None:
 # --------------------------------------------------------------------------
 
 
+def _deck_tray_evidence_present(screen) -> bool:
+    from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+    tray = screen.query_one("#console-deck-tray", ConsoleDeckTray)
+    return tray.display and any(
+        item.kind is DeckItemKind.STAGED_EVIDENCE for item in tray.state.items
+    )
+
+
 def _strip_text(screen) -> str:
-    strip = screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
-    return "\n".join(str(child.renderable) for child in strip.query(Static))
+    from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+    tray = screen.query_one("#console-deck-tray", ConsoleDeckTray)
+    pieces = [str(child.renderable) for child in tray.query(Static)]
+    for item in tray.state.items:
+        if item.kind is DeckItemKind.STAGED_EVIDENCE:
+            pieces.append(item.summary_full)
+            pieces.extend(item.detail_lines)
+    return "\n".join(pieces)
 
 
 class _StagedEvidenceStripPanelHost(App):
@@ -422,14 +440,13 @@ async def test_console_run_staging_fans_out_to_strip_and_truthful_chip() -> None
     attach_chachanotes_db(app)
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
-        await _wait_for_selector(screen, pilot, STRIP_ID)
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is False
+        await _wait_for_selector(screen, pilot, "#console-deck-tray")
+        assert _deck_tray_evidence_present(screen) is False
 
         screen._retrieval._stage_console_library_rag_launch(_launch(4))
         await pilot.pause()
 
-        strip = screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
-        assert strip.display is True
+        assert _deck_tray_evidence_present(screen) is True
         text = _strip_text(screen)
         assert "Source 1" in text
         assert "+1 more" in text
@@ -448,7 +465,7 @@ async def test_console_unstage_clears_context_strip_chip_and_tray() -> None:
     attach_chachanotes_db(app)
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
-        await _wait_for_selector(screen, pilot, STRIP_ID)
+        await _wait_for_selector(screen, pilot, "#console-deck-tray")
         screen._retrieval._stage_console_library_rag_launch(_launch(3))
         await pilot.pause()
 
@@ -457,7 +474,7 @@ async def test_console_unstage_clears_context_strip_chip_and_tray() -> None:
         await pilot.pause()
 
         assert screen._pending_console_launch_context is None
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is False
+        assert _deck_tray_evidence_present(screen) is False
         sources_chip = screen.query_one("#console-sources-label", Static)
         assert "Sources: 0" in str(sources_chip.renderable)
         tray = screen.query_one(
@@ -484,11 +501,10 @@ async def test_console_unstage_click_heals_a_stale_strip_when_context_already_no
     attach_chachanotes_db(app)
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
-        await _wait_for_selector(screen, pilot, STRIP_ID)
+        await _wait_for_selector(screen, pilot, "#console-deck-tray")
         screen._retrieval._stage_console_library_rag_launch(_launch(3))
         await pilot.pause()
-        strip = screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
-        assert strip.display is True
+        assert _deck_tray_evidence_present(screen) is True
 
         # Simulate staleness: the context field is cleared directly, never
         # going through `_sync_console_pending_launch_surfaces`, so the
@@ -500,7 +516,7 @@ async def test_console_unstage_click_heals_a_stale_strip_when_context_already_no
         await pilot.pause()
         await pilot.pause()
 
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is False
+        assert _deck_tray_evidence_present(screen) is False
 
 
 @pytest.mark.asyncio
@@ -518,8 +534,8 @@ async def test_console_library_u_key_handoff_populates_the_strip() -> None:
     )
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
-        await _wait_for_selector(screen, pilot, STRIP_ID)
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is True
+        await _wait_for_selector(screen, pilot, "#console-deck-tray")
+        assert _deck_tray_evidence_present(screen) is True
         assert "Source 1" in _strip_text(screen)
         sources_chip = screen.query_one("#console-sources-label", Static)
         assert "Sources: 2" in str(sources_chip.renderable)
@@ -587,7 +603,7 @@ async def test_console_send_consumes_staging_and_its_reply_reports_it(
         assert screen._pending_console_launch_context is None
         # TASK-33620.7: the strip describes only the NEXT send; the reply
         # carries what this one sent.
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is False
+        assert _deck_tray_evidence_present(screen) is False
         assert _reply_source_counts(screen) == [2]
         sources_chip = screen.query_one("#console-sources-label", Static)
         assert "Sources: 0" in str(sources_chip.renderable)
@@ -739,8 +755,8 @@ async def test_console_use_in_console_handoff_reaches_the_strip() -> None:
     attach_chachanotes_db(app)
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
-        await _wait_for_selector(screen, pilot, STRIP_ID)
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is False
+        await _wait_for_selector(screen, pilot, "#console-deck-tray")
+        assert _deck_tray_evidence_present(screen) is False
 
         screen._stage_handoff_as_console_live_work(
             ChatHandoffPayload(
@@ -755,10 +771,9 @@ async def test_console_use_in_console_handoff_reaches_the_strip() -> None:
         )
         await pilot.pause()
 
-        strip = screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
-        assert strip.display is True
+        assert _deck_tray_evidence_present(screen) is True
         assert "Transformer notes" in _strip_text(screen)
-        assert len(strip.query(UNSTAGE_ID)) == 1
+        assert len(screen.query_one("#console-deck-tray").query(UNSTAGE_ID)) == 1
         tray = screen.query_one(
             "#console-staged-context-tray", ConsoleStagedContextTray
         )
@@ -774,7 +789,7 @@ async def test_console_rail_badge_and_chip_report_the_same_staged_count() -> Non
     attach_chachanotes_db(app)
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
-        await _wait_for_selector(screen, pilot, STRIP_ID)
+        await _wait_for_selector(screen, pilot, "#console-deck-tray")
         screen._retrieval._stage_console_library_rag_launch(_launch(4))
         await pilot.pause()
 
@@ -887,7 +902,7 @@ async def test_console_capture_without_prompt_context_keeps_staging(
         await pilot.pause()
 
         assert screen._pending_console_launch_context is launch
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is True
+        assert _deck_tray_evidence_present(screen) is True
 
 
 @pytest.mark.asyncio
@@ -926,7 +941,7 @@ async def test_console_blocked_send_keeps_staged_evidence(monkeypatch) -> None:
         assert result.accepted is False
         capture.assert_not_awaited()
         assert screen._pending_console_launch_context is launch
-        assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is True
+        assert _deck_tray_evidence_present(screen) is True
 
 
 # --------------------------------------------------------------------------

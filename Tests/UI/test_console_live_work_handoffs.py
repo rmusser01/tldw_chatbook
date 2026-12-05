@@ -2350,7 +2350,7 @@ async def test_configured_console_staged_strip_unaffected_by_receipt_task_2852(r
 
     async with app.run_test(size=(180, 40)) as pilot:
         screen = await _wait_for_production_chat_screen(app, pilot)
-        await _wait_for_selector(screen, pilot, "#console-staged-evidence-strip")
+        await _wait_for_selector(screen, pilot, "#console-deck-tray")
 
         modal = screen.query_one("#console-setup-modal", ConsoleSetupModal)
         assert modal.is_blocking is False
@@ -2498,9 +2498,9 @@ async def test_console_stage_then_navigate_then_stage_again_displays_the_newest_
         )
         assert len(screen2.query("#console-pending-launch-card")) == 1
         assert not screen2.query("#console-live-work-source-readiness")
-        strip = screen2.query_one("#console-staged-evidence-strip")
-        assert strip.display
-        assert launch_b.title in _screen_static_text(strip)
+        tray = screen2.query_one("#console-deck-tray")
+        assert tray.display
+        assert launch_b.title in _screen_static_text(tray)
         assert (
             "Launch B (the click that must not die)"
             in screen2._build_console_staged_context_state(staged).summary

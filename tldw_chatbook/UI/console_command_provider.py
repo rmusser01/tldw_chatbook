@@ -37,6 +37,9 @@ class ConsoleCommandProvider(Provider):
             composer_run_controls as run_controls,
             focus_ring,
         )
+        from tldw_chatbook.Widgets.Console.console_deck_tray import (
+            undo_last_deck_attachment,
+        )
         from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
             ACTION_ATTACH_CONTEXT,
             ACTION_IMPERSONATE,
@@ -230,6 +233,16 @@ class ConsoleCommandProvider(Provider):
                 "Console: Discard interrupted turn",
                 partial(focus_ring.discard_interrupted_turn, screen),
                 "Discard the interrupted turn while keeping its prompt in the transcript",
+            ),
+            (
+                "Console: Expand / Collapse deck tray",
+                screen.action_toggle_console_deck_tray,
+                "Show or collapse all queued, evidence, attachment, and recovery items (Alt+D)",
+            ),
+            (
+                "Console: Undo attachment removal",
+                partial(undo_last_deck_attachment, screen),
+                "Restore the most recently removed attachment within 5 seconds",
             ),
         )
 

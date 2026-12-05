@@ -156,7 +156,9 @@ async def test_restored_recovery_failed_discard_can_be_discarded_again(
             syncs.append(True)
 
         monkeypatch.setattr(console._prompt_queue, "_sync_ui", completed_sync)
-        region = console.query_one(ConsoleDispatchRecoveryRegion)
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        region = console.query_one("#console-deck-tray", ConsoleDeckTray)
         if check_copy:
             reason = composer.query_one("#console-send-disabled-reason", Static)
             assert reason.renderable.plain == (

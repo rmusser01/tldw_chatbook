@@ -68,6 +68,7 @@ from .console_staged_context import (
     ConsoleStagedSourceOpenRequested,
 )
 from .console_staged_evidence_strip import ConsoleStagedEvidenceStrip
+from .console_deck_tray import ConsoleDeckTray
 from .console_terminal_messages import (
     ConsoleTerminalActionRequested,
     ConsoleTerminalInputRequested,
@@ -181,6 +182,7 @@ __all__ = [
     "ConsoleStagedContextTray",
     "ConsoleStagedSourceOpenRequested",
     "ConsoleStagedEvidenceStrip",
+    "ConsoleDeckTray",
     "ConsoleTerminalActionRequested",
     "ConsoleTerminalInputRequested",
     "ConsoleTerminalSessionModal",

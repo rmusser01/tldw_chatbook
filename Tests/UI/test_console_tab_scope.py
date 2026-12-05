@@ -101,10 +101,7 @@ async def test_console_tab_from_composer_stays_in_region_and_wraps(request):
             "console-native-tab-strip",
         )
         composer_region = (
-            "console-staged-evidence-strip",
-            "console-dispatch-recovery",
-            "console-prompt-queue",
-            "console-attachment-block",
+            "console-deck-tray",
             "console-status-chips",
             "console-native-composer",
         )

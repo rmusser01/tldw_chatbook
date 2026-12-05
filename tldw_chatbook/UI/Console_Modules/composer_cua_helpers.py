@@ -248,3 +248,7 @@ def sync_console_compact_height_caps(screen: Any) -> None:
         sync_cap = getattr(strip, "_sync_compact_cap", None)
         if callable(sync_cap):
             sync_cap()
+    for tray in screen.query("#console-deck-tray"):
+        sync_tray_cap = getattr(tray, "sync_compact_cap", None)
+        if callable(sync_tray_cap):
+            sync_tray_cap()

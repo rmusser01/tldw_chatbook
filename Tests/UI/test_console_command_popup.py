@@ -602,9 +602,7 @@ async def test_popup_never_occludes_attachment_block_or_dispatch_recovery():
         ConsoleDispatchRecoveryKind,
         ConsoleDispatchRecoveryState,
     )
-    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
-        ConsoleDispatchRecoveryRegion,
-    )
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
 
     for viewport in ((120, 40), (80, 24)):
         app = _build_test_app()
@@ -616,10 +614,7 @@ async def test_popup_never_occludes_attachment_block_or_dispatch_recovery():
             await _wait_for_selector(console, pilot, "#console-native-composer")
             composer = console.query_one("#console-native-composer", ConsoleComposerBar)
             popup = console.query_one("#console-command-popup", ConsoleCommandPopup)
-            recovery = console.query_one(
-                "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-            )
-            attach = console.query_one("#console-attachment-block")
+            tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
 
             controller = console._ensure_console_chat_controller()
             recovery_state = ConsoleDispatchRecoveryState(
@@ -655,15 +650,24 @@ async def test_popup_never_occludes_attachment_block_or_dispatch_recovery():
             await pilot.pause(0.25)
 
             assert popup.is_open
-            assert recovery.display and recovery.region.height > 0
-            assert attach.display and attach.region.height > 0
-            topmost_strip_y = min(recovery.region.y, attach.region.y)
-            assert popup.region.bottom <= topmost_strip_y, (
+            assert tray.display and tray.region.height > 0
+            assert popup.region.bottom <= tray.region.y, (
                 f"viewport={viewport} popup={popup.region} occluded "
-                f"recovery={recovery.region} / attach={attach.region}"
+                f"tray={tray.region}"
             )
             assert popup.region.y >= 3, (
                 f"viewport={viewport} popup={popup.region} clipped past top nav bar"
+            )
+
+            # Expanded tray (Alt+D) also keeps popup anchored cleanly above it
+            await pilot.press("alt+d")
+            await pilot.pause(0.15)
+            popup.reposition()
+            await pilot.pause(0.05)
+            assert tray.state.expanded is True
+            assert popup.region.bottom <= tray.region.y, (
+                f"viewport={viewport} popup={popup.region} occluded expanded "
+                f"tray={tray.region}"
             )
 
 

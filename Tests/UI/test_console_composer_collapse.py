@@ -1315,6 +1315,7 @@ async def test_console_collapsed_status_sync_does_not_join_canonical_draft(
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_composer_round_trip_preserves_editor_and_attachment_state():
     host = _ready_console_host()
@@ -1324,9 +1325,28 @@ async def test_console_composer_round_trip_preserves_editor_and_attachment_state
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         pasted_text = "preserved large paste " * 20
 
+        from tldw_chatbook.Chat.attachment_core import PendingAttachment
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session()
+        store.set_pending_attachment(
+            session.id,
+            PendingAttachment(
+                file_path="/tmp/photo.png",
+                display_name="photo.png",
+                file_type="image",
+                insert_mode="attachment",
+                data=b"\x89PNG",
+                mime_type="image/png",
+                original_size=12,
+                processed_size=12,
+                attachment_id="att-roundtrip",
+            ),
+        )
+        console._sync_console_control_bar()
         composer.insert_pasted_text(pasted_text)
         composer.move_cursor_left()
-        composer.set_pending_attachment_label("photo.png · 12 B")
         before_caret_round_trip = (
             composer.draft_text(),
             composer.cursor_index,
@@ -1360,7 +1380,12 @@ async def test_console_composer_round_trip_preserves_editor_and_attachment_state
             composer.has_full_draft_selection(),
         ) == before_selection_round_trip
         attachment = composer.query_one("#console-attachment-indicator", Static)
-        assert "photo.png · 12 B" in str(attachment.renderable)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        assert composer._pending_attachment_label == "photo.png · 12 B"
+        assert str(attachment.renderable) == ""
+        assert attachment.styles.display == "none"
+        assert tray.display is True
+        assert any("photo.png" in item.summary_full for item in tray.state.items)
 
 
 @pytest.mark.asyncio

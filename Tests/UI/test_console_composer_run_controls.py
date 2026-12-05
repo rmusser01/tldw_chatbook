@@ -1028,34 +1028,58 @@ async def test_clicking_composer_buttons_keeps_typing_in_the_draft(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_enter_on_clear_attachment_returns_focus_to_the_draft(request):
-    """✕ hides itself once the attachment is gone; its focus must land in the
-    draft, not on whichever sibling Textual picks (Send, then swallowed)."""
-    gateway, host = _held_run_host()
-    async with host.run_test(size=(160, 45)) as pilot:
-        console, composer = await _mounted(host, pilot)
-        store = console._ensure_console_chat_store()
-        session = store.ensure_session()
-        store.set_pending_attachment(session.id, _staged_image_attachment())
-        console._sync_console_control_bar()
-        clear = composer.query_one("#console-clear-attachment", Button)
-        await _wait_for(pilot, lambda: clear.display, "✕ never appeared")
-        clear.focus()
-        await pilot.pause()
-        await pilot.press("enter")
-        await _wait_for(
-            pilot,
-            lambda: store.pending_attachment(session.id) is None,
-            "Enter on ✕ did not clear the attachment",
-        )
-        await _wait_for(
-            pilot,
-            lambda: console.app.focused is composer,
-            lambda: f"focus landed on {console.app.focused!r} after ✕",
-        )
-        await _type(pilot, "ab")
-        assert composer.draft_text() == "ab"
-        gateway.release.set()
+async def test_enter_on_clear_attachment_returns_focus_to_the_draft(
+    request, monkeypatch
+):
+    """Per-item [✕] hides the attachment chip once cleared; focus lands back in the draft."""
+    import tldw_chatbook.Chat.attachment_core as attachment_core
+
+    monkeypatch.setattr(attachment_core, "is_vision_capable", lambda _p, _m: True)
+    with _activation_restore_ledger() as restores:
+        gateway, host = _held_run_host()
+        async with host.run_test(size=(160, 45)) as pilot:
+            console, composer = await _mounted(host, pilot)
+            await _after_activation_focus_restores(console, pilot, restores)
+            store = console._ensure_console_chat_store()
+            session = store.ensure_session()
+            att = _staged_image_attachment()
+            store.set_pending_attachment(session.id, att)
+            console._sync_console_control_bar()
+
+            def _remove_button() -> Button | None:
+                for btn in console.query(Button):
+                    if (btn.id or "").startswith("console-deck-remove-attachment-"):
+                        return btn
+                return None
+
+            await _wait_for(
+                pilot,
+                lambda: _remove_button() is not None,
+                "attachment chip [✕] button never appeared in #console-deck-tray",
+            )
+            clear = _remove_button()
+            assert clear is not None
+            await _wait_for(pilot, lambda: clear.display, "✕ never appeared")
+            clear.focus()
+            await _wait_for(
+                pilot,
+                lambda: console.app.focused is clear,
+                lambda: f"focus stayed on {console.app.focused!r} instead of ✕",
+            )
+            await pilot.press("enter")
+            await _wait_for(
+                pilot,
+                lambda: store.pending_attachment(session.id) is None,
+                "Enter on ✕ did not clear the attachment",
+            )
+            await _wait_for(
+                pilot,
+                lambda: console.app.focused is composer,
+                lambda: f"focus landed on {console.app.focused!r} after ✕",
+            )
+            await _type(pilot, "ab")
+            assert composer.draft_text() == "ab"
+            gateway.release.set()
 
 
 @pytest.mark.asyncio
@@ -1709,6 +1733,9 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
 ):
     """ADR-375 (F-03): Tab inside Control Deck reaches all deck strips without
     teleporting to the top header, and F6 cycles the 5 reading-order regions."""
+    from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
     gateway, host = _held_run_host(_PaletteConsoleHarness)
     async with host.run_test(size=(160, 48)) as pilot:
         console, composer = await _mounted(host, pilot)
@@ -1716,27 +1743,31 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
             left_open=True, right_open=True, notify_on_failure=False
         )
         await _mount_active_deck_strips_for_focus_test(console)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         await _wait_for(
             pilot,
             lambda: (
-                console.query_one("#console-staged-evidence-strip").display
-                and console.query_one("#console-dispatch-recovery").display
-                and console.query_one("#console-prompt-queue").display
-                and console.query_one("#console-attachment-block").display
+                tray.display
+                and {
+                    DeckItemKind.DISPATCH_RECOVERY,
+                    DeckItemKind.ATTACHMENT_BLOCK,
+                    DeckItemKind.PROMPT_QUEUE,
+                    DeckItemKind.STAGED_EVIDENCE,
+                    DeckItemKind.ATTACHMENT_CHIP,
+                }.issubset({item.kind for item in tray.state.items})
             ),
-            "all four deck strips never mounted/displayed",
+            "all active deck items never surfaced in #console-deck-tray",
         )
+        await pilot.press("alt+d")
         await pilot.pause(0.1)
+        assert tray.state.expanded is True
 
-        console.query_one("#console-unstage-evidence", Button).focus()
+        console.query_one("#console-deck-tray-collapse", Button).focus()
         await pilot.pause()
         visited_ids: list[str] = []
         visited_strips: list[str] = []
         deck_strips = (
-            "console-staged-evidence-strip",
-            "console-dispatch-recovery",
-            "console-prompt-queue",
-            "console-attachment-block",
+            "console-deck-tray",
             "console-status-chips",
             "console-native-composer",
         )
@@ -1750,10 +1781,8 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
             "console-transcript-surface",
             "console-right-rail",
             "console-inspector-rail-handle",
-            "console-staged-evidence-strip",
-            "console-dispatch-recovery",
-            "console-prompt-queue",
-            "console-attachment-block",
+            "console-deck-tray",
+            "console-deck-tray-scroll",
             "console-status-chips",
         }
         focus_chain_ids = {
@@ -1775,9 +1804,9 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
             return None
 
         start_widget = host.focused
-        assert getattr(start_widget, "id", None) == "console-unstage-evidence"
-        visited_ids.append("console-unstage-evidence")
-        visited_strips.append("console-staged-evidence-strip")
+        assert getattr(start_widget, "id", None) == "console-deck-tray-collapse"
+        visited_ids.append("console-deck-tray-collapse")
+        visited_strips.append("console-deck-tray")
         for _ in range(30):
             await pilot.press("tab")
             focused = host.focused
@@ -1794,6 +1823,7 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
             if focused is start_widget:
                 break
 
+        assert "console-deck-tray-collapse" in visited_ids, visited_ids
         assert "console-unstage-evidence" in visited_ids, visited_ids
         assert any(i.startswith("console-dispatch-recovery-") for i in visited_ids), (
             visited_ids
@@ -1803,7 +1833,7 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
         assert "console-status-text" in visited_ids, visited_ids
         assert "console-composer-menu" in visited_ids, visited_ids
         assert "console-native-composer" in visited_ids, visited_ids
-        assert visited_strips == [*deck_strips, "console-staged-evidence-strip"], (
+        assert visited_strips == [*deck_strips, "console-deck-tray"], (
             f"Expected strict reading-order wrap across deck strips, got {visited_strips}"
         )
         # Tab inside Control Deck must NEVER teleport to top header or nav chrome
@@ -1925,18 +1955,25 @@ async def test_palette_registers_and_invokes_deck_recovery_queue_and_evidence_tw
         ConsolePromptQueueModal,
     )
 
+    from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
     gateway, host = _held_run_host(_PaletteConsoleHarness)
     async with host.run_test(size=(160, 48)) as pilot:
         console, _composer = await _mounted(host, pilot)
         session_id = await _mount_active_deck_strips_for_focus_test(console)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         await _wait_for(
             pilot,
             lambda: (
-                console.query_one("#console-staged-evidence-strip").display
-                and console.query_one("#console-dispatch-recovery").display
-                and console.query_one("#console-prompt-queue").display
+                tray.display
+                and {
+                    DeckItemKind.DISPATCH_RECOVERY,
+                    DeckItemKind.PROMPT_QUEUE,
+                    DeckItemKind.STAGED_EVIDENCE,
+                }.issubset({item.kind for item in tray.state.items})
             ),
-            "deck strips never displayed",
+            "deck tray items never displayed",
         )
 
         # 1. Clear staged evidence
@@ -1946,7 +1983,10 @@ async def test_palette_registers_and_invokes_deck_recovery_queue_and_evidence_tw
         await _wait_for(
             pilot,
             lambda: console._pending_console_launch_context is None
-            and not console.query_one("#console-staged-evidence-strip").display,
+            and not any(
+                item.kind is DeckItemKind.STAGED_EVIDENCE
+                for item in tray.state.items
+            ),
             "palette Clear staged evidence did not clear staged evidence",
         )
 
