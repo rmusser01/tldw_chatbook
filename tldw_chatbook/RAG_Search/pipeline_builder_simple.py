@@ -1,5 +1,5 @@
 """
-Simple pipeline builder for executing search pipelines from TOML configuration.
+Simple pipeline builder for executing the built-in search pipelines.
 
 No complex error handling or effects - just execute steps in order.
 """
@@ -8,14 +8,6 @@ import asyncio
 import copy
 from typing import Dict, Any, List, Tuple, Optional
 from loguru import logger
-import sys
-
-if sys.version_info < (3, 11):
-    import tomli as tomllib
-else:
-    import tomllib
-from ..Backup_Recovery.storage_admission import acquire_storage
-from pathlib import Path
 
 from ..Chat.rag_scope import EffectiveScope
 from .pipeline_types import SearchResult, PipelineContext
@@ -53,7 +45,9 @@ async def execute_pipeline(
     Execute a pipeline based on configuration.
 
     Args:
-        config: Pipeline configuration from TOML
+        config: Pipeline configuration (a copy of a ``BUILTIN_PIPELINES``
+            entry; no caller builds any other shape since TASK-41048
+            retired the TOML loader)
         app: TldwCli app instance
         query: Search query
         sources: Which sources to search
@@ -64,9 +58,9 @@ async def execute_pipeline(
             shape is unchanged.
         scope: Optional resolved RAG retrieval scope (rag-scope narrowing,
             task-4). Seeded into ``PipelineContext["scope"]`` so every
-            retrieval leg -- across builtin, parallel, and custom-TOML
-            pipeline shapes -- self-enforces it identically, regardless of
-            which step type invokes it. ``None`` performs today's
+            retrieval leg -- retrieve or parallel step -- self-enforces it
+            identically, regardless of which step type invokes it.
+            ``None`` performs today's
             unrestricted retrieval (real callers resolving and passing a
             live scope land in a follow-up task).
         **params: Additional parameters
@@ -144,16 +138,7 @@ async def _execute_retrieve_step(
     scope_kwargs: Dict[str, Any] = {"scope": scope} if scope is not None else {}
 
     # Special handling for different retrieval functions
-    if func_name == "parallel_search":
-        return await func(
-            context["app"],
-            context["query"],
-            context["sources"],
-            step_config.get("functions", []),
-            diagnostics=context.setdefault("diagnostics", {}),
-            **scope_kwargs,
-        )
-    elif func_name.endswith("_fts5"):
+    if func_name.endswith("_fts5"):
         # FTS5 functions don't take sources parameter. All three FTS5 legs
         # now accept diagnostics (media/notes gained it alongside the
         # EMPTY-scope fail-closed guard, PR #734 review) -- forwarded only
@@ -301,13 +286,6 @@ async def _execute_parallel_step(
             step_config.get("config", {}) or {},
             context,
         )
-    if merge_func == "weighted_merge" and "weights" in step_config.get("config", {}):
-        # Split results back into lists for weighted merge
-        weights = step_config["config"]["weights"]
-        if len(results_lists) == len(weights):
-            valid_results = [r for r in results_lists if not isinstance(r, Exception)]
-            return PROCESSING_FUNCTIONS["weighted_merge"](valid_results, weights)
-
     return all_results
 
 
@@ -463,8 +441,6 @@ async def _execute_process_step(
             config.get("model", "flashrank"),
             config.get("top_k", 10),
         )
-    elif func_name == "filter_by_score":
-        return func(context["results"], config.get("min_score", 0.0))
     else:
         # Generic processing
         return func(context["results"])
@@ -558,223 +534,10 @@ BUILTIN_PIPELINES = {
 }
 
 
-# Load pipelines from TOML
-_TOML_PIPELINES = None
-
-
-def load_pipelines_from_toml():
-    """Load pipeline configurations from TOML file."""
-    global _TOML_PIPELINES
-    if _TOML_PIPELINES is not None:
-        return _TOML_PIPELINES
-
-    from tldw_chatbook.config import _get_effective_config_path
-
-    # Check user config directory first
-    user_config_dir = _get_effective_config_path().parent
-    user_config_file = user_config_dir / "rag_pipelines.toml"
-
-    # Fall back to default location
-    default_config_file = (
-        Path(__file__).parent.parent / "Config_Files" / "rag_pipelines.toml"
-    )
-
-    config_file = None
-    if user_config_file.exists():
-        config_file = user_config_file
-        logger.info(f"Loading pipeline config from user directory: {config_file}")
-    elif default_config_file.exists():
-        config_file = default_config_file
-        logger.info(f"Loading pipeline config from default location: {config_file}")
-
-        # Copy default file to user directory if it doesn't exist
-        with acquire_storage(user_config_file):
-            try:
-                user_config_dir.mkdir(parents=True, exist_ok=True)
-                import shutil
-
-                shutil.copy2(default_config_file, user_config_file)
-                logger.info(
-                    f"Copied default pipeline config to user directory: {user_config_file}"
-                )
-            except Exception as e:
-                logger.warning(
-                    f"Could not copy default pipeline config to user directory: {e}"
-                )
-
-    _TOML_PIPELINES = {}
-
-    if not config_file:
-        logger.warning("Pipeline config file not found in user or default locations")
-        return _TOML_PIPELINES
-
-    try:
-        with open(config_file, "rb") as f:
-            config_data = tomllib.load(f)
-
-        pipelines = config_data.get("pipelines", {})
-
-        # Convert TOML pipeline format to our simplified format
-        for pipeline_id, pipeline_config in pipelines.items():
-            if pipeline_config.get("type") == "functional" and pipeline_config.get(
-                "enabled", True
-            ):
-                # Parse the functional pipeline format
-                steps = []
-                for step in pipeline_config.get("steps", []):
-                    if step["type"] == "parallel":
-                        # Handle parallel steps
-                        functions = []
-                        for func in step.get("functions", []):
-                            # Map TOML function names to our function names
-                            func_name = func["function"]
-                            if func_name == "retrieve_fts5":
-                                # This needs to be split into the three FTS5 functions
-                                functions.extend(
-                                    [
-                                        {
-                                            "function": "search_media_fts5",
-                                            "config": func.get("config", {}),
-                                        },
-                                        {
-                                            "function": "search_conversations_fts5",
-                                            "config": func.get("config", {}),
-                                        },
-                                        {
-                                            "function": "search_notes_fts5",
-                                            "config": func.get("config", {}),
-                                        },
-                                    ]
-                                )
-                            elif func_name == "retrieve_semantic":
-                                functions.append(
-                                    {
-                                        "function": "search_semantic",
-                                        "config": func.get("config", {}),
-                                    }
-                                )
-                            else:
-                                functions.append(
-                                    {
-                                        "function": func_name,
-                                        "config": func.get("config", {}),
-                                    }
-                                )
-                        steps.append(
-                            {
-                                "type": "parallel",
-                                "functions": functions,
-                                "merge": step.get("merge", "concat"),
-                                "config": step.get("config", {}),
-                            }
-                        )
-                    elif step["type"] == "merge":
-                        # Fold a standalone merge step into the preceding
-                        # parallel step: execute_pipeline has no 'merge' step
-                        # type, so these were silently skipped before.
-                        if steps and steps[-1].get("type") == "parallel":
-                            steps[-1]["merge"] = step.get("function", "concat")
-                            steps[-1]["config"] = step.get("config", {})
-                        else:
-                            logger.warning(
-                                f"Pipeline '{pipeline_id}': merge step without a "
-                                f"preceding parallel step is ignored"
-                            )
-                    else:
-                        # Regular step - map function names
-                        func_name = step.get("function")
-                        if func_name == "retrieve_fts5":
-                            # For non-parallel retrieve_fts5, we need to handle this differently
-                            # Convert to parallel step with all three FTS5 searches
-                            steps.append(
-                                {
-                                    "type": "parallel",
-                                    "functions": [
-                                        {
-                                            "function": "search_media_fts5",
-                                            "config": step.get("config", {}),
-                                        },
-                                        {
-                                            "function": "search_conversations_fts5",
-                                            "config": step.get("config", {}),
-                                        },
-                                        {
-                                            "function": "search_notes_fts5",
-                                            "config": step.get("config", {}),
-                                        },
-                                    ],
-                                }
-                            )
-                        elif func_name == "retrieve_semantic":
-                            steps.append(
-                                {
-                                    "type": step["type"],
-                                    "function": "search_semantic",
-                                    "config": step.get("config", {}),
-                                }
-                            )
-                        else:
-                            steps.append(
-                                {
-                                    "type": step["type"],
-                                    "function": func_name,
-                                    "config": step.get("config", {}),
-                                }
-                            )
-
-                _TOML_PIPELINES[pipeline_id] = {
-                    "name": pipeline_config["name"],
-                    "description": pipeline_config.get("description", ""),
-                    "steps": steps,
-                    "parameters": pipeline_config.get("parameters", {}),
-                }
-
-        logger.info(f"Loaded {len(_TOML_PIPELINES)} pipelines from TOML")
-
-    except Exception as e:
-        logger.error(f"Failed to load TOML pipelines: {e}")
-
-    return _TOML_PIPELINES
-
-
-def get_pipeline(pipeline_id: str) -> Optional[Dict[str, Any]]:
-    """Get a pipeline configuration by ID."""
-    # Check built-ins first
-    if pipeline_id in BUILTIN_PIPELINES:
-        return BUILTIN_PIPELINES[pipeline_id]
-
-    # Load and check TOML pipelines
-    toml_pipelines = load_pipelines_from_toml()
-    if pipeline_id in toml_pipelines:
-        return toml_pipelines[pipeline_id]
-
-    # Also check if it's a non-functional pipeline that maps to a builtin
-    # (e.g., "fast_search" -> "plain", "high_accuracy" -> "semantic")
-    if pipeline_id == "fast_search":
-        config = BUILTIN_PIPELINES["plain"].copy()
-        config["parameters"] = {
-            "top_k": 3,
-            "max_context_length": 5000,
-            "enable_rerank": False,
-        }
-        return config
-    elif pipeline_id == "high_accuracy":
-        config = BUILTIN_PIPELINES["semantic"].copy()
-        config["parameters"] = {
-            "top_k": 20,
-            "max_context_length": 15000,
-            "chunk_size": 512,
-            "chunk_overlap": 128,
-            "enable_rerank": True,
-            "reranker_model": "cohere",
-        }
-        return config
-
-    return None
-
-# Search entry points over the built-in and TOML pipelines. They lived in
+# Search entry points over the built-in pipelines. They lived in
 # Event_Handlers/Chat_Events/chat_rag_events.py until TASK-36947.3; the
-# pipeline loader maps its built-in function names onto them.
+# pipeline loader maps its built-in function names onto them, and since
+# TASK-41048 retired the chat-sidebar entry points it is their only caller.
 
 
 async def perform_plain_rag_search(
@@ -982,58 +745,6 @@ async def perform_hybrid_rag_search(
     # Execute pipeline
     return await execute_pipeline(
         config, app, query, sources, diagnostics=diagnostics, scope=scope, top_k=top_k
-    )
-
-
-async def perform_search_with_pipeline(
-    app: Any,
-    query: str,
-    sources: Dict[str, bool],
-    pipeline_id: str,
-    diagnostics: Optional[Dict[str, Any]] = None,
-    scope: Optional[EffectiveScope] = None,
-    **kwargs,
-) -> Tuple[List[Dict[str, Any]], str]:
-    """
-    Perform a search using a specific pipeline ID.
-
-    This allows using custom pipelines defined in TOML files.
-
-    Args:
-        scope: Optional resolved RAG retrieval scope (rag-scope narrowing,
-            task-5). Forwarded to ``execute_pipeline`` so every leg
-            self-enforces it, including custom TOML pipeline shapes;
-            ``None`` performs today's unrestricted search.
-    """
-    logger.info("RAG pipeline starting; mode=custom")
-
-    # Get pipeline configuration (from built-ins or TOML)
-    config = get_pipeline(pipeline_id)
-
-    if not config:
-        logger.error(
-            "RAG pipeline unavailable; reason=pipeline_not_found; "
-            f"pipeline_id={pipeline_id}; "
-            f"selected_source_count={sum(bool(value) for value in sources.values())}"
-        )
-        return [], f"Pipeline '{pipeline_id}' not found"
-
-    # Make a copy to avoid modifying the original
-    config = config.copy()
-
-    # Merge any pipeline-specific parameters with runtime parameters
-    pipeline_params = config.get("parameters", {})
-    merged_params = {**pipeline_params, **kwargs}
-
-    # Execute pipeline with merged parameters
-    return await execute_pipeline(
-        config,
-        app,
-        query,
-        sources,
-        diagnostics=diagnostics,
-        scope=scope,
-        **merged_params,
     )
 
 

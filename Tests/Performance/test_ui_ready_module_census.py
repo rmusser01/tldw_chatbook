@@ -199,7 +199,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #: message pump) is installed when the app object is created, not at import
 #: (the app-import row had no room: dev reads 687 of 688 there). Measured
 #: 1042 on Windows, 1041 on Linux CI; limit = measured, as the row above.
-MAX_TLDW_MODULES_AT_UI_READY = 1042
+#: 1042 -> 1041 (2026-12-03, TASK-41048): retiring the chat-sidebar RAG entry
+#: points drops `RAG_Search.pipeline_builder_simple` from the Chat mount leg
+#: (`chat_rag_events` no longer imports it). Same-probe macOS measurement:
+#: 1039 at dev 6d60c2b7b1, 1038 here; the limit moves by that one module.
+MAX_TLDW_MODULES_AT_UI_READY = 1041
 
 #: Modules a thread other than the UI loop imports during boot, so whether
 #: they are resident at ``_ui_ready`` depends on thread timing. They count on
