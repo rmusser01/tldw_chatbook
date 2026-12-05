@@ -31,6 +31,7 @@ import fnmatch
 import functools
 import itertools
 import json
+import math
 import os
 import re
 import shlex
@@ -158,17 +159,18 @@ UI_DEAL_FILES = ("scripts/ui_lane_durations.json", "scripts/ui_lane_serial_only.
 # PR 3878 turned one red that way, and it then failed the UI lane of later,
 # unrelated PRs. The light job now runs those files: per changed module the
 # census files that import or name it (_module_readers), cheapest first by the
-# UI lane's recorded seconds (UI_DURATIONS; an entry without a time is charged
-# GATED_UNTIMED_SECONDS, as the lane's deal charges it), dealt in turn across
-# the changed modules. A file is added only while it fits what is left of
-# GATED_BUDGET_SECONDS and of the 20-file cap, after everything else the plan
-# selects. A sample, like the other samples here: a file that costs more than
-# the budget never runs this way, and the nightly run covers the rest. Replayed
-# on the 76 PRs merged into dev from 2026-11-29 to 2026-12-04: 120 s adds files
-# to 25 of them, a median of 2 files and 53 s, 26 runner-minutes in all.
+# UI lane's recorded seconds (UI_DURATIONS), dealt in turn across the changed
+# modules. A file with an entry the recording has not timed never runs this
+# way: one untimed whole file took about 340 s in a serial UI lane, and the 6 s
+# the lane's deal guesses for it would have let it in (TASK-45217 review). A
+# file is added only while it fits what is left of GATED_BUDGET_SECONDS and of
+# the 20-file cap, after everything else the plan selects. A sample, like the
+# other samples here: a file that costs more than the budget, or is untimed,
+# never runs this way, and the nightly run covers the rest. Replayed on the 76
+# PRs merged into dev from 2026-11-29 to 2026-12-04: 120 s adds files to 23 of
+# them, a median of 2 files and 53 s, 24 runner-minutes in all.
 UI_DURATIONS = UI_DEAL_FILES[0]
 GATED_BUDGET_SECONDS = 120
-GATED_UNTIMED_SECONDS = 6.0
 # The light job gives each file its own pytest process (run_light.py), which
 # the lane's recorded seconds do not hold: charged per file on top of them.
 GATED_PROCESS_SECONDS = 5.0
@@ -449,11 +451,11 @@ def _module_readers(
 def _gated_seconds(root: Path, census: list[str]) -> dict[str, float] | None:
     """Seconds per UI-gate test file in the light job: the recorded serial
     seconds of its census entries (UI_DURATIONS), summed, plus
-    GATED_PROCESS_SECONDS for its own pytest process. An entry without a time
-    is charged GATED_UNTIMED_SECONDS, as the lane's deal charges it. None when
-    the recording cannot be read, so that no file is run on a guessed cost."""
+    GATED_PROCESS_SECONDS for its own pytest process. A file with an entry
+    the recording has not timed costs infinity, so it never fits a budget:
+    no file is run on a guessed cost. None when the recording cannot be read."""
     try:
-        rows = json.loads((root / UI_DURATIONS).read_text(errors="replace"))["entries"]
+        rows = json.loads(_read(root / UI_DURATIONS))["entries"]
         if not isinstance(rows, dict):
             return None
     except (OSError, ValueError, KeyError, TypeError):
@@ -463,7 +465,7 @@ def _gated_seconds(root: Path, census: list[str]) -> dict[str, float] | None:
         row = rows.get(entry)
         seconds = row.get("seconds") if isinstance(row, dict) else None
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
-            seconds = GATED_UNTIMED_SECONDS
+            seconds = math.inf
         name = entry.split("::", 1)[0]
         cost[name] = cost.get(name, GATED_PROCESS_SECONDS) + seconds
     return cost

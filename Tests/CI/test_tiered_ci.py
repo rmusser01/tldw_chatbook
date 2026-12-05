@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import random
 import shlex
@@ -3199,6 +3200,14 @@ def test_a_changed_application_module_runs_the_ui_gate_files_that_import_it(
         "Tests/UI/test_patch.py": (
             'TARGET = "tldw_chatbook.Study_Interop.server_study_service.fetch"\n'
         ),
+        # The package form with spaces around its dots, or split by a line
+        # join: Python reads both, so the text shortcut must not skip them.
+        "Tests/UI/test_spaced_dots.py": (
+            "from tldw_chatbook . Study_Interop import server_study_service\n"
+        ),
+        "Tests/UI/test_line_join.py": (
+            "from tldw_chatbook.Study_Interop \\\n    import server_study_service\n"
+        ),
         # No readers: another module, a longer name, prose, and the same last
         # name in another package.
         "Tests/UI/test_other.py": "from tldw_chatbook.Study_Interop.local import X\n",
@@ -3217,17 +3226,28 @@ def test_a_changed_application_module_runs_the_ui_gate_files_that_import_it(
         "Tests/UI/test_from_module.py",
         "Tests/UI/test_from_package.py",
         "Tests/UI/test_patch.py",
+        "Tests/UI/test_spaced_dots.py",
+        "Tests/UI/test_line_join.py",
     }
     assert plan["reason"] == (
-        f"Sanity checks; {_gate_note(3, 3)}; nightly and release runs are the broad gates"
+        f"Sanity checks; {_gate_note(5, 5)}; nightly and release runs are the broad gates"
     )
     assert not plan["broad"]
 
 
-def test_ui_source_in_the_change_leaves_the_gate_files_to_the_ui_lane(tmp_path):
+@pytest.mark.parametrize(
+    "ui",
+    [
+        ("M", "tldw_chatbook/UI/Screens/study_screen.py"),
+        # UI source that is not a changed application module counts too.
+        ("M", "tldw_chatbook/css/components/_study.tcss"),
+        ("D", "tldw_chatbook/Widgets/study_card.py"),
+    ],
+)
+def test_ui_source_in_the_change_leaves_the_gate_files_to_the_ui_lane(tmp_path, ui):
     """The UI lane runs the whole census then, so the light job repeats none."""
     root = _gate(_tree(tmp_path, []), {"Tests/UI/test_contract.py": 1.0})
-    changes = [("M", _STUDY), ("M", "tldw_chatbook/UI/Screens/study_screen.py")]
+    changes = [("M", _STUDY), ui]
     assert policy.ui_lane(changes, "a" * 40, "b" * 40)[0]
     plan = policy.select_changes(changes, root)
     assert "Tests/UI/test_contract.py" not in plan["targets"]
@@ -3284,32 +3304,43 @@ def test_a_gate_file_costs_its_recorded_seconds_plus_its_own_process(tmp_path):
     assert _gate_note(0, 1) in plan["reason"]
 
 
-def test_an_untimed_gate_entry_is_charged_as_the_lane_deal_charges_it(tmp_path):
+def test_a_gate_file_with_an_untimed_entry_never_runs_this_way(tmp_path, monkeypatch):
+    """No file runs on a guessed cost: an untimed whole file can hold dozens of
+    slow tests (one took about 340 s in a serial UI lane), and the 6 s the
+    lane's deal guesses for it would have let it in (TASK-45217 review I1)."""
     spec = importlib.util.spec_from_file_location(
         "check_ui_pr_gate_census_for_tiers", ROOT / "scripts/check_ui_pr_gate_census.py"
     )
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
-    assert policy.GATED_UNTIMED_SECONDS == checker.UNTIMED_SECONDS
+    # The selector reads the recording the census checker validates.
     assert ROOT / policy.UI_DURATIONS == checker.DURATIONS_PATH
-    process, untimed = policy.GATED_PROCESS_SECONDS, policy.GATED_UNTIMED_SECONDS
-    # After the one timed file, the budget holds this many untimed files.
-    fit = int((policy.GATED_BUDGET_SECONDS - process - 1) // (process + untimed))
-    assert 2 <= fit < policy.LIGHT_FILE_CAP - 1
-    names = [f"Tests/UI/test_untimed_{n:02d}.py" for n in range(fit + 1)]
-    root = _gate(
-        _tree(tmp_path, []), {"Tests/UI/test_timed.py": 1.0, **dict.fromkeys(names)}
-    )
-    # Every other untimed entry has no row at all (added to the census since
-    # the recording); the rest have a row without seconds.
+    nodes = "Tests/UI/test_nodes.py"
+    seconds = {
+        "Tests/UI/test_timed.py": 1.0,
+        "Tests/UI/test_no_row.py": None,  # added to the census since the recording
+        "Tests/UI/test_no_seconds.py": None,  # a row without seconds
+        f"{nodes}::test_timed": 1.0,  # one node timed, one not: the file is unpriced
+        f"{nodes}::test_untimed": None,
+    }
+    root = _gate(_tree(tmp_path, []), seconds)
     recording = root / policy.UI_DURATIONS
     rows = json.loads(recording.read_text())
-    for name in names[::2]:
-        del rows["entries"][name]
+    del rows["entries"]["Tests/UI/test_no_row.py"]
     recording.write_text(json.dumps(rows))
-    plan = policy.select_changes([("M", _STUDY)], root)
-    assert _gated(plan) == {"Tests/UI/test_timed.py", *names[:fit]}
-    assert _gate_note(fit + 1, fit + 2) in plan["reason"]
+    cost = policy._gated_seconds(root, list(seconds))
+    assert cost["Tests/UI/test_timed.py"] == 1.0 + policy.GATED_PROCESS_SECONDS
+    assert [name for name, c in cost.items() if math.isinf(c)] == [
+        "Tests/UI/test_no_row.py",
+        "Tests/UI/test_no_seconds.py",
+        nodes,
+    ]
+    # Not for want of room: the same with a budget no recorded time reaches.
+    for budget in (policy.GATED_BUDGET_SECONDS, 10**9):
+        monkeypatch.setattr(policy, "GATED_BUDGET_SECONDS", budget)
+        plan = policy.select_changes([("M", _STUDY)], root)
+        assert _gated(plan) == {"Tests/UI/test_timed.py"}, budget
+        assert _gate_note(1, 4) in plan["reason"]
 
 
 def test_a_gate_file_listed_by_node_runs_those_nodes_and_costs_their_sum(tmp_path):
@@ -3369,7 +3400,9 @@ def test_without_a_readable_recording_no_gate_importer_runs(tmp_path, recording)
     if recording is not None:
         (root / policy.UI_DURATIONS).write_text(recording)
     plan = policy.select_changes([("M", _STUDY)], root)
-    assert plan["targets"] == sorted({*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT})
+    assert plan["targets"] == sorted(
+        {*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT}
+    )
     assert (
         f"UI-gate importers not run: {policy.UI_DURATIONS} could not be read"
         in plan["reason"]
@@ -3379,7 +3412,9 @@ def test_without_a_readable_recording_no_gate_importer_runs(tmp_path, recording)
 def test_a_tree_without_a_ui_gate_selects_as_before(tmp_path):
     root = _tree(tmp_path, {"Tests/UI/test_contract.py": _STUDY_IMPORT})
     plan = policy.select_changes([("M", _STUDY)], root)
-    assert plan["targets"] == sorted({*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT})
+    assert plan["targets"] == sorted(
+        {*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT}
+    )
     assert plan["reason"] == (
         "Sanity checks; nightly and release runs are the broad gates"
     )
@@ -3388,7 +3423,8 @@ def test_a_tree_without_a_ui_gate_selects_as_before(tmp_path):
 def test_the_change_of_pr_3878_runs_the_study_contract_test():
     """The real tree: PR 3878's own files (merged 2026-12-03). Its plan was
     the smoke set and its two test files; the contract test it turned red ran
-    nowhere, and failed UI Fast Lane (8) on later PRs until TASK-45071."""
+    nowhere, and failed UI Fast Lane (8) on later PRs until dev repaired the
+    test's fake (2562983ef5, PR 3899, merged 2026-12-05)."""
     contract = "Tests/UI/test_study_flashcards_real_service_contract.py"
     own = [
         "Tests/Study_Interop/test_study_scope_service.py",
@@ -3413,18 +3449,35 @@ def test_the_change_of_pr_3878_runs_the_study_contract_test():
 
 def test_real_gate_importers_stay_within_the_budget_and_the_file_cap():
     """The real tree and recording: a widely imported module adds at most the
-    budget's worth of census entries, each one a real lane target."""
+    budget's worth of census entries, each one a real lane target timed in
+    the recording (the Console modules import untimed whole files)."""
     steps, _, _ = policy._lanes(ROOT)
     census = [t for t, ids in steps.items() if "ui-census" in ids]
     cost = policy._gated_seconds(ROOT, census)
     assert cost
-    for module in ("tldw_chatbook/app.py", "tldw_chatbook/config.py"):
+    smoke = {t for tests in policy.SUBSYSTEM_TESTS.values() for t in tests}
+    # Read here, not through _gated_seconds, so a wrong price there shows.
+    rows = json.loads((ROOT / policy.UI_DURATIONS).read_text(encoding="utf-8"))
+    timed = {
+        entry
+        for entry, row in rows["entries"].items()
+        if isinstance(row, dict) and isinstance(row.get("seconds"), (int, float))
+    }
+    for module in (
+        "tldw_chatbook/app.py",
+        "tldw_chatbook/config.py",
+        "tldw_chatbook/Chat/console_chat_models.py",
+        "tldw_chatbook/Chat/console_prompt_queue.py",
+    ):
         plan = policy.select_changes([("M", module)], ROOT)
-        added = _gated(plan)
+        added = _gated(plan) - smoke  # the Chat modules also run the Chat smoke
         assert policy.CTRL_S_BINDING_CONTRACT in plan["targets"], module
         assert added and added <= set(census), module
         files = {target.split("::", 1)[0] for target in added}
         assert len(files) <= policy.LIGHT_FILE_CAP
+        for name in files:
+            entries = {e for e in census if e.split("::", 1)[0] == name}
+            assert entries <= timed, (module, name)
         assert sum(cost[name] for name in files) <= policy.GATED_BUDGET_SECONDS
 
 
