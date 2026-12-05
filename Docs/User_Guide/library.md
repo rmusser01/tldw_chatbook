@@ -577,7 +577,9 @@ returning from its item) focuses the list's first row, so ↑/↓/Enter work
 immediately without tabbing to find it. Entering Conversations from the
 rail focuses its first row too. A Media list that is still loading its first
 page takes the keyboard when the page arrives: its first row, or the one
-button an empty or failed page offers. Escape then reads the surface
+button an empty or failed page offers. If you pressed a key or clicked in the
+meantime, focus you put on another control, such as the rail's search box,
+stays where it is. Escape then reads the surface
 you're on:
 
 - **While a long operation is running** (a Folder files folder change, a
