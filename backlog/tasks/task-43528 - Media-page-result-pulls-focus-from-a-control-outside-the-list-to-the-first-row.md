@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-30T05:40:00Z'
-updated_date: '2026-12-05T04:19:00Z'
+updated_date: '2026-12-05T08:16:00Z'
 labels:
   - library
   - focus
@@ -52,10 +52,11 @@ Found during TASK-43527 (2026-11-29), measured on dev 3fd4756b9f; paths are unde
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Branch `fix/library-media-page-result-keeps-outside-focus`, stacked on TASK-43527's branch (`fix/library-media-entry-focus-settles-on-filter`, pull request 3985), because this task file and the Media controller follow-up this guard sits in are not on dev yet. Three bases so far, and each section says which one its numbers are from:
+Branch `fix/library-media-page-result-keeps-outside-focus`, stacked on TASK-43527's branch (`fix/library-media-entry-focus-settles-on-filter`, pull request 3985), because this task file and the Media controller follow-up this guard sits in are not on dev yet. Four bases so far, and each section says which one its numbers are from:
 - 2462f328db (dev bacc7da38f): where the change was built and probed, 2026-12-03.
 - ecc729f4e5 (dev 26fe383c42): pull request 3985's review-round head, 2026-12-04.
-- 2808cf7e4e (dev de9ca3f02b): pull request 3985 reworked after dev merged its own fix for TASK-43527's defect (TASK-43743, pull request 3990), 2026-12-05. This is the base of the code as pushed.
+- 2808cf7e4e (dev de9ca3f02b): pull request 3985 reworked after dev merged its own fix for TASK-43527's defect (TASK-43743, pull request 3990), 2026-12-05.
+- 09a6f71d79 (dev de9ca3f02b): pull request 3985 after its review pass 5, a fast-forward from 2808cf7e4e, 2026-12-05. This is the base of the code as pushed. Between the two bases the product files differ in one reworded comment of 3985's (five lines for five), so this branch's product code is the same on both; see "The replay onto 09a6f71d79".
 
 Everything ran on Windows 10 (Python 3.12.10, Textual 8.2.8) under the private test profile. The one Linux result is a CI run of the previous head (see "Linux").
 
@@ -64,6 +65,14 @@ Everything ran on Windows 10 (Python 3.12.10, Textual 8.2.8) under the private t
 **What dev's own fix changed for this task (read on dev de9ca3f02b, then measured).** TASK-43743 keeps a Media list entry waiting while its first page loads: inside the 2 s window, and past its close for a bounded number of ticks (about 10 s) when nothing holds focus or only a pane grip does. It does not touch the Media controller's own first-row follow-up, and a key or a focus move still ends the entry. So the defect of this task is still on dev: with dev's three product files in place of this branch's, the four "user's move" nodes fail and the other five pass (1 run, the same result as on 2808cf7e4e).
 - The rebase conflicted in one place, the `LibraryScreen` size row. This branch's four `library_screen.py` hunks applied to dev's file unchanged.
 - One pin had to change. `...lands_on_the_first_row_after_the_window[fresh]` closed the window with `_expire_library_list_entry_focus()` and then expected the entry to be over. On dev that call keeps a fresh visit's entry armed while the page is held, and the node failed 1 of 1 on the rebased tree ("The entry window never closed"). The test now makes the call the entry's last tick makes, `_expire_library_list_entry_focus(loading_retries=0)`, and is named `...after_the_entrys_wait`. The other eight nodes are unchanged.
+
+**The replay onto 09a6f71d79 (2026-12-05).** Pull request 3985's review pass 5 added `test_a_key_that_leaves_focus_nowhere_is_followed_by_the_late_landing[empty | failed]` (a key with nothing focused ends the entry, and a page with no row still lands its recovery control) and reworded the comment above its own step in the follow-up this guard sits in front of.
+- One textual conflict: the User Guide sentence both branches changed. The paragraph now has 3985's wording, then this task's sentence.
+- The size rows did not move: `library_media_controller.py` is still 11252 lines and `library_screen.py` 33642 lines and 1317 methods (measured; the pins pass).
+- Read before running: in 3985's new nodes the key withdraws the request, so the guard asks `library_focus_is_held`; with nothing focused that is False, and 3985's step runs unchanged.
+- Red/green, the nine nodes plus 3985's two, serial, one run a tree: with the fix 11 of 11. On 09a6f71d79's product files the four "user's move" nodes fail and the other seven pass. On dev de9ca3f02b's product files the same four fail, 3985's two fail too (dev has no step of 3985's for a page with no row), and the other five pass.
+- The whole file (52 nodes), serial, fix and base alternated, two runs a tree (CPU median 6 % in all four): 52 of 52 with the fix both times; on the base the four nodes red by design failed and the other 48 passed, both times. No run lost nodes to the profile error.
+- Not repeated on this base: the mutants, the load rounds, the resident-Media rounds and the covering runs. They ran on 2808cf7e4e, where this branch's product code is the same.
 
 **Forced order on unchanged code (2462f328db).** A scratch probe (not committed) held `LibraryMediaBrowseController._search`, logged every `set_focus` with its caller, each disarm of the list entry and each call of the screen's input funnel, made one move during the hold and released the page. 62 runs, varying the press (code, real click, real Enter), the move, the start (fresh Library, a visit from Notes) and whether the 2 s entry window was left to close:
 - A real click on `#library-search-input` during the load ended on `#library-media-row-0` in 9 of 9 runs where the click hit the box. Tab ended there in 10 of 10 (it lands on `#library-ingest-top-button` from a fresh Library and on `#library-row-browse-conversations` from Notes), Shift+Tab in 6 of 6.
@@ -89,7 +98,7 @@ Why not the rule of `_land_library_media_emptied_page` (leave alone any focus ou
 - One host member, `library_focus_is_held`, wired like the other 43 shell services: nothing focused is not held, and a pane grip is held only when the user's click or Tab chose it.
 - No timeout was lengthened, and no test was retried or skipped.
 
-**Red/green on the code as pushed (base 2808cf7e4e).** Nine new nodes in `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`.
+**Red/green on 2808cf7e4e (repeated on 09a6f71d79, see the replay).** Nine new nodes in `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`.
 - `test_a_users_move_while_the_media_page_loads_is_kept_when_it_arrives[search-click | search-click-ahead-of-its-mouse-down | tab | click-on-a-pane-grip]`: the page is held and a real `pilot.click` or `pilot.press` is made during the hold. After the move every focus write is recorded, and none may hit a Media row. The first row must be mounted and reachable, so the landing was possible.
 - `test_a_media_visit_left_alone_lands_on_the_first_row_after_the_entrys_wait[fresh | from-notes | fresh-then-a-key-that-moves-nothing | fresh-then-a-key-and-a-grip-nobody-chose]`: the entry is ended as its last tick ends it, then the page is released.
 - `test_a_repaint_restores_a_focused_first_row_after_the_users_input`: after a key, a repaint with the first row focused puts focus back on it, with the Library grip made unfocusable so that Textual's reset lands on a rail control.
@@ -109,7 +118,7 @@ Why not the rule of `_land_library_media_emptied_page` (leave alone any focus ou
 
 **What a user sees change beyond the criteria.** A key that moves nothing (F6 found no pane to go to during the load; a letter), pressed while focus sits on the pressed rail row on a visit from Notes, now leaves focus on the rail row when the page arrives (4 of 4 probe runs on 2462f328db). On unchanged code it went to the first row (3 of 3). This follows the list entry's own rule, where any key ends the pending landing, and matches Notes, Prompts and Skills, which have no second landing. It is not pinned by a test. By the code the wheel and a click on empty space withdraw the request the same way; neither was run. On a fresh Library the same key leaves nothing focused, and the row still lands (the `fresh-then-a-key-that-moves-nothing` pin).
 
-**Under parallel load (criterion 3), code as pushed on 2808cf7e4e.** CPU load sampled every 2 s over each round; fix and base alternated.
+**Under parallel load (criterion 3), on 2808cf7e4e (this branch's product code as pushed).** CPU load sampled every 2 s over each round; fix and base alternated.
 - The file as a whole (50 nodes with the fix), serial with the lane's flags (`--timeout=180`, no xdist): four runs with the fix passed 50 of 50 (CPU median 5 % in the three that were sampled). Two more runs with the fix, and one of two on 2808cf7e4e, lost every later node to `RecoveryRequired: raw_resources_not_retired` once an older test early in the file had finished (47, 45 and 44 nodes): a test-profile error of this machine, raised before any Library code. The other base run failed only the four nodes that are red there by design.
 - The file's first-row nodes, each process running all of them (42 with the fix; 38 on the base, which leaves out the four that are red by design): two processes at once 84 of 84 with the fix (8 %) and 76 of 76 on the base (9 %); four at once 167 of 168 with the fix (15 %) and 152 of 152 on the base (15 %). The one failure is `notes-press-resident-media-rows-and-page-held`, ended on the Library grip.
 - Both tasks' new nodes (19 a process), six processes at once: 114 of 114 (28 %).
@@ -128,14 +137,14 @@ Earlier bases, for the record:
 - 2808cf7e4e, all of `Tests/Architecture` at `-n 4` with the fix: 1,529 passed, 68 failed, 6 skipped. The eleven files that hold the 68 were then run on both trees: the same 68 nodes fail on the base, none differs. Seven are the module-size rows below; why the other 61 fail here was not looked into.
 - 2462f328db, 73 `Tests/UI` files that enter the Media list, name the changed sites or are `test_library_media*.py`, at `-n 6` (72 min, CPU median 48 %): 2,466 passed, 539 failed, 1 skipped; 516 of the 539 fail on unchanged code too, most from this machine's trap for tests without the `bootstrap_profile` marker (`RecoveryRequired: raw_source_selection_changed`). Four nodes were this change's doing: `test_input_on_key_never_sees_withdraws_a_pending_down[action_focus_next | action_focus_previous | on_mouse_scroll_down | on_mouse_scroll_up]` (`Tests/UI/test_library_notes_filter_fast_path_and_draft_extended.py`, in the PR gate census) hands a stand-in screen with no Media state to the handlers that call the funnel. The stand-in now carries it and the test asserts that each of the four sites clears the flag. The two stand-ins in `Tests/UI/test_library_notes_riders_trash.py` got the same. Not repeated on a later base. Of the 249 test files dev changed between 26fe383c42 and de9ca3f02b, four name `LibraryScreen` and none calls those handlers or the funnel (searched by their names; the only matches are notes in the size-ratchet file).
 
-**Checks, code as pushed.**
+**Checks, code as pushed (09a6f71d79; the same results on 2808cf7e4e).**
 - The screen, Library-modules and module size ratchets, the Media wiring pins, the stand-in host test and the two edited Notes test files (7 files): 387 passed, 7 failed. The seven are `test_module_size_ratchet.py` rows for files this branch does not touch (`agent_service.py`, `console_provider_gateway.py`, `AgentRuns_DB.py`, `ChaChaNotes_DB.py`, `LLM_API_Calls.py`, `notes_sync_runtime.py`, `Personal_Context/repository.py`); all seven are over budget on dev de9ca3f02b.
 - `ruff check tldw_chatbook --select F` passed; `Tests/lint/ruff_gate.py` with the pinned ruff 0.16.6: RATCHET OK. The gate runs whichever `ruff` is first on PATH; this machine's PATH has 0.4.5, which reports rules the baseline does not list, so the pinned one has to be put first.
 - `./scripts/preflight.sh`: 12 of 13 checks pass. "Canvas Mermaid generated assets" fails on this machine only (it needs Python 3.12.11; this machine has 3.12.10).
 
-**Size (on dev de9ca3f02b).** `library_screen.py` 33621 (dev's row) -> 33642 lines, 1316 -> 1317 methods; `library_media_controller.py` 11224 (pull request 3985's row) -> 11252 lines. Both ratchet rows are raised by exactly that, each with a dated note. `LibraryMediaState` has 90 fields (was 89), the media host 44 shell services (43), the controller 87 bound names (86); each pin is raised by one.
+**Size (on dev de9ca3f02b).** `library_screen.py` 33621 (dev's row) -> 33642 lines, 1316 -> 1317 methods; `library_media_controller.py` 11224 (pull request 3985's row) -> 11252 lines. Both ratchet rows are raised by exactly that, each with a dated note. The replay onto 09a6f71d79 left both counts as they were. `LibraryMediaState` has 90 fields (was 89), the media host 44 shell services (43), the controller 87 bound names (86); each pin is raised by one.
 
-**Lane time.** Nine nodes in a whole-file census entry, so `scripts/ui_pr_gate_census.txt` is unchanged. The nine nodes took 49 s as one filtered serial run here, start-up included; the whole file, now 50 nodes with pull request 3985's ten, takes about 250 s here.
+**Lane time.** Nine nodes in a whole-file census entry, so `scripts/ui_pr_gate_census.txt` is unchanged. The nine nodes took 49 s as one filtered serial run here, start-up included; the whole file took about 250 s here with 50 nodes on 2808cf7e4e, and about 360 s with 52 nodes (pull request 3985's twelve) on 09a6f71d79, the same on the base as with the fix (four runs, 358 to 361 s). Where the extra time went was not looked into.
 
 **Linux.** One result, from before this rebase: the CI run of head fa4d33177b (run 47304313626, 2026-12-04) ran the rail-switch file alone in its "Dev smoke" job and passed 48 of 48. That run was cancelled from the owner's account with nine UI shards unfinished, and its three failed checks were dev's: seven module-size rows, and one Study flashcards test that is still red on dev de9ca3f02b (pull request 3998 is open for it). Since dev a68a410b68 the test workflow skips its jobs on a draft pull request, so the code as pushed gets the Lint and Perf Guard workflows only and has no Linux run of these tests.
 
