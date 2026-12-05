@@ -539,7 +539,7 @@ async def test_cua_word_deletes_shift_doc_select_and_small_ctrl_v_paste():
 
 @pytest.mark.asyncio
 async def test_draft_input_modular_css_clears_focus_border_and_outline():
-    """Mounted #console-draft-input with modular bundle keeps border=none & outline=none on focus."""
+    """Mounted #console-draft-input keeps border=none unfocused/focused even if compact=False."""
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Widgets.Console.console_draft_text_area import (
         ConsoleDraftTextArea,
@@ -549,14 +549,118 @@ async def test_draft_input_modular_css_clears_focus_border_and_outline():
         CSS_PATH = TldwCli.CSS_PATH
 
         def compose(self) -> ComposeResult:
-            yield ConsoleDraftTextArea("hi", id="console-draft-input")
+            yield Button("Other", id="other-focus")
+            yield ConsoleDraftTextArea("hi", id="console-draft-input", compact=False)
 
     app = StyledHostApp()
     async with app.run_test(size=(80, 24)) as pilot:
+        other = app.query_one("#other-focus", Button)
         editor = app.query_one("#console-draft-input", ConsoleDraftTextArea)
+        other.focus()
+        await pilot.pause()
+        assert editor.has_focus is False
+        assert editor.styles.border_top[0] in ("", "none")
+        assert editor.styles.border_bottom[0] in ("", "none")
+
         editor.focus()
         await pilot.pause()
         assert editor.has_focus is True
         assert editor.styles.border_top[0] in ("", "none")
         assert editor.styles.border_bottom[0] in ("", "none")
         assert editor.styles.outline_top[0] in ("", "none")
+
+
+@pytest.mark.asyncio
+async def test_cursor_stays_visible_when_newlines_exceed_max_rows():
+    """Shift+Enter and Ctrl+J past max_rows=3 must keep caret inside visible viewport."""
+    app = _DraftHarnessApp(text="", max_rows=3)
+    async with app.run_test(size=(60, 20)) as pilot:
+        editor = app.editor
+        await pilot.pause()
+
+        await pilot.press("a", "shift+enter", "b", "shift+enter", "c")
+        assert editor.styles.height.value == 3
+        assert editor.lines_above == 0
+        assert editor.lines_below == 0
+
+        await pilot.press("shift+enter")
+        assert editor.cursor_location == (3, 0)
+        assert editor.lines_above == 1
+        assert editor.lines_below == 0
+
+        await pilot.press("ctrl+j")
+        assert editor.cursor_location == (4, 0)
+        assert editor.lines_above == 2
+        assert editor.lines_below == 0
+
+        # Switching to an overflowing draft with cursor at bottom scrolls cleanly
+        editor.load_draft_text(
+            "\n".join(f"row {idx}" for idx in range(8)),
+            cursor_location=(7, 5),
+        )
+        await pilot.pause()
+        assert editor.lines_above > 0
+        assert editor.lines_below == 0
+
+        # Soft-wrapping a single line past max_rows=3 also keeps caret scrolled into view
+        editor.load_text("")
+        await pilot.pause()
+        editor.insert("w" * 210)
+        await pilot.pause()
+        assert editor.total_visual_lines > 3
+        assert editor.styles.height.value == 3
+        assert editor.lines_above > 0
+        assert editor.lines_below == 0
+
+
+@pytest.mark.asyncio
+async def test_load_text_and_load_draft_text_clear_stale_ghost_text():
+    """load_text('') and load_draft_text('') must clear ghost_text so Right is a no-op."""
+    # Standalone mode
+    app = _DraftHarnessApp(text="git")
+    async with app.run_test(size=(60, 20)) as pilot:
+        editor = app.editor
+        await pilot.pause()
+        editor.move_cursor((0, 3))
+        editor.ghost_text = " status"
+        await pilot.pause()
+
+        editor.load_text("")
+        await pilot.pause()
+        assert editor.ghost_text == ""
+        await pilot.press("right")
+        assert editor.text == ""
+        assert app.ghost_accepts == []
+
+        editor.load_text("git")
+        editor.move_cursor((0, 3))
+        editor.ghost_text = " diff"
+        await pilot.pause()
+        editor.load_draft_text("")
+        await pilot.pause()
+        assert editor.ghost_text == ""
+        await pilot.press("right")
+        assert editor.text == ""
+        assert app.ghost_accepts == []
+
+    # Controller-attached mode with prompt history: load_text resets controller before ghost sync
+    controller = ConsoleDraftController(history=["git status"])
+    app_ctrl = _DraftHarnessApp(text="git", controller=controller)
+    async with app_ctrl.run_test(size=(60, 20)) as pilot:
+        editor = app_ctrl.editor
+        await pilot.pause()
+        editor.move_cursor((0, 3))
+        await pilot.pause()
+        assert editor.ghost_text == " status"
+
+        # Recalling/loading fresh draft must clear history_index & ghost_text cleanly
+        controller.recall_history(-1, multiline=False, explicit_chord=True, current_cursor=(0, 3))
+        assert controller.history_index == -1
+        editor.load_text("")
+        await pilot.pause()
+        assert controller.history_index == 0
+        assert controller.text == ""
+        assert editor.ghost_text == ""
+        await pilot.press("right")
+        assert editor.text == ""
+        assert app_ctrl.ghost_accepts == []

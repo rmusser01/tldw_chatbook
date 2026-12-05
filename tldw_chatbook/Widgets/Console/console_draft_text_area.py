@@ -300,6 +300,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         self._controller: ConsoleDraftController | None = controller
         self._applied_height: int | None = None
         self._pending_height_sync: bool = False
+        self._reconcile_scheduled: bool = False
         self._last_overflow_state: tuple[int, int, int, int] | None = None
         self._history_navigating: bool = False
         self._suppress_controller_sync: bool = False
@@ -427,6 +428,17 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         if self._vertical_scrollbar is not None:
             self._vertical_scrollbar.display = False
 
+    def _schedule_reconcile(self) -> None:
+        if not self.is_mounted or self._reconcile_scheduled:
+            return
+        self._reconcile_scheduled = True
+        self.call_after_refresh(self._reconcile_after_height_change)
+
+    def _reconcile_scroll_after_mutation(self) -> None:
+        if self.is_mounted and not self._pending_height_sync:
+            self.scroll_cursor_visible(animate=False)
+        self._schedule_reconcile()
+
     def _sync_auto_height(self) -> None:
         target_height = self._target_height()
         if self._applied_height != target_height:
@@ -434,10 +446,10 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
             self._pending_height_sync = True
             # ds-runtime: ConsoleDraftTextArea auto-grows 1..max_rows from wrapped lines
             self.styles.height = target_height
-            if self.is_mounted:
-                self.call_after_refresh(self._reconcile_after_height_change)
+            self._schedule_reconcile()
 
     def _reconcile_after_height_change(self) -> None:
+        self._reconcile_scheduled = False
         self._pending_height_sync = False
         self.scroll_cursor_visible(animate=False)
         self._emit_overflow_if_changed()
@@ -507,24 +519,39 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         history_navigating: bool = False,
     ) -> None:
         """Replace draft text without feeding back into an attached controller."""
+        prev_suppress = self._suppress_controller_sync
         self._suppress_controller_sync = True
         try:
             super().load_text(text)
             if cursor_location is not None:
                 self.move_cursor(cursor_location)
         finally:
-            self._suppress_controller_sync = False
+            self._suppress_controller_sync = prev_suppress
         self._history_navigating = bool(history_navigating)
+        self.ghost_text = ""
         self._sync_auto_height()
+        self._reconcile_scroll_after_mutation()
         self._emit_overflow_if_changed()
 
     def load_text(self, text: str) -> None:
-        """Load draft text and reset history/overflow/controller state."""
-        super().load_text(text)
+        """Load draft text and reset history/ghost/overflow/controller state."""
+        prev_suppress = self._suppress_controller_sync
+        self._suppress_controller_sync = True
+        try:
+            super().load_text(text)
+        finally:
+            self._suppress_controller_sync = prev_suppress
         self._history_navigating = False
-        if self._controller is not None and not self._suppress_controller_sync:
+        self.ghost_text = ""
+        if self._controller is not None and not prev_suppress:
             self._controller.load_text(text, cursor_loc=self.cursor_location)
+            if getattr(self._controller, "_history", None) is not None:
+                self.ghost_text = self._controller.ghost_suffix(
+                    self.text,
+                    cursor_at_end=(self.cursor_location == self.document.end),
+                )
         self._sync_auto_height()
+        self._reconcile_scroll_after_mutation()
         self._emit_overflow_if_changed()
 
     def edit(self, edit: Edit) -> EditResult:
@@ -536,6 +563,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
                 self._active_replaces_selection or selection_was_active
             )
             self._sync_controller_after_edit()
+            self._reconcile_scroll_after_mutation()
         finally:
             self._in_text_mutation = False
         return result
@@ -545,6 +573,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         try:
             super()._undo_batch(edits)
             self._sync_controller_after_edit()
+            self._reconcile_scroll_after_mutation()
         finally:
             self._in_text_mutation = False
 
@@ -553,12 +582,16 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         try:
             super()._redo_batch(edits)
             self._sync_controller_after_edit()
+            self._reconcile_scroll_after_mutation()
         finally:
             self._in_text_mutation = False
 
     def _refresh_size(self) -> None:
+        prev_virtual = self.virtual_size
         super()._refresh_size()
         self._sync_auto_height()
+        if self.virtual_size != prev_virtual:
+            self._reconcile_scroll_after_mutation()
         self._emit_overflow_if_changed()
 
     def _on_resize(self) -> None:
@@ -575,7 +608,11 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     def _watch_selection(self, previous_selection: Any, selection: Any) -> None:
         super()._watch_selection(previous_selection, selection)
         controller = self._controller
-        if controller is not None and not self._in_text_mutation:
+        if (
+            controller is not None
+            and not self._in_text_mutation
+            and not self._suppress_controller_sync
+        ):
             if selection.end != (0, 1):
                 controller.clear_raw_cli_stage_one()
             if getattr(controller, "_history", None) is not None:
@@ -583,6 +620,8 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
                     self.text,
                     cursor_at_end=(selection.end == self.document.end),
                 )
+            else:
+                self.ghost_text = ""
         self._emit_overflow_if_changed()
 
     def on_mount(self) -> None:
