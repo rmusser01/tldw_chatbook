@@ -705,7 +705,7 @@ def _bridge(tmp_path, scripts, native_tools_enabled=None):
     )
 
 
-def _bridge_with_gateway(tmp_path, gateway, native_tools_enabled=None):
+def _bridge_with_gateway(tmp_path, gateway, native_tools_enabled=None, **options):
     tmp_path.mkdir(parents=True, exist_ok=True)
     db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
     store = ConsoleChatStore()
@@ -719,6 +719,7 @@ def _bridge_with_gateway(tmp_path, gateway, native_tools_enabled=None):
         store=store,
         provider_gateway=gateway,
         native_tools_enabled=native_tools_enabled,
+        **options,
         # TASK-32477 review fix: the spawn resolver's readiness gate
         # fires on the inherit level too (spec-mandated); a fake key
         # keeps these tests about bridge plumbing, not host credentials.
@@ -2503,6 +2504,13 @@ def test_agent_run_freezes_capture_mode_across_first_and_tool_loop_calls(
             capture_mode=None,
             **kwargs,
         ):
+            from tldw_chatbook.Chat.console_trace_runtime import _model_trace_owner
+
+            owner = _model_trace_owner.get()
+            if capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
+                assert owner is not None and owner.task is asyncio.current_task()
+            else:
+                assert owner is None
             seen_modes.append(capture_mode)
             async for chunk in super().stream_chat(
                 resolution,

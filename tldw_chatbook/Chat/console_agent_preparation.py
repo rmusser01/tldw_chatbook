@@ -1146,42 +1146,16 @@ def _prepare_native_reply(
                 else None,
             )
 
-    # One event loop for the whole run (PR #629 Fix 1(c)): every turn
-    # this run makes -- primary tool-call turns, any sub-agent turns,
-    # and the final-answer turn -- bridges through this same loop via
-    # `_StreamingModelAdapter.chat_call`, instead of each turn spinning
-    # up (and tearing down) its own loop via `asyncio.run()`. That
-    # per-turn churn forced a client swap on the gateway's owned httpx
-    # client every single turn (see
-    # `ConsoleProviderGateway._active_http_client`); reusing one loop
-    # for the whole run means at most one swap per run.
-    #
-    # PR2a Task 6.5: the loop gets its OWN thread. It is no longer
-    # driven by `run_until_complete` from whichever agent's thread is
-    # calling, because with the fleet ON by default several of them
-    # call at once and a loop may only ever be driven by one thread --
-    # the second concurrent driver raises "This event loop is already
-    # running" and kills that child's run. `chat_call` now submits
-    # with `run_coroutine_threadsafe`, so this thread is the single
-    # driver and the callers merely wait on their own futures.
-    # Constructed here (with the loop it drives) but STARTED only just
-    # before the try/finally that owns its shutdown, a few hundred
-    # lines below: a raise in the composition work between the two
-    # would otherwise leave a daemon thread spinning `run_forever`
-    # forever with nothing to stop it. Same ordering rule -- and the
-    # same failure -- as `AgentService`'s own `thread.start()` guard.
-    #
-    # PR3a-1 Task 1: the loop+thread pair is now a `_ModelCallLifeline`
-    # (identical construction, start ordering and teardown -- see its
-    # docstring), because a fleet CHILD now owns one of its own from
-    # birth via `adapter.child_lifeline`. This one stays exactly what
-    # it always was: the PRIMARY agent's, turn-scoped.
+    # Ordinary app-owned runs check out an exclusive model worker only at
+    # dispatch. Preparation can fail before then without claiming a driver.
+    # Native workflows and independent fleet children retain their own lifelines.
+    model_workers = self._model_workers if _workflow_preparation is None else None
     turn_lifeline = (
         native_host._ModelCallLifeline(
             "console-agent-loop",
             close_current_loop=getattr(self._gateway, "aclose_current_loop", None),
         )
-        if _workflow_preparation is None or planning is not None
+        if model_workers is None and (_workflow_preparation is None or planning is not None)
         else None
     )
     if _workflow_preparation is not None:
@@ -2172,6 +2146,7 @@ def _prepare_native_reply(
         registry,
         chat_call=plugin_checked_chat_call if plugin_entries else adapter.chat_call,
         runtime_capacity=self.runtime_capacity,
+        tool_workers=self._tool_workers,
         work_origin=work_origin,
         work_chain_id=work_chain_id,
         worktree_repo_authority=worktree_repo_authority,
@@ -2370,7 +2345,7 @@ def _prepare_native_reply(
     primary_started = False
 
     def run_primary():
-        nonlocal execution_owner, run_id, outcome, config, primary_started
+        nonlocal execution_owner, run_id, outcome, config, primary_started, turn_lifeline
         if (_workflow_preparation is not None and planning is None) or primary_started:
             raise PermissionError("primary dispatch unavailable")
         primary_started = True
@@ -2383,14 +2358,11 @@ def _prepare_native_reply(
                 origin=work_origin, conversation_id=conversation_id
             )
         )
-        # FIRST statement in the block that owns this thread's
-        # shutdown -- see its construction above. Not merely *before*
-        # the try: one inserted line there would silently re-open the
-        # leak. If start() itself raises (thread exhaustion), the
-        # finally still runs and still closes the loop; `is_alive()`
-        # is False for a never-started thread, so the close branch is
-        # the one taken and no fd leaks.
-        turn_lifeline.start(owner=execution_owner)
+        if model_workers is None:
+            turn_lifeline.start(owner=execution_owner)
+        else:
+            turn_lifeline = model_workers.checkout(execution_owner)
+            adapter._loop = turn_lifeline.loop
         if parent_budget_deadline is not None:
             wall = parent_budget_deadline - native_host.time.monotonic()
             if wall <= 0:
@@ -2545,22 +2517,10 @@ def _prepare_native_reply(
         # `test_fleet_snapshot_reflects_two_live_handles_in_flight_
         # then_empty_after_run_completes`).
         self._teardown_fleet_service(conversation_id, service)
-        # PR2a Task 6.5: stop the driver thread before closing, and
-        # join it (the stop/join/close ordering, and why a wedged
-        # thread keeps its loop open, now live in
-        # `_ModelCallLifeline.shutdown`).
-        #
-        # PR3a-1 Task 1: this tears down the PRIMARY agent's loop and
-        # nothing else. It used to be the whole run tree's -- and the
-        # comment here used to argue that was safe because "run_turn
-        # has already settled every fleet child ... so nothing should
-        # still be submitting", an invariant PR 3a deliberately
-        # breaks. A fleet child submits to a lifeline it owns itself
-        # (see `_StreamingModelAdapter.child_lifeline`), so a child
-        # still running when this line executes keeps a live transport
-        # to the model rather than losing one out from under it.
         try:
-            if turn_lifeline is not None:
+            if model_workers is not None and turn_lifeline is not None:
+                model_workers.release(turn_lifeline)
+            elif turn_lifeline is not None:
                 turn_lifeline.shutdown()
         finally:
             if (
