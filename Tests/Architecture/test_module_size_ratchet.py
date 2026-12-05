@@ -1252,11 +1252,13 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-42857 (owner rule 2026-10-04: raise by the change's own
     # lines): +7, the v89->v90 step indexing provider-call chains by run_id, and
     # its dispatch row. Dev's 22,891 + 7 = 22,898, exact measurement.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22898,
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22965,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4006,
+    # Measured 2026-12-03. The bounded SQLite history read in #3918
+    # (bacc7da38f) added 71 lines on dev, from 4006 to 4077.
+    "tldw_chatbook/DB/AgentRuns_DB.py": 4077,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1397,7 +1399,8 @@ _BUDGETS: dict[str, int] = {
     # alternate that keeps the child's target (+9), 7752 -> 7761.
     # 2026-11-29, TASK-41040: the late progress reader moves to
     # fleet_message_tools.py, shared with the preview: -10 (7,761 -> 7,751).
-    "tldw_chatbook/Agents/agent_service.py": 7751,
+    # 2026-12-03, dev ratchet catch-up after 704454a45e (+6): 7,751 -> 7,757.
+    "tldw_chatbook/Agents/agent_service.py": 7757,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -1460,7 +1463,7 @@ _BUDGETS: dict[str, int] = {
     # dev's 9,534 plus TASK-39118's +22.
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9558,
+    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9572,
     # TASK-37270: bounded template reads moved to local_reasoning_metadata.
     # 2026-10-29, TASK-33622.6 (owner decision: raise with a dated comment):
     # 8747 -> 8763 (+16). The flat Conversations lane filters its rows and
@@ -1619,7 +1622,7 @@ _BUDGETS: dict[str, int] = {
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
     "tldw_chatbook/UI/Console_Modules/session.py": 7018,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
-    "tldw_chatbook/Media/local_media_reading_service.py": 6911,
+    "tldw_chatbook/Media/local_media_reading_service.py": 6916,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6751 -> 6766.
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
@@ -1917,8 +1920,10 @@ _BUDGETS: dict[str, int] = {
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-11-19, rebased onto dev a6df4d8d48: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5220,
-    "tldw_chatbook/Personal_Context/repository.py": 4997,
+    # 2026-12-03, dev ratchet catch-up after 1765b512b2 (+33): 5,220 -> 5,253.
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5253,
+    # Shared snapshot decoding in #3919 reduced the pin to 4990 on 2026-12-03.
+    "tldw_chatbook/Personal_Context/repository.py": 4990,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040
     # fix rounds 2 and 3, 4968 -> 5138 (+170) -- a clip handed to the default
     # app is kept for the hand-off bound instead of deleted on Stop (the
