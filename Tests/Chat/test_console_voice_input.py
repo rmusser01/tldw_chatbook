@@ -2054,9 +2054,12 @@ def _assert_plain_model_failure(text: str) -> None:
     assert "microphone" not in lowered
     # Hands-free reaches this same failure, so the retry names no one button,
     # and a cause the network does not explain (a bad model name, a corrupt
-    # cache) gets the settings pointer AC#1 names.
+    # cache) gets a pointer to the control that picks the engine. TASK-45163:
+    # that is `dictation.provider` in config.toml -- no Settings panel edits
+    # it, so the old "Settings ▸ Speech & TTS" pointer led nowhere.
     assert "press dictate" not in lowered
-    assert "settings ▸ speech & tts" in lowered
+    assert "dictation.provider in config.toml" in lowered
+    assert "speech & tts" not in lowered
 
 
 def test_a_failed_model_load_is_fatal_and_never_opens_the_microphone(monkeypatch):
