@@ -109,7 +109,10 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: Save in flight, so a double or held Ctrl+S writes one version; shim
 #: ``_library_media_saving_analysis``). Rebased 2026-11-19 onto
 #: TASK-36952.3.6's 88: 88 -> 89.
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 89
+#: 2026-12-03, TASK-43528: 89 -> 90, ``first_row_landing_owed`` beside
+#: ``filter_select_first`` (a page request's first-row landing the user's
+#: own input has not withdrawn; shim ``_library_media_first_row_landing_owed``).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 90
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_
@@ -998,6 +1001,8 @@ _MEDIA_CONTROLLER_BOUND_NAMES: tuple[str, ...] = (
     # controller's direct screen reaches (41 -> 43)
     "_land_stage_pick",
     "_library_source_total",
+    # TASK-43528: the first-row landing asks whether focus is held (43 -> 44)
+    "_library_focus_is_held",
     # -- named late-binding callables for the excluded media methods a mover
     #    still calls: 35 at wave 7; TASK-36952.3.1 moved 5 of them here: 30;
     #    TASK-36952.3.2 moved 2 more: 28; TASK-36952.3.3 moved 6 more: 22;
@@ -1248,8 +1253,10 @@ def test_media_controller_binds_every_name_its_moved_bodies_use() -> None:
     # Then 83 -> 86: the controller's direct screen reaches became named
     # dependencies, the `_library_stage_pick_landing` getter and the
     # `_land_stage_pick` and `_library_source_total` shell helpers (+3).
-    assert len(_MEDIA_CONTROLLER_BOUND_NAMES) == 86, (
-        f"expected 86 bound names, got {len(_MEDIA_CONTROLLER_BOUND_NAMES)}"
+    # 2026-12-03, TASK-43528: 86 -> 87. One shell helper was bound,
+    # `_library_focus_is_held` (+1).
+    assert len(_MEDIA_CONTROLLER_BOUND_NAMES) == 87, (
+        f"expected 87 bound names, got {len(_MEDIA_CONTROLLER_BOUND_NAMES)}"
     )
     assert len(set(_MEDIA_CONTROLLER_BOUND_NAMES)) == len(
         _MEDIA_CONTROLLER_BOUND_NAMES
@@ -1474,7 +1481,8 @@ def test_no_media_controller_argument_calls_a_media_named_screen_method() -> Non
 #: TASK-41757 (owner ruling 2026-11-22, "the screen implements protocols"):
 #: the shell services the controller calls on its host, grouped by the
 #: protocol ``LibraryMediaHost`` extends. They were the 43 screen-method
-#: callbacks the controller took at dev 908e9840aa.
+#: callbacks the controller took at dev 908e9840aa. TASK-43528 added a 44th,
+#: ``library_focus_is_held``.
 _MEDIA_SERVICE_MEMBERS: dict[str, frozenset[str]] = {
     "LibraryShellServices": frozenset(
         {
@@ -1492,6 +1500,7 @@ _MEDIA_SERVICE_MEMBERS: dict[str, frozenset[str]] = {
             "land_stage_pick",
             "library_adaptive_reader_allocation_is_current",
             "library_entry_route_key",
+            "library_focus_is_held",
             "library_open_choice_strip",
             "library_source_total",
             "open_library_export_canvas",
@@ -1558,7 +1567,7 @@ _MEDIA_SERVICE_PRIVATE_NAMES: dict[str, str] = {
 def test_library_screen_implements_the_media_service_protocols() -> None:
     """TASK-41757 AC #3: ``LibraryScreen`` implements the host's shell services.
 
-    The member sets are pinned (43). Each public member is a ``_Forward`` to
+    The member sets are pinned (44). Each public member is a ``_Forward`` to
     its own private method (fix round 1, review M2: a member wired to a
     sibling with the same parameters would pass a signature check), and that
     method has the kind of attribute (plain, static or class method), the
@@ -1578,7 +1587,7 @@ def test_library_screen_implements_the_media_service_protocols() -> None:
     assert {name: frozenset(names) for name, names in members.items()} == (
         _MEDIA_SERVICE_MEMBERS
     )
-    assert sum(map(len, members.values())) == 43
+    assert sum(map(len, members.values())) == 44
 
     def parameters(function: object) -> list[tuple[object, ...]]:
         # Both modules postpone annotations, so they compare as source strings.
@@ -1628,7 +1637,7 @@ def test_a_patched_private_screen_method_reaches_the_media_controller(
     """Fix round 1, review M5: the media controller honours a private patch.
 
     Tests patch the screen's private names, and the controller calls the
-    public ones. For each of the 43 members, a patch of the private name on
+    public ones. For each of the 44 members, a patch of the private name on
     the screen instance, or on ``LibraryScreen``, is what the controller's
     group-(a) property hands its moved bodies, and calling it reaches the
     patch. With the public names bound when the class body runs (the first

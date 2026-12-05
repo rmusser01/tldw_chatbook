@@ -467,6 +467,11 @@ class LibraryMediaState:
     unfiltered_selected_id: str = ""
     filter_restore_id: str = ""
     filter_select_first: bool = False
+    # TASK-43528: a page request's ``#library-media-row-0`` landing is still
+    # owed. Set when the request is made (a rail press, Back from a
+    # deep-linked item); cleared by the user's next key, click or wheel, so
+    # a page that arrives later leaves focus where they put it.
+    first_row_landing_owed: bool = False
 
     # Placeholder defaults only -- the persistence-locks dict literal (which
     # shares the local `library_pane_persistence_lock`), the
