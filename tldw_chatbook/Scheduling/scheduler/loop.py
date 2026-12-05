@@ -241,6 +241,11 @@ class SchedulerLoop:
         self._maintenance_closed = False
         self._maintenance_tasks = {}
         self._maintenance_db_tasks = set()
+        #: Strong references to spawned due-retry tasks (ADR-368 B4,
+        #: TASK-38579) -- the automation handler's own `_pending`
+        #: discipline: a bare `asyncio.create_task` result with nothing
+        #: else holding it is only weakly referenced by the event loop.
+        self._retry_tasks: set[asyncio.Task[Any]] = set()
         self._maintenance_changed = asyncio.Event()
         self._maintenance_open = asyncio.Event()
         self._maintenance_open.set()
@@ -800,6 +805,51 @@ class SchedulerLoop:
             if not await self._still_armable(task, task_type):
                 continue
             await self.dispatch_reminder(task, handler, task_type, now)
+        # ADR-368 B4 (TASK-38579): after fresh occurrences, fire automation
+        # retry-ladder runs whose `next_retry_at` has passed. Same admission
+        # and emergency-stop posture as the dispatches above -- this whole
+        # method runs inside `tick`'s maintenance/execution admission
+        # wrappers, and the early return above holds retries under a stop
+        # exactly as it holds new dispatches.
+        await self._dispatch_due_retries(now)
+
+    async def _dispatch_due_retries(self, now: datetime) -> None:
+        """Spawn one automation ladder retry per due run row (ADR-368 B4).
+
+        A new per-tick scan (no precedent existed: the missed-fire work of
+        task-18937 is dispatch-time, not a scan), read off the event loop
+        through `_offload`. Each retry spawns as its own task rather than
+        being awaited inline -- the handler's own spawn discipline, so a
+        slow provider behind one retry cannot stall every other due task
+        behind it. `run_retry` re-checks ownership/armability and the
+        overlap claim at fire time; a collision consumes nothing and the
+        next tick re-finds the still-due row.
+        """
+        # `getattr`, not attribute access: `test_scheduler_heartbeat`
+        # hand-wires loop instances via `__new__` with no `db`/`handlers`
+        # (minimal fixtures avoiding the ctor's DB deps), and an empty
+        # due queue never touched either attribute before this scan --
+        # the scan must keep that true (it has nothing to do without a
+        # DB seam anyway).
+        db = getattr(self, "db", None)
+        if db is None or not hasattr(db, "list_due_automation_retries"):
+            return
+        handler = getattr(self, "handlers", {}).get("automation_definition")
+        run_retry = getattr(handler, "run_retry", None)
+        if not callable(run_retry):
+            return
+        try:
+            due_retries = await self._offload(db.list_due_automation_retries, now)
+        except Exception:  # noqa: BLE001 -- the scan never breaks the tick
+            logger.opt(exception=True).debug("due-automation-retry scan failed")
+            return
+        for run_row in due_retries:
+            retry_task = asyncio.create_task(
+                run_retry(run_row),
+                name=f"automation_retry_{run_row.get('id')}",
+            )
+            self._retry_tasks.add(retry_task)
+            retry_task.add_done_callback(self._retry_tasks.discard)
 
     #: Which DB reader re-validates a queued row at dispatch time, per
     #: queue task type. Projection rows (watchlist/briefing jobs) have no
