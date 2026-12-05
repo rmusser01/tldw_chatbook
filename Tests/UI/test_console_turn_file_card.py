@@ -179,10 +179,29 @@ class _UndoCaptureHost(ConsolidatedCSSApp):
         self.undo_requests.append(event)
 
 
+def _rows_loaded(card: ConsoleTurnFileCard) -> bool:
+    """Whether the card's row loader has mounted its last row.
+
+    The loader enables Undo All only after the last mount it awaits, so the
+    button is the card's own end-of-load signal (the contract
+    ``test_undo_all_is_visible_disabled_while_loading_then_enabled`` pins).
+    """
+    undo = card.query(".console-turn-file-undo-all-btn")
+    return bool(undo) and not undo.first().disabled
+
+
 async def _settled_card(pilot):
+    """Return the card once its file rows have finished loading.
+
+    The first row is the start of the load, not the end. The loader mounts a
+    row, then its diff body, then the next row, and awaits each mount, so the
+    second row enters the tree several loop passes after the first. A caller
+    that reads every row after seeing one can read in between (TASK-43561:
+    held there, four tests in this file saw one row of two).
+    """
     card = pilot.app.query_one("#card-under-test", ConsoleTurnFileCard)
     for _ in range(60):
-        if card.query(".console-turn-file-row"):
+        if _rows_loaded(card):
             break
         await pilot.pause(0.02)
     return card
