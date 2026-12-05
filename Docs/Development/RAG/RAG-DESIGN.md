@@ -1873,12 +1873,12 @@ base_pipeline = "semantic"
 enabled = true
 tags = ["research", "academic"]
 
+# Passed as keywords to the base pipeline's function (`semantic` is
+# `perform_full_rag_pipeline`), so only names that function accepts belong here.
 [pipelines.research_assistant.parameters]
 chunk_size = 512
 chunk_overlap = 128
 top_k = 15
-include_citations = true
-score_threshold = 0.7
 
 [pipelines.research_assistant.middleware]
 before = ["query_expansion", "academic_term_enhancer"]
