@@ -24,6 +24,9 @@ def test_canonical_tool_id_validation_allows_colon_in_mcp_server_key():
     assert is_valid_canonical_tool_id("local:fs_write")
     assert is_valid_canonical_tool_id("raw_shell:shell_exec")
     assert is_valid_canonical_tool_id("runtime:spawn_subagent")
+    assert is_valid_canonical_tool_id("personal-context:profile_propose")
+    assert is_valid_canonical_tool_id("plugin_mcp:example_tool")
+    assert is_valid_canonical_tool_id("profile:get_profile")
     assert is_valid_canonical_tool_id(
         mcp_canonical_tool_id("builtin:tldw_chatbook", "search_notes")
     )
@@ -75,6 +78,7 @@ def test_encode_and_decode_roundtrip_is_sorted_and_strict():
         "[]",
         '{"v": 2, "disabled": []}',
         '{"v": true, "disabled": []}',
+        '{"v": 1.0, "disabled": []}',
         '{"v": 1, "disabled": [], "extra": true}',
         '{"v": 1, "v": 1, "disabled": []}',
         '{"v": 1, "disabled": "local:fs_write"}',
@@ -180,3 +184,15 @@ def test_fail_closed_blocks_encode_and_toggles_and_reset_recovers():
     assert recovered.revision == 6
     assert recovered.blocks_send is False
     assert issubclass(ToolOverrideConflictError, RuntimeError)
+
+
+def test_toggle_enforces_max_disabled_tools_cap():
+    full = ConsoleSessionToolOverrides(
+        disabled_tools=frozenset(f"local:t{i}" for i in range(MAX_DISABLED_TOOLS)),
+        revision=1,
+        read_status=ToolOverrideReadStatus.VALID,
+    )
+    with pytest.raises(ValueError, match="Too many disabled tools"):
+        with_tool_toggled(full, "local:overflow_tool", disabled=True)
+    with pytest.raises(ValueError, match="Too many disabled tools"):
+        with_group_toggled(full, ["local:overflow_tool"], disabled=True)

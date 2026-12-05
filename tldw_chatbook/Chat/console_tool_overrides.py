@@ -26,6 +26,8 @@ _ALLOWED_NON_MCP_SOURCES: frozenset[str] = frozenset(
         "canvas",
         "library",
         "library_rag",
+        "personal-context",
+        "plugin_mcp",
         "profile",
         "code_review",
         "archive_recovery",
@@ -206,7 +208,7 @@ def decode_tool_overrides(
             error_detail="Unexpected tool overrides JSON structure.",
         )
     version = payload.get("v")
-    if isinstance(version, bool) or version != TOOL_OVERRIDES_SCHEMA_VERSION:
+    if type(version) is not int or version != TOOL_OVERRIDES_SCHEMA_VERSION:
         return ConsoleSessionToolOverrides(
             revision=revision,
             read_status=ToolOverrideReadStatus.CORRUPT,
