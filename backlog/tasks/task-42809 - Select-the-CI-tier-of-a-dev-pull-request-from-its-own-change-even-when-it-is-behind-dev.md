@@ -36,6 +36,7 @@ On 2026-11-28 this happened to PR #3799 (TASK-42659, four files). Marked ready f
 - [x] #6 This task records how often the recorded base changed a plan over recent pull-request runs, and how that was measured
 - [x] #7 `scripts/ci/README.md` and the existing stale-base lessons describe the range the selector uses and why
 - [x] #8 The plan a run prints names the two commits it compared, so a later reader need not replay the run to learn them
+- [x] #9 The UI-lane decision (TASK-43230) reads the same range, so `dev`'s UI source does not add the UI lane to a pull request that is behind
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -103,42 +104,40 @@ The per-run table and the scripts are kept outside the repository, with the sess
 
 **Choice.** ADR-366 and its amendments state every rule in terms of what a dev PR changes. None names the commits to compare, and none is changed here. The first parent of the tested merge is dev's tip when GitHub built the merge, so the diff from it is what merging the pull request would change. The run that gates a merge is planned as before: strict protection requires the branch to be up to date with dev, and the PR's own list reproduces the printed plan of all 232 runs on an up-to-date branch.
 
-- The old range could also select too little. A branch that merges dev in and loses dev's change to a full-run file shows no change to that file from the recorded base, because an ordinary push does not move that base. From dev's tip it is a change, and the full run is chosen. No measured run shows this case; a test pins it.
+- The old range could also select too little. A branch that merges dev in and loses dev's change to a broad-input file shows no change to that file from the recorded base, because an ordinary push does not move that base. From dev's tip it is a change, and it is noted. No measured run shows this case; a test pins it. Under the light job's file cap, dev's files can also push out the PR's own tests: PR #3961 (2026-12-04, after the measurement) changes 7 files; its stale range gave 101 targets without its own pane-preference and Library focus tests and timed out after 40 minutes, where its first-parent range gives 21 (`Docs/Development/codebase-audit.md`, "CI smoke selection on an older branch").
 - `tested_base` reads the two parents from the commit object, which a shallow checkout has even where it cuts history off. The preflight checkout has depth 2. Fetched as CI fetches it (`--depth=2 origin +36b8b72ba9...:refs/remotes/pull/3799/merge`), the shallow boundary is the two parents and the recorded base is absent; with the remote removed, the new range still lists the PR's 4 files (AC 3). A test pins the checkout's depth. `changed_paths` and its one-commit fetch are unchanged, and cover a depth-1 checkout.
-- A tested commit that is not a merge of exactly two commits selects the full run: `No trustworthy change range: <sha> is not a two-parent merge` (AC 4). GitHub starts no `pull_request` run without a test merge, so this is a guard, not a path taken today.
+- A tested commit that is not a merge of exactly two commits has no range (AC 4). It is planned as an empty range is (TASK-43230): the smoke set, the UI lane, and a `broad input` note `No trustworthy change range: <sha> is not a two-parent merge`. GitHub starts no `pull_request` run without a test merge, so this is a guard, not a path taken today. (When this task was written it chose the full run; TASK-43230 removed full runs from dev PRs.)
+- The range feeds `ui_lane` too: its `edited_jobs` and `project_dependencies_changed` read the same two commits, so dev's UI changes do not add the UI lane to a PR that is behind (AC 9).
+- Dev's behind-PR rule (PR #3997, `a68a410b68`) defers the UI lane while `MERGE_QUEUE=on` and GitHub's compare API says the PR head is behind dev. Its lines conflicted with this change in `main()`; the resolution computes the range first, then applies that deferral to the UI decision either way, so an untrusted range's UI lane is deferred too.
 - A dev push never used a range: it returns the merged-tree smoke before the range is computed. The removed line's `event["before"]` fallback could not be reached and went with it (AC 5).
 - The printed plan gains a `range` key, `<first parent>..<merge>` (AC 8). It is not a job output.
 
-**Tests** (`Tests/CI/test_tiered_ci.py`: 13 new nodes, and the event-policy node stubs the new seam).
+**Tests** (`Tests/CI/test_tiered_ci.py`: 15 new nodes; dev's tests that call `main()` with a made-up `GITHUB_SHA` stub `tested_base` too).
 
-- A real repository where the branch leaves dev, dev moves on, and the test merge is checked out; `policy.main()` runs as the preflight step runs it. A PR behind dev gets the light plan of its own files, and its reason does not name dev's file. With the selector as it was on dev this node fails with `full: true`.
-- Inside that test, a control: the recorded base's range chooses the full run with the incident's reason.
-- A PR that itself changes a `scripts/ci/` file, removes an application file or changes the push-only test file still goes broad while behind dev.
-- A PR that merges dev in and drops dev's change to a `scripts/ci/` file goes broad. With the selector as it was on dev this node fails with `full: false`.
-- Commits with 0, 1 and 3 parents select broad, and a message quoting `parent` lines adds no parents.
+- A real repository where the branch leaves dev, dev moves on, and the test merge is checked out; `policy.main()` runs as the preflight step runs it. A PR behind dev gets the light plan of its own files, and its plan does not name dev's file. Inside that test, a control: the recorded base's range notes the incident's reason.
+- A PR behind dev gets no UI lane for dev's UI change; the recorded base's range would add it.
+- A PR that itself changes a `scripts/ci/` file, removes an application file or changes the push-only test file still has that broad input noted while behind dev.
+- A PR that merges dev in and drops dev's change to a `scripts/ci/` file has it noted.
+- Commits with 0, 1 and 3 parents are planned as untrusted, and a message quoting `parent` lines adds no parents. With `MERGE_QUEUE=on` and the head behind, the untrusted range's UI lane is deferred and its smoke set and note stay.
 - A depth-2 clone with its remote removed needs no fetch; a depth-1 clone fetches the first parent alone; the recorded base is absent in both.
 - The preflight job's checkout has depth 2 or more, or all history, before the selector step.
 - A dev push computes no range.
 
-**Evidence** (Windows 10, Python 3.12.10, branch on dev 9ab5622f3d).
+Reverting the range to `pull_request.base.sha` in a copy of the branch made 9 of the 13 then-targeted nodes fail (the second local review, below).
 
-- `Tests/CI/test_tiered_ci.py` on this branch: 117 passed, 53 failed. On dev: 104 passed, 53 failed, with the same 53 ids (Windows path separators, fixed by PR #3802). The 13 new nodes pass.
-- This change merged with PR #3802's head `5907d122af` (clean merge): 172 passed, none failed.
-- `ruff check` and `ruff format --check` (0.16.6) pass on both files. Preflight: 12 of 13 checks pass; "Canvas Mermaid generated assets" needs Python 3.12.11, which this machine does not have.
-- An independent local review ran before the first push, in three passes; its findings and their outcomes are in the PR description.
-- Linux: the PR's own run, which is the full run because it changes `scripts/ci/`. Its result is recorded on the PR, since recording it here would cost another push and another full run.
+**Evidence** (Windows 10, Python 3.12.10, 2026-12-05, branch on dev `1337f4e2fb`, which has PR #3802's Windows path fix).
+
+- `Tests/CI/test_tiered_ci.py` after the review fixes: 281 passed, none failed (`-n 4`).
+- All of `Tests/CI` (before the review fixes): 2,387 passed, 25 skipped, 4 failed. The 4 also fail on unchanged dev on this machine: the symlink-privilege node in `test_canvas_mermaid_asset_checker.py`, and three deadline nodes in `test_ui_lane_hybrid.py` (3 failed, 48 passed on both trees).
+- `ruff check` (0.16.6) passes on both files. `ruff format --check` reports drift only in lines dev already had, the same on dev's copies. Preflight: every check but "Canvas Mermaid generated assets" passes; that one needs Python 3.12.11, which this machine does not have.
+- Reviews: an independent local review ran before the first push, in three passes; its findings and outcomes are in the PR description. Qodo reviewed `4cf83bcc0f` (one finding, the `tested_base` docstring, fixed in `11e9a009a9` and marked resolved there). A second local review (superpowers requesting-code-review) of `11e9a009a9` found no Critical or Important issue; its five Minor findings were fixed in the review-fix commit, and its findings and outcomes are in a PR comment.
+- Linux: the PR's own CI run. Its result is recorded on the PR, since recording it here would cost another push.
 
 **With PR #3802 (TASK-42689).** Both change `scripts/ci/tier_policy.py`, `Tests/CI/test_tiered_ci.py`, `scripts/ci/README.md` and `backlog/docs/lessons-testing-evidence.md`, in different places, and they merge without conflict. PR #3802 changes how paths and text are read inside `select_changes`, `_importers` and `_lanes`; this change adds `tested_base` after `changed_paths` and changes the range in `main`. Its README sentence about `select_changes(changed_paths(<base sha>, <head sha>), ...)` stays true; the base CI passes is now `tested_base(<merge sha>)`.
 
+**TASK-43230 (PR #3837, on dev from 2026-11-29).** It made a dev PR's plan never full: the former broad reasons are `broad input` notes and warnings, the UI Fast Lane is added for UI source, and an empty change range runs the smoke set and the UI lane. This task's range still matters there: a stale range would note dev's files as broad inputs, run their tests, add the UI lane for dev's UI changes, and take places under the file cap. AC 2 and AC 4 were reworded for that policy, and AC 9 added. The measurements above are unchanged; they describe the selector before TASK-43230.
+
 Not done: ADR-366 is not edited, because no rule in it changes. The README now holds the range.
 
-Files: `scripts/ci/tier_policy.py`, `Tests/CI/test_tiered_ci.py`, `scripts/ci/README.md`, `backlog/docs/lessons-testing-evidence.md`.
-**Rebased onto TASK-43230 (2026-11-29).** #3837 made a dev PR's plan never full: the former broad reasons are `broad input` notes and warnings, the UI Fast Lane is added for UI source, and an empty change range runs the smoke set and the UI lane. This task's range still matters there, and more: a stale range would note `dev`'s files as broad inputs, run their tests and add the UI lane for `dev`'s UI changes. On the rebase:
-- The range feeds `ui_lane` too (its `edited_jobs` and `project_dependencies_changed` read the same two commits).
-- The non-merge guard is no longer a full run. It plans the untrusted range as an empty one (`select_changes([], ..., untrusted=...)`): the smoke set, the UI lane and a `broad input` note naming the commit.
-- The tests that asserted the full run now assert the note. A new test pins that the recorded base would add the UI lane for `dev`'s UI change and the PR's own range does not.
-
-The measurements above are unchanged; they describe the selector before TASK-43230.
-
-**Rebased onto `dev` `b29d18c84f` (2026-12-04).** `dev` commit `a68a410b68` (PR #3997) defers the UI Fast Lane while `MERGE_QUEUE=on` and GitHub's compare API says the PR head is behind `dev`. It conflicted with this task's range lines in `main()`. The resolution keeps both: the range is computed as above, then that deferral runs on whatever UI decision either branch made (the PR head it asks about does not depend on the range). Its test calls `main()` with a made-up `GITHUB_SHA`, so it now stubs `tested_base` as well.
+Files: `scripts/ci/tier_policy.py`, `Tests/CI/test_tiered_ci.py`, `scripts/ci/README.md`, `backlog/docs/lessons-testing-evidence.md`, and this task.
 <!-- SECTION:NOTES:END -->

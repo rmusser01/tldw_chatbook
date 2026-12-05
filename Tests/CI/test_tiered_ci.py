@@ -936,9 +936,10 @@ def test_shallow_checkout_fetches_only_the_missing_immutable_base(
 
 
 def _git(repo, *args):
-    return subprocess.check_output(
-        ["git", *args], cwd=repo, text=True, stderr=subprocess.DEVNULL
-    ).strip()
+    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    if done.returncode:  # name git's own error when a setup step fails
+        raise AssertionError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
+    return done.stdout.strip()
 
 
 _PUSH_ONLY = "Tests/Backup_Recovery/test_inventory.py"
@@ -995,8 +996,9 @@ def _tested_merge(tmp_path, pr_change, dev_change=None, drops_dev=False):
     return repo, left, dev, head, _git(repo, "rev-parse", "HEAD")
 
 
-def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd):
-    """Run the policy as the preflight step does: its outputs and printed plan."""
+def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd, env=None):
+    """Run the policy as the preflight step does: its outputs and printed plan.
+    `env` sets variables after the merge-queue ones are cleared."""
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(event))
     output = tmp_path / "output"
@@ -1008,6 +1010,12 @@ def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd):
         "GITHUB_OUTPUT": str(output),
         "TIERED_ENABLED": "true",
     }.items():
+        monkeypatch.setenv(key, value)
+    # Dev's behind-PR UI deferral (PR #3997) reads these; a developer shell
+    # that sets them must not reach the compare API from a test.
+    for key in ("MERGE_QUEUE", "GH_TOKEN", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in (env or {}).items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(cwd)
     capsys.readouterr()
@@ -1186,6 +1194,44 @@ def test_a_tested_commit_that_is_not_a_two_parent_merge_is_untrusted(
     assert "range" not in plan
     with pytest.raises(ValueError, match="immutable commit SHAs"):
         policy.tested_base("HEAD")
+
+
+def test_an_untrusted_range_still_defers_the_ui_lane_while_queued_behind_dev(
+    tmp_path, monkeypatch, capsys
+):
+    """The UI lane an untrusted range adds is still subject to dev's
+    behind-PR deferral (PR #3997): with MERGE_QUEUE=on and the PR head behind
+    dev, the queue's rebase runs the lane instead. The smoke set and the note
+    stay."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {"Docs/guide.md": "dev moved on"}
+    )
+    tree = _git(repo, "rev-parse", f"{merge}^{{tree}}")
+    sha = _git(repo, "commit-tree", tree, "-p", head, "-m", "not a test merge")
+    asked = []
+
+    def behind(repo_name, base_ref, head_sha, token):
+        asked.append((base_ref, head_sha))
+        return True, "PR head is 1 commit(s) behind dev"
+
+    monkeypatch.setattr(policy, "_pr_is_behind_base", behind)
+
+    outputs, plan = _run_policy(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        **_dev_pr(left, head),
+        sha=sha,
+        cwd=repo,
+        env={"MERGE_QUEUE": "on", "GH_TOKEN": "tok"},
+    )
+
+    untrusted = f"No trustworthy change range: {sha} is not a two-parent merge"
+    assert asked == [("dev", head)]
+    assert outputs["light"] is True and outputs["ui"] is False
+    assert outputs["targets"] == sorted(policy.BASE_TESTS)
+    assert plan["broad"] == [untrusted]
+    assert plan["ui_reason"].startswith("Deferred while MERGE_QUEUE=on")
 
 
 @pytest.mark.parametrize("depth,fetched", [(2, False), (1, True)])

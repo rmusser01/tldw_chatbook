@@ -38,7 +38,9 @@ the `dev` commit GitHub built the merge on, with
 two commits. The preflight checkout (depth 2) already holds both, and the
 printed plan's `range` names them. A tested commit that is not a merge of two
 commits has no such range: like an empty one, it runs the smoke set and the UI
-lane, with a `broad input` note.
+lane, with a `broad input` note. Dev's behind-PR rule still applies to that UI
+lane: with `MERGE_QUEUE=on` and the PR head behind `dev`, it waits for the
+queue's rebase.
 
 The event's `pull_request.base.sha` is not used. GitHub does not move it when
 `dev` moves, so on a branch that has fallen behind, a diff from it also holds
@@ -47,7 +49,13 @@ commits behind, it was planned from 66 and ran the full CI for a test file only
 `dev` had changed (TASK-42809, which also has the measured frequency). Since
 TASK-43230 such a range would no longer run the full CI, but it would still note
 `dev`'s files as broad inputs, run their tests, and add the UI lane for `dev`'s
-UI changes.
+UI changes. It can also leave out the PR's own tests: the light job runs at most
+`LIGHT_FILE_CAP` test files, and `dev`'s files compete for those places as if
+the PR had changed them. PR #3961
+changes 7 files; its stale range listed 458 paths and 101 targets, left out the
+PR's own pane-preference file and all 14 of its Library focus cases, and timed
+out after 40 minutes. Its first-parent range gives 21 targets
+(`Docs/Development/codebase-audit.md`, "CI smoke selection on an older branch").
 
 To compute a tested merge's plan locally, check that merge commit out and call
 `select_changes(changed_paths(tested_base(<merge sha>), <merge sha>), Path.cwd())`.
