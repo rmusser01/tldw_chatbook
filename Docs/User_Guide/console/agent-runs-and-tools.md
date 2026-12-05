@@ -841,6 +841,22 @@ stdout. Typical uses: a `PreToolUse` guard that denies risky tool calls, a
 notification script that reacts to an approval waiting or a run finishing,
 or a `UserPromptSubmit` hook that injects extra context into a turn.
 
+**Windows: run hooks do not run.** Chatbook starts a hook only where it can
+prove afterwards that the hook's processes are gone, and that proof needs
+POSIX process groups, which Windows does not have. On Windows an approved,
+enabled hook is therefore refused before it starts, with the reason
+`unsupported_platform`:
+
+- A `PreToolUse` hook makes every tool call fail with
+  `hook: run hooks cannot run on this platform (unsupported_platform); failing closed`.
+- Hooks for the other events are skipped.
+- The hook review (the Hooks icon, and the review before a Send) shows
+  *Run hooks cannot run on this platform (unsupported_platform)* above its
+  usual message while any `[[hooks.hook]]` hook is enabled.
+- Each refusal is logged as a `run-hooks` warning naming `unsupported_platform`.
+
+To use tools on Windows, disable your `PreToolUse` hooks.
+
 Open the **Hooks icon beside Settings** on Console to inspect saved commands
 and current permissions. Its count includes enabled definitions needing review
 and errors needing attention. **Needs review** lists outstanding items; **All
@@ -994,9 +1010,10 @@ context itself, not a decision, so it is never treated as one.
   directly; no shell string is ever parsed, so the hook line itself has no
   injection surface.
 - **Per-hook timeout with process-group kill.** `timeout_s` (default 10 s)
-  bounds each hook; on timeout its process group is killed (`taskkill /T`
-  on Windows). A descendant that deliberately detaches from that group may
-  survive, but cannot hold the hook worker open through inherited pipes.
+  bounds each hook; on timeout its process group is killed. A descendant
+  that deliberately detaches from that group may survive, but cannot hold
+  the hook worker open through inherited pipes. (Hooks do not run on
+  Windows; see above.)
 - **Truncated payloads.** Prompts, tool results, and hook
   stdout/stderr/reasons are all capped by one shared budget (4,000 chars)
   before the child process or the logs see them. Tool args are the
