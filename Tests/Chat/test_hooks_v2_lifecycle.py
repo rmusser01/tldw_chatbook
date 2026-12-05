@@ -127,11 +127,15 @@ async def test_initialization_cancel_releases_slot_and_retains_child_cleanup(
     engine = case.runtime.ensure_hooks_v2(case.session.id, (hook,), lambda *_: True)
     pending = asyncio.create_task(case.submit())
     try:
-        for _ in range(400):
-            if entered.exists():
-                break
-            await asyncio.sleep(0.005)
-        assert entered.exists()
+        # Admission precedes the command's own timeout and isolated Python startup.
+        async with asyncio.timeout(2 * hook.timeout_seconds):
+            while not entered.exists():
+                if pending.done():
+                    result = pending.result()
+                    pytest.fail(
+                        f"SessionStart finished before its child marker (accepted={result.accepted})"
+                    )
+                await asyncio.sleep(0.01)
         concurrent = await case.submit()
         assert not concurrent.accepted
         pending.cancel()
@@ -149,6 +153,7 @@ async def test_initialization_cancel_releases_slot_and_retains_child_cleanup(
         release.write_text("release")
         if not pending.done():
             pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         await engine.close()
 
 

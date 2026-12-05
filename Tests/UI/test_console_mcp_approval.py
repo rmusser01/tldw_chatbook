@@ -1972,7 +1972,9 @@ async def test_approved_definitive_tool_stays_mounted_until_real_terminal(
                 raise AssertionError("approval card did not mount")
 
             await pilot.click(f"#{fast[0].id}")
-            assert entered.wait(2), "approved handler never started"
+            # Textual may still need to deliver the approval after the click.
+            handler_started = await asyncio.to_thread(entered.wait, 2)
+            assert handler_started, "approved handler never started"
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 if _text(card.query_one("#approval-title", Static)).startswith(

@@ -78,7 +78,7 @@ class TrainJourneyEffect(BaseEffect):
 
         # Draw train
         train_x = 20
-        train_y = 14
+        train_y = max(0, min(14, self.height - len(self.train) - 1))
         for i, line in enumerate(self.train):
             for j, char in enumerate(line):
                 if 0 <= train_x + j < self.width and 0 <= train_y + i < self.height:
@@ -128,31 +128,31 @@ class TrainJourneyEffect(BaseEffect):
                 grid[2][title_x + i] = char
 
         # Convert grid to string with styling
-        lines = []
+        styles = []
         for y, row in enumerate(grid):
-            line = ""
-            for x, char in enumerate(row):
+            row_styles = []
+            for char in row:
                 if y == 2 and char != " ":  # Title
-                    line += f"[bold white]{char}[/bold white]"
+                    row_styles.append("bold white")
                 elif char == "☁":  # Clouds
-                    line += f"[white]{char}[/white]"
+                    row_styles.append("white")
                 elif char == "▲":  # Mountains
-                    line += f"[dim blue]{char}[/dim blue]"
+                    row_styles.append("dim blue")
                 elif char == "↟":  # Trees
-                    line += f"[green]{char}[/green]"
+                    row_styles.append("green")
                 elif char in "oO○":  # Smoke
-                    line += f"[dim white]{char}[/dim white]"
+                    row_styles.append("dim white")
                 elif char in "═╪":  # Tracks
-                    line += f"[yellow]{char}[/yellow]"
+                    row_styles.append("yellow")
                 elif char in "┌─┐│└┘" or "TLDW CHATBOOK" in "".join(row):  # Sign
                     if "TLDW CHATBOOK" in "".join(row) and char.isalpha():
-                        line += f"[bold cyan]{char}[/bold cyan]"
+                        row_styles.append("bold cyan")
                     else:
-                        line += f"[white]{char}[/white]"
+                        row_styles.append("white")
                 elif char in "|/_O\\o":  # Train
-                    line += f"[bold red]{char}[/bold red]"
+                    row_styles.append("bold red")
                 else:
-                    line += char
-            lines.append(line)
+                    row_styles.append(None)
+            styles.append(row_styles)
 
-        return "\n".join(lines)
+        return self._grid_to_string(grid, styles)
