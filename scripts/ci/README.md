@@ -31,10 +31,39 @@ all transitive effects of a changed module. Most coverage is intentionally night
 ## Selection and failure behavior
 
 `scripts/ci/tier_policy.py` is the single selector; ADR-366 and its amendments
-hold the full rule. It compares the PR base SHA to the tested merge SHA with
-`git diff --no-renames --name-status -z`. A dev PR never selects the broad run
-(TASK-43230). It used to, and now records a `broad input: <reason>` note, when
-it changes:
+hold the full rule. It plans a pull request from what that pull request itself
+changes: the tested merge commit (`GITHUB_SHA`) compared with its first parent,
+the `dev` commit GitHub built the merge on, with
+`git diff --no-renames --name-status -z`. The UI lane's detection reads the same
+two commits. The preflight checkout (depth 2) already holds both, and the
+printed plan's `range` names them. A tested commit that is not a merge of two
+commits has no such range: like an empty one, it runs the smoke set and the UI
+lane, with a `broad input` note. Dev's behind-PR rule still applies to that UI
+lane: with `MERGE_QUEUE=on` and the PR head behind `dev`, it waits for the
+queue's rebase.
+
+The event's `pull_request.base.sha` is not used. GitHub does not move it when
+`dev` moves, so on a branch that has fallen behind, a diff from it also holds
+`dev`'s own commits. PR #3799 changes 4 files; marked ready for review 54
+commits behind, it was planned from 66 and ran the full CI for a test file only
+`dev` had changed (TASK-42809, which also has the measured frequency). Since
+TASK-43230 such a range would no longer run the full CI, but it would still note
+`dev`'s files as broad inputs, run their tests, and add the UI lane for `dev`'s
+UI changes. It can also leave out the PR's own tests: the light job runs at most
+`LIGHT_FILE_CAP` test files, and `dev`'s files compete for those places as if
+the PR had changed them. PR #3961
+changes 7 files; its stale range listed 458 paths and 101 targets, left out the
+PR's own pane-preference file and all 14 of its Library focus cases, and timed
+out after 40 minutes. Its first-parent range gives 21 targets
+(`Docs/Development/codebase-audit.md`, "CI smoke selection on an older branch").
+
+To compute a tested merge's plan locally, check that merge commit out and call
+`select_changes(changed_paths(tested_base(<merge sha>), <merge sha>), Path.cwd())`.
+A run from before TASK-42809 printed the plan of the recorded base instead, so
+its printed plan can differ.
+
+A dev PR never selects the broad run (TASK-43230). It used to, and now records a
+`broad input: <reason>` note, when it changes:
 
 - CI, build or pytest configuration: `.github/`, `scripts/ci/`, `packages/`,
   `pyproject.toml`, `requirements*.txt`, and `conftest.py` or `pytest.ini` at any
