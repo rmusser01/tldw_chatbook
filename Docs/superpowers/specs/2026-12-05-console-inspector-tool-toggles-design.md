@@ -95,7 +95,7 @@ To eliminate hand-rolled prefix drift and survive MCP display-name deduplication
 - JSON payload format: `{"v": 1, "disabled": ["local:fs_write", "mcp:image-mcp::generate_image"]}`.
 - Validation bounds:
   - Top-level must be a JSON object with exact keys `{"v", "disabled"}` and `v == 1`.
-  - `disabled` must be a list of unique non-empty strings, at most `512` entries, each at most `256` chars, matching a valid canonical prefix (`<source>:<name>` or `mcp:<server>::<name>`) and excluding `runtime:find_tools` / `runtime:load_tools`.
+  - `disabled` must be a list of unique non-empty strings, at most `512` entries, each at most `256` chars, matching either a non-MCP `<source>:<name>` key (no `::`) or an MCP `mcp:<server_key>::<raw_name>` key (splitting on `::` because `<server_key>` itself contains `:`, e.g. `builtin:tldw_chatbook` or `local:image-mcp`), and excluding `runtime:find_tools` / `runtime:load_tools`.
   - Canonical serialization sorts `disabled` lexicographically for deterministic persistence.
 - **Fail-closed guarantees**:
   - **Resumed saved chats** start with `read_status = UNHYDRATED`; Send is fenced until off-loop hydration completes (same contract as `library_policy_hydrated` and `prompt_mixin_preferences`).
@@ -120,6 +120,9 @@ CREATE TABLE console_tool_override_preferences (
 - **Unsaved tabs**: Overrides live in memory on `ConsoleChatSession.tool_overrides`; on first durable turn, `ChatPersistenceService.commit_durable_turn()` flushes non-empty overrides atomically inside the outer `BEGIN IMMEDIATE` transaction.
 - **Saved chats**: Toggling updates `session.tool_overrides` + `revision` synchronously in memory (immediately visible to Send) and enqueues a per-conversation serialized latest-wins off-loop write. On DB write failure, the stricter in-memory state is retained and a `"Save failed — Retry"` recovery banner appears (never silently reverting a disabled tool back ON).
 - **Fork**: `console_chat_fork.py` copies `disabled_tools` (only when `read_status` is `ABSENT` or `VALID`; refuses/warns if `CORRUPT`) into the forked session and persists it atomically on durable fork.
+- **Rewind / Model / Workspace / Character switches**: Preserves the existing conversation's `disabled_tools` and re-evaluates locks against the new model/workspace/persona scope.
+- **Archive / Restore / Delete**: Soft-deleted (archived) conversations retain their `console_tool_override_preferences` row so restoring an archived chat restores its overrides; hard delete cleans up automatically via `ON DELETE CASCADE`.
+- **New Chat / repurposed pristine tab**: Starts clean with `read_status = ABSENT` and empty `disabled_tools`.
 - **Ephemeral tabs**: Memory-only, never written to SQLite.
 - **Send-time capture fence**: `CapturedReceivedInputs` in `Chat/console_received_intent.py` captures `(tool_overrides, revision)` alongside `prompt_mixin_preferences` and rechecks revision before claim promotion, eliminating races between rapid toggles and `Preparing` / queued sends.
 
@@ -165,7 +168,7 @@ Every run still composes fresh authority at dispatch; Inspector display snapshot
 
 ### 4.3 Propagation Across Subagents, Skills, Goals, Workflows & Light Surface
 
-- **Subagents & fleet children**: Parent `allowed_tools` (already narrowed) remains the child ceiling, AND `disabled_runtime_tools` + `disabled_mcp_tool_ids` + `disabled_tools` propagate into child `AgentConfig` / `AgentService` (and into `compose_native_review_provider` for code-review children).
+- **Subagents & fleet children (fresh *and* resumed)**: Parent `allowed_tools` (already narrowed) remains the unconditional child ceiling — even when a model supplies an explicit `allowed_tools=` argument to `spawn_subagent`, it is intersected with the parent's narrowed `allowed_tools` — AND `disabled_runtime_tools` + `disabled_mcp_tool_ids` + `disabled_tools` propagate into child `AgentConfig` / `AgentService` in **both** `Agents/agent_native_execution.py` (new spawns) and `Agents/agent_run_tools.py` (resumed fleet children via `send_to_agent`), as well as `compose_native_review_provider` for code-review children.
 - **Explicit `$skill` turn bindings**: If a user explicitly binds `$<skill>` in the composer while `skill:<skill>` is disabled in the session, preflight refuses visibly with an actionable notice (*"Skill `<skill>` is disabled for this chat — re-enable it in Inspector → Tools to run it"*) rather than silently bypassing or silently dropping it.
 - **In-flight subagents warning**: Disabling fleet management tools (`wait_agents`, `check_agents`, `send_to_agent`, `read_agent_messages`) while subagents are running is honored for the next turn, accompanied by an inline Inspector / Tool Details warning (*"Active subagents running — disabling hides child status on the next turn"*).
 - **Goal iterations & workflow phases**: Capture the owning session's `disabled_tools` at launch/preparation and apply narrow-only (never widening a workflow task's own scope).
@@ -185,12 +188,14 @@ Every run still composes fresh authority at dispatch; Inspector display snapshot
 class ToolLockReason(Enum):
     EPHEMERAL_SESSION = "ephemeral_session"
     KILL_SWITCH = "kill_switch"
+    AGENT_TOOLS_DISABLED = "agent_tools_disabled"
     CONFIG_GATE_OFF = "config_gate_off"
     NO_ADMITTED_ROOTS = "no_admitted_roots"
     READ_ONLY_BINDING = "read_only_binding"
     SHELL_NOT_ARMED = "shell_not_armed"
     LIGHT_SURFACE = "light_surface"
     MCP_DISCONNECTED = "mcp_disconnected"
+    SHADOWED_BY_PROVIDER = "shadowed_by_provider"
     PERMISSION_DENY = "permission_deny"
     PERSONA_POLICY_DENY = "persona_policy_deny"
 
@@ -227,7 +232,8 @@ class ConsoleToolItem:
   2. **Builtin & App** (`builtin:*`, `library:*` / `library_rag:*`, `canvas:*`, `profile:*`, `code_review:*`, `archive_recovery:*`)
   3. **Agent / Runtime** (`runtime:*`)
   4. **Skills** (`skill:*`, omitted when zero local skills exist)
-  5. **MCP — `<server>`** (one subgroup per configured MCP server, including disconnected servers)
+  5. **MCP — `<server>`** (one subgroup per configured MCP server, including disconnected servers; `BUILTIN_SERVER_KEY = "builtin:tldw_chatbook"` renders with the clean display title **`MCP — Built-in Server`**, and any MCP tool dropped by `_CollisionFilteredMCPProvider` renders as `locked` with `ToolLockReason.SHADOWED_BY_PROVIDER`)
+- When `agent_tools_enabled` is `False` for the active session/mode, every non-plumbing tool carries `ToolLockReason.AGENT_TOOLS_DISABLED` and `surface_banner` surfaces `"Agent tools off"`.
 - `ConsoleToolInventorySnapshot`: `status` (`"pending" | "ready" | "partial" | "unavailable"`), `surface_banner`, `groups`, `active_count`, `toggleable_count`, `override_count`, `stale_override_count`, `override_read_status`, `save_error: str | None`, `warnings: tuple[str, ...]`.
 
 ### 5.2 Orthogonal Lock vs Session Override Semantics
@@ -258,14 +264,15 @@ Keeping `session_disabled` orthogonal to `lock_reason` prevents hidden overrides
 ### 6.1 `ConsoleToolsInspectorSection` inside `ConsoleInspectorRail`
 
 - Mounted in `ConsoleInspectorRail.compose()` (`UI/Console_Modules/right_rail.py`) directly below `Agents` (`#console-agent-section-subagents`), with `id="console-tools-section"`.
-- Disclosure preference persisted in `ConsoleRailPreferences.tools_open: bool = False` (`CONSOLE_TOOLS_DISCLOSURE_ID = "tools"` in `Chat/console_rail_state.py`), defaulting collapsed to protect the 80×24 Inspector vertical budget.
+- Disclosure preference persisted in `ConsoleRailPreferences.tools_open: bool = False` (`CONSOLE_TOOLS_DISCLOSURE_ID = "tools"` in `Chat/console_rail_state.py`), defaulting collapsed to protect the 80×24 Inspector vertical budget (preserving the `test_environment_at_rest_shows_its_four_top_level_rows_unscrolled` contract since `Tools` sits below `Environment`, `Tasks`, and `Agents` as a 1-row collapsed header).
 - **Bounded scrolling**: Wraps the grouped tool body inside `ConsoleBoundedSection(section_id="tools", max_content_lines=14)` to inherit the `"▼ more — scroll"` overflow hint, background-screen geometry deferral (`TASK-40728`), focus recovery, and zero-subtree-restyle `set_height_class` (`TASK-36511.1`).
 - **Structure when expanded**:
   1. **Section header**: collapse chevron + `"Tools"` + right-aligned summary (`"14/22 active"`).
-  2. **Utility strip**: 1-line read-only root/surface banner (e.g., `"Local: repo (rw) · Full"`), compact `"Hide locked"` toggle, `"Refresh"`, and conditional `"Reset"` button (shown only when `override_count > 0`; tooltip notes inactive/stale overrides if present).
-  3. **Recovery / warning strip** (hidden when empty): `CORRUPT` recovery (`"Reset overrides"`), save-failure (`"Retry save"`), or active-subagents warning.
-  4. **Collapsible provider groups**: group header showing chevron, title, and `"on/total"` count.
-  5. **Compact single-focus tool rows (`_ConsoleToolRow`, roving focus)**:
+  2. **Utility strip**: 1-line read-only root/surface banner (e.g., `"Local: repo (rw) · Full"` or `"Agent tools off"`), compact `"Hide locked"` toggle, `"Refresh"`, and conditional `"Reset"` button (shown only when `override_count > 0`; tooltip notes inactive/stale overrides if present).
+  3. **Quick filter input** (shown when total tools > 12): compact 1-line `Filter tools…` box matching tool name / group / source case-insensitively without triggering off-loop I/O.
+  4. **Recovery / warning strip** (hidden when empty): `CORRUPT` recovery (`"Reset overrides"`), save-failure (`"Retry save"`), or active-subagents warning.
+  5. **Collapsible provider groups**: group header showing chevron, title, `"on/total"` count, and a per-group bulk toggle (`Shift+Space` or compact `[all off]` / `[all on]` hit-target on the header, operating only on unlocked tools in that group — especially helpful for MCP servers exposing 15+ tools).
+  6. **Compact single-focus tool rows (`_ConsoleToolRow`, roving focus)**:
      - Fits 34-column rail cleanly: `[●]` / `[○]` / `[×]` glyph (via `resolve_glyph` with `ascii_glyphs` fallbacks `[*]`, `[ ]`, `[L]`) + ellipsized tool name (`1fr`) + trailing `[…]` trigger (widens to `details` at ≥ 46 columns).
      - **Single roving Tab stop across the tool list** (only the currently active row/group header holds `can_focus=True`, rather than two buttons per row), avoiding 100-stop Tab bloat and keeping widget count small:
        - `Space`: toggles unlocked tool in-place (patches glyph/classes/counts with zero recompose, preserving scroll & focus); on locked/plumbing rows, opens Details; on a group header, expands/collapses the group.
@@ -284,7 +291,7 @@ Keeping `session_disabled` orthogonal to `lock_reason` prevents hidden overrides
   - **Header**: tool display name, canonical ID, provider/server source label, status badge (`Enabled` / `Disabled for this chat` / `Locked` / `Internal`).
   - **Status & Lock explanation**: exact `lock_detail`, plus *"Also disabled in this chat's overrides (stays off if unlocked)"* when both `lock_reason` and `session_disabled` apply, plus active-subagent warning if applicable.
   - **Authority & Cost**: effective permission verdict + origin (`allow` / `ask` / `deny` + origin), risk tags (`mutates`, `process`), admitted root aliases (for path-aware tools), and on-demand schema token estimate.
-  - **Description & Schema**: full description, human-readable parameter summary (name, type, required, description), and collapsible raw JSON schema view.
+  - **Description & Schema**: full description, human-readable parameter summary (name, type, required, description), and collapsible raw JSON schema view (pretty-printed JSON bounded at 16 KiB with `"… truncated (N bytes total)"` so oversized MCP schemas never stall Rich/Textual rendering).
 - **Dismiss-result handoff (modal-safe navigation)**:
   - Dismisses with a typed `ToolDetailsModalResult(action="toggle" | "clear_override" | "open_settings" | None, canonical_id=...)`.
   - `ChatScreen` handles the result post-dismissal: executes the shared toggle/clear path or posts `NavigateToScreen(TAB_SETTINGS, screen_context={"category": "tools"})` cleanly from `ChatScreen`.
@@ -313,9 +320,9 @@ Keeping `session_disabled` orthogonal to `lock_reason` prevents hidden overrides
    - `Tests/Chat/test_console_tool_overrides.py`: canonical key validation, strict JSON codec, rejection of `runtime:find_tools` / `runtime:load_tools`, `ABSENT`/`VALID`/`UNHYDRATED`/`CORRUPT` transitions, stale-key accounting.
    - `Tests/DB/test_chachanotes_tool_overrides_migration.py`: schema v87 upgrade from v86 + fresh init, `ON DELETE CASCADE`, byte-limit `CHECK`, sync-trigger/outbox exclusion, ADR-126 backup/restore round-trip (`recovery_core_schema` / `recovery_operations`).
 2. **Unit & integration tests — enforcement & preview**:
-   - `Tests/Agents/test_session_tool_override_enforcement.py`: `_compose_run_allowed_tools` narrow-only (cannot widen config/read-only/kill-switch/persona/MCP deny), `MCPToolProvider` `disabled_tool_ids` + `composition_key()` cache segregation, `first_request_schemas` runtime suppression (including prompt-instruction suppression), `SPECIAL_TOOL_HANDLERS` pre-dispatch guard (including `archive_recovery:*`), skill child narrowing, subagent/fleet inheritance, goal/workflow narrowing, `$skill` preflight refusal, and `console_tool_surface_preview` OFF→ON and ON→OFF token delta accuracy.
+   - `Tests/Agents/test_session_tool_override_enforcement.py`: `_compose_run_allowed_tools` narrow-only (cannot widen config/read-only/kill-switch/persona/MCP deny), `MCPToolProvider` `disabled_tool_ids` (including `builtin:tldw_chatbook` server keys with `:`) + `composition_key()` cache segregation, `first_request_schemas` runtime suppression (including prompt-instruction suppression), `SPECIAL_TOOL_HANDLERS` pre-dispatch guard (including `archive_recovery:*`), skill child narrowing, fresh (`agent_native_execution.py`) **and** resumed (`agent_run_tools.py`) subagent/fleet inheritance (including explicit `allowed_tools=` intersection), goal/workflow narrowing, `$skill` preflight refusal, and `console_tool_surface_preview` OFF→ON and ON→OFF token delta accuracy.
 3. **Unit tests — off-loop inventory controller**:
-   - `Tests/UI/test_console_tool_inventory.py`: orthogonal `session_disabled` vs `lock_reason` precedence, disconnected MCP servers with 0 cached tools, partial-source failure degradation, monotonic dispatch-token stale-landing drop, ADR-126 `_producer_lifetime.operation()` entry, lazy collapsed behavior (zero I/O while collapsed, no `"0/0"` fabrication).
+   - `Tests/UI/test_console_tool_inventory.py`: orthogonal `session_disabled` vs `lock_reason` precedence (including `AGENT_TOOLS_DISABLED` and `SHADOWED_BY_PROVIDER`), `BUILTIN_SERVER_KEY` clean labeling, disconnected MCP servers with 0 cached tools, partial-source failure degradation, monotonic dispatch-token stale-landing drop, ADR-126 `_producer_lifetime.operation()` entry, lazy collapsed behavior (zero I/O while collapsed, no `"0/0"` fabrication).
 4. **Textual UI & governance tests**:
-   - `Tests/UI/test_console_tools_inspector_section.py`: expand/collapse persistence (`tools_open`), 34-col narrow rendering, single-focus row keyboard (`Space`, `Enter`/`d`, `Up`/`Down`, `Tab`) and click hit-testing, in-place toggle preserving scroll & focus, `CORRUPT` rollup in `ConsoleSendAuthoritySummary`, `ConsoleToolDetailsModal` rendering + `open_settings` dismiss handoff.
+   - `Tests/UI/test_console_tools_inspector_section.py`: expand/collapse persistence (`tools_open`), 80×24 Environment-section regression check (`test_environment_at_rest_shows_its_four_top_level_rows_unscrolled`), 34-col narrow rendering, single-focus roving row keyboard (`Space`, `Shift+Space` group bulk toggle, `Enter`/`d`, `Up`/`Down`, `Tab`) and click hit-testing, quick-filter matching, in-place toggle preserving scroll & focus, `CORRUPT` rollup in `ConsoleSendAuthoritySummary`, `ConsoleToolDetailsModal` rendering (including 16 KiB schema truncation) + `open_settings` dismiss handoff.
    - Governance sweeps: `Tests/UI/test_design_token_governance.py`, `Tests/UI/test_component_pattern_governance.py`, CSS rebuild check (`python tldw_chatbook/css/build_css.py`), and architecture doc updates (`Docs/Architecture/console.md`, `Docs/Architecture/tool-catalog.md`).
