@@ -1061,15 +1061,25 @@ def changed_paths(base: str, head: str) -> list[tuple[str, str]]:
 
 
 def tested_base(head: str) -> str | None:
-    """The commit a pull request's tested merge was built on: its first parent,
-    the base branch's tip when GitHub made the merge. None unless `head` is a
-    merge of exactly two commits.
+    """Return the commit a pull request's tested merge was built on.
 
-    The event's `pull_request.base.sha` is not that commit. GitHub does not
-    move it when the base branch moves, nor on an ordinary push, so on a branch
-    that has fallen behind, a diff from it also holds every commit the base
-    branch gained since (TASK-42809). The parents are read from the commit
+    That is the merge's first parent, the base branch's tip when GitHub made
+    the merge. The event's `pull_request.base.sha` is not that commit. GitHub
+    does not move it when the base branch moves, nor on an ordinary push, so on
+    a branch that has fallen behind, a diff from it also holds every commit the
+    base branch gained since (TASK-42809). The parents are read from the commit
     object itself, which a shallow checkout has even where it cuts history off.
+
+    Args:
+        head: The full 40-character SHA of the tested commit (`GITHUB_SHA`).
+
+    Returns:
+        The first parent's SHA when `head` is a merge of exactly two commits;
+        None otherwise, which callers treat as having no trustworthy range.
+
+    Raises:
+        ValueError: `head` is not a full lowercase commit SHA.
+        subprocess.CalledProcessError: git cannot read the commit `head`.
     """
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("Expected immutable commit SHAs")
