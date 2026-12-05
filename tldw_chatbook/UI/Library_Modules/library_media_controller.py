@@ -7641,6 +7641,29 @@ class LibraryMediaController:
                     self._focus_library_control(focus_identity)
 
             then = focus_retained_row
+        elif focus_identity == "#library-media-row-0":
+
+            def focus_first_row_or_arm_entry() -> None:
+                self._focus_library_control(focus_identity)
+                focused = self.focused
+                if (
+                    not controller.loading
+                    and not self._library_pending_list_entry_focus
+                    and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+                    and self._media_state.view != "trash"
+                    and not self.query(".library-media-row")
+                    and (focused is None or not focused.is_attached)
+                ):
+                    # TASK-43527: a settled page with no row has no row 0 to
+                    # focus. When nothing holds focus (the entry gave up on a
+                    # page later than its whole wait, TASK-43743), arm the
+                    # entry again: it lands the page's recovery control and
+                    # waits out a repaint that is replacing it. A focused
+                    # pane grip is left alone: the user may have clicked it
+                    # (TASK-42473).
+                    self._arm_library_list_entry_focus()
+
+            then = focus_first_row_or_arm_entry
         else:
             then = (
                 (lambda: self._focus_library_control(focus_identity))
