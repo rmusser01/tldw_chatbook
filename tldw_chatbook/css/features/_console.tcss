@@ -990,24 +990,13 @@ Button.console-rail-focus-carrier:focus {
     color: $ds-status-warning-readable;
 }
 
-#console-composer-expanded,
-#console-composer-collapsed {
+#console-composer-expanded {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
     min-height: $ds-size-1;
     layout: horizontal;
     align: left middle;
-}
-
-#console-native-composer.console-composer-collapsed {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    max-height: $ds-size-1;
-    padding: $ds-space-0;
-    border: none;
-    border-left: solid $ds-control-edge;
-    background: $ds-surface-raised;
 }
 
 #console-composer-status,
@@ -1018,35 +1007,19 @@ Button.console-rail-focus-carrier:focus {
     min-height: $ds-size-1;
 }
 
-#console-composer-collapse {
-    width: $ds-size-12;
-    min-width: $ds-size-12;
-}
-
-#console-composer-collapsed-status {
-    width: $ds-width-fill;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    text-overflow: ellipsis;
-    text-wrap: nowrap;
-    color: $ds-text-muted;
-}
-
-#console-raw-cli-status.console-raw-cli-danger,
-#console-composer-collapsed-status.console-raw-cli-danger {
-    color: $ds-status-error-readable;
-    text-style: bold;
-}
-
-#console-collapsed-stop-generation {
+#console-native-composer #console-composer-menu {
     width: $ds-size-8;
     min-width: $ds-size-8;
+    max-width: $ds-size-8;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
 }
 
-#console-composer-expand {
-    width: $ds-size-12;
-    min-width: $ds-size-12;
+#console-raw-cli-status.console-raw-cli-danger {
+    color: $ds-status-error-readable;
+    text-style: bold;
 }
 
 #console-native-composer.console-composer-has-draft #console-command-visible-text,
@@ -1057,15 +1030,33 @@ Button.console-rail-focus-carrier:focus {
 }
 
 #console-composer-actions {
-    width: $ds-size-45;
-    min-width: $ds-size-45;
-    max-width: $ds-size-45;
+    width: auto;
+    min-width: $ds-size-0;
     height: $ds-size-1;
     min-height: $ds-size-1;
     layout: horizontal;
-    /* Left-aligned so Send stays flush against the draft it submits;
-       Stop's budgeted-but-hidden slot sits after Mic at the right edge. */
-    align: left middle;
+    /* Right-aligned morphing cluster (ADR-210 Step 1). */
+    align: right middle;
+}
+
+.console-composer-menu-button,
+.console-send-button,
+.console-redirect-button,
+.console-split-primary,
+.console-split-trigger {
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+    min-width: $ds-size-0;
+}
+
+.console-voice-options-active {
+    color: $ds-active-fg;
+    text-style: bold;
+}
+
+Button.-warning.console-voice-options-active {
+    background: $warning;
+    color: $tldw-warning-btn-fg;
 }
 
 .console-composer-recovery {
@@ -2467,34 +2458,56 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     scrollbar-size: 1 1;
 }
 
-#console-send-message,
-#console-stop-generation {
+#console-send-message {
     width: $ds-size-6;
     min-width: $ds-size-6;
 }
 
-/* Attach and Save Chatbook moved into the composer's ☰ menu, so their
-   sizing rules went with them -- a fixed width for a button that no
-   longer renders is dead weight the next reader has to disprove. */
-#console-send-message,
 #console-stop-generation {
+    width: $ds-size-8;
+    min-width: $ds-size-8;
+}
+
+#console-stop-menu-trigger,
+#console-dictation-menu-trigger {
+    width: $ds-size-2;
+    min-width: $ds-size-2;
+}
+
+#console-send-message,
+#console-stop-generation,
+#console-stop-menu-trigger,
+#console-dictation,
+#console-dictation-menu-trigger {
     height: $ds-size-1;
     min-height: $ds-size-1;
 }
 
 #console-stop-generation.console-stop-active {
     border: none;
-    background: $ds-status-warning 20%;
-    color: $ds-text-primary;
+    background: $error;
+    color: $tldw-error-btn-fg;
     text-style: bold;
 }
 
-/* TASK-33625.1: the rule above (id + class) outranks the global
-   `Button:focus` cue (type + pseudo-class), so a Tab-focused Stop painted
-   exactly like an unfocused one. Restate the shared focus cue here. */
+#console-stop-menu-trigger.console-stop-active {
+    border: none;
+    background: $error;
+    color: $tldw-error-btn-fg;
+    text-style: bold;
+}
+
 #console-stop-generation.console-stop-active:focus {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
+    border: none;
+    background: $error;
+    color: $tldw-error-btn-fg;
+    text-style: bold underline;
+}
+
+#console-stop-menu-trigger.console-stop-active:focus {
+    border: none;
+    background: $error;
+    color: $tldw-error-btn-fg;
     text-style: bold underline;
 }
 

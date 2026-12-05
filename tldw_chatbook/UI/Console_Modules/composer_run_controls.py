@@ -343,7 +343,6 @@ def type_to_compose(screen: Any, composer: ConsoleComposerBar, event: Key) -> No
         or focused is getattr(screen, "_console_arrival_focus", None)
         or event.key == "space"
         or not ConsoleComposerBar.is_text_entry_key(event)
-        or composer.collapsed
         or screen._resume_navigation_startup_in_progress
         or screen._is_descendant_or_self(focused, composer)
         or focus_in_transcript(focused)
@@ -461,7 +460,7 @@ def claim_arrival_key(screen: Any, composer: ConsoleComposerBar, event: Key) -> 
         return
     if not ConsoleComposerBar.is_text_entry_key(event):
         return
-    if screen._resume_navigation_startup_in_progress or composer.collapsed:
+    if screen._resume_navigation_startup_in_progress:
         return
     if workbench_restore_target(screen) != "console-native-composer":
         return
@@ -782,6 +781,26 @@ def composer_menu_state(screen: Any) -> dict[str, Any]:
         "draft_available": bool(composer is not None and composer.draft_text().strip()),
         "improvement_undo_available": bool(
             composer is not None and composer.improvement_undo_available
+        ),
+        **(
+            {
+                "voice_folded": True,
+                "dictation_state": getattr(composer, "_dictation_state", "idle"),
+                "auto_speak_enabled": bool(
+                    getattr(composer, "_auto_speak_enabled", False)
+                ),
+                "auto_speak_paused": bool(
+                    getattr(composer, "_auto_speak_paused", False)
+                ),
+                "hands_free_active": bool(
+                    getattr(composer, "_hands_free_active", False)
+                ),
+                "hands_free_starting": bool(
+                    getattr(composer, "_hands_free_starting", False)
+                ),
+            }
+            if composer is not None and getattr(composer, "voice_folded_into_menu", False)
+            else {}
         ),
     }
 

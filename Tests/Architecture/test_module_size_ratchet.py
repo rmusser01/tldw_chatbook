@@ -103,7 +103,8 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/app_shutdown.py": 225,
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 2873 -> 2899.
     # PR3301, 2026-10-31: user size waiver; exact integrated measurement.
-    "tldw_chatbook/Chat/console_display_state.py": 2875,
+    # Lowered for ADR-210 Step 1 (Task 7): retired idle nag copy from build_console_disabled_reason.
+    "tldw_chatbook/Chat/console_display_state.py": 2856,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 244 -> 257 (+13), TASK-38585 renders labels literally, not as markup.
@@ -1052,7 +1053,8 @@ _BUDGETS: dict[str, int] = {
     # TASK-39156, 2026-11-10 (same waiver): 7202 -> 7213 (+11), exact
     # measurement. The focus watcher drops the other descendants' cached
     # visual style when the bar's background moves.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7213,
+    # Lowered for ADR-210 Step 1 (Task 7): retired collapse subtree, idle nag, and Send | $.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7109,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.

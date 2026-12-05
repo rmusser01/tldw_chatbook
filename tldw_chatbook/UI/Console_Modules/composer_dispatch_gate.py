@@ -109,7 +109,7 @@ def _derive_raw_cli_gate(
             mode="raw_cli",
             can_submit=False,
             can_acknowledge_optimistic=False,
-            primary_label="Run",
+            primary_label="Run (Host)",
             primary_variant="default",
             primary_disabled=True,
             primary_tooltip=RAW_CLI_EMPTY_TOOLTIP,
@@ -145,8 +145,8 @@ def _derive_raw_cli_gate(
         mode="raw_cli",
         can_submit=True,
         can_acknowledge_optimistic=False,
-        primary_label="Run",
-        primary_variant="primary",
+        primary_label="Run (Host)",
+        primary_variant="error",
         primary_disabled=False,
         primary_tooltip=RAW_CLI_ARMED_TOOLTIP,
         inline_consequence="",
@@ -434,7 +434,7 @@ def derive_composer_dispatch_gate(
             primary_variant="default",
             primary_disabled=True,
             primary_tooltip=SEND_EMPTY_TOOLTIP,
-            inline_consequence="Send disabled: type a message",
+            inline_consequence="",
             refusal_code="empty_draft",
         )
 
@@ -697,19 +697,22 @@ def compute_inline_advisory_caps(
     active_raw_label: str,
     has_attachment: bool,
 ) -> tuple[bool, bool, int]:
-    """Compute inline raw-CLI/attachment badge visibility preserving ``DRAFT_MIN_RENDER_WIDTH``."""
+    """Compute inline raw-CLI/attachment badge visibility preserving the 55% draft floor."""
     if row_width <= 0:
         return (
             bool(active_raw_label),
             bool(has_attachment),
             attachment_max_width if has_attachment else 0,
         )
+    # Include the draft widget's 2-cell internal padding so live inner width
+    # always meets max(int(row_width * 0.55), draft_min_render_width).
+    required_draft_box = max(int(row_width * 0.55), draft_min_render_width) + 2
     remaining = (
         row_width
         - left_cluster_width
         - actions_width
         - advisory_margin_allowance
-        - draft_min_render_width
+        - required_draft_box
     )
     if remaining <= 0:
         return False, False, 0
@@ -799,7 +802,6 @@ def apply_composer_action_state(
     composer._queue_owned = queue_owned
     composer._can_save_chatbook = can_save_chatbook
     composer._ephemeral = ephemeral
-    composer._sync_collapsed_presentation()
 
     try:
         send_button = composer.query_one("#console-send-message", Button)
@@ -843,8 +845,7 @@ def apply_composer_action_state(
     composer._ready_action_tooltip = (
         gate.primary_tooltip if gate.can_submit else composer.SEND_READY_TOOLTIP
     )
-    # TASK-23018: only the cheap availability check runs on keystrokes; full
-    # price derivation runs in `_refresh_send_price_for_pointer` on hover.
+    composer._send_mode = gate.mode
     price_available = (
         gate.can_submit
         and gate.mode in {"send", "queue"}
@@ -853,22 +854,17 @@ def apply_composer_action_state(
     if price_available:
         price_available = composer._send_price_is_available()
     composer._send_price_available = price_available
-    displayed_send_label = (
-        f"{gate.primary_label} | $" if price_available else gate.primary_label
-    )
+    # ADR-210 Step 1: retire the inline " | $" label suffix; cost remains on hover tooltip.
+    displayed_send_label = gate.primary_label
 
-    composer._send_button_width = send_button_width_fn(displayed_send_label)
-    send_button.label = displayed_send_label
-    send_button.remove_class(
-        *(name for name in send_button.classes if name.startswith("w-"))
+    if str(send_button.label) != displayed_send_label:
+        send_button.label = displayed_send_label
+    composer._sync_right_cluster_layout(
+        actions=actions,
+        send_button=send_button,
+        primary_label=displayed_send_label,
+        gate_mode=gate.mode,
     )
-    # ds-runtime: Current send-label text is measured in terminal cells, including price text.
-    send_button.set_styles(width=composer._send_button_width)
-    send_button.styles.min_width = composer._send_button_width
-    send_button.styles.max_width = composer._send_button_width
-    composer._redirect_budgeted = composer._redirect_fits()
-    if not composer._voice_full_width_preparing:
-        composer._set_actions_row_width(actions, composer._actions_row_width())
 
     send_button.disabled = gate.primary_disabled
     if gate.mode == "raw_cli":
@@ -897,7 +893,7 @@ def apply_composer_action_state(
         gate.primary_variant,
         {
             "console-action-primary": gate.primary_variant == "primary",
-            "console-action-subdued": gate.primary_variant != "primary",
+            "console-action-subdued": gate.primary_variant == "default",
             "console-action-disabled": gate.primary_disabled,
             "console-send-ready": gate.can_submit,
             "console-send-inactive": not has_draft and gate.mode != "raw_cli",

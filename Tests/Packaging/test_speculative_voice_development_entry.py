@@ -11,7 +11,10 @@ import pytest
 
 from Tests.UI.test_console_dictation import _mounted_console
 from Tests.UI.test_console_hands_free_wiring import _ready_host
-from Tests.UI.hands_free_consent_support import accept_hands_free_consent
+from Tests.UI.hands_free_consent_support import (
+    accept_hands_free_consent,
+    toggle_hands_free_via_popover,
+)
 from tldw_chatbook.Chat.console_hands_free import HandsFreeController
 from tldw_chatbook.Chat.console_voice_controls import ControlKind
 from tldw_chatbook.UI.Console_Modules.hands_free import (
@@ -231,7 +234,7 @@ async def test_visible_hands_free_control_creates_speculative_session(
                 "resolve_for_send",
                 _ReadyResolutionGateway().resolve_for_send,
             )
-            await pilot.click("#console-hands-free-switch")
+            assert await toggle_hands_free_via_popover(pilot)
             await accept_hands_free_consent(host, pilot)
             await pilot.pause()
 
@@ -240,7 +243,7 @@ async def test_visible_hands_free_control_creates_speculative_session(
             assert not isinstance(selected.controller, HandsFreeController)
             assert session.entered_with == [False]
 
-            await pilot.click("#console-hands-free-switch")
+            assert await toggle_hands_free_via_popover(pilot)
             await pilot.pause()
 
     assert session.close_reasons == [ControlKind.HANDS_FREE_EXIT]

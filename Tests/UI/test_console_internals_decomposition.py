@@ -533,14 +533,14 @@ async def test_console_native_composer_spans_below_workbench_with_single_input_s
                     <= composer.region.y + composer.region.height
                 )
         assert str(send_button.label) == "Send"
-        assert str(stop_button.label) == "Stop"
+        assert str(stop_button.label) == "■ Stop"
         assert str(mic_button.label) == "Dictate"
         # Attach and Save Chatbook are composer-Menu rows now, not row
         # buttons. The overflow button itself is labeled in words
         # (task-2154.14 DS-01/DS-02): a bare ☰ glyph had a tooltip-only
         # identity, and the tooltip under-sold the menu's contents.
         menu_button = composer.query_one("#console-composer-menu", Button)
-        assert str(menu_button.label) == "Menu"
+        assert str(menu_button.label) == "+ Menu"
         assert menu_button.tooltip == (
             "Composer menu: prompts, attach, save as Chatbook, "
             "generate image or caption, impersonate."
@@ -1079,8 +1079,12 @@ async def test_console_stop_button_tooltip_scopes_to_this_tab():
         stop = console.query_one("#console-stop-generation")
         assert str(stop.tooltip) == "Stop this tab's run."
 
-        collapsed_stop = console.query_one("#console-collapsed-stop-generation")
-        assert str(collapsed_stop.tooltip) == "Stop this tab's run."
+        stop_trigger = console.query_one("#console-stop-menu-trigger")
+        assert (
+            str(stop_trigger.tooltip)
+            == "Run & sub-agent actions (Redirect, Stop all sub-agents)."
+        )
+        assert list(console.query("#console-collapsed-stop-generation")) == []
 
 
 @pytest.mark.asyncio

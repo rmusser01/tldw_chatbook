@@ -347,16 +347,37 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         assert str(hf_switch.render()).isascii()
 
         composer = app.query_one("#console-native-composer", ConsoleComposerBar)
-        collapse_label = str(
-            composer.query_one("#console-composer-collapse", Button).label
+        menu_label = str(composer.query_one("#console-composer-menu", Button).label)
+        assert menu_label == "+ Menu"
+        assert menu_label.isascii()
+
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=True,
+            stop_available=True,
+            can_save_chatbook=False,
         )
-        expand_label = str(
-            composer.query_one("#console-composer-expand", Button).label
+        await pilot.pause()
+        stop_label = str(
+            composer.query_one("#console-stop-generation", Button).label
         )
-        assert collapse_label == "Composer v"
-        assert expand_label == "Expand ^"
-        assert collapse_label.isascii()
-        assert expand_label.isascii()
+        stop_trig_label = str(
+            composer.query_one("#console-stop-menu-trigger", Button).label
+        )
+        mic_trig_label = str(
+            composer.query_one("#console-dictation-menu-trigger", Button).label
+        )
+        assert stop_label == "# Stop"
+        assert stop_trig_label == "v"
+        assert mic_trig_label == "v"
+        assert stop_label.isascii()
+        composer.sync_action_state(
+            has_draft=False,
+            run_active=False,
+            stop_available=False,
+            can_save_chatbook=False,
+        )
+        await pilot.pause()
 
         # Paste-confirm separator uses '-' in ASCII mode while preserving user label '·'.
         composer.load_draft("")
@@ -458,8 +479,9 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         assert raw_status == "RAW CLI - NOT ARMED"
         assert raw_status.isascii()
 
-        collapsed_status = composer._collapsed_status_text()
-        assert collapsed_status.isascii(), collapsed_status
+        arm_label = str(composer.query_one("#console-send-message", Button).label)
+        assert arm_label == "Arm..."
+        assert arm_label.isascii()
 
         await pilot.resize_terminal(80, 20)
         await pilot.pause()
@@ -476,14 +498,23 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         )
         await pilot.pause()
         busy_painted = voice_chip.render_line(0).text.rstrip()
-        assert "Local transcription busy - queued." in busy_painted
+        assert (
+            "Local transcription busy - dictation will run next." in busy_painted
+        )
         assert busy_painted.isascii(), busy_painted
         assert (
             str(voice_chip.tooltip)
             == "Local transcription busy - dictation will run next."
         )
 
-        await pilot.resize_terminal(112, 20)
+        # Narrowing further (e.g. 60 cols) triggers the compact "queued" fallback in ASCII too.
+        await pilot.resize_terminal(60, 20)
+        await pilot.pause()
+        busy_narrow = voice_chip.render_line(0).text.rstrip()
+        assert "Local transcription busy - queued." in busy_narrow
+        assert busy_narrow.isascii(), busy_narrow
+
+        await pilot.resize_terminal(122, 20)
         await pilot.pause()
         composer.set_voice_status(
             "listening", elapsed_seconds=7, segment_transcribing=True

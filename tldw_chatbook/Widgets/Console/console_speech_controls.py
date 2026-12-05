@@ -335,7 +335,8 @@ def composer_voice_chip_width_cap(self: ConsoleComposerBar) -> int:
         + self._actions_row_width()
         + self.ADVISORY_MARGIN_ALLOWANCE
     )
-    budget = row_width - reserved - self.DRAFT_MIN_RENDER_WIDTH
+    required_draft_box = max(int(row_width * 0.55), self.DRAFT_MIN_RENDER_WIDTH) + 2
+    budget = row_width - reserved - required_draft_box
     if budget < self.VOICE_CHIP_MIN_LEGIBLE_WIDTH:
         return 0
     return min(self.VOICE_CHIP_MAX_WIDTH, budget)
@@ -425,10 +426,10 @@ def set_composer_voice_status(
     # final width to the message's own length, so short preparing copy
     # does not balloon.
     if state == _owner.STATE_PREPARING:
-        total_width = self.size.width or self.VOICE_CHIP_MAX_WIDTH * 2
+        row_total = int(self.content_region.width) or self.size.width or self.VOICE_CHIP_MAX_WIDTH * 2
         width = min(
             self.VOICE_CHIP_MAX_WIDTH,
-            max(0, total_width - self.VOICE_CHIP_MIN_WIDTH),
+            max(0, row_total - 2),
         )
     else:
         # The chip's width is a live-row budget like the send-disabled
@@ -487,11 +488,12 @@ def set_composer_voice_status(
         and _owner.cell_len(body) + 2 >= self.VOICE_CHIP_MAX_WIDTH
     )
     if full_width_preparing:
+        row_total = int(self.content_region.width) or self.size.width or self.VOICE_CHIP_MAX_WIDTH * 2
         width = min(
             width,
             max(
                 1,
-                total_width - self._actions_row_width(attachment_visible=False) - 3,
+                row_total - self._actions_row_width(attachment_visible=False) - 2,
             ),
         )
         busy_full = (
@@ -544,7 +546,6 @@ def sync_full_width_composer_voice_presentation(
     self._voice_full_width_preparing = active
     try:
         controls = (
-            self.query_one("#console-composer-collapse", _owner.Button),
             self.query_one("#console-composer-menu", _owner.Button),
             self.query_one("#console-command-visible-text", _owner.Static),
         )
@@ -593,7 +594,6 @@ def sync_full_width_composer_voice_presentation(
     )
     if not active and hasattr(self, "_sync_raw_cli_state"):
         self._sync_raw_cli_state()
-    self._sync_collapsed_presentation()
     self._sync_send_disabled_reason(
         self._send_disabled_reason,
         muted=not self._send_blocked,

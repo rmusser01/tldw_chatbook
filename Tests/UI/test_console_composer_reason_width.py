@@ -38,14 +38,32 @@ APP_WIDE = (160, 42)
 DRAFT_FLOOR = 32
 
 
+async def _settled_console(host, pilot):
+    from Tests.UI.pump_probe import console_attach_ended
+
+    console = await _mounted_console(host, pilot)
+    await console_attach_ended(console)
+    await pilot.pause(0.3)
+    return console
+
+
 async def _composer_parts(host, pilot):
     """Mount the ready Console and return (composer, draft, reason strip)."""
-    console = await _mounted_console(host, pilot)
+    from tldw_chatbook.Chat.console_display_state import ConsoleBlockedReason
+
+    console = await _settled_console(host, pilot)
     composer = console.query_one("#console-native-composer", ConsoleComposerBar)
     draft = composer.query_one("#console-command-visible-text", Static)
     strip = composer.query_one("#console-send-disabled-reason", Static)
-    # The empty draft of a freshly mounted ready console shows the muted
-    # idle reason ("type a message") -- the strip is live, not theoretical.
+    # Idle empty draft no longer paints a reason strip (ADR-210 Step 1), so
+    # install a real blocker reason when testing strip width budgeting.
+    console._console_composer_send_blocker = (
+        lambda *_a, **_kw: ConsoleBlockedReason(
+            "Choose a model in Console Settings before sending.",
+            code="model_missing",
+        )
+    )
+    console._sync_console_composer_action_state(can_save_chatbook=False)
     await pilot.pause()
     await pilot.pause()
     return composer, draft, strip
@@ -151,30 +169,30 @@ def test_cap_with_unlaid_out_row_falls_back_to_the_static_max(monkeypatch):
 
 
 def test_cap_is_the_static_max_when_the_row_can_spare_it(monkeypatch):
-    # reserved = LEFT_CLUSTER_WIDTH(18) + actions row(25) = 43; budget
-    # beyond the 32-cell draft floor = 200 - 75 = 125, far over the 52 cap.
+    # reserved = LEFT_CLUSTER_WIDTH(8) + actions row(18) + margins(2) = 28;
+    # required_draft_box = int(200 * 0.55) + 2 = 112; budget = 200 - 140 = 60 -> cap 52.
     assert _cap_with_row_width(_bare_composer(), 200, monkeypatch) == 52
 
 
 def test_cap_is_the_spare_budget_at_intermediate_widths(monkeypatch):
-    assert _cap_with_row_width(_bare_composer(), 100, monkeypatch) == 23
+    # 100 - 28 - (int(100 * 0.55) + 2) = 100 - 28 - 57 = 15
+    assert _cap_with_row_width(_bare_composer(), 100, monkeypatch) == 15
 
 
 def test_cap_hides_at_the_legibility_boundary(monkeypatch):
-    # 89 - 77 = 12: exactly the legibility floor -- still shown.
-    assert _cap_with_row_width(_bare_composer(), 89, monkeypatch) == 12
-    # 88 - 77 = 11: below it -- hide (0).
-    assert _cap_with_row_width(_bare_composer(), 88, monkeypatch) == 0
+    # 92 - 28 - (int(92 * 0.55) + 2) = 92 - 28 - 52 = 12: legibility floor -- shown.
+    assert _cap_with_row_width(_bare_composer(), 92, monkeypatch) == 12
+    # 91 - 28 - 52 = 11: below it -- hide (0).
+    assert _cap_with_row_width(_bare_composer(), 91, monkeypatch) == 0
     # Far below: negative budget -- hide.
     assert _cap_with_row_width(_bare_composer(), 40, monkeypatch) == 0
 
 
 def test_cap_accounts_for_attachment_actions_width(monkeypatch):
-    """A staged attachment widens the actions row by 4; the strip's budget
-    shrinks by exactly that."""
+    """ADR-375 Task 6 moved clear-attachment to ConsoleDeckTray so actions row stays fixed."""
     composer = _bare_composer()
     composer._pending_attachment_label = "image.png"
-    assert _cap_with_row_width(composer, 100, monkeypatch) == 19
+    assert _cap_with_row_width(composer, 100, monkeypatch) == 15
 
 
 def _disabled_reason_literals() -> list[tuple[str, bool]]:
@@ -248,10 +266,11 @@ CHIP_MESSAGE = "Microphone unavailable — check permissions and retry"
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_narrow_composer_keeps_draft_visible_beside_voice_chip():
     _, host = _ready_host()
     async with host.run_test(size=APP_NARROW) as pilot:
-        console = await _mounted_console(host, pilot)
+        console = await _settled_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         draft = composer.query_one("#console-command-visible-text", Static)
         chip = composer.query_one("#console-voice-status", Static)
@@ -271,10 +290,11 @@ async def test_narrow_composer_keeps_draft_visible_beside_voice_chip():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_wide_composer_keeps_voice_chip_capped_and_draft_floor():
     _, host = _ready_host()
     async with host.run_test(size=APP_WIDE) as pilot:
-        console = await _mounted_console(host, pilot)
+        console = await _settled_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         draft = composer.query_one("#console-command-visible-text", Static)
         chip = composer.query_one("#console-voice-status", Static)
@@ -290,10 +310,11 @@ async def test_wide_composer_keeps_voice_chip_capped_and_draft_floor():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_resize_from_wide_to_narrow_retracts_the_voice_chip():
     _, host = _ready_host()
     async with host.run_test(size=APP_WIDE) as pilot:
-        console = await _mounted_console(host, pilot)
+        console = await _settled_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         draft = composer.query_one("#console-command-visible-text", Static)
         composer.set_voice_status("error", message=CHIP_MESSAGE)
@@ -332,11 +353,11 @@ def test_chip_cap_branches(monkeypatch):
     assert _chip_cap_with_row_width(composer, 0, monkeypatch) == 53
     # Wide row: the ceiling binds, not the budget.
     assert _chip_cap_with_row_width(composer, 200, monkeypatch) == 53
-    # Intermediate: the spare budget binds (100 - 77 = 23).
-    assert _chip_cap_with_row_width(composer, 100, monkeypatch) == 23
-    # Legibility boundary: 89 - 77 = 12 shows; 88 - 77 = 11 hides.
-    assert _chip_cap_with_row_width(composer, 89, monkeypatch) == 12
-    assert _chip_cap_with_row_width(composer, 88, monkeypatch) == 0
+    # Intermediate: 100 - 28 - 57 = 15.
+    assert _chip_cap_with_row_width(composer, 100, monkeypatch) == 15
+    # Legibility boundary: 92 - 28 - 52 = 12 shows; 91 - 28 - 52 = 11 hides.
+    assert _chip_cap_with_row_width(composer, 92, monkeypatch) == 12
+    assert _chip_cap_with_row_width(composer, 91, monkeypatch) == 0
     # Far below: hide.
     assert _chip_cap_with_row_width(composer, 40, monkeypatch) == 0
 
@@ -346,11 +367,11 @@ def test_reason_cap_subtracts_a_displayed_chip(monkeypatch):
     width (TASK-24620: without this the two strips jointly starved the
     draft by each claiming the full remainder)."""
     composer = _bare_composer()
-    composer._voice_chip_last_width = 40
-    # 160 - 45 - 32 - 40 = 43, under the 52 cap.
-    assert _cap_with_row_width(composer, 160, monkeypatch) == 43
-    composer._voice_chip_last_width = 90
-    # 160 - 45 - 32 - 90 < 0 -> hide.
+    composer._voice_chip_last_width = 25
+    # 160 - 28 - 90 - 25 = 17, under the 52 cap.
+    assert _cap_with_row_width(composer, 160, monkeypatch) == 17
+    composer._voice_chip_last_width = 35
+    # 160 - 28 - 90 - 35 = 7 < 12 -> hide.
     assert _cap_with_row_width(composer, 160, monkeypatch) == 0
 
 
@@ -372,16 +393,13 @@ APP_INTERMEDIATE = (120, 40)
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_chip_going_idle_restores_the_reason_strip_budget():
     """f2: dictation ending (idle) frees the chip's cells for the reason
     strip immediately -- not at some later unrelated sync."""
     _, host = _ready_host()
     async with host.run_test(size=(140, 40)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        strip = composer.query_one("#console-send-disabled-reason", Static)
-        await pilot.pause()
-        await pilot.pause()
+        composer, _draft, strip = await _composer_parts(host, pilot)
 
         composer.set_voice_status("error", message=CHIP_MESSAGE)
         await pilot.pause()
@@ -401,12 +419,13 @@ async def test_chip_going_idle_restores_the_reason_strip_budget():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_preparing_renders_whole_in_the_intermediate_band():
     """f3: the busy/preparing action feedback is exempt from the ordinary
     chip cap at every width, not only at a zero budget."""
     _, host = _ready_host()
     async with host.run_test(size=APP_INTERMEDIATE) as pilot:
-        console = await _mounted_console(host, pilot)
+        console = await _settled_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         chip = composer.query_one("#console-voice-status", Static)
         await pilot.pause()

@@ -941,6 +941,8 @@ def _sync_auto_speak_presentation(
     retry_available: bool,
 ) -> None:
     """Project authoritative auto-speak state onto mounted controls."""
+    from . import action_popovers
+
     try:
         speech_controls = screen.query_one(
             "#console-speech-controls", ConsoleSpeechControls
@@ -949,6 +951,11 @@ def _sync_auto_speak_presentation(
         speech_controls = None
     if speech_controls is not None:
         speech_controls.sync_auto_speak(enabled=enabled, paused=paused)
+    action_popovers.sync_composer_voice_options(
+        screen,
+        auto_speak_enabled=enabled,
+        auto_speak_paused=paused,
+    )
     try:
         control_bar = screen.query_one("#console-control-bar", ConsoleControlBar)
     except QueryError:
@@ -963,14 +970,22 @@ def _sync_auto_speak_presentation(
 def _sync_hands_free_presentation(
     screen: Any, active: bool, starting: bool = False
 ) -> None:
-    """Project the live Hands-free session state onto the mounted switch."""
+    """Project the live Hands-free session state onto the mounted voice controls."""
+    from . import action_popovers
+
     try:
         speech_controls = screen.query_one(
             "#console-speech-controls", ConsoleSpeechControls
         )
     except QueryError:
-        return
-    speech_controls.sync_hands_free_state(active, starting=starting)
+        speech_controls = None
+    if speech_controls is not None:
+        speech_controls.sync_hands_free_state(active, starting=starting)
+    action_popovers.sync_composer_voice_options(
+        screen,
+        hands_free_active=active,
+        hands_free_starting=starting,
+    )
 
 
 def _sync_hands_free_after_dictation_change(screen: Any) -> None:
@@ -1363,6 +1378,40 @@ class _DeferredConsoleTerminalController:
     async def request_resize(self, columns: int, rows: int) -> bool:
         """Forward a painted viewport allocation to the resolved controller."""
         return bool(await self._resolve().request_resize(columns, rows))
+
+    def reclaim_rails(
+        self,
+        *,
+        left_open: bool | None = None,
+        right_open: bool | None = None,
+    ) -> None:
+        """No-op until Terminal is resolved, keeping deferred controller fail-safe."""
+        current = self._screen._terminal
+        if current is not self:
+            current.reclaim_rails(left_open=left_open, right_open=right_open)
+
+    def yield_rails(self, rail_state: Any, available_columns: int | None) -> Any:
+        """Pass rail state through unchanged when Terminal is not yet resolved."""
+        current = self._screen._terminal
+        return (
+            rail_state
+            if current is self
+            else current.yield_rails(rail_state, available_columns)
+        )
+
+    def owns_widget(self, widget: object | None) -> bool:
+        """Return false without importing Terminal until resolved."""
+        current = self._screen._terminal
+        return False if current is self else bool(current.owns_widget(widget))
+
+    def focus_target_ids(self) -> tuple[str, ...]:
+        """Return empty tuple without importing Terminal until resolved."""
+        current = self._screen._terminal
+        return () if current is self else tuple(current.focus_target_ids())
+
+    def send_paste(self, text: str, *, bracketed: bool | None = None) -> bool:
+        """Forward focused terminal paste to the resolved controller."""
+        return bool(self._resolve().send_paste(text, bracketed=bracketed))
 
 
 def _guardian_checker_for_screen(screen: Any) -> Any:

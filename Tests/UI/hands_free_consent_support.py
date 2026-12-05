@@ -57,3 +57,23 @@ async def accept_hands_free_consent(host, pilot, *, timeout: float = 5.0) -> Non
         assert time.monotonic() < deadline, "the Hands-free consent did not close"
         await pilot.pause(0.02)
     await pilot.pause()
+
+
+async def toggle_voice_popover_row(pilot, row_selector: str) -> bool:
+    """Open `#console-voice-popover` via `Dictate ▾` and click one row button."""
+    if not await pilot.click("#console-dictation-menu-trigger"):
+        return False
+    await pilot.pause(0.05)
+    clicked = await pilot.click(row_selector)
+    await pilot.pause(0.05)
+    return bool(clicked)
+
+
+async def toggle_hands_free_via_popover(pilot) -> bool:
+    """Click `Hands-free` inside `#console-voice-popover`."""
+    return await toggle_voice_popover_row(pilot, "#console-voice-popover-hands-free")
+
+
+def is_hands_free_popover_active(console) -> bool:
+    """Return live Hands-free toggle state mirrored by `#console-voice-popover`."""
+    return bool(console.query_one("#console-voice-popover").hands_free_active)

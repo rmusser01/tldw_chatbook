@@ -5838,18 +5838,13 @@ async def test_console_collapsed_stop_interrupts_real_run_without_expanding():
         composer.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(gateway.started.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
         await _wait_for_text(console, pilot, "partial")
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
 
-        collapsed_stop = composer.query_one(
-            "#console-collapsed-stop-generation", Button
-        )
+        assert list(composer.query("#console-collapsed-stop-generation")) == []
         expanded_stop = composer.query_one("#console-stop-generation", Button)
         assert composer.region.height == 1
-        assert collapsed_stop.display is True
-        assert composer.query_one("#console-composer-expanded").display is False
+        assert expanded_stop.display is True
 
-        collapsed_stop.press()
+        expanded_stop.press()
         await _wait_for_text(console, pilot, "stopped")
 
         store = console._ensure_console_chat_store()
@@ -5857,13 +5852,11 @@ async def test_console_collapsed_stop_interrupts_real_run_without_expanding():
         assert messages[-1].content == "Response stopped by user."
         assert messages[-2].content == "partial"
         assert messages[-2].status == "stopped"
-        assert composer.collapsed is True
-        assert composer.query_one("#console-composer-expanded").display is False
         assert expanded_stop.display is False
 
 
 @pytest.mark.asyncio
-async def test_console_collapsed_stop_stale_action_warns_without_expanding():
+async def test_console_stop_stale_action_warns_cleanly():
     gateway = WaitingGateway()
     app = _build_console_send_test_app()
     _configure_native_ready_console(app, model="test-model")
@@ -5882,9 +5875,7 @@ async def test_console_collapsed_stop_stale_action_warns_without_expanding():
         composer.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(gateway.started.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
         await _wait_for_text(console, pilot, "partial")
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        assert composer.query_one("#console-collapsed-stop-generation", Button).display
+        assert composer.query_one("#console-stop-generation", Button).display
 
         gateway.release.set()
         await _wait_for_text(console, pilot, "partial done")
@@ -5894,7 +5885,6 @@ async def test_console_collapsed_stop_stale_action_warns_without_expanding():
             "No active Console run to stop.",
             {"severity": "warning"},
         ) in notifications
-        assert composer.collapsed is True
 
 
 @pytest.mark.asyncio
@@ -5994,7 +5984,7 @@ async def test_console_duplicate_send_during_stream_does_not_break_stop_control(
         # run, must not be silently eaten, and must not break Stop.
         assert send_button.disabled is False
         assert not send_button.has_class("console-send-blocked")
-        assert send_button.label.plain == "Queue | $"
+        assert send_button.label.plain == "Queue"
         controller = console._ensure_console_chat_controller()
         session_id = controller.store.active_session_id
         assert controller.prompt_queue_registry.snapshot(session_id).total_count == 0
@@ -12401,27 +12391,24 @@ async def test_console_collapsed_layout_follows_cross_workspace_tab_state():
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second.id}")
 
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
         await pilot.click(f"#console-session-tab-{second.id}")
         await _wait_for_active_session(store, pilot, second.id)
-        expand = composer.query_one("#console-composer-expand", Button)
-        await _wait_for_focus(host, pilot, expand)
+        await _wait_for_focus(host, pilot, composer)
 
-        status = composer.query_one("#console-composer-collapsed-status", Static)
-        assert composer.collapsed is True
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         assert composer.draft_text() == "workspace B draft"
-        assert "Draft retained" in str(status.renderable)
-        assert "Attachment retained" in str(status.renderable)
+        assert tray.display is True
+        assert any(i.label for i in tray.state.items)
         assert service.get_active_workspace().workspace_id == "ws-b"
 
         await pilot.click(f"#console-session-tab-{first.id}")
         await _wait_for_active_session(store, pilot, first.id)
-        await _wait_for_focus(host, pilot, expand)
+        await _wait_for_focus(host, pilot, composer)
 
-        assert composer.collapsed is True
         assert composer.draft_text() == "workspace A draft"
-        assert "Attachment retained" not in str(status.renderable)
+        assert not tray.display
         assert service.get_active_workspace().workspace_id == "ws-a"
 
 
@@ -13507,7 +13494,7 @@ async def test_ctrl_k_is_inert_while_setup_modal_blocks():
 
 
 @pytest.mark.asyncio
-async def test_console_setup_modal_blocks_programmatic_composer_toggles():
+async def test_console_setup_modal_blocks_and_collapse_controls_retired():
     app = _build_test_app()
     _configure_openai_missing_api_key(app)
     host = ConsoleHarness(app)
@@ -13516,21 +13503,18 @@ async def test_console_setup_modal_blocks_programmatic_composer_toggles():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-setup-modal")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        collapse = composer.query_one("#console-composer-collapse", Button)
-        expand = composer.query_one("#console-composer-expand", Button)
+        assert list(composer.query("#console-composer-collapse")) == []
+        assert list(composer.query("#console-composer-expand")) == []
         assert console._console_setup_modal_blocking()
 
-        collapse.press()
-        expand.press()
+        composer.set_collapsed(True)
         await pilot.pause()
 
-        assert console._console_composer_collapsed is False
         assert composer.collapsed is False
-        assert console.check_action("expand_collapsed_console_composer", ()) is False
 
 
 @pytest.mark.asyncio
-async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_focus():
+async def test_console_setup_modal_unblock_restores_composer_focus():
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -13539,8 +13523,6 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
 
         _configure_openai_missing_api_key(app)
         console._session._replace_active_console_session_settings(
@@ -13553,13 +13535,6 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
         console._sync_console_transcript_guidance()
         await pilot.pause()
         assert console._console_setup_modal_blocking()
-        assert console._console_composer_collapsed is True
-        assert composer.collapsed is True
-
-        composer.query_one("#console-composer-expand", Button).press()
-        await pilot.pause()
-        assert composer.collapsed is True
-        assert console.check_action("expand_collapsed_console_composer", ()) is False
 
         _configure_native_ready_console(app)
         console._session._replace_active_console_session_settings(
@@ -13576,13 +13551,12 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
 
         console._restore_console_workbench_focus()
         await pilot.pause()
-        expand = composer.query_one("#console-composer-expand", Button)
-        assert host.focused is expand
-        assert composer.can_focus is False
+        assert host.focused is composer
+        assert composer.can_focus is True
 
 
 @pytest.mark.asyncio
-async def test_console_navigation_resume_retains_collapsed_composer():
+async def test_console_navigation_resume_retains_ready_composer():
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleNavigationHarness(app)
@@ -13591,7 +13565,7 @@ async def test_console_navigation_resume_retains_collapsed_composer():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        console._set_console_composer_collapsed(True)
+        composer.load_draft("keep across nav")
         await pilot.pause()
 
         console.post_message(NavigateToScreen("library"))
@@ -13603,8 +13577,8 @@ async def test_console_navigation_resume_retains_collapsed_composer():
         console.on_screen_resume()
         await pilot.pause()
 
-        assert console._console_composer_collapsed is True
-        assert composer.collapsed is True
+        assert composer.collapsed is False
+        assert composer.draft_text() == "keep across nav"
 
 
 @pytest.mark.asyncio

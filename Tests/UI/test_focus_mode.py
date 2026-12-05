@@ -154,7 +154,9 @@ class TestFocusChromeSuppression:
             assert screen.query_one(MainNavigationBar).display is False
             header = screen.query_one("#console-workbench-header")
             assert header.display is False
-            assert screen.query_one("#console-speech-controls").parent is header
+            assert list(header.query("#console-speech-controls")) == []
+            assert list(header.query("#console-auto-speak")) == []
+            assert list(header.query("#console-hands-free-switch")) == []
             # One-line status bar is KEPT (owner decision, ADR-071).
             footer = screen.query_one("#screen-footer-status", AppFooterStatus)
             assert footer.display is not False

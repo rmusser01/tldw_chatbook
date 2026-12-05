@@ -403,7 +403,7 @@ async def test_busy_parakeet_mic_stays_reachable_and_cancels_at_80_columns(
 
             assert console._console_dictation_state == "idle"
             assert console._console_dictation_session is None
-            assert composer.query_one("#console-composer-collapse").display
+            assert list(composer.query("#console-composer-collapse")) == []
             assert composer.query_one("#console-composer-menu").display
             assert composer.query_one("#console-command-visible-text").display
             assert (

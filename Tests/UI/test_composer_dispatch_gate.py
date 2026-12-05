@@ -329,9 +329,9 @@ def test_raw_cli_gate_variants() -> None:
     assert armed.mode == "raw_cli"
     assert armed.can_submit is True
     assert armed.can_acknowledge_optimistic is False
-    assert armed.primary_label == "Run"
+    assert armed.primary_label == "Run (Host)"
     assert armed.primary_disabled is False
-    assert armed.primary_variant == "primary"
+    assert armed.primary_variant == "error"
     assert armed.refusal_code is None
 
 

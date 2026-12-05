@@ -253,22 +253,24 @@ async def test_a_modal_keeps_its_input_and_typing_after_it_closes_lands_in_the_d
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_a_collapsed_composer_keeps_arrival_keys_out_of_the_draft(request):
+async def test_a_hidden_composer_keeps_arrival_keys_out_of_the_draft(request):
+    from tldw_chatbook.UI.Console_Modules import terminal as terminal_module
+
     host = _ready_host()
     async with host.run_test(size=(160, 45)) as pilot:
         console, composer = await _arrived(host, pilot)
         arrival = console.focused
-        console._set_console_composer_collapsed(True)
-        # Collapsing hands focus to the transcript; let that land first.
-        await _wait_for(
-            pilot,
-            lambda: (
-                composer.collapsed
-                and console._console_workbench_focus_id_for_widget(console.focused)
-                == "console-transcript-surface"
-            ),
-            lambda: f"never collapsed: focus {_name(console.focused)}",
-        )
+        assert not hasattr(console, "_set_console_composer_collapsed")
+        composer.set_collapsed(True)
+        assert composer.collapsed is False
+
+        # Hiding the composer under the Terminal collapses chat input; arrival
+        # keys must stay out of the draft.
+        console._console_terminal_open = True
+        terminal_module.sync_terminal_center_chrome(console)
+        await pilot.pause()
+        assert not composer.display
+
         # Leave the Console and come back with focus on the arrival widget:
         # the revisit's own restore is held, so its window is open.
         console.set_focus(arrival)
@@ -342,9 +344,12 @@ def test_an_arrival_key_leaves_focus_alone_when(label, overrides, key):
     assert focused_calls == [], label
 
 
-def test_a_collapsed_composer_takes_no_arrival_key():
-    screen, composer, _arrival, focused_calls = _claim_case()
-    composer.collapsed = True
+def test_a_hidden_composer_takes_no_arrival_key():
+    screen, composer, _arrival, focused_calls = _claim_case(
+        _is_console_widget_displayed=lambda widget_id: (
+            widget_id == "console-transcript-surface"
+        )
+    )
     run_controls.claim_arrival_key(screen, composer, Key("x", "x"))
     assert focused_calls == []
 

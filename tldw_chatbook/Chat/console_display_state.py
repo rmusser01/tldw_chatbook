@@ -553,7 +553,7 @@ def build_console_disabled_reason(
     if not has_draft:
         if send_label == SEND_LABEL_QUEUE:
             return "Type to queue"
-        return "Send disabled: type a message"
+        return ""
     return ""
 
 

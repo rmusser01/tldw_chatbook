@@ -190,6 +190,7 @@ from ..Console_Modules.wiring import (
     environment_scope_stamp,
     console_view_hooks as _console_view_hooks,
 )
+from ..Console_Modules import action_popovers
 from ..Console_Modules import raw_cli as raw_cli_ui
 from ..Console_Modules import composer_run_controls as run_controls
 from ..Console_Modules import focus_ring
@@ -547,7 +548,6 @@ from ...Widgets.Console import (
     ConsoleComposerUndoHistory,
     ConsoleDraftStash,
     ConsoleControlBar,
-    ConsoleSpeechControls,
     ConsoleRailHandle,
     ConsoleRetrievalScopeRow,
     ConsoleRunInspector,
@@ -555,7 +555,9 @@ from ...Widgets.Console import (
     ConsoleSessionSurface,
     ConsoleSetupModal,
     ConsoleStagedContextTray,
+    ConsoleStopPopover,
     ConsoleTranscript,
+    ConsoleVoicePopover,
     ConsoleWorkspaceContextTray,
     ConsoleWorkspaceTree,
     dismiss_message_more_menus,
@@ -664,6 +666,7 @@ from ...Widgets.Console.console_character_picker_modal import (
     ConsoleCharacterPickerModal,
 )
 from ...Widgets.Console.console_composer_menu_modal import (
+    ACTION_DICTATE,
     ACTION_GENERATE_CAPTION,
     ACTION_GENERATE_IMAGE,
     ACTION_ATTACH_CONTEXT,
@@ -674,9 +677,12 @@ from ...Widgets.Console.console_composer_menu_modal import (
     ACTION_PROMPTS,
     ACTION_SAVE_PROMPT_DRAFT,
     ACTION_SAVE_CHATBOOK,
+    ACTION_TOGGLE_AUTO_SPEAK,
+    ACTION_TOGGLE_HANDS_FREE,
     ACTION_UNDO_PROMPT_IMPROVEMENT,
     ConsoleComposerMenuModal,
 )
+from ...Widgets.glyph_fallback import resolve_glyph_text
 from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
 from ...Widgets.Console.console_setup_modal import (
     CONSOLE_SETUP_MODAL_DETECTED_WORKBENCH_ACTION,
@@ -902,8 +908,6 @@ CONSOLE_PANE_COLLAPSED_STAND_IN = {
 #: (no container fallbacks for rails, handles, transcript, or top bar).
 CONSOLE_FOCUS_TARGETS_BY_PANE = {
     "console-top-bar": (
-        "console-auto-speak",
-        "console-hands-free-switch",
         "console-control-new-tab",
         "console-control-settings",
         "console-control-hooks",
@@ -943,6 +947,8 @@ CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
         "console-status-chips",
         "console-native-composer",
     ),
+    ("console-stop-popover",),
+    ("console-voice-popover",),
 )
 #: Map every Console region/strip root back to its owning F6 pane id so
 #: F6/Shift+F6 advances from the current reading-order region cleanly.
@@ -1098,17 +1104,7 @@ CONSOLE_WORKBENCH_SHORTCUTS_COVERED = (
     ("F6", "next pane", False),
 )
 
-#: TASK-25733: the same lie as the setup-blocked case above, from a different
-#: cause -- with the composer collapsed there is nothing to type into and Enter
-#: sends nothing, yet the footer kept offering "Enter send / queue". Escape is
-#: the way back (see the `expand_collapsed_console_composer` priority binding),
-#: so the send hint is replaced by the one action that matters while hidden.
-CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED = (
-    ("Esc", "show composer"),  # the way back leads, so a narrow footer keeps it
-    *(pair for pair in CONSOLE_WORKBENCH_SHORTCUTS if pair[0] != "Enter"),
-)
-
-#: TASK-33622.5: the Terminal owns the center and the composer is collapsed;
+#: TASK-33622.5: the Terminal owns the center;
 #: a focused viewport forwards every key to the shell but F1/F6/Ctrl+P/Ctrl+Q.
 CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL = (
     ("Ctrl+]", "release input"),
@@ -1772,20 +1768,11 @@ class ChatScreen(BaseAppScreen):
         # can consume/stop it before it ever reaches that far. Priority
         # bindings are resolved by the App BEFORE normal bubbling starts,
         # so this wins regardless of what currently holds focus.
-        # `check_action` below gates it to hands-free-active only, so it
-        # never shadows `expand_collapsed_console_composer` (also
-        # priority=True, for the composer-collapsed case) outside the loop.
+        # `check_action` below gates it to hands-free-active only.
         Binding(
             "escape",
             "exit_console_hands_free",
             "Exit hands-free",
-            show=False,
-            priority=True,
-        ),
-        Binding(
-            "escape",
-            "expand_collapsed_console_composer",
-            "Composer",
             show=False,
             priority=True,
         ),
@@ -1819,16 +1806,8 @@ class ChatScreen(BaseAppScreen):
             parameters: Parsed positional parameters for the action.
 
         Returns:
-            The collapse-action availability, or the superclass result for
-            every other action.
+            Action availability, or the superclass result for every other action.
         """
-        if action == "expand_collapsed_console_composer":
-            # TASK-33622.5: under the Terminal, Escape belongs to the shell.
-            return (
-                self._console_composer_collapsed
-                and not self._console_terminal_open
-                and not self._console_setup_modal_blocking()
-            )
         if action == "stop_console_run":
             return run_controls.stop_available(self)
         if action in {"open_trajectory_view", "open_code_review_reports"}:
@@ -1895,24 +1874,11 @@ class ChatScreen(BaseAppScreen):
         the docs make about hands-free, not about one engine's
         implementation of it.
         """
+        if action_popovers.dismiss_action_popovers(self, restore_focus=False):
+            return
         if self._dismiss_console_command_popup():
             return
         self._hands_free.action_exit_console_hands_free()
-
-    def action_expand_collapsed_console_composer(self) -> None:
-        """Expand the hidden Console composer and return keyboard focus to it.
-
-        An open slash-command popup swallows Escape first and is dismissed
-        instead, leaving the collapsed composer untouched; an open
-        conversation row menu does the same (TASK-25709).
-        """
-        if self._console_setup_modal_blocking():
-            return
-        if self._dismiss_console_command_popup():
-            return
-        if self._dismiss_console_conversation_action_menus():
-            return
-        self._set_console_composer_collapsed(False)
 
     def action_focus_next(self) -> None:
         """Move focus to the next widget within the focused Console region.
@@ -4843,10 +4809,26 @@ class ChatScreen(BaseAppScreen):
             # center (F6, a closing rail's hand-back, the activation restore).
             return self._terminal.focus_target_ids()
         if pane_id == "console-native-composer":
-            if self._console_composer_collapsed:
-                return ("console-composer-expand",)
             return ("console-native-composer",)
         targets = CONSOLE_FOCUS_TARGETS_BY_PANE.get(pane_id, (pane_id,))
+        if pane_id == "console-top-bar":
+            try:
+                tab_strip = self.query_one("#console-native-tab-strip")
+                session_tab_ids = tuple(
+                    btn.id
+                    for btn in tab_strip.query("Button.console-session-tab")
+                    if getattr(btn, "id", None)
+                )
+            except QueryError:
+                session_tab_ids = ()
+            if session_tab_ids:
+                insert_at = (
+                    targets.index("console-new-chat-tab")
+                    if "console-new-chat-tab" in targets
+                    else len(targets)
+                )
+                return (*targets[:insert_at], *session_tab_ids, *targets[insert_at:])
+            return targets
         # TASK-24604: a collapsed rail's handle is the pane's last-resort
         # target. The caller already skips non-displayed candidates, so this
         # only takes effect when the rail itself is closed.
@@ -4892,9 +4874,6 @@ class ChatScreen(BaseAppScreen):
                 return
             self._focus_open_console_terminal()
             return
-        if self._console_composer_collapsed:
-            self._focus_console_workbench_target("console-native-composer")
-            return
         current = self._console_workbench_focus_id_for_widget(self.app.focused)
         focused_id = getattr(self.app.focused, "id", None)
         is_visible = (
@@ -4932,12 +4911,6 @@ class ChatScreen(BaseAppScreen):
             shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED
         elif self._console_terminal_open:  # TASK-33622.5: no chat send here
             shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL
-        elif self._console_composer_collapsed:
-            # TASK-25733: same truthfulness rule as the setup-blocked branch --
-            # with no composer mounted, "Enter send" names something the key
-            # cannot do, and Escape (the expand binding) is the action worth
-            # advertising instead.
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED
         elif self._console_footer_is_single_pane():
             # TASK-24703: below the single-pane threshold the rail's edge
             # handle is hidden, so Alt+I is the only route in -- and it is
@@ -5846,6 +5819,8 @@ class ChatScreen(BaseAppScreen):
         only fires once nothing closer to focus has claimed Escape.
         """
         if self._console_setup_modal_blocking():
+            return
+        if action_popovers.dismiss_action_popovers(self):
             return
         if self._dismiss_console_command_popup():
             return
@@ -6971,8 +6946,6 @@ class ChatScreen(BaseAppScreen):
         self.console_session_surface: Optional[ConsoleSessionSurface] = None
         self._task_resume_state = TaskResumeState()
         self._watchlists_operation_rows: dict[str, dict[str, Any]] = {}
-        self._console_composer_collapsed = False
-        self._console_composer_layout_revision = 0
         # TASK-35100: tok/s tracker fed once per transcript poll tick from
         # the viewed session's newest assistant row. Live counts use the
         # shared estimator; the settled figure upgrades to the provider's
@@ -9898,6 +9871,21 @@ class ChatScreen(BaseAppScreen):
         if action_id == ACTION_SAVE_CHATBOOK:
             self._save_console_chatbook_from_visible_action()
             return
+        if action_id == ACTION_DICTATE:
+            self._dictation._handle_console_dictation_button()
+            return
+        if action_id == ACTION_TOGGLE_AUTO_SPEAK:
+            composer = self._console_composer_or_none()
+            enabled = bool(getattr(composer, "_auto_speak_enabled", False))
+            self.on_console_auto_speak_changed(ConsoleAutoSpeakChanged(not enabled))
+            return
+        if action_id == ACTION_TOGGLE_HANDS_FREE:
+            composer = self._console_composer_or_none()
+            active = bool(getattr(composer, "_hands_free_active", False))
+            self.on_console_hands_free_toggle_requested(
+                ConsoleHandsFreeToggleRequested(not active)
+            )
+            return
         if action_id == ACTION_GENERATE_IMAGE:
             self.run_worker(self._open_console_generate_image_modal(), exclusive=False)
         elif action_id == ACTION_GENERATE_CAPTION:
@@ -10452,53 +10440,6 @@ class ChatScreen(BaseAppScreen):
             region.restore_reading_state(
                 state, is_current=is_current, on_restored=on_restored
             )
-
-    def _set_console_composer_collapsed(self, collapsed: bool) -> None:
-        """Synchronize screen-owned collapse state with the mounted composer."""
-        if self._console_setup_modal_blocking():
-            return
-        collapsed = bool(collapsed)
-        composer = self._console_composer_or_none()
-        if composer is None or self._console_composer_collapsed == collapsed:
-            return
-        reading_state = self._capture_console_transcript_reading_state()
-        self._console_composer_collapsed = collapsed
-        self._console_composer_layout_revision += 1
-        revision = self._console_composer_layout_revision
-        if collapsed:
-            self._console_unknown_send_armed = None
-            composer.reset_pending_unfurl()
-            # Unconditional hide (not _sync_console_command_popup): the draft
-            # may still match a completion context and would re-show it.
-            popup = self._console_command_popup_or_none()
-            if popup is not None:
-                popup.hide()
-        composer.set_collapsed(collapsed)
-        composer.refresh(layout=True)
-        self.call_after_refresh(
-            self._finish_console_composer_layout_change,
-            revision,
-            collapsed,
-            reading_state,
-        )
-
-    def _finish_console_composer_layout_change(
-        self,
-        revision: int,
-        expected_collapsed: bool,
-        reading_state: _ConsoleTranscriptReadingState | None,
-    ) -> None:
-        """Finish only the latest requested composer layout transition."""
-        if (
-            revision != self._console_composer_layout_revision
-            or expected_collapsed != self._console_composer_collapsed
-        ):
-            return
-        self._restore_console_transcript_reading_state(reading_state)
-        if expected_collapsed:
-            self._focus_console_workbench_target("console-transcript-surface")
-        else:
-            self._focus_console_workbench_target("console-native-composer")
 
     def _build_console_control_state(
         self,
@@ -14001,7 +13942,6 @@ class ChatScreen(BaseAppScreen):
             return
         composer.set_draft_focusable(
             not blocking
-            and not self._console_composer_collapsed
             and not self._console_terminal_open
         )
         if blocking and self._is_descendant_or_self(self.app.focused, composer):
@@ -14591,7 +14531,6 @@ class ChatScreen(BaseAppScreen):
             # statics below remain mounted but hidden for contract tests.
             yield DestinationHeader(
                 workbench_state.header,
-                before_status=ConsoleSpeechControls(id="console-speech-controls"),
                 id="console-workbench-header",
                 classes="workbench-header console-header-inline",
             )
@@ -15030,16 +14969,11 @@ class ChatScreen(BaseAppScreen):
             composer = ConsoleComposerBar(
                 id="console-native-composer",
                 classes="ds-panel",
-                collapsed=self._console_composer_collapsed,
                 collapse_large_pastes=self._console_collapse_large_pastes_enabled(),
                 paste_collapse_threshold=self._console_paste_collapse_threshold(),
                 send_price_tooltip_provider=(
                     lambda draft: self._send_price.tooltip_for_draft(draft)
                 ),
-                # TASK-23018: the cheap half. `sync_action_state` runs on
-                # every printable keystroke and only needs to know WHETHER a
-                # price exists (the Send label's "| $" suffix); the tooltip
-                # itself is derived on hover.
                 send_price_available_provider=(
                     lambda draft: self._send_price.availability_for_draft(draft)
                 ),
@@ -15069,6 +15003,8 @@ class ChatScreen(BaseAppScreen):
             if status_chips_position != STATUS_CHIPS_POSITION_ABOVE:
                 yield status_chips
             yield ConsoleCommandPopup()
+            yield ConsoleStopPopover(id="console-stop-popover")
+            yield ConsoleVoicePopover(id="console-voice-popover")
             # Console-scoped first-run blocker. Sits on a dedicated overlay
             # layer over the whole Console shell so the workbench (rail,
             # transcript, tabs, composer) is covered/inert while setup is
@@ -19352,17 +19288,19 @@ class ChatScreen(BaseAppScreen):
         )
         sync_console_deck_tray_if_raw_cli_changed(self)
 
-    @on(Button.Pressed, "#console-composer-collapse")
-    def handle_console_composer_collapse(self, event: Button.Pressed) -> None:
-        """Collapse the Console composer into reading mode."""
+    @on(ConsoleStopPopover.RedirectRequested)
+    async def handle_console_stop_popover_redirect(
+        self, event: ConsoleStopPopover.RedirectRequested
+    ) -> None:
         event.stop()
-        self._set_console_composer_collapsed(True)
+        await run_controls.redirect_from_draft(self)
 
-    @on(Button.Pressed, "#console-composer-expand")
-    def handle_console_composer_expand(self, event: Button.Pressed) -> None:
-        """Expand the Console composer and restore draft focus."""
+    @on(ConsoleStopPopover.StopSubagentsRequested)
+    def handle_console_stop_popover_subagents(
+        self, event: ConsoleStopPopover.StopSubagentsRequested
+    ) -> None:
         event.stop()
-        self._set_console_composer_collapsed(False)
+        action_popovers.handle_stop_subagents_requested(self)
 
     async def handle_console_stop_generation(self, event: Button.Pressed) -> None:
         """Route the Console stop action through native run control."""
@@ -19433,7 +19371,7 @@ class ChatScreen(BaseAppScreen):
                 # even when the sync above coalesced away; the finally
                 # covers stop/sync exceptions leaving the button stuck.
                 def _restore_stop_button(button=stop_button) -> None:
-                    button.label = "Stop"
+                    button.label = resolve_glyph_text("■ Stop")
                     button.disabled = False
 
                 self.call_after_refresh(_restore_stop_button)
@@ -21453,15 +21391,13 @@ class ChatScreen(BaseAppScreen):
             queue_presentation=queue_presentation,
             attachment_block=attachment_block,
         )
+        action_popovers.sync_stop_popover_actions(self)
 
     def _focus_console_composer_if_needed(self, *, force: bool = False) -> None:
         """Focus the native Console composer when no other control owns focus."""
         if _console_screen_is_torn_down(self):
             return
         if self._console_terminal_open:  # TASK-33622.5: composer collapsed
-            return
-        if self._console_composer_collapsed:
-            self._focus_console_workbench_target("console-native-composer")
             return
         try:
             composer = self.query_one("#console-native-composer", ConsoleComposerBar)
@@ -21707,6 +21643,10 @@ class ChatScreen(BaseAppScreen):
         if self._console_setup_modal_blocking():
             # Workbench is inert behind the first-run setup modal; never route
             # printable/edit keys into the covered composer.
+            return
+        if event.key == "escape" and action_popovers.dismiss_action_popovers(self):
+            event.stop()
+            event.prevent_default()
             return
         # Task-5 review I2: this branch is deliberately ABOVE the
         # `_should_capture_console_input` focus gate below -- keyboard
@@ -22532,6 +22472,7 @@ class ChatScreen(BaseAppScreen):
             except Exception:
                 target = None
         self._dismiss_console_selection_menus_outside_transcript(target)
+        action_popovers.handle_popover_outside_mouse_down(self, target)
 
     def on_click(self, event: Click) -> None:
         """Reset pending paste unfurl confirmation when clicking outside the token."""
@@ -24187,11 +24128,16 @@ class ChatScreen(BaseAppScreen):
             event.stop()
             self._dictation._handle_console_dictation_button()
             return
-        if button_id in {
-            "console-stop-generation",
-            "console-collapsed-stop-generation",
-        }:
+        if button_id == "console-dictation-menu-trigger":
+            event.stop()
+            action_popovers.toggle_voice_popover(self)
+            return
+        if button_id == "console-stop-generation":
             await self.handle_console_stop_generation(event)
+            return
+        if button_id == "console-stop-menu-trigger":
+            event.stop()
+            action_popovers.toggle_stop_popover(self)
             return
         if button_id == "console-redirect-generation":
             event.stop()

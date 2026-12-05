@@ -246,10 +246,9 @@ async def test_real_mounted_console_stop_entry_emits_interrupt(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("collapsed", [False, True])
 @pytest.mark.parametrize("size", [(80, 24), (120, 35)])
 async def test_mounted_stop_button_cancels_pending_stop_proposal(
-    tmp_path, collapsed, size
+    tmp_path, size
 ):
     from textual.widgets import Button
 
@@ -325,15 +324,9 @@ async def test_mounted_stop_button_cancels_pending_stop_proposal(
             assert screen._ensure_console_chat_controller() is controller
             composer = screen.query_one("#console-native-composer", ConsoleComposerBar)
             await _select_llamacpp_console(screen)
-            selector = (
-                "#console-collapsed-stop-generation"
-                if collapsed
-                else "#console-stop-generation"
-            )
-            composer.set_collapsed(collapsed)
+            selector = "#console-stop-generation"
             await pilot.pause()
             assert not screen.query_one(selector, Button).display
-            composer.set_collapsed(False)
             composer.load_draft("mounted pending Stop")
             screen.query_one("#console-send-message", Button).press()
             for _ in range(2000):
@@ -341,13 +334,7 @@ async def test_mounted_stop_button_cancels_pending_stop_proposal(
                     break
                 await asyncio.sleep(0.005)
             assert entered.exists()
-            composer.set_collapsed(collapsed)
             await pilot.pause()
-            selector = (
-                "#console-collapsed-stop-generation"
-                if collapsed
-                else "#console-stop-generation"
-            )
             stop = screen.query_one(selector, Button)
             assert controller.is_stop_allowed
             settlement = controller.prompt_queue_coordinator._chains[session.id]

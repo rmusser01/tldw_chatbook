@@ -1863,7 +1863,7 @@ ChatScreen.-focus #console-workbench-header {
     color: $ds-text-muted;
 }
 
-#console-deck-tray Button {
+#console-deck-tray DeckTrayButton {
     width: auto;
     min-width: $ds-size-0;
     height: $ds-control-height-compact;
@@ -1875,18 +1875,18 @@ ChatScreen.-focus #console-workbench-header {
     color: $ds-text-primary;
 }
 
-#console-deck-tray Button:hover {
+#console-deck-tray DeckTrayButton:hover {
     background: $ds-hover-bg;
     color: $ds-hover-fg;
 }
 
-#console-deck-tray Button:focus {
+#console-deck-tray DeckTrayButton:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold underline;
 }
 
-#console-deck-tray Button:disabled {
+#console-deck-tray DeckTrayButton:disabled {
     background: $ds-disabled-bg;
     color: $ds-text-disabled-readable;
 }
@@ -1919,7 +1919,7 @@ ChatScreen.-focus #console-workbench-header {
     width: $ds-width-fill;
 }
 
-#console-dispatch-recovery Button {
+#console-dispatch-recovery .console-dispatch-recovery-action {
     height: $ds-control-height-compact;
     min-height: $ds-control-height-compact;
     min-width: $ds-size-10;
@@ -2585,3 +2585,15 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .workflow-actions { height: $ds-control-height; }
 .workflow-actions Button.workflow-action { width: $ds-width-fill; min-width: $ds-size-9; }
 #console-workflow-line { height: $ds-control-height-compact; width: $ds-width-full; border: none; text-align: left; }
+
+/* Anchored screen-overlay action popovers above ■ Stop ▾ and Dictate ▾ (ADR-210 Step 1). */
+.console-action-popover { position: relative; overlay: screen; display: none; height: auto; border: round $ds-control-edge; background: $ds-surface-panel; color: $ds-text-primary; padding: $ds-space-0 $ds-space-1; }
+#console-stop-popover { width: $ds-size-30; }
+#console-voice-popover { width: $ds-size-44; }
+.console-action-popover-item { width: $ds-width-full; min-width: $ds-size-0; height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0 $ds-space-1; text-align: left; content-align: left middle; background: transparent; color: $ds-text-primary; }
+.console-action-popover-item:hover { border: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: $ds-text-strong; }
+.console-action-popover-item:focus,
+.console-action-popover-item:hover:focus { border: none; background: $ds-active-fg; color: $ds-surface-panel; text-style: $ds-text-strong; }
+.console-action-popover-item:disabled,
+.console-action-popover-item:disabled:hover,
+.console-action-popover-item:disabled:focus { border: none; background: $ds-disabled-bg; color: $ds-text-disabled-readable; text-style: none; }

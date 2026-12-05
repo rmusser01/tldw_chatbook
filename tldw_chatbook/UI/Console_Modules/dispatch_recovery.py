@@ -142,6 +142,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
             button = Button(
                 action.label,
                 id=f"console-dispatch-recovery-{action.action_id}",
+                classes="console-dispatch-recovery-action",
                 compact=True,
                 disabled=not action.enabled,
             )

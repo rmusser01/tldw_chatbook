@@ -399,35 +399,21 @@ class _DraftLineSlice:
     synthetic_prefix_columns: int = 0
 
 
-#: Cells of empty space between Send and Mic. The two were adjacent, so a
-#: press aimed at one could land on the other; the buffer makes that
-#: near-miss hit nothing.
-MIC_SEND_GAP = 2
+#: Cells of empty space between action groups in `#console-composer-actions`.
+MIC_SEND_GAP = 1
 
-#: Fixed cell width of the composer action row at rest: Send(6) + gap(2) +
-#: Dictate(11) + Stop(6). Stop is display-toggled rather than removed, so it is
-#: budgeted even while hidden. The overflow-menu button ("Menu", 6) moved
-#: out of this row to sit left of the draft, beside Composer ▾; Attach(10)
-#: and Save(8) live behind it because this row is width-bounded and every
-#: always-present button is space the draft never gets back. CN-01
-#: (TASK-2154.13): Dictate needs 11 for its longest lifecycle label
-#: ("Dictating", 9 visible cells + padding); Send and Stop tightened from 8
-#: to 6 -- exactly their 4-cell labels + button padding, the same width the
-#: "Menu" button already uses -- so the row ends one cell UNDER the old 26
-#: instead of three over, and the draft keeps its 32-cell floor.
-BASE_ACTIONS_WIDTH = 6 + MIC_SEND_GAP + 11 + 6
-
-#: Retired #console-clear-attachment width helper kept aliased at BASE_ACTIONS_WIDTH (ADR-375).
+#: Fixed cell widths for ADR-210 Step 1 right-cluster controls.
+STOP_ACTION_WIDTH = 10  # "■ Stop" (8) + "▾" (2)
+DICTATE_WIDE_WIDTH = 11  # "Dictate" (9) + "▾" (2)
+DICTATE_COMPACT_WIDTH = 7  # "Mic" (5) + "▾" (2)
+BASE_ACTIONS_WIDTH = 6 + MIC_SEND_GAP + DICTATE_WIDE_WIDTH
 ATTACHMENT_ACTIONS_WIDTH = BASE_ACTIONS_WIDTH
-
-#: TASK-33625.1: Redirect's cells ("Redirect" + button padding). TASK-28227
-#: showed Redirect beside Stop without adding it to the budget above, so the
-#: pinned row clipped Redirect to "Redir" and gave Stop zero cells at every
-#: width. Redirect is now budgeted explicitly -- reserved at rest like Stop,
-#: and only where the row can spare it after the draft floor and the widest
-#: reason strip (`_redirect_fits`); elsewhere `/redirect` and the palette
-#: carry it, and Stop keeps the slot it was always budgeted.
 REDIRECT_ACTION_WIDTH = 10
+REDIRECT_INLINE_MIN_COLS = 116
+VOICE_FOLD_MAX_COLS = 94
+DICTATE_COMPACT_MAX_COLS = 99
+QUEUE_DROP_MAX_COLS = 71
+RAW_CLI_DICTATE_INLINE_MIN_COLS = 130
 
 
 #: Owner decision 2026-10-30 (TASK-37870/37871): Enter always sends. This
@@ -436,30 +422,25 @@ REDIRECT_ACTION_WIDTH = 10
 EXPAND_TOKEN_KEY = "ctrl+e"
 EXPAND_TOKEN_KEY_LABEL = "Ctrl+E"
 
-#: TASK-25826: every label this control can display for a given state, so its
-#: width can be fixed once instead of tracking the current string. The price
-#: suffix appears mid-typing (`sync_action_state` runs on the keystroke path),
-#: and sizing from the live label widened the button under the cursor and
-#: shifted the composer's right edge while the user was typing.
-_SEND_BUTTON_LABEL_VARIANTS = (
-    "Send",
-    "Send | $",
-    "Queue",
-    "Queue | $",
-    "Run",
-    "Arm…",
-    "Locked",
-    "Queue full",
-    "Preparing...",
-)
+_SEND_BUTTON_FIXED_WIDTHS = {
+    "Send": 6,
+    "Queue": 7,
+    "Run (Host)": 12,
+    "Arm…": 8,
+    "Arm...": 8,
+    "Locked": 8,
+    "Queue full": 12,
+    "Preparing...": 14,
+    "Sending...": 12,
+}
 
 
 #: TASK-33622.9: a trusted ``! `` draft's (status, primary label, Send tooltip)
-#: for each raw-CLI authority; only an armed one reads "Run".
+#: for each raw-CLI authority; only an armed one reads "Run (Host)".
 _RAW_CLI_PRESENTATION = {
     "armed": (
         "RAW CLI · HOST ACCESS",
-        "Run",
+        "Run (Host)",
         "Run this raw command with host-user authority.",
     ),
     "unarmed": (
@@ -477,14 +458,11 @@ _RAW_CLI_PRESENTATION = {
 
 
 def send_button_width_for(label: str) -> int:
-    """Return the send control's width -- stable across label variants.
-
-    Sized for the widest label the control can take, so swapping Send/Queue
-    or gaining the price suffix never moves the button's edge.
-    """
-
-    widest = max(cell_len(variant) for variant in _SEND_BUTTON_LABEL_VARIANTS)
-    return max(6, max(widest, cell_len(label)) + 2)
+    """Return the send control's fixed cell width for the current label mode."""
+    clean = str(label or "").strip()
+    if clean in _SEND_BUTTON_FIXED_WIDTHS:
+        return _SEND_BUTTON_FIXED_WIDTHS[clean]
+    return max(6, cell_len(clean) + 2)
 
 
 class ComposerControlButton(Button):
@@ -542,6 +520,29 @@ class ComposerControlButton(Button):
         if composer is not None:
             composer.focus_draft_from(self)
 
+    def on_key(self, event: Key) -> None:
+        """Open the paired split-button popover when Down is pressed on primary."""
+        if event.key != "down":
+            return
+        trigger_id = (
+            "#console-stop-menu-trigger"
+            if self.id == "console-stop-generation"
+            else ("#console-dictation-menu-trigger" if self.id == "console-dictation" else "")
+        )
+        if not trigger_id:
+            return
+        composer = self._owning_composer()
+        if composer is None:
+            return
+        try:
+            trigger = composer.query_one(trigger_id, Button)
+        except NoMatches:
+            return
+        if trigger.display and not trigger.disabled:
+            trigger.press()
+            event.stop()
+            event.prevent_default()
+
 
 def _restyle_button_once(button: Button, variant: str, classes: dict[str, bool]) -> None:
     """Give ``button`` its ``variant`` and state ``classes`` in one restyle.
@@ -583,13 +584,9 @@ def _swap_size_class(widget: Widget, prefix: str, wanted: str) -> None:
 
 
 def _clear_static_content(widget: Static) -> None:
-    """Empty ``widget`` unless it already renders nothing.
-
-    ``Static.update`` always requests a whole-screen layout, and the voice
-    chip's idle branch re-ran on every 0.2 s run tick (TASK-33620.15.7).
-    """
+    """Empty ``widget`` unless it already holds an empty ``Content``."""
     current = widget.content
-    if isinstance(current, (str, Content)) and not str(current):
+    if isinstance(current, Content) and not current.plain:
         return
     widget.update(Content(""))
 
@@ -690,17 +687,10 @@ class ConsoleComposerBar(Horizontal):
     #: below `SEND_REASON_MIN_LEGIBLE_WIDTH`) instead of starving the draft;
     #: the `1fr` draft has `min_width: 0` and otherwise yields to zero.
     SEND_REASON_MAX_WIDTH = 52
-    #: TASK-24415: the visible draft's guaranteed floor. The actions-row
-    #: budget (TASK-2154.14) was sized to "keep the draft's 32-cell floor"
-    #: in arithmetic only; this is the layout-side promise the reason strip
-    #: must respect.
     DRAFT_MIN_RENDER_WIDTH = 32
-    #: TASK-24415: left-cluster furniture sharing the draft's row -- the
-    #: ``Composer ▾`` toggle (12) plus the ``Menu`` button (6).
-    LEFT_CLUSTER_WIDTH = 12 + 6
-    #: TASK-24415: below this many cells an ellipsized reason says nothing
-    #: the Send tooltip does not -- hide the strip rather than starve the
-    #: draft.
+    #: ADR-210 Step 1: single `[+ Menu]` button (`width=8`) left of the draft.
+    LEFT_CLUSTER_WIDTH = 8
+    #: Below this many cells an ellipsized reason hides so the 55% draft floor holds.
     SEND_REASON_MIN_LEGIBLE_WIDTH = 12
     #: Shown in the chip both for the terminal "stop and transcribe" phase
     #: (`sync_dictation_state`'s "transcribing" branch) and for a per-segment
@@ -813,8 +803,8 @@ class ConsoleComposerBar(Horizontal):
         #: exists. Gates the hover handlers so they never overwrite a
         #: blocked/idle Send tooltip.
         self._send_price_available = False
-        self._collapsed = bool(collapsed)
-        self.can_focus = not self._collapsed
+        self._collapsed = False
+        self.can_focus = True
         self.remove_class(*(name for name in self.classes if name.startswith("h-")))
         self.set_styles(height=None)
         self.add_class("h-1")
@@ -872,16 +862,15 @@ class ConsoleComposerBar(Horizontal):
         self._stop_available = False
         self._queued_prompt_count = 0
         self._queue_paused = False
-        # task-24453: cheap fingerprint of every input `_sync_collapsed_
-        # presentation` reads. That method ran three times per keystroke,
-        # each run doing 4 `query_one` lookups, a `Static.update()` and 4
-        # `set_class` calls -- on the collapsed row, which is `display:none`
-        # for the whole time the user is typing. `None` never equals a real
-        # signature tuple, so the first pass after mount always runs in full.
-        self._collapsed_presentation_signature: tuple[object, ...] | None = None
-        # task-24453: geometry last written by `_apply_draft_height`. See that
-        # method for why an unguarded write cost a whole-screen relayout per
-        # keystroke.
+        self._send_mode = "send"
+        self._right_cluster_signature: tuple[object, ...] | None = None
+        self._actions_total_width = BASE_ACTIONS_WIDTH
+        self._voice_folded_into_menu = False
+        self._dictation_compact_mode = False
+        self._auto_speak_enabled = False
+        self._auto_speak_paused = False
+        self._hands_free_active = False
+        self._hands_free_starting = False
         self._draft_geometry_signature: tuple[int, ...] | None = None
         # task-24453: last-applied values for the three other per-keystroke
         # syncs. `None` never equals a real value, so the first pass after
@@ -990,8 +979,17 @@ class ConsoleComposerBar(Horizontal):
 
     @property
     def collapsed(self) -> bool:
-        """Return whether the compact restore-only presentation is active."""
-        return self._collapsed
+        """Deprecated compatibility property: composer collapse was retired (ADR-210 Step 1)."""
+        return False
+
+    @property
+    def voice_folded_into_menu(self) -> bool:
+        """Whether Dictate/Voice controls are folded into `[+ Menu]` at narrow active runs."""
+        return bool(self._voice_folded_into_menu)
+
+    def draft_viewport_width(self) -> int:
+        """Return the live rendered inner width of the draft box in terminal cells."""
+        return self._draft_render_width()
 
     @staticmethod
     def _bounded_button(label: str, *, width: int, **kwargs: Any) -> Button:
@@ -1001,6 +999,7 @@ class ConsoleComposerBar(Horizontal):
         button.set_styles(width=None)
         button.add_class(f"w-{width}")
         button.styles.min_width = width
+        button.styles.max_width = width
         button.remove_class(*(name for name in button.classes if name.startswith("h-")))
         button.set_styles(height=None)
         button.add_class("h-1")
@@ -1009,19 +1008,9 @@ class ConsoleComposerBar(Horizontal):
 
     @staticmethod
     def _set_actions_row_width(actions: Horizontal, width: int) -> None:
-        """Pin the action row to an exact cell width.
-
-        The row is deliberately fixed rather than ``auto``: every cell it
-        claims is a cell the draft does not get, so the budget is stated
-        once here and in the two module constants rather than being an
-        emergent property of whichever buttons happen to be visible.
-
-        Args:
-            actions: The ``#console-composer-actions`` row.
-            width: Exact width in cells.
-        """
+        """Pin the action row to its active cluster cell width."""
         actions.remove_class(*(name for name in actions.classes if name.startswith("w-")))
-        # ds-runtime: Measured send-label width and attachment visibility determine the action-row cell budget.
+        # ds-runtime: Responsive cluster planner sets exact action-row cell width.
         actions.set_styles(width=width)
         actions.styles.min_width = width
         actions.styles.max_width = width
@@ -1037,88 +1026,272 @@ class ConsoleComposerBar(Horizontal):
         except Exception:
             return False
 
+    def _composer_viewport_width(self) -> int:
+        row_width = self._expanded_row_width()
+        own_width = 0
+        for box_attr in ("outer_size", "region"):
+            try:
+                own_width = int(getattr(getattr(self, box_attr, None), "width", 0) or 0)
+            except Exception:
+                own_width = 0
+            if own_width > 0:
+                return own_width
+        return row_width + 3 if row_width > 0 else 0
+
+    @staticmethod
+    def _dictation_button_label(state: _DictationState, *, compact: bool) -> str:
+        if compact:
+            return {
+                "idle": "Mic",
+                "starting": "Stop",
+                "recording": "Rec",
+                "transcribing": "Busy",
+            }.get(state, "Mic")
+        return {
+            "idle": "Dictate",
+            "starting": "Cancel",
+            "recording": "Dictating",
+            "transcribing": f"Dictate{resolve_glyph('…')}",
+        }.get(state, "Dictate")
+
+    def _right_cluster_plan(
+        self,
+        *,
+        primary_label: str | None = None,
+        gate_mode: str | None = None,
+    ) -> dict[str, Any]:
+        mode = gate_mode or self._send_mode
+        label = (primary_label or self._send_label or "Send").strip()
+        primary_w = send_button_width_for(label)
+        viewport_w = self._composer_viewport_width()
+        row_w = self._expanded_row_width()
+        if row_w <= 0 and viewport_w > 0:
+            row_w = max(viewport_w - 3, 0)
+
+        run_active = bool(self._run_active or self._stop_available)
+        stop_active = bool(self._stop_available)
+        voice_pinned = (
+            self._dictation_state != "idle"
+            or self._hands_free_active
+            or self._hands_free_starting
+        )
+        dictate_compact = 0 < viewport_w <= DICTATE_COMPACT_MAX_COLS
+        voice_folded = False
+        show_dictate = True
+        redirect_budgeted = mode != "raw_cli" and row_w >= REDIRECT_INLINE_MIN_COLS
+        show_redirect = False
+        show_primary = True
+
+        if mode == "raw_cli":
+            if viewport_w > 0 and viewport_w < RAW_CLI_DICTATE_INLINE_MIN_COLS:
+                show_dictate = voice_pinned
+        elif run_active:
+            show_redirect = bool(self._run_active) and redirect_budgeted
+            if 0 < viewport_w <= VOICE_FOLD_MAX_COLS:
+                if voice_pinned:
+                    dictate_compact = True
+                    show_dictate = True
+                else:
+                    show_dictate = False
+                    voice_folded = True
+
+        if show_dictate:
+            dict_label = self._dictation_button_label(
+                self._dictation_state, compact=dictate_compact
+            )
+            dict_primary_w = 5 if dictate_compact else max(9, cell_len(dict_label))
+            dict_w = dict_primary_w + 2
+        else:
+            dict_primary_w = 0
+            dict_w = 0
+
+        if row_w > 0:
+            draft_floor = max(int(row_w * 0.55), self.DRAFT_MIN_RENDER_WIDTH)
+            budget = max(12, row_w - self.LEFT_CLUSTER_WIDTH - 3 - draft_floor)
+
+            def _cluster_width(prim: bool, redir: bool, stp: bool, dw: int) -> int:
+                widths: list[int] = []
+                if prim:
+                    widths.append(primary_w)
+                if redir:
+                    widths.append(REDIRECT_ACTION_WIDTH)
+                if stp:
+                    widths.append(STOP_ACTION_WIDTH)
+                if dw > 0:
+                    widths.append(dw)
+                return sum(widths) + max(0, len(widths) - 1)
+
+            if run_active:
+                if row_w <= QUEUE_DROP_MAX_COLS:
+                    show_primary = False
+                if show_redirect and _cluster_width(show_primary, True, stop_active, dict_w) > budget:
+                    show_redirect = False
+                    redirect_budgeted = False
+                if (
+                    show_dictate
+                    and not voice_pinned
+                    and _cluster_width(show_primary, show_redirect, stop_active, dict_w) > budget
+                ):
+                    show_dictate = False
+                    dict_primary_w = 0
+                    dict_w = 0
+                    voice_folded = True
+                if (
+                    show_primary
+                    and _cluster_width(True, show_redirect, stop_active, dict_w) > budget
+                ):
+                    show_primary = False
+
+        widths: list[int] = []
+        if show_primary:
+            widths.append(primary_w)
+        if show_redirect:
+            widths.append(REDIRECT_ACTION_WIDTH)
+        if stop_active:
+            widths.append(STOP_ACTION_WIDTH)
+        if show_dictate:
+            widths.append(dict_w)
+        total_w = sum(widths) + max(0, len(widths) - 1)
+        return {
+            "primary_w": primary_w,
+            "show_primary": show_primary,
+            "redirect_budgeted": redirect_budgeted,
+            "show_redirect": show_redirect,
+            "show_stop": stop_active,
+            "show_dictate": show_dictate,
+            "dictate_compact": dictate_compact,
+            "dict_primary_w": dict_primary_w,
+            "voice_folded": voice_folded,
+            "total_w": total_w,
+        }
+
+    def _sync_right_cluster_layout(
+        self,
+        *,
+        actions: Horizontal | None = None,
+        send_button: Button | None = None,
+        primary_label: str | None = None,
+        gate_mode: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply responsive visibility, widths, and 1-col gaps to `#console-composer-actions`."""
+        plan = self._right_cluster_plan(primary_label=primary_label, gate_mode=gate_mode)
+        self._send_button_width = plan["primary_w"]
+        self._redirect_budgeted = plan["redirect_budgeted"]
+        self._voice_folded_into_menu = plan["voice_folded"]
+        self._dictation_compact_mode = plan["dictate_compact"]
+        self._actions_total_width = plan["total_w"]
+
+        sig = (
+            plan["primary_w"],
+            plan["show_primary"],
+            plan["show_redirect"],
+            plan["show_stop"],
+            plan["show_dictate"],
+            plan["dict_primary_w"],
+            plan["dictate_compact"],
+            plan["total_w"],
+            self._voice_full_width_preparing,
+        )
+        if sig == self._right_cluster_signature:
+            return plan
+
+        try:
+            actions_row = actions or self.query_one("#console-composer-actions", Horizontal)
+            send_btn = send_button or self.query_one("#console-send-message", Button)
+            redir_btn = self.query_one("#console-redirect-generation", Button)
+            stop_btn = self.query_one("#console-stop-generation", Button)
+            stop_trig = self.query_one("#console-stop-menu-trigger", Button)
+            mic_btn = self.query_one("#console-dictation", Button)
+            mic_trig = self.query_one("#console-dictation-menu-trigger", Button)
+        except NoMatches:
+            return plan
+
+        self._right_cluster_signature = sig
+
+        # Apply button width + visibility idempotently.
+        pw = plan["primary_w"]
+        if send_btn.styles.display != ("block" if plan["show_primary"] else "none"):
+            send_btn.styles.display = "block" if plan["show_primary"] else "none"
+        if not send_btn.has_class(f"w-{pw}") or send_btn.styles.min_width != pw:
+            _swap_size_class(send_btn, "w-", f"w-{pw}")
+            send_btn.styles.min_width = pw
+            send_btn.styles.max_width = pw
+        if not plan["show_primary"]:
+            self.focus_draft_from(send_btn)
+
+        has_preceding = bool(plan["show_primary"])
+
+        redir_disp = "block" if plan["show_redirect"] else "none"
+        if redir_btn.styles.display != redir_disp:
+            redir_btn.styles.display = redir_disp
+        redir_btn.set_class(plan["show_redirect"] and has_preceding, "m-left-1")
+        if plan["show_redirect"]:
+            has_preceding = True
+        else:
+            self.focus_draft_from(redir_btn)
+
+        stop_disp = "block" if plan["show_stop"] else "none"
+        if stop_btn.styles.display != stop_disp:
+            stop_btn.styles.display = stop_disp
+        if stop_trig.styles.display != stop_disp:
+            stop_trig.styles.display = stop_disp
+        stop_btn.set_class(has_preceding, "m-left-1")
+        if plan["show_stop"]:
+            has_preceding = True
+        else:
+            self.focus_draft_from(stop_btn)
+            self.focus_draft_from(stop_trig)
+
+        mic_disp = "block" if plan["show_dictate"] else "none"
+        if mic_btn.styles.display != mic_disp:
+            mic_btn.styles.display = mic_disp
+        if mic_trig.styles.display != mic_disp:
+            mic_trig.styles.display = mic_disp
+        mic_btn.set_class(has_preceding, "m-left-1")
+        if plan["show_dictate"]:
+            dw = plan["dict_primary_w"]
+            if not mic_btn.has_class(f"w-{dw}") or mic_btn.styles.min_width != dw:
+                _swap_size_class(mic_btn, "w-", f"w-{dw}")
+                mic_btn.styles.min_width = dw
+                mic_btn.styles.max_width = dw
+            desired_mic_label = self._dictation_button_label(
+                self._dictation_state, compact=plan["dictate_compact"]
+            )
+            if str(mic_btn.label) != desired_mic_label:
+                mic_btn.label = desired_mic_label
+        else:
+            self.focus_draft_from(mic_btn)
+            self.focus_draft_from(mic_trig)
+
+        if not self._voice_full_width_preparing:
+            self._set_actions_row_width(actions_row, plan["total_w"])
+        return plan
+
     def _actions_row_width(
         self,
         *,
         attachment_visible: bool | None = None,
         redirect_budgeted: bool | None = None,
     ) -> int:
-        """Return the current dynamic-label action-row budget.
-
-        Stop's cells are always part of ``BASE_ACTIONS_WIDTH`` (budgeted even
-        while hidden). TASK-33625.1: Redirect's are added wherever the row
-        reserves them -- also at rest, exactly like Stop's, so a run starting
-        or ending never shifts Send or Dictate. Bulk ``#console-clear-attachment``
-        retired under ADR-375 (per-file removal lives in ``#console-deck-tray``).
-        """
-        del attachment_visible  # bulk ✕ control retired from #console-composer-actions
-        if redirect_budgeted is None:
-            redirect_budgeted = self._redirect_budgeted
-        return (
-            BASE_ACTIONS_WIDTH
-            + (self._send_button_width - 6)
-            + (REDIRECT_ACTION_WIDTH if redirect_budgeted else 0)
-        )
+        """Return the current dynamic right-cluster cell budget."""
+        del attachment_visible, redirect_budgeted
+        return int(self._actions_total_width or self._right_cluster_plan()["total_w"])
 
     def _redirect_fits(self) -> bool:
-        """Return whether this row reserves Redirect's cells (TASK-33625.1).
-
-        A function of the live row width only, never of run state: the
-        reservation holds at rest too, so Send and Dictate stay put when
-        Redirect appears. It is made only where it costs nothing the
-        composer shows -- the draft floor AND the widest reason strip still
-        fit after it; narrower rows keep the original Send/Dictate/Stop
-        budget and reach Redirect through `/redirect` or the palette. Before
-        the first layout the answer is no; `on_resize` re-derives it.
-
-        Measured while collapsed too (`_expanded_row_width`), so a resize
-        then re-derives it and the first frame after expanding is already
-        right: keeping the reservation from before the resize painted one
-        frame with the draft under its floor, then shifted Send and Dictate
-        (PR #2934 checkpoint review).
-        """
+        """Return whether live row width displays inline Redirect (`row_width >= 116`)."""
         row_width = self._expanded_row_width()
-        if row_width <= 0:
-            return False
-        spare = (
-            row_width
-            - self.LEFT_CLUSTER_WIDTH
-            - self._actions_row_width(redirect_budgeted=True)
-            - self.ADVISORY_MARGIN_ALLOWANCE
-            - self.DRAFT_MIN_RENDER_WIDTH
-            - self.SEND_REASON_MAX_WIDTH
-        )
-        return spare >= 0
+        return row_width >= REDIRECT_INLINE_MIN_COLS
 
     def _expanded_row_width(self) -> int:
-        """Return the expanded row's content width, even while it is hidden.
-
-        While collapsed (and on the expand, until the next layout) the
-        expanded row is hidden and measures 0 cells. The bar keeps its outer
-        width across the toggle, so the row's width is the bar's width less
-        the inset last measured while expanded -- not the bar's own content
-        width, which the collapsed presentation's zero padding widens by two
-        cells. A composer never yet laid out expanded falls back to that
-        content width; `_rederive_redirect_budget` corrects it on expanding.
-
-        Returns:
-            The row's content width in cells, or 0 before the first layout.
-        """
+        """Return the expanded row's content width in cells, or 0 before layout."""
         try:
             row = self.query_one("#console-composer-expanded", Horizontal)
         except NoMatches:
             return 0
-        bar_width = int(self.region.width)
-        row_width = 0 if self._collapsed else int(row.content_region.width)
+        row_width = int(row.content_region.width)
         if row_width > 0:
-            if bar_width > 0:
-                self._expanded_row_inset = bar_width - row_width
             return row_width
-        if bar_width <= 0:
-            return 0
-        if self._expanded_row_inset is None:
-            return int(self.content_region.width)
-        return bar_width - self._expanded_row_inset
+        return int(self.content_region.width)
 
     @property
     def run_active(self) -> bool:
@@ -1250,7 +1423,11 @@ class ConsoleComposerBar(Horizontal):
         if self._raw_cli_prefix_typed and not active:
             self._raw_cli_prefix_typed = False
         self.set_class(active, "console-raw-cli-danger")
-        self._sync_collapsed_presentation()
+        if not _from_action_sync and (
+            (active and self._send_mode != "raw_cli")
+            or (not active and self._send_mode == "raw_cli")
+        ):
+            self._sync_current_action_state()
         label = self._raw_cli_status_label() if active else ""
         show_raw, _show_att, _att_cap = self._inline_advisory_caps(
             active_raw_label=label,
@@ -1366,7 +1543,7 @@ class ConsoleComposerBar(Horizontal):
         the width the recovery row leaves behind, so when visibility has not
         moved there is no new width and nothing to redraw.
         """
-        visible = self._improvement_undo is not None and not self._collapsed
+        visible = self._improvement_undo is not None
         if visible == self._improvement_recovery_visible:
             return
         try:
@@ -2383,19 +2560,12 @@ class ConsoleComposerBar(Horizontal):
             # next resize re-derives the cap against a real width.
             return self.SEND_REASON_MAX_WIDTH
         reserved = self.LEFT_CLUSTER_WIDTH + self._actions_row_width()
-        # TASK-24620: a displayed voice chip draws from the same spare
-        # space; the chip (live dictation state) has priority, so the
-        # reason strip budgets around whatever the chip currently holds.
-        # The CACHED chip width, deliberately -- `chip.region` is stale
-        # until the next layout pass, and this cap runs in the same turn
-        # that just resized the chip. Without this, the two advisory strips
-        # each budgeted the full remainder independently and jointly
-        # starved the draft.
+        required_draft_box = max(int(row_width * 0.55), self.DRAFT_MIN_RENDER_WIDTH) + 2
         budget = (
             row_width
             - reserved
             - self.ADVISORY_MARGIN_ALLOWANCE
-            - self.DRAFT_MIN_RENDER_WIDTH
+            - required_draft_box
             - self._voice_chip_last_width
         )
         if budget < self.SEND_REASON_MIN_LEGIBLE_WIDTH:
@@ -2447,15 +2617,14 @@ class ConsoleComposerBar(Horizontal):
                 )
             else:
                 reason_content = Content(rendered)
-            if strip.content != reason_content:
+            if not isinstance(strip.content, Content) or strip.content != reason_content:
                 strip.update(reason_content)
             # TASK-24415: the cap is a function of the live row width so the
             # draft keeps its floor; below a legible budget the strip hides
             # entirely (the Send tooltip still carries the reason).
             cap = self._send_reason_width_cap()
         else:
-            if strip.content != Content(""):
-                strip.update(Content(""))
+            _clear_static_content(strip)
             cap = 0
         visible = cap > 0
         # Replace owned size classes atomically: unchanged guidance must not
@@ -2739,73 +2908,89 @@ class ConsoleComposerBar(Horizontal):
         redirect_visible = bool(run_active) and self._redirect_budgeted
         self._sync_send_disabled_reason(reason, muted=not effective_send_blocked)
 
+        stop_label = resolve_glyph_text("■ Stop")
         stop_button.disabled = False
-        # TASK-36571: one restyle for Stop's variant and state classes; the
-        # variant watcher and three `set_class` calls paid four on a run start.
-        _restyle_button_once(
-            stop_button,
-            "warning" if self._stop_available else "default",
-            {
-                "console-stop-active": self._stop_available,
-                "console-stop-idle": not self._stop_available,
-                "console-action-disabled": not self._stop_available,
-            },
-        )
-        # Fleet-UX expert review F7 (task-1234): this LIVE sync overrides
-        # the button's construction-time tooltip on every action-state
-        # refresh, so the compose-time copy alone (see `compose()` above)
-        # was never actually what a user hovering an active Stop button
-        # saw -- fixed here too, matching the collapsed Stop button (which
-        # has no such override).
-        # TASK-2154.6 (DS-07): the idle copy ("No active run to stop in
-        # this tab.") was unreachable -- the button is display-toggled off
-        # while idle, so nothing could ever be hovered to read it. The
-        # alternative (a permanently visible disabled-idle Stop) would
-        # spend 8 cells of the fixed BASE_ACTIONS_WIDTH budget on a
-        # control that is never actionable while shown, so the dead copy
-        # goes instead of the budget.
+        if str(stop_button.label) != stop_label:
+            stop_button.label = stop_label
+        stop_variant = "error" if self._stop_available else "default"
+        stop_classes = {
+            "console-stop-active": self._stop_available,
+            "console-stop-idle": not self._stop_available,
+            "console-action-disabled": not self._stop_available,
+        }
+        if (
+            stop_button.variant != stop_variant
+            or any(stop_button.has_class(k) != v for k, v in stop_classes.items())
+        ):
+            _restyle_button_once(stop_button, stop_variant, stop_classes)
         stop_button.tooltip = "Stop this tab's run." if self._stop_available else None
-        stop_button.styles.display = "block" if self._stop_available else "none"
-        # Redirect requires active generation; a pending hook exposes only Stop.
-        # TASK-28227: Redirect appears only while this tab's run is active.
-        # TASK-33625.1: and only where the row budget holds it whole (see
-        # `_redirect_fits`); at narrow widths `/redirect` and the palette
-        # carry it, and Stop keeps the cells it was always budgeted.
+
+        try:
+            stop_trigger = self.query_one("#console-stop-menu-trigger", Button)
+        except NoMatches:
+            stop_trigger = None
+        if stop_trigger is not None:
+            stop_trigger.disabled = not self._stop_available
+            if (
+                stop_trigger.variant != stop_variant
+                or any(stop_trigger.has_class(k) != v for k, v in stop_classes.items())
+            ):
+                _restyle_button_once(stop_trigger, stop_variant, stop_classes)
+            stop_trigger.tooltip = (
+                "Run & sub-agent actions (Redirect, Stop all sub-agents)."
+                if self._stop_available
+                else None
+            )
+
         try:
             redirect_button = self.query_one("#console-redirect-generation", Button)
         except NoMatches:
             redirect_button = None
-        if redirect_button is not None:
-            redirect_button.styles.display = (
-                "block" if redirect_visible else "none"
-            )
-        # A control that just hid must not keep focus, nor pass it to a
-        # sibling: the draft takes it now, not when its Hide event arrives.
         if not run_active:
             self.focus_draft_from(stop_button)
+            if stop_trigger is not None:
+                self.focus_draft_from(stop_trigger)
         if redirect_button is not None and not redirect_visible:
             self.focus_draft_from(redirect_button)
         if self._raw_cli_prefix_typed:
             self._sync_raw_cli_state(_from_action_sync=True)
 
-        # Attach and Save Chatbook no longer live in this row -- their
-        # enabled/disabled presentation (including the temporary-chat block
-        # on Save) is now decided in `build_composer_menu_entries`, which
-        # reads the same `can_save_chatbook` and `ephemeral` inputs stashed
-        # on this widget above and consults the same `blocked_reason`
-        # registry. One contract, one place, rendered as a menu row instead
-        # of a button.
-
         if setup_reason_changed and not self.draft_text().strip():
             self._refresh_visible_draft()
         if reason_changed and self.draft_text().strip():
-            # The reason strip's width comes out of the 1fr draft's cells,
-            # so a reason (dis)appearance re-windows the draft -- but only
-            # after the pending layout has actually moved the draft's
-            # region. A synchronous `_refresh_visible_draft()` here would
-            # still read the PRE-toggle width (same reason
-            # `set_pending_attachment_label` does not re-window inline).
             self.call_after_refresh(self._refresh_visible_draft)
+
+    def sync_voice_options_state(
+        self,
+        *,
+        auto_speak_enabled: bool | None = None,
+        auto_speak_paused: bool | None = None,
+        hands_free_active: bool | None = None,
+        hands_free_starting: bool | None = None,
+    ) -> None:
+        """Record active voice flags so Dictate ▾ reflects options and avoids narrow fold."""
+        prev_pinned = self._hands_free_active or self._hands_free_starting
+        if auto_speak_enabled is not None:
+            self._auto_speak_enabled = bool(auto_speak_enabled)
+        if auto_speak_paused is not None:
+            self._auto_speak_paused = self._auto_speak_enabled and bool(auto_speak_paused)
+        if hands_free_active is not None:
+            self._hands_free_active = bool(hands_free_active)
+        if hands_free_starting is not None:
+            self._hands_free_starting = self._hands_free_active and bool(hands_free_starting)
+        active = bool(
+            self._auto_speak_enabled or self._hands_free_active or self._hands_free_starting
+        )
+        for selector in ("#console-dictation", "#console-dictation-menu-trigger"):
+            try:
+                btn = self.query_one(selector, Button)
+            except NoMatches:
+                continue
+            if btn.has_class("console-voice-options-active") != active:
+                btn.set_class(active, "console-voice-options-active")
+        next_pinned = self._hands_free_active or self._hands_free_starting
+        if prev_pinned != next_pinned:
+            self._sync_right_cluster_layout()
 
     def sync_dictation_state(self, state: _DictationState) -> None:
         """Refresh the microphone action for the current one-shot lifecycle.
@@ -2821,67 +3006,39 @@ class ConsoleComposerBar(Horizontal):
         state_changed = state != self._dictation_state
         self._dictation_state = state
         if state_changed:
-            # Any genuine lifecycle transition -- including "recording" ->
-            # "transcribing" via the mic button, which never routes through
-            # `set_voice_partial()` -- ends a live per-segment transcribing
-            # indication. A redundant resync that leaves the state unchanged
-            # (the 0.2s Console UI-sync tick) must NOT reset it: see
-            # `_voice_segment_transcribing`'s docstring.
             self._voice_segment_transcribing = False
+            self._sync_right_cluster_layout()
         try:
             button = self.query_one("#console-dictation", Button)
         except NoMatches:
             return
-        labels = {
-            # CN-01 (TASK-2154.13): one verb family for the lifecycle -- the
-            # feature is "Dictate" (idle), working ("Dictate…", transcribing),
-            # capturing ("Dictating"). TASK-33626.1: "starting" (a speech-model
-            # load that can run for minutes) reads "Cancel", because a press
-            # cancels it and a tooltip-only "press to cancel" went unseen; the
-            # chip beside it says what is loading. TX-07's "Text…" busy word is
-            # gone. The recording label also drops its old "●" marker: the red
-            # variant and the chip's ◉ timer carry liveness, and "●" means
-            # agent-running (CN-05).
-            "idle": "Dictate",
-            "starting": "Cancel",
-            "recording": "Dictating",
-            "transcribing": f"Dictate{resolve_glyph('…')}",
-        }
+        compact = self._dictation_compact_mode
         tooltips = {
             "idle": self.DICTATION_IDLE_TOOLTIP,
-            # A first-run model download is minutes long, so this phase needs a
-            # way out. The button stays clickable here (unlike "transcribing",
-            # where there is nothing left to cancel) and a press cancels.
             "starting": f"Preparing the speech model {resolve_glyph('—')} press to cancel.",
             "recording": "Stop dictating and transcribe.",
-            # No provider name here either: the transcribing phase runs on the
-            # same resolved provider the idle tooltip declines to name.
             "transcribing": f"Transcribing{resolve_glyph('…')}",
         }
-        # Unavailability is cosmetic-only, and only shown at idle: the button
-        # stays real-clickable (never Textual `disabled`) so a press can
-        # still reach the screen's activation handler, which re-probes and
-        # is what actually recovers the button without a remount once, say,
-        # the missing extra gets installed mid-run. Real Textual `disabled`
-        # would block the Click event from ever being delivered at all --
-        # including on a later retry -- which is exactly the dead-end this
-        # exists to avoid.
         unavailable = state == "idle" and not self._dictation_available
-        button.label = labels[state]
+        desired_label = self._dictation_button_label(state, compact=compact)
+        if str(button.label) != desired_label:
+            button.label = desired_label
         button.tooltip = (
             self._dictation_unavailable_tooltip if unavailable else tooltips[state]
         )
-        # "starting" stays enabled on purpose: it now covers a model load that
-        # can run for minutes on a first run, and a disabled button would leave
-        # the user with no in-app way out of it.
         button.disabled = state == "transcribing"
-        button.variant = "warning" if state == "recording" else "default"
+        desired_variant = "warning" if state == "recording" else "default"
+        button.variant = desired_variant
         button.set_class(state == "recording", "console-dictation-recording")
         button.set_class(unavailable, "console-dictation-unavailable")
+        try:
+            trigger = self.query_one("#console-dictation-menu-trigger", Button)
+        except NoMatches:
+            trigger = None
+        if trigger is not None:
+            trigger.variant = desired_variant
+            trigger.set_class(state == "recording", "console-dictation-recording")
 
-        # Mirror the lifecycle into the inline voice chip. The chip has its
-        # own vocabulary (STATE_* from console_voice_input), so map the
-        # button's states explicitly rather than passing the string through.
         if state == "idle":
             self._voice_partial = ""
             self._voice_elapsed_seconds = 0
@@ -2892,9 +3049,6 @@ class ConsoleComposerBar(Horizontal):
                 self._voice_partial = ""
                 self._voice_elapsed_seconds = 0
                 self._voice_preparing_message = ""
-            # Re-applied, not recomputed: a redundant resync (any control-bar
-            # refresh calls this) must not overwrite a live model-preparation
-            # message with the generic microphone one.
             self.set_voice_status(
                 STATE_PREPARING,
                 message=self._voice_preparing_message
@@ -2909,9 +3063,6 @@ class ConsoleComposerBar(Horizontal):
                 STATE_LISTENING,
                 partial=self._voice_partial,
                 elapsed_seconds=self._voice_elapsed_seconds,
-                # Re-applied, not recomputed -- same reasoning as "starting"'s
-                # `_voice_preparing_message` above: a redundant resync must
-                # not blank a live segment-transcribing indication.
                 segment_transcribing=self._voice_segment_transcribing,
             )
         elif state == "transcribing":
@@ -3589,15 +3740,8 @@ class ConsoleComposerBar(Horizontal):
     def _apply_draft_height(self, row_count: int) -> None:
         max_rows = self.effective_max_draft_rows()
         row_count = max(self.MIN_DRAFT_ROWS, min(max_rows, row_count))
-        recovery_rows = int(self._improvement_undo is not None and not self._collapsed)
+        recovery_rows = int(self._improvement_undo is not None)
         composer_height = row_count + self.COMPOSER_CHROME_ROWS + recovery_rows
-        # task-24453: this runs on every keystroke, and its unconditional
-        # `self.refresh(layout=True)` below forced a WHOLE-SCREEN relayout per
-        # keypress (measured: 45 layouts for 43 keys, ~11.5 ms each). The
-        # geometry it writes is a pure function of these values, so when none
-        # moved -- there is nothing to write and nothing to relayout. `on_mount`
-        # clears the signature so a remounted composer always re-applies its
-        # geometry to fresh widgets.
         geometry = (row_count, recovery_rows, composer_height, max_rows)
         if geometry == self._draft_geometry_signature:
             return
@@ -3608,11 +3752,6 @@ class ConsoleComposerBar(Horizontal):
             visible_draft.set_styles(height=row_count)
             visible_draft.styles.min_height = row_count
             visible_draft.styles.max_height = max_rows
-            # The stylesheet pins `#console-composer-expanded` to height 1
-            # (the collapsed sibling genuinely wants that). Left at 1, the
-            # row CROPS the grown draft to a single painted line, vertically
-            # centered in the taller bar -- the live-gate "text hidden past
-            # the cutoff" report. Grow the row with the draft it contains.
             expanded = self.query_one("#console-composer-expanded", Horizontal)
             expanded.remove_class(*(name for name in expanded.classes if name.startswith("h-")))
             # ds-runtime: The expanded row tracks its draft content row count.
@@ -3630,130 +3769,21 @@ class ConsoleComposerBar(Horizontal):
         self._draft_geometry_signature = geometry
         self.refresh(layout=True)
 
-    def _apply_collapsed_geometry(self) -> None:
-        """Pin the compact presentation to exactly one terminal row."""
-        # The expanded geometry is no longer on the widget, so the next
-        # `_apply_draft_height` must write it again rather than trust a
-        # signature captured before the collapse (task-24453).
-        self._draft_geometry_signature = None
-        self.remove_class(*(name for name in self.classes if name.startswith("h-")))
-        self.set_styles(height=None)
-        self.add_class("h-1")
-        self.styles.min_height = 1
-        self.styles.max_height = 1
-        self.refresh(layout=True)
-
-    def _collapsed_status_text(self) -> str:
-        """Build presence-only status copy without exposing retained content."""
-        if self._raw_cli_prefix_typed and self.draft_text().startswith("! "):
-            return self._raw_cli_status_label()
-        parts = ["Composer hidden"]
-        if self._run_active:
-            parts.append("Generating")
-        if self._has_any_draft_content():
-            parts.append("Draft retained")
-        if self._pending_attachment_label is not None:
-            parts.append("Attachment retained")
-        if self._queued_prompt_count:
-            state = "Paused" if self._queue_paused else "Queued"
-            parts.append(f"{state} {self._queued_prompt_count}")
-        return f" {resolve_glyph('·')} ".join(parts)
-
     def sync_prompt_queue_state(self, *, count: int, paused: bool) -> None:
-        """Sync the collapsed composer's content-free queue indicator."""
-
-        next_state = (max(0, int(count)), bool(paused))
-        if next_state == (self._queued_prompt_count, self._queue_paused):
-            return
-        self._queued_prompt_count, self._queue_paused = next_state
-        self._sync_collapsed_presentation()
-
-    def _sync_collapsed_presentation(self) -> None:
-        """Synchronize stable presentation containers from cached widget state.
-
-        task-24453: every caller of this method reaches it from the keystroke
-        path, so it ran three times per keypress and did the same DOM work each
-        time whether or not anything had moved. Two guards, in order:
-
-        1. A signature over exactly the state the body reads. When it matches
-           the previous pass nothing has changed and the whole method is
-           skipped -- the same fingerprint pattern
-           `main_navigation._update_overflow_hints` uses.
-        2. While the composer is EXPANDED, the collapsed row is `display:none`,
-           so its content and classes are invisible; only the two display flips
-           and this widget's own class are applied. The skipped work is not
-           lost: `_collapsed` is part of the signature, so collapsing always
-           misses the cache and repaints the row from current state before it
-           becomes visible.
-        """
-        raw_cli_active = self._raw_cli_prefix_typed and self.draft_text().startswith(
-            "! "
-        )
-        status_text = self._collapsed_status_text()
-        signature = (
-            self._collapsed,
-            status_text,
-            raw_cli_active,
-            self._run_active,
-            self._stop_available,
-        )
-        if signature == self._collapsed_presentation_signature:
-            return
-        try:
-            expanded = self.query_one("#console-composer-expanded", Horizontal)
-            collapsed = self.query_one("#console-composer-collapsed", Horizontal)
-        except NoMatches:
-            # Leave the signature unset so the next pass retries -- caching a
-            # signature for a sync that never landed would strand the row.
-            return
-        expanded.styles.display = "none" if self._collapsed else "block"
-        collapsed.styles.display = "block" if self._collapsed else "none"
-        self.set_class(self._collapsed, "console-composer-collapsed")
-
-        if self._collapsed:
-            try:
-                status = self.query_one("#console-composer-collapsed-status", Static)
-                stop = self.query_one("#console-collapsed-stop-generation", Button)
-            except NoMatches:
-                return
-            status.update(status_text)
-            collapsed.set_class(raw_cli_active, "console-raw-cli-danger")
-            status.set_class(raw_cli_active, "console-raw-cli-danger")
-            status.set_class(raw_cli_active, "console-voice-status-error")
-            stop.styles.display = "block" if self._stop_available else "none"
-
-        self._collapsed_presentation_signature = signature
+        """Record queued prompt count/pause state for action-row sync compatibility."""
+        self._queued_prompt_count = max(0, int(count))
+        self._queue_paused = bool(paused)
 
     def set_collapsed(self, collapsed: bool) -> None:
-        """Switch presentation without remounting or clearing editor state.
-
-        Args:
-            collapsed: Whether to show the one-row restore presentation.
-        """
-        self._collapsed = bool(collapsed)
-        self.can_focus = not self._collapsed
-        self._sync_collapsed_presentation()
-        self._sync_cursor_blink_state()
-        if self._collapsed:
-            self._apply_collapsed_geometry()
-        else:
-            self._refresh_visible_draft()
-            self.call_after_refresh(self._rederive_redirect_budget)
-        self._sync_improvement_recovery()
+        """Deprecated no-op compatibility helper: composer collapse was retired."""
+        del collapsed
+        return
 
     def _rederive_redirect_budget(self) -> None:
-        """Re-measure Redirect's reservation once the expanded row is laid out.
-
-        The bar is one row collapsed and (with a one-line draft) one row
-        expanded, so expanding sends it no Resize and `on_resize` never runs
-        (PR #2934 review). A resize while collapsed already re-derived the
-        reservation from `_expanded_row_width`; this re-measure only corrects
-        the fallback estimate of a composer never yet laid out expanded.
-        """
-        if self._collapsed or not self.is_mounted:
+        """Re-derive the right-cluster layout once mounted."""
+        if not self.is_mounted:
             return
-        if self._redirect_fits() != self._redirect_budgeted:
-            self._sync_current_action_state()
+        self._sync_right_cluster_layout()
 
     def _insert_literal_at_cursor(self, text: str) -> None:
         """Splice literal text into the draft at the caret, coalescing segments.
@@ -4149,7 +4179,7 @@ class ConsoleComposerBar(Horizontal):
             `` · Esc to type`` (appended to a draft; the placeholder leads
             with the cue instead), or ``""``.
         """
-        if self._collapsed or not self.can_focus:
+        if not self.can_focus:
             return ""
         try:
             if self.has_focus_within:
@@ -4249,10 +4279,6 @@ class ConsoleComposerBar(Horizontal):
             return
 
     def _refresh_visible_draft(self) -> None:
-        if self._collapsed:
-            self._sync_collapsed_presentation()
-            self._apply_collapsed_geometry()
-            return
         try:
             # Any draft mutation or focus change shows a solid caret, matching
             # terminal cursor behavior (blink resets while actively editing).
@@ -4316,7 +4342,7 @@ class ConsoleComposerBar(Horizontal):
         self._cursor_visible = True
         if timer is None:
             return
-        if self.draft_has_focus and not self._collapsed:
+        if self.draft_has_focus:
             timer.resume()
         else:
             timer.pause()
@@ -4325,7 +4351,7 @@ class ConsoleComposerBar(Horizontal):
         # Fresh widget tree: any geometry signature from a previous mount
         # describes widgets that no longer exist (task-24453).
         self._draft_geometry_signature = None
-        self._collapsed_presentation_signature = None
+        self._right_cluster_signature = None
         self._improvement_recovery_visible = None
         self._raw_cli_status_visible = None
         self._attachment_render_key = None
@@ -4342,14 +4368,8 @@ class ConsoleComposerBar(Horizontal):
         self._sync_interaction_classes()
         self._sync_improvement_recovery()
         self._sync_current_action_state()
+        self.call_after_refresh(self._sync_right_cluster_layout)
         if self._prompt_history is not None:
-            # TASK-1364: warm the history entries so ghost text and recall
-            # work on the first keystroke; the file IO itself already runs
-            # off the event loop inside `load()`, and the call is idempotent.
-            # Note: recall workers run exclusive=True in this same group and
-            # may cancel this warm load mid-flight. PromptHistory keeps its
-            # source lock until actual native completion and cache delivery;
-            # queued cancellations leave `_loaded` false for the recall retry.
             self.run_worker(
                 self._prompt_history.load(),
                 exclusive=False,
@@ -4358,22 +4378,8 @@ class ConsoleComposerBar(Horizontal):
             )
 
     def on_resize(self, event: Any) -> None:
-        """Re-derive the advisory-strip budgets against the new row width.
-
-        TASK-24415/24620: the reason strip's and voice chip's width caps are
-        functions of the LIVE row width -- a resize must re-derive them, or
-        strips sized for the old width keep starving the draft at the new
-        one. The chip replays its cached status so the same budget rule
-        applies on the shrink.
-
-        Args:
-            event: Textual resize event (unused beyond the handler
-                signature; the layout has already settled when it fires).
-        """
-        if self._redirect_fits() != self._redirect_budgeted:
-            # TASK-33625.1: whether the row reserves Redirect's cells is a
-            # function of the live row width; re-derive it before the strips.
-            self._sync_current_action_state()
+        """Re-derive responsive action cluster and advisory caps on viewport resize."""
+        self._sync_right_cluster_layout()
         self._sync_raw_cli_state()
         if self._pending_attachment_label is not None:
             att_label, att_count, att_total = self._last_attachment_args
@@ -6678,7 +6684,6 @@ class ConsoleComposerBar(Horizontal):
         prev_has_attachment = self._pending_attachment_label is not None
         self._pending_attachment_label = normalized
         self._last_attachment_args = (normalized, count, total)
-        self._sync_collapsed_presentation()
         try:
             indicator = self.query_one("#console-attachment-indicator", Static)
             actions = self.query_one("#console-composer-actions", Horizontal)
@@ -6750,13 +6755,16 @@ class ConsoleComposerBar(Horizontal):
     #: CLASS attribute for the same hand-built-fixture reason as
     #: `_voice_status_last` below.
     _redirect_budgeted: bool = False
-    #: Cells between the bar's outer width and the expanded row's content
-    #: width, last measured while expanded (`_expanded_row_width`); None
-    #: until then. A CLASS attribute for the same reason.
-    _expanded_row_inset: int | None = None
-    #: Last `sync_action_state` queue copy and wake flag, replayed by
-    #: `_sync_current_action_state` (it used to drop the wake flag on every
-    #: keystroke and resize). CLASS attributes for the same reason.
+    _send_mode: str = "send"
+    _actions_total_width: int = BASE_ACTIONS_WIDTH
+    _voice_folded_into_menu: bool = False
+    _dictation_compact_mode: bool = False
+    _auto_speak_enabled: bool = False
+    _auto_speak_paused: bool = False
+    _hands_free_active: bool = False
+    _hands_free_starting: bool = False
+    _right_cluster_signature: tuple[object, ...] | None = None
+    _collapsed: bool = False
     _caller_send_blocked: bool = False
     _queue_blocked_reason: str = ""
     _wake_turn_active: bool = False
@@ -6817,56 +6825,23 @@ class ConsoleComposerBar(Horizontal):
         sync_full_width_composer_voice_presentation(self, active)
 
     def compose(self) -> ComposeResult:
-        """Build the expanded and collapsed composer presentations.
+        """Build the single-row morphing Console composer presentation.
 
-        The expanded row reads, left to right: the ``Composer ▾`` collapse
-        toggle, the ``Menu`` overflow-menu button, the visible draft (with its
-        hidden compatibility/status companions and the display-toggled Send
-        disabled-reason strip), then the fixed-width action row holding
-        ``Send``, the ``MIC_SEND_GAP`` buffer, ``Mic``, and the
-        display-toggled ``Redirect``/``Stop``/``✕`` controls (Redirect only
-        where its cells fit, TASK-33625.1). The collapsed presentation
-        is a one-row line with ``Expand ▴``, status, and ``Stop`` (while a
-        run is active). Both presentations are always mounted;
-        ``set_collapsed`` display-toggles between them so editor state
-        survives without remounting.
-
-        Yields:
-            Child widgets for both composer presentations.
+        Left to right: ``[+ Menu]`` (width 8), the fill-width visible draft
+        (with its hidden compat companions and advisory strips), and the
+        right-aligned ``#console-composer-actions`` cluster (``Send`` /
+        ``Queue`` / raw-CLI primary, conditional ``Redirect``, split
+        ``■ Stop ▾``, and split ``Dictate ▾`` / ``Mic ▾``).
         """
         expanded = Horizontal(
             id="console-composer-expanded",
             classes="console-composer-presentation",
         )
-        expanded.styles.display = "none" if self._collapsed else "block"
+        expanded.styles.display = "block"
         with expanded:
-            # task-2154.14 (DS-01): the left cluster keeps its old 18-cell
-            # footprint across the relabel: the toggle tightens 14 -> 12 and
-            # the menu button grows 4 -> 6. Both only fit their labels at
-            # those widths because `line_pad` is cleared below -- Textual 8's
-            # default `line-pad: 1` reserves a column each side of every
-            # rendered line (and the TCSS parser rejects `line-pad: 0`, so it
-            # must be set inline; see the generated stylesheet's own note).
-            # Without that, "Composer ▾" needs 14 and "Menu" needs 8.
-            collapse_button = self._bounded_button(
-                resolve_glyph_text("Composer ▾"),
-                width=12,
-                id="console-composer-collapse",
-                classes="destination-action-button console-composer-toggle",
-                tooltip="Collapse composer for more transcript space.",
-            )
-            collapse_button.styles.line_pad = 0
-            yield collapse_button
-            # The Menu overflow button sits LEFT of the draft, beside
-            # Composer ▾ (superseding the task-1680 before-Send placement):
-            # overflow actions live on the left button cluster, keeping the
-            # row right of the draft to the Mic → gap → Send flow. task-2154.14
-            # (DS-01/DS-02): the bare ☰ glyph had a tooltip-only identity and
-            # under-sold the menu, so the button now says "Menu" in words and
-            # the tooltip summarizes the real entries.
             menu_button = self._bounded_button(
-                "Menu",
-                width=6,
+                "+ Menu",
+                width=self.LEFT_CLUSTER_WIDTH,
                 id="console-composer-menu",
                 classes="destination-action-button console-composer-menu-button",
                 tooltip=(
@@ -6886,16 +6861,6 @@ class ConsoleComposerBar(Horizontal):
             visible_draft.set_styles(width=None)
             visible_draft.add_class("w-fill")
             visible_draft.styles.min_width = 0
-            # Defense-in-depth (see `_draft_renderable`): each row `"\n"`-joined
-            # into the update is already budgeted to `_draft_render_width()`
-            # -- verified with 500k-trial fuzzing at every width >= 8 (the
-            # floor every call site in this file enforces), zero violations
-            # -- so this is a no-op for every width this composer actually
-            # renders at. If a future budgeting bug lets a row overflow
-            # again, `nowrap`/`clip` truncates that one row in place at paint
-            # time instead of Textual rewrapping it into an extra physical
-            # row -- which, inside this fixed-height 4-row Static, would
-            # silently push the true last row out of view.
             visible_draft.styles.text_wrap = "nowrap"
             visible_draft.styles.text_overflow = "clip"
             yield visible_draft
@@ -6992,12 +6957,6 @@ class ConsoleComposerBar(Horizontal):
             status.add_class("h-0")
             status.styles.min_height = 0
             yield status
-            # TASK-2154.6 (FR-04): the Send disabled reason is no longer a
-            # permanently-hidden compat static -- `_sync_send_disabled_reason`
-            # display-toggles it (width 0 -> auto, capped at
-            # SEND_REASON_MAX_WIDTH) whenever Send is blocked or the draft is
-            # empty, sitting on this same single row between the 1fr draft
-            # and the fixed actions row so it never adds composer height.
             disabled_reason = Static(
                 "",
                 id="console-send-disabled-reason",
@@ -7026,43 +6985,22 @@ class ConsoleComposerBar(Horizontal):
             actions.styles.min_height = 1
             actions.styles.max_height = 1
             with actions:
-                # Send hugs the draft it submits (the row is left-aligned
-                # so Stop's hidden budget never parks between draft and
-                # Send), then Dictate follows across the MIC_SEND_GAP buffer
-                # so a press aimed at one cannot land on the other.
                 send_button = self._bounded_button(
                     "Send",
                     width=6,
                     id="console-send-message",
                     classes="destination-action-button console-send-button",
                     variant="primary",
-                    tooltip="Send the active Console session draft.",
-                    # A fresh composer always has an empty draft, so Send
-                    # starts genuinely disabled (TASK-2154.6); the first
-                    # `sync_action_state` flip re-enables it once there is
-                    # something to send.
+                    tooltip=self.SEND_READY_TOOLTIP,
                     disabled=True,
                 )
                 send_button.styles.line_pad = 0
                 yield send_button
-                mic_button = self._bounded_button(
-                    "Dictate",
-                    width=11,
-                    id="console-dictation",
-                    classes="destination-action-button console-dictation-button",
-                    tooltip=self.DICTATION_IDLE_TOOLTIP,
-                )
-                mic_button.add_class("m-left-2")
-                yield mic_button
                 redirect_button = self._bounded_button(
                     "Redirect",
-                    width=10,
+                    width=REDIRECT_ACTION_WIDTH,
                     id="console-redirect-generation",
                     classes="destination-action-button console-redirect-button",
-                    # TASK-28227: conditional like Stop -- costs nothing at
-                    # rest, time-critical when a run is going wrong. Takes
-                    # the composer draft as the correction. TASK-33625.1:
-                    # its cells are budgeted only while it is shown.
                     tooltip=(
                         "Cut off the current response and re-run this turn "
                         "with your typed correction. Completed tool results "
@@ -7073,49 +7011,43 @@ class ConsoleComposerBar(Horizontal):
                 redirect_button.styles.display = "none"
                 yield redirect_button
                 stop_button = self._bounded_button(
-                    "Stop",
-                    width=6,
+                    resolve_glyph_text("■ Stop"),
+                    width=8,
                     id="console-stop-generation",
-                    classes="destination-action-button console-stop-button",
-                    # Fleet-UX expert review F7 (task-1234): under parallel
-                    # runs "Stop generation in the active Console session"
-                    # read as ambiguous scope; the button only ever stops
-                    # THIS tab's own run (behavior unchanged) -- say so.
+                    classes="destination-action-button console-stop-button console-split-primary m-left-1",
                     tooltip="Stop this tab's run.",
                 )
                 stop_button.styles.line_pad = 0
                 stop_button.styles.display = "none"
                 yield stop_button
-
-        collapsed = Horizontal(
-            id="console-composer-collapsed",
-            classes="console-composer-presentation",
-        )
-        collapsed.styles.display = "block" if self._collapsed else "none"
-        with collapsed:
-            yield self._bounded_button(
-                resolve_glyph_text("Expand ▴"),
-                width=12,
-                id="console-composer-expand",
-                classes="destination-action-button console-composer-toggle",
-                tooltip="Expand composer and return to the draft.",
-            )
-            yield Static(
-                self._collapsed_status_text(),
-                id="console-composer-collapsed-status",
-            )
-            collapsed_stop = self._bounded_button(
-                "Stop",
-                width=8,
-                id="console-collapsed-stop-generation",
-                classes="destination-action-button console-stop-button",
-                variant="warning",
-                # Fleet-UX expert review F7 (task-1234): matches the
-                # expanded Stop button's tooltip (console-stop-generation).
-                tooltip="Stop this tab's run.",
-            )
-            collapsed_stop.styles.display = "block" if self._stop_available else "none"
-            yield collapsed_stop
+                stop_trigger = self._bounded_button(
+                    resolve_glyph_text("▾"),
+                    width=2,
+                    id="console-stop-menu-trigger",
+                    classes="destination-action-button console-stop-button console-split-trigger",
+                    tooltip="Run & sub-agent actions (Redirect, Stop all sub-agents).",
+                )
+                stop_trigger.styles.line_pad = 0
+                stop_trigger.styles.display = "none"
+                yield stop_trigger
+                mic_button = self._bounded_button(
+                    "Dictate",
+                    width=9,
+                    id="console-dictation",
+                    classes="destination-action-button console-dictation-button console-split-primary m-left-1",
+                    tooltip=self.DICTATION_IDLE_TOOLTIP,
+                )
+                mic_button.styles.line_pad = 0
+                yield mic_button
+                mic_trigger = self._bounded_button(
+                    resolve_glyph_text("▾"),
+                    width=2,
+                    id="console-dictation-menu-trigger",
+                    classes="destination-action-button console-dictation-button console-split-trigger",
+                    tooltip="Voice options (Speak replies, Hands-free).",
+                )
+                mic_trigger.styles.line_pad = 0
+                yield mic_trigger
 
         recovery_row = Horizontal(id="console-prompt-improvement-recovery")
         recovery_row.styles.display = "none"

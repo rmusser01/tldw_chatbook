@@ -280,23 +280,22 @@ async def test_chat_settings_closed_by_esc_leaves_the_focused_widgets_footer(
                 assert hint in shown(), (hint, shown())
         console._set_console_rail_preference(right_open=True)
         inspect = console.query_one("#console-inspector-rail-collapse", Button)
-        # The Inspect rail adds n/p; a collapsed composer adds its own Esc
-        # hint, and its registration has no Enter send.
-        for collapsed in (False, True):
-            console._set_console_composer_collapsed(collapsed)
-            await pilot.pause()
-            inspect.focus()
-            await _until(
-                pilot,
-                lambda collapsed=collapsed: (
-                    "n/p Sections" in shown()
-                    and (("Enter", "send / queue") in footer_pairs()) is not collapsed
-                ),
-                f"the Inspect footer, composer collapsed={collapsed}",
-            )
-            assert shown().count("Esc ") == 1, shown()
-            for hint in ("Alt+A approval", "Alt+C context rail"):
-                assert hint in shown(), (hint, shown())
+        assert not hasattr(console, "_set_console_composer_collapsed")
+        # The Inspect rail adds n/p and keeps the rest of the live footer hints
+        # intact (including Enter send/queue while the composer remains open).
+        await pilot.pause()
+        inspect.focus()
+        await _until(
+            pilot,
+            lambda: (
+                "n/p Sections" in shown()
+                and ("Enter", "send / queue") in footer_pairs()
+            ),
+            "the Inspect footer with live composer",
+        )
+        assert shown().count("Esc ") == 1, shown()
+        for hint in ("Alt+A approval", "Alt+C context rail"):
+            assert hint in shown(), (hint, shown())
 
 
 @pytest.mark.asyncio

@@ -22,7 +22,7 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
-from textual.widgets import Button, Static, Switch
+from textual.widgets import Button, Static
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.consolidated_css import APP_STYLESHEETS
@@ -165,43 +165,43 @@ async def test_console_narrow_60x18_renders_ready_empty_state():
 async def test_console_compact_height_keeps_header_controls_and_row_budget(
     size: tuple[int, int],
 ) -> None:
-    """TASK-21201 keeps the header while reclaiming the old speech row."""
+    """Option B (ADR-375 F-17) retires header switches into Voice popover while keeping header + control bar = 2 rows."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleLayoutHarness(app)
 
     async with host.run_test(size=size) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-auto-speak")
+        await _wait_for_selector(console, pilot, "#console-dictation-menu-trigger")
         shell = console.query_one("#console-shell")
         header = console.query_one("#console-workbench-header")
         bar = console.query_one("#console-control-bar")
+        title = header.query_one("#workbench-header-title", Static)
+        subtitle = header.query_one("#workbench-header-subtitle", Static)
         badge = header.query_one("#workbench-header-status", Static)
-        auto_speak = console.query_one("#console-auto-speak", Switch)
-        hands_free = console.query_one("#console-hands-free-switch", Switch)
 
         await pilot.pause(0.3)
         assert shell.has_class("-console-compact")
         assert header.display is True
-        assert header.region.height == 1, {
-            "header": header.region,
-            "header_height": header.styles.height,
-            "speech_controls": console.query_one("#console-speech-controls").region,
-            "speech_height": console.query_one(
-                "#console-speech-controls"
-            ).styles.height,
-            "auto_control": console.query_one("#console-auto-speak-control").region,
-            "hands_control": console.query_one("#console-hands-free-control").region,
-            "badge": badge.region,
-        }
+        assert header.region.height == 1
         assert bar.region.height == 1
         assert header.region.height + bar.region.height == 2
-        assert auto_speak.region.y == badge.region.y == hands_free.region.y
+        assert title.region.y == subtitle.region.y == badge.region.y
         assert badge.region.x + badge.region.width == size[0] - 1
+        assert list(console.query("#console-speech-controls")) == []
+        assert list(console.query("#console-auto-speak")) == []
+        assert list(console.query("#console-hands-free-switch")) == []
 
-        painted = _compositor_text(host.export_screenshot(simplify=True))
-        for copy in ("Console", "Speak replies", "Hands-free", _static_text(badge)):
-            assert copy in painted
+        painted_header = _compositor_text(host.export_screenshot(simplify=True))
+        for copy in ("Console", _static_text(badge)):
+            assert copy in painted_header
+
+        assert await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.1)
+        assert console.query_one("#console-voice-popover").is_open
+        painted_popover = _compositor_text(host.export_screenshot(simplify=True))
+        assert "Speak replies" in painted_popover
+        assert "Hands-free" in painted_popover
 
 
 @pytest.mark.asyncio
@@ -211,13 +211,13 @@ async def test_console_header_speech_controls_stay_left_of_status(
     width: int,
     status: str,
 ) -> None:
-    """The subtitle yields first while fixed header controls stay on one row."""
+    """Header stays 1 row without retired speech switches; Voice options live in Voice popover."""
     app = _build_test_app()
     host = ConsoleLayoutHarness(app)
 
     async with host.run_test(size=(width, 30)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-auto-speak")
+        await _wait_for_selector(console, pilot, "#console-voice-popover")
         await pilot.pause(0.2)
 
         header = console.query_one("#console-workbench-header")
@@ -227,35 +227,20 @@ async def test_console_header_speech_controls_stay_left_of_status(
         bar = console.query_one("#console-control-bar")
         title = console.query_one("#workbench-header-title", Static)
         subtitle = console.query_one("#workbench-header-subtitle", Static)
-        auto_speak_label = console.query_one("#console-auto-speak-label", Static)
-        auto_speak = console.query_one("#console-auto-speak", Switch)
-        hands_free_label = console.query_one("#console-hands-free-label", Static)
-        hands_free = console.query_one("#console-hands-free-switch", Switch)
         badge = console.query_one("#workbench-header-status", Static)
         retry = console.query_one("#console-auto-speak-retry", Button)
         resume = console.query_one("#console-auto-speak-resume", Button)
+        voice_pop = console.query_one("#console-voice-popover")
 
         assert bar.region.height == 1
+        assert header.region.height == 1
+        assert list(console.query("#console-speech-controls")) == []
+        assert voice_pop.query_one("#console-voice-popover-auto-speak", Button) is not None
+        assert voice_pop.query_one("#console-voice-popover-hands-free", Button) is not None
         row_y = badge.region.y
-        assert all(
-            widget.region.y == row_y
-            for widget in (
-                title,
-                subtitle,
-                auto_speak_label,
-                auto_speak,
-                hands_free_label,
-                hands_free,
-            )
-        )
+        assert title.region.y == row_y and subtitle.region.y == row_y
         assert title.region.width > 0
-        assert auto_speak.region.width >= 4
-        assert hands_free.region.width >= 4
-        assert subtitle.region.x + subtitle.region.width <= auto_speak_label.region.x
-        assert (
-            auto_speak.region.x + auto_speak.region.width <= hands_free_label.region.x
-        )
-        assert hands_free.region.x + hands_free.region.width + 2 <= badge.region.x
+        assert subtitle.region.x + subtitle.region.width <= badge.region.x
         assert badge.region.x + badge.region.width == width - 1
         assert retry.display is False
         assert resume.display is False
@@ -263,29 +248,20 @@ async def test_console_header_speech_controls_stay_left_of_status(
 
 @pytest.mark.asyncio
 async def test_console_header_subtitle_yields_width_before_fixed_controls() -> None:
-    """Only the descriptive subtitle shrinks as the terminal narrows."""
+    """Only the descriptive subtitle shrinks as the terminal narrows; Voice popover retains voice controls."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleLayoutHarness(app)
 
     async with host.run_test(size=(140, 30)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-auto-speak")
+        await _wait_for_selector(console, pilot, "#console-dictation-menu-trigger")
+        title = console.query_one("#workbench-header-title", Static)
         subtitle = console.query_one("#workbench-header-subtitle", Static)
-        fixed = tuple(
-            console.query_one(selector)
-            for selector in (
-                "#workbench-header-title",
-                "#console-auto-speak-label",
-                "#console-auto-speak",
-                "#console-hands-free-label",
-                "#console-hands-free-switch",
-            )
-        )
         badge = console.query_one("#workbench-header-status", Static)
         await pilot.pause()
         wide_subtitle_width = subtitle.region.width
-        wide_fixed_widths = tuple(widget.region.width for widget in fixed)
+        wide_title_width = title.region.width
         # TASK-33005.3 review round 1 (rewritten on purpose): the badge reads
         # the readiness word, and below single-pane width the short status,
         # so it is no longer one of the fixed-width controls.
@@ -295,10 +271,12 @@ async def test_console_header_subtitle_yields_width_before_fixed_controls() -> N
         await pilot.pause(0.2)
 
         assert subtitle.region.width < wide_subtitle_width
-        assert tuple(widget.region.width for widget in fixed) == wide_fixed_widths
+        assert title.region.width == wide_title_width
         assert _static_text(badge) == "Ready"
         assert badge.region.x + badge.region.width == 60 - 1
         assert str(subtitle.styles.text_overflow) == "ellipsis"
+        assert await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.1)
         painted = _compositor_text(host.export_screenshot(simplify=True))
         assert "Speak replies" in painted
         assert "Hands-free" in painted

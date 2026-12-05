@@ -42,8 +42,20 @@ Button:hover:focus {
    `Button:hover:focus` and later, so these win hovered too. */
 Button.-primary:focus { background: $primary; color: $button-color-foreground; }
 Button.-success:focus { background: $success; color: $button-color-foreground; }
-Button.-warning:focus { background: $warning; color: $button-color-foreground; }
-Button.-error:focus { background: $error; color: $button-color-foreground; }
+Button.-style-default.-warning,
+Button.-style-default.-warning:hover,
+Button.-warning:focus,
+Button.-warning:hover:focus {
+    background: $warning;
+    color: $tldw-warning-btn-fg;
+}
+Button.-style-default.-error,
+Button.-style-default.-error:hover,
+Button.-error:focus,
+Button.-error:hover:focus {
+    background: $error;
+    color: $tldw-error-btn-fg;
+}
 
 /* Disabled state.
    TASK-25822: the darkened surface plus muted-but-readable text IS the cue --

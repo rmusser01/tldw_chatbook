@@ -23,7 +23,7 @@ from tldw_chatbook.Chat.console_ephemeral import (
     SAVE_CHAT_LABEL,
     blocked_reason,
 )
-from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
+from tldw_chatbook.Widgets.glyph_fallback import resolve_chrome_glyphs, resolve_glyph
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 #: Action ids returned by the menu. Stable strings, not indexes: the
@@ -52,6 +52,9 @@ ACTION_PROMPTS = "prompts"
 ACTION_IMPROVE_CURRENT_DRAFT = "improve-current-draft"
 ACTION_SAVE_PROMPT_DRAFT = "save-prompt-draft"
 ACTION_UNDO_PROMPT_IMPROVEMENT = "undo-prompt-improvement"
+ACTION_DICTATE = "dictate"
+ACTION_TOGGLE_AUTO_SPEAK = "toggle-auto-speak"
+ACTION_TOGGLE_HANDS_FREE = "toggle-hands-free"
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,12 @@ def build_composer_menu_entries(
     save_enables_capture: bool | None = None,
     next_send_capture: bool | None = None,
     mixin_count: int | None = 0,
+    voice_folded: bool = False,
+    dictation_state: str = "idle",
+    auto_speak_enabled: bool = False,
+    auto_speak_paused: bool = False,
+    hands_free_active: bool = False,
+    hands_free_starting: bool = False,
 ) -> tuple[ComposerMenuEntry, ...]:
     """Build the menu rows for the current composer state.
 
@@ -210,6 +219,43 @@ def build_composer_menu_entries(
             "Manage Buddy artwork, follow target, and Persona",
         ),
     )
+    if voice_folded:
+        dictate_label = {
+            "starting": "Voice: Cancel dictation",
+            "recording": "Voice: Stop dictating",
+            "transcribing": f"Voice: Transcribing{ellipsis}",
+        }.get(dictation_state, "Voice: Dictate")
+        speak_word = (
+            "Paused"
+            if (auto_speak_enabled and auto_speak_paused)
+            else ("On" if auto_speak_enabled else "Off")
+        )
+        hf_word = (
+            f"Starting{ellipsis}"
+            if hands_free_starting
+            else ("On" if hands_free_active else "Off")
+        )
+        entries = (
+            *entries,
+            ComposerMenuEntry(
+                ACTION_DICTATE,
+                dictate_label,
+                "Start or stop one-shot speech dictation into the draft.",
+                enabled=dictation_state != "transcribing",
+            ),
+            ComposerMenuEntry(
+                ACTION_TOGGLE_AUTO_SPEAK,
+                f"Voice: Speak replies {dot} {speak_word}",
+                "Toggle automatic spoken replies for this conversation.",
+            ),
+            ComposerMenuEntry(
+                ACTION_TOGGLE_HANDS_FREE,
+                resolve_chrome_glyphs(
+                    f"Voice: Hands-free {dot} {hf_word} (Ctrl+Shift+H)"
+                ),
+                "Toggle hands-free voice conversation loop (Ctrl+Shift+H).",
+            ),
+        )
     if not ephemeral:
         return entries
     return (
@@ -309,6 +355,12 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
         save_enables_capture: bool | None = None,
         next_send_capture: bool | None = None,
         mixin_count: int | None = 0,
+        voice_folded: bool = False,
+        dictation_state: str = "idle",
+        auto_speak_enabled: bool = False,
+        auto_speak_paused: bool = False,
+        hands_free_active: bool = False,
+        hands_free_starting: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialize the menu.
@@ -328,6 +380,7 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
                 when unknown.
             next_send_capture: The one-time Next send Capture choice, which
                 the Save chat hint names when it differs.
+            voice_folded: Whether `Dictate ▾` is folded behind Menu at narrow active runs.
             **kwargs: Forwarded to ``ModalScreen``.
         """
         super().__init__(**kwargs)
@@ -340,6 +393,12 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
             save_enables_capture=save_enables_capture,
             next_send_capture=next_send_capture,
             mixin_count=mixin_count,
+            voice_folded=voice_folded,
+            dictation_state=dictation_state,
+            auto_speak_enabled=auto_speak_enabled,
+            auto_speak_paused=auto_speak_paused,
+            hands_free_active=hands_free_active,
+            hands_free_starting=hands_free_starting,
         )
 
     def compose(self) -> ComposeResult:

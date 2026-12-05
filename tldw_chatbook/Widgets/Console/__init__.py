@@ -7,6 +7,11 @@ from .console_assistant_turn import (
     ConsoleAssistantTurnWidget,
 )
 from .console_control_bar import ConsoleControlBar
+from .console_action_popover import (
+    ConsoleActionPopover,
+    ConsoleStopPopover,
+    ConsoleVoicePopover,
+)
 from .console_character_context import ConsoleCharacterContext
 from .console_speech_controls import ConsoleSpeechControls
 from .console_context_controls import (
@@ -151,6 +156,9 @@ __all__ = [
     "ConsoleCitationSourceRow",
     "ConsoleCitationSourcesModal",
     "ConsoleControlBar",
+    "ConsoleActionPopover",
+    "ConsoleStopPopover",
+    "ConsoleVoicePopover",
     "ConsoleCharacterContext",
     "ConsoleSpeechControls",
     "ConsoleContextControlState",

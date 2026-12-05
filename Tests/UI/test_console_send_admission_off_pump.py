@@ -729,7 +729,7 @@ async def test_a_raw_command_leaves_the_composer_once_whichever_send_starts_it(
             host.app_instance.raw_cli_runtime = runtime
             composer.refresh_raw_cli_authority()
             await pilot.pause()
-            assert str(send_button.label) == "Run"
+            assert str(send_button.label) == "Run (Host)"
             assert send_button.disabled is False
         started = []
         real_start = console._raw_cli.start_user_command

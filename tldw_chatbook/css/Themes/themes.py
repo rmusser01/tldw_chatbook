@@ -152,6 +152,14 @@ _FOCUS_SHIFT = 1.25
 ACTIVE_EDGE_VARIABLE = "tldw-active-edge"
 #: The names the guard generates that no tcss defines and the tcss references.
 GUARD_VARIABLES = (BOUNDARY_VARIABLE, FOCUS_FILL_VARIABLE, ACTIVE_EDGE_VARIABLE)
+#: ADR-210 Step 1: high-contrast semantic button ink for warning (Arm…) and error
+#: (■ Stop ▾, Run (Host)) fills across light, dark, and HC palettes.
+WARNING_BUTTON_FG_VARIABLE = "tldw-warning-btn-fg"
+ERROR_BUTTON_FG_VARIABLE = "tldw-error-btn-fg"
+BUTTON_VARIANT_FG_VARIABLES = (
+    WARNING_BUTTON_FG_VARIABLE,
+    ERROR_BUTTON_FG_VARIABLE,
+)
 
 #: TASK-38229 (WCAG 1.4.11): the caret Textual paints in every Input and
 #: TextArea (textual/widgets/_input.py `&>.input--cursor`): a block in
@@ -436,6 +444,10 @@ def ensure_readable_text_hues(theme: Theme) -> Theme:
                 values = (table.get(key) for key in keys for table in (generated, defaults))
                 variables[name] = next(filter(_paints, values), "transparent")
                 pinned.add(name)
+        for name in BUTTON_VARIANT_FG_VARIABLES:
+            if name not in variables:
+                variables[name] = "auto 100%"
+                pinned.add(name)
         theme.variables = variables
         setattr(theme, _PINNED_ATTR, frozenset(pinned))
         return theme
@@ -490,13 +502,32 @@ def ensure_readable_text_hues(theme: Theme) -> Theme:
             if _contrast_ratio(pole_ink, primary_color) >= _AA_RATIO:
                 pinned.add("button-color-foreground")
                 variables["button-color-foreground"] = "auto 100%"
+    for var_name, bg_key in (
+        (WARNING_BUTTON_FG_VARIABLE, "warning"),
+        (ERROR_BUTTON_FG_VARIABLE, "error"),
+    ):
+        if var_name in variables:
+            continue
+        btn_bg = _opaque(generated.get(bg_key))
+        if btn_bg is None:
+            variables[var_name] = "auto 100%"
+        else:
+            white = Color(255, 255, 255)
+            black = Color(0, 0, 0)
+            chosen = (
+                white
+                if _contrast_ratio(white, btn_bg) >= _contrast_ratio(black, btn_bg)
+                else black
+            )
+            variables[var_name] = chosen.hex
+        pinned.add(var_name)
     theme.variables = variables
     setattr(theme, _PINNED_ATTR, frozenset(pinned))
     return theme
 
 
 def theme_variable_defaults(theme: Theme) -> dict[str, str]:
-    """The GUARD_VARIABLES values ``theme`` gets from the guard, without mutating it.
+    """The GUARD_VARIABLES and button foreground defaults ``theme`` gets from the guard.
 
     Args:
         theme: Any theme, guarded or not.
@@ -505,7 +536,10 @@ def theme_variable_defaults(theme: Theme) -> dict[str, str]:
         A mapping of each guard-generated variable name to its value.
     """
     probe = ensure_readable_text_hues(copy.copy(theme))
-    return {name: probe.variables[name] for name in GUARD_VARIABLES}
+    return {
+        name: probe.variables[name]
+        for name in (*GUARD_VARIABLES, *BUTTON_VARIANT_FG_VARIABLES)
+    }
 
 
 class ThemeVariableDefaultsMixin:
@@ -548,7 +582,11 @@ _NO_AUTO_NAMES = frozenset(GUARD_VARIABLES) | {
 _STYLE_NAMES = frozenset(
     name for name, value in _GENERATED.items() if set(str(value).split()) <= VALID_STYLE_FLAGS
 )
-_COLOUR_NAMES = (frozenset(GUARD_VARIABLES) | _GENERATED.keys()) - _STYLE_NAMES
+_COLOUR_NAMES = (
+    frozenset(GUARD_VARIABLES)
+    | frozenset(BUTTON_VARIANT_FG_VARIABLES)
+    | _GENERATED.keys()
+) - _STYLE_NAMES
 
 
 def _is_safe_variable_value(name: str, value: object) -> bool:

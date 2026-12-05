@@ -799,13 +799,14 @@ async def test_preparing_mic_paints_cancel_whole_at_both_sizes(monkeypatch, size
             composer = console.query_one("#console-native-composer", ConsoleComposerBar)
             chip = composer.query_one("#console-voice-status", Static)
 
+            expected = "Stop" if size[0] <= 104 else "Cancel"
             await pilot.click("#console-dictation")
             await _wait_for_painted(chip, pilot, "speech model")
-            mic = await _wait_for_mic_label(composer, pilot, "Cancel")
+            mic = await _wait_for_mic_label(composer, pilot, expected)
             await pilot.pause()
 
             assert mic.region.width > 0 and mic.region.height > 0
-            assert "Cancel" in _painted_cells(console, mic), _painted_cells(
+            assert expected in _painted_cells(console, mic), _painted_cells(
                 console, mic
             )
     finally:
@@ -865,8 +866,12 @@ async def test_a_failed_model_load_in_hands_free_leaves_both_controls_usable(
         assert console._console_dictation_state == "idle"
         assert service.calls == []
         assert _painted(chip) == ""
-        controls = console.query_one("#console-speech-controls")
-        assert "Hands-free: Off" in _painted_cells(console, controls)
+        popover = console.query_one("#console-voice-popover")
+        assert not popover.hands_free_active
+        assert await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.05)
+        hf_btn = popover.query_one("#console-voice-popover-hands-free")
+        assert "Hands-free: Off" in _painted_cells(console, hf_btn)
 
 
 @pytest.mark.asyncio

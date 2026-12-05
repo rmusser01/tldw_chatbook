@@ -137,15 +137,17 @@ async def test_console_tab_from_composer_stays_in_region_and_wraps(request):
             f"Tab did not wrap within Control Deck: {visited}"
         )
 
-        # Top Bar also cycles header switches + control bar + tab strip cleanly,
-        # without container stops (#console-workbench-header / #console-control-bar /
-        # #console-native-tab-strip).
-        console.query_one("#console-auto-speak").focus()
-        await _wait_for_focused_id(app, pilot, "console-auto-speak")
+        # Top Bar also cycles control bar + tab strip cleanly without header
+        # voice switches or container stops (#console-workbench-header /
+        # #console-control-bar / #console-native-tab-strip).
+        console.query_one("#console-control-new-tab").focus()
+        await _wait_for_focused_id(app, pilot, "console-control-new-tab")
         top_expected = _focus_chain_ids_within(console, top_bar_region)
         assert "console-native-tab-strip" not in top_expected
         assert "console-workbench-header" not in top_expected
         assert "console-control-bar" not in top_expected
+        assert "console-auto-speak" not in top_expected
+        assert "console-hands-free-switch" not in top_expected
         top_visited: list[str] = []
         for _ in range(len(top_expected) + 2):
             await pilot.press("tab")
@@ -161,7 +163,6 @@ async def test_console_tab_from_composer_stays_in_region_and_wraps(request):
                 "console-native-tab-strip",
             }, f"Tab landed on Top Bar container: {focused_id}"
             top_visited.append(focused_id)
-        assert "console-hands-free-switch" in top_visited
         assert "console-control-new-tab" in top_visited
         assert "console-new-chat-tab" in top_visited
         assert top_visited[len(top_expected)] == top_visited[0]
@@ -197,15 +198,15 @@ async def test_console_shift_tab_reverses_tab_within_region(request):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "switch_id",
-    ["console-auto-speak", "console-hands-free-switch"],
+    "control_id",
+    ["console-control-new-tab", "console-new-chat-tab"],
 )
 @private_profile_test
-async def test_console_f6_from_header_switch_advances_from_top_bar_pane(
+async def test_console_f6_from_top_bar_control_advances_to_left_rail_pane(
     request,
-    switch_id: str,
+    control_id: str,
 ) -> None:
-    """Header switches belong to the Top Bar pane and F6 advances to Left Rail."""
+    """Top Bar controls belong to the Top Bar pane and F6 advances to Left Rail."""
     app = _build_test_app()
     app.app_config["_first_run"] = False
     app._initial_tab_value = "chat"
@@ -213,8 +214,8 @@ async def test_console_f6_from_header_switch_advances_from_top_bar_pane(
 
     async with app.run_test(size=(160, 48)) as pilot:
         console = await _ready_console(app, pilot)
-        console.query_one(f"#{switch_id}").focus()
-        await _wait_for_focused_id(app, pilot, switch_id)
+        console.query_one(f"#{control_id}").focus()
+        await _wait_for_focused_id(app, pilot, control_id)
 
         await pilot.press("f6")
         # Reading order: Top Bar -> Left Rail (first CONTENT control).
@@ -314,7 +315,7 @@ async def test_console_focus_tour_reaches_transcript_chips_inspector_under_ten_s
 
         # F6 moves reading-order: Control Deck -> Top Bar -> Left Rail -> Transcript.
         await tour("f6")
-        assert stops[-1][1] == "console-auto-speak", f"tour: {stops}"
+        assert stops[-1][1] == "console-control-new-tab", f"tour: {stops}"
         await tour("f6")
         assert stops[-1][1] == "console-terminal-open", f"tour: {stops}"
         await tour("f6")

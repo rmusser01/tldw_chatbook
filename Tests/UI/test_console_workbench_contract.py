@@ -1514,7 +1514,7 @@ def test_console_disabled_reason_copy_handles_draft_and_ready_states():
             has_draft=False,
             send_blocked=False,
         )
-        == "Send disabled: type a message"
+        == ""
     )
     assert (
         build_console_disabled_reason(

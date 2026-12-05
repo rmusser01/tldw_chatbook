@@ -1,10 +1,9 @@
-"""TASK-25826: the Send button must not resize while the user types.
+"""TASK-25826 / ADR-210 Step 1: primary-slot widths stay jitter-free within each state.
 
-`sync_action_state` runs on the keystroke path and sized the button from the
-CURRENT label. The label gains a " | $" suffix the moment a price estimate
-becomes available, so the button widened mid-typing and shifted the composer's
-right edge under the cursor. Width should be stable across every label variant
-the button can show for a given state.
+Under ADR-210 Step 1, Send no longer carries a `` | $`` price suffix (price
+lives in `#console-status-chips` and hover tooltips), so idle ``Send`` keeps
+a fixed 6-cell width on keystrokes (`0`-cell snap), while ``Queue`` (`7`),
+``Arm...`` / ``Locked`` (`8`), and ``Run (Host)`` (`12`) match their own labels.
 """
 
 from __future__ import annotations
@@ -14,18 +13,16 @@ from tldw_chatbook.Widgets.Console.console_composer_bar import (
 )
 
 
-def test_price_suffix_does_not_change_the_width() -> None:
-    assert send_button_width_for("Send") == send_button_width_for("Send | $")
+def test_send_width_is_fixed_for_idle_draft_and_queue_width() -> None:
+    assert send_button_width_for("Send") == 6
+    assert send_button_width_for("Queue") == 7
+    assert send_button_width_for("Arm…") == 8
+    assert send_button_width_for("Locked") == 8
+    assert send_button_width_for("Run (Host)") == 12
 
 
-def test_queue_and_send_share_a_stable_width() -> None:
-    """Queue/Send swap on the same control; the edge must not jump."""
-    widths = {
-        send_button_width_for(label)
-        for label in ("Send", "Send | $", "Queue", "Queue | $")
-    }
-    assert len(widths) == 1
+def test_send_width_covers_label_plus_horizontal_chrome() -> None:
+    from rich.cells import cell_len
 
-
-def test_width_still_fits_the_longest_label() -> None:
-    assert send_button_width_for("Send") >= len("Queue | $") + 2
+    for label in ("Send", "Queue", "Arm…", "Arm...", "Locked", "Run (Host)"):
+        assert send_button_width_for(label) >= cell_len(label) + 2

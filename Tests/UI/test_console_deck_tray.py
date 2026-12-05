@@ -625,7 +625,7 @@ async def test_narrow_raw_cli_promotes_banner_to_deck_tray_and_restores_inline_o
         assert not raw_status.display
         assert tray.display is True
         assert any(i.kind is DeckItemKind.RAW_CLI_BANNER for i in tray.state.items)
-        assert draft.content_region.width >= 20
+        assert draft.content_region.width >= 32
 
         # Widening to 120x40 restores inline Raw CLI status and drops promoted tray banner
         await pilot.resize_terminal(120, 40)
