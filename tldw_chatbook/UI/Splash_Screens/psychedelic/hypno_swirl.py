@@ -35,7 +35,7 @@ class HypnoSwirlEffect(BaseEffect):
                     char_index = min(len(self.chars) - 1, int((v - 0.5) * 5))
                     grid[y][x] = self.chars[char_index]
                     hue = int((angle * 180 / math.pi)) % 360
-                    styles[y][x] = f"hsv({hue},1,1)"
+                    styles[y][x] = f"hsl({hue},100%,50%)"
 
         self._add_centered_text(
             grid, styles, self.title, self.height // 2, "bold black"
