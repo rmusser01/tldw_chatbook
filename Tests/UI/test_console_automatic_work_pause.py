@@ -292,6 +292,16 @@ async def test_mount_seed_discovers_saved_results_without_badges(tmp_path, reque
         assert not controller.fleet_wake.has_pending(cid)
         console._fleet._claim_console_fleet_wake_marks()
         assert await _settle(pilot, lambda: controller.fleet_wake.has_pending(cid))
+        # The seed starts a wake delivery that reads AgentRuns on a worker
+        # thread. Leaving mid-read made disposal refuse AgentRuns retirement
+        # (SqliteRetirementIncomplete) in about 1 run in 3. A chainless result
+        # pauses as legacy_lineage, and then no further delivery starts.
+        wake = controller.fleet_wake
+        assert await _settle(
+            pilot,
+            lambda: wake.pause_reason(cid) == "legacy_lineage"
+            and cid not in wake.delivering_conversation_ids(),
+        )
 
 
 @private_profile_test

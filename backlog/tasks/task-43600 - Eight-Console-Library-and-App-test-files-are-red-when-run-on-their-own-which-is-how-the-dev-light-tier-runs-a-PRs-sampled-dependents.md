@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01 02:10'
-updated_date: '2026-12-04 00:04'
+updated_date: '2026-12-05 01:51'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -110,3 +110,10 @@ The seven files, and the one dependent this task's own PR makes the light tier r
 - `Tests/Architecture`, serially: the same 6 failures at base and head (the size-ratchet rows for `Agents/agent_service.py`, `DB/AgentRuns_DB.py`, `DB/ChaChaNotes_DB.py`, `Notes/notes_sync_runtime.py` and `Personal_Context/repository.py`, and `test_backup_owner_inventory.py::test_every_persistence_source_symbol_has_reviewed_owner_row`). Preflight (Python 3.12) passes. `ruff check tldw_chatbook --select F` is clean and `Tests/lint/ruff_gate.py` passes. The edited test files carry no new ruff findings or format drift beyond what the base already had.
 - Local light-tier time for this selection was about 20 min at load 25-30. CI ran about 0.4x of loaded local time per the census notes, and the light job's cap is 30 min.
 - Lesson added to `backlog/docs/lessons-testing-evidence.md`: on the bootstrap route the app constructor itself writes into the cached `app_config`, so criterion #2 is checked as the tests' own writes, with the probe described there.
+
+**After the rebase onto dev 28172426cc (2026-12-05)**
+- The file runs alone (as `run_light.py` runs it) showed one intermittent red: `test_mount_seed_discovers_saved_results_without_badges`. It failed at teardown, where Console disposal raised `SqliteRetirementIncomplete("sqlite_retirement_incomplete:AgentRuns")` and the conftest then refused config retirement. It was 3 of 7 runs on the rebased head and 1 of 5 on the reviewed head 5650934eb1, so the rebase did not cause it.
+- Cause, from a stack dump taken when `close_idle_connections` refused (a throwaway patch, not committed): the seed starts a wake delivery, and `_deliver` reads `pending_progress_sources` on a worker thread (`console_fleet_wake.py:1169`). The test left as soon as the wake was pending, so disposal sometimes found that thread still opening its AgentRuns connection.
+- Fix: the test now waits until the delivery has ended. The seeded result has no work chain, so the delivery pauses it as `legacy_lineage` (`pause_reason`), and `cid` leaves `delivering_conversation_ids()`; no further delivery starts after that.
+- With the fix: 10 of 10 file runs pass, two at a time at load ~21, and the dump patch recorded no refusal.
+- `Tests/UI/test_console_fleet_wake_wiring.py`'s mount-claim test has the same shape (it leaves once `has_pending`). It is not one of the eight files and was not run here.
