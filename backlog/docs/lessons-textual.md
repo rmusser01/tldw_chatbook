@@ -737,6 +737,12 @@ re-attempts after the next refresh while every match is being removed.
 `Tests/App/test_detached_focus_guard.py` steps into the window and fails if the flag stops
 covering it (its negative control fails the other way if Textual starts refusing the write).
 
+During #3917's rapid Notes/Media switches, a queued Notes focus restore found the departing
+filter by ID while it was still attached and already `_pruning`. The screen refused the
+write, but `LibraryNotesController._restore_library_notes_focus_identity` counted the
+lookup as a successful restoration. It now checks the target before consuming the pending
+identity. `test_settled_notes_focus_waits_for_the_replacement_filter` exercises this window.
+
 ---
 
 ## Removing menu borders cannot make too many actions fit

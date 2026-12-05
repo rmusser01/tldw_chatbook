@@ -144,8 +144,11 @@ async def _add(host, pilot, screen, *model_ids: str) -> None:
     for model_id in model_ids:
         listing.select(model_id)
     await pilot.pause()
+    revision = screen._model_discovery_revision
     screen.query_one(_ADD, Button).press()
-    await _until(pilot, lambda: not _status(screen).startswith("Saving"))
+    # Button.Pressed is queued. Wait for the save worker to accept this Add
+    # before waiting for it to finish and reading its receipt.
+    await _until(pilot, lambda: screen._model_discovery_revision > revision)
     await _settle(host, pilot)
 
 

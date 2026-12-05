@@ -212,10 +212,38 @@ def test_supervisor_records_a_path_private_start_failure(tmp_path: Path) -> None
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process-group contract")
-def test_supervisor_terminates_a_descendant_in_a_new_session(tmp_path: Path) -> None:
+@pytest.mark.parametrize("reaping", ["native", "delayed", "unproven"])
+def test_supervisor_terminates_a_descendant_in_a_new_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reaping: str
+) -> None:
     evidence = _load_probe()
     output = tmp_path / "result.json"
     control = tmp_path / "control.json"
+    scratch = tmp_path / "native-temp"
+    scratch.mkdir()
+    group_exists = evidence._posix_group_exists
+    exit_observations = 0
+    if reaping != "native":
+        terminate = evidence._terminate
+        worker = None
+
+        def terminate_worker(process):
+            nonlocal worker
+            worker = process
+            terminate(process)
+
+        def observe_group(group_id):
+            nonlocal exit_observations
+            if group_exists(group_id):
+                return True
+            if worker is None or worker.poll() is None:
+                return False
+            # Model a kernel entry still visible after the worker was reaped.
+            exit_observations += 1
+            return reaping == "unproven" or exit_observations == 1
+
+        monkeypatch.setattr(evidence, "_terminate", terminate_worker)
+        monkeypatch.setattr(evidence, "_posix_group_exists", observe_group)
     grandchild = (
         "import json, os, sys, time; "
         "open(sys.argv[1], 'w', encoding='utf-8').write("
@@ -239,12 +267,22 @@ def test_supervisor_terminates_a_descendant_in_a_new_session(tmp_path: Path) -> 
             run_identity=_run_identity(),
             forbidden_roots=(tmp_path,),
             control=control,
+            cleanup_root=scratch,
+            cleanup_parent=tmp_path,
             cleanup_seconds=0.2,
         )
 
         identity = json.loads(control.read_text(encoding="utf-8"))
-        assert result["failure_code"] == "timeout"
-        assert not evidence._posix_group_exists(identity["native_process_group_id"])
+        assert not group_exists(identity["native_process_group_id"])
+        if reaping != "native":
+            assert exit_observations > 0
+        if reaping == "unproven":
+            assert result["failure_code"] == "cleanup_failed"
+            assert scratch.is_dir()
+        else:
+            assert result["failure_code"] == "timeout"
+            assert not scratch.exists()
+        assert str(tmp_path) not in output.read_text(encoding="utf-8")
     finally:
         if control.exists():
             identity = json.loads(control.read_text(encoding="utf-8"))

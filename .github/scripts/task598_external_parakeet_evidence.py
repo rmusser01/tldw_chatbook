@@ -546,7 +546,6 @@ def _terminate_native_group(group_id: int, timeout_seconds: float) -> None:
         os.killpg(group_id, signal.SIGKILL)
     except ProcessLookupError:
         return
-    _wait_for_posix_group(group_id, timeout_seconds)
 
 
 def supervise(
@@ -603,7 +602,11 @@ def supervise(
         except subprocess.TimeoutExpired:
             pass
         process_dead = process.poll() is not None
-        native_dead = native_group is None or not _posix_group_exists(native_group)
+        # A signalled native child can remain visible until its worker exits
+        # and the OS reaps the orphan. Prove group exit after waiting for the worker.
+        native_dead = native_group is None or _wait_for_posix_group(
+            native_group, cleanup_seconds
+        )
         cleanup_ok = True
         if cleanup_root is not None or cleanup_parent is not None:
             cleanup_ok = (

@@ -6,6 +6,7 @@ regions with the production ``LibraryScreen`` and consolidated stylesheet.
 """
 
 import pytest
+from textual import events
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Static
 
@@ -14,6 +15,7 @@ from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     DoubleShrinkLibraryMediaScopeService,
     GatedFailingSecondLibraryMediaScopeService,
+    GatedLibraryMediaScopeService,
     LibraryHarness,
     LibraryProductionCSSHarness,
     StaticLibraryMediaScopeService,
@@ -27,12 +29,19 @@ from Tests.UI.test_library_shell import (
 )
 from tldw_chatbook.Library.library_media_state import MediaBrowseScope
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+from tldw_chatbook.Widgets.Library.library_media_canvas import (
+    LibraryMediaRowGeometryChanged,
+    LibraryMediaRowScroll,
+)
 
 #: Wide regime: the shell grid measures >= the compact breakpoint (120).
 WIDE_SIZE = LIBRARY_TEST_SIZE  # (170, 48)
 #: Stacked regime: below the breakpoint; a size test_library_shell already uses.
 NARROW_SIZE = (100, 30)
 COMPACT_SCROLL_SIZE = (100, 20)
+
+# Every mounted Library harness reads the profile admitted at collection.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _build_media_test_app():
@@ -245,7 +254,6 @@ async def test_media_row_focus_moves_to_items_grip_when_resize_hides_items() -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_resize_focus_restore_yields_to_newer_user_focus(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -421,9 +429,68 @@ async def test_compact_media_viewer_back_wheel_scroll_cancels_stored_restore() -
         assert int(scroll.scroll_y) == 0
 
 
+async def _refresh_before_retiring_media_geometry(
+    screen, pilot, media, media_id, monkeypatch
+):
+    """Deliver the loading page's real Resize after the reordered page is accepted."""
+    browse = screen._library_media_browse_controller
+    service = GatedLibraryMediaScopeService(media)
+    service.facet_release.set()
+    monkeypatch.setattr(screen.app_instance, "media_reading_scope_service", service)
+    held = []
+    post_message = LibraryMediaRowScroll.post_message
+
+    def hold_geometry(owner, message):
+        if browse.loading and isinstance(message, LibraryMediaRowGeometryChanged):
+            held.append(message)
+            return True
+        return post_message(owner, message)
+
+    monkeypatch.setattr(LibraryMediaRowScroll, "post_message", hold_geometry)
+    sync = screen._media_controller._sync_library_media_browse_state
+    observed = []
+
+    def sync_then_deliver(focus_identity):
+        sync(focus_identity)
+        if held and not browse.loading:
+            event = held[-1]
+            held.clear()
+            old_first = event.owner.query_one("#library-media-row-0").media_id
+            observed.append((old_first, browse.retained_items[0]["id"]))
+            screen._media_controller._handle_library_media_row_geometry_changed(event)
+
+    monkeypatch.setattr(
+        screen._media_controller, "_sync_library_media_browse_state", sync_then_deliver
+    )
+    screen._media_controller._request_library_media_browse(
+        browse.mutation_refresh_scope, focus_identity=None
+    )
+    try:
+        await _wait_for_condition(
+            pilot, lambda: bool(held), message="Loading page did not publish geometry."
+        )
+        owner = held[-1].owner
+        owner.on_resize(
+            events.Resize(owner.size, owner.virtual_size, owner.container_size)
+        )
+        assert held[-1].geometry is owner.latest_geometry
+        assert held[-1].geometry.virtual_size == owner.virtual_size
+    finally:
+        service.page_release.set()
+    await _wait_for_condition(
+        pilot,
+        lambda: bool(observed),
+        message="Retiring owner did not report its geometry.",
+    )
+    old_first, accepted_first = observed[0]
+    assert old_first != media_id and accepted_first == media_id
+
+
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
-async def test_compact_media_viewer_back_survives_targeted_reorder() -> None:
+@pytest.mark.parametrize("timing", ["during-return", "after-return", "retiring-rows"])
+async def test_compact_media_viewer_back_survives_targeted_reorder(
+    timing: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = _build_media_test_app()
     media = _many_media_items()
     _seed_conversations(app, _two_conversations(), media=media)
@@ -445,14 +512,24 @@ async def test_compact_media_viewer_back_survives_targeted_reorder() -> None:
             message="Initial viewer return did not restore its Media row.",
         )
 
+        if timing == "after-return":
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen._library_pending_list_entry_focus,
+                message="Initial return did not settle.",
+            )
         backing_id = int(media_id.rsplit(":", 1)[1])
         moved = next(item for item in media if item["id"] == f"media-{backing_id}")
         moved["last_modified"] = "2030-01-01T00:00:00Z"
         controller = screen._library_media_browse_controller
-        screen._media_controller._request_library_media_browse(
-            controller.mutation_refresh_scope,
-            focus_identity=None,
-        )
+        if timing == "retiring-rows":
+            await _refresh_before_retiring_media_geometry(
+                screen, pilot, media, media_id, monkeypatch
+            )
+        else:
+            screen._media_controller._request_library_media_browse(
+                controller.mutation_refresh_scope, focus_identity=None
+            )
         await _wait_for_condition(
             pilot,
             lambda: not controller.loading,
@@ -476,7 +553,6 @@ async def test_compact_media_viewer_back_survives_targeted_reorder() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_reader_back_keeps_a_retained_row_after_origin_removed() -> None:
     app = _build_media_test_app()
     _seed_conversations(app, _two_conversations(), media=_many_media_items())
@@ -530,8 +606,13 @@ async def test_media_reader_back_keeps_a_retained_row_after_origin_removed() -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
-async def test_compact_media_viewer_back_follows_single_page_clamp() -> None:
+@pytest.mark.parametrize(
+    "expire_while_loading", [True, False], ids=["loading", "clamped"]
+)
+async def test_compact_media_viewer_back_follows_single_page_clamp(
+    monkeypatch: pytest.MonkeyPatch,
+    expire_while_loading: bool,
+) -> None:
     app = _build_media_test_app()
     media = _many_media_items(21)
     _seed_conversations(app, _two_conversations(), media=media)
@@ -584,6 +665,29 @@ async def test_compact_media_viewer_back_follows_single_page_clamp() -> None:
             if service._backing_id(item, index) != target_backing
         ]
         controller = screen._library_media_browse_controller
+        # Fire the old row's deadline while a repaint has removed its focus,
+        # before either the loading rows or the final clamped rows mount.
+        media_controller = screen._media_controller
+        sync_browse = media_controller._sync_library_media_browse_state
+        deadline_fired = False
+
+        def sync_then_expire_old_return(focus_identity: str | None) -> None:
+            nonlocal deadline_fired
+            if deadline_fired or controller.loading != expire_while_loading:
+                return sync_browse(focus_identity)
+            request_id = screen._media_state.return_request_id
+            generation = screen._library_list_entry_focus_generation
+            sync_browse(focus_identity)
+            deadline_fired = True
+            media_controller._expire_library_media_return_settlement(
+                request_id, generation
+            )
+
+        monkeypatch.setattr(
+            media_controller,
+            "_sync_library_media_browse_state",
+            sync_then_expire_old_return,
+        )
         screen._media_controller._request_library_media_browse(
             controller.mutation_refresh_scope,
             focus_identity=None,
@@ -596,6 +700,7 @@ async def test_compact_media_viewer_back_follows_single_page_clamp() -> None:
             ),
             message="Shrunken page 2 did not clamp once to page 1.",
         )
+        assert deadline_fired
         assert [call["offset"] for call in service.search_calls] == [20, 20, 0]
         await _wait_for_condition(
             pilot,
@@ -608,7 +713,6 @@ async def test_compact_media_viewer_back_follows_single_page_clamp() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-39130: _build_test_app reads config
 async def test_compact_media_viewer_back_empty_page_focuses_recovery_control() -> None:
     app = _build_media_test_app()
     _seed_conversations(app, _two_conversations(), media=_many_media_items())
@@ -657,7 +761,6 @@ async def test_compact_media_viewer_back_empty_page_focuses_recovery_control() -
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-39130: _build_test_app reads config
 async def test_compact_media_empty_page_landing_survives_a_queued_grip_focus(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -715,7 +818,6 @@ async def test_compact_media_empty_page_landing_survives_a_queued_grip_focus(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-39130: _build_test_app reads config
 async def test_wide_media_reader_reset_leaves_focus_the_user_holds_in_the_rail() -> (
     None
 ):
@@ -914,7 +1016,6 @@ async def test_trash_view_stays_single_column_at_wide_width() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-39130: _build_test_app reads config
 async def test_media_trash_collapse_choices_survive_filter_and_page_refresh() -> None:
     """Real pane-grip activation remains durable across Trash recomposes."""
     from textual.widgets import Input
@@ -1002,7 +1103,6 @@ async def test_media_trash_collapse_choices_survive_filter_and_page_refresh() ->
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_compact_pane_priority_survives_page_and_filter_refresh() -> (
     None
 ):
@@ -1307,7 +1407,6 @@ async def test_select_mode_keyboard_toggle_and_footer_narrow() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_compact_media_stale_and_retry_actions_remain_truthful() -> None:
     media = _many_media_items()
     app = _build_media_test_app()
@@ -1416,7 +1515,6 @@ async def test_compact_media_stale_and_retry_actions_remain_truthful() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_compact_media_pager_receipt_and_empty_states_remain_contained() -> None:
     app = _build_media_test_app()
     _seed_conversations(app, _two_conversations(), media=_many_media_items())
@@ -1562,7 +1660,6 @@ async def test_bulk_undo_counts_a_non_mapping_restore_as_a_still_failed_id() -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_full_success_bulk_delete_focuses_undo_and_enter_restores() -> None:
     """task-31220 AC: the confirmation promises "You can undo right away", so
     the receipt's Undo must hold real DOM focus when the delete settles and
@@ -1640,7 +1737,6 @@ async def test_full_success_bulk_delete_focuses_undo_and_enter_restores() -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_receipt_dismiss_clears_the_failed_undo_copy_too() -> None:
     """task-31220: Dismiss retires the WHOLE receipt, failure copy included --
     otherwise the next receipt inherits a "✗ undo failed" claim about a batch

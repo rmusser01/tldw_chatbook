@@ -204,11 +204,9 @@ async def _wait(pilot, predicate, tries: int = 100) -> None:
 async def _fresh_readiness_display(console, pilot) -> None:
     """Warm the checked readiness display the poll paints through (TASK-38958).
 
-    The display lasts a second. Under load a test's setup outlived it, so the
-    poll's control bar refused the expired display and left the header to its
-    0.2 s replay, after the test's one pause. With a fresh display the poll
-    paints the header itself, before it returns. Call it before changing the
-    state the poll should paint: its awaits let other syncs run.
+    The display lasts one second. Request a new read so an older, still-valid
+    display cannot expire mid-poll and leave the header to its delayed replay.
+    Warm before changing the evidence because other syncs run during the await.
     """
     from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
         ConsoleReadinessConfigProjection,
@@ -216,10 +214,36 @@ async def _fresh_readiness_display(console, pilot) -> None:
 
     projection = ConsoleReadinessConfigProjection.for_screen(console)
     for _ in range(100):
+        projection.run(lambda: None, life=0)
         if await projection.warm():
             return
         await pilot.pause(0.02)
     pytest.fail("the Console's readiness display never warmed")
+
+
+async def _poll_evidence_header(console, pilot, store, identity, category, expected):
+    """Read the header immediately after a credential poll accepts new evidence."""
+    from Tests.UI.test_console_endpoint_discovery import _rail_text
+
+    owner = shared_connection_evidence(lambda: console.app)
+    for _ in range(10):
+        await _fresh_readiness_display(console, pilot)
+        before = _rail_text(console, "#workbench-header-status")
+        # A repaint during warmup may have shown the last deferred result.
+        # Give that poll a different real result before testing the transition again.
+        outcome = "timeout" if before == expected else category
+        assert store.settle(
+            store.begin(identity), ProviderProbeResult("unreachable", (), outcome)
+        )
+        version = owner.version
+        console._poll_console_credential_readiness()
+        status = _rail_text(console, "#workbench-header-status")
+        snapshot = console._console_credential_snapshot
+        if before != expected and snapshot is not None and snapshot[-1] == version:
+            return status
+    pytest.fail(
+        f"The credential poll never delivered {expected!r}; last header: {status!r}"
+    )
 
 
 def _evidence(app, port: int):
@@ -1033,7 +1057,9 @@ async def test_a_refused_active_llama_cpp_reaches_the_console_status_row(
         assert harness.screen is switcher
         assert _rail_text(console, "#workbench-header-status") == refused
         await switcher.action_dismiss_popover()
-        await _console_settled(console, pilot, lambda r: r.blocker is not None)
+        await _console_settled(
+            console, pilot, lambda r: r.blocker is not None, lambda _r: refused
+        )
         assert _rail_text(console, "#workbench-header-status") == refused
         assert _rail_text(console, "#console-model-section-recovery") == refused
 
@@ -1047,7 +1073,6 @@ async def test_a_probe_settling_mid_poll_still_reaches_the_console(request):
     """Switcher probes settle off the UI thread, so one can land while the
     idle poll builds readiness. The poll reads the evidence version before
     the build, so the next tick still refreshes (TASK-33005.2 review M-3)."""
-    from Tests.UI.test_console_endpoint_discovery import _rail_text
     from Tests.UI.test_console_provider_apply_defaults_flow import (
         _ConsoleFlowHarness,
     )
@@ -1072,18 +1097,9 @@ async def test_a_probe_settling_mid_poll_still_reaches_the_console(request):
         # of as a side effect of the build hook -- the pre-gate would skip
         # the build entirely, and the simulated settle would never fire.
         store = ProviderTestEvidenceStore(lambda: harness)
-        # Warm before the settle, so no await sits between the settle and the
-        # poll: a sync during the warm-up could paint the settled word itself
-        # (TASK-38958 review). The display's key excludes evidence.
-        await _fresh_readiness_display(console, pilot)
-        store.settle(
-            store.begin(identity),
-            ProviderProbeResult("unreachable", (), "connection_refused"),
+        status = await _poll_evidence_header(
+            console, pilot, store, identity, "connection_refused", "Not ready · refused :9099"
         )
-        console._poll_console_credential_readiness()  # The next tick.
-        # Read before any pause, so a queued repaint cannot stand in for the
-        # poll (TASK-38958).
-        status = _rail_text(console, "#workbench-header-status")
         await pilot.pause()
 
         assert status == "Not ready · refused :9099"
@@ -1115,7 +1131,6 @@ async def test_the_inspector_setup_row_and_send_hint_read_the_readiness_word(
     hint said "add an API key". Both now say what the status row says for
     the same readiness: the line is its word, and the hint names the
     rejection."""
-    from Tests.UI.test_console_endpoint_discovery import _rail_text
     from Tests.UI.test_console_provider_apply_defaults_flow import (
         _ConsoleFlowHarness,
         _persisted_console_app,
@@ -1142,17 +1157,7 @@ async def test_the_inspector_setup_row_and_send_hint_read_the_readiness_word(
             settings, app_config=console._provider_readiness_app_config()
         )
         store = ProviderTestEvidenceStore(lambda: harness)
-        # Warm before the settle, so no await sits between the settle and the
-        # poll: a sync during the warm-up could paint the settled word itself
-        # (TASK-38958 review). The display's key excludes evidence.
-        await _fresh_readiness_display(console, pilot)
-        store.settle(
-            store.begin(identity), ProviderProbeResult("unreachable", (), category)
-        )
-        console._poll_console_credential_readiness()
-        # Read before any pause, so a queued repaint (the attach's) cannot
-        # stand in for the poll (TASK-38958).
-        status = _rail_text(console, "#workbench-header-status")
+        status = await _poll_evidence_header(console, pilot, store, identity, category, word)
         await pilot.pause()
 
         _settings, readiness = console._active_console_settings_readiness()
