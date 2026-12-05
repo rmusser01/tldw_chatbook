@@ -645,9 +645,11 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(site, event) -> 
     """R2-2 (screen-level): the note fields' PRIORITY Tab/Shift+Tab reach the
     screen's focus actions without passing ``on_key``, and the wheel has its
     own handlers -- each withdraws a pending Down's move to the first row,
-    and (PR #3259 CI fix round 1) Back's pending hand-off to its row."""
+    and (PR #3259 CI fix round 1) Back's pending hand-off to its row, and
+    (TASK-43528) Media's first-row request, which waits on its page."""
     screen = SimpleNamespace(
         _library_notes_filter_row_handoff=("thes", True),
+        _media_state=SimpleNamespace(first_row_landing_owed=True),
         _notes_state=SimpleNamespace(
             pending_focus_identity=object(),
             pending_focus_waits_for_snapshot=True,
@@ -667,3 +669,4 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(site, event) -> 
     assert screen._notes_state.pending_focus_identity is None
     assert screen._notes_state.pending_focus_waits_for_snapshot is False
     assert screen._notes_state.pending_focus_generation is None
+    assert screen._media_state.first_row_landing_owed is False
