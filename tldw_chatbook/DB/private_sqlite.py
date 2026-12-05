@@ -1879,17 +1879,15 @@ def _connect_registered_sqlite(
             )
             if private_paths._WINDOWS_PLATFORM:
                 deadline.remaining(5.0)
-                # One checked walk to the folder serves the database and its
-                # three sidecar names (TASK-40608); each file is still checked.
+                # One checked walk serves DB + sidecars (TASK-40608, TASK-42749).
                 with private_paths._one_artifact_parent(selected):
-                    for suffix in ("", *_SIDECAR_SUFFIXES):
-                        _prepare_artifact(
-                            Path(f"{selected}{suffix}") if suffix else selected,
-                            writable=request.writable,
-                            create_if_missing=request.create_if_missing and not suffix,
-                            optional=bool(suffix),
-                            enforce_private_mode=not request.preserve_source_mode,
-                        )
+                    absent = [s for s in ("", *_SIDECAR_SUFFIXES) if not _prepare_artifact(
+                        Path(f"{selected}{s}") if s else selected, writable=request.writable,
+                        create_if_missing=request.create_if_missing and not s,
+                        optional=bool(s), enforce_private_mode=not request.preserve_source_mode,
+                    )]
+                if request.writable and not request.preserve_source_mode:
+                    private_paths.create_private_sqlite_logs(selected, absent, directory_result, request.create_if_missing)
             else:
                 prepare_in_helper(request, reservation=envelope, deadline=deadline)
             deadline.remaining(5.0)
@@ -2727,6 +2725,7 @@ def _restore_destination_mode(
             raise sqlite3.OperationalError(
                 f"SQLite refused to restore {journal_mode.upper()} mode"
             )
+        private_paths.create_private_sqlite_wal(destination, journal_mode)
     except sqlite3.OperationalError as exc:
         if restore:
             raise _restore_busy(exc) from exc
