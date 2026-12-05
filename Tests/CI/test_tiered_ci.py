@@ -25,6 +25,13 @@ def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 
 
+@pytest.fixture(autouse=True)
+def _no_job_summary(monkeypatch):
+    """`main()` appends to $GITHUB_STEP_SUMMARY, which under CI is the job's own
+    summary: a test that wants one sets its own file."""
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
 def test_explicit_sources_select_their_tests_and_unconditional_smoke():
     for source, tests in policy.SUBSYSTEM_TESTS.items():
         assert (ROOT / source).is_dir(), source
@@ -583,6 +590,7 @@ def test_event_policy_never_lightens_release_or_manual(
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "tested_base", lambda head: "a" * 40)
     monkeypatch.setattr(
         policy,
         "changed_paths",
@@ -908,6 +916,336 @@ def test_shallow_checkout_fetches_only_the_missing_immutable_base(
     monkeypatch.chdir(shallow)
     assert policy.changed_paths(base, head) == [("M", "value.txt")]
     assert git("rev-parse", "--is-shallow-repository", cwd=shallow) == "true"
+
+
+def _git(repo, *args):
+    return subprocess.check_output(
+        ["git", *args], cwd=repo, text=True, stderr=subprocess.DEVNULL
+    ).strip()
+
+
+_PUSH_ONLY = "Tests/Backup_Recovery/test_inventory.py"
+
+
+def _tested_merge(tmp_path, pr_change, dev_change=None, drops_dev=False):
+    """A repository as the preflight job finds it for a pull request.
+
+    The branch leaves dev at `left`, the commit GitHub goes on recording as the
+    PR's base. With `dev_change`, dev then moves on, so the PR is behind; with
+    `drops_dev` the branch then merges dev in but keeps its own files, losing
+    what dev changed. The checkout is GitHub's test merge of the PR head into
+    dev's tip. A change maps a path to its new text, or to None to delete it.
+    One test file is run only by a push-to-dev job, as
+    `Tests/Backup_Recovery/test_inventory.py` is.
+
+    Returns the repository, then `left`, dev's tip, the PR head and the merge.
+    """
+    start = {
+        _PUSH_ONLY: "",
+        "Tests/Chat/test_own.py": "",
+        "tldw_chatbook/Chat/old.py": "",
+        "Docs/guide.md": "",
+    }
+    repo = _tree(tmp_path / "repo", start)
+    _lane_workflow(
+        repo, {"pr-fast-lane": ["pytest Tests/Chat"]}, f"pytest {_PUSH_ONLY}"
+    )
+
+    def commit(change, message):
+        for rel, text in change.items():
+            path = repo / rel
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", message)
+        return _git(repo, "rev-parse", "HEAD")
+
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "ci@example.invalid")
+    _git(repo, "config", "user.name", "CI test")
+    left = commit({}, "where the branch leaves dev")
+    dev = commit(dev_change, "dev moves on") if dev_change else left
+    _git(repo, "checkout", "-q", "--detach", left)
+    head = commit(pr_change, "the pull request")
+    if drops_dev:
+        _git(repo, "merge", "-q", "-s", "ours", "-m", "Merge dev, keeping ours", dev)
+        head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "--detach", dev)
+    _git(repo, "merge", "-q", "--no-ff", "-m", f"Merge {head} into {dev}", head)
+    return repo, left, dev, head, _git(repo, "rev-parse", "HEAD")
+
+
+def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd):
+    """Run the policy as the preflight step does: its outputs and printed plan."""
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(event))
+    output = tmp_path / "output"
+    for key, value in {
+        "GITHUB_EVENT_PATH": str(event_path),
+        "GITHUB_EVENT_NAME": kind,
+        "GITHUB_REF": ref,
+        "GITHUB_SHA": sha,
+        "GITHUB_OUTPUT": str(output),
+        "TIERED_ENABLED": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(cwd)
+    capsys.readouterr()
+    policy.main()
+    outputs = {
+        k: json.loads(v)
+        for k, v in (line.split("=", 1) for line in output.read_text().splitlines())
+    }
+    printed = capsys.readouterr().out
+    # TASK-43230: a `::warning` line per broad input comes before the plan.
+    plan = "\n".join(line for line in printed.splitlines() if not line.startswith("::"))
+    return outputs, json.loads(plan)
+
+
+def _dev_pr(recorded_base, head):
+    """A pull_request event into dev, with the base and head GitHub records."""
+    return {
+        "event": {
+            "pull_request": {
+                "base": {"ref": "dev", "sha": recorded_base},
+                "head": {"sha": head},
+            }
+        },
+        "kind": "pull_request",
+        "ref": "refs/pull/1/merge",
+    }
+
+
+@pytest.mark.parametrize("behind", [False, True])
+def test_a_pull_request_is_planned_from_its_own_change_however_far_behind(
+    behind, tmp_path, monkeypatch, capsys
+):
+    """TASK-42809: PR #3799 changed 4 files and was planned from 66. The base
+    GitHub records for a PR does not follow dev, so a diff from it also held the
+    54 commits dev had gained, and a test file only dev had changed chose the
+    full run."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path,
+        {"Tests/Chat/test_own.py": "def test_own(): pass", "Docs/note.md": "new"},
+        {_PUSH_ONLY: "def test_devs_own(): pass"} if behind else None,
+    )
+    assert (dev != left) is behind
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    own = sorted([*policy.BASE_TESTS, "Tests/Chat/test_own.py"])
+    assert outputs == {"full": False, "light": True, "ui": False, "targets": own}
+    assert _PUSH_ONLY not in plan["reason"] and "broad input" not in plan["reason"]
+    assert plan["range"] == f"{dev}..{merge}"
+    # Control: the base GitHub records puts dev's own commit in the range too,
+    # and a file this PR never touched is then a broad input (TASK-43230: the
+    # full run before), with its warning on the PR.
+    recorded = policy.select_changes(policy.changed_paths(left, merge), repo)
+    assert not recorded["full"]
+    assert (
+        f"broad input: Test file only push or nightly jobs run: {_PUSH_ONLY};"
+        in recorded["reason"]
+    ) is behind
+
+
+def test_a_pull_request_behind_dev_gets_no_ui_lane_for_devs_ui_change(
+    tmp_path, monkeypatch, capsys
+):
+    """TASK-43230 x TASK-42809: the UI lane follows the PR's own range too. From
+    the base GitHub records, dev's UI change would add 42 UI shards to a PR
+    that touched no UI source."""
+    devs_ui = "tldw_chatbook/UI/devs_screen.py"
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {devs_ui: "x = 1"}
+    )
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    assert outputs["ui"] is False and plan["ui_reason"] == "No UI source change"
+    monkeypatch.chdir(repo)
+    recorded = policy.changed_paths(left, merge)
+    assert policy.ui_lane(recorded, left, merge) == (True, f"UI source: {devs_ui}")
+
+
+@pytest.mark.parametrize(
+    "pr_change,reason",
+    [
+        (
+            {"scripts/ci/run_light.py": "changed"},
+            "CI, build or test configuration: scripts/ci/run_light.py",
+        ),
+        (
+            {"tldw_chatbook/Chat/old.py": None},
+            "Removed application file: tldw_chatbook/Chat/old.py",
+        ),
+        (
+            {_PUSH_ONLY: "def test_the_prs_own(): pass"},
+            f"Test file only push or nightly jobs run: {_PUSH_ONLY}",
+        ),
+    ],
+)
+def test_a_pull_request_that_changes_a_full_run_path_itself_still_notes_it(
+    pr_change, reason, tmp_path, monkeypatch, capsys
+):
+    """TASK-43230: a dev PR never runs broad; its own full-run path is a broad
+    input of its plan, behind dev or not."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, pr_change, {"Docs/guide.md": "dev moved on"}
+    )
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    assert (outputs["full"], outputs["light"], outputs["ui"]) == (False, True, False)
+    assert set(policy.BASE_TESTS) <= set(outputs["targets"])
+    assert _PUSH_ONLY not in outputs["targets"]
+    _noted(plan, reason)
+    assert plan["range"] == f"{dev}..{merge}"
+
+
+def test_a_pull_request_that_drops_devs_change_to_a_full_run_path_notes_it(
+    tmp_path, monkeypatch, capsys
+):
+    """A branch that merges dev in can lose dev's lines. Against dev's tip that
+    is a change to the lost file. Against the base GitHub records it is no
+    change at all, so the recorded base would choose the light run."""
+    lost = "scripts/ci/run_light.py"
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {lost: "dev's own"}, drops_dev=True
+    )
+    assert _git(repo, "merge-base", dev, head) == dev  # the branch is up to date
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    assert (outputs["full"], outputs["light"]) == (False, True)
+    _noted(plan, f"CI, build or test configuration: {lost}")
+    # Control: from the recorded base the lost file never changed.
+    recorded = policy.changed_paths(left, merge)
+    assert recorded == [("A", "Docs/note.md")]
+    assert not _held(policy.select_changes(recorded, repo))
+
+
+@pytest.mark.parametrize("parents", [0, 1, 3])
+def test_a_tested_commit_that_is_not_a_two_parent_merge_is_untrusted(
+    parents, tmp_path, monkeypatch, capsys
+):
+    """Only GitHub's test merge names the base it was built on. Anything else
+    has no trustworthy range, and a message quoting parent lines adds none.
+    TASK-43230: as for an empty range, the smoke set and the UI lane with a
+    broad input note, never the full run."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {"Docs/guide.md": "dev moved on"}
+    )
+    named = [arg for parent in (dev, head, left)[:parents] for arg in ("-p", parent)]
+    # Two quoted lines: read as parents, they would make the root commit a merge.
+    message = f"not a test merge\n\nparent {left}\nparent {dev}\n"
+    tree = _git(repo, "rev-parse", f"{merge}^{{tree}}")
+    sha = _git(repo, "commit-tree", tree, *named, "-m", message)
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=sha, cwd=repo
+    )
+
+    assert policy.tested_base(sha) is None
+    assert outputs == {
+        "full": False,
+        "light": True,
+        "ui": True,
+        "targets": sorted(policy.BASE_TESTS),
+    }
+    untrusted = f"No trustworthy change range: {sha} is not a two-parent merge"
+    _noted(plan, untrusted)
+    assert plan["broad"] == [untrusted] and plan["ui_reason"] == untrusted
+    assert "range" not in plan
+    with pytest.raises(ValueError, match="immutable commit SHAs"):
+        policy.tested_base("HEAD")
+
+
+@pytest.mark.parametrize("depth,fetched", [(2, False), (1, True)])
+def test_the_own_change_is_found_in_a_shallow_checkout(
+    depth, fetched, tmp_path, monkeypatch
+):
+    """The preflight checkout has depth 2: the test merge and both its parents,
+    so the range needs no fetch. At depth 1 the commit object still names the
+    first parent, and that one commit is fetched. The base GitHub records lies
+    further back and is never needed."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {"Docs/guide.md": "dev moved on"}
+    )
+    _git(repo, "checkout", "-q", "-B", "tested")
+    shallow = tmp_path / "shallow"
+    clone = ["clone", "-q", f"--depth={depth}", "--branch", "tested"]
+    _git(repo, *clone, repo.as_uri(), str(shallow))
+
+    def has(commit):
+        probe = ["git", "cat-file", "-e", f"{commit}^{{commit}}"]
+        return subprocess.run(probe, cwd=shallow, capture_output=True).returncode == 0
+
+    assert has(dev) is not fetched
+    if not fetched:
+        _git(shallow, "remote", "remove", "origin")  # any fetch would now fail
+    monkeypatch.chdir(shallow)
+
+    assert policy.tested_base(merge) == dev
+    assert policy.changed_paths(dev, merge) == [("A", "Docs/note.md")]
+    assert has(dev) and not has(left)
+    assert has(head) is not fetched  # at depth 1 only the first parent is added
+    assert _git(shallow, "rev-parse", "--is-shallow-repository") == "true"
+
+
+def test_the_preflight_checkout_already_holds_the_test_merges_parents():
+    """Depth 2 is the test merge and both its parents (0 is all history), so the
+    range needs no fetch in the job that computes it."""
+    steps = workflow("derived-artifacts.yml")["jobs"]["preflight"]["steps"]
+    uses = [str(step.get("uses", "")) for step in steps]
+    checkout = next(
+        i for i, use in enumerate(uses) if use.startswith("actions/checkout@")
+    )
+    depth = steps[checkout].get("with", {}).get("fetch-depth", 1)
+    assert depth == 0 or depth >= 2
+    assert checkout < next(
+        i for i, step in enumerate(steps) if step.get("id") == "tier"
+    )
+
+
+def test_a_dev_push_computes_no_change_range(tmp_path, monkeypatch, capsys):
+    """The merged tree gets the smoke set, whatever the event's `before` says."""
+
+    def never(*_):
+        raise AssertionError("a dev push must not compute a change range")
+
+    monkeypatch.setattr(policy, "tested_base", never)
+    monkeypatch.setattr(policy, "changed_paths", never)
+
+    outputs, plan = _run_policy(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        event={"before": "a" * 40},
+        kind="push",
+        ref="refs/heads/dev",
+        sha="b" * 40,
+        cwd=tmp_path,
+    )
+
+    assert outputs == {
+        "full": False,
+        "light": True,
+        "ui": False,
+        "targets": policy.BASE_TESTS,
+    }
+    assert plan["reason"] == "Merged dev smoke"
+    assert "range" not in plan
 
 
 runner_spec = importlib.util.spec_from_file_location(
@@ -2588,6 +2926,7 @@ def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkey
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "tested_base", lambda head: "a" * 40)
     monkeypatch.setattr(policy, "changed_paths", lambda *_: [("M", path)])
     policy.main()
     result = dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -2753,6 +3092,7 @@ def _run_main(tmp_path, monkeypatch, changes, labels=()):
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "tested_base", lambda head: "a" * 40)
     monkeypatch.setattr(policy, "changed_paths", lambda *_: changes)
     policy.main()
     return summary.read_text()
@@ -2935,6 +3275,7 @@ def test_behind_pr_defers_ui_lane_only_when_merge_queue_is_on(tmp_path, monkeypa
     )
     monkeypatch.setattr(policy, "select_changes", lambda c, r: {"full": False, "targets": policy.BASE_TESTS, "reason": "Sanity"})
     monkeypatch.setattr(policy, "ui_lane", lambda c, b, h: (True, "UI source"))
+    monkeypatch.setattr(policy, "tested_base", lambda head: base_sha)
 
     def run_case(*, merge_queue, behind_result):
         out_file.write_text("")
