@@ -7656,11 +7656,11 @@ class LibraryMediaController:
                 ):
                     # TASK-43527: a settled page with no row has no row 0 to
                     # focus. When nothing holds focus (the entry gave up on a
-                    # page later than its whole wait, TASK-43743), arm the
-                    # entry again: it lands the page's recovery control and
-                    # waits out a repaint that is replacing it. A focused
-                    # pane grip is left alone: the user may have clicked it
-                    # (TASK-42473).
+                    # page later than its whole wait, TASK-43743, or a key
+                    # ended it without moving focus), arm the entry again: it
+                    # lands the page's recovery control and waits out a
+                    # repaint replacing it. A focused pane grip is left
+                    # alone: the user may have clicked it (TASK-42473).
                     self._arm_library_list_entry_focus()
 
             then = focus_first_row_or_arm_entry
