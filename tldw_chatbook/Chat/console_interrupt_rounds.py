@@ -412,6 +412,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         read_global_uuid4: Callable[[], Any],
         read_hook_review_owner: Callable[[], HookPermissions | None] | None = None,
         read_hook_review_shutdown: Callable[[str], bool] | None = None,
+        read_controller_notify_audio_event: Callable[[], Any] | None = None,
     ):
         """Store named live accessors; preserve existing native host initialization separately."""
         self.read_controller__active_assistant_message_ids = (
@@ -709,6 +710,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         self.read_global_uuid4 = read_global_uuid4
         self.read_hook_review_owner = read_hook_review_owner
         self.read_hook_review_shutdown = read_hook_review_shutdown
+        self.read_controller_notify_audio_event = read_controller_notify_audio_event
         self.lock = threading.Lock()
         self._hook_interrupts: set[object] = set()
         self.registries: dict[str, dict[str, dict[str, Any]]] = {
@@ -999,7 +1001,14 @@ class InterruptRoundHost(InitialHookReviewMixin):
         with self.lock:
             return sum(len(rounds) for rounds in self.registries.values())
 
-    def _note_pending(self, kind: str, *, raised: bool) -> None:
+    def _note_pending(
+        self,
+        kind: str,
+        *,
+        raised: bool,
+        session_id: str | None = None,
+        round_id: str | None = None,
+    ) -> None:
         """task-31385: tell the seams the pending-round total changed.
 
         Late-bound like every other seam: a controller (or test double)
@@ -1010,12 +1019,18 @@ class InterruptRoundHost(InitialHookReviewMixin):
         Args:
             kind: The round kind that changed.
             raised: Whether this is the arm (True) or the teardown (False).
+            session_id: Owning Console session id, if known.
+            round_id: Unique interrupt round id, if known.
         """
         hook = self.read_controller_on_pending_rounds_changed()
         if hook is None:
             return
+        total = self.pending_total()
         try:
-            hook(self.pending_total(), kind, raised)
+            try:
+                hook(total, kind, raised, session_id=session_id, round_id=round_id)
+            except TypeError:
+                hook(total, kind, raised)
         except Exception:  # noqa: BLE001 -- attention is best-effort; the round and its teardown are not
             logger.opt(exception=True).debug(
                 f"Pending-round attention hook failed for {kind}"
@@ -1341,7 +1356,12 @@ class InterruptRoundHost(InitialHookReviewMixin):
                     state.get("revoked")
                 )
             if still_live:
-                self._note_pending(kind, raised=True)
+                self._note_pending(
+                    kind,
+                    raised=True,
+                    session_id=owning_session_id,
+                    round_id=round_id,
+                )
             outcome = "decided"
             wait_cm = (
                 use_human_input_wait(human_wait_run_id)
@@ -1411,7 +1431,12 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 self.registries[kind].pop(round_id, None)
             if retained_decision:
                 self.read_controller__forget_hidden_decision()(round_id)
-            self._note_pending(kind, raised=False)
+            self._note_pending(
+                kind,
+                raised=False,
+                session_id=owning_session_id,
+                round_id=round_id,
+            )
             # task-31384: a kind may RETAIN its payload past teardown (the
             # approvals bridge keeps a definitive-after-start batch mounted
             # in its "finishing" phase). The hook runs OUTSIDE the lock and
@@ -1970,6 +1995,38 @@ class InterruptRoundHost(InitialHookReviewMixin):
             self.read_global_get_cli_setting()("console", "interrupt_bell", None)
         )
         return True if config_value is None else config_value
+
+    def _audio_notifications_enabled(self) -> bool:
+        """Fast pre-check for ``[console.audio_notifications] enabled`` (ADR-361).
+
+        Avoids importing ``tldw_chatbook.Utils.audio_notifications`` when audio
+        notifications are disabled.
+        """
+        from tldw_chatbook.Utils.Utils import coerce_bool_flag
+
+        raw_env = self.read_global_os().environ.get(
+            "TLDW_CONSOLE_AUDIO_NOTIFICATIONS"
+        )
+        if isinstance(raw_env, str):
+            stripped = raw_env.strip()
+            if stripped:
+                return coerce_bool_flag(stripped, False)
+
+        import tldw_chatbook.config as _config_mod
+
+        reader = self.read_global_get_cli_setting()
+        if (
+            getattr(reader, "__module__", "") == "tldw_chatbook.config"
+            and _config_mod.get_cli_setting is not reader
+        ):
+            reader = _config_mod.get_cli_setting
+        try:
+            raw_cfg = reader("console", "audio_notifications", None)
+        except Exception:  # noqa: BLE001 -- opt-in feature fails closed on config error
+            return False
+        if isinstance(raw_cfg, Mapping):
+            return coerce_bool_flag(raw_cfg.get("enabled"), False)
+        return False
 
     def _marshal_pending_approval(
         self, payload: dict[str, Any] | None, *, fire_summary: bool
@@ -3220,37 +3277,36 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if session_id:
                 self.read_controller__remount_session_kinds()(session_id)
 
-    def on_pending_rounds_changed(self, total: int, kind: str, raised: bool) -> None:
+    def on_pending_rounds_changed(
+        self,
+        total: int,
+        kind: str,
+        raised: bool,
+        *,
+        session_id: str | None = None,
+        round_id: str | None = None,
+    ) -> None:
         """task-31385: attention when a round blocks on the user off-screen.
 
         WORKER THREAD; the host calls this after every round arms (mounted
         or parked) and after every teardown. Two effects, both on the UI
         thread: the Console entry in the app navigation carries a
         pending-interrupt badge while ``total`` is non-zero, and a round
-        that ARMS while Console is hidden or detached -- another screen or
-        modal is visible, or Console has not been opened this launch --
-        rings the terminal bell once. The bell is governed by
-        ``[console] interrupt_bell`` (default on) and never fires in a
-        headless app, so tests and embedded runs emit no control bytes.
-        ``_approval_view_is_detached`` combines suspend/resume visibility
-        with the absent-hook fallback for a truly detached view.
+        that ARMS triggers either Console audio notifications (ADR-361, when
+        ``[console.audio_notifications] enabled`` is true — suppressing legacy
+        ``interrupt_bell`` for all interrupt rounds) or the legacy
+        ``[console] interrupt_bell`` when Console is hidden or detached.
 
         Args:
             total: Rounds of every kind registered after this change.
-            kind: The round kind that changed (unused; kept for callers
-                that want to specialise).
+            kind: The round kind that changed.
             raised: True for an arm, False for a teardown.
+            session_id: Owning Console session id, if known.
+            round_id: Unique interrupt round id, if known.
         """
         app = self.read_controller_app()
         if app is None:
             return
-        ring = (
-            raised
-            and total > 0
-            and self.read_controller__interrupt_bell_enabled()()
-            and self.read_controller__approval_view_is_detached()()
-            and not bool(getattr(app, "is_headless", False))
-        )
         host = self
 
         def _apply() -> None:
@@ -3263,6 +3319,68 @@ class InterruptRoundHost(InitialHookReviewMixin):
             # host's current truth, not whichever dispatch ran last.
             current = host.pending_total() if host is not None else total
             set_console_attention(app, current)
+            is_headless = bool(getattr(app, "is_headless", False))
+            if host._audio_notifications_enabled():
+                # ADR-361: suppress legacy interrupt_bell for ALL interrupt
+                # rounds whenever audio_notifications is enabled.
+                if raised and not is_headless:
+                    if round_id is None:
+                        round_live = current > 0
+                    else:
+                        with host.lock:
+                            state = host.registries.get(kind, {}).get(round_id)
+                            round_live = state is not None and not bool(
+                                state.get("revoked")
+                            )
+                        if (
+                            not round_live
+                            and kind
+                            == host.read_global_CONSOLE_PENDING_CHAT_CREATE_KIND()
+                        ):
+                            chat_create_lock = (
+                                host.read_controller__pending_chat_create_lock()
+                            )
+                            chat_create_rounds = (
+                                host.read_controller__pending_chat_create_rounds()
+                            )
+                            if (
+                                chat_create_lock is not None
+                                and chat_create_rounds is not None
+                            ):
+                                with chat_create_lock:
+                                    cc_state = chat_create_rounds.get(round_id)
+                                    round_live = cc_state is not None and not bool(
+                                        cc_state.get("revoked")
+                                    )
+                    if round_live:
+                        read_notify = host.read_controller_notify_audio_event
+                        notify_audio = (
+                            read_notify() if callable(read_notify) else None
+                        )
+                        if callable(notify_audio):
+                            mapped_kind = (
+                                "ask_user"
+                                if kind == CONSOLE_PENDING_QUESTION_KIND
+                                else "needs_approval"
+                            )
+                            try:
+                                notify_audio(mapped_kind, session_id)
+                            except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
+                                host.read_global_logger().debug(
+                                    "Console audio notification hook failed "
+                                    "(kind={}, error={})",
+                                    mapped_kind,
+                                    type(exc).__name__,
+                                )
+                return
+
+            ring = (
+                raised
+                and total > 0
+                and host.read_controller__interrupt_bell_enabled()()
+                and host.read_controller__approval_view_is_detached()()
+                and not is_headless
+            )
             bell = getattr(app, "bell", None) if ring else None
             if callable(bell):
                 bell()

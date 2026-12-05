@@ -4084,6 +4084,7 @@ class ConsoleChatController:
             read_controller_mcp_approval_timeout_seconds=lambda: (
                 self.mcp_approval_timeout_seconds
             ),
+            read_controller_notify_audio_event=lambda: self.notify_audio_event,
             read_controller_on_console_attention_changed=lambda: (
                 self.on_console_attention_changed
             ),
@@ -4632,6 +4633,12 @@ class ConsoleChatController:
         #: ``_ensure_console_chat_controller``. ``None`` in most
         #: controller-only tests, matching every other UI bridge slot here.
         self.notify_run_failure: Callable[[str], None] | None = None
+        #: ADR-361: runtime-owned Console audio notification callback
+        #: ``(kind, session_id) -> Any``. Bound by
+        #: ``ConsoleRuntime.ensure_chat_controller`` and intentionally NOT a
+        #: detachable view hook so background completions and interrupt rounds
+        #: continue notifying while ``ChatScreen`` is suspended or detached.
+        self.notify_audio_event: Callable[[str, str | None], Any] | None = None
         #: Optional override for how long ``request_mcp_approvals`` waits
         #: for a human decision before failing every undecided call to
         #: ``"timeout"``. Defaults to reading ``[mcp] approval_timeout_
@@ -15859,9 +15866,19 @@ class ConsoleChatController:
         """Forward to the documented InterruptRoundHost implementation."""
         return self._interrupt_host._approval_view_is_detached()
 
-    def on_pending_rounds_changed(self, total: int, kind: str, raised: bool) -> None:
+    def on_pending_rounds_changed(
+        self,
+        total: int,
+        kind: str,
+        raised: bool,
+        *,
+        session_id: str | None = None,
+        round_id: str | None = None,
+    ) -> None:
         """Forward to the documented InterruptRoundHost implementation."""
-        return self._interrupt_host.on_pending_rounds_changed(total, kind, raised)
+        return self._interrupt_host.on_pending_rounds_changed(
+            total, kind, raised, session_id=session_id, round_id=round_id
+        )
 
     def _interrupt_bell_enabled(self) -> bool:
         """Forward to the documented InterruptRoundHost implementation."""
@@ -28676,6 +28693,32 @@ class ConsoleChatController:
             and self.notify_run_failure is not None
         ):
             self.notify_run_failure(run_state.visible_copy)
+        if (
+            terminal_notification_eligible
+            and run_state.status
+            in (ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED)
+            and previous_status
+            not in {
+                ConsoleRunStatus.BLOCKED,
+                ConsoleRunStatus.COMPLETED,
+                ConsoleRunStatus.FAILED,
+                ConsoleRunStatus.STOPPED,
+            }
+            and self.notify_audio_event is not None
+        ):
+            audio_kind = (
+                "run_finished"
+                if run_state.status is ConsoleRunStatus.COMPLETED
+                else "run_failed"
+            )
+            try:
+                self.notify_audio_event(audio_kind, target)
+            except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
+                logger.debug(
+                    "Console audio notification hook failed (kind={}, error={})",
+                    audio_kind,
+                    type(exc).__name__,
+                )
 
     def _publish_inactive_outcome(
         self,
@@ -28757,6 +28800,20 @@ class ConsoleChatController:
                 self.notify_run_outcome(session_id, status)
         elif status is ConsoleRunStatus.FAILED and self.notify_run_failure is not None:
             self.notify_run_failure(self.run_state_for(session_id).visible_copy)
+        if self.notify_audio_event is not None:
+            audio_kind = (
+                "run_finished"
+                if status is ConsoleRunStatus.COMPLETED
+                else "run_failed"
+            )
+            try:
+                self.notify_audio_event(audio_kind, session_id)
+            except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
+                logger.debug(
+                    "Console audio notification hook failed (kind={}, error={})",
+                    audio_kind,
+                    type(exc).__name__,
+                )
 
     def _clear_terminal_run_state(self, session_id: str | None = None) -> None:
         """Clear stale terminal status copy for ``session_id`` (default: active).
