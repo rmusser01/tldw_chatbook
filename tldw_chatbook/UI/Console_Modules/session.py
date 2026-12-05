@@ -3218,6 +3218,9 @@ class ConsoleSessionController:
         controller = self._ensure_console_chat_controller()
         switching = controller.store.active_session_id != session_id
         if switching:
+            from .action_popovers import dismiss_action_popovers
+
+            dismiss_action_popovers(self._screen, restore_focus=False)
             self._hide_console_activity_notice()
             if (
                 click_record is not None

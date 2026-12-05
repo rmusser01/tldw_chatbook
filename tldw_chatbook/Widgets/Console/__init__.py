@@ -24,6 +24,7 @@ from .console_composer_bar import (
     ConsoleComposerUndoHistory,
     ConsoleDraftStash,
 )
+from .console_command_drawer import ConsoleCommandDrawer
 from .console_command_popup import ConsoleCommandPopup
 from .console_background_effect import ConsoleBackgroundEffect, ConsoleTranscriptSurface
 from .console_bounded_section import ConsoleBoundedSection
@@ -151,6 +152,7 @@ __all__ = [
     "ConsoleComposerBar",
     "ConsoleComposerUndoHistory",
     "ConsoleDraftStash",
+    "ConsoleCommandDrawer",
     "ConsoleCommandPopup",
     "ConsoleBackgroundEffect",
     "ConsoleBoundedSection",

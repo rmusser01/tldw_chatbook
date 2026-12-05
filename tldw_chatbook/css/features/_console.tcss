@@ -1117,16 +1117,6 @@ Button.-warning.console-voice-options-active {
     display: none;
 }
 
-.console-transcript-system-event {
-    height: auto;
-    min-height: $ds-size-1;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-    padding: $ds-space-0 $ds-space-1;
-    border-left: solid $ds-status-warning;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
-
 /* task-32287: the inline task-card surface (ChatTaskCards) hugs its cards.
    As a plain Container it kept Textual's `height: 1fr` default and took a
    full share of the session column next to `#console-transcript-surface`
@@ -2126,15 +2116,6 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     outline: none;
 }
 
-.console-workspace-selector-row {
-    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-    text-style: bold;
-}
-
 .console-workspace-status-pair {
     height: auto;
     min-height: $ds-size-1;
@@ -2569,41 +2550,6 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 .console-compact-model-bar {
     width: auto;
     min-width: $ds-size-0;
-}
-
-/* TASK-1801: disabled composer-menu rows were unreadable -- measured 1.05:1
-   and 1.25:1 in the running app, against enabled rows at 12.63:1.
-
-   Two dimmers compound. The theme sets `text-disabled: auto 38%` (alpha over
-   the panel, ~3.4:1 alone), and Textual's Button adds `text-style: bold dim`
-   plus `color: auto 50%` on its disabled variant
-   (`textual/widgets/_button.py`), halving intensity again. Across every
-   shipped theme that puts ALL 58 below 3:1 -- including
-   `high_contrast_yellow_black`.
-
-   This MUST live in the app stylesheet, not the modal's DEFAULT_CSS: both
-   Button's rules and a screen's DEFAULT_CSS sit in the same DEFAULT_CSS
-   tier, where Button wins for a Button. App CSS outranks all of it. That is
-   why the sibling `.console-action-disabled` rules below work and an
-   identical rule inside the modal did not -- verified by measuring the
-   running app both ways, not by reading specificity.
-
-   The Console states every temporary-chat restriction on a disabled row, so
-   an illegible disabled label voids that whole convention. Disabled stays
-   plainly dimmer than enabled (12.63:1) so the state is still obvious. */
-/* TASK-25825: six actions previously cost ~30 rows -- `height: 3` plus a
-   trailing `margin-bottom: 1` on every row -- and every label was centred,
-   so the list scanned badly and occluded the transcript to present very
-   little. The trailing gap also pushed each disabled row's explanatory
-   reason a blank line away from the row it explains, weakening exactly the
-   association that reason exists to make.
-
-   Declared HERE and not in the modal's DEFAULT_CSS for the reason the
-   sibling `:disabled` rule below is: Button's own rules outrank a modal's
-   DEFAULT_CSS, where an identical rule measured no change. */
-.console-composer-menu-item {
-    text-align: left;
-    margin: $ds-space-0;
 }
 
 /* Explicit Console frame states (ADR-161): replace inline edge painting.

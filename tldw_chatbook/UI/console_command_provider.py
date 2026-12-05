@@ -40,11 +40,13 @@ class ConsoleCommandProvider(Provider):
         from tldw_chatbook.Widgets.Console.console_deck_tray import (
             undo_last_deck_attachment,
         )
-        from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
+        from tldw_chatbook.UI.Console_Modules.composer_menu_entries import (
             ACTION_ATTACH_CONTEXT,
+            ACTION_GENERATE_VIDEO,
             ACTION_IMPERSONATE,
             ACTION_IMPROVE_CURRENT_DRAFT,
             ACTION_SAVE_CHATBOOK,
+            ACTION_SEARCH_LIBRARY,
         )
 
         return (
@@ -186,7 +188,21 @@ class ConsoleCommandProvider(Provider):
             (
                 "Console: Open composer menu",
                 partial(run_controls.open_composer_menu, screen),
-                "Prompts, attach, save as Chatbook, image, caption, impersonate",
+                "Open composer command drawer (Alt+.): add, draft, create, roleplay, authority",
+            ),
+            (
+                "Console: Search Library…",
+                partial(
+                    run_controls.run_composer_menu_action, screen, ACTION_SEARCH_LIBRARY
+                ),
+                "Search Library notes and media for one-shot context (/library)",
+            ),
+            (
+                "Console: Generate video…",
+                partial(
+                    run_controls.run_composer_menu_action, screen, ACTION_GENERATE_VIDEO
+                ),
+                "Prepare a /generate-video command",
             ),
             (
                 "Console: Attach file…",

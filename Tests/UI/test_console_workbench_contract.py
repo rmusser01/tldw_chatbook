@@ -630,14 +630,15 @@ async def test_composer_menu_opens_current_draft_directly_in_recommended_review(
 
         await console._open_console_composer_menu()
         await pilot.pause()
-        menu = host.screen_stack[-1]
-        direct = list(menu.query("#console-composer-menu-improve-current-draft"))
-        browse = list(menu.query("#console-composer-menu-prompts"))
+        drawer = console.query_one("#console-command-drawer")
+        assert drawer.is_open is True
+        direct = list(drawer.query("#console-command-drawer-row-improve-current-draft"))
+        browse = list(drawer.query("#console-command-drawer-row-prompts"))
 
         assert len(direct) == 1
         assert str(direct[0].label) == "Improve current draft…"
         assert len(browse) == 1
-        assert str(browse[0].label) == "Browse Prompt Library…"
+        assert str(browse[0].label) == "Prompts · 0 mix-ins…"
 
         direct[0].press()
         await pilot.pause()
@@ -684,8 +685,8 @@ async def test_direct_improve_keeps_provider_recovery_when_review_is_unavailable
 
         await console._open_console_composer_menu()
         await pilot.pause()
-        host.screen_stack[-1].query_one(
-            "#console-composer-menu-improve-current-draft"
+        console.query_one("#console-command-drawer").query_one(
+            "#console-command-drawer-row-improve-current-draft"
         ).press()
         await pilot.pause()
         await pilot.pause()

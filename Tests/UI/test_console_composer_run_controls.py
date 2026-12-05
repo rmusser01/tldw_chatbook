@@ -51,9 +51,6 @@ from tldw_chatbook.UI.Console_Modules import dictation as dictation_module
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
-from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
-    ConsoleComposerMenuModal,
-)
 
 #: The terminal sizes the review verified live (G1-01): 80x24 is the smallest
 #: supported, 235x52 a full-screen MacBook.
@@ -622,26 +619,27 @@ async def test_enter_on_each_idle_composer_button_runs_its_own_action(
         await pilot.pause()
         sends = _spy_sends(console, monkeypatch)
 
-        # Menu: Enter opens the Composer actions menu, focus on its first item.
+        # Menu: Enter opens the Composer command drawer with focus on filter.
         menu = composer.query_one("#console-composer-menu", Button)
         menu.focus()
         await pilot.pause()
         await pilot.press("enter")
+        drawer = console.query_one("#console-command-drawer")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "Enter on the focused Menu did not open the Composer actions menu",
+            lambda: drawer.is_open,
+            "Enter on the focused Menu did not open the Composer command drawer",
         )
-        modal = host.screen_stack[-1]
         await pilot.pause()
-        first_item = modal.query(".console-composer-menu-item").first(Button)
-        assert modal.focused is first_item
+        filter_input = drawer.query_one("#console-command-drawer-filter")
+        assert host.focused is filter_input
+        assert drawer.highlighted_action_id is not None
         assert sends == [], "Enter on Menu went down the send path"
         await pilot.press("escape")
         await _wait_for(
             pilot,
-            lambda: host.screen_stack[-1] is console,
-            "the composer menu did not close",
+            lambda: not drawer.is_open,
+            "the composer command drawer did not close",
         )
 
         # Composer ▾ / Expand ▴ collapse controls are retired (ADR-210 Step 1).
@@ -844,15 +842,16 @@ async def test_keys_on_a_focused_button_never_edit_the_draft_or_show_its_caret(
         assert console.app.focused is menu
 
         # Space activates the focused button (and still never types).
+        drawer = console.query_one("#console-command-drawer")
         await pilot.press("space")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "Space on the focused Menu did not open the menu",
+            lambda: drawer.is_open,
+            "Space on the focused Menu did not open the drawer",
         )
         assert composer.draft_text() == "hello"
         await pilot.press("escape")
-        await pilot.pause()
+        await _wait_for(pilot, lambda: not drawer.is_open, "Esc did not close drawer")
 
         # ...on every composer button, Dictate/Voice popover trigger included.
         composer.query_one("#console-dictation-menu-trigger", Button).focus()
@@ -887,17 +886,18 @@ async def test_typing_on_a_focused_button_moves_to_the_draft_and_types_there(
         await pilot.pause()
         assert console.app.focused is menu
 
-        # Space is the button's own key: it opens the menu and types nothing.
+        # Space is the button's own key: it opens the drawer and types nothing.
+        drawer = console.query_one("#console-command-drawer")
         await pilot.press("space")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "Space on the focused Menu did not open the menu",
+            lambda: drawer.is_open,
+            "Space on the focused Menu did not open the drawer",
         )
         assert composer.draft_text() == "hello"
         await pilot.press("escape")
         await _wait_for(
-            pilot, lambda: host.screen_stack[-1] is console, "menu did not close"
+            pilot, lambda: not drawer.is_open, "drawer did not close"
         )
         menu.focus()
         await pilot.pause()
@@ -1004,15 +1004,16 @@ async def test_clicking_composer_buttons_keeps_typing_in_the_draft(
         composer.load_draft("hello")
         await pilot.pause()
 
+        drawer = console.query_one("#console-command-drawer")
         await pilot.click("#console-composer-menu")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "clicking Menu did not open the Composer actions menu",
+            lambda: drawer.is_open,
+            "clicking Menu did not open the Composer command drawer",
         )
         await pilot.press("escape")
         await _wait_for(
-            pilot, lambda: host.screen_stack[-1] is console, "menu did not close"
+            pilot, lambda: not drawer.is_open, "drawer did not close"
         )
         # Asserted, not inferred from the typing below: type-to-compose
         # would carry "ab" into the draft from a focused Menu as well.
@@ -1130,8 +1131,10 @@ async def test_palette_opens_the_composer_menu_and_its_menu_only_actions(request
 
         notices = _record_notices(console, host)
 
+        drawer = console.query_one("#console-command-drawer")
+
         async def _back_to_console() -> None:
-            while host.screen_stack[-1] is not console:
+            while host.screen_stack[-1] is not console or drawer.is_open:
                 await pilot.press("escape")
                 await pilot.pause()
 
@@ -1140,8 +1143,8 @@ async def test_palette_opens_the_composer_menu_and_its_menu_only_actions(request
         )
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "the palette did not open the Composer actions menu",
+            lambda: drawer.is_open,
+            "the palette did not open the Composer command drawer",
         )
         await _back_to_console()
 
@@ -1237,6 +1240,7 @@ async def test_palette_composer_actions_are_inert_while_setup_blocks(
                 f"palette {expected!r} opened "
                 f"{type(host.screen_stack[-1]).__name__} over the setup card"
             )
+            assert not console.query_one("#console-command-drawer").is_open
             assert chosen == [], f"palette {expected!r} ran {chosen} under setup"
 
 

@@ -1299,6 +1299,7 @@ async def test_console_prompt_command_use_original_keeps_placeholders(tmp_path):
         assert composer.draft_text() == "Hello {customer}"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_prompt_replacement_exposes_generic_undo_and_restores_exact_snapshot(
     tmp_path,
@@ -1334,8 +1335,9 @@ async def test_prompt_replacement_exposes_generic_undo_and_restores_exact_snapsh
 
         await console._open_console_composer_menu()
         await pilot.pause()
-        undo = host.screen_stack[-1].query_one(
-            f"#console-composer-menu-{ACTION_UNDO_PROMPT_IMPROVEMENT}", Button
+        drawer = console.query_one("#console-command-drawer")
+        undo = drawer.query_one(
+            f"#console-command-drawer-row-{ACTION_UNDO_PROMPT_IMPROVEMENT}"
         )
         assert str(undo.label) == "Undo Prompt change"
         undo.press()

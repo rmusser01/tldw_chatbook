@@ -1,4 +1,4 @@
-"""Orchestration for anchored Stop/Voice popovers and composer voice state."""
+"""Orchestration for anchored Stop/Voice/Overflow popovers and Command Drawer."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ from typing import Any
 from textual.css.query import NoMatches, QueryError
 from textual.widgets import Button
 
+from ...Chat.console_ephemeral import ACTION_SAVE_CHAT
 from ...Widgets.Console.console_action_popover import (
     ConsoleStatusOverflowPopover,
     ConsoleStopPopover,
     ConsoleVoicePopover,
 )
+from ...Widgets.Console.console_command_drawer import ConsoleCommandDrawer
 from ...Widgets.Console.console_composer_bar import ConsoleComposerBar
+from ...Widgets.Console.console_speech_controls import (
+    ConsoleAutoSpeakChanged,
+    ConsoleHandsFreeToggleRequested,
+)
 from ...Widgets.Console.console_status_chips import ConsoleStatusChips
 
 
@@ -56,10 +62,19 @@ def sync_stop_popover_actions(screen: Any) -> None:
     )
 
 
+def command_drawer_or_none(screen: Any) -> ConsoleCommandDrawer | None:
+    """Return `#console-command-drawer` if mounted on ``screen``, else None."""
+    try:
+        return screen.query_one("#console-command-drawer", ConsoleCommandDrawer)
+    except (NoMatches, QueryError):
+        return None
+
+
 def dismiss_action_popovers(screen: Any, *, restore_focus: bool = True) -> bool:
-    """Close any open Stop/Voice/Overflow action popover; return True if one closed."""
+    """Close any open Stop/Voice/Overflow popover or Command Drawer."""
     closed = False
     for selector, cls in (
+        ("#console-command-drawer", ConsoleCommandDrawer),
         ("#console-stop-popover", ConsoleStopPopover),
         ("#console-voice-popover", ConsoleVoicePopover),
         ("#console-status-overflow-popover", ConsoleStatusOverflowPopover),
@@ -82,12 +97,7 @@ def toggle_stop_popover(screen: Any) -> None:
         stop_pop = screen.query_one("#console-stop-popover", ConsoleStopPopover)
     except (NoMatches, QueryError):
         return
-    try:
-        voice_pop = screen.query_one("#console-voice-popover", ConsoleVoicePopover)
-        if voice_pop.is_open:
-            voice_pop.dismiss(restore_focus=False)
-    except (NoMatches, QueryError):
-        pass
+    _dismiss_sibling_popovers(screen, "#console-stop-popover")
     composer = screen._console_composer_or_none()
     if stop_pop.is_open:
         stop_pop.dismiss(restore_focus=True)
@@ -108,12 +118,7 @@ def toggle_voice_popover(screen: Any) -> None:
         voice_pop = screen.query_one("#console-voice-popover", ConsoleVoicePopover)
     except (NoMatches, QueryError):
         return
-    try:
-        stop_pop = screen.query_one("#console-stop-popover", ConsoleStopPopover)
-        if stop_pop.is_open:
-            stop_pop.dismiss(restore_focus=False)
-    except (NoMatches, QueryError):
-        pass
+    _dismiss_sibling_popovers(screen, "#console-voice-popover")
     composer = screen._console_composer_or_none()
     if voice_pop.is_open:
         voice_pop.dismiss(restore_focus=True)
@@ -136,6 +141,7 @@ def toggle_voice_popover(screen: Any) -> None:
 
 def _dismiss_sibling_popovers(screen: Any, keep_id: str) -> None:
     for selector, cls in (
+        ("#console-command-drawer", ConsoleCommandDrawer),
         ("#console-stop-popover", ConsoleStopPopover),
         ("#console-voice-popover", ConsoleVoicePopover),
         ("#console-status-overflow-popover", ConsoleStatusOverflowPopover),
@@ -148,6 +154,130 @@ def _dismiss_sibling_popovers(screen: Any, keep_id: str) -> None:
             continue
         if other.is_open:
             other.dismiss(restore_focus=False)
+
+
+def open_command_drawer(screen: Any, *, check_setup_block: bool = True) -> bool:
+    """Populate and open `#console-command-drawer` anchored above `[+ Menu]`."""
+    if check_setup_block and screen._console_setup_modal_blocking():
+        return False
+    drawer = command_drawer_or_none(screen)
+    if drawer is None:
+        return False
+    _dismiss_sibling_popovers(screen, "#console-command-drawer")
+    dismiss_popup = getattr(screen, "_dismiss_console_command_popup", None)
+    if callable(dismiss_popup):
+        dismiss_popup()
+    from . import composer_menu_entries as menu_entries
+    from . import composer_run_controls as run_controls
+
+    composer = screen._console_composer_or_none()
+    try:
+        trigger = screen.query_one("#console-composer-menu", Button)
+    except (NoMatches, QueryError):
+        trigger = composer
+    entries = menu_entries.build_composer_menu_entries(
+        **run_controls.composer_menu_state(screen)
+    )
+    drawer.open_with_entries(entries, trigger=trigger, restore_target=composer)
+    return True
+
+
+def toggle_command_drawer(screen: Any, *, check_setup_block: bool = True) -> None:
+    """Toggle `#console-command-drawer` from `[+ Menu]` or `Alt+.`."""
+    try:
+        active_screen = screen.app.screen
+    except Exception:
+        active_screen = screen
+    if active_screen is not screen:
+        return
+    if check_setup_block and screen._console_setup_modal_blocking():
+        return
+    if getattr(screen, "_console_terminal_open", False):
+        from .terminal import capturing_viewport
+
+        if capturing_viewport(screen) is not None:
+            return
+    drawer = command_drawer_or_none(screen)
+    if drawer is None:
+        return
+    if drawer.is_open:
+        drawer.dismiss(restore_focus=True)
+        return
+    open_command_drawer(screen, check_setup_block=check_setup_block)
+
+
+def handle_composer_menu_choice(screen: Any, action_id: str | None) -> None:
+    """Route an activated drawer or legacy composer-menu action id."""
+    if not action_id:
+        return
+    from . import composer_menu_entries as menu_entries
+    if action_id == menu_entries.ACTION_BUDDY:
+        from ..Navigation.buddy_management import open_buddy_management
+
+        open_buddy_management(screen.app)
+        return
+    if action_id == ACTION_SAVE_CHAT:
+        screen._session._dispatch_promote_console_temporary_session()
+        return
+    if action_id == menu_entries.ACTION_LIBRARY_ACCESS:
+        screen._library_policy.open_access()
+        return
+    if action_id == menu_entries.ACTION_PROMPTS:
+        screen._open_console_prompts_modal()
+        return
+    if action_id == menu_entries.ACTION_IMPROVE_CURRENT_DRAFT:
+        screen._open_console_prompts_modal(initial_mode="improve")
+        return
+    if action_id == menu_entries.ACTION_SAVE_PROMPT_DRAFT:
+        screen.action_save_console_prompt_draft()
+        return
+    if action_id == menu_entries.ACTION_UNDO_PROMPT_IMPROVEMENT:
+        screen._undo_console_prompt_improvement()
+        return
+    if action_id == menu_entries.ACTION_ATTACH_CONTEXT:
+        screen.run_worker(screen._handle_console_attach_context(), exclusive=False)
+        return
+    if action_id == menu_entries.ACTION_PASTE_IMAGE:
+        screen.action_paste_clipboard_image()
+        return
+    if action_id == menu_entries.ACTION_SEARCH_LIBRARY:
+        screen._open_console_library_search()
+        return
+    if action_id == menu_entries.ACTION_SAVE_CHATBOOK:
+        screen._save_console_chatbook_from_visible_action()
+        return
+    if action_id == menu_entries.ACTION_DICTATE:
+        screen._dictation._handle_console_dictation_button()
+        return
+    if action_id == menu_entries.ACTION_TOGGLE_AUTO_SPEAK:
+        composer = screen._console_composer_or_none()
+        enabled = bool(getattr(composer, "_auto_speak_enabled", False))
+        screen.on_console_auto_speak_changed(ConsoleAutoSpeakChanged(not enabled))
+        return
+    if action_id == menu_entries.ACTION_TOGGLE_HANDS_FREE:
+        composer = screen._console_composer_or_none()
+        active = bool(getattr(composer, "_hands_free_active", False))
+        screen.on_console_hands_free_toggle_requested(
+            ConsoleHandsFreeToggleRequested(not active)
+        )
+        return
+    if action_id == menu_entries.ACTION_GENERATE_IMAGE:
+        screen.run_worker(screen._open_console_generate_image_modal(), exclusive=False)
+        return
+    if action_id == menu_entries.ACTION_GENERATE_CAPTION:
+        screen._insert_console_caption_prompt()
+        return
+    if action_id == menu_entries.ACTION_GENERATE_VIDEO:
+        screen._append_to_console_draft("/generate-video ")
+        screen._sync_console_workbench_actions_from_draft()
+        screen._focus_console_composer_if_needed(force=True)
+        return
+    if action_id == menu_entries.ACTION_IMPERSONATE:
+        screen.run_worker(
+            screen._run_console_impersonate(),
+            exclusive=True,
+            group="console-impersonate",
+        )
 
 
 def toggle_status_overflow_popover(screen: Any) -> None:
@@ -195,11 +325,12 @@ def handle_overflow_flag_selected(screen: Any, segment_name: str) -> None:
 
 
 def handle_popover_outside_mouse_down(screen: Any, target: Any) -> None:
-    """Dismiss an open action popover on outside mouse click (leaving trigger toggle intact)."""
+    """Dismiss open action popovers or command drawer on outside click."""
     pairs = (
         ("#console-stop-popover", ConsoleStopPopover, "console-stop-menu-trigger"),
         ("#console-voice-popover", ConsoleVoicePopover, "console-dictation-menu-trigger"),
         ("#console-status-overflow-popover", ConsoleStatusOverflowPopover, "console-status-text"),
+        ("#console-command-drawer", ConsoleCommandDrawer, "console-composer-menu"),
     )
     for selector, cls, trigger_id in pairs:
         try:
@@ -213,7 +344,14 @@ def handle_popover_outside_mouse_down(screen: Any, target: Any) -> None:
                 continue
             if screen._is_descendant_or_self(target, popover):
                 continue
-        popover.dismiss(restore_focus=False)
+        if cls is ConsoleCommandDrawer:
+            focused = getattr(screen, "focused", None)
+            restore_focus = focused is None or screen._is_descendant_or_self(
+                focused, popover
+            )
+            popover.dismiss(restore_focus=restore_focus)
+        else:
+            popover.dismiss(restore_focus=False)
 
 
 def sync_composer_voice_options(

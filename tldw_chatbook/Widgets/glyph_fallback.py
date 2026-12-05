@@ -51,6 +51,7 @@ ASCII_GLYPH_FALLBACKS: dict[str, str] = {
     "▸": ">",  # collapsed / active / collapse-right
     "◂": "<",  # collapse-left
     "▾": "v",  # expanded
+    "▼": "v",  # overflow / more below
     "▴": "^",  # expand-up toggle
     "◀": "<",  # scroll-left arrow
     "▶": ">",  # scroll-right arrow

@@ -46,10 +46,6 @@ from ...Utils.input_validation import escape_markup
 from ...Widgets.Console import console_composer_bar as composer_module
 from ...Widgets.Console import console_speech_controls as speech_module
 from ...Widgets.Console.console_composer_bar import ConsoleComposerBar
-from ...Widgets.Console.console_composer_menu_modal import (
-    ACTION_IMPROVE_CURRENT_DRAFT,
-    build_composer_menu_entries,
-)
 from ...Widgets.Console.console_transcript import ConsoleTranscript
 from .focus_ring import workbench_restore_target
 
@@ -84,7 +80,7 @@ ATTACHMENT_BLOCK_SWITCH_ID = "console-attachment-block-switch-model"
 
 #: Why a menu action that the Composer menu would not even list is refused.
 _MENU_ACTION_ABSENT_COPY = {
-    ACTION_IMPROVE_CURRENT_DRAFT: (
+    "improve-current-draft": (
         "Write a draft first — Improve works on the unsent message."
     ),
 }
@@ -868,6 +864,8 @@ def run_composer_menu_action(screen: Any, action_id: str) -> None:
 
     if screen._console_setup_modal_blocking():
         return
+    from .composer_menu_entries import build_composer_menu_entries
+
     entries = {
         entry.action_id: entry
         for entry in build_composer_menu_entries(**composer_menu_state(screen))

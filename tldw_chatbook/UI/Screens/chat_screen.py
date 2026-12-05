@@ -433,7 +433,7 @@ from ...Chat.provider_test_evidence import (
     ProviderProbeResult,
     shared_connection_evidence,
 )
-from ...Chat.console_ephemeral import ACTION_SAVE_CHAT, blocked_reason
+from ...Chat.console_ephemeral import blocked_reason
 from ...Chat.console_live_work import (
     ACP_READINESS_ROW_ID,
     PENDING_LAUNCH_CARD_ID,
@@ -553,6 +553,7 @@ from ...Widgets.Chat_Widgets.watchlists_operation_card import (
 from ...Widgets.Console import (
     ConsoleBoundedSection,
     ConsoleCitationSourcesModal,
+    ConsoleCommandDrawer,
     ConsoleComposerBar,
     ConsoleComposerUndoHistory,
     ConsoleDraftStash,
@@ -677,23 +678,6 @@ from ...Widgets.Console.console_retrieval_scope_row import (
 from ...Widgets.Console.console_character_picker_modal import (
     ConsoleCharacterChoice,
     ConsoleCharacterPickerModal,
-)
-from ...Widgets.Console.console_composer_menu_modal import (
-    ACTION_DICTATE,
-    ACTION_GENERATE_CAPTION,
-    ACTION_GENERATE_IMAGE,
-    ACTION_ATTACH_CONTEXT,
-    ACTION_IMPERSONATE,
-    ACTION_BUDDY,
-    ACTION_IMPROVE_CURRENT_DRAFT,
-    ACTION_LIBRARY_ACCESS,
-    ACTION_PROMPTS,
-    ACTION_SAVE_PROMPT_DRAFT,
-    ACTION_SAVE_CHATBOOK,
-    ACTION_TOGGLE_AUTO_SPEAK,
-    ACTION_TOGGLE_HANDS_FREE,
-    ACTION_UNDO_PROMPT_IMPROVEMENT,
-    ConsoleComposerMenuModal,
 )
 from ...Widgets.glyph_fallback import resolve_glyph_text
 from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
@@ -962,6 +946,7 @@ CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
     ),
     ("console-stop-popover",),
     ("console-voice-popover",),
+    ("console-command-drawer",),
 )
 #: Map every Console region/strip root back to its owning F6 pane id so
 #: F6/Shift+F6 advances from the current reading-order region cleanly.
@@ -1688,6 +1673,8 @@ class ChatScreen(BaseAppScreen):
         # the alt chord like its sibling.
         Binding("alt+c", "toggle_console_context_rail", "Context", show=True),
         Binding("alt+d", "toggle_console_deck_tray", "Deck tray", show=False),
+        Binding("alt+full_stop", "toggle_console_command_drawer", "Menu", show=False),
+        Binding("alt+.", "toggle_console_command_drawer", "Menu", show=False),
         Binding("alt+v", "paste_clipboard_image", "Paste image", show=True),
         # ctrl+shift+h, not alt+h: on macOS terminals "alt" is the Option
         # key, which types a composed character (˙) unless the profile
@@ -1734,6 +1721,7 @@ class ChatScreen(BaseAppScreen):
         Binding("alt+9", "jump_console_tab(9)", "Tab 9", show=False),
     ]
     action_open_code_review_reports = wiring.open_code_review_reports  # u
+    action_toggle_console_command_drawer = action_popovers.toggle_command_drawer
 
     def check_action(
         self,
@@ -4848,6 +4836,7 @@ class ChatScreen(BaseAppScreen):
 
         if self._console_setup_modal_blocking() or self._console_decision_blocking():
             return
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         store = self._console_chat_store
         runtime = self._console_runtime()
         receipt_service = runtime.activity_receipts
@@ -5084,6 +5073,7 @@ class ChatScreen(BaseAppScreen):
         """Open Switch model (Alt+M, ``/model [query]``) with Find set to ``query``."""
         from ..Console_Modules.model_switcher import open_model_switcher
 
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         await open_model_switcher(self, query)
 
     def on_console_workspace_details_tray_default_persona_requested(
@@ -5728,6 +5718,7 @@ class ChatScreen(BaseAppScreen):
         """
         if self._console_setup_modal_blocking():
             return
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         self.run_worker(self._open_console_settings(), exclusive=False)
 
     def action_compact_console_context(self) -> None:
@@ -5950,6 +5941,7 @@ class ChatScreen(BaseAppScreen):
 
     def action_open_console_workspace_switcher(self) -> None:
         """Open the workspace switcher (Alt+W / command palette, TASK-722)."""
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         self._workspace._open_console_workspace_switcher()
 
     @on(Button.Pressed, "#console-new-workspace")
@@ -9647,11 +9639,16 @@ class ChatScreen(BaseAppScreen):
     _console_impersonate_last: dict[str, str]
 
     async def _open_console_composer_menu(self) -> None:
-        """Open the composer overflow menu (task-1680)."""
-        self.app.push_screen(
-            ConsoleComposerMenuModal(**run_controls.composer_menu_state(self)),
-            callback=self._handle_console_composer_menu_choice,
-        )
+        """Open the anchored composer command drawer (ADR-375 Task 9)."""
+        action_popovers.open_command_drawer(self)
+
+    @on(ConsoleCommandDrawer.ActionSelected)
+    def _console_command_drawer_action_selected(
+        self, event: ConsoleCommandDrawer.ActionSelected
+    ) -> None:
+        """Dispatch an action selected in `#console-command-drawer`."""
+        event.stop()
+        self._handle_console_composer_menu_choice(event.action_id)
 
     def _console_pending_attachment_kind(self) -> str:
         """Classify the active session's staged attachment.
@@ -9683,72 +9680,8 @@ class ChatScreen(BaseAppScreen):
         return "other"
 
     def _handle_console_composer_menu_choice(self, action_id: str | None) -> None:
-        """Route the chosen menu action (task-1680)."""
-        if not action_id:
-            return
-        if action_id == ACTION_BUDDY:
-            from ..Navigation.buddy_management import open_buddy_management
-
-            open_buddy_management(self.app)
-            return
-        if action_id == ACTION_SAVE_CHAT:
-            self._session._dispatch_promote_console_temporary_session()
-            return
-        if action_id == ACTION_LIBRARY_ACCESS:
-            # TASK-35160 follow-up: the status line's Library policy readout
-            # moved into the composer menu; this opens the SAME editor its
-            # segment click used to open.
-            self._library_policy.open_access()
-            return
-        if action_id == ACTION_PROMPTS:
-            self._open_console_prompts_modal()
-            return
-        if action_id == ACTION_IMPROVE_CURRENT_DRAFT:
-            self._open_console_prompts_modal(initial_mode="improve")
-            return
-        if action_id == ACTION_SAVE_PROMPT_DRAFT:
-            self.action_save_console_prompt_draft()
-            return
-        if action_id == ACTION_UNDO_PROMPT_IMPROVEMENT:
-            self._undo_console_prompt_improvement()
-            return
-        # Attach and Save Chatbook moved out of the width-bounded action row
-        # into this menu. Both route to the SAME handlers their buttons used,
-        # so the menu is a second entry point rather than a second
-        # implementation -- including Save Chatbook's temporary-chat block,
-        # which `build_composer_menu_entries` already applied by disabling
-        # the row before it could be chosen.
-        if action_id == ACTION_ATTACH_CONTEXT:
-            self.run_worker(self._handle_console_attach_context(), exclusive=False)
-            return
-        if action_id == ACTION_SAVE_CHATBOOK:
-            self._save_console_chatbook_from_visible_action()
-            return
-        if action_id == ACTION_DICTATE:
-            self._dictation._handle_console_dictation_button()
-            return
-        if action_id == ACTION_TOGGLE_AUTO_SPEAK:
-            composer = self._console_composer_or_none()
-            enabled = bool(getattr(composer, "_auto_speak_enabled", False))
-            self.on_console_auto_speak_changed(ConsoleAutoSpeakChanged(not enabled))
-            return
-        if action_id == ACTION_TOGGLE_HANDS_FREE:
-            composer = self._console_composer_or_none()
-            active = bool(getattr(composer, "_hands_free_active", False))
-            self.on_console_hands_free_toggle_requested(
-                ConsoleHandsFreeToggleRequested(not active)
-            )
-            return
-        if action_id == ACTION_GENERATE_IMAGE:
-            self.run_worker(self._open_console_generate_image_modal(), exclusive=False)
-        elif action_id == ACTION_GENERATE_CAPTION:
-            self._insert_console_caption_prompt()
-        elif action_id == ACTION_IMPERSONATE:
-            self.run_worker(
-                self._run_console_impersonate(),
-                exclusive=True,
-                group="console-impersonate",
-            )
+        """Route the chosen composer action via shared drawer orchestration."""
+        action_popovers.handle_composer_menu_choice(self, action_id)
 
     def _undo_console_prompt_improvement(self) -> bool:
         """Restore the exact pre-improvement draft and persist it for this tab."""
@@ -14898,6 +14831,7 @@ class ChatScreen(BaseAppScreen):
             if status_chips_position != STATUS_CHIPS_POSITION_ABOVE:
                 yield status_chips
             yield ConsoleCommandPopup()
+            yield ConsoleCommandDrawer(id="console-command-drawer")
             yield ConsoleStopPopover(id="console-stop-popover")
             yield ConsoleVoicePopover(id="console-voice-popover")
             yield ConsoleStatusOverflowPopover(id="console-status-overflow-popover")
@@ -21002,6 +20936,9 @@ class ChatScreen(BaseAppScreen):
         popup = self._console_command_popup_or_none()
         if popup is not None and popup.is_open:
             popup.reposition()
+        drawer = action_popovers.command_drawer_or_none(self)
+        if drawer is not None and drawer.is_open:
+            drawer.reposition()
         # A taller/shorter terminal changes the rail body's measured height
         # and with it the conversation browser's adaptive visible-row cap;
         # re-sync so the Chats list re-fills its share of the new space.
@@ -22548,6 +22485,7 @@ class ChatScreen(BaseAppScreen):
         popup = self._console_command_popup_or_none()
         if popup is not None and popup.is_open:
             popup.hide()
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950
         self._console_discovery_rearm_pending = True
@@ -24017,7 +23955,7 @@ class ChatScreen(BaseAppScreen):
 
         if button_id == "console-composer-menu":
             event.stop()
-            await self._open_console_composer_menu()
+            action_popovers.toggle_command_drawer(self, check_setup_block=False)
             return
         if button_id == "console-prompt-improvement-undo":
             event.stop()

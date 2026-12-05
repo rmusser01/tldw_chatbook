@@ -33,7 +33,6 @@ from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
 from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
     ACTION_LIBRARY_ACCESS,
-    ConsoleComposerMenuModal,
     build_composer_menu_entries,
 )
 from tldw_chatbook.Widgets.Console.console_library_access_modal import (
@@ -422,9 +421,15 @@ async def test_one_click_on_the_composer_menus_library_access_opens_the_dialog()
 
         await pilot.click("#console-composer-menu")
         await _settle(pilot, rounds=4)
-        assert isinstance(host.screen_stack[-1], ConsoleComposerMenuModal)
+        drawer = console.query_one("#console-command-drawer")
+        assert drawer.is_open is True
 
-        await pilot.click(f"#console-composer-menu-{ACTION_LIBRARY_ACCESS}")
+        library_row = drawer.query_one(
+            f"#console-command-drawer-row-{ACTION_LIBRARY_ACCESS}"
+        )
+        library_row.scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click(f"#console-command-drawer-row-{ACTION_LIBRARY_ACCESS}")
         await _settle(pilot, rounds=4)
 
         dialogs = _dialogs_over(host, console)
