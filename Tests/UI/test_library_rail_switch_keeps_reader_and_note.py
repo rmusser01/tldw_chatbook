@@ -1674,8 +1674,8 @@ async def test_a_key_during_a_loading_first_media_page_ends_the_entry(
     """TASK-43527: the wait for a loading page ends when the user takes over.
 
     Where the page's result then puts focus is not this test's subject
-    (TASK-43528). A key that leaves focus nowhere is followed, on a late
-    page with no row, by the same landing as a visit left alone.
+    (TASK-43528). The next test pins the landing that follows a key on a
+    page with no row.
     """
     app = _build_test_app()
     _seed_conversations(
@@ -1715,6 +1715,60 @@ async def test_a_key_during_a_loading_first_media_page_ends_the_entry(
             message="The released page never showed its rows.",
         )
         assert not screen._library_pending_list_entry_focus
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["empty", "failed"])
+async def test_a_key_that_leaves_focus_nowhere_is_followed_by_the_late_landing(
+    page, monkeypatch
+):
+    """TASK-43527 review pass 5: a page with no row lands where nothing is focused.
+
+    A key during the load ends the entry. When it leaves focus nowhere (Down
+    with nothing focused), a page that then settles empty or failed still
+    lands its recovery control, as a visit left alone does: the page result's
+    follow-up arms the entry again because nothing holds focus, whatever
+    ended the entry.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app,
+        _two_conversations(),
+        notes=_two_notes(),
+        media=[] if page == "empty" else _two_media_items(),
+    )
+    host = LibraryProductionCSSHarness(app)
+    recovery = _SLOW_FIRST_PAGE_LANDING[page]
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        release_page, loading_attempts = _hold_the_first_media_page(
+            monkeypatch, screen, page
+        )
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(loading_attempts),
+                message="No entry attempt saw the canvas settled and loading.",
+            )
+            assert screen.focused is None, repr(screen.focused)
+            await pilot.press("down")
+            await pilot.pause()
+            assert not screen._library_pending_list_entry_focus
+            assert screen.focused is None, repr(screen.focused)
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == recovery
+            and screen.focused in screen.focus_chain,
+            message=lambda: f"{recovery}: focus on {screen.focused!r}",
+        )
+        await pilot.pause(0.5)  # a late restore or repaint would show here
+        assert getattr(screen.focused, "id", None) == recovery, repr(screen.focused)
+        assert not screen._library_pending_list_entry_focus
+        assert screen._library_notes_programmatic_focus_target is None
 
 
 @pytest.mark.asyncio
