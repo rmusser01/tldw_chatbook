@@ -297,6 +297,7 @@ _SPLIT_SHEET_OWNERS = {
         "WatchlistsCollectionsScreen",
         "DestinationHarness",
     ),
+    "screen_feature_writing.tcss": ("WritingScreen", "DestinationHarness"),
     # Roleplay frame B1: NO owner exempts a harness from this sheet.
     # PersonasScreen does not load it (TldwCli._SCREEN_OWNED_ROUTE_CSS does,
     # on navigation), so naming it would exempt exactly the bundle-only

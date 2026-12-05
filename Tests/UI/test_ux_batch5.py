@@ -57,10 +57,12 @@ async def test_recovery_callout_shows_when_service_unavailable() -> None:
 
 
 # UX-046 -----------------------------------------------------------------
-def test_writing_window_has_vertical_override_in_bundle() -> None:
-    bundle = CSS_BUNDLE.read_text()
-    assert "#writing-window" in bundle
-    assert "layout: vertical" in bundle.split("#writing-window", 1)[1][:200]
+def test_writing_screen_lazy_sheet_defines_root_layout() -> None:
+    writing_sheet = (CSS_BUNDLE.parent / "screen_feature_writing.tcss").read_text()
+    assert "#writing-root" in writing_sheet
+    snippet = writing_sheet.split("#writing-root", 1)[1][:200]
+    assert "height: 1fr" in snippet or "height: $ds-height-fill" in snippet
+    assert "#writing-window" not in CSS_BUNDLE.read_text()
 
 
 # UX-054 -----------------------------------------------------------------

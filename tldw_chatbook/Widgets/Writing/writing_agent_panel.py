@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.text import Text
 from textual import on
@@ -14,9 +14,10 @@ from textual.css.query import NoMatches
 from textual.message import Message
 from textual.widgets import Button, Input, Static
 
-from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
-    WritingChatTurn,
-)
+if TYPE_CHECKING:
+    from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
+        WritingChatTurn,
+    )
 
 
 class WritingAgentPanel(Vertical):
@@ -34,58 +35,6 @@ class WritingAgentPanel(Vertical):
     BINDINGS = [
         Binding("escape", "return_to_editor", "Back to editor", show=False),
     ]
-
-    DEFAULT_CSS = """
-    WritingAgentPanel {
-        height: 1fr;
-    }
-
-    WritingAgentPanel #writing-agent-provider {
-        height: auto;
-        text-style: bold;
-    }
-
-    WritingAgentPanel #writing-agent-notice {
-        height: auto;
-        color: $warning;
-        display: none;
-    }
-
-    WritingAgentPanel #writing-agent-transcript {
-        height: 1fr;
-        min-height: 1;
-    }
-
-    WritingAgentPanel #writing-agent-transcript-body {
-        height: auto;
-        width: 100%;
-    }
-
-    WritingAgentPanel #writing-agent-actions {
-        height: auto;
-        width: 100%;
-    }
-
-    WritingAgentPanel .writing-agent-actions-row {
-        height: auto;
-        width: 100%;
-    }
-
-    WritingAgentPanel #writing-agent-actions Button {
-        width: auto;
-        min-width: 5;
-        height: 1;
-        min-height: 1;
-        border: none;
-        padding: 0 1;
-        margin-right: 1;
-    }
-
-    WritingAgentPanel #writing-agent-composer {
-        width: 100%;
-        height: 3;
-    }
-    """
 
     class PromptSubmitted(Message):
         """Emitted when the user submits a non-empty prompt from the composer."""
@@ -112,6 +61,7 @@ class WritingAgentPanel(Vertical):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self.add_class("writing-agent-panel")
         self._provider_label: str = "Writing Assistant"
         self._block_reason: str | None = None
         self._turns: list[WritingChatTurn] = []
@@ -256,6 +206,10 @@ class WritingAgentPanel(Vertical):
         else:
             self._stream_error = None
             if streamed:
+                from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
+                    WritingChatTurn,
+                )
+
                 self._turns.append(WritingChatTurn(role="assistant", content=streamed))
                 self._last_assistant_reply = streamed
         self._sync_copy_button()
@@ -279,6 +233,10 @@ class WritingAgentPanel(Vertical):
             return
         event.input.value = ""
         self._stream_error = None
+        from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
+            WritingChatTurn,
+        )
+
         self._turns.append(WritingChatTurn(role="user", content=prompt))
         self._render_transcript()
         self.post_message(self.PromptSubmitted(prompt))
