@@ -12,15 +12,13 @@ a 2.4 MB snapshot), while ordinary flat text remains literal.
 
 from __future__ import annotations
 
-import hashlib
 import hmac
-import json
 import re
 import secrets
 from bisect import bisect_right
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from rich.cells import cell_len, split_graphemes
@@ -69,6 +67,42 @@ from ...UI.Console_Modules.composer_dispatch_gate import (
     apply_composer_action_state,
     compute_inline_advisory_caps,
 )
+from ...UI.Console_Modules.draft_controller import (
+    ComposerDraftSegmentSnapshot,
+    ComposerDraftSnapshot,
+    ComposerModelProjection,
+    ComposerTransactionCheckpoint,
+    ComposerTransactionValidationError,
+    ConsoleComposerUndoHistory,
+    ConsoleDraftStash,
+    ConsoleRawDraft,  # noqa: F401 -- canonical re-export
+    DraftSelection,
+    DraftSegmentOrigin,  # noqa: F401 -- canonical re-export
+    _CollapseState,  # noqa: F401 -- canonical re-export
+    _DraftHistorySnapshot,
+    _DraftSegment,
+    _HistoryStack,
+    _PLACEHOLDER_CANDIDATE_PATTERN,  # noqa: F401 -- canonical re-export
+    _PLACEHOLDER_MAC_DOMAIN,  # noqa: F401 -- canonical re-export
+    _PLACEHOLDER_PATTERN,  # noqa: F401 -- canonical re-export
+    _PLACEHOLDER_PREFIX,  # noqa: F401 -- canonical re-export
+    _PROJECTION_FINGERPRINT_DOMAIN,  # noqa: F401 -- canonical re-export
+    _SNAPSHOT_FINGERPRINT_DOMAIN,  # noqa: F401 -- canonical re-export
+    _VALID_COLLAPSE_STATES,
+    _VALID_DRAFT_ORIGINS,
+    _projection_fingerprint,  # noqa: F401 -- canonical re-export
+    _snapshot_fingerprint,
+    build_placeholder_token as _build_placeholder_token,
+    classify_console_raw_draft,  # noqa: F401 -- canonical re-export
+    placeholder_nonce_id as _shared_placeholder_nonce_id,
+    project_snapshot_with_secret as _project_snapshot_with_secret,
+    snapshot_generated_boundaries_are_owned as _snapshot_generated_boundaries_are_owned_impl,
+    snapshot_segment_is_paste_block as _snapshot_segment_is_paste_block_impl,
+    unescape_console_raw_chat_stash,  # noqa: F401 -- canonical re-export
+    validate_apply_parts as _validate_apply_parts_impl,
+    validate_request_nonce as _validate_request_nonce_impl,
+    validate_snapshot_shape as _validate_snapshot_shape_impl,
+)
 
 # TASK-22504: the dictation STATE_* constants are loaded on first voice
 # use (this widget rides the Chat first-paint leg and `console_voice_input`
@@ -108,22 +142,8 @@ from ...config import (
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 from ...Widgets.glyph_fallback import resolve_chrome_glyphs, resolve_glyph, resolve_glyph_text
 
-_CollapseState = Literal["literal", "collapsed", "confirm", "expanded"]
 _DictationState = Literal["idle", "starting", "recording", "transcribing"]
 _DraftStyleRange = tuple[int, int, str]
-DraftSegmentOrigin = Literal["literal", "paste", "inline_file"]
-DraftSelection = tuple[int, int] | Literal["all"] | None
-
-_VALID_COLLAPSE_STATES = frozenset({"literal", "collapsed", "confirm", "expanded"})
-_VALID_DRAFT_ORIGINS = frozenset({"literal", "paste", "inline_file"})
-_SNAPSHOT_FINGERPRINT_DOMAIN = b"tldw.console.composer.snapshot.v1\0"
-_PROJECTION_FINGERPRINT_DOMAIN = b"tldw.console.composer.projection.v1\0"
-_PLACEHOLDER_MAC_DOMAIN = b"tldw.console.composer.placeholder.v1\0"
-_PLACEHOLDER_PREFIX = "[[TLDW_PROTECTED:"
-_PLACEHOLDER_PATTERN = re.compile(
-    r"\[\[TLDW_PROTECTED:([0-9a-f]{20}):(\d+):([0-9a-f]{24})\]\]"
-)
-_PLACEHOLDER_CANDIDATE_PATTERN = re.compile(r"\[\[TLDW_PROTECTED:[^\]]*\]\]")
 
 #: Chunk boundary regex mirroring `textwrap.TextWrapper.wordsep_simple_re`
 #: (the pattern used whenever `break_on_hyphens=False`, which every wrap call
@@ -167,217 +187,6 @@ def _is_modified_chord(key: str) -> bool:
         arrives, and treating it as a chord would break typing.
     """
     return any(prefix in key for prefix in _CHORD_MODIFIER_PREFIXES)
-
-
-class ComposerTransactionValidationError(ValueError):
-    """Raised when a composer improvement transaction fails closed."""
-
-
-@dataclass(frozen=True)
-class ComposerDraftSegmentSnapshot:
-    """Deeply immutable public representation of one composer segment."""
-
-    text: str
-    origin: DraftSegmentOrigin
-    collapse_state: _CollapseState
-    label: str | None
-    generated_boundary: bool = False
-    paste_block: bool = False
-
-
-@dataclass(frozen=True)
-class ComposerDraftSnapshot:
-    """Exact immutable composer state captured for one improvement request."""
-
-    segments: tuple[ComposerDraftSegmentSnapshot, ...]
-    cursor_index: int
-    selection: DraftSelection
-    edit_serial: int
-    generation: int
-    fingerprint: str
-
-
-@dataclass(frozen=True)
-class ComposerModelProjection:
-    """Provider-safe text plus opaque inline-file placeholder metadata."""
-
-    text: str
-    placeholder_nonce: str
-    placeholder_ids: tuple[str, ...]
-    fingerprint: str
-
-
-def _snapshot_fingerprint(
-    *,
-    segments: tuple[ComposerDraftSegmentSnapshot, ...],
-    cursor_index: int,
-    selection: DraftSelection,
-    edit_serial: int,
-    generation: int,
-) -> str:
-    """Return a deterministic, domain-separated digest of exact draft state."""
-    payload = {
-        "cursor_index": cursor_index,
-        "edit_serial": edit_serial,
-        "generation": generation,
-        "segments": [
-            {
-                "collapse_state": segment.collapse_state,
-                "label": segment.label,
-                "origin": segment.origin,
-                "generated_boundary": segment.generated_boundary,
-                "paste_block": segment.paste_block,
-                "text": segment.text,
-            }
-            for segment in segments
-        ],
-        "selection": list(selection) if isinstance(selection, tuple) else selection,
-    }
-    encoded = json.dumps(
-        payload,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-    return hashlib.sha256(_SNAPSHOT_FINGERPRINT_DOMAIN + encoded).hexdigest()
-
-
-def _projection_fingerprint(
-    text: str, placeholder_nonce: str, placeholder_ids: tuple[str, ...]
-) -> str:
-    """Return a deterministic, domain-separated digest of a model projection."""
-    payload = json.dumps(
-        {
-            "placeholder_ids": list(placeholder_ids),
-            "placeholder_nonce": placeholder_nonce,
-            "text": text,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-    return hashlib.sha256(_PROJECTION_FINGERPRINT_DOMAIN + payload).hexdigest()
-
-
-@dataclass
-class _DraftSegment:
-    """Private composer segment with canonical payload and display state."""
-
-    text: str
-    origin: DraftSegmentOrigin = "literal"
-    collapse_state: _CollapseState = "literal"
-    label: str | None = None
-    generated_boundary: bool = False
-    paste_block: bool = False
-
-
-@dataclass
-class ConsoleDraftStash:
-    """A revision-pinned draft captured synchronously for send admission.
-
-    The snapshot is intentionally non-destructive.  ``edit_serial`` and
-    ``generation`` identify the accepted revision while ``segments`` preserve
-    paste provenance if a caller still needs the legacy restore path.
-    """
-
-    segments: list[_DraftSegment]
-    text: str
-    has_paste: bool
-    raw_cli_prefix_typed: bool = False
-    edit_serial: int = 0
-    generation: int = 0
-    #: The dispatched form of an escaped ``\! `` chat draft: the composer
-    #: shows ``text`` behind one backslash (TASK-33620.15.2).
-    escape_removed: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class ConsoleRawDraft:
-    """Pure classification of one captured Console draft."""
-
-    kind: Literal["chat", "escaped_chat", "raw"]
-    text: str
-
-
-def classify_console_raw_draft(stash: ConsoleDraftStash) -> ConsoleRawDraft:
-    """Classify a captured draft without deriving trust from its text."""
-    if stash.text.startswith(r"\! "):
-        return ConsoleRawDraft("escaped_chat", stash.text[1:])
-    if stash.raw_cli_prefix_typed and stash.text.startswith("! "):
-        return ConsoleRawDraft("raw", stash.text[2:])
-    return ConsoleRawDraft("chat", stash.text)
-
-
-def unescape_console_raw_chat_stash(stash: ConsoleDraftStash) -> ConsoleDraftStash:
-    """Remove one raw-chat escape while preserving segment provenance."""
-    if not stash.text.startswith(r"\! "):
-        return stash
-    escaped_text = stash.text[1:]
-    segments = [replace(segment) for segment in stash.segments]
-    if not segments and escaped_text:
-        segments = [_DraftSegment(escaped_text)]
-    for index, segment in enumerate(segments):
-        if segment.text:
-            if segment.text.startswith("\\"):
-                segments[index] = replace(segment, text=segment.text[1:])
-            break
-    return replace(
-        stash,
-        segments=segments,
-        text=escaped_text,
-        raw_cli_prefix_typed=False,
-        escape_removed=True,
-    )
-
-
-@dataclass(frozen=True)
-class _DraftHistorySnapshot:
-    """Undo/redo entry with bounded structured state and flat compatibility."""
-
-    text: str
-    cursor_index: int
-    segments: tuple[ComposerDraftSegmentSnapshot, ...] | None = field(
-        default=None,
-        repr=False,
-    )
-
-
-class _HistoryStack(list[_DraftHistorySnapshot]):
-    """List-compatible exported stack carrying the current structured draft."""
-
-    def __init__(
-        self,
-        entries: list[_DraftHistorySnapshot],
-        *,
-        current_text: str | None = None,
-        current_segments: tuple[ComposerDraftSegmentSnapshot, ...] | None = None,
-        current_cursor: int | None = None,
-    ) -> None:
-        super().__init__(entries)
-        self.current_text = current_text
-        self.current_segments = current_segments
-        self.current_cursor = current_cursor
-
-
-#: Public alias for the (undo stack, redo stack) pair `export_undo_history`
-#: returns and `restore_undo_history` accepts (TASK-1281 N2) -- lets a
-#: caller like `ChatScreen` type its own per-session history map without
-#: reaching for the private `_DraftHistorySnapshot` name or falling back to
-#: `Any`.
-ConsoleComposerUndoHistory = tuple[
-    list[_DraftHistorySnapshot], list[_DraftHistorySnapshot]
-]
-
-
-@dataclass(frozen=True)
-class ComposerTransactionCheckpoint:
-    """Opaque rollback state for one coordinated composer mutation."""
-
-    draft: ComposerDraftSnapshot = field(repr=False)
-    undo_stack: tuple[_DraftHistorySnapshot, ...] = field(repr=False)
-    redo_stack: tuple[_DraftHistorySnapshot, ...] = field(repr=False)
-    improvement_undo: ComposerDraftSnapshot | None = field(repr=False)
-    coalescing_active: bool = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -1583,124 +1392,7 @@ class ConsoleComposerBar(Horizontal):
     @staticmethod
     def _validate_snapshot_shape(snapshot: ComposerDraftSnapshot) -> None:
         """Validate a public snapshot and its deterministic fingerprint."""
-        if not isinstance(snapshot, ComposerDraftSnapshot):
-            raise ComposerTransactionValidationError(
-                "Composer snapshot has an unsupported shape."
-            )
-        if type(snapshot.segments) is not tuple:
-            raise ComposerTransactionValidationError(
-                "Composer snapshot segments must be an immutable tuple."
-            )
-        for segment in snapshot.segments:
-            if not isinstance(segment, ComposerDraftSegmentSnapshot):
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot contains an unsupported segment."
-                )
-            if not isinstance(segment.text, str) or not segment.text:
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot segment text must be a non-empty string."
-                )
-            if (
-                not isinstance(segment.origin, str)
-                or segment.origin not in _VALID_DRAFT_ORIGINS
-            ):
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot segment origin is invalid."
-                )
-            if (
-                not isinstance(segment.collapse_state, str)
-                or segment.collapse_state not in _VALID_COLLAPSE_STATES
-            ):
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot collapse state is invalid."
-                )
-            if segment.label is not None and not isinstance(segment.label, str):
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot segment label is invalid."
-                )
-            if type(segment.generated_boundary) is not bool:
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot generated-boundary state is invalid."
-                )
-            if type(segment.paste_block) is not bool:
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot paste-block state is invalid."
-                )
-            if segment.generated_boundary and (
-                segment.text != "\n"
-                or segment.origin != "literal"
-                or segment.collapse_state != "literal"
-                or segment.label is not None
-                or segment.paste_block
-            ):
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot generated boundary is invalid."
-                )
-            if segment.paste_block and segment.origin != "paste":
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot paste-block ownership is invalid."
-                )
-        if not ConsoleComposerBar._snapshot_generated_boundaries_are_owned(
-            snapshot.segments
-        ):
-            raise ComposerTransactionValidationError(
-                "Composer snapshot generated boundary is orphaned."
-            )
-
-        draft_length = sum(len(segment.text) for segment in snapshot.segments)
-        if (
-            type(snapshot.cursor_index) is not int
-            or snapshot.cursor_index < 0
-            or snapshot.cursor_index > draft_length
-        ):
-            raise ComposerTransactionValidationError(
-                "Composer snapshot cursor is outside the draft."
-            )
-        selection = snapshot.selection
-        if selection == "all":
-            if draft_length == 0:
-                raise ComposerTransactionValidationError(
-                    "An empty composer snapshot cannot have a full selection."
-                )
-        elif selection is not None:
-            if type(selection) is not tuple or len(selection) != 2:
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot selection is invalid."
-                )
-            start, end = selection
-            if (
-                type(start) is not int
-                or type(end) is not int
-                or start < 0
-                or start > end
-                or end > draft_length
-            ):
-                raise ComposerTransactionValidationError(
-                    "Composer snapshot selection is outside the draft."
-                )
-        if type(snapshot.edit_serial) is not int or snapshot.edit_serial < 0:
-            raise ComposerTransactionValidationError(
-                "Composer snapshot edit serial is invalid."
-            )
-        if type(snapshot.generation) is not int or snapshot.generation < 0:
-            raise ComposerTransactionValidationError(
-                "Composer snapshot generation is invalid."
-            )
-        if not isinstance(snapshot.fingerprint, str):
-            raise ComposerTransactionValidationError(
-                "Composer snapshot fingerprint is invalid."
-            )
-        expected = _snapshot_fingerprint(
-            segments=snapshot.segments,
-            cursor_index=snapshot.cursor_index,
-            selection=snapshot.selection,
-            edit_serial=snapshot.edit_serial,
-            generation=snapshot.generation,
-        )
-        if not hmac.compare_digest(snapshot.fingerprint, expected):
-            raise ComposerTransactionValidationError(
-                "Composer snapshot fingerprint does not match its state."
-            )
+        _validate_snapshot_shape_impl(snapshot)
 
     @staticmethod
     def _private_segments_from_snapshot(
@@ -1761,11 +1453,7 @@ class ConsoleComposerBar(Horizontal):
         segment: ComposerDraftSegmentSnapshot,
     ) -> bool:
         """Return whether an immutable segment owns paste-block semantics."""
-        return (
-            segment.origin == "paste"
-            and segment.paste_block
-            and segment.collapse_state in {"collapsed", "confirm", "expanded"}
-        )
+        return _snapshot_segment_is_paste_block_impl(segment)
 
     @classmethod
     def _snapshot_generated_boundaries_are_owned(
@@ -1773,16 +1461,7 @@ class ConsoleComposerBar(Horizontal):
         segments: tuple[ComposerDraftSegmentSnapshot, ...],
     ) -> bool:
         """Return whether every generated newline joins two paste blocks."""
-        return all(
-            not segment.generated_boundary
-            or (
-                index > 0
-                and index + 1 < len(segments)
-                and cls._snapshot_segment_is_paste_block(segments[index - 1])
-                and cls._snapshot_segment_is_paste_block(segments[index + 1])
-            )
-            for index, segment in enumerate(segments)
-        )
+        return _snapshot_generated_boundaries_are_owned_impl(segments)
 
     @classmethod
     def _history_entry_is_valid(cls, entry: object) -> bool:
@@ -1886,21 +1565,12 @@ class ConsoleComposerBar(Horizontal):
     @staticmethod
     def _validate_request_nonce(request_nonce: str) -> None:
         """Reject empty, control-bearing, whitespace, or oversized nonces."""
-        if (
-            not isinstance(request_nonce, str)
-            or not request_nonce
-            or len(request_nonce) > 128
-            or not request_nonce.isprintable()
-            or any(character.isspace() for character in request_nonce)
-        ):
-            raise ComposerTransactionValidationError(
-                "Projection request nonce is invalid."
-            )
+        _validate_request_nonce_impl(request_nonce)
 
     @staticmethod
     def _placeholder_nonce_id(request_nonce: str) -> str:
         """Return an opaque request identifier without exposing the raw nonce."""
-        return hashlib.sha256(request_nonce.encode("utf-8")).hexdigest()[:20]
+        return _shared_placeholder_nonce_id(request_nonce)
 
     def _placeholder_token(
         self,
@@ -1910,18 +1580,12 @@ class ConsoleComposerBar(Horizontal):
         ordinal: int,
     ) -> str:
         """Build an authenticated opaque placeholder for one protected segment."""
-        message = (
-            _PLACEHOLDER_MAC_DOMAIN
-            + snapshot.fingerprint.encode("ascii")
-            + b"\0"
-            + nonce_id.encode("ascii")
-            + b"\0"
-            + str(ordinal).encode("ascii")
+        return _build_placeholder_token(
+            self._placeholder_secret,
+            snapshot,
+            nonce_id=nonce_id,
+            ordinal=ordinal,
         )
-        mac = hmac.new(self._placeholder_secret, message, hashlib.sha256).hexdigest()[
-            :24
-        ]
-        return f"{_PLACEHOLDER_PREFIX}{nonce_id}:{ordinal}:{mac}]]"
 
     def project_snapshot_for_model(
         self,
@@ -1930,50 +1594,10 @@ class ConsoleComposerBar(Horizontal):
         request_nonce: str,
     ) -> ComposerModelProjection:
         """Project improvable text while replacing inline files with opaque tokens."""
-        self._validate_snapshot_shape(snapshot)
-        self._validate_request_nonce(request_nonce)
-        improvable_text = "".join(
-            segment.text
-            for segment in snapshot.segments
-            if segment.origin != "inline_file"
-        )
-        if _PLACEHOLDER_PREFIX in improvable_text:
-            raise ComposerTransactionValidationError(
-                "Improvable composer text contains reserved placeholder syntax."
-            )
-        if request_nonce in improvable_text:
-            raise ComposerTransactionValidationError(
-                "Projection request nonce collision with user-authored text."
-            )
-
-        nonce_id = self._placeholder_nonce_id(request_nonce)
-        placeholder_ids: list[str] = []
-        projected_parts: list[str] = []
-        protected_ordinal = 0
-        for segment in snapshot.segments:
-            if segment.origin != "inline_file":
-                projected_parts.append(segment.text)
-                continue
-            token = self._placeholder_token(
-                snapshot,
-                nonce_id=nonce_id,
-                ordinal=protected_ordinal,
-            )
-            protected_ordinal += 1
-            if token in improvable_text:
-                raise ComposerTransactionValidationError(
-                    "Protected placeholder collides with user-authored text."
-                )
-            placeholder_ids.append(token)
-            projected_parts.append(token)
-
-        text = "".join(projected_parts)
-        ids = tuple(placeholder_ids)
-        return ComposerModelProjection(
-            text=text,
-            placeholder_nonce=request_nonce,
-            placeholder_ids=ids,
-            fingerprint=_projection_fingerprint(text, request_nonce, ids),
+        return _project_snapshot_with_secret(
+            self._placeholder_secret,
+            snapshot,
+            request_nonce=request_nonce,
         )
 
     def _validated_apply_parts(
@@ -1982,99 +1606,11 @@ class ConsoleComposerBar(Horizontal):
         rewritten_model_text: str,
     ) -> tuple[list[_DraftSegment], str]:
         """Validate protected tokens and construct the detached apply result."""
-        if not isinstance(rewritten_model_text, str):
-            raise ComposerTransactionValidationError(
-                "Improved composer text must be a string."
-            )
-        protected = [
-            segment for segment in snapshot.segments if segment.origin == "inline_file"
-        ]
-        candidates = _PLACEHOLDER_CANDIDATE_PATTERN.findall(rewritten_model_text)
-        prefix_count = rewritten_model_text.count(_PLACEHOLDER_PREFIX)
-        if not protected:
-            if prefix_count or candidates:
-                raise ComposerTransactionValidationError(
-                    "Improved text contains an unexpected protected placeholder."
-                )
-            return (
-                [
-                    _DraftSegment(
-                        rewritten_model_text,
-                        origin="literal",
-                        collapse_state="literal",
-                    )
-                ]
-                if rewritten_model_text
-                else [],
-                "".join(segment.text for segment in snapshot.segments),
-            )
-
-        if prefix_count != len(protected) or len(candidates) != len(protected):
-            raise ComposerTransactionValidationError(
-                "Every protected placeholder must appear exactly once."
-            )
-        parsed = [_PLACEHOLDER_PATTERN.fullmatch(candidate) for candidate in candidates]
-        if any(match is None for match in parsed):
-            raise ComposerTransactionValidationError(
-                "A protected placeholder was edited or malformed."
-            )
-        matches = [match for match in parsed if match is not None]
-        nonce_ids = {match.group(1) for match in matches}
-        if len(nonce_ids) != 1:
-            raise ComposerTransactionValidationError(
-                "Protected placeholders do not share one request identity."
-            )
-        nonce_id = next(iter(nonce_ids))
-        expected = tuple(
-            self._placeholder_token(snapshot, nonce_id=nonce_id, ordinal=index)
-            for index in range(len(protected))
+        return _validate_apply_parts_impl(
+            self._placeholder_secret,
+            snapshot,
+            rewritten_model_text,
         )
-        if tuple(candidates) != expected:
-            raise ComposerTransactionValidationError(
-                "Protected placeholders were edited, duplicated, or reordered."
-            )
-
-        remaining = rewritten_model_text
-        rebuilt: list[_DraftSegment] = []
-        for token, protected_segment in zip(expected, protected):
-            leading, separator, remaining = remaining.partition(token)
-            if not separator:
-                raise ComposerTransactionValidationError(
-                    "A protected placeholder is missing from improved text."
-                )
-            if leading:
-                rebuilt.append(
-                    _DraftSegment(
-                        leading,
-                        origin="literal",
-                        collapse_state="literal",
-                    )
-                )
-            rebuilt.append(
-                _DraftSegment(
-                    protected_segment.text,
-                    origin=protected_segment.origin,
-                    collapse_state=protected_segment.collapse_state,
-                    label=protected_segment.label,
-                )
-            )
-        if remaining:
-            rebuilt.append(
-                _DraftSegment(
-                    remaining,
-                    origin="literal",
-                    collapse_state="literal",
-                )
-            )
-        source_parts: list[str] = []
-        protected_index = 0
-        for segment in snapshot.segments:
-            if segment.origin == "inline_file":
-                source_parts.append(expected[protected_index])
-                protected_index += 1
-            else:
-                source_parts.append(segment.text)
-        return rebuilt, "".join(source_parts)
 
     def apply_improvement(
         self,

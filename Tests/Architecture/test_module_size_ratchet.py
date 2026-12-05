@@ -1054,7 +1054,8 @@ _BUDGETS: dict[str, int] = {
     # measurement. The focus watcher drops the other descendants' cached
     # visual style when the bar's background moves.
     # Lowered for ADR-210 Step 1 (Task 7): retired collapse subtree, idle nag, and Send | $.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7109,
+    # Lowered for ADR-375 Task 10: moved pure draft/ADR-094/ADR-297 domain types & validation to draft_controller.py.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 6645,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
