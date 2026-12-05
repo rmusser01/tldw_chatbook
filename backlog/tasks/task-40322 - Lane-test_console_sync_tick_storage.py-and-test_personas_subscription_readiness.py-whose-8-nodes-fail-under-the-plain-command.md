@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-12 19:36
-updated_date: 2026-11-13 03:53
+updated_date: 2026-12-03 01:01
 labels:
 - follow-up
 - tests
@@ -48,6 +48,7 @@ Neither path appears in `scripts/ui_pr_gate_census.txt`, `.github/` or `scripts/
 
 ## Implementation Notes
 
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 - **Base 26b2e677dd, plain command, `-n 4`:** Personas 8 of 8 failed, sync-tick 2 of 2 passed (load 52-60).
 - **RecoveryRequired cause.** The mounted `AppFooterStatus.compose` builds the Tamagotchi (`_build_tamagotchi`), which calls `get_cli_setting`. Under the per-test config sandbox that read raises `RecoveryRequired: raw_source_selection_changed` (`Backup_Recovery/raw_participants.py:307`, through `config_participants`). The file is now `pytest.mark.bootstrap_profile`, like `test_console_sync_tick_storage.py`.
 - **A product defect showed up once the file ran.** `test_completion_between_header_and_inspector_reads_refreshes_both_surfaces` failed 3 of 3 (TimeoutError at :203; the header's blocked chip never cleared).
@@ -72,3 +73,6 @@ Neither path appears in `scripts/ui_pr_gate_census.txt`, `.github/` or `scripts/
     - `test_unmount_stops_handoff_refresh_before_credential_completion` 1.2 s
     - `test_sync_ticks_during_a_run_check_the_character_scope_once_a_second` 12.5 s
     - `test_a_scope_invalidated_during_a_run_check_is_checked_at_once` 0.3 s
+
+PR #3896 UI shard 13 found the Console sync tick storage test counting a rejected whole-screen sync as a completed Character check (4 reads before and after invalidation). In a native mounted Console, one controlled presentation deferral reproduced the exact failure and published real replay debt without dispatching the Character worker. The test helper now waits for the actual sync success result and worker completion within its original 30-second bound. Both cases passed on Linux and under the controlled deferral. Removing Character read throttling still fails with 20 extra reads across five ticks.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
