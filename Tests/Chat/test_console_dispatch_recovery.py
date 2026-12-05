@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import tldw_chatbook.Chat.console_chat_models as recovery_models
+from Tests.Chat.console_controller_factory import bind_app
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Canvas.models import CanvasScope
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
@@ -2405,3 +2406,55 @@ async def test_retry_accepts_pre_upgrade_checkpoint_without_continuation_tuple(
 
     with pytest.raises(Reached if accepted else _DispatchRecoveryRefusal):
         await controller._resolve_dispatch_retry_context("session", recovery)
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_retry_builds_the_skill_trust_its_capture_reads(monkeypatch):
+    """A Retry pressed before the Console's skill discovery had built the
+    skill trust service was refused by its own capture
+    (``RecoveryRequired('console_capture_source_not_ready')``) and showed
+    "Response recovery failed": a restored recovery's Retry anyway pressed at
+    once never reached its provider. It builds that service first, as a send
+    does (TASK-41507, TASK-43749)."""
+    from Tests.Chat.test_console_close_fence_composition import rig
+
+    class Local:
+        def __init__(self):
+            self._trust_service = None
+            self._trust_service_factory = object()  # registered, not built
+
+        @property
+        def trust_service(self):
+            return self._trust_service
+
+        @trust_service.setter
+        def trust_service(self, value):
+            self._trust_service = value
+
+    class App:
+        def __init__(self):
+            self._local_skills_service = Local()
+
+        async def ensure_local_skill_trust_service(self):
+            return "built"
+
+    class Captured(Exception):
+        pass
+
+    _store, _session, controller, _bridge = rig()
+    app = App()
+    bind_app(controller, app)
+    seen = []
+
+    def capture(_session_id):
+        seen.append(app._local_skills_service._trust_service)
+        raise Captured
+
+    monkeypatch.setattr(controller, "resolve_turn_configuration_snapshot", capture)
+
+    with pytest.raises(Captured):
+        await controller._resolve_dispatch_retry_context(
+            "session", SimpleNamespace(checkpoint=SimpleNamespace())
+        )
+
+    assert seen == ["built"]

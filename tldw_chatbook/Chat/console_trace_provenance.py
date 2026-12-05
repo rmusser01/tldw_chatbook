@@ -617,6 +617,7 @@ def request_route_provenance(
     parent_revision_id: str | None = None,
     action: ConsoleRequestRoute | None = None,
     redispatch: bool = False,
+    held: bool = False,
 ) -> RequestRouteTraceProvenance:
     """Build the structural route descriptor from the closed route census."""
 
@@ -631,6 +632,7 @@ def request_route_provenance(
         parent_revision_id=parent_revision_id,
         action=action,
         redispatch=redispatch,
+        held=held,
     )
 
 
@@ -687,11 +689,16 @@ def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
 
 
 def carries_redispatch(
-    metadata: Iterable[object], route: ConsoleRequestRoute
+    metadata: Iterable[object], route: ConsoleRequestRoute, mark: str = "redispatch"
 ) -> bool:
-    """Whether a run's call on ``route`` carries its request's redispatch mark."""
+    """Whether a run's call on ``route`` carries its request's redispatch mark.
+
+    ``mark="held"``: a held Retry response's, whose agent-path start now runs
+    at provider entry, so a press that did not send can leave its call
+    unresolved for the next press (TASK-33621.223).
+    """
     return route is ConsoleRequestRoute.AGENT_FIRST and any(
-        type(item) is RequestRouteTraceProvenance and item.redispatch
+        type(item) is RequestRouteTraceProvenance and getattr(item, mark)
         for item in metadata
     )
 

@@ -83,7 +83,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-14: re-measured after rebasing onto dev 14e13291aa (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1165 -> 1164.
     # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 1164 ->
     # 1167 (+3), exact. A Retry response's dispatch write goes to the bridge.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1167,
+    # 2026-12-03, TASK-33621.223 review round 1 (growth only): 1167 -> 1169
+    # (+2), exact. A run without a Retry start clears the held turn's shared one.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1169,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
@@ -439,7 +441,23 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
+    # 2026-12-03, round 31 (growth only): 29046 -> 29075 (+29), exact
+    # measurement. TASK-43742 +3: a failed queued acknowledgement keeps its
+    # committed claim. TASK-43749 +4: a recovery Retry builds the skill trust
+    # its capture reads. TASK-33621.223 +7: a held Retry response starts at
+    # provider entry. TASK-33621.224 +9: a recovery card's turn refused before
+    # dispatch fails closed, and its held press says why. TASK-33621.225 +6:
+    # Retry anyway goes out through its press's gate.
+    # 2026-12-03, round 31 review round 1 (growth only, rebased onto dev
+    # bacc7da38f, whose row is 29046): 29075 -> 29110 (+35), exact. TASK-33621.224
+    # +4: only the card's own reply fails closed. TASK-33621.223 +31: a held
+    # press fences its start, keeps its card when cancelled before dispatch,
+    # and a held start whose own write fails refuses itself.
+    # 2026-12-04, TASK-33621.223 review round 2 (growth only): 29110 -> 29113
+    # (+3), exact. A held press of a queued turn hands its trace refusal back.
+    # 2026-12-04, review round 3: 29113 -> 29112 (-1), exact. A held press that
+    # ends during its own start write drains it before restoring its card.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29112,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

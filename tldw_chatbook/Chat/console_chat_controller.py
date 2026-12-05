@@ -13064,6 +13064,7 @@ class ConsoleChatController:
                 raise asyncio.CancelledError
 
         stopped_before_stream = False
+        held_gate = None
         try:
 
             async def publish_identity_and_settings() -> None:
@@ -13223,6 +13224,23 @@ class ConsoleChatController:
                 # The trace-call handler below pauses with the transcript card;
                 # nothing was reserved, so its Cancel can end the send.
                 raise TraceCallPersistenceError(reservation_status="not_established")
+            start = enter_provider_dispatch
+            if continuation.held_retry_response:
+                # It starts at provider entry on the agent path too (ADR-079;
+                # TASK-33621.223); a send does not import the gate.
+                from .console_retry_capture import ProviderEntryGate
+
+                async def held_start() -> None:
+                    try:
+                        await enter_provider_dispatch()
+                    except Exception:
+                        # Its own write failed: nothing went out (review round 1).
+                        held_gate.refused = True
+                        raise TraceCallPersistenceError(
+                            reservation_status="not_established"
+                        ) from None
+
+                start = held_gate = ProviderEntryGate(held_start)
             bind_trace_owner = getattr(
                 self.provider_gateway, "_bind_trace_preparation", None
             )
@@ -13256,7 +13274,7 @@ class ConsoleChatController:
                     mixin_attempt_id=commit.checkpoint.attempt_id,
                     preparation_id=None,
                     stream_signals=continuation.stream_signals,
-                    before_provider_dispatch=enter_provider_dispatch,
+                    before_provider_dispatch=start,
                     compaction_ask_bypassed=self._consume_compaction_hold_answer(
                         preparation_id
                     ),
@@ -13269,8 +13287,11 @@ class ConsoleChatController:
                         if effective_capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
                         else None
                     ),
+                    # A held press of a queued turn too: its card comes back
+                    # (TASK-33621.223 review round 2).
                     propagate_trace_call_persistence_errors=(
                         continuation.origin is ConsoleSubmissionOrigin.MANUAL
+                        or continuation.held_retry_response
                     ),
                     trusted_profile_user_message_id=(
                         commit.user_message_id
@@ -13314,10 +13335,18 @@ class ConsoleChatController:
                 commit=commit,
                 continuation=continuation,
             )
-        except ConsoleDispatchSettlementError:
+        except ConsoleDispatchSettlementError as exc:
+            if held_gate is not None and not held_gate.started:
+                # Its press ended (a Stop) while its start ran: its card follows
+                # what its write left (review round 3).
+                await self._drain_dispatch_transition(commit.assistant_message_id)
             before_dispatch = stop_authority.accepted_before_dispatch(
                 continuation, commit.assistant_message_id
             )
+            # A recovery card's turn refused before dispatch says why (TASK-33621.224).
+            blocked = self._preflight_block_copies.get(commit.assistant_message_id)
+            if blocked != str(exc):
+                blocked = "Accepted turn is retained for recovery."
             current = stop_authority.is_current(self)
             if current:
                 self._restore_dispatch_recovery_after_settlement_failure(
@@ -13329,7 +13358,7 @@ class ConsoleChatController:
             return ConsoleSubmitResult(
                 True,
                 current,
-                "Accepted turn is retained for recovery.",
+                blocked,
                 session_id=session_id,
                 user_message_id=commit.user_message_id,
                 assistant_message_id=commit.assistant_message_id,
@@ -13360,6 +13389,9 @@ class ConsoleChatController:
                 self._restore_dispatch_recovery_after_settlement_failure(
                     session_id, commit.assistant_message_id
                 )
+                if continuation.origin is ConsoleSubmissionOrigin.QUEUED:
+                    # Its claim is committed: never back to the queue (TASK-43742).
+                    self.prompt_queue_coordinator.retain_durable_acceptance(session_id)
                 return ConsoleSubmitResult(
                     True,
                     False,
@@ -13407,6 +13439,16 @@ class ConsoleChatController:
                             stopped.content,
                             terminal_status=ConsoleRunStatus.STOPPED,
                         )
+                elif held_gate is not None and not held_gate.started:
+                    # A held Retry response's press ended before its request
+                    # went out: its card stays (owner decision 14, TASK-33621.223),
+                    # Retry anyway if its own write committed (review round 3).
+                    held_gate.refused = True
+                    await self._drain_dispatch_transition(commit.assistant_message_id)
+                    self._restore_dispatch_recovery_after_settlement_failure(
+                        session_id, commit.assistant_message_id
+                    )
+                    raise
                 else:
                     failed = self.store.mark_message_failed(commit.assistant_message_id)
                     self._set_run_state(
@@ -13472,6 +13514,8 @@ class ConsoleChatController:
                     isinstance(exc, TraceCallPersistenceError)
                     and continuation.origin is ConsoleSubmissionOrigin.MANUAL
                     and not failed_call_started
+                    # A held start that refused itself is not the trace's.
+                    and not getattr(held_gate, "refused", False)
                 ):
                     self._trace_call_boundaries_by_preparation[preparation_id] = (
                         exc.boundary if exc.boundary is not None else exc
@@ -13579,6 +13623,9 @@ class ConsoleChatController:
                     preparation_id=preparation_id,
                     provider_started=any_provider_started,
                 )
+        finally:
+            if held_gate is not None:
+                held_gate.refused = True  # its press ended: an unstarted start cannot
         if not any(row.id == session_id for row in self.store.sessions()):
             return self._session_closed_result(session_id=session_id)
         if not stop_authority.is_current(self):
@@ -13643,6 +13690,10 @@ class ConsoleChatController:
             raise _DispatchRecoveryRefusal(
                 "Dispatch recovery checkpoint is unavailable."
             )
+        from .console_configuration_preparation import publish_cold_skill_trust
+
+        # Its capture reads it, as a send's does (TASK-41507, TASK-43749).
+        await publish_cold_skill_trust(self.app)
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         authority = await self._capture_turn_library_authority(
             session_id,
@@ -13812,6 +13863,7 @@ class ConsoleChatController:
             rebuild_refusal,
         )
         from .console_retry_capture import (
+            ProviderEntryGate,
             RetryDispatchCheckpoint,
             freeze_retry_capture,
             stream_retry,
@@ -13914,15 +13966,20 @@ class ConsoleChatController:
             if record is not None:  # recorded as its request goes out
                 signals = self._new_run_stream_signals()
                 dispatch = {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
-            if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED:
-                # Started as its request goes out, then its record (ADR-079).
-                dispatch["before_provider_dispatch"] = RetryDispatchCheckpoint(
+            # Every Retry goes out through its press's gate; a Retry response's
+            # also starts its checkpoint, then its record (ADR-079; TASK-33621.225).
+            then = dispatch.get("before_provider_dispatch")
+            dispatch["before_provider_dispatch"] = (
+                RetryDispatchCheckpoint(
                     self.store,
                     session_id,
                     claimed.assistant_message_id,
                     retry_attempt_id,
-                    then=dispatch.get("before_provider_dispatch"),
+                    then=then,
                 )
+                if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED
+                else ProviderEntryGate(then=then)
+            )
             try:
                 with manual_work_scope():
                     result = await stream_retry(
@@ -13939,7 +13996,7 @@ class ConsoleChatController:
             finally:  # every exit, before its card comes back
                 if isinstance(
                     gate := dispatch.get("before_provider_dispatch"),
-                    RetryDispatchCheckpoint,
+                    ProviderEntryGate,
                 ):
                     gate.refused = True  # its press ended: an unstarted gate cannot start
                 if record is not None:
@@ -24393,6 +24450,15 @@ class ConsoleChatController:
             ConsoleRunState.blocked(visible_copy), session_id=session_id
         )
         self._preflight_block_copies[assistant_message_id] = visible_copy
+        recovery = self.store.dispatch_recovery_for_session(session_id)
+        if (
+            recovery is not None
+            and recovery.recovery_needed
+            and recovery.assistant_message_id == assistant_message_id
+        ):
+            # A recovery card's turn refused before dispatch: nothing went out,
+            # so the card comes back with this copy (TASK-33621.224).
+            raise ConsoleDispatchSettlementError(visible_copy)
         try:
             self.store.mark_message_failed(assistant_message_id)
         except (KeyError, ValueError):

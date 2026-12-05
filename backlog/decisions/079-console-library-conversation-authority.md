@@ -232,18 +232,44 @@ before the trace reserves. The rotation keeps the closed `accepted` state and
 payload hash; like the existing writes it bumps the message version, so it
 records one more sync-log update. Measured, it adds no trace semantic
 revision (state and content are unchanged), although the option text expected
-one. Retry anyway and a held Retry response are unchanged.
+one. Retry anyway is unchanged: its press rotates its `dispatch_started`
+attempt. A Retry response that sends the request Chatbook still holds keeps
+its single write, `accepted -> dispatch_started`, but makes it at provider
+entry on both paths (2026-12-03, TASK-33621.223): the agent path used to write
+it before its worker existed, so a trace refusal left no card and a crash
+there reopened as Retry anyway. Its start is fenced like a rebuilt one (below);
+a held press that ends before its request goes out keeps a card, and a start
+whose own write fails refuses itself, so the card comes back as it was. A held
+press that ends while its own write is in flight first waits for that write,
+however long its thread takes (it never races a committing write; the plain
+path already waited so), and the request never goes out after the press ended
+(review round 3). A cancelled press's card then follows what the write left:
+Retry response if it did not commit, Retry anyway if it did (the conservative
+record). A Stop does the same on the plain path when the write did not commit
+and on the agent path when it did; otherwise the Stop settles the turn as
+stopped, with no card, and the next message goes out (review round 4). A
+refused held start leaves its call `dispatch_unknown`; the next held press may
+proceed over it, on the agent path too, under owner decision 11's rule for a
+held Retry response (the agent's first call carries the held mark).
 
 The start names its own press's attempt, and the store and the repository
 refuse it unless the checkpoint is still `accepted` with that attempt. Every
-exit of the press also marks its start refused before the card comes back.
+exit of the press, a held one's included, also marks its start refused before
+the card comes back. Each agent run keeps its own press's start: a later press
+re-arms the held turn's shared run signals, never an earlier run's calls.
 That mark applies only to a start that has not been written: once a call has
 started the checkpoint, the run's later calls (a fleet child that outlives the
 turn among them) go out as before (review round 3). An unwritten start checks
-the mark on the controller's loop before it writes. So an agent worker that
+the mark on the controller's loop before it writes, and again once its write
+returns, since a held start's write runs off the loop. So an agent worker that
 outlives a cancelled press can never start the checkpoint or send (review
-rounds 1 and 2). A refused start is handed back as a trace refusal
-before dispatch, and the card keeps Retry response. The trace has already
+rounds 1 and 2). Retry anyway has the same fence since 2026-12-03
+(TASK-33621.225): its request goes out through a start that writes nothing,
+and its press's exit marks it refused the same way, so a worker that outlives
+a cancelled Retry anyway sends nothing and a second press never joins two
+replies. A refused start is handed back as a trace refusal
+before dispatch, and the card keeps its action (Retry response, or Retry
+anyway). The trace has already
 committed that call's dispatch start, so the call stays `dispatch_unknown`.
 This is a conservative record of a request that was not sent, and it is
 deliberate. The start must follow the trace's dispatch commit, because the

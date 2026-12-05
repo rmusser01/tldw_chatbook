@@ -3107,6 +3107,8 @@ class ConsoleAgentTraceRequestFactory:
                     action=None if child else self._action(),
                     redispatch=not child
                     and carries_redispatch(provenance.metadata, route),
+                    held=not child
+                    and carries_redispatch(provenance.metadata, route, "held"),
                 ),
             ),
             capture_policy=provenance.capture_policy,
@@ -3446,6 +3448,10 @@ class _StreamingModelAdapter:
         self._loop = loop
         self._native_tools = native_tools
         self._provider_stream_signals = provider_stream_signals
+        # Its run's Retry start, kept: a later press re-arms the shared signals.
+        self._before_provider_dispatch = getattr(
+            provider_stream_signals, "before_provider_dispatch", None
+        )
         self._live_native_invocation = object()
         self._live_native_custody = None
         self._live_native_persisted_event = None

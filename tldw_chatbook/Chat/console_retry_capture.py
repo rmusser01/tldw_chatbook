@@ -49,41 +49,32 @@ if TYPE_CHECKING:
     )
 
 
-class RetryDispatchCheckpoint:
-    """A Retry response's move to ``dispatch_started``, as its request goes out.
+class ProviderEntryGate:
+    """A Retry's start, run once on the controller's loop as its request goes out.
 
-    ADR-079 step 4 and its 2026-11-30 amendment (owner decision 14): the press
-    only rotates the accepted checkpoint's attempt, which the mix-in attempt
-    save and the trace's call binding need. A Retry response that stops before
-    its request goes out (the trace refused it, its task was cancelled) keeps
-    an accepted card that offers Retry response (TASK-33621.209). This is the
-    stream's ``before_provider_dispatch``: the gateway runs it after the
-    trace's dispatch commit, before the adapter; on the agent path the
-    bridge's calls carry it until one runs it. It writes once, on the
-    controller's loop, then runs ``then`` there: a Retry's Library record
-    (TASK-33621.83), which it arms only once the checkpoint says the request
-    may have gone out, so the record never claims a request the checkpoint
-    calls unsent.
+    ADR-079 and its 2026-11-30 amendment (owner decision 14). The gateway runs
+    it after the trace's dispatch commit, before the adapter; on the agent
+    path its own run's calls carry it until one runs it. Every exit of its
+    press, a rebuilt or a held one, marks it ``refused``, and an unstarted
+    gate checks that on the controller's loop, so an agent worker that
+    outlives its press never starts or sends (TASK-33621.209 review round 2;
+    Retry anyway, whose gate writes nothing, TASK-33621.225; a held Retry
+    response, TASK-33621.223). Once started, the run's later calls go out
+    (review round 3). ``then`` runs once it has started: a Retry's Library
+    record (TASK-33621.83), armed only once the request may have gone out. A
+    held Retry response's ``start`` is its move to dispatch_started, which
+    refuses itself when its own write fails.
     """
 
     at_provider_entry = True
 
     def __init__(
         self,
-        store: Any,
-        session_id: str,
-        reply_id: str,
-        attempt_id: str,
+        start: Callable[[], Awaitable[None]] | None = None,
         *,
         then: Callable[[], Awaitable[None]] | None = None,
     ):
-        self._write = lambda: store.transition_dispatch_recovery_for_retry(
-            session_id,
-            assistant_message_id=reply_id,
-            new_attempt_id=attempt_id,
-            expected_attempt_id=attempt_id,  # its own press's, not a later one's
-        )
-        self._then = then
+        self._start, self._then = start, then
         self._loop = asyncio.get_running_loop()
         self._written = self.refused = False
 
@@ -99,15 +90,56 @@ class RetryDispatchCheckpoint:
         # refused. The press marks it on this loop, so the two never interleave.
         if self.refused:
             raise TraceCallPersistenceError(reservation_status="not_established")
-        if self._write() is None:
-            # The checkpoint changed under it (a later press rotated it, or
-            # another writer): nothing went out. Both reply paths hand a trace
-            # refusal back, and stream_retry passes it on (review A-m1).
-            self.refused = True
+        if self._start is not None:
+            await self._start()
+        if self.refused:  # its press ended while it started (review round 3)
             raise TraceCallPersistenceError(reservation_status="not_established")
         self._written = True
         if self._then is not None:
             await self._then()
+
+    @property
+    def started(self) -> bool:
+        """Whether its start finished, so its run's calls may go out."""
+        return self._written
+
+
+class RetryDispatchCheckpoint(ProviderEntryGate):
+    """A Retry response's move to ``dispatch_started``, as its request goes out.
+
+    The press only rotates the accepted checkpoint's attempt, which the mix-in
+    attempt save and the trace's call binding need. A Retry response that
+    stops before its request goes out (the trace refused it, its task was
+    cancelled) keeps an accepted card that offers Retry response
+    (TASK-33621.209). The write names its own press's attempt.
+    """
+
+    def __init__(
+        self,
+        store: Any,
+        session_id: str,
+        reply_id: str,
+        attempt_id: str,
+        *,
+        then: Callable[[], Awaitable[None]] | None = None,
+    ):
+        async def start() -> None:
+            if (
+                store.transition_dispatch_recovery_for_retry(
+                    session_id,
+                    assistant_message_id=reply_id,
+                    new_attempt_id=attempt_id,
+                    expected_attempt_id=attempt_id,  # its own press's, not later
+                )
+                is None
+            ):
+                # The checkpoint changed under it (a later press rotated it, or
+                # another writer): nothing went out. Both reply paths hand a
+                # trace refusal back, and stream_retry passes it on (review A-m1).
+                self.refused = True
+                raise TraceCallPersistenceError(reservation_status="not_established")
+
+        super().__init__(start, then=then)
 
 
 def freeze_retry_capture(
@@ -391,4 +423,9 @@ async def stream_retry(
         return fail_stopped()
 
 
-__all__ = ["RetryDispatchCheckpoint", "freeze_retry_capture", "stream_retry"]
+__all__ = [
+    "ProviderEntryGate",
+    "RetryDispatchCheckpoint",
+    "freeze_retry_capture",
+    "stream_retry",
+]
