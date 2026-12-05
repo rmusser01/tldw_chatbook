@@ -57,8 +57,7 @@ def is_async_callable(candidate: Any) -> bool:
     """True when calling ``candidate`` returns an awaitable by contract."""
     if inspect.iscoroutinefunction(candidate):
         return True
-    call = getattr(candidate, "__call__", None)
-    return call is not None and inspect.iscoroutinefunction(call)
+    return callable(candidate) and inspect.iscoroutinefunction(candidate.__call__)
 
 
 _BACKEND_EXECUTOR: ThreadPoolExecutor | None = None

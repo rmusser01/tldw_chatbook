@@ -85,6 +85,13 @@ WritingScreen.-writing-quiet #writing-editor-column {
     padding: $ds-space-1 $ds-space-2;
 }
 
+#writing-prose-editor:focus {
+    border: none;
+    outline: none;
+    background: $surface;
+    color: $ds-text-primary;
+}
+
 WritingScreen.-writing-quiet MainNavigationBar {
     display: none;
 }
@@ -128,6 +135,11 @@ WritingScreen.-agent-hidden #writing-agent-panel {
     padding: $ds-space-0 $ds-space-2;
 }
 
+#writing-leader-popup:focus {
+    outline: none;
+    border-top: solid $ds-focus-accent;
+}
+
 #writing-leader-popup .writing-leader-header {
     height: $ds-size-1;
     width: $ds-width-full;
@@ -141,7 +153,7 @@ WritingScreen.-agent-hidden #writing-agent-panel {
 #writing-status-strip {
     width: $ds-width-full;
     height: $ds-control-height-compact;
-    background: $ds-surface-sunken;
+    background: $ds-surface-panel;
     color: $ds-text-muted;
     padding: $ds-space-0 $ds-space-1;
 }

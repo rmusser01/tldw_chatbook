@@ -247,7 +247,6 @@ async def test_per_scene_and_source_thread_isolation_and_clear() -> None:
 
     local_s1 = _sample_context(source="local", scene_id="s1")
     server_s1 = _sample_context(source="server", scene_id="s1")
-    local_s2 = _sample_context(source="local", scene_id="s2")
 
     _ = [c async for c in ctrl.stream_turn(local_s1, "First prompt")]
     backend.chunks = ["Reply B"]
