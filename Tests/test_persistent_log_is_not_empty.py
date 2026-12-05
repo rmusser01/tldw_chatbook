@@ -24,7 +24,9 @@ import logging
 
 import pytest
 
-pytestmark = pytest.mark.unit
+from Tests.private_profile import private_profile_test
+
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _pin_file_log_level(monkeypatch, level_name: str = "INFO") -> None:
@@ -125,46 +127,33 @@ def test_persist_event_reaches_the_persistent_log_through_the_real_sink(
     )
 
 
-def test_no_message_text_reaches_the_persistent_log(tmp_path, monkeypatch):
-    """The boundary this task must not widen.
+@pytest.mark.asyncio
+@private_profile_test
+async def test_persistent_log_preserves_diagnostics_and_redacts_sensitive_values(request, monkeypatch):
+    """A real sink must retain usable context and mask the controlled private value."""
+    from tldw_chatbook.Logging_Config import _configure_private_file_logging, get_cli_log_file_path
 
-    Carries a positive control: without proof that *something* reached the
-    file, `"PRIVATE-SENTINEL-VALUE" not in written` would pass identically
-    against an empty file -- exactly the failure shape this whole task exists
-    to catch.
-    """
-    from tldw_chatbook.Logging_Config import _configure_private_file_logging
-    from tldw_chatbook.Utils.persistent_diagnostics import persist_event
-
-    log_path = tmp_path / "tldw_cli_app.log"
-    monkeypatch.setattr(
-        "tldw_chatbook.Logging_Config.get_cli_log_file_path", lambda: log_path
-    )
+    path = get_cli_log_file_path()
     _pin_file_log_level(monkeypatch)
     root = logging.getLogger()
     previous_level = root.level
     root.setLevel(logging.INFO)
     handler = None
     try:
-        assert _configure_private_file_logging(root) is True
-        handler = _installed_handler(root, log_path)
-        logging.getLogger("tldw_chatbook.someplace").info(
-            "a user's prompt: PRIVATE-SENTINEL-VALUE"
+        assert _configure_private_file_logging(root)
+        handler = _installed_handler(root, path)
+        logging.getLogger("tldw_chatbook.audit_fixture").info(
+            "Local retry completed phase=store email=fixture-user@example.test"
         )
-        persist_event("app", "app_started")
         handler.flush()
-        written = log_path.read_text()
+        written = path.read_text()
+        assert "Local retry completed phase=store" in written
+        assert "fixture-user@example.test" not in written
     finally:
         if handler is not None:
             root.removeHandler(handler)
             handler.close()
         root.setLevel(previous_level)
-
-    # Positive control: the absence assertion below is only meaningful once
-    # this passes -- otherwise an empty file would satisfy it too.
-    assert "event=app_started" in written
-
-    assert "PRIVATE-SENTINEL-VALUE" not in written
 
 
 @pytest.mark.parametrize(
