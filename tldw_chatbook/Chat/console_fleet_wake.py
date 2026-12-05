@@ -16,7 +16,7 @@ import re
 import threading
 import time
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -312,6 +312,7 @@ class ConsoleFleetWakeCoordinator:
         self._disposed = False
         self._conversation_fences: dict[str, int] = {}
         self._runtime_submitter = None
+        self._runtime_hold = None
         self._recovery_projection = None
 
     def on_review_boundary(self, receipt) -> None:
@@ -464,15 +465,23 @@ class ConsoleFleetWakeCoordinator:
             self._recovery_task = self._loop.create_task(self.recover())
 
 
-    def bind_runtime_submitter(self, submit_wake: Callable[..., str]) -> None:
+    def bind_runtime_submitter(
+        self,
+        submit_wake: Callable[..., str],
+        hold: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         """Route future wake turns through app-owned runtime custody.
 
         Args:
             submit_wake: Runtime callback accepting wake submission keywords
                 and returning the admitted turn ID.
+            hold: Awaited before each submission (TASK-43755: the one-time
+                tools check); ``AutomaticWorkRefused`` refuses the attempt
+                before it starts, and it is retried after the retry delay.
         """
 
         self._runtime_submitter = submit_wake
+        self._runtime_hold = hold
 
     def authorizes(self, authorization: object, session_id: str) -> bool:
         """Check an opaque token against this coordinator's exact live delivery.
@@ -1320,6 +1329,16 @@ class ConsoleFleetWakeCoordinator:
                     authorization.preflight_refused = True
                     return
                 if self._runtime_submitter is not None:
+                    if self._runtime_hold is not None:
+                        try:
+                            await self._runtime_hold()
+                        except AutomaticWorkRefused:
+                            authorization.preflight_refused = True  # retried
+                            return
+                        except asyncio.CancelledError:
+                            # Nothing has started: abort and retry, no review.
+                            authorization.preflight_refused = True
+                            raise
                     terminal = asyncio.get_running_loop().create_future()
 
                     def on_terminal(accepted):

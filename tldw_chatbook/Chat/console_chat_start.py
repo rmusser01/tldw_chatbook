@@ -459,6 +459,7 @@ class ConsoleChatStartCoordinator:
                     runtime = controller._hooks_v2_runtime
                     if runtime is None or runtime is not controller.app.console_runtime:
                         raise RuntimeError("Chat Start custody is unavailable.")
+                    await runtime.hold_automatic_work_for_tools_check()  # TASK-43755
                     turn_id = runtime.accept_turn(
                         ConsoleTurnCustodyRequest(
                             turn_id=str(uuid4()),

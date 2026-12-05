@@ -157,14 +157,25 @@ def _loop_projection(case):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43747: the native read runs on the event loop")
-async def test_queue_capture_reads_native_mcp_sources_off_caller_loop(snapshot_case):
-    case = snapshot_case
-    _loop_projection(case)
+async def test_queue_capture_reads_native_mcp_sources_off_caller_loop(wired_case):
+    """TASK-43747: the queue caller the app builds, on the mounted Console.
+
+    Every product caller of ``queue_prompt`` passes the configuration the
+    prompt queue prepared (``dispatch``'s queue branch); called without one
+    under a managed Console runtime it refuses by design (11d71e5db5).
+    """
+    case = wired_case
+    queue = case.screen._prompt_queue
     probe = _MaximumProbe(case.source, case.permissions)
     with probe.installed():
+        configuration = await queue._capture_configuration_for_dispatch(
+            case.session.id, case.controller
+        )
         await case.controller.queue_prompt(
-            case.session.id, text="queued message", expected_revision=0
+            case.session.id,
+            text="queued message",
+            expected_revision=0,
+            configuration=configuration,
         )
     assert probe.read_threads and probe.permission_threads
     assert all(
@@ -222,44 +233,21 @@ async def test_mounted_capture_declines_a_plain_function_scratch_provider(
     assert captured is None
 
 
+# TASK-43747 item 3: the ``[True]`` case of the test below is retired. Its
+# screen owner had a plain-function scratch provider. Since 186cc4ad94 a mounted
+# capture takes only the stock partial wiring.py installs, and since dff9a24a5e
+# a custom one declines to the synchronous fallback, whose MCP maximum is
+# empty. On a real screen (the stock partial) the managed Console reads only
+# stock MCP producers at preparation and leaves this custom manifest pending
+# (11d71e5db5), so the maximum it asserted exists on no route the app builds.
+# The mounted route's off-loop reads are pinned by
+# test_actual_screen_wiring_prepares_native_mcp_sources_off_ui_loop.
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "screen",
-    [
-        False,
-        # Round 30 review: with a plain-function scratch provider this owner is
-        # custom, so capture now declines to the synchronous fallback (it raised
-        # AttributeError before), whose MCP maximum is empty: the case pins
-        # the mounted route for an owner the app never builds (wiring.py
-        # installs the stock partial). Stale; TASK-43747 item 3.
-        pytest.param(
-            True,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="TASK-43747: a custom owner now takes the fallback route",
-            ),
-        ),
-    ],
-)
 async def test_async_snapshot_joins_sources_and_composes_on_actual_loop(
-    snapshot_case, screen
+    snapshot_case,
 ):
     case = snapshot_case
     _, observed = _loop_projection(case)
-    if screen:
-        owner = ConsoleSessionController.__new__(ConsoleSessionController)
-        owner.app_instance = case.app
-        owner._provider_readiness_app_config_fn = lambda: {}  # noqa: PIE807 - exercise a custom Python callback, not a builtin factory type.
-        owner._build_provider_selection_fn = lambda session_id: case.selection
-        owner._current_chat_store_accessor = lambda: case.store
-        owner._chat_store_accessor = lambda: case.store
-        owner._rag_source_types_accessor = lambda: []  # noqa: PIE807 - exercise a custom Python callback, not a builtin factory type.
-        owner._rag_top_k_accessor = lambda: 4
-        owner._scratch_snapshot_provider = lambda session_id: None
-        case.controller._turn_context_provider = (
-            owner._build_console_turn_execution_context
-        )
     probe = _MaximumProbe(case.source, case.permissions)
     with probe.installed():
         captured = await case.controller.capture_turn_configuration_snapshot(
@@ -540,16 +528,16 @@ async def test_standard_provider_inventory_governance_stays_on_actual_loop(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43747: the native read runs on the event loop")
-async def test_actual_async_local_composer_reads_switch_off_loop(snapshot_case):
+async def test_actual_async_local_composer_reads_switch_off_loop(wired_case):
+    """TASK-43747: the stock composer on the mounted Console.
+
+    It replaced ``_compose_mcp_provider`` with a custom function, and a custom
+    composer keeps the local provider's own switch read on the loop (the
+    shared run-start read is for stock compositions only).
+    """
     from Tests.Chat.test_console_local_review_hook import _test_execution_context
 
-    case = snapshot_case
-
-    async def no_external_catalog(*args, **kwargs):
-        return None
-
-    case.controller._compose_mcp_provider = no_external_catalog
+    case = wired_case
     context = _test_execution_context(
         case.controller._scratch_spaces.snapshot(case.session.id),
         session_id=case.session.id,
@@ -599,9 +587,9 @@ class _PermissionProbe(_MaximumProbe):
 # was retired. It drove ConsoleChatController._compose_local_provider_async, which no commit
 # under tldw_chatbook/ ever defined: 3e618d7119 (2026-10-15, a wip checkpoint) added only this
 # test, so its four cases were red from birth. The async composer that exists,
-# _compose_agent_request_providers, reads the permission state on the event loop
-# (test_actual_async_local_composer_reads_switch_off_loop, TASK-43747), so the
-# custody it pinned has no product code to port to.
+# _compose_agent_request_providers, takes the switch from the run-start preparation,
+# read off the loop on the mounted Console (test_actual_async_local_composer_reads_switch_off_loop,
+# TASK-43747), so the custody it pinned has no product code to port to.
 
 
 @pytest.mark.asyncio
@@ -642,40 +630,75 @@ async def test_standard_provider_cancel_retains_whole_composition_until_native_r
 
 
 @pytest.fixture
-def wired_case(snapshot_case, monkeypatch):
-    """Construct the real ChatScreen and its production controller wiring."""
-    from Tests.UI import app_factory
-    from tldw_chatbook import config
-    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+async def wired_case(snapshot_case, monkeypatch):
+    """The mounted, ready production Console with its stock producers.
 
+    TASK-43746: this built ``ChatScreen(app)`` unmounted over the snapshot
+    case's controller, whose producers are not the stock ones, so preparation
+    fell back to the synchronous capture a managed Console runtime refuses
+    (11d71e5db5). The app now mounts with the snapshot case's MCP service, and
+    the case takes the screen's own controller, store, session and composer.
+    """
+    from Tests.UI import app_factory
+    from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
+    from tldw_chatbook import config
+    from tldw_chatbook.app import TldwCli
+
+    async def offline_refresh(_app) -> None:
+        return None
+
+    # Tests/UI's autouse fixture keeps full-app boots off the catalog network seam.
+    monkeypatch.setattr(TldwCli, "_refresh_model_catalogs", offline_refresh)
     monkeypatch.setattr(app_factory, "load_settings", config.load_settings)
     case = snapshot_case
+    assert config.save_settings_to_cli_config(
+        {
+            "first_run": {"setup_completed": True},
+            "splash_screen": {"enabled": False},
+            "console": {"agent_runtime": False},
+            "chat_defaults": {"provider": "llama_cpp", "model": "local-model"},
+            "api_settings.llama_cpp": {
+                "api_url": "http://127.0.0.1:9099",
+                "model": "local-model",
+            },
+        }
+    )
     app = app_factory._build_test_app(
-        config_overrides={"console": {"agent_runtime": False}}
+        configured_default="chat",
+        config_overrides={
+            "console": {"agent_runtime": False},
+            "splash_screen": {"enabled": False},
+        },
     )
+    app.app_config = config.load_settings(force_reload=True)
+    # The stock manifest and the app's policy enforcer over the case's stores:
+    # only stock MCP producers are read while a managed Console prepares; a
+    # custom one leaves the capture pending for the ordinary tree (11d71e5db5).
+    stock = app.unified_mcp_service.local_service
+    case.local.manifest_provider = stock.manifest_provider
+    case.local.policy_enforcer = app.service_policy_enforcer
     app.unified_mcp_service = case.service
-    screen = ChatScreen(app)
-    screen._console_chat_store = case.store
-    screen._console_chat_controller = case.controller
-    bind_app(case.controller, app)
-    case.store.replace_session_settings(
-        case.session.id,
-        ConsoleSessionSettings(provider="deepseek", model="deepseek-chat"),
-    )
-    screen._console_visible_draft_session_id = case.session.id
-    case.screen = screen
-    case.app = app
-    return case
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen = await _wait_for_production_console_ready(app, pilot)
+        case.controller = screen._ensure_console_chat_controller()
+        case.store = screen._ensure_console_chat_store()
+        case.session = next(
+            session
+            for session in case.store.sessions()
+            if session.id == screen._console_visible_draft_session_id
+        )
+        case.screen = screen
+        case.app = app
+        case.pilot = pilot
+        yield case
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["normal", "queued"])
-@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_screen_wiring_prepares_native_mcp_sources_off_ui_loop(
     wired_case, route
 ):
     case = wired_case
-    _loop_projection(case)
     queue = case.screen._prompt_queue
     probe = _MaximumProbe(case.source, case.permissions)
     runtime = case.screen._console_runtime()
@@ -728,15 +751,15 @@ async def test_actual_screen_wiring_prepares_native_mcp_sources_off_ui_loop(
         "builder",
     ],
 )
-@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_preparation_refuses_drift_without_turn_or_draft_loss(
     wired_case, change
 ):
     from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleDraftStash
 
     case = wired_case
-    _loop_projection(case)
     runtime = case.screen._console_runtime()
+    # TASK-43746: the mounted composer holds the draft; preparation mirrors it.
+    case.screen._console_composer_or_none().load_draft("owning draft")
     case.store.set_session_draft(case.session.id, "owning draft")
     case.store.set_session_one_shot_prefill(case.session.id, "prefill")
     stash = ConsoleDraftStash(segments=[], text="owning draft", has_paste=False)
@@ -756,7 +779,13 @@ async def test_actual_wired_preparation_refuses_drift_without_turn_or_draft_loss
     with probe.installed():
         task = asyncio.create_task(
             queue._launch_chain_async(
-                "owning draft", case.session.id, stash, case.controller
+                "owning draft",
+                case.session.id,
+                # A pressed capture keeps its body and the edit stays the next
+                # draft (077e5bfa09, TASK-38689); draft drift refuses only an
+                # unpressed send (selection feedback's dispatch).
+                None if change == "draft" else stash,
+                case.controller,
             )
         )
         try:
@@ -830,7 +859,6 @@ async def test_actual_wired_preparation_refuses_drift_without_turn_or_draft_loss
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43747: not traced (assert False)")
 async def test_actual_queued_capture_rejects_replaced_controller_before_queue_or_draft_commit(
     wired_case, monkeypatch
 ):
@@ -841,7 +869,6 @@ async def test_actual_queued_capture_rejects_replaced_controller_before_queue_or
     from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleDraftStash
 
     case = wired_case
-    _loop_projection(case)
     runtime = case.screen._console_runtime()
     queue = case.screen._prompt_queue
     case.store.set_session_draft(case.session.id, "queue draft")
@@ -895,7 +922,6 @@ async def test_actual_queued_capture_rejects_replaced_controller_before_queue_or
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=RuntimeError, reason="TASK-43747: RecoveryRequired console_snapshot_owner_changed in the catalog helpers (not traced)")
 async def test_async_maximum_rejects_replaced_inventory_callback_during_native_read(
     snapshot_case, monkeypatch
 ):
@@ -916,11 +942,16 @@ async def test_async_maximum_rejects_replaced_inventory_callback_during_native_r
 
             monkeypatch.setattr(case.local, "get_inventory", replacement)
             probe.release.set()
-            context = await task
+            # TASK-43747: since 077e5bfa09 a capture whose stock MCP sources stop
+            # qualifying is refused, so nothing is published (it was an empty
+            # maximum in the checkpoint this test was written against).
+            with pytest.raises(
+                bootstrap.RecoveryRequired, match="console_snapshot_owner_changed"
+            ):
+                await task
             assert (
                 not invoked
             ), "a replaced service callback executed after native worker acceptance"
-            assert not context.mcp_definition_maximum
             assert all(
                 lease not in storage_admission._live_leases for lease in probe.leases
             )
@@ -1181,7 +1212,6 @@ async def test_standard_provider_shared_keeper_accepts_only_its_lazy_publication
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["inventory", "permission_marker"])
-@pytest.mark.xfail(strict=True, raises=RuntimeError, reason="TASK-43747: RecoveryRequired console_snapshot_owner_changed in the catalog helpers (not traced)")
 async def test_async_maximum_rejects_equal_callable_in_retained_binding_slot(
     snapshot_case, monkeypatch, method
 ):
@@ -1211,8 +1241,12 @@ async def test_async_maximum_rejects_equal_callable_in_retained_binding_slot(
             assert replacement == original and replacement is not original
             monkeypatch.setattr(owner, name, replacement)
             probe.release.set()
-            captured = await pending
-            assert not captured.mcp_definition_maximum
+            # TASK-43747: refused since 077e5bfa09 (see the test above); the
+            # replacement raises AssertionError if it is ever called.
+            with pytest.raises(
+                bootstrap.RecoveryRequired, match="console_snapshot_owner_changed"
+            ):
+                await pending
             assert all(
                 lease not in storage_admission._live_leases for lease in probe.leases
             )
@@ -1257,13 +1291,10 @@ async def test_class_custom_audit_keeps_original_caller_loop_contract(
 
 @pytest.fixture
 def wired_composer_case(wired_case):
-    """Add a real composer through Textual's declared test-only DOM helper."""
-    from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
-
+    """The mounted Console's own composer (TASK-43746)."""
     case = wired_case
-    composer = ConsoleComposerBar(id="console-native-composer")
-    case.screen._add_children(composer)
-    assert case.screen._console_composer_or_none() is composer
+    composer = case.screen._console_composer_or_none()
+    assert composer is not None
     assert case.screen._session._console_composer_or_none() is composer
     case.composer = composer
     return case
@@ -1284,7 +1315,6 @@ async def _retire_wired_preparation(case, task, probe):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stored_text", ["", "previous draft", "unchanged input"])
-@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_preparation_accepts_only_mirroring_of_unchanged_composer(
     wired_composer_case, stored_text
 ):
@@ -1292,7 +1322,6 @@ async def test_actual_wired_preparation_accepts_only_mirroring_of_unchanged_comp
     from tldw_chatbook.UI.Console_Modules import wiring
 
     case = wired_composer_case
-    _loop_projection(case)
     runtime = case.screen._console_runtime()
     draft = "unchanged input"
     case.composer.load_draft(draft)
@@ -1381,24 +1410,24 @@ async def test_actual_wired_preparation_accepts_only_mirroring_of_unchanged_comp
 @pytest.mark.parametrize(
     "change", ["edit", "edit_away_and_back", "same_text_scope", "store_only"]
 )
-@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_preparation_still_refuses_real_draft_drift(
     wired_composer_case, change
 ):
     """Mirroring never authorizes a changed draft revision or store owner text."""
     case = wired_composer_case
-    _loop_projection(case)
     runtime = case.screen._console_runtime()
     draft = "owning input"
     case.composer.load_draft(draft)
     case.store.set_session_draft(case.session.id, draft)
-    stash = case.composer.capture_draft_for_send()
     snapshot = case.composer.capture_draft_snapshot()
     probe = _PermissionProbe(case.source, case.permissions)
     with probe.installed():
+        # TASK-43746: without a pressed capture (selection feedback's dispatch).
+        # A pressed one keeps its body and later edits stay the next draft
+        # (077e5bfa09, TASK-38689), so it is not refused for them.
         task = asyncio.create_task(
             case.screen._prompt_queue._launch_chain_async(
-                draft, case.session.id, stash, case.controller
+                draft, case.session.id, None, case.controller
             )
         )
         try:
@@ -1446,8 +1475,48 @@ async def test_actual_wired_preparation_still_refuses_real_draft_drift(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["edit", "edit_away_and_back"])
+async def test_actual_wired_pressed_send_keeps_its_capture_and_the_edit(
+    wired_composer_case, change
+):
+    """A pressed send's capture is sent; an edit during preparation stays.
+
+    077e5bfa09 (owner decision 2026-11-03, TASK-38689): the press keeps its
+    captured text, and what the user typed meanwhile is the next draft, in
+    the composer and in the store. The drift tests above refuse only an
+    unpressed send (round 31 review, A1).
+    """
+    case = wired_composer_case
+    runtime = case.screen._console_runtime()
+    draft = "pressed input"
+    case.composer.load_draft(draft)
+    case.store.set_session_draft(case.session.id, draft)
+    stash = case.composer.capture_draft_for_send()
+    probe = _PermissionProbe(case.source, case.permissions)
+    with probe.installed():
+        task = asyncio.create_task(
+            case.screen._prompt_queue._launch_chain_async(
+                draft, case.session.id, stash, case.controller
+            )
+        )
+        try:
+            await catalog_controls._worker_entered(probe, task)
+            case.composer.insert_text("x")
+            if change == "edit_away_and_back":
+                case.composer.delete_left()
+            edited = case.composer.draft_text()
+            assert case.store.session_draft(case.session.id) == edited
+            probe.release.set()
+            turn_id = await task
+            assert runtime._turn_custody[turn_id].request.draft == draft
+            assert case.composer.draft_text() == edited
+            assert case.store.session_draft(case.session.id) == edited
+        finally:
+            await _retire_wired_preparation(case, task, probe)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["normal", "queued"])
-@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_user_entry_issues_archive_proof_without_changing_captured_configuration(
     wired_case, route
 ):
@@ -1479,8 +1548,10 @@ async def test_actual_wired_user_entry_issues_archive_proof_without_changing_cap
     try:
         if route == "normal":
             turn_id = await queue._launch_chain_async("actual wired input", case.session.id)
-            captured = runtime._turn_custody[turn_id].request.configuration
-            proof = captured.recovery_user_origin
+            # The UI proof rides the custody request since 064d5cb014.
+            request = runtime._turn_custody[turn_id].request
+            captured = request.configuration
+            proof = request.recovery_user_origin
             recovery = runtime.ensure_archive_recovery()
             assert recovery._accepted_proofs[id(proof)] == (proof, turn_id)
         else:
@@ -1491,8 +1562,14 @@ async def test_actual_wired_user_entry_issues_archive_proof_without_changing_cap
         assert proof.session_id == case.session.id
         assert len(produced) == 1
         assert produced[0].recovery_user_origin is None
+        # User entry also freezes the chat's mix-in selection (8ae7a5ac78).
+        mixins = case.controller.prompt_mixin_service()
+        assert captured.prompt_mixins_revision == (
+            mixins.preferences(case.session.id).revision
+        )
+        user_entry = {"recovery_user_origin", "prompt_mixins", "prompt_mixins_revision"}
         for field in fields(captured):
-            if field.name != "recovery_user_origin":
+            if field.name not in user_entry:
                 assert getattr(captured, field.name) == getattr(produced[0], field.name)
     finally:
         sys.setprofile(previous_profile)

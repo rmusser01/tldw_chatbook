@@ -413,7 +413,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-11-28: re-measured after rebasing onto dev 2df861ec7d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 24636/742 -> 24655/744.
     # 2026-11-29, TASK-41049 review r1: the attachment stash's name moved to
     # Chat/console_runtime.py: 24655 -> 24652.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24652, 744),
+    # 2026-12-04, TASK-43755 review round 3 (growth only): 24652 -> 24665 (+13),
+    # exact measurement; the visible send holds for the tools check.
+    # 2026-12-04, TASK-43755 review round 4 (growth only): 24665 -> 24682 (+17),
+    # exact measurement; the hold moved into the raw-CLI branch.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24682, 744),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

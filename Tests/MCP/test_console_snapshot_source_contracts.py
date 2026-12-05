@@ -300,7 +300,7 @@ async def test_source_dependency_retarget_during_native_body_is_refused(
         )
         try:
             # Qualify real progress at each original source boundary. Both
-            # witnesses retain the original 4 s entry bound; no native read,
+            # witnesses retain the entry bound (30 s, a hang guard); no native read,
             # timer, guard or overall application budget is shortened/skipped.
             await catalog_controls._worker_entered(
                 SimpleNamespace(

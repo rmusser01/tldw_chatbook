@@ -18357,19 +18357,49 @@ class ChatScreen(BaseAppScreen):
             return False
         if self._session.refuse_send_from_unbound_composer():  # TASK-33622.7
             return False
+        # TASK-43755: a raw-CLI capture enters the sync source scope, which
+        # cannot wait. It signals a pending check before any side effect; the
+        # press then holds (draft kept) and retries. Other routes never touch
+        # the runtime here (the controller holds them).
+        class _RawWaitsForCheck(Exception):
+            pass
+
+        def raw_scope():
+            runtime = self._console_runtime()
+            if getattr(runtime, "tools_check_is_pending", bool)():
+                raise _RawWaitsForCheck
+            return runtime._first_send_source_scope()
+
         try:
-            stash, composer, draft, raw_cli_handled = raw_cli_ui.prepare_visible_send(
-                stash,
-                self._console_composer_or_none,
-                self._raw_cli.start_user_command,
-                commit_captured=partial(
-                    _commit_captured_console_draft, self, session_id
-                ),
-                captured=pending_send_token is not None,
-                raw_capture_scope=lambda: (
-                    self._console_runtime()._first_send_source_scope()
-                ),
-            )
+            for _attempt in range(2):
+                try:
+                    stash, composer, draft, raw_cli_handled = (
+                        raw_cli_ui.prepare_visible_send(
+                            stash,
+                            self._console_composer_or_none,
+                            self._raw_cli.start_user_command,
+                            commit_captured=partial(
+                                _commit_captured_console_draft, self, session_id
+                            ),
+                            captured=pending_send_token is not None,
+                            raw_capture_scope=raw_scope,
+                        )
+                    )
+                    break
+                except _RawWaitsForCheck:
+                    from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+                        FullAgentToolsCheckPending,
+                    )
+
+                    try:
+                        await self._console_runtime().hold_for_tools_check()
+                    except FullAgentToolsCheckPending as error:
+                        self.app_instance.notify(
+                            str(error), severity="warning", markup=False
+                        )
+                        return False
+            else:  # the check began again between the hold and the retry
+                return False
         except RuntimeError as error:
             if str(error) != "Console configuration is being saved; Send again.":
                 raise
@@ -20065,7 +20095,7 @@ class ChatScreen(BaseAppScreen):
         try:
             from tldw_chatbook.Workspaces.change_revert_ownership import capture_undo
 
-            undo = capture_undo(provider)
+            undo = await capture_undo(provider)
             plan = (
                 await undo.prepare(
                     lambda: prepare_console_turn_undo(provider, event.run_id),

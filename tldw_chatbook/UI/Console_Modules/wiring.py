@@ -3756,7 +3756,9 @@ async def _prepare_console_turn_to_runtime(
         )
 
     store = screen._ensure_console_chat_store()
-    session = next(item for item in store.sessions() if item.id == session_id)
+    session = next((item for item in store.sessions() if item.id == session_id), None)
+    if session is None:  # not "coroutine raised StopIteration" (TASK-43748)
+        raise RuntimeError("Console session is closed.")
     visible = screen._console_visible_draft_session_id == session_id
     composer = screen._console_composer_or_none() if visible else None
     composer_snapshot = (
@@ -3781,6 +3783,11 @@ async def _prepare_console_turn_to_runtime(
         # Establish that mirror before waiting. A captured press keeps its
         # immutable body while later edits remain the next draft.
         store.set_session_draft(session_id, composer.draft_text())
+        # Recorded as the composer's observer does, or a poll reloads it and
+        # the new generation keeps the sent text after acceptance (TASK-43746).
+        screen._session._console_visible_draft_revision = (
+            store.session_input_snapshot(session_id).draft_revision
+        )
     stored_draft = store.session_draft(session_id)
     prefill = store.session_one_shot_prefill_snapshot(session_id)
     attachments = tuple(store.pending_attachments(session_id))

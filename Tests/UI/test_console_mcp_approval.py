@@ -1615,7 +1615,7 @@ def _timer_target(timer):
 
 async def _wait_for_production_console_ready(app, pilot) -> ChatScreen:
     """Wait through startup projections until the Console is the active screen."""
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         screen = app.screen
         if (
@@ -1639,7 +1639,7 @@ async def _wait_for_production_console_ready(app, pilot) -> ChatScreen:
     # Waiting behind it observes completion even when its DB projection is slow.
     reconciliation_drained = asyncio.Event()
     screen.call_after_refresh(reconciliation_drained.set)
-    await asyncio.wait_for(reconciliation_drained.wait(), timeout=10.0)
+    await asyncio.wait_for(reconciliation_drained.wait(), timeout=30.0)
 
     projection_task = next(
         (
@@ -1652,10 +1652,10 @@ async def _wait_for_production_console_ready(app, pilot) -> ChatScreen:
     # Textual keeps timers weakly: a completed one-shot may already be gone.
     # Await any pending timer, then drain its call_next projection in either case.
     if projection_task is not None:
-        await asyncio.wait_for(asyncio.shield(projection_task), timeout=10.0)
+        await asyncio.wait_for(asyncio.shield(projection_task), timeout=30.0)
     projection_drained = asyncio.Event()
     screen.call_next(projection_drained.set)
-    await asyncio.wait_for(projection_drained.wait(), timeout=10.0)
+    await asyncio.wait_for(projection_drained.wait(), timeout=30.0)
 
     def unsettled() -> list[str]:
         # TASK-42475: the Console's own startup and sync work, then this
@@ -1689,8 +1689,9 @@ async def _wait_for_production_console_ready(app, pilot) -> ChatScreen:
     # A drained callback does not complete a refresh deferred to its timer.
     # TASK-41530: the attach chain (first sync, its coalesced re-run, the
     # reconciliation worker, the runtime's view reconciliation) can outlast
-    # what the waits above leave of one shared 10 s (it failed so at load
-    # ~90), so this wait has its own deadline and names what is pending.
+    # what the waits above leave of one shared deadline (it failed so at
+    # load ~90, when those waits were 10 s); 30 s is now only the hang guard,
+    # and this wait has its own deadline and names what is pending.
     started = time.monotonic()
     deadline = started + 30.0
 

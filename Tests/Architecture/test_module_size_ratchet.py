@@ -105,7 +105,9 @@ _BUDGETS: dict[str, int] = {
     # size ratchet raises the row): /stop takes only its captured draft. 1567 -> 1571.
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1571 -> 1564.
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1564 -> 1568.
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1568,
+    # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
+    # 1568 -> 1571 (+3), a send the tools check outlasts says so by name.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1571,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -206,7 +208,14 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-43106 (owner rule: raise by the change's own lines): 5,729
     # -> 5,740 (+11), search_themes opens the stable palette, beside
     # action_command_palette.
-    "tldw_chatbook/app.py": 5740,
+    # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
+    # +8 on dev's 5,739, the app hands the Console runtime the one-time tools
+    # check's pending predicate (5,739 -> 5,747).
+    # 2026-12-04, TASK-43755 review round 3 (growth only): 5747 -> 5757 (+10),
+    # exact measurement; the hold also covers first paint to _ui_ready.
+    # 2026-12-04, TASK-43755 review round 4 (growth only): 5757 -> 5761 (+4),
+    # exact measurement; a failed no-splash setup ends the pre-ready hold.
+    "tldw_chatbook/app.py": 5761,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -457,7 +466,11 @@ _BUDGETS: dict[str, int] = {
     # (+3), exact. A held press of a queued turn hands its trace refusal back.
     # 2026-12-04, review round 3: 29113 -> 29112 (-1), exact. A held press that
     # ends during its own start write drains it before restoring its card.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29112,
+    # 2026-12-04, TASK-43755 review round 2 (growth only, rebased onto round 31's
+    # dispatch-recovery branch, whose row is 29112): 29112 -> 29130
+    # (+18), exact measurement. queue_prompt and submit_draft name the tools
+    # check's refusal (9 lines each) instead of surfacing the raw exception.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29130,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1508,7 +1521,10 @@ _BUDGETS: dict[str, int] = {
     # The ordinary send route captures the chat's mix-ins and their revision
     # (its one capture is here), and refused selection feedback goes to
     # sent_draft.py.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
+    # 2026-12-03, TASK-43746/43748 (owner rule: raise by the change's own
+    # lines): 4000 -> 4007 (+7). A Send's draft mirror records the visible
+    # revision, and a chat closed before preparation refuses as closed.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4007,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1693,7 +1709,18 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41049: ConsoleRuntime answers for the app's attachment
     # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
     # Review r1, same day: the stash's name moved here from its two writers: +16.
-    "tldw_chatbook/Chat/console_runtime.py": 7164,
+    # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
+    # +5, a Console send waits for the one-time tools check, on a predicate
+    # the app passes in (7,164 -> 7,169).
+    # 2026-12-04, TASK-43755 review round 2 (growth only): 7169 -> 7180 (+11),
+    # exact measurement. hold_for_tools_check is the one hold every route calls.
+    # 2026-12-04, TASK-43755 review round 3 (growth only): 7180 -> 7182 (+2),
+    # exact measurement; the scope's backstop comment (its copy= param went).
+    # 2026-12-04, TASK-43755 review round 4 (growth only): 7182 -> 7205 (+23),
+    # exact measurement; automatic work (goal) holds for the tools check.
+    # 2026-12-04, TASK-43755 review round 5 (growth only): 7205 -> 7207 (+2),
+    # exact measurement; the wake submitter is bound with the check hold.
+    "tldw_chatbook/Chat/console_runtime.py": 7207,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
