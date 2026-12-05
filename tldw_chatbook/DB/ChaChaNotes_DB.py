@@ -13845,7 +13845,7 @@ DELETE FROM keywords
             params.append(character_id)
         params.append(limit)
         query = f"""
-            SELECT DISTINCT c.*, 
+            SELECT DISTINCT c.*, m.rowid AS matched_message_rowid,
                    COUNT(m.id) as message_count,
                    MIN(rank) as best_rank
             FROM messages_fts fts
@@ -13859,11 +13859,21 @@ DELETE FROM keywords
             LIMIT ?
         """
 
+        # With a single MIN, SQLite takes bare columns from the row with that
+        # rank. Read a bounded plain-text snippet only for each winning chat.
+        query = f"""
+            SELECT hits.*,
+                   (SELECT substr(snippet(messages_fts, 0, '', '', ' … ', 36), 1, 600)
+                    FROM messages_fts WHERE rowid = hits.matched_message_rowid
+                      AND messages_fts MATCH ?) AS matched_excerpt
+            FROM ({query}) AS hits ORDER BY hits.best_rank
+        """
         try:
-            cursor = self.execute_query(query, tuple(params))
+            cursor = self.execute_query(query, (safe_search_query, *params))
             results = []
             for row in cursor.fetchall():
                 conv_dict = dict(row)
+                conv_dict.pop("matched_message_rowid", None)
                 # Add a relevance score based on rank (lower rank = better match)
                 conv_dict["relevance_score"] = 1.0 / (
                     1.0 + abs(conv_dict.get("best_rank", 0))

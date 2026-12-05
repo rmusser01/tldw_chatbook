@@ -1463,32 +1463,19 @@ async def test_console_session_switch_during_admission_does_not_commit_into_new_
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_enter_schedules_visible_send_without_a_watchdog(monkeypatch):
     """Enter hands its capture to one scheduled send; no timer releases it.
 
     The send is painted "Sending…" first (TASK-33620.5): its frame-length
     hand-off hops dispatch the send and never release the capture.
     """
-    app = _build_test_app()
-    host = ConsoleHarness(app)
+    host, gateway, _timeline = build()
 
     async with host.run_test(size=(160, 48)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-        monkeypatch.setattr(console, "_console_setup_modal_blocking", lambda: False)
-        monkeypatch.setattr(
-            console, "_should_capture_console_input", lambda _composer: True
-        )
-        monkeypatch.setattr(console, "_console_command_popup_or_none", lambda: None)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.focus()
-        await pilot.pause()
-
+        console, composer = await ready_console(host, pilot, gateway)
         composer.load_draft("scheduled directly")
         send_button = console.query_one("#console-send-message", Button)
-        send_button.styles.display = "block"
-        send_button.disabled = False
+        await until(lambda: send_button.display and not send_button.disabled)
         scheduled = _capture_scheduled_sends(monkeypatch)
 
         _press_enter_synchronously(console)

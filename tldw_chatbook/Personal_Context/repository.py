@@ -3745,44 +3745,31 @@ class PersonalContextRepository(RepositoryKeyCustody):
                 )
             )
 
-            def current_rows(object_type: str) -> list[sqlite3.Row]:
-                return connection.execute(
+            def read_heads[T: BaseModel](
+                object_type: str, model: type[T]
+            ) -> tuple[T, ...]:
+                rows = connection.execute(
                     "SELECT encrypted_objects.* FROM object_heads "
                     "JOIN encrypted_objects "
                     "USING (object_type, object_id, version_id) "
                     "WHERE object_type = ? ORDER BY object_id",
                     (object_type,),
                 ).fetchall()
+                return tuple(
+                    model.model_validate_json(
+                        self._decrypt_row(
+                            row,
+                            consumer_id="repository.read_export_snapshot",
+                            connection=connection,
+                        )
+                    )
+                    for row in rows
+                )
 
-            scopes = tuple(
-                ProfileScope.model_validate_json(
-                    self._decrypt_row(
-                        row,
-                        consumer_id="repository.read_export_snapshot",
-                        connection=connection,
-                    )
-                )
-                for row in current_rows("scope")
-            )
-            records = tuple(
-                ProfileRecord.model_validate_json(
-                    self._decrypt_row(
-                        row,
-                        consumer_id="repository.read_export_snapshot",
-                        connection=connection,
-                    )
-                )
-                for row in current_rows("record")
-            )
-            proposals = tuple(
-                ProfileProposal.model_validate_json(
-                    self._decrypt_row(
-                        row,
-                        consumer_id="repository.read_export_snapshot",
-                        connection=connection,
-                    )
-                )
-                for row in (current_rows("proposal") if include_proposals else ())
+            scopes = read_heads("scope", ProfileScope)
+            records = read_heads("record", ProfileRecord)
+            proposals = (
+                read_heads("proposal", ProfileProposal) if include_proposals else ()
             )
             connection.commit()
             return manifest, scopes, records, proposals
