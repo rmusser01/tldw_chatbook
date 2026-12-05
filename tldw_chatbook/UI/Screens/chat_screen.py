@@ -1874,7 +1874,7 @@ class ChatScreen(BaseAppScreen):
         the docs make about hands-free, not about one engine's
         implementation of it.
         """
-        if action_popovers.dismiss_action_popovers(self, restore_focus=False):
+        if action_popovers.dismiss_action_popovers(self):
             return
         if self._dismiss_console_command_popup():
             return

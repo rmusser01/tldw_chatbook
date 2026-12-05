@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -75,6 +76,7 @@ def _install_fake_active_run(console: ChatScreen, active: bool) -> None:
         return
     controller._task_7_wrapped = True
     orig_run_state_for = controller.run_state_for
+    orig_activity_for = controller.activity_for
     orig_run_state_prop = getattr(type(controller), "run_state", None)
     orig_is_accepted = controller._chat_start.is_accepted
 
@@ -87,12 +89,24 @@ def _install_fake_active_run(console: ChatScreen, active: bool) -> None:
             )
         return state
 
+    def _wrapped_activity_for(session_id: str):
+        activity = orig_activity_for(session_id)
+        if getattr(controller, "_task_7_fake_active", False):
+            return replace(
+                activity,
+                occupies_slot=True,
+                preparing_before_acceptance=False,
+                accepted_live_turn=True,
+            )
+        return activity
+
     def _wrapped_is_accepted(session_id: str) -> bool:
         if getattr(controller, "_task_7_fake_active", False):
             return True
         return orig_is_accepted(session_id)
 
     controller.run_state_for = _wrapped_run_state_for  # type: ignore[method-assign]
+    controller.activity_for = _wrapped_activity_for  # type: ignore[method-assign]
     controller._chat_start.is_accepted = _wrapped_is_accepted  # type: ignore[method-assign]
     if orig_run_state_prop is not None:
         orig_run_state = orig_run_state_prop
@@ -224,7 +238,33 @@ async def test_composer_meets_55_percent_or_32_floor_and_zero_snap_across_all_st
             can_save_chatbook=False,
         )
 
-        # 5) Armed Raw CLI
+        # 5) Staged Attachments (projected via #console-deck-tray)
+        from tldw_chatbook.Chat.attachment_core import PendingAttachment
+
+        store = console._ensure_console_chat_store()
+        session_id = store.ensure_session().id
+        staged = PendingAttachment(
+            file_path="/tmp/architecture_diagram.png",
+            display_name="architecture_diagram.png",
+            file_type="image",
+            insert_mode="attachment",
+            data=b"pngdata",
+            mime_type="image/png",
+            original_size=7,
+            processed_size=7,
+        )
+        assert store.add_pending_attachment(session_id, staged) is True
+        await console._sync_native_console_chat_ui()
+        await pilot.pause(0.1)
+        tray = console.query_one("#console-deck-tray")
+        assert tray.display is True
+        att_draft_w = composer.draft_viewport_width()
+        assert att_draft_w >= floor, f"{size} staged_attachment draft_w={att_draft_w} < {floor}"
+        store.clear_pending_attachments(session_id)
+        await console._sync_native_console_chat_ui()
+        await pilot.pause(0.05)
+
+        # 6) Armed Raw CLI
         _raw_cli_type(composer, "! git status --short")
         composer.sync_action_state(
             has_draft=True,
@@ -298,6 +338,8 @@ async def test_redirect_and_voice_responsive_folding_thresholds() -> None:
         await pilot.pause(0.1)
         assert redirect.display is False
         assert mic.display is True and composer.voice_folded_into_menu is False
+        assert str(mic.label) == "Dictate"
+        assert mic.region.width == 9 and mic_trig.region.width == 2
 
         # 80x24 idle: shortens to Mic ▾ (5 + 2 = 7), not folded
         _clear_fake_active_run(console)
@@ -342,6 +384,41 @@ async def test_redirect_and_voice_responsive_folding_thresholds() -> None:
         await pilot.pause(0.1)
         assert mic.display is True and composer.voice_folded_into_menu is False
         assert composer.draft_viewport_width() >= _send_budget_floor(composer)
+
+        # Raw CLI at 80x24 and 120x40 hides Dictate ▾ (when not voice-pinned) and folds Voice into [+ Menu]
+        from tldw_chatbook.UI.Console_Modules.composer_run_controls import composer_menu_state
+        from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
+            ACTION_DICTATE,
+            ACTION_TOGGLE_AUTO_SPEAK,
+            ACTION_TOGGLE_HANDS_FREE,
+            build_composer_menu_entries,
+        )
+
+        _clear_fake_active_run(console)
+        composer.sync_voice_options_state(hands_free_active=False)
+        composer.sync_action_state(
+            has_draft=False,
+            run_active=False,
+            stop_available=False,
+            can_save_chatbook=False,
+            send_label="Send",
+        )
+        runtime = RawCliRuntime(lambda: True)
+        runtime.arm()
+        host.app_instance.raw_cli_runtime = runtime
+        for raw_size in ((80, 24), (120, 40)):
+            await pilot.resize_terminal(*raw_size)
+            _raw_cli_type(composer, "! git status --short")
+            composer.sync_action_state(has_draft=True, run_active=False, can_save_chatbook=False)
+            await pilot.pause(0.1)
+            assert mic.display is False and mic_trig.display is False
+            assert composer.voice_folded_into_menu is True
+            assert composer.draft_viewport_width() >= _send_budget_floor(composer)
+            action_ids = {
+                entry.action_id
+                for entry in build_composer_menu_entries(**composer_menu_state(console))
+            }
+            assert {ACTION_DICTATE, ACTION_TOGGLE_AUTO_SPEAK, ACTION_TOGGLE_HANDS_FREE} <= action_ids
 
 
 @pytest.mark.asyncio
@@ -486,6 +563,22 @@ async def test_voice_popover_controls_auto_speak_hands_free_and_indicator() -> N
         assert mic.has_class("console-voice-options-active") or mic_trig.has_class(
             "console-voice-options-active"
         )
+
+        # Esc while Hands-free is active and #console-voice-popover is open must close the
+        # popover AND restore focus to #console-native-composer (never strand focus on hidden row).
+        console._hands_free._qualified_voice_startup_generation = 1
+        try:
+            await pilot.click("#console-dictation-menu-trigger")
+            await pilot.pause(0.1)
+            assert voice_pop.display is True
+            assert css_host.focused in {speak_row, hf_row, voice_pop}
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+            assert voice_pop.display is False
+            assert console._hands_free._qualified_voice_startup_generation == 1
+            assert css_host.focused is composer
+        finally:
+            console._hands_free._qualified_voice_startup_generation = None
 
         # Clicking auto-speak row posts ConsoleAutoSpeakChanged -> opens ADR-338 consent modal!
         _sync_auto_speak_presentation(console, False, False, False)

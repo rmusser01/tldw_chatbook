@@ -397,8 +397,6 @@ class _DraftLineSlice:
     start: int
     end: int
     synthetic_prefix_columns: int = 0
-
-
 #: Cells of empty space between action groups in `#console-composer-actions`.
 MIC_SEND_GAP = 1
 
@@ -413,6 +411,7 @@ REDIRECT_INLINE_MIN_COLS = 116
 VOICE_FOLD_MAX_COLS = 94
 DICTATE_COMPACT_MAX_COLS = 99
 QUEUE_DROP_MAX_COLS = 71
+#: Keep Dictate ▾ folded below 130 cols in Raw CLI so 120x40 keeps the inline HOST SHELL badge in the 55% floor.
 RAW_CLI_DICTATE_INLINE_MIN_COLS = 130
 
 
@@ -1085,6 +1084,7 @@ class ConsoleComposerBar(Horizontal):
         if mode == "raw_cli":
             if viewport_w > 0 and viewport_w < RAW_CLI_DICTATE_INLINE_MIN_COLS:
                 show_dictate = voice_pinned
+                voice_folded = not show_dictate
         elif run_active:
             show_redirect = bool(self._run_active) and redirect_budgeted
             if 0 < viewport_w <= VOICE_FOLD_MAX_COLS:

@@ -548,10 +548,13 @@ async def test_active_run_with_staged_image_or_evidence_disables_queue_button(
                     )
 
                 composer.load_draft("follow up with rider")
-                await console._sync_native_console_chat_ui()
+                for _ in range(40):
+                    if await console._sync_native_console_chat_ui():
+                        break
+                    await pilot.pause(0.02)
 
                 send = composer.query_one("#console-send-message", Button)
-                await until(lambda: str(send.label) == "Queue")
+                await until(lambda: str(send.label) == "Queue" and send.disabled is True)
                 assert str(send.label) == "Queue"
                 assert send.disabled is True
                 assert (
