@@ -723,7 +723,8 @@ def test_the_committed_serial_list_is_valid_and_seeded_from_the_trials():
 
 def test_an_edit_inside_the_hybrid_job_runs_the_ui_lane(monkeypatch):
     policy = _load_policy()
-    monkeypatch.setattr(policy, "edited_jobs", lambda base, head: {"ui-fast-lane-hybrid"})
+    # *_: ui_lane also passes the path and the watched jobs (TASK-42839).
+    monkeypatch.setattr(policy, "edited_jobs", lambda base, head, *_: {"ui-fast-lane-hybrid"})
     assert policy.ui_lane([("M", policy.LANE_WORKFLOW)], "a" * 40, "b" * 40) == (
         True,
         f"An edit inside ui-fast-lane-hybrid in {policy.LANE_WORKFLOW}",

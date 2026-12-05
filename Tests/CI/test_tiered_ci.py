@@ -2850,6 +2850,180 @@ def test_yaml_anchors_in_either_version_run_the_ui_lane(lane_repo):
     ], "the real workflow uses none, so its edits are located exactly"
 
 
+# GitHub's YAML parser also starts a line at these; git counts only LF.
+_YAML_ONLY_BREAKS = {"CR": 0x0D, "NEL": 0x85, "LS": 0x2028, "PS": 0x2029}
+
+
+def _byte_exact_base(lane_repo):
+    """The fixture's base commit, with core.autocrlf off from here on so
+    `_commit_lanes` stores each version byte for byte."""
+    fixture_base, _ = lane_repo("name: Lanes", "name: Lanes (unused)")
+    subprocess.run(["git", "config", "core.autocrlf", "false"], check=True)
+    return fixture_base
+
+
+def _commit_lanes(text, parent=None):
+    """Commit `text` as the workflow, byte for byte (on `parent` if given);
+    return the new head."""
+    if parent:
+        # -f: with core.autocrlf off, a file write_text gave CRLF reads as modified.
+        subprocess.run(["git", "checkout", "-qf", parent], check=True)
+    Path(policy.LANE_WORKFLOW).write_bytes(text.encode("utf-8"))
+    # The fixture's base may already hold these bytes (LF on a checkout that
+    # normalises line ends), so an empty commit is fine.
+    subprocess.run(["git", "commit", "-qam", "lanes", "--allow-empty"], check=True)
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+
+@pytest.mark.parametrize("side", ["both", "head", "base"])
+@pytest.mark.parametrize("code", _YAML_ONLY_BREAKS.values(), ids=_YAML_ONLY_BREAKS)
+def test_a_line_break_git_does_not_count_runs_the_ui_lane(lane_repo, code, side):
+    """TASK-42839: after a lone CR, NEL, U+2028 or U+2029 GitHub reads a new
+    line, so the UI lane's header there starts the job; git reads one line,
+    so every UI lane line counts as preflight's. With the break in both
+    versions (once it is on dev), an edit inside the lane alone would not run
+    it. Either version holding one runs the lane."""
+    header = "python scripts/check.py\n  ui-fast-lane:"
+    hidden = _LANES_YAML.replace(header, header.replace("\n", chr(code)))
+    assert hidden != _LANES_YAML
+    # Why it must fail safe: by git's lines, the lane's body is preflight's.
+    assert "ui-fast-lane" not in policy._jobs_by_line(hidden.split("\n"))
+    fixture_base = _byte_exact_base(lane_repo)
+    # Both sides byte for byte, so the diff holds only these edits on any OS.
+    edited = "pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py"
+    if side == "both":
+        base = _commit_lanes(hidden, parent=fixture_base)
+        head = _commit_lanes(hidden.replace(*edited))
+    elif side == "head":
+        base = _commit_lanes(_LANES_YAML, parent=fixture_base)
+        head = _commit_lanes(hidden.replace(*edited))
+    else:
+        base = _commit_lanes(hidden, parent=fixture_base)
+        head = _commit_lanes(_LANES_YAML.replace(*edited))
+    decided, reason = policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)
+    assert decided, reason
+    assert reason == (
+        "UI change detection failed (ValueError: Line break git does not count:"
+        f" U+{code:04X})"
+    )
+
+
+def test_crlf_line_ends_are_located_like_lf(lane_repo):
+    """A CRLF workflow is not a reason to fail safe: git and YAML both count
+    one line per CRLF, so an edit outside the UI lane still skips it."""
+    fixture_base = _byte_exact_base(lane_repo)
+    crlf = _LANES_YAML.replace("\n", "\r\n")
+    base = _commit_lanes(crlf, parent=fixture_base)
+    # Else a global attributes file (`* text=auto`) could store LF, and this
+    # would pass without testing CRLF.
+    blob = subprocess.check_output(["git", "show", f"{base}:{policy.LANE_WORKFLOW}"])
+    assert blob.count(b"\r\n") == _LANES_YAML.count("\n")
+    head = _commit_lanes(crlf.replace("check.py", "check2.py"))
+    assert policy.edited_jobs(base, head) == {"preflight"}
+    assert policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)[0] is False
+    edit = _commit_lanes(crlf.replace("test_a.py", "test_b.py"), parent=base)
+    assert policy.edited_jobs(base, edit) == {"ui-fast-lane"}
+
+
+@pytest.mark.parametrize("job", policy.UI_LANE_JOBS)
+@pytest.mark.parametrize(
+    "variant",
+    [
+        ("  {job}:", "  '{job}':"),
+        ("  {job}:", '  "{job}":'),
+        # Every job indented by four spaces, not two.
+        ("\n  ", "\n    "),
+        # The job as a flow mapping on its header line.
+        (
+            "  {job}:\n    # census shards\n    strategy:\n      matrix:\n"
+            "        shard: [1, 2]\n    steps:\n      - run: pytest Tests/UI/test_a.py\n",
+            "  {job}: {{strategy: {{matrix: {{shard: [1, 2]}}}},"
+            " steps: [{{run: pytest Tests/UI/test_a.py}}]}}\n",
+        ),
+    ],
+    ids=["single-quoted", "double-quoted", "four-space", "flow"],
+)
+def test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane(lane_repo, variant, job):
+    """TASK-42839 review: GitHub reads a quoted job key or jobs indented by
+    four spaces; `_jobs_by_line` does not, and gives the lane's lines to the
+    job above or to none. A version naming a UI lane job as a key it does not
+    read as that job's header runs the lane. (A version without the job at
+    all does not: `_LANES_YAML` has no hybrid lane, and an edit outside its
+    UI lane still skips it in the locating test above.)"""
+    lanes = _LANES_YAML.replace("ui-fast-lane", job)
+    jobs = lanes.index("jobs:\n")
+    old, new = (part.format(job=job) for part in variant)
+    other = lanes[:jobs] + lanes[jobs:].replace(old, new)
+    assert job not in policy._jobs_by_line(other.split("\n"))
+    edited = "pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py"
+    base = _commit_lanes(other, parent=_byte_exact_base(lane_repo))
+    head = _commit_lanes(other.replace(*edited))
+    assert job not in policy.edited_jobs(base, head), "the gap"
+    decided, reason = policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)
+    assert decided, reason
+    assert reason == (
+        f"UI change detection failed (ValueError: {job} is a key not read as"
+        " its job header)"
+    )
+    # The real workflow has the plain headers, so it never fails safe for this.
+    real = (ROOT / policy.LANE_WORKFLOW).read_text().split("\n")
+    assert job in policy._jobs_by_line(real)
+
+
+_STEP_A = "      - run: pytest Tests/UI/test_a.py\n"
+_SHARDS = "        shard: [1, 2]\n"
+
+
+@pytest.mark.parametrize(
+    "old,new,first",
+    [
+        (_STEP_A, '      - run: "pytest Tests/UI/test_x.py\nTests/UI/test_y.py"\n' + _STEP_A,
+         'Tests/UI/test_y.py"'),
+        (_STEP_A, '      - run: "pytest Tests/UI/test_x.py\nname: b"\n' + _STEP_A, 'name: b"'),
+        (_STEP_A, "      - run: \"pytest Tests/UI/test_x.py\n'on': b\"\n" + _STEP_A, "'on': b\""),
+        (_STEP_A, '      - run: "pytest Tests/UI/test_x.py\nenv:\n  b"\n' + _STEP_A, "env:"),
+        (_SHARDS, "        shard: [1,\nconcurrency: x]\n", "concurrency: x]"),
+    ],
+    ids=["plain", "name-key", "quoted-on-key", "bare-env", "flow-close"],
+)
+def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo, old, new, first):
+    """TASK-42839 review: GitHub reads on inside a job after a quoted string
+    or flow collection continued at column 0 (each workflow here parses, with
+    the lane's steps or matrix intact); `_jobs_by_line` reads that line as
+    leaving `jobs:` and gives the rest of the lane to no job, even when it
+    starts like a top-level key. Before `jobs:` only GitHub's top-level keys
+    and YAML's document markers may start at column 0, and after it nothing."""
+    continued = _LANES_YAML.replace(old, new)
+    assert continued != _LANES_YAML
+    owners = policy._jobs_by_line(continued.split("\n"))
+    assert owners[continued.split("\n").index(_STEP_A.rstrip("\n"))] == "", "the gap"
+    edited = "pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py"
+    base = _commit_lanes(continued, parent=_byte_exact_base(lane_repo))
+    head = _commit_lanes(continued.replace(*edited))
+    decided, reason = policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)
+    assert decided, reason
+    assert reason == (
+        "UI change detection failed (ValueError: Column-0 line the locator would"
+        f" misread: {first})"
+    )
+    # What may start there before `jobs:`: every top-level key the real
+    # workflow uses, the quoted `on`, and the document markers.
+    for line in (
+        "name: x",
+        "run-name: y",
+        "on:",
+        "'on':",
+        "concurrency:",
+        "permissions:",
+        "jobs:",
+        "---",
+        "...",
+    ):
+        assert policy.WORKFLOW_TOP_LEVEL.match(line), line
+    for line in ("Tests/UI/test_y.py\"", "foo: bar", "jobsx:", "-", "]"):
+        assert not policy.WORKFLOW_TOP_LEVEL.match(line), line
+
+
 # TASK-43230 review I3: what the UI lane installs is UI input too.
 
 
