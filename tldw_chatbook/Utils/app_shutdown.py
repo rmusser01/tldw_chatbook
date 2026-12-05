@@ -70,6 +70,8 @@ __all__ = [
     "install_termination_handlers",
     "owns_process_exit",
     "register_running_app",
+    "registered_app_is_running",
+    "running_app_loop",
     "termination_requested",
     "unregister_running_app",
 ]
@@ -432,6 +434,35 @@ def register_running_app(app: Any) -> None:
 def unregister_running_app(app: Any) -> None:
     """Drop the app registration (no-op if a different app is registered)."""
     _STATE.clear_app(app)
+
+
+def running_app_loop() -> asyncio.AbstractEventLoop | None:
+    """The event loop the registered app runs on, or None when none is registered.
+
+    Set by `register_running_app` (``TldwCli.on_mount``) and cleared by
+    `unregister_running_app` (its unmount). TASK-34100.44: the root console
+    handler compares it with the running loop to tell a running TUI's loop
+    from one no app owns, such as ``tldw-cli --serve``'s server loop.
+    """
+    return _STATE.app_and_loop()[1]
+
+
+def registered_app_is_running() -> bool:
+    """Whether the registered app's message loop is still running.
+
+    TASK-34100.44: the root console handler's test for "a TUI is drawing on
+    the terminal". Textual clears ``App.is_running`` before it leaves
+    application mode, and dispatches Unmount (where ``TldwCli`` unregisters)
+    only afterwards, so registration alone overstates it. A registration
+    whose loop has closed (an unmount that raised first) is not running.
+    """
+    app, loop = _STATE.app_and_loop()
+    if app is None or loop is None or loop.is_closed():
+        return False
+    try:
+        return bool(app.is_running)  # Textual's MessagePump property
+    except AttributeError:  # a logging path must never raise
+        return False
 
 
 def _request_app_exit(app: Any) -> None:
