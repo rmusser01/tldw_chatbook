@@ -403,6 +403,46 @@ def test_gateway_backend_resolve_provider_label_unconfigured_and_configured() ->
     assert block_reason3 is None
 
 
+def test_gateway_backend_resolve_provider_label_blocks_missing_model_for_non_llamacpp() -> (
+    None
+):
+    openai_missing_model = GatewayWritingAssistantBackend(
+        config_provider=lambda: {
+            "chat_defaults": {"provider": "openai"},
+            "api_settings": {"openai": {"api_key": "sk-test-valid-key-123456"}},
+        },
+        environ={},
+    )
+    label_openai, reason_openai = openai_missing_model.resolve_provider_label()
+    assert "OpenAI" in label_openai
+    assert "default model" not in label_openai
+    assert reason_openai == "Select a model in Settings before sending."
+
+    ollama_missing_model = GatewayWritingAssistantBackend(
+        config_provider=lambda: {"chat_defaults": {"provider": "ollama"}},
+        environ={},
+    )
+    label_ollama, reason_ollama = ollama_missing_model.resolve_provider_label()
+    assert "Ollama" in label_ollama
+    assert reason_ollama == "Select a model in Settings before sending."
+
+    llamacpp_without_model = GatewayWritingAssistantBackend(
+        config_provider=lambda: {"chat_defaults": {"provider": "llama_cpp"}},
+        environ={},
+    )
+    label_llama, reason_llama = llamacpp_without_model.resolve_provider_label()
+    assert "default model" in label_llama
+    assert reason_llama is None
+
+    local_llamacpp_without_model = GatewayWritingAssistantBackend(
+        config_provider=lambda: {"chat_defaults": {"provider": "local_llamacpp"}},
+        environ={},
+    )
+    label_local, reason_local = local_llamacpp_without_model.resolve_provider_label()
+    assert "default model" in label_local
+    assert reason_local is None
+
+
 def test_writing_modules_package_exports_preserve_existing_and_add_assistant() -> None:
     from tldw_chatbook.UI import Writing_Modules
 

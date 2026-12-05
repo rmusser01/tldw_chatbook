@@ -143,6 +143,9 @@ class WritingScreen(BaseAppScreen):
         self._autosave_delay_seconds: float = _AUTOSAVE_DEBOUNCE_SECONDS
         self._autosave_timer: Timer | None = None
         self._load_seq: int = 0
+        self._edit_seq: int = 0
+        self._agent_stream_seq: int = 0
+        self._agent_stream_active: bool = False
         self._initial_load_done: bool = False
         self._has_explicit_mode: bool = False
         self._command_state: bool = False
@@ -210,7 +213,7 @@ class WritingScreen(BaseAppScreen):
     def on_unmount(self) -> None:
         """Cancel timers and in-flight assistant streams when leaving screen."""
         self._cancel_autosave_timer()
-        self._assistant.cancel()
+        self._cancel_active_assistant_stream()
         if self._owned_gateway_backend is not None:
             try:
                 loop = asyncio.get_running_loop()
@@ -635,6 +638,8 @@ class WritingScreen(BaseAppScreen):
             self._status_notice = f"Load failed: {exc}"
             self._projects = []
             self._structure = {}
+            self._active_manuscript_id = None
+            self._active_chapter_id = None
             self._clear_active_scene()
             self._refresh_outline_rail()
             self._apply_session_classes()
@@ -751,6 +756,7 @@ class WritingScreen(BaseAppScreen):
         self._refresh_footer_and_status()
 
     def _apply_loaded_scene(self, scene: Mapping[str, Any]) -> None:
+        self._edit_seq += 1
         scene_id = str(scene.get("id") or "")
         content = str(scene.get("content_markdown") or "")
         self.session_state.scene_id = scene_id
@@ -763,10 +769,14 @@ class WritingScreen(BaseAppScreen):
         ms_id, ch_id, ch_title = self._h.locate_scene_parents(
             self._structure, scene_id
         )
-        if ms_id:
+        if ms_id is not None or ch_id is not None:
             self._active_manuscript_id = ms_id
-        if ch_id:
             self._active_chapter_id = ch_id
+        else:
+            raw_ms = scene.get("manuscript_id")
+            raw_ch = scene.get("chapter_id")
+            self._active_manuscript_id = str(raw_ms) if raw_ms else None
+            self._active_chapter_id = str(raw_ch) if raw_ch else None
         self.session_state.chapter_title = str(ch_title or "")
         self.session_state.fidelity_warning = self._h.resolve_fidelity_warning(
             self.session_state.source, scene
@@ -777,6 +787,7 @@ class WritingScreen(BaseAppScreen):
             pass
 
     def _clear_active_scene(self) -> None:
+        self._edit_seq += 1
         self.session_state.scene_id = None
         self.session_state.scene_title = ""
         self.session_state.chapter_title = ""
@@ -835,7 +846,11 @@ class WritingScreen(BaseAppScreen):
         self.session_state.save_status = "saving"
         self._update_status_strip()
 
+        captured_seq: int | None = None
+
         def _read_prose() -> str:
+            nonlocal captured_seq
+            captured_seq = self._edit_seq
             return self._editor_widget().text
 
         try:
@@ -847,19 +862,38 @@ class WritingScreen(BaseAppScreen):
             )
         except Exception as exc:
             logger.opt(exception=True).warning("Failed to save writing scene")
-            self.session_state.save_status = "error"
-            self._status_notice = f"Save failed: {exc}"
-            self._update_status_strip()
+            if self.session_state.scene_id == scene_id:
+                self.session_state.save_status = "error"
+                self._status_notice = f"Save failed: {exc}"
+                self._update_status_strip()
             return False
 
-        if saved is not None and self.session_state.scene_id == scene_id:
+        if self.session_state.scene_id != scene_id:
+            return False
+
+        if saved is not None:
             self.session_state.expected_version = saved.get("version")
-            self.session_state.word_count = self._count_words(_read_prose())
-        self.session_state.dirty = False
-        self.session_state.save_status = "saved"
-        self._status_notice = None
+
+        try:
+            self.session_state.word_count = self._count_words(
+                self._editor_widget().text
+            )
+        except NoMatches:
+            pass
+
+        if captured_seq is not None and self._edit_seq == captured_seq:
+            self.session_state.dirty = False
+            self.session_state.save_status = "saved"
+            self._status_notice = None
+            self._update_status_strip()
+            return True
+
+        self.session_state.dirty = True
+        self.session_state.save_status = "unsaved"
+        if self._autosave_timer is None:
+            self._schedule_autosave_timer()
         self._update_status_strip()
-        return True
+        return False
 
     async def flush_pending_work(self) -> bool:
         """Flush unsaved prose before leaving Writing via shell navigation."""
@@ -893,6 +927,7 @@ class WritingScreen(BaseAppScreen):
         event.stop()
         if not self.session_state.scene_id:
             return
+        self._edit_seq += 1
         self.session_state.word_count = event.word_count
         self.session_state.dirty = True
         self.session_state.save_status = "unsaved"
@@ -1040,6 +1075,7 @@ class WritingScreen(BaseAppScreen):
             self._focus_editor_or_fallback()
             return
         if self.session_state.dirty:
+            self._cancel_autosave_timer()
             dialog = ConfirmationDialog(
                 title="Discard Unsaved Changes",
                 message="Discard unsaved prose edits and reload the scene from storage?",
@@ -1055,6 +1091,8 @@ class WritingScreen(BaseAppScreen):
 
     def _on_reload_confirmed(self, scene_id: str, confirmed: bool) -> None:
         if not confirmed:
+            if self.session_state.dirty:
+                self._schedule_autosave_timer()
             self._focus_editor_or_fallback()
             return
         self.run_worker(
@@ -1080,6 +1118,7 @@ class WritingScreen(BaseAppScreen):
             self._status_notice = "Server writing service unavailable"
             self._focus_editor_or_fallback()
             return
+        self._cancel_active_assistant_stream()
         self.session_state.source = target
         self.session_state.project_id = None
         self.session_state.scene_id = None
@@ -1148,6 +1187,7 @@ class WritingScreen(BaseAppScreen):
                 if self.session_state.dirty and not await self._flush_current_scene():
                     self._restore_focus(restore_focus)
                     return
+                self._cancel_active_assistant_stream()
                 created = await self._controller.create_project(source, title=title)
                 self.session_state.project_id = str(created.get("id") or "") or None
                 self.session_state.scene_id = None
@@ -1160,10 +1200,9 @@ class WritingScreen(BaseAppScreen):
                 return
             if not parent_context:
                 return
-            if child_kind == "scene" and self.session_state.dirty:
-                if not await self._flush_current_scene():
-                    self._restore_focus(restore_focus)
-                    return
+            if self.session_state.dirty and not await self._flush_current_scene():
+                self._restore_focus(restore_focus)
+                return
             created = await self._controller.create_child(
                 source, dict(parent_context), {"title": title}
             )
@@ -1172,6 +1211,8 @@ class WritingScreen(BaseAppScreen):
                 self._active_manuscript_id = created_id
             elif child_kind == "chapter":
                 self._active_chapter_id = created_id
+            elif child_kind == "scene" and created_id != self.session_state.scene_id:
+                self._cancel_active_assistant_stream()
             target_scene = created_id if child_kind == "scene" else self.session_state.scene_id
             await self._load_workspace(
                 target_project_id=self.session_state.project_id,
@@ -1206,15 +1247,24 @@ class WritingScreen(BaseAppScreen):
             or (item_id if kind == "project" else self.session_state.project_id or "")
         ) or None
         if kind == "scene":
+            if (
+                item_id != self.session_state.scene_id
+                or item_project_id != self.session_state.project_id
+            ):
+                self._cancel_active_assistant_stream()
             await self._load_workspace(
                 target_project_id=item_project_id,
                 target_scene_id=item_id,
                 restore_focus="editor",
             )
         elif kind == "project":
+            if item_id != self.session_state.project_id:
+                self._cancel_active_assistant_stream()
             self.session_state.scene_id = None
             await self._load_workspace(target_project_id=item_id, restore_focus="editor")
         else:
+            if item_project_id != self.session_state.project_id:
+                self._cancel_active_assistant_stream()
             await self._load_workspace(
                 target_project_id=item_project_id,
                 restore_focus="outline" if self.session_state.mode == "workbench" else "editor",
@@ -1330,6 +1380,9 @@ class WritingScreen(BaseAppScreen):
         if not entry_id:
             self._focus_editor_or_fallback()
             return
+        if self.session_state.dirty and not await self._flush_current_scene():
+            self._focus_editor_or_fallback()
+            return
         try:
             await self._controller.restore_deleted(
                 self.session_state.source, kind, entry_id, expected_version=version
@@ -1367,6 +1420,8 @@ class WritingScreen(BaseAppScreen):
     async def _switch_to_scene(self, scene_id: str) -> None:
         if self.session_state.dirty and not await self._flush_current_scene():
             return
+        if scene_id != self.session_state.scene_id:
+            self._cancel_active_assistant_stream()
         await self._load_workspace(
             target_project_id=self.session_state.project_id,
             target_scene_id=scene_id,
@@ -1470,9 +1525,19 @@ class WritingScreen(BaseAppScreen):
         version: int | None,
         payload: dict[str, Any],
     ) -> None:
+        if self.session_state.dirty and not await self._flush_current_scene():
+            self._restore_focus("outline")
+            return
+        effective_version = version
+        if (
+            kind == "scene"
+            and entity_id == self.session_state.scene_id
+            and self.session_state.expected_version is not None
+        ):
+            effective_version = self.session_state.expected_version
         try:
             updated = await self._controller.save_metadata(
-                source, kind, entity_id, payload, expected_version=version
+                source, kind, entity_id, payload, expected_version=effective_version
             )
             if kind == "scene" and entity_id == self.session_state.scene_id:
                 self.session_state.scene_title = str(
@@ -1544,21 +1609,60 @@ class WritingScreen(BaseAppScreen):
             ),
         )
 
+    def _is_active_delete_target(self, kind: str, entity_id: str) -> bool:
+        if not entity_id:
+            return False
+        if kind == "project":
+            return entity_id == self.session_state.project_id
+        active_scene_id = self.session_state.scene_id
+        if not active_scene_id:
+            return False
+        if kind == "scene":
+            return entity_id == active_scene_id
+        ms_id, ch_id, _ = self._h.locate_scene_parents(
+            self._structure, active_scene_id
+        )
+        if ms_id is None and ch_id is None:
+            ms_id = self._active_manuscript_id
+            ch_id = self._active_chapter_id
+        if kind == "manuscript":
+            return entity_id == ms_id
+        if kind == "chapter":
+            return entity_id == ch_id
+        return False
+
     async def _execute_delete_entity(self, node: Mapping[str, Any]) -> None:
         kind = str(node.get("kind") or "scene")
         entity_id = str(node.get("id") or "")
         source = str(node.get("source") or self.session_state.source)
+        deleting_active_target = self._is_active_delete_target(kind, entity_id)
+        if not deleting_active_target:
+            if self.session_state.dirty and not await self._flush_current_scene():
+                self._restore_focus("outline")
+                return
+        else:
+            self._cancel_autosave_timer()
+        expected_version = node.get("version")
+        if (
+            kind == "scene"
+            and entity_id == self.session_state.scene_id
+            and self.session_state.expected_version is not None
+        ):
+            expected_version = self.session_state.expected_version
         try:
-            if kind == "scene" and entity_id == self.session_state.scene_id:
-                self._cancel_autosave_timer()
+            await self._controller.delete_entity(
+                source, kind, entity_id, expected_version=expected_version
+            )
+            if deleting_active_target:
                 self.session_state.dirty = False
                 self.session_state.scene_id = None
-            await self._controller.delete_entity(
-                source, kind, entity_id, expected_version=node.get("version")
-            )
-            if kind == "project" and entity_id == self.session_state.project_id:
-                self.session_state.project_id = None
-                self.session_state.scene_id = None
+                if kind in {"chapter", "manuscript", "project"}:
+                    self._active_chapter_id = None
+                if kind in {"manuscript", "project"}:
+                    self._active_manuscript_id = None
+                if kind == "project" and entity_id == self.session_state.project_id:
+                    self.session_state.project_id = None
+                self._cancel_active_assistant_stream()
             self._status_notice = "Moved to trash"
             await self._load_workspace(
                 target_project_id=self.session_state.project_id,
@@ -1567,6 +1671,8 @@ class WritingScreen(BaseAppScreen):
                 preserve_notice=True,
             )
         except Exception as exc:
+            if deleting_active_target and self.session_state.dirty:
+                self._schedule_autosave_timer()
             logger.opt(exception=True).warning("Entity delete failed")
             self._status_notice = f"Delete failed: {exc}"
             self._restore_focus("outline")
@@ -1581,10 +1687,21 @@ class WritingScreen(BaseAppScreen):
         )
 
     async def _execute_reorder(self, node: dict[str, Any], direction: int) -> None:
+        if self.session_state.dirty and not await self._flush_current_scene():
+            self._restore_focus("outline")
+            return
         computed = self._h.compute_reorder_items(self._structure, node, direction)
         if computed is None:
             return
         entity_type, items = computed
+        if (
+            entity_type == "scenes"
+            and self.session_state.scene_id
+            and self.session_state.expected_version is not None
+        ):
+            for item in items:
+                if item.get("id") == self.session_state.scene_id:
+                    item["version"] = self.session_state.expected_version
         source = str(node.get("source") or self.session_state.source)
         project_id = str(
             node.get("project_id") or self.session_state.project_id or ""
@@ -1645,36 +1762,125 @@ class WritingScreen(BaseAppScreen):
             offset=offset,
         )
 
+    def _has_running_agent_worker(self) -> bool:
+        if not self.is_mounted:
+            return False
+        try:
+            return any(
+                worker.group == "writing-agent" and not worker.is_finished
+                for worker in self.workers
+            )
+        except Exception:
+            return False
+
+    def _cancel_active_assistant_stream(self) -> None:
+        self._agent_stream_seq += 1
+        self._agent_stream_active = False
+        if self.is_mounted:
+            try:
+                self.workers.cancel_group(self, "writing-agent")
+            except Exception:
+                pass
+        self._assistant.cancel()
+
+    def _is_current_agent_stream(
+        self,
+        stream_seq: int,
+        stream_source: str,
+        stream_scene_id: str | None,
+    ) -> bool:
+        return (
+            stream_seq == self._agent_stream_seq
+            and (self.session_state.source, self.session_state.scene_id)
+            == (stream_source, stream_scene_id)
+        )
+
     def on_writing_agent_panel_return_to_editor_requested(self, event: Any) -> None:
         event.stop()
         self._focus_editor_or_fallback()
 
     def on_writing_agent_panel_prompt_submitted(self, event: Any) -> None:
         event.stop()
+        clean_prompt = str(event.prompt or "").strip()
+        if not clean_prompt:
+            return
+        had_active_stream = (
+            self._agent_stream_active or self._has_running_agent_worker()
+        )
+        self._cancel_active_assistant_stream()
+        stream_seq = self._agent_stream_seq
+        stream_source = self.session_state.source
+        stream_scene_id = self.session_state.scene_id
+        if had_active_stream:
+            try:
+                from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
+                    WritingChatTurn,
+                )
+
+                panel = self._agent_widget()
+                committed = self._assistant.get_thread(stream_source, stream_scene_id)
+                panel.render_thread(
+                    [*committed, WritingChatTurn(role="user", content=clean_prompt)]
+                )
+            except NoMatches:
+                pass
+        self._agent_stream_active = True
         self.run_worker(
-            self._stream_assistant_reply(event.prompt),
+            self._stream_assistant_reply(
+                clean_prompt,
+                stream_seq=stream_seq,
+                stream_source=stream_source,
+                stream_scene_id=stream_scene_id,
+            ),
             exclusive=True,
             group="writing-agent",
             exit_on_error=False,
         )
 
-    async def _stream_assistant_reply(self, prompt: str) -> None:
+    async def _stream_assistant_reply(
+        self,
+        prompt: str,
+        *,
+        stream_seq: int,
+        stream_source: str,
+        stream_scene_id: str | None,
+    ) -> None:
         try:
-            panel = self._agent_widget()
-        except NoMatches:
-            return
-        panel.begin_assistant_stream()
-        try:
-            context = self._build_assistant_context()
-            async for chunk in self._assistant.stream_turn(context, prompt):
-                panel.append_stream_chunk(chunk)
-            panel.finish_assistant_stream()
-        except Exception as exc:
-            logger.opt(exception=True).warning("Writing assistant stream error")
-            panel.finish_assistant_stream(error=str(exc))
+            try:
+                panel = self._agent_widget()
+            except NoMatches:
+                return
+            if not self._is_current_agent_stream(
+                stream_seq, stream_source, stream_scene_id
+            ):
+                return
+            panel.begin_assistant_stream()
+            try:
+                context = self._build_assistant_context()
+                async for chunk in self._assistant.stream_turn(context, prompt):
+                    if not self._is_current_agent_stream(
+                        stream_seq, stream_source, stream_scene_id
+                    ):
+                        return
+                    panel.append_stream_chunk(chunk)
+                if not self._is_current_agent_stream(
+                    stream_seq, stream_source, stream_scene_id
+                ):
+                    return
+                panel.finish_assistant_stream()
+            except Exception as exc:
+                logger.opt(exception=True).warning("Writing assistant stream error")
+                if self._is_current_agent_stream(
+                    stream_seq, stream_source, stream_scene_id
+                ):
+                    panel.finish_assistant_stream(error=str(exc))
+        finally:
+            if stream_seq == self._agent_stream_seq:
+                self._agent_stream_active = False
 
     def on_writing_agent_panel_clear_requested(self, event: Any) -> None:
         event.stop()
+        self._cancel_active_assistant_stream()
         self._assistant.clear_thread(
             self.session_state.source, self.session_state.scene_id
         )

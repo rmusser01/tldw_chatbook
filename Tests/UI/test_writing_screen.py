@@ -1461,3 +1461,519 @@ async def test_close_leaves_a_wedged_operations_connection_open(
     assert not failures, f"the wedged operation hit a closed connection: {failures}"
     assert service.get_project(project["id"])["synopsis"] == "survived"
     service.close()
+
+
+# --- Final Whole-Branch Review Regression Tests ---
+
+
+@pytest.mark.asyncio
+async def test_dirty_prose_flushed_across_all_workspace_mutations_and_ancestor_delete_clears_scene(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Critical #1: dirty prose is never silently clobbered by workspace-reloading mutations."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Base", extra_scene=True)
+    proj_id = seeded["project"]["id"]
+    ms_id = seeded["manuscript"]["id"]
+    ch_id = seeded["chapter"]["id"]
+    sc1_id = seeded["scene1"]["id"]
+    sc2_id = seeded["scene2"]["id"]
+    # Also create a trash entry ahead of time for restore-from-trash verification
+    deleted_sc = local_service.create_scene(
+        ch_id, title="Trash Scene", content_markdown="Old deleted prose"
+    )
+    local_service.delete_scene(deleted_sc["id"], expected_version=deleted_sc["version"])
+
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+
+        def _append_dirty(suffix: str) -> str:
+            editor.cursor_location = (0, len(editor.text))
+            editor.insert(suffix)
+            return editor.text
+
+        editor.focus()
+        await pilot.pause()
+
+        # 1. Creating a manuscript flushes dirty prose first
+        expected_text = _append_dirty(" +ms")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        await screen._execute_create_entity(
+            "manuscript",
+            parent_context={"kind": "project", "id": proj_id},
+            title="Book II",
+            restore_focus="editor",
+        )
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 2. Creating a chapter flushes dirty prose first
+        expected_text = _append_dirty(" +ch")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        await screen._execute_create_entity(
+            "chapter",
+            parent_context={"kind": "manuscript", "id": ms_id, "project_id": proj_id},
+            title="Chapter 2",
+            restore_focus="editor",
+        )
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 3. Editing active scene metadata flushes dirty prose without version conflict
+        expected_text = _append_dirty(" +meta")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        sc1_node = rail.find_node("scene", sc1_id)
+        assert sc1_node is not None and sc1_node.data is not None
+        await screen._save_metadata_update(
+            "local",
+            "scene",
+            sc1_id,
+            sc1_node.data.get("version"),
+            {"title": "Scene 1 Renamed"},
+        )
+        await _settle(pilot, screen)
+        reloaded_sc1 = local_service.get_scene(sc1_id)
+        assert reloaded_sc1 is not None
+        assert reloaded_sc1["title"] == "Scene 1 Renamed"
+        assert reloaded_sc1["content_markdown"] == expected_text
+        assert editor.text == expected_text
+
+        # 4. Reordering siblings (including active dirty scene) flushes prose cleanly
+        expected_text = _append_dirty(" +reorder")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        sc1_node = rail.find_node("scene", sc1_id)
+        assert sc1_node is not None and sc1_node.data is not None
+        await screen._execute_reorder(dict(sc1_node.data), +1)
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+        reordered = local_service.get_structure(proj_id)["manuscripts"][0]["chapters"][0]["scenes"]
+        assert [s["id"] for s in reordered] == [sc2_id, sc1_id]
+
+        # 5. Restoring a trash entry flushes dirty prose first
+        expected_text = _append_dirty(" +trash")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        trash_entries = local_service.list_trash(entity_type="scene")
+        target_trash = next(item for item in trash_entries if item["id"] == deleted_sc["id"])
+        await screen._restore_trash_entry(target_trash)
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 6. Deleting a sibling scene flushes dirty prose first
+        expected_text = _append_dirty(" +delsib")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        sc2_node = rail.find_node("scene", sc2_id)
+        assert sc2_node is not None and sc2_node.data is not None
+        await screen._execute_delete_entity(dict(sc2_node.data))
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 7. Flush failure aborts workspace-reloading mutation without clobbering dirty edits
+        unsaved_abort = _append_dirty(" +abort")
+        await pilot.pause()
+        orig_save = screen._controller.save_scene
+
+        async def _failing_save(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(screen._controller, "save_scene", _failing_save)
+        await screen._execute_create_entity(
+            "chapter",
+            parent_context={"kind": "manuscript", "id": ms_id, "project_id": proj_id},
+            title="Aborted Chapter",
+            restore_focus="editor",
+        )
+        await _settle(pilot, screen)
+        assert editor.text == unsaved_abort
+        assert screen.session_state.dirty is True
+        monkeypatch.setattr(screen._controller, "save_scene", orig_save)
+
+        # Flush cleanly via ctrl+s before testing ancestor chapter deletion
+        await pilot.press("ctrl+s")
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+
+        # 8. Deleting the active scene's ancestor chapter clears scene_id cleanly
+        ch_node = rail.find_node("chapter", ch_id)
+        assert ch_node is not None and ch_node.data is not None
+        await screen._execute_delete_entity(dict(ch_node.data))
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id is None
+        assert editor.text == ""
+
+        # 9. Deleting an ancestor manuscript containing the active direct scene clears scene_id
+        structure_now = local_service.get_structure(proj_id)
+        ms2_dict = next(
+            entry.get("manuscript", entry)
+            for entry in structure_now["manuscripts"]
+            if entry.get("manuscript", entry)["title"] == "Book II"
+        )
+        direct_sc = local_service.create_scene(
+            None,
+            manuscript_id=ms2_dict["id"],
+            title="Direct In Book II",
+            content_markdown="Direct manuscript prose",
+        )
+        await screen._load_workspace(target_project_id=proj_id, target_scene_id=direct_sc["id"])
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == direct_sc["id"]
+        ms2_node = rail.find_node("manuscript", ms2_dict["id"])
+        assert ms2_node is not None and ms2_node.data is not None
+        await screen._execute_delete_entity(dict(ms2_node.data))
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id is None
+        assert editor.text == ""
+
+
+@pytest.mark.asyncio
+async def test_autosave_cancelled_during_dirty_reload_dialog_and_rearmed_on_cancel(
+    tmp_path: Path,
+) -> None:
+    """Important #1: autosave must not overwrite storage while reload confirmation is open."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Original stored text.")
+    sc1_id = seeded["scene1"]["id"]
+
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        screen._autosave_delay_seconds = 0.5
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        editor.focus()
+        await pilot.pause()
+        editor.insert("New ")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        assert screen._autosave_timer is not None
+
+        # Open dirty reload confirmation dialog; autosave timer must be cancelled
+        await pilot.press("ctrl+g", "r")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        assert screen._autosave_timer is None
+
+        # Wait longer than _autosave_delay_seconds while dialog stays open
+        await asyncio.sleep(0.65)
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        assert local_service.get_scene(sc1_id)["content_markdown"] == "Original stored text."
+
+        # Cancelling the dialog re-arms autosave and later persists the dirty prose
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        assert screen._autosave_timer is not None
+
+        await asyncio.sleep(0.65)
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+        assert "New " in local_service.get_scene(sc1_id)["content_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_post_flush_edit_race_keeps_dirty_and_unsaved_until_resaved(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Important #2: edits arriving after the flushed snapshot keep dirty=True / unsaved."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Start")
+    sc1_id = seeded["scene1"]["id"]
+
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        screen._autosave_delay_seconds = 5.0
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        editor.focus()
+        await pilot.pause()
+        editor.cursor_location = (0, len(editor.text))
+        editor.insert(" v1")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+
+        orig_flush = screen._saver.flush
+
+        async def _racing_flush(
+            source: str,
+            scene_id: str,
+            content_provider: Any,
+            *,
+            expected_version: int | None = None,
+        ) -> dict[str, Any] | None:
+            saved = await orig_flush(
+                source,
+                scene_id,
+                content_provider,
+                expected_version=expected_version,
+            )
+            # Simulate a newer edit landing right after the saver finished snapshot v1
+            editor.insert(" +race")
+            screen.on_writing_prose_editor_prose_edited(
+                WritingProseEditor.ProseEdited(
+                    text=editor.text,
+                    word_count=screen._count_words(editor.text),
+                )
+            )
+            return saved
+
+        monkeypatch.setattr(screen._saver, "flush", _racing_flush)
+        result = await screen._flush_current_scene()
+        await pilot.pause()
+
+        assert result is False
+        assert screen.session_state.dirty is True
+        assert screen.session_state.save_status == "unsaved"
+        assert screen._autosave_timer is not None
+        assert local_service.get_scene(sc1_id)["content_markdown"] == "Start v1"
+
+        # Subsequent normal flush persists the newer edit and marks saved
+        monkeypatch.setattr(screen._saver, "flush", orig_flush)
+        assert await screen._flush_current_scene() is True
+        await pilot.pause()
+        assert screen.session_state.dirty is False
+        assert screen.session_state.save_status == "saved"
+        assert local_service.get_scene(sc1_id)["content_markdown"] == "Start v1 +race"
+
+
+@pytest.mark.asyncio
+async def test_scene_switch_and_concurrent_submit_cancel_assistant_stream_cleanly(
+    tmp_path: Path,
+) -> None:
+    """Important #3: scene switches and concurrent submits cancel stale streams cleanly."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(
+        local_service,
+        scene_text="Scene 1 prose.",
+        extra_scene=True,
+    )
+    sc1_id = seeded["scene1"]["id"]
+    sc2_id = seeded["scene2"]["id"]
+
+    class _ControllableAssistantBackend(_FakeAssistantBackend):
+        def __init__(self) -> None:
+            super().__init__(chunks=())
+            self.first_started = asyncio.Event()
+            self.release_first = asyncio.Event()
+            self.second_started = asyncio.Event()
+            self.release_second = asyncio.Event()
+            self.third_started = asyncio.Event()
+            self.release_third = asyncio.Event()
+            self.fourth_started = asyncio.Event()
+            self.release_fourth = asyncio.Event()
+            self.call_count = 0
+
+        async def stream_reply(
+            self, request: WritingAssistantRequest
+        ) -> AsyncIterator[str]:
+            self.requests.append(request)
+            self.call_count += 1
+            call_num = self.call_count
+            if call_num == 1:
+                yield "S1-chunk1 "
+                self.first_started.set()
+                await self.release_first.wait()
+                yield "S1-leaked"
+            elif call_num == 2:
+                yield "P2-chunk1 "
+                self.second_started.set()
+                await self.release_second.wait()
+                yield "P2-leaked"
+            elif call_num == 3:
+                yield "Final-part1 "
+                self.third_started.set()
+                await self.release_third.wait()
+                yield "Final-part2"
+            else:
+                yield "Clear-chunk1 "
+                self.fourth_started.set()
+                await self.release_fourth.wait()
+                yield "Clear-leaked"
+
+    backend = _ControllableAssistantBackend()
+    app = _WritingTestApp(scope, assistant_backend=backend)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+        composer = panel.query_one("#writing-agent-composer", Input)
+
+        # 1. Start stream on Scene 1, switch to Scene 2 mid-stream
+        composer.value = "First scene prompt"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.first_started.wait(), timeout=2.0)
+        await pilot.pause()
+
+        await screen._switch_to_scene(sc2_id)
+        backend.release_first.set()
+        await _settle(pilot, screen)
+
+        assert screen.session_state.scene_id == sc2_id
+        assert backend.cancelled >= 1
+        assert screen._assistant.get_thread("local", sc1_id) == []
+        assert screen._assistant.get_thread("local", sc2_id) == []
+        assert panel._turns == []
+        assert panel._streaming is False
+        assert panel._stream_chunks == []
+        assert "S1-leaked" not in str(
+            panel.query_one("#writing-agent-transcript-body", Static).render()
+        )
+
+        # 2. On Scene 2, submit Prompt A, then submit Prompt B mid-stream
+        panel.focus_composer()
+        await pilot.pause()
+        composer.value = "Cancelled prompt A"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.second_started.wait(), timeout=2.0)
+        await pilot.pause()
+
+        composer.value = "Active prompt B"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.third_started.wait(), timeout=2.0)
+        backend.release_second.set()
+        backend.release_third.set()
+        await _settle(pilot, screen)
+
+        thread = screen._assistant.get_thread("local", sc2_id)
+        assert [(t.role, t.content) for t in thread] == [
+            ("user", "Active prompt B"),
+            ("assistant", "Final-part1 Final-part2"),
+        ]
+        assert [(t.role, t.content) for t in panel._turns] == [
+            ("user", "Active prompt B"),
+            ("assistant", "Final-part1 Final-part2"),
+        ]
+        assert panel._streaming is False
+        assert panel._stream_chunks == []
+        rendered_transcript = str(
+            panel.query_one("#writing-agent-transcript-body", Static).render()
+        )
+        assert "Cancelled prompt A" not in rendered_transcript
+        assert "P2-chunk1" not in rendered_transcript
+        assert "Active prompt B" in rendered_transcript
+        assert "Final-part1 Final-part2" in rendered_transcript
+
+        # 3. Clicking Clear mid-stream cancels active stream and leaves no stale chunks
+        panel.focus_composer()
+        await pilot.pause()
+        composer.value = "Clear me mid-stream"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.fourth_started.wait(), timeout=2.0)
+        await pilot.pause()
+
+        await pilot.click("#writing-agent-clear")
+        backend.release_fourth.set()
+        await _settle(pilot, screen)
+
+        assert screen._assistant.get_thread("local", sc2_id) == []
+        assert panel._turns == []
+        assert panel._streaming is False
+        assert panel._stream_chunks == []
+        assert "Clear-leaked" not in str(
+            panel.query_one("#writing-agent-transcript-body", Static).render()
+        )
+
+
+@pytest.mark.asyncio
+async def test_switching_to_direct_manuscript_scene_clears_active_chapter_id(
+    tmp_path: Path,
+) -> None:
+    """Important #4: direct-manuscript scenes must clear stale _active_chapter_id."""
+    local_service, scope = _build_scope(tmp_path)
+    proj = local_service.create_project(title="Mixed Novel")
+    ms1 = local_service.create_manuscript(proj["id"], title="Book I")
+    ch1 = local_service.create_chapter(
+        proj["id"],
+        title="Chapter 1",
+        manuscript_id=ms1["id"],
+        synopsis="Secret chapter synopsis",
+    )
+    sc_ch = local_service.create_scene(
+        ch1["id"],
+        title="Chaptered Scene",
+        content_markdown="Inside chapter one.",
+    )
+    ms2 = local_service.create_manuscript(proj["id"], title="Book II")
+    sc_direct = local_service.create_scene(
+        None,
+        manuscript_id=ms2["id"],
+        title="Prologue Direct",
+        content_markdown="Directly under manuscript two.",
+    )
+    ch_unassigned = local_service.create_chapter(
+        proj["id"],
+        title="Orphan Chapter",
+        manuscript_id=None,
+        synopsis="Orphan synopsis",
+    )
+    sc_unassigned = local_service.create_scene(
+        ch_unassigned["id"],
+        title="Orphan Scene",
+        content_markdown="In unassigned chapter.",
+    )
+
+    backend = _FakeAssistantBackend(chunks=("Noted.",))
+    app = _WritingTestApp(scope, assistant_backend=backend)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == sc_ch["id"]
+        assert screen._active_chapter_id == ch1["id"]
+        assert screen._active_manuscript_id == ms1["id"]
+
+        # Switch to direct-manuscript scene in Book II
+        await screen._switch_to_scene(sc_direct["id"])
+        await _settle(pilot, screen)
+
+        assert screen.session_state.scene_id == sc_direct["id"]
+        assert screen._active_manuscript_id == ms2["id"]
+        assert screen._active_chapter_id is None
+        assert screen.session_state.chapter_title == ""
+
+        # Assistant context must not inherit Chapter 1's title or synopsis
+        ctx = screen._build_assistant_context()
+        assert ctx.chapter_title is None
+        assert ctx.chapter_synopsis is None
+
+        # Creating a new scene from Leader must attach to Book II, not Chapter 1
+        await pilot.press("ctrl+g", "n", "s")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Direct Followup"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        new_scene = local_service.get_scene(screen.session_state.scene_id)
+        assert new_scene is not None
+        assert new_scene["manuscript_id"] == ms2["id"]
+        assert new_scene["chapter_id"] is None
+
+        # Switch to unassigned-chapter scene -> _active_manuscript_id must clear
+        await screen._switch_to_scene(sc_unassigned["id"])
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == sc_unassigned["id"]
+        assert screen._active_manuscript_id is None
+        assert screen._active_chapter_id == ch_unassigned["id"]
+        assert screen.session_state.chapter_title == "Orphan Chapter"

@@ -729,6 +729,17 @@ async def test_agent_panel_provider_block_clear_render_thread_error_and_escape()
         await pilot.pause()
         assert panel.last_assistant_reply() == "Cut the first line."
 
+        # Submitting a new prompt mid-stream clears stale partial chunks and _streaming
+        panel.begin_assistant_stream()
+        panel.append_stream_chunk("Stale partial ")
+        assert panel._streaming is True
+        panel.focus_composer()
+        await pilot.press("n", "e", "w", "enter")
+        await pilot.pause()
+        assert panel._streaming is False
+        assert panel._stream_chunks == []
+        assert ("submit", "new") in events
+
         # Clear button emits ClearRequested
         await pilot.click("#writing-agent-clear")
         await pilot.pause()

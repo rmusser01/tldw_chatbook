@@ -232,6 +232,8 @@ class WritingAgentPanel(Vertical):
         if not prompt:
             return
         event.input.value = ""
+        self._streaming = False
+        self._stream_chunks.clear()
         self._stream_error = None
         from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
             WritingChatTurn,
