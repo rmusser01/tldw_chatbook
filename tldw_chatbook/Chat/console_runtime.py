@@ -832,11 +832,100 @@ __all__ = [
     "ConsoleViewHookSlot",
     "dispose_console_runtime",
     "ensure_console_runtime",
+    "is_console_audio_busy",
     "leave_console_runtime",
     "viewless_conversation_in_view",
     "viewless_user_display_name",
     "viewless_user_priority_probe",
 ]
+
+
+def _audio_notifications_enabled_fast() -> tuple[bool, object]:
+    """Cheap pre-check for ``[console.audio_notifications] enabled``.
+
+    Avoids importing ``tldw_chatbook.Utils.audio_notifications`` on the
+    default disabled path (ADR-097 / ADR-361).
+    """
+    from tldw_chatbook.Utils.Utils import coerce_bool_flag
+
+    raw_env = os.environ.get("TLDW_CONSOLE_AUDIO_NOTIFICATIONS")
+    if isinstance(raw_env, str):
+        stripped = raw_env.strip()
+        if stripped:
+            if not coerce_bool_flag(stripped, False):
+                return (False, None)
+            try:
+                from tldw_chatbook.config import get_cli_setting
+
+                return (True, get_cli_setting("console", "audio_notifications", None))
+            except Exception:  # noqa: BLE001 -- fail-safe config read
+                return (True, None)
+
+    try:
+        from tldw_chatbook.config import get_cli_setting
+
+        raw_cfg = get_cli_setting("console", "audio_notifications", None)
+    except Exception:  # noqa: BLE001 -- opt-in feature fails closed on config error
+        return (False, None)
+    if isinstance(raw_cfg, Mapping):
+        return (coerce_bool_flag(raw_cfg.get("enabled"), False), raw_cfg)
+    return (False, raw_cfg)
+
+
+def is_console_audio_busy(runtime: Any) -> bool:
+    """Return whether TTS playback, dictation, or realtime voice is currently active.
+
+    Inspects already-loaded modules via ``sys.modules`` and runtime view state
+    only — never imports ``sounddevice``, ``TTS.audio_player``, or
+    ``Audio.streaming_sink``, and never instantiates audio singletons (ADR-361).
+
+    Args:
+        runtime: The ``ConsoleRuntime`` instance (or compatible view holder).
+
+    Returns:
+        ``True`` if Console speech/audio output or capture is currently active.
+    """
+    modules = _maintenance_source_sys.modules
+
+    audio_player_mod = modules.get("tldw_chatbook.TTS.audio_player")
+    if audio_player_mod is not None:
+        player = getattr(audio_player_mod, "_audio_player_instance", None)
+        is_playing = getattr(player, "is_playing", None) if player is not None else None
+        if callable(is_playing):
+            try:
+                if bool(is_playing()):
+                    return True
+            except Exception:  # noqa: BLE001 -- broken player must not crash check
+                pass
+
+    sink_mod = modules.get("tldw_chatbook.Audio.streaming_sink")
+    if sink_mod is not None:
+        sink_lock = getattr(sink_mod, "_LIVE_SINK_LOCK", None)
+        try:
+            if sink_lock is not None:
+                with sink_lock:
+                    live_sink = getattr(sink_mod, "_LIVE_SINK", None)
+            else:
+                live_sink = getattr(sink_mod, "_LIVE_SINK", None)
+            if live_sink is not None:
+                return True
+        except Exception:  # noqa: BLE001 -- defensive check on sink module
+            pass
+
+    view = getattr(runtime, "view", None)
+    if view is not None:
+        try:
+            if getattr(view, "_console_dictation_state", "idle") != "idle":
+                return True
+        except Exception:  # noqa: BLE001 -- partial/detached view
+            pass
+        try:
+            if getattr(view, "_console_realtime", None) is not None:
+                return True
+        except Exception:  # noqa: BLE001 -- partial/detached view
+            pass
+
+    return False
 
 
 def viewless_user_display_name() -> str:
@@ -1247,6 +1336,8 @@ class ConsoleRuntime:
         self._voice_promotion_pending_closes: dict[
             str, VoicePromotionSessionCloseToken | None
         ] = {}
+        self._audio_notification_dispatcher: Any | None = None
+        self._audio_notification_lock = Lock()
         self._persona_buddy_sink = PersonaBuddyConsoleAdapter(
             getattr(app, "persona_buddy_controller", None)
         )
@@ -5097,6 +5188,7 @@ class ConsoleRuntime:
         self.set_chat_controller(ConsoleChatController(**kwargs))
         self._chat_controller._archive_recovery_runtime = self._archive_recovery
         self._chat_controller.prompt_history = self.ensure_prompt_history()
+        self._chat_controller.notify_audio_event = self.handle_console_audio_event
         if self.view is None:
             # task-15860 Task 4: a runtime can be VIEWLESS FROM BIRTH, not
             # only after a detach — nothing about the caller that supplies
@@ -5126,6 +5218,113 @@ class ConsoleRuntime:
         wake._recovery_projection = self._project_workflow_recovery
         wake.start_recovery()
         return self._chat_controller
+
+    def ensure_audio_notification_dispatcher(self) -> Any:
+        """Lazily construct and return the runtime-owned audio notification dispatcher."""
+        dispatcher = self._audio_notification_dispatcher
+        if dispatcher is not None:
+            return dispatcher
+        with self._audio_notification_lock:
+            dispatcher = self._audio_notification_dispatcher
+            if dispatcher is None:
+                from tldw_chatbook.Utils.audio_notifications import (
+                    ConsoleAudioNotificationDispatcher,
+                )
+
+                dispatcher = ConsoleAudioNotificationDispatcher()
+                self._audio_notification_dispatcher = dispatcher
+        return dispatcher
+
+    def _build_audio_bell_callback(self) -> Callable[[], None] | None:
+        """Return a UI-thread-safe terminal bell callback for ``self._app``."""
+        app = self._app
+        bell = getattr(app, "bell", None) if app is not None else None
+        if not callable(bell):
+            return None
+        call_from_thread = getattr(app, "call_from_thread", None)
+
+        def _ring_bell() -> None:
+            app_thread_id = getattr(app, "_thread_id", None)
+            ui_thread_id = (
+                app_thread_id
+                if isinstance(app_thread_id, int)
+                else self._receipt_owner_thread_id
+            )
+            if get_ident() == ui_thread_id or not callable(call_from_thread):
+                bell()
+            else:
+                call_from_thread(bell)
+
+        return _ring_bell
+
+    def handle_console_audio_event(
+        self, kind: str, session_id: str | None = None
+    ) -> bool:
+        """Evaluate gating rules and dispatch a Console audio notification (ADR-361).
+
+        Args:
+            kind: Event category (``run_finished``, ``run_failed``, ``ask_user``,
+                ``needs_approval``).
+            session_id: Owning Console session id, if any.
+
+        Returns:
+            ``True`` when the dispatcher played or queued the notification.
+        """
+        if self._disposed or bool(getattr(self._app, "is_headless", False)):
+            return False
+        enabled, raw_cfg = _audio_notifications_enabled_fast()
+        if not enabled:
+            return False
+
+        from tldw_chatbook.Utils.audio_notifications import (
+            normalize_console_audio_notifications,
+        )
+
+        settings = normalize_console_audio_notifications(raw_cfg)
+        if not settings.allows(kind):
+            return False
+
+        if settings.focus_policy != "always":
+            controller = self._chat_controller
+            store = getattr(controller, "store", None) if controller is not None else None
+            active_session_id = (
+                getattr(store, "active_session_id", None) or ""
+                if store is not None
+                else ""
+            )
+            interrupt_host = (
+                getattr(controller, "_interrupt_host", None)
+                if controller is not None
+                else None
+            )
+            is_unfocused = (
+                (session_id is not None and session_id != active_session_id)
+                or getattr(interrupt_host, "view_visible", None) is False
+                or self.view is None
+                or getattr(self._app, "app_focus", True) is False
+            )
+            if not is_unfocused:
+                return False
+
+        if settings.suppress_during_speech and is_console_audio_busy(self):
+            return False
+
+        try:
+            dispatcher = self.ensure_audio_notification_dispatcher()
+            result = dispatcher.notify(
+                kind,
+                settings=settings,
+                bell_callback=self._build_audio_bell_callback(),
+                is_headless=bool(getattr(self._app, "is_headless", False)),
+            )
+            return bool(getattr(result, "played", False))
+        except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
+            logger.debug(
+                "Console audio notification dispatch failed (kind={}, error={})",
+                kind,
+                type(exc).__name__,
+            )
+            return False
 
     async def request_initial_hook_review(
         self,
@@ -6556,6 +6755,11 @@ class ConsoleRuntime:
                     raise error from wake_fence_error
             raise
         finally:
+            if self._audio_notification_dispatcher is not None:
+                try:
+                    self._audio_notification_dispatcher.shutdown()
+                except Exception:  # noqa: BLE001 -- shutdown must not block teardown
+                    logger.debug("Audio notification dispatcher shutdown failed")
             cancelled = False
             cancelled |= await self._drain_change_review_initialization()
             if recovery_owner is not None:
