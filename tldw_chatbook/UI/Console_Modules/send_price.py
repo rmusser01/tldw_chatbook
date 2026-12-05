@@ -252,72 +252,13 @@ class ConsoleSendPriceController:
             mod = str(model or "").strip()
             if not prov or prov.lower() == "not selected" or not mod or mod.lower() == "not selected":
                 return ""
-            if has_media:
+            if has_media or input_tokens is None:
                 return "est. n/a"
             pricing = self._pricing_catalog_accessor().get_pricing(prov, mod)
             if pricing is None:
                 return "est. n/a"
-            tokens = max(0, int(input_tokens or 0))
+            tokens = max(0, int(input_tokens))
             cost = round(tokens * pricing.input_per_mtok / 1_000_000, 6)
-            return f"~${format_cost_amount(cost)}"
-        except Exception:  # noqa: BLE001 -- display-only estimate never raises
-            return "est. n/a"
-
-    def estimate_chip_label(
-        self,
-        draft_text: str,
-        *,
-        context_tokens: int | None = None,
-    ) -> str:
-        """Return a compact, keyboard-accessible Slot 3 next-send estimate (``~$...`` / ``est. n/a``)."""
-        try:
-            settings = self._settings_accessor()
-            provider = str(getattr(settings, "provider", "") or "").strip()
-            model = str(getattr(settings, "model", "") or "").strip()
-            if not provider or provider.lower() == "not selected" or not model or model.lower() == "not selected":
-                return ""
-            pricing = self._pricing_catalog_accessor().get_pricing(provider, model)
-            if pricing is None:
-                return "est. n/a"
-
-            resolved = self._resolve_context(draft_text)
-            if resolved is UNAVAILABLE_PRICE:
-                return "est. n/a"
-            if isinstance(resolved, _DraftPriceContext):
-                if resolved.attachment_count > 0:
-                    return "est. n/a"
-                normalized_provider = provider_config_key(provider)
-                projection = self._provider_history_accessor(resolved.session_id)
-                if projection.historical_media_count > 0:
-                    return "est. n/a"
-                row_pairs = list(projection.rows)
-                if resolved.has_draft:
-                    row_pairs.append(("user", resolved.validated_draft))
-                staged_text = console_prompted_evidence_text(
-                    self._pending_launch_accessor()
-                )
-                if staged_text.strip():
-                    row_pairs.append(("user", staged_text))
-                signature = token_estimate_signature(
-                    row_pairs,
-                    model,
-                    normalized_provider,
-                )
-                input_tokens = self._token_cache.estimate(
-                    resolved.session_id,
-                    signature,
-                    lambda: self._token_counter(
-                        [
-                            {"role": role, "content": content}
-                            for role, content in row_pairs
-                        ],
-                        model,
-                        normalized_provider,
-                    ),
-                )
-            else:
-                input_tokens = max(0, int(context_tokens or 0))
-            cost = round(input_tokens * pricing.input_per_mtok / 1_000_000, 6)
             return f"~${format_cost_amount(cost)}"
         except Exception:  # noqa: BLE001 -- display-only estimate never raises
             return "est. n/a"

@@ -478,3 +478,173 @@ async def test_ranked_footer_and_updated_placeholder_at_80_and_120(
         await pilot.pause(0.1)
         run_footer = console.rendered_footer_text()
         assert run_footer.startswith("Ctrl+G stop run"), run_footer
+
+
+def test_next_send_chip_estimate_derives_live_cost_state_and_rejects_none_zero() -> None:
+    """Important 1: None input_tokens never produces fake ~$0.00, and _next_send_chip_estimate
+    uses live cost_state rather than stale _last_console_context_control_state."""
+    from types import SimpleNamespace
+    from tldw_chatbook.Chat.console_cost_tracker import ConsoleCostState
+    from tldw_chatbook.LLM_Calls.pricing_catalog import PricingCatalog
+    from tldw_chatbook.UI.Console_Modules.context_spend import (
+        ConsoleContextSpendController,
+    )
+    from tldw_chatbook.UI.Console_Modules.send_price import ConsoleSendPriceController
+
+    catalog = PricingCatalog(config={})
+    send_price = ConsoleSendPriceController(
+        settings_accessor=lambda: SimpleNamespace(provider="anthropic", model="claude-sonnet-4-6"),
+        chat_store_accessor=lambda: None,
+        pending_launch_accessor=lambda: None,
+        pricing_catalog_accessor=lambda: catalog,
+        token_counter=lambda *_a, **_k: 100,
+        provider_history_accessor=lambda _sid: SimpleNamespace(
+            rows=(), historical_media_count=0
+        ),
+    )
+    assert not hasattr(send_price, "estimate_chip_label")
+    assert (
+        send_price.chip_estimate_from_tokens(
+            provider="anthropic",
+            model="claude-sonnet-4-6",
+            input_tokens=None,
+        )
+        == "est. n/a"
+    )
+
+    spend_ctrl = SimpleNamespace(
+        _screen=SimpleNamespace(_send_price=send_price),
+        _active_console_provider_model_display=lambda: (
+            "anthropic",
+            "claude-sonnet-4-6",
+            None,
+        ),
+        # Stale value must be ignored!
+        _last_console_context_control_state=SimpleNamespace(request_tokens=999999),
+    )
+    live_cost = ConsoleCostState(
+        label="Context 2% · Current $0.00 · On next send ~+$0.03",
+        compact_label="Ctx 2% · Now $0.00 · Next ~+$0.03",
+        tooltip="cost",
+        alert=False,
+        cold=False,
+    )
+    assert (
+        ConsoleContextSpendController._next_send_chip_estimate(spend_ctrl, live_cost)
+        == "~$0.03"
+    )
+
+    cold_cost = ConsoleCostState(
+        label="$18.00 ●",
+        compact_label="$18.00 ●",
+        tooltip="cost",
+        alert=False,
+        cold=True,
+    )
+    assert (
+        ConsoleContextSpendController._next_send_chip_estimate(spend_ctrl, cold_cost)
+        == "est. n/a"
+    )
+
+
+@pytest.mark.asyncio
+async def test_first_frame_compose_includes_model_warning_and_active_voice_flags() -> None:
+    """Important 3: ConsoleStatusChips renders persistence model_warning and active voice flags
+    on frame 1 of ChatScreen.compose() without needing post-mount sync."""
+    from tldw_chatbook.Chat.console_chat_store import (
+        ConsoleSettingsComponent,
+        ConsoleSettingsPersistenceFailure,
+    )
+    from tldw_chatbook.Chat.console_generation_settings_metadata import (
+        ConsoleGenerationSettingsSnapshot,
+    )
+    from tldw_chatbook.Chat.console_speech_preferences import ConsoleSpeechPreferences
+    from tldw_chatbook.UI.Console_Modules.hands_free import ConsoleHandsFreeSession
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    _app, host = _ready_host()
+    screen = ChatScreen(host.app_instance)
+    store = screen._ensure_console_chat_store()
+    session = store.ensure_session()
+    session.settings_persistence_failures[
+        ConsoleSettingsComponent.GENERATION_SETTINGS
+    ] = ConsoleSettingsPersistenceFailure(
+        component=ConsoleSettingsComponent.GENERATION_SETTINGS,
+        revision=1,
+        persisted_conversation_id="conv-1",
+        conversation_binding_revision=1,
+        policy_failure_label=None,
+        generation_snapshot=ConsoleGenerationSettingsSnapshot(
+            provider="anthropic",
+            model="claude-sonnet-4-6",
+            temperature=0.6,
+            top_p=None,
+            min_p=None,
+            top_k=None,
+            max_tokens=1024,
+            seed=None,
+            presence_penalty=None,
+            frequency_penalty=None,
+            reasoning_effort=None,
+            reasoning_summary=None,
+            verbosity=None,
+            thinking_effort=None,
+            thinking_budget_tokens=None,
+            streaming=True,
+        ),
+    )
+    session.speech_preferences = ConsoleSpeechPreferences(
+        auto_speak=True,
+        paused=False,
+    )
+    screen._hands_free._console_hands_free = object.__new__(ConsoleHandsFreeSession)
+    screen._hands_free._dictation_state_accessor = lambda: "starting"
+    screen._hands_free.console_hands_free_exit_available = lambda: True
+    # Disable post-mount timers/syncs from repainting chips after compose so frame 1 is isolated:
+    screen._sync_console_settings_recovery_surfaces = lambda: None
+    screen._console_auto_speak.sync_controls = lambda: None
+    screen._hands_free.sync_console_hands_free_presentation = lambda: None
+
+    class _MountedScreenHarness(_CssConsoleHarness):
+        async def on_mount(self) -> None:
+            await self.push_screen(screen)
+
+    async with _MountedScreenHarness(host.app_instance).run_test(size=(220, 45)) as pilot:
+        await pilot.pause(0.1)
+        chips = screen.query_one("#console-status-chips", ConsoleStatusChips)
+        rendered = chips.rendered_plain_text()
+        assert "⚠" in chips.segment_text("model"), rendered
+        assert "Hands-free starting…" in rendered, rendered
+        assert "Speaking replies" in rendered, rendered
+
+
+def test_setup_blocked_footer_shortcuts_key_order_without_positional_slice() -> None:
+    """Important 2: setup-blocked footer preserves Enter, Ctrl+P, focus, F1 keys, and disabled F6."""
+    from types import SimpleNamespace
+    from tldw_chatbook.UI.Console_Modules.footer_shortcuts import (
+        build_console_footer_shortcuts,
+    )
+
+    normal_screen = SimpleNamespace(
+        app_instance=SimpleNamespace(focus_mode=False),
+        _console_setup_modal_blocking=lambda: True,
+    )
+    normal_screen.app = SimpleNamespace(screen_stack=[normal_screen])
+    normal = build_console_footer_shortcuts(normal_screen)
+    assert normal == (
+        ("Enter", "continue setup"),
+        ("Ctrl+P", "palette"),
+        ("Ctrl+Shift+F", "focus"),
+        ("F1", "keys"),
+        ("F6", "pane", False),
+    )
+
+    focused_screen = SimpleNamespace(
+        app_instance=SimpleNamespace(focus_mode=True),
+        _console_setup_modal_blocking=lambda: True,
+    )
+    focused_screen.app = SimpleNamespace(screen_stack=[focused_screen])
+    focused = build_console_footer_shortcuts(focused_screen)
+    assert focused[0] == ("Ctrl+Shift+F", "exit focus")
+    assert ("F1", "keys") in focused
+    assert ("F6", "pane", False) in focused

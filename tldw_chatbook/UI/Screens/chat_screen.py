@@ -101,6 +101,7 @@ from ..Console_Modules.frame import (
 from ..Console_Modules.status_row import (
     STATUS_CHIPS_POSITION_ABOVE,
     apply_status_chips_position,
+    initial_status_strip_flags,
     persistent_authority_text as _status_persistent_authority_text,
     resolve_status_chips_position,
     sync_temporary_segment,
@@ -14843,6 +14844,7 @@ class ChatScreen(BaseAppScreen):
                     "pending_count",
                     0,
                 ),
+                **initial_status_strip_flags(self, settings_session),
                 # FB-08 (TASK-2154.18): same first-frame precedent for the
                 # run chip -- returning to Console while a background run
                 # is still active must show it before the next sync tick.

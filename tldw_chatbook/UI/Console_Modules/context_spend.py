@@ -1228,23 +1228,33 @@ class ConsoleContextSpendController:
         )
 
     def _next_send_chip_estimate(self, cost_state: ConsoleCostState | None) -> str:
-        """Compute the cached keyboard-accessible Slot 3 next-send estimate without transcript projections."""
+        """Derive the Slot 3 next-send estimate from live cost_state (never stale context cache)."""
         if cost_state is None:
             return ""
-        send_price = getattr(self._screen, "_send_price", None)
-        helper = getattr(send_price, "chip_estimate_from_tokens", None)
-        if not callable(helper):
-            return ""
-        provider, model, _settings = self._active_console_provider_model_display()
-        context_state = self._last_console_context_control_state
-        req_tokens = getattr(context_state, "request_tokens", None) if context_state is not None else None
-        has_media = "media cost is not estimated" in (cost_state.tooltip or "").lower()
-        return helper(
-            provider=provider,
-            model=model,
-            input_tokens=req_tokens,
-            has_media=has_media,
+        import re
+
+        match = re.search(
+            r"(?:On next send|Next)\s+(~?\+\$[^\s·]+|~?\$[^\s·]+|unavailable|—)",
+            str(cost_state.label or ""),
+        ) or re.search(
+            r"(?:On next send|Next)\s+(~?\+\$[^\s·]+|~?\$[^\s·]+|unavailable|—)",
+            str(cost_state.compact_label or ""),
         )
+        if match is not None:
+            token = match.group(1).strip()
+            if token == "unavailable":
+                return "est. n/a"
+            if token.startswith("~+$"):
+                return f"~${token[3:]}"
+            return token
+        display_fn = getattr(self, "_active_console_provider_model_display", None)
+        if callable(display_fn):
+            provider, model, _settings = display_fn()
+            prov = str(provider or "").strip().lower()
+            mod = str(model or "").strip().lower()
+            if not prov or prov == "not selected" or not mod or mod == "not selected":
+                return ""
+        return "est. n/a"
 
     def _refresh_cost_chip(self) -> None:
         """Refresh the cost chip from freshly built state (task-5).

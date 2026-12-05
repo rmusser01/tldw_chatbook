@@ -64,6 +64,7 @@ from tldw_chatbook.Widgets.Console import (
     ConsoleSetupModal,
     ConsoleStagedContextTray,
 )
+from tldw_chatbook.Widgets.Console.console_status_chips import ConsoleStatusChips
 from tldw_chatbook.Widgets.Console.console_library_search_modal import (
     ConsoleLibrarySearchModal,
 )
@@ -3455,7 +3456,10 @@ async def test_console_composer_status_renders_session_metadata_as_plain_text():
 
 
 @pytest.mark.asyncio
-async def test_console_native_control_bar_and_staged_context_reflect_pending_handoff():
+@private_profile_test
+async def test_console_native_control_bar_and_staged_context_reflect_pending_handoff(
+    request,
+):
     app = _build_test_app()
     app.pending_handoffs.stage(
         HandoffChannel.CONSOLE_LIVE_WORK,
@@ -3479,11 +3483,18 @@ async def test_console_native_control_bar_and_staged_context_reflect_pending_han
         assert not app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_LIVE_WORK)
         await _open_console_inspector(console, pilot)
 
+        strip = console.query_one("#console-status-chips", ConsoleStatusChips)
+        chip_text = strip.rendered_plain_text()
+        assert strip.segment_visible("model")
+        assert strip.segment_visible("library")
+        assert strip.segment_visible("sources")
+        assert "Provider:" not in chip_text
+        assert "Model:" not in chip_text
+        assert "Assistant: General" not in chip_text
+        assert "Library:" in chip_text
+        assert "Sources: 1" in chip_text
+
         text = _visible_text(console)
-        assert "Provider:" in text
-        assert "Model:" in text
-        assert "Assistant: General" in text
-        assert "Library · Auto off · Agent access off" in text
         assert "Sources: 1" in text
         assert "Transformer notes" in text
         assert "ready" in text

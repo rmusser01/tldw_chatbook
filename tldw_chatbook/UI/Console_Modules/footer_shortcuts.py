@@ -165,10 +165,19 @@ def build_console_footer_shortcuts(
     if screen._console_setup_modal_blocking():
         if focus_mode:
             return (("Ctrl+Shift+F", "exit focus"), *CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED)
+        by_key = {pair[0]: pair for pair in CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED}
+        extra = tuple(
+            pair
+            for pair in CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED
+            if pair[0] not in {"Enter", "Ctrl+P", "F1", "F6"}
+        )
         return (
-            *CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED[:-2],
+            by_key["Enter"],
+            by_key["Ctrl+P"],
+            *extra,
             ("Ctrl+Shift+F", "focus"),
-            *CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED[-2:],
+            by_key["F1"],
+            by_key["F6"],
         )
 
     inspector_focused = console_inspector_active(screen)

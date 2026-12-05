@@ -49,8 +49,13 @@ CONSOLE_CONFIG_UNREADABLE_STRIP_LABEL = (
 
 _APPROVAL_COUNT_RE = re.compile(r"(\d+)")
 _CONTEXT_PCT_RE = re.compile(r"(?:Context|Ctx)\s+([0-9]+%\+?)")
-_CURRENT_SPEND_RE = re.compile(r"(?:Current|Now)\s+(\$[^\s·]+(?:\s*[⚠●○!])?)")
-_LEADING_SPEND_RE = re.compile(r"^(\$[^\s·]+(?:\s*[⚠●○!])?)")
+_SPEND_TOKEN_PATTERN = (
+    r"(?:~?\$[^\s·]+(?:\s*[⚠●○!])?"
+    r"|~?[0-9.,]+[kKmMbB]?\s+tok(?:\s*[⚠●○!])?"
+    r"|unavailable)"
+)
+_CURRENT_SPEND_RE = re.compile(rf"(?:Current|Now)\s+({_SPEND_TOKEN_PATTERN})")
+_LEADING_SPEND_RE = re.compile(rf"^({_SPEND_TOKEN_PATTERN})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,9 +166,8 @@ def _format_cost_label(
 ) -> str:
     """Format Slot 3 cost & context label with keyboard-accessible next-send cost."""
     next_est = next_send_estimate.strip() if include_next else ""
-    if not next_est:
-        # Synthetic unit-test ConsoleCostState without pushed next_send_estimate, or
-        # ultra-tight active-run compaction preserving Slot 1 run copy cleanly.
+    if include_next and not next_est:
+        # Synthetic unit-test ConsoleCostState without a pushed next_send_estimate.
         return resolve_chrome_glyphs(
             cost_state.label if wide else (cost_state.compact_label or cost_state.label)
         )
@@ -187,8 +191,9 @@ def _format_cost_label(
     if cost_state.alert and "⚠" not in spent and "!" not in spent:
         spent = f"{spent} ⚠"
     parts.append(resolve_chrome_glyphs(spent))
-    next_label = f"next {next_est}" if wide else next_est
-    parts.append(resolve_chrome_glyphs(next_label))
+    if include_next and next_est:
+        next_label = f"next {next_est}" if (wide or next_est == "—") else next_est
+        parts.append(resolve_chrome_glyphs(next_label))
     return sep.join(parts)
 
 
@@ -595,6 +600,47 @@ def persistent_authority_text(screen: Any) -> str:
         if "Library:" in plain:
             return plain
     return ""
+
+
+def initial_status_strip_flags(screen: Any, session: Any) -> dict[str, bool]:
+    """Resolve frame-1 model_warning and voice flags for ConsoleStatusChips."""
+    from ...Chat.console_chat_store import ConsoleSettingsComponent
+    from .hands_free import ConsoleHandsFreeSession
+
+    failures = (
+        getattr(session, "settings_persistence_failures", None)
+        if session is not None
+        else None
+    ) or {}
+    model_warning = ConsoleSettingsComponent.GENERATION_SETTINGS in failures
+    preferences = (
+        getattr(session, "speech_preferences", None) if session is not None else None
+    )
+    auto_speak_enabled = bool(getattr(preferences, "auto_speak", False))
+    auto_speak_paused = bool(
+        auto_speak_enabled and getattr(preferences, "paused", False)
+    )
+    hands_free_ctrl = getattr(screen, "_hands_free", None)
+    hands_free_active = (
+        bool(hands_free_ctrl.console_hands_free_exit_available())
+        if hands_free_ctrl is not None
+        else False
+    )
+    hands_free_starting = bool(
+        hands_free_active
+        and isinstance(
+            getattr(hands_free_ctrl, "_console_hands_free", None),
+            ConsoleHandsFreeSession,
+        )
+        and getattr(hands_free_ctrl, "_console_dictation_state", None) == "starting"
+    )
+    return {
+        "model_warning": model_warning,
+        "auto_speak_enabled": auto_speak_enabled,
+        "auto_speak_paused": auto_speak_paused,
+        "hands_free_active": hands_free_active,
+        "hands_free_starting": hands_free_starting,
+    }
 
 
 

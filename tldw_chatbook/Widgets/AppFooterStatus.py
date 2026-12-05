@@ -567,7 +567,7 @@ class AppFooterStatus(Widget):
             if pin_trailing_f1:
                 middle_actions = available_actions[:-1]
                 pinned_tail = (available_actions[-1],)
-                for count in range(len(middle_actions) - 1, 0, -1):
+                for count in range(len(middle_actions) - 1, -1, -1):
                     prefix = (*middle_actions[:count], *pinned_tail)
                     prefix_text = self._render_actions(prefix)
                     for global_items in (
