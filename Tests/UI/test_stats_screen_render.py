@@ -20,10 +20,16 @@ from tldw_chatbook.UI.Screens.stats_screen import StatCard, StatsScreen
 _APP_CSS = str(Path(tldw_chatbook.__file__).parent / "css" / "tldw_cli_modular.tcss")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_stats_screen_renders_stat_cards_with_real_db(tmp_path):
     """The mounted screen lays out visible StatCards under the real app CSS."""
     db = CharactersRAGDB(tmp_path / "stats.db", client_id="test-client")
+    conversation = db.add_conversation({"title": "Languages", "character_id": None})
+    for content in ("你好世界", "👩🏽‍💻"):
+        db.add_message(
+            {"conversation_id": conversation, "sender": "user", "content": content}
+        )
 
     class HostApp(App):
         # Real stylesheet: the cards once rendered but clipped their value
@@ -55,6 +61,11 @@ async def test_stats_screen_renders_stat_cards_with_real_db(tmp_path):
         )
         assert not list(app.screen.query(".error-container"))
         assert laid_out, "stat card value label never laid out (clipped?)"
+        emoji_card = next(
+            card for card in app.screen.query(StatCard) if card.title == "Emoji Usage"
+        )
+        assert emoji_card.value == "50.0%"
+        assert emoji_card.subtitle == "Favorites: 👩🏽‍💻"
 
 
 def test_one_statistics_result_schedules_one_display_rebuild():

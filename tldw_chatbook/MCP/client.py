@@ -666,29 +666,33 @@ class _StdioJSONRPCConnection:
             progress_tokens[request_id] = token
 
         sent = False
+        observation = _dispatch if _dispatch is not None else MCPDispatchObservation()
+        timeout = self.request_timeout_seconds if timeout_seconds is None else timeout_seconds
         try:
-            await self._send_message(
-                {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "method": method,
-                    "params": self.profile.params(params or {}, self.client_name),
-                },
-                **({"_dispatch": _dispatch} if _dispatch is not None else {}),
-            )
-            sent = True
-            return await asyncio.wait_for(
-                asyncio.shield(future),
-                timeout=(
-                    self.request_timeout_seconds
-                    if timeout_seconds is None
-                    else timeout_seconds
-                ),
-            )
+            async with asyncio.timeout(timeout):
+                await self._send_message(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "method": method,
+                        "params": self.profile.params(params or {}, self.client_name),
+                    },
+                    _dispatch=observation,
+                )
+                sent = True
+                return await asyncio.shield(future)
         except _JSONRPCError:
             # A valid server error completes this request like a result.
             raise
         except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+            if not sent:
+                # A cancelled lock acquisition wrote nothing. Once stdin.write
+                # started, an interrupted drain leaves delivery uncertain.
+                if observation.state == "uncertain" or isinstance(exc, asyncio.CancelledError):
+                    await self._settle_failed_request()
+                if isinstance(exc, TimeoutError):
+                    raise TimeoutError(f"Timed out sending MCP request '{method}'") from exc
+                raise
             shared = sent and self._shared_owned_request()
             if sent and method != "initialize" and self.process.stdin is not None:
                 try:
@@ -717,7 +721,7 @@ class _StdioJSONRPCConnection:
             # params validation, the embedded-newline guard, an already
             # closed connection) leave the transport's health untouched, so
             # the session stays up for the next request.
-            if sent:
+            if sent or observation.state == "uncertain":
                 await self._settle_failed_request()
             raise
         finally:

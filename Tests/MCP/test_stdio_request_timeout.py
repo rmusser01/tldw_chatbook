@@ -178,3 +178,47 @@ async def test_configured_timeout_helper_degrades_to_default(
         lambda section, key, default=None: 90,
     )
     assert client_module._configured_request_timeout_seconds() == 90.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["lock", "drain"])
+async def test_direct_deadline_covers_blocked_writer(phase, monkeypatch):
+    from tldw_chatbook.MCP.tool_results import MCPDispatchObservation
+
+    process = await _spawn_fixture()
+    connection = client_module._StdioJSONRPCConnection(process, client_name="writer-test")
+    held = asyncio.Event()
+    if phase == "lock":
+        await connection._write_lock.acquire()
+    else:
+        async def stalled_drain():
+            await held.wait()
+        monkeypatch.setattr(process.stdin, "drain", stalled_drain)
+    observe = MCPDispatchObservation()
+    try:
+        request = asyncio.create_task(connection.request("ping", timeout_seconds=0.03, _dispatch=observe))
+        done, _ = await asyncio.wait({request}, timeout=1)
+        assert request in done, "the request deadline did not include the write phase"
+        with pytest.raises(TimeoutError):
+            request.result()
+        assert connection._pending_requests == {}
+        if phase == "lock":
+            assert observe.state == "not_started"
+            assert not connection._reader_unavailable
+            connection._write_lock.release()
+            result = await connection.request("tools/call", {"name": "fast"}, timeout_seconds=1)
+            assert result["content"][0]["text"] == "fast final"
+        else:
+            assert observe.state == "uncertain"
+            assert connection._reader_unavailable
+    finally:
+        if phase == "lock" and connection._write_lock.locked():
+            connection._write_lock.release()
+        held.set()
+        if not request.done():
+            request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+        await connection.close()
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
