@@ -137,7 +137,7 @@ Earlier bases, for the record:
 
 **Lane time.** Nine nodes in a whole-file census entry, so `scripts/ui_pr_gate_census.txt` is unchanged. The nine nodes took 49 s as one filtered serial run here, start-up included; the whole file, now 50 nodes with pull request 3985's ten, takes about 250 s here.
 
-**Linux.** One result, from before this rebase: the CI run of head fa4d33177b (run 47304313626, 2026-12-04) ran the rail-switch file alone in its "Dev smoke" job and passed 48 of 48. That run was cancelled from the owner's account with nine UI shards unfinished, and its three failed checks were dev's: seven module-size rows, and one Study flashcards test that is still red on dev de9ca3f02b (pull request 3998 is open for it). Since dev a68a410b68 the workflow skips draft pull requests, so the code as pushed has no Linux run.
+**Linux.** One result, from before this rebase: the CI run of head fa4d33177b (run 47304313626, 2026-12-04) ran the rail-switch file alone in its "Dev smoke" job and passed 48 of 48. That run was cancelled from the owner's account with nine UI shards unfinished, and its three failed checks were dev's: seven module-size rows, and one Study flashcards test that is still red on dev de9ca3f02b (pull request 3998 is open for it). Since dev a68a410b68 the test workflow skips its jobs on a draft pull request, so the code as pushed gets the Lint and Perf Guard workflows only and has no Linux run of these tests.
 
 **Docs.** `Docs/User_Guide/library.md`: one sentence after pull request 3985's, in the keyboard section. Lesson in `backlog/docs/lessons-textual.md`, with one bullet added on 2026-12-05 about the pin that dev's fix made stale. The description's sentence on where a Tab lands was corrected (see "Corrected 2026-12-03" there).
 
