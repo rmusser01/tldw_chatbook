@@ -169,6 +169,8 @@ Over the 76 pull requests merged under today's policy. Seconds are recorded seco
   A first run of the 6 s control passed the real-tree test, which still priced through the function under test; that is how the test's weakness was found.
 - The new replay (`replay2.py` with `candidate_untimed_tier_policy.py`): 225 of 225 trees replayed without error; no added target at any budget has an untimed entry; PR 3878 gets exactly the contract test at every budget.
 
+- Rebased onto dev fe4b27c9f7 on 2026-12-05 after the review, with no conflict. Dev had merged TASK-42809 (PR 3815), which plans a dev pull request from its own change range and adds 15 tests to the selector's test file. That change sets which changes reach `select_changes`, not how it treats a changed module, so the rule's branch is untouched. On the rebased head, on Windows: the selector's test file, 302 passed. All of `Tests/CI`: 2,409 passed, 25 skipped, 4 failed (the same Windows-only four). `ruff check` is clean, and the format hunks equal dev's.
+
 **Not verified.**
 - The head with the review fixes had not run on Linux when this was written; its CI run follows the push.
 - The rule has not yet chosen files for a real pull request in CI: this one changes no application module, so its plan could not exercise it. The first such plan will be the first product pull request after a merge.
