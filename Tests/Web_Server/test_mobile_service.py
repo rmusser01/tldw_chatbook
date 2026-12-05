@@ -2254,8 +2254,9 @@ async def main() -> None:
             for m in messages
         ), "final answer missing"
         print("probe:final-answer-present")
-        # The resolved decision really released the tool run.
-        assert gateway.tool_result_messages, "approval never released the tool"
+        assert any(
+            "README.md" in message["content"] for message in gateway.tool_result_messages
+        ), "approved fs_list did not return the bound folder's README.md"
         print("probe:tool-released")
         # The resolved-and-popped round no longer matches a later decide.
         assert decide(app, round_id, {"x": "deny"}) is False
@@ -2295,6 +2296,8 @@ def test_served_relay_decide_resolves_a_real_controller_armed_round(
     import subprocess
     import sys
 
+    # The child inherits this profile and needs fs_list to raise an approval round.
+    _full_agent_tools_on()
     repo_root = Path(__file__).resolve().parents[2]
     script = tmp_path / "resolver_mirror_probe.py"
     script.write_text(_RESOLVER_MIRROR_PROBE, encoding="utf-8")

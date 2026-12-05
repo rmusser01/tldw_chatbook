@@ -1841,6 +1841,8 @@ class MobileChatService:
     ) -> None:
         """Emit deltas beyond the last offset and terminal ``message_done``.
 
+        Stream offsets count Unicode code points in the assistant content.
+
         Fingerprint-gated (#3128 minor 3): before materializing, the store's
         O(1) ``session_fingerprint`` seam is checked against the last
         MATERIALIZING scan; when the tracked message already ended and the

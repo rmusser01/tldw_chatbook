@@ -56,6 +56,10 @@ retired page's shell after tab closure or Canvas revocation.
 
 The server composes the loopback canvas control broker (started on startup, revoked on shutdown), the `CanvasGateway` with the served-authority proxy (every failure becomes a typed unavailable error; 2 s broker timeouts), the process-pinned runtime profile snapshot, and the kill switch with a **restart latch** — disabling canvas mid-run stays off until restart, and a 0.25 s policy watcher revokes children. Internals: [canvas.md](./canvas.md).
 
+## Mobile companion
+
+On `/m`, each chat or Library detail read belongs to one visit. Switching views retires its pending reads and clears the old detail. A pending send belongs to its originating chat, and text edited after submission stays in the draft. Mobile stream offsets count Unicode code points through incremental updates and replays.
+
 ## Artifact share (dataflow)
 
 1. The Artifacts share dialog (typed confirmation required for `0.0.0.0` without auth) → `ArtifactShareController.start_share` (one active share; starting a new one stops the old).

@@ -72,11 +72,14 @@
   const state = {
     sessions: [],
     openSessionId: null,
+    viewRevision: 0,
+    loadingHistory: false,
+    pendingSends: new Map(), // session id -> in-flight POST and its draft revision
     messages: [], // wire messages of the open session, in order
     messageIds: new Set(),
     cursor: null,
     rowsById: new Map(), // message id -> rendered <li>
-    pendingUserTexts: [], // optimistic drafts awaiting their real wire row
+    optimisticUsers: [], // visible optimistic bubbles awaiting their persisted rows
     activeRuns: new Set(), // session ids with a run in flight
     approvals: [],
     ws: null,
@@ -147,6 +150,10 @@
   const TAB_ROOTS = new Set(["list", "library"]);
 
   function showView(name) {
+    state.viewRevision++;
+    if (name !== "chat") state.openSessionId = null;
+    clearTimeout(state.statusTimer);
+    els.statusLine.hidden = true;
     for (const [key, section] of Object.entries(els.views)) {
       section.hidden = key !== name;
     }
@@ -262,10 +269,8 @@
     }
     // Reconcile an optimistic user bubble with its real wire row (the
     // non-blocking send persists the row a tick after its 202).
-    if (msg.role === "user" && state.pendingUserTexts[0] === msg.content) {
-      state.pendingUserTexts.shift();
-      const optimistic = els.transcript.querySelector("li[data-optimistic]");
-      if (optimistic) optimistic.remove();
+    if (msg.role === "user" && state.optimisticUsers[0]?.text === msg.content) {
+      state.optimisticUsers.shift().row.remove();
     }
     state.messageIds.add(msg.id);
     state.messages.push(msg);
@@ -289,6 +294,7 @@
       typeof known.content === "string" ? known.content : "";
     if (content.length <= knownContent.length) return;
     known.content = msg.content;
+    delete known.streamLength;
     const row = state.rowsById.get(msg.id);
     if (!row) return;
     const toolName = toolNameOf(msg);
@@ -301,14 +307,16 @@
     li.className = "role-user";
     li.dataset.optimistic = "1";
     li.textContent = text;
-    state.pendingUserTexts.push(text);
+    const bubble = {text, row: li};
+    state.optimisticUsers.push(bubble);
     els.transcript.append(li);
     els.chatEmpty.hidden = true;
     scrollTranscript();
+    return bubble;
   }
 
   function dropOptimisticUsers() {
-    state.pendingUserTexts = [];
+    state.optimisticUsers = [];
     for (const row of els.transcript.querySelectorAll("li[data-optimistic]")) {
       row.remove();
     }
@@ -326,52 +334,71 @@
     }
   }
 
-  async function loadTranscript(sessionId) {
+  async function loadTranscript(sessionId, revision) {
     let data;
     try {
       data = await api("GET", sessionUrl(sessionId, "/messages"));
     } catch (code) {
-      showError(code);
+      if (state.viewRevision === revision) {
+        state.loadingHistory = false;
+        showError(code);
+      }
       return;
     }
+    if (state.viewRevision !== revision) return;
+    state.loadingHistory = false;
+    // A stream or send can arrive during the initial read. Put persisted
+    // history first and reconcile any still-visible live bubbles with it.
+    const live = state.messages;
     state.messages = [];
-    state.messageIds = new Set();
-    state.rowsById = new Map();
-    state.pendingUserTexts = [];
+    state.messageIds.clear();
+    state.rowsById.clear();
     els.transcript.replaceChildren();
     mergeMessages(Array.isArray(data.messages) ? data.messages : []);
+    for (const message of live) appendMessage(message);
+    for (const {row} of state.optimisticUsers) els.transcript.append(row);
     state.cursor = data.cursor || state.cursor;
-    els.chatEmpty.hidden = state.messages.length > 0;
+    els.chatEmpty.hidden = els.transcript.children.length > 0;
     scrollTranscript();
   }
 
   async function syncOpenSession() {
     const sessionId = state.openSessionId;
-    if (!sessionId) return;
-    const query = state.cursor
-      ? "?after=" + encodeURIComponent(state.cursor)
+    const revision = state.viewRevision;
+    const cursor = state.cursor;
+    if (!sessionId || state.loadingHistory) return;
+    const query = cursor
+      ? "?after=" + encodeURIComponent(cursor)
       : "";
     let data;
     try {
       data = await api("GET", sessionUrl(sessionId, "/messages", query));
     } catch (code) {
-      if (code !== "invalid_cursor") showError(code);
+      if (state.viewRevision === revision && code !== "invalid_cursor") showError(code);
       return; // a vanished cursor falls back to the next full load
     }
+    if (state.viewRevision !== revision || state.cursor !== cursor) return;
     mergeMessages(Array.isArray(data.messages) ? data.messages : []);
     if (data.cursor) state.cursor = data.cursor;
   }
 
   function openSession(sessionId) {
     state.openSessionId = sessionId;
+    state.loadingHistory = true;
     state.cursor = null;
+    state.messages = [];
+    state.messageIds.clear();
+    state.rowsById.clear();
+    state.optimisticUsers = [];
+    els.transcript.replaceChildren();
+    els.chatEmpty.hidden = true;
     els.chatTitle.textContent =
       (state.sessions.find((s) => String(s.id) === sessionId) || {}).title ||
       "Chat";
     restoreDraft(sessionId);
     updateComposerState();
     showView("chat");
-    loadTranscript(sessionId);
+    loadTranscript(sessionId, state.viewRevision);
   }
 
   // --- Composer                                                           ---
@@ -402,27 +429,42 @@
   function updateComposerState() {
     const runActive =
       state.openSessionId && state.activeRuns.has(state.openSessionId);
-    els.sendButton.disabled = Boolean(runActive);
+    els.sendButton.disabled = Boolean(runActive) || state.pendingSends.has(state.openSessionId);
     els.stopButton.hidden = !runActive;
   }
 
   async function sendDraft() {
     const sessionId = state.openSessionId;
-    const text = els.composerInput.value.trim();
-    if (!sessionId || !text || state.activeRuns.has(sessionId)) return;
+    const draft = els.composerInput.value;
+    const text = draft.trim();
+    if (!sessionId || !text || state.activeRuns.has(sessionId) || state.pendingSends.has(sessionId)) return;
+    const pending = {edited: false};
+    state.pendingSends.set(sessionId, pending);
+    const revision = state.viewRevision;
+    const bubble = appendOptimisticUser(text);
+    updateComposerState();
     try {
       await api("POST", sessionUrl(sessionId, "/messages"), { text });
     } catch (code) {
-      showError(code);
+      if (state.viewRevision === revision) {
+        bubble.row.remove();
+        state.optimisticUsers = state.optimisticUsers.filter((entry) => entry !== bubble);
+        els.chatEmpty.hidden = els.transcript.children.length > 0;
+        showError(code);
+      }
       return;
+    } finally {
+      state.pendingSends.delete(sessionId);
+      if (state.openSessionId === sessionId) updateComposerState();
     }
-    els.composerInput.value = "";
-    sessionStorage.removeItem(draftKey(sessionId));
-    autoGrow();
-    // The 202 returns before the turn runs (non-blocking send): show the
-    // user bubble now; the real row reconciles it on the next sync.
-    appendOptimisticUser(text);
-    await syncOpenSession();
+    if (!pending.edited && sessionStorage.getItem(draftKey(sessionId)) === draft) {
+      sessionStorage.removeItem(draftKey(sessionId));
+      if (state.openSessionId === sessionId && els.composerInput.value === draft) {
+        els.composerInput.value = "";
+        autoGrow();
+      }
+    }
+    if (state.openSessionId === sessionId) await syncOpenSession();
   }
 
   async function stopRun() {
@@ -556,6 +598,7 @@
 
   async function openNote(note) {
     showView("note");
+    const revision = state.viewRevision;
     els.noteTitle.textContent = note.title || "Untitled note";
     els.noteMeta.textContent = "";
     els.noteContent.textContent = "";
@@ -566,9 +609,10 @@
         API_BASE + "/notes/" + encodeURIComponent(String(note.id))
       );
     } catch (code) {
-      showError(code);
+      if (state.viewRevision === revision) showError(code);
       return;
     }
+    if (state.viewRevision !== revision) return;
     const detail = (data && data.note) || {};
     els.noteTitle.textContent = detail.title || note.title || "Untitled note";
     els.noteMeta.textContent = detailMeta(detail, [
@@ -581,6 +625,7 @@
 
   async function openMediaItem(item) {
     showView("item");
+    const revision = state.viewRevision;
     els.itemTitle.textContent = item.title || "Untitled media";
     els.itemMeta.textContent = "";
     els.itemTranscripts.textContent = "";
@@ -591,9 +636,10 @@
         API_BASE + "/library/" + encodeURIComponent(String(item.media_id))
       );
     } catch (code) {
-      showError(code);
+      if (state.viewRevision === revision) showError(code);
       return;
     }
+    if (state.viewRevision !== revision) return;
     const detail = (data && data.item) || {};
     els.itemTitle.textContent = detail.title || item.title || "Untitled media";
     els.itemMeta.textContent = detailMeta(detail, [
@@ -848,12 +894,22 @@
         if (sessionId !== state.openSessionId) break; // live-render only the open chat
         const message = ensureStreamingAssistant(String(payload.message_id));
         const current = typeof message.content === "string" ? message.content : "";
-        const offset = Number(payload.offset) || 0;
+        // The Python producer addresses Unicode code points.
+        const offset = payload.offset;
         const text = typeof payload.text === "string" ? payload.text : "";
-        message.content =
-          offset <= current.length
-            ? current.slice(0, offset) + text
-            : current + text;
+        const length = message.streamLength ?? Array.from(current).length;
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > length) {
+          syncOpenSession();
+          break;
+        }
+        const end = offset + Array.from(text).length;
+        if (offset === length) {
+          message.content = current + text;
+        } else {
+          const points = Array.from(current);
+          message.content = points.slice(0, offset).join("") + text + points.slice(end).join("");
+        }
+        message.streamLength = Math.max(length, end);
         const row = state.rowsById.get(message.id);
         if (row) row.textContent = message.content;
         scrollTranscript();
@@ -940,6 +996,8 @@
     });
     els.stopButton.addEventListener("click", stopRun);
     els.composerInput.addEventListener("input", () => {
+      const pending = state.pendingSends.get(state.openSessionId);
+      if (pending) pending.edited = true;
       autoGrow();
       saveDraft();
     });
