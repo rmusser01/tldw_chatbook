@@ -4376,7 +4376,7 @@ def test_app_wires_local_and_server_skills_services():
         app.local_media_reading_service.notification_dispatcher
         is app.notification_dispatch_service
     )
-    assert app.local_media_reading_service.notification_app is app
+    assert app.local_media_reading_service.notify == app.notify
     assert isinstance(app.server_research_service, ServerResearchService)
     assert isinstance(app.research_scope_service, ResearchScopeService)
     assert isinstance(app.local_research_search_service, LocalResearchSearchService)

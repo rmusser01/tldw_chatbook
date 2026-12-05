@@ -52,7 +52,7 @@ def _service_with_corrupt_notification_store(db: Any) -> LocalMediaReadingServic
     service = LocalMediaReadingService(
         db,
         notification_dispatcher=ExplodingDispatcher(),
-        notification_app=object(),
+        notify=object(),
     )
     # The read-back is not under test (it would need a real media DB); pin it
     # to the stub's copy so the flow reaches the dispatch call.
@@ -62,7 +62,7 @@ def _service_with_corrupt_notification_store(db: Any) -> LocalMediaReadingServic
 
 def test_corrupt_notification_store_does_not_fail_terminal_dispatch():
     service = LocalMediaReadingService(
-        None, notification_dispatcher=ExplodingDispatcher(), notification_app=object()
+        None, notification_dispatcher=ExplodingDispatcher(), notify=object()
     )
     # Must not raise: the guard skips the notification.
     service._dispatch_terminal_ingest_job_notification(

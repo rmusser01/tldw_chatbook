@@ -211,6 +211,7 @@ from tldw_chatbook.Prompt_Studio_Interop import (
 from tldw_chatbook.RAG_Admin.local_rag_admin_service import LocalRAGAdminService
 from tldw_chatbook.RAG_Admin.rag_admin_scope_service import RAGAdminScopeService
 from tldw_chatbook.RAG_Admin.server_rag_admin_service import ServerRAGAdminService
+from tldw_chatbook.RAG_Search.semantic_availability import cache_app_rag_service, current_app_rag_service
 from tldw_chatbook.Research_Interop import (
     LocalResearchSearchService,
     LocalResearchService,
@@ -2436,7 +2437,15 @@ class ServiceWiringMixin(
             server_service=self.server_quiz_service,
             policy_enforcer=self.service_policy_enforcer,
         )
-        self.library_rag_search_service = LibraryLocalRagSearchService(self)
+        self.library_rag_search_service = LibraryLocalRagSearchService(
+            notes_user_id_getter=lambda: self.notes_user_id,
+            notes_scope_service_getter=lambda: self.notes_scope_service,
+            media_reading_scope_service_getter=lambda: self.media_reading_scope_service,
+            chachanotes_db_getter=lambda: self.chachanotes_db,
+            prompt_scope_service_getter=lambda: self.prompt_scope_service,
+            rag_cache_getter=self._cached_rag_service,
+            rag_cache_setter=self._cache_rag_service,
+        )
         self._init_library_ingest_runtime_state()
         self._wire_research_source_association()
 
@@ -2544,6 +2553,12 @@ class ServiceWiringMixin(
         from .Scheduling.automation_health import compute_local_health
 
         return compute_local_health(self, row)
+
+    def _cached_rag_service(self) -> Any:  # the app's RAG runtime cache (ADR-250)
+        return current_app_rag_service(self)
+
+    def _cache_rag_service(self, service: Any, generation: int) -> None:
+        cache_app_rag_service(self, service, generation)
 
     def _wire_watchlists_and_notifications_services(self) -> None:
         """Initialize source-aware watchlists and local notification services."""
@@ -3299,14 +3314,9 @@ class ServiceWiringMixin(
             policy_enforcer=self.service_policy_enforcer,
         )
         self.watchlist_bundle_service = WatchlistBundleService(subscriptions_db)
-        self.local_media_reading_service.notification_dispatcher = (
-            self.notification_dispatch_service
-        )
-        self.local_media_reading_service.notification_app = self
-        self.local_watchlists_service.notification_dispatcher = (
-            self.notification_dispatch_service
-        )
-        self.local_watchlists_service.notification_app = self
+        for service in (self.local_media_reading_service, self.local_watchlists_service):
+            service.notification_dispatcher = self.notification_dispatch_service
+            service.notify = self.notify
 
     def _get_dreams_cycle_handler(self) -> Any:  # dreams phase 1
         """Lazily construct and memoize the Dreams cycle handler.

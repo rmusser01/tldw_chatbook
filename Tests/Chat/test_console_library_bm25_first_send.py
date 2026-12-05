@@ -95,7 +95,7 @@ def _library(monkeypatch, runtime: _Runtime):
             }
         ]
     )
-    service = LibraryLocalRagSearchService(SimpleNamespace(notes_scope_service=notes))
+    service = LibraryLocalRagSearchService.from_app(SimpleNamespace(notes_scope_service=notes))
     return service, builds, notes
 
 

@@ -1726,8 +1726,11 @@ async def test_local_watchlists_service_evaluates_completed_run_alerts_into_noti
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     notification_store = ClientNotificationsDB(tmp_path / "notifications.db")
     dispatcher = NotificationDispatchService(store=notification_store)
+    toasts: list[str] = []
     service = LocalWatchlistsService(
-        db_factory=lambda: db, notification_dispatcher=dispatcher
+        db_factory=lambda: db,
+        notification_dispatcher=dispatcher,
+        notify=lambda message, **_: toasts.append(message),
     )
     source = await service.create_source(
         {
@@ -1774,6 +1777,8 @@ async def test_local_watchlists_service_evaluates_completed_run_alerts_into_noti
     assert notifications[0]["payload"]["dedupe_key"] == (
         f"watchlist-alert:{failed_rule['rule_id']}:{launched['run_id']}"
     )
+    # The toast goes to the notify callable it was given (TASK-43107).
+    assert len(toasts) == 1 and toasts[0].startswith("Alert: Run failed"), toasts
 
 
 @pytest.mark.asyncio

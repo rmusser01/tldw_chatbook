@@ -35,6 +35,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from tldw_chatbook.DB.Prompts_DB import PromptsDatabase
 from tldw_chatbook.Library.library_fts_query import (
     build_fts_match_query,
@@ -247,7 +249,7 @@ def test_plain_search_and_rag_answer_answer_the_same_inflection_miss(tmp_path):
             )
         )
 
-        library = LibraryLocalRagSearchService(
+        library = LibraryLocalRagSearchService.from_app(
             SimpleNamespace(
                 prompt_scope_service=PromptScopeService(
                     local_service=LocalPromptService(db), server_service=None
