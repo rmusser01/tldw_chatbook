@@ -889,3 +889,134 @@ async def test_ascii_mode_deck_tray_chrome_pure_ascii_and_preserves_filenames() 
             assert "📄" not in active_statics
     finally:
         set_ascii_glyph_mode(False)
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_esc_collapses_expanded_deck_tray_before_exiting_hands_free() -> None:
+    """Important 4: Active Hands-free + focused expanded #console-deck-tray collapses tray first."""
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(120, 40)) as pilot:
+        console = await _mounted_console(css_host, pilot)
+        store = console._ensure_console_chat_store()
+        sid = store.ensure_session().id
+        store.add_pending_attachment(sid, _sample_attachment("a.png", 100))
+        store.add_pending_attachment(sid, _sample_attachment("b.png", 200))
+        console._sync_console_control_bar()
+        await pilot.pause(0.1)
+
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        await pilot.press("alt+d")
+        await pilot.pause(0.05)
+        assert tray.state.expanded is True
+        tray.query_one("#console-deck-tray-collapse", Button).focus()
+        await pilot.pause()
+
+        exit_calls: list[bool] = []
+        console._console_hands_free = SimpleNamespace(
+            tick_timer=None,
+            controller=SimpleNamespace(
+                on_exit_request=lambda: exit_calls.append(True),
+                on_composer_key=lambda: None,
+            ),
+            session=SimpleNamespace(state="listening"),
+        )
+        console._hands_free._active_check = lambda: True
+        try:
+            await pilot.press("escape")
+            await pilot.pause(0.05)
+            assert tray.state.expanded is False
+            assert exit_calls == []
+
+            await pilot.press("escape")
+            await pilot.pause(0.05)
+            assert exit_calls == [True]
+        finally:
+            console._console_hands_free = None
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_deck_tray_sync_after_click_non_revert_resize_handoff_and_ascii_toast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Important 5: sync after Next/Expand never reverts before pump drain, <120 resize hands
+    focused wide pill back to composer, and ASCII undo toast avoids Unicode em-dash."""
+    from tldw_chatbook.Widgets.Console.console_deck_tray import sync_console_deck_tray
+
+    _app, host = _ready_host()
+    notices: list[str] = []
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(140, 40), notifications=True) as pilot:
+        console = await _mounted_console(css_host, pilot)
+        monkeypatch.setattr(
+            console.app_instance,
+            "notify",
+            lambda msg, *a, **kw: notices.append(str(msg)),
+        )
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        store = console._ensure_console_chat_store()
+        sid = store.ensure_session().id
+        store.add_pending_attachment(
+            sid,
+            replace(
+                _sample_attachment("first.txt", 100, att_id="att-1"),
+                file_type="text",
+                mime_type="text/plain",
+            ),
+        )
+        store.add_pending_attachment(
+            sid,
+            replace(
+                _sample_attachment("second.txt", 200, att_id="att-2"),
+                file_type="text",
+                mime_type="text/plain",
+            ),
+        )
+        console._sync_console_control_bar()
+        await pilot.pause(0.1)
+
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        assert tray.state.active_item_id == "attachment:att-1"
+
+        # 1) Synchronous sync immediately after _cycle_next_item / toggle_expanded before message pump drains
+        tray._cycle_next_item()
+        assert tray.state.active_item_id == "attachment:att-2"
+        sync_console_deck_tray(console)
+        assert tray.state.active_item_id == "attachment:att-2"
+        await pilot.pause(0.05)
+        assert tray.state.active_item_id == "attachment:att-2"
+
+        tray.toggle_expanded()
+        assert tray.state.expanded is True
+        sync_console_deck_tray(console)
+        assert tray.state.expanded is True
+        await pilot.pause(0.05)
+        assert tray.state.expanded is True
+        tray.toggle_expanded()
+        await pilot.pause(0.05)
+        assert tray.state.expanded is False
+
+        # 2) Focus wide pill at >=120 cols, resize <120 -> composer receives focus cleanly (not stranded)
+        pill = next(iter(tray.query(".console-deck-tray-pill")))
+        pill.focus()
+        await pilot.pause()
+        assert css_host.focused is pill
+        await pilot.resize_terminal(100, 30)
+        await pilot.pause(0.1)
+        assert list(tray.query(".console-deck-tray-pill")) == []
+        assert css_host.focused is composer
+
+        # 3) ASCII undo toast emits pure ASCII dash
+        set_ascii_glyph_mode(True)
+        try:
+            await pilot.click(".console-deck-tray-action")
+            await pilot.pause(0.1)
+            assert notices, "Expected removal undo toast"
+            assert notices[-1].isascii(), f"Non-ASCII undo toast: {notices[-1]!r}"
+            assert " - Undo" in notices[-1], notices[-1]
+        finally:
+            set_ascii_glyph_mode(False)

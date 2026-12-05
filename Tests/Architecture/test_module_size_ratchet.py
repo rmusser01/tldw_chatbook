@@ -90,7 +90,7 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/UI/Library_Modules/prompt_save_ack.py": 548,
     "tldw_chatbook/UI/Library_Modules/screen_helpers.py": 401,
     "tldw_chatbook/UI/Console_Modules/command_handoff.py": 322,
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1567,
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1505,
     "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1314,
     "tldw_chatbook/Notes/notes_sync_startup.py": 34,
     "tldw_chatbook/UI/Console_Modules/session_prompt_seed.py": 109,
@@ -104,7 +104,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 2873 -> 2899.
     # PR3301, 2026-10-31: user size waiver; exact integrated measurement.
     # Lowered for ADR-210 Step 1 (Task 7): retired idle nag copy from build_console_disabled_reason.
-    "tldw_chatbook/Chat/console_display_state.py": 2856,
+    "tldw_chatbook/Chat/console_display_state.py": 2854,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 244 -> 257 (+13), TASK-38585 renders labels literally, not as markup.
@@ -1011,7 +1011,7 @@ _BUDGETS: dict[str, int] = {
     # Three scope docstrings name the control-bar syncs as openers (+7 lines).
     # TASK-36511.2 Qodo fold, 2026-11-05 (same waiver): 8942 -> 8961 (+19).
     # The control-bar syncs' shared build reads the registry live.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 8961,
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 8956,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1078,7 +1078,7 @@ _BUDGETS: dict[str, int] = {
     # TASK-36534, 2026-11-03: size waiver (owner rule: a fix over a size ratchet
     # raises the row with a dated comment); 6973 -> 7009, settings_revision_held
     # and the convergence span it reads. Exact measurement.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7009,
+    "tldw_chatbook/UI/Console_Modules/session.py": 7007,
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +3, the store's @declare_store backup-participant declaration (wrapped) and import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,

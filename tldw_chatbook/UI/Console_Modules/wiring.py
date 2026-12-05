@@ -91,9 +91,6 @@ from tldw_chatbook.Widgets.Console.console_deck_tray import (
     sync_console_deck_tray_if_raw_cli_changed,
 )
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
-from tldw_chatbook.Widgets.Console.console_speech_controls import (
-    ConsoleSpeechControls,
-)
 from tldw_chatbook.Workspaces.models import RuntimeBindingStatus
 
 from ..Navigation.main_navigation import NavigateToScreen
@@ -934,6 +931,19 @@ def _restore_first_chat_focus(screen: Any, token: object | None) -> None:
         token.focus()
 
 
+def _mounted_speech_controls(screen: Any) -> Any | None:
+    """Return mounted `#console-speech-controls`, importing its class lazily."""
+    try:
+        speech_controls = screen.query_one("#console-speech-controls")
+    except QueryError:
+        return None
+    from tldw_chatbook.Widgets.Console.console_speech_controls import (
+        ConsoleSpeechControls,
+    )
+
+    return speech_controls if isinstance(speech_controls, ConsoleSpeechControls) else None
+
+
 def _sync_auto_speak_presentation(
     screen: Any,
     enabled: bool,
@@ -943,12 +953,7 @@ def _sync_auto_speak_presentation(
     """Project authoritative auto-speak state onto mounted controls."""
     from . import action_popovers
 
-    try:
-        speech_controls = screen.query_one(
-            "#console-speech-controls", ConsoleSpeechControls
-        )
-    except QueryError:
-        speech_controls = None
+    speech_controls = _mounted_speech_controls(screen)
     if speech_controls is not None:
         speech_controls.sync_auto_speak(enabled=enabled, paused=paused)
     action_popovers.sync_composer_voice_options(
@@ -973,12 +978,7 @@ def _sync_hands_free_presentation(
     """Project the live Hands-free session state onto the mounted voice controls."""
     from . import action_popovers
 
-    try:
-        speech_controls = screen.query_one(
-            "#console-speech-controls", ConsoleSpeechControls
-        )
-    except QueryError:
-        speech_controls = None
+    speech_controls = _mounted_speech_controls(screen)
     if speech_controls is not None:
         speech_controls.sync_hands_free_state(active, starting=starting)
     action_popovers.sync_composer_voice_options(

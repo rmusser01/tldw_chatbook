@@ -119,11 +119,7 @@ class _DrawerActionRow(Horizontal):
 
     @staticmethod
     def _badge_text(entry: ComposerMenuEntry) -> str:
-        if entry.shortcut:
-            return resolve_chrome_glyphs(entry.shortcut)
-        if not entry.enabled:
-            return resolve_chrome_glyphs(entry.description)
-        return ""
+        return resolve_chrome_glyphs(entry.shortcut) if entry.shortcut else ""
 
     def update_entry(self, entry: ComposerMenuEntry) -> None:
         """Update row widgets in place without destroying/remounting nodes."""
@@ -209,6 +205,7 @@ class ConsoleCommandDrawer(Widget):
         self._suppress_filter_change = False
         self._layout_settled = False
         self._reposition_scheduled = False
+        self._scroll_cue_scheduled = False
         self._group_widgets: dict[str, Static] = {}
         self._row_widgets: dict[str, _DrawerActionRow] = {}
         self.display = False
@@ -309,6 +306,7 @@ class ConsoleCommandDrawer(Widget):
             return False
         self.display = False
         self._reposition_scheduled = False
+        self._scroll_cue_scheduled = False
         target = self._restore_target
         self._anchor_widget = None
         self._restore_target = None
@@ -356,6 +354,20 @@ class ConsoleCommandDrawer(Widget):
         self.reposition()
         self._sync_scroll_cue()
         self._focus_filter()
+
+    def _schedule_scroll_cue_settle(self) -> None:
+        if self._scroll_cue_scheduled or not self.is_mounted:
+            return
+        self._scroll_cue_scheduled = True
+        self.call_after_refresh(self._run_scroll_cue_settle)
+
+    def _run_scroll_cue_settle(self) -> None:
+        self._scroll_cue_scheduled = False
+        if not self.display:
+            return
+        self._layout_settled = True
+        self.reposition()
+        self._sync_scroll_cue()
 
     def _sync_rows_from_entries(self) -> None:
         try:
@@ -451,10 +463,21 @@ class ConsoleCommandDrawer(Widget):
         except NoMatches:
             pass
         if self.display:
+            self._layout_settled = False
             self.reposition()
             self._sync_scroll_cue()
+            self._schedule_scroll_cue_settle()
+
+    def _drawer_width(self) -> int:
+        try:
+            screen_w = int(getattr(self.screen.size, "width", 80) or 80)
+        except Exception:
+            screen_w = 80
+        return min(_MAX_DRAWER_WIDTH, max(_MIN_DRAWER_WIDTH, screen_w - 2))
 
     def _set_highlighted_action(self, action_id: str | None) -> None:
+        drawer_w = self._drawer_width()
+        prev_reason_rows = self._reason_rows(drawer_w)
         previous = self._highlighted_action_id
         self._highlighted_action_id = action_id
         if previous is not None and previous in self._row_widgets:
@@ -476,7 +499,11 @@ class ConsoleCommandDrawer(Widget):
                     pass
         else:
             self._sync_reason_preview(None)
-        self._sync_scroll_cue()
+        next_reason_rows = self._reason_rows(drawer_w)
+        if self.display and next_reason_rows != prev_reason_rows:
+            self.reposition()
+        else:
+            self._sync_scroll_cue()
 
     def _sync_reason_preview(self, entry: ComposerMenuEntry | None) -> None:
         try:

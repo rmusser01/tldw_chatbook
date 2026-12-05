@@ -1,5 +1,7 @@
 """Shared Console glyph language (spec §4)."""
 
+from collections.abc import Mapping
+
 # The two disclosure glyphs are owned by the shared rail widget that draws
 # them, and re-exported here so Console keeps one import site for its glyph
 # vocabulary. They are not Console-specific -- Evals' library rail uses the
@@ -83,3 +85,40 @@ def status_glyph(status: str) -> str:
         render unmarked.
     """
     return STATUS_GLYPHS.get(str(status or ""), "")
+
+
+QUEUE_REASON_FULL = "Queue full — manage it to make room"
+CONSOLE_EMERGENCY_STOP_SEND_REASON = "Send held — emergency stop is on"
+_SETUP_STRIP_COPY: Mapping[str, str] = {
+    "subscription_pending": "Checking Claude subscription credential",
+    "subscription_login": "Send blocked — log in with Claude Code",
+    "credential_rejected": "Send blocked — key rejected; update the API key",
+    "credential_missing": "Send blocked — add an API key to continue",
+    "endpoint_not_saved": "Send blocked — save the endpoint to continue",
+    "model_missing": "Send blocked — choose a model to continue",
+    "provider_missing": "Send blocked — choose a provider to continue",
+    "endpoint_unreachable": "Send blocked — retry the connection to continue",
+}
+_SETUP_STRIP_FALLBACK = "Send blocked — finish provider setup to continue"
+_FIXED_EM_DASH_REASON_CHROME = frozenset(
+    {
+        "Send blocked — resolve response recovery first",
+        "Send blocked — delivering a sub-agent result",
+        "Send blocked — wait for the active run to finish",
+    }
+)
+
+
+def format_console_reason_chrome(text: str, *, dash: str = "—") -> str:
+    """Apply ``dash`` to fixed Console blocker/queue chrome while preserving dynamic tails."""
+    if not text or dash == "—":
+        return text
+    if (
+        text in {QUEUE_REASON_FULL, CONSOLE_EMERGENCY_STOP_SEND_REASON, _SETUP_STRIP_FALLBACK}
+        or text in _SETUP_STRIP_COPY.values()
+        or text in _FIXED_EM_DASH_REASON_CHROME
+    ):
+        return text.replace("—", dash)
+    if text.startswith("Send blocked — "):
+        return f"Send blocked {dash} {text.removeprefix('Send blocked — ')}"
+    return text

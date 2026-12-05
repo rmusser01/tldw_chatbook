@@ -15,7 +15,7 @@ from ...Widgets.Console.console_action_popover import (
 )
 from ...Widgets.Console.console_command_drawer import ConsoleCommandDrawer
 from ...Widgets.Console.console_composer_bar import ConsoleComposerBar
-from ...Widgets.Console.console_speech_controls import (
+from ...Widgets.Console.console_control_bar import (
     ConsoleAutoSpeakChanged,
     ConsoleHandsFreeToggleRequested,
 )
@@ -47,6 +47,19 @@ def _stop_popover_state(screen: Any) -> tuple[bool, str, bool, str]:
     return can_redirect, redirect_reason, can_stop_subagents, stop_reason
 
 
+def _widget_is_visible(widget: Any) -> bool:
+    """Return True when ``widget`` is mounted, visible, and laid out with non-zero width."""
+    if widget is None or not getattr(widget, "is_mounted", False):
+        return False
+    if not getattr(widget, "display", False):
+        return False
+    styles = getattr(widget, "styles", None)
+    if getattr(styles, "display", None) == "none":
+        return False
+    region = getattr(widget, "region", None)
+    return int(getattr(region, "width", 0) or 0) > 0
+
+
 def sync_stop_popover_actions(screen: Any) -> None:
     """Refresh `#console-stop-popover` rows from live run and fleet state."""
     try:
@@ -60,6 +73,23 @@ def sync_stop_popover_actions(screen: Any) -> None:
         can_stop_subagents=can_sub,
         stop_subagents_reason=sub_reason,
     )
+    composer = screen._console_composer_or_none()
+    stop_available = bool(
+        composer is not None
+        and (
+            getattr(composer, "run_active", False)
+            or getattr(composer, "_stop_available", False)
+        )
+    )
+    if popover.is_open and not stop_available and not can_sub:
+        try:
+            focused = screen.app.focused
+        except Exception:
+            focused = None
+        focused_inside = focused is not None and screen._is_descendant_or_self(
+            focused, popover
+        )
+        popover.dismiss(restore_focus=focused_inside)
 
 
 def command_drawer_or_none(screen: Any) -> ConsoleCommandDrawer | None:
@@ -110,8 +140,14 @@ def toggle_stop_popover(screen: Any) -> None:
     stop_pop.open_for(trigger, restore_target=composer)
 
 
-def toggle_voice_popover(screen: Any) -> None:
-    """Toggle `#console-voice-popover` anchored to `#console-dictation-menu-trigger`."""
+def toggle_voice_popover(
+    screen: Any,
+    *,
+    anchor: Any = None,
+    restore_target: Any = None,
+    prefer_status_anchor: bool = False,
+) -> None:
+    """Toggle `#console-voice-popover` anchored cleanly to a visible control."""
     if screen._console_setup_modal_blocking():
         return
     try:
@@ -123,10 +159,35 @@ def toggle_voice_popover(screen: Any) -> None:
     if voice_pop.is_open:
         voice_pop.dismiss(restore_focus=True)
         return
-    try:
-        trigger = screen.query_one("#console-dictation-menu-trigger", Button)
-    except (NoMatches, QueryError):
+    trigger = anchor if _widget_is_visible(anchor) else None
+    if trigger is None:
+        try:
+            dict_trigger = screen.query_one("#console-dictation-menu-trigger", Button)
+        except (NoMatches, QueryError):
+            dict_trigger = None
+        if _widget_is_visible(dict_trigger):
+            trigger = dict_trigger
+    if trigger is None and prefer_status_anchor:
+        try:
+            status_text = screen.query_one("#console-status-chips #console-status-text")
+        except (NoMatches, QueryError):
+            status_text = None
+        if _widget_is_visible(status_text):
+            trigger = status_text
+    if trigger is None:
+        try:
+            menu_trigger = screen.query_one("#console-composer-menu", Button)
+        except (NoMatches, QueryError):
+            menu_trigger = None
+        if _widget_is_visible(menu_trigger):
+            trigger = menu_trigger
+    if trigger is None:
         trigger = composer
+    effective_restore = (
+        restore_target
+        if restore_target is not None and _widget_is_visible(restore_target)
+        else composer
+    )
     if composer is not None:
         voice_pop.sync_auto_speak(
             enabled=getattr(composer, "_auto_speak_enabled", False),
@@ -136,7 +197,21 @@ def toggle_voice_popover(screen: Any) -> None:
             getattr(composer, "_hands_free_active", False),
             starting=getattr(composer, "_hands_free_starting", False),
         )
-    voice_pop.open_for(trigger, restore_target=composer)
+    voice_pop.open_for(trigger, restore_target=effective_restore)
+
+
+def open_voice_popover_from_status(screen: Any) -> None:
+    """Open `#console-voice-popover` from Slot 4 voice flags or overflow."""
+    try:
+        status_text = screen.query_one("#console-status-chips #console-status-text")
+    except (NoMatches, QueryError):
+        status_text = None
+    composer = screen._console_composer_or_none()
+    toggle_voice_popover(
+        screen,
+        restore_target=status_text or composer,
+        prefer_status_anchor=True,
+    )
 
 
 def _dismiss_sibling_popovers(screen: Any, keep_id: str) -> None:
@@ -314,7 +389,7 @@ def toggle_status_overflow_popover(screen: Any) -> None:
 def handle_overflow_flag_selected(screen: Any, segment_name: str) -> None:
     """Dispatch activation for a Slot 4 flag chosen inside the overflow popover."""
     if segment_name in {"voice-hands-free", "voice-auto-speak"}:
-        toggle_voice_popover(screen)
+        open_voice_popover_from_status(screen)
         return
     try:
         status_chips = screen.query_one("#console-status-chips", ConsoleStatusChips)

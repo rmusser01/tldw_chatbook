@@ -560,3 +560,66 @@ async def test_command_drawer_ascii_mode_renders_pure_ascii() -> None:
             assert "v more" in more_text
     finally:
         set_ascii_glyph_mode(False)
+
+
+@pytest.mark.asyncio
+async def test_command_drawer_restores_more_cue_after_empty_filter_clear_and_no_dup_shortcut() -> None:
+    """Important 6: Clearing 'xyzzy' restores '▼ more' at 80x24 and shortcut-less disabled rows
+    keep empty shortcut badge text instead of duplicating description."""
+    from textual.widgets import Input
+
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+    async with css_host.run_test(size=(80, 24)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        await pilot.click("#console-composer-menu")
+        await pilot.pause(0.1)
+        drawer = console.query_one("#console-command-drawer")
+        more = drawer.query_one("#console-command-drawer-more", Static)
+        assert "▼ more" in str(more.render())
+
+        # Shortcut-less disabled rows keep empty shortcut column
+        for disabled_id in (ACTION_IMPROVE_CURRENT_DRAFT, ACTION_GENERATE_CAPTION, ACTION_SAVE_PROMPT_DRAFT):
+            row = drawer.query_one(f"#console-command-drawer-row-{disabled_id}")
+            badge = row.query_one(".console-command-drawer-shortcut", Static)
+            assert badge.display is False
+            assert str(badge.render()) == ""
+
+        # Filter to empty ("xyzzy") -> clears back to "" -> "▼ more" restores cleanly
+        filter_input = drawer.query_one("#console-command-drawer-filter", Input)
+        await pilot.press("x", "y", "z", "z", "y")
+        await pilot.pause(0.05)
+        assert drawer.visible_action_ids() == []
+        assert "▼ more" not in str(more.render())
+
+        for _ in range(5):
+            await pilot.press("backspace")
+        await pilot.pause(0.1)
+        assert filter_input.value == ""
+        assert len(drawer.visible_action_ids()) > 0
+        assert "▼ more" in str(more.render()), str(more.render())
+
+        # Highlighting a long-description disabled row widens reason from 1 -> 2 rows and
+        # repositions drawer cleanly clear of deck & composer without clipping
+        from tldw_chatbook.Widgets.Console.console_command_drawer import ConsoleCommandDrawer
+
+        typed_drawer = console.query_one("#console-command-drawer", ConsoleCommandDrawer)
+        long_entry_id = ACTION_SAVE_CHATBOOK
+        long_row = typed_drawer._row_widgets[long_entry_id]
+        long_row.entry = type(long_row.entry)(
+            action_id=long_row.entry.action_id,
+            group=long_row.entry.group,
+            label=long_row.entry.label,
+            description=(
+                "Save this chatbook snapshot to disk after configuring all required "
+                "workspace metadata fields cleanly"
+            ),
+            shortcut=long_row.entry.shortcut,
+            enabled=False,
+            search_aliases=long_row.entry.search_aliases,
+        )
+        typed_drawer._set_highlighted_action(long_entry_id)
+        await pilot.pause(0.05)
+        assert typed_drawer._reason_rows(typed_drawer._drawer_width()) == 2
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        assert typed_drawer.region.bottom <= composer.region.y

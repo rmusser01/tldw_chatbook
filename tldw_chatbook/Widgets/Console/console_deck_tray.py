@@ -16,11 +16,9 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from tldw_chatbook.UI.Console_Modules.composer_cua_helpers import (
-    is_console_compact_viewport,
-)
 from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
     RAW_CLI_NARROW_PROMOTE_COLS,
+    is_console_compact_viewport,
 )
 from tldw_chatbook.UI.Console_Modules.deck_tray import (
     AttachmentUndoSlot,
@@ -32,15 +30,16 @@ from tldw_chatbook.UI.Console_Modules.deck_tray import (
     derive_deck_tray_state,
     derive_raw_cli_banner_presentation,
 )
-from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
-    derive_dispatch_recovery_presentation,
-)
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.Console.console_composer_bar import (
     ComposerControlButton,
     ConsoleComposerBar,
 )
-from tldw_chatbook.Widgets.glyph_fallback import resolve_chrome_glyphs, resolve_glyph_text
+from tldw_chatbook.Widgets.glyph_fallback import (
+    resolve_chrome_glyphs,
+    resolve_glyph,
+    resolve_glyph_text,
+)
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 
 WIDE_DECK_PILL_WIDTH = 120
@@ -135,16 +134,18 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
     class DeckExpandToggled(Message):
         """Posted when expanded tray state toggles."""
 
-        def __init__(self, expanded: bool) -> None:
+        def __init__(self, expanded: bool, *, seq: int | None = None) -> None:
             super().__init__()
             self.expanded = expanded
+            self.seq = seq
 
     class DeckActiveItemChanged(Message):
         """Posted when the active collapsed slot advances or jumps."""
 
-        def __init__(self, item_id: str) -> None:
+        def __init__(self, item_id: str, *, seq: int | None = None) -> None:
             super().__init__()
             self.item_id = item_id
+            self.seq = seq
 
     def __init__(
         self,
@@ -159,7 +160,30 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
         self._recovery_in_flight: bool = False
         self._recovery_snapshot_key: object = None
         self._suppress_hide_draft_focus: bool = False
+        self._pending_active_item_id: str | None = None
+        self._pending_expanded: bool | None = None
+        self._state_seq: int = 0
         self._sync_classes_from_state()
+
+    def _mirror_screen_deck_state(
+        self,
+        *,
+        active_item_id: str | None = None,
+        expanded: bool | None = None,
+    ) -> int:
+        """Mirror user tray interaction onto ``self.screen`` before pump drain."""
+        self._state_seq += 1
+        if active_item_id is not None:
+            self._pending_active_item_id = active_item_id
+        if expanded is not None:
+            self._pending_expanded = expanded
+        with contextlib.suppress(Exception):
+            screen = self.screen
+            if active_item_id is not None:
+                screen._console_deck_tray_active_item_id = active_item_id
+            if expanded is not None:
+                screen._console_deck_tray_expanded = expanded
+        return self._state_seq
 
     def _effective_width(self) -> int:
         width = int(getattr(getattr(self, "size", None), "width", 0) or 0)
@@ -192,6 +216,17 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
         self.sync_compact_cap()
         wide = self._should_show_wide_pills()
         if wide != self._wide_pills_shown:
+            if not wide and self.is_mounted:
+                focused = getattr(getattr(self, "screen", None), "focused", None)
+                if focused is None:
+                    focused = getattr(getattr(self, "app", None), "focused", None)
+                if (
+                    focused is not None
+                    and self in getattr(focused, "ancestors", ())
+                    and getattr(focused, "_deck_role", None) == "pill"
+                ):
+                    focused.disabled = True
+                    self._hand_focus_to_composer(focused)
             self._wide_pills_shown = wide
             if self.state.visible and not self.state.expanded and len(self.state.items) >= 2:
                 self.refresh(recompose=True, layout=True)
@@ -490,8 +525,9 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
             visible=self.state.visible,
         )
         was_focused = self.app.focused is not None and self in self.app.focused.ancestors
+        seq = self._mirror_screen_deck_state(active_item_id=next_item.item_id)
         self.sync_state(next_state, preserve_tray_focus=was_focused)
-        self.post_message(self.DeckActiveItemChanged(next_item.item_id))
+        self.post_message(self.DeckActiveItemChanged(next_item.item_id, seq=seq))
         if was_focused:
             self._schedule_focus_target("console-deck-tray-next")
 
@@ -511,8 +547,9 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
             keep_focus_in_tray
             or (self.app.focused is not None and self in self.app.focused.ancestors)
         )
+        seq = self._mirror_screen_deck_state(expanded=new_expanded)
         self.sync_state(new_state, preserve_tray_focus=was_focused_in_tray)
-        self.post_message(self.DeckExpandToggled(new_expanded))
+        self.post_message(self.DeckExpandToggled(new_expanded, seq=seq))
         if was_focused_in_tray:
             if new_expanded:
                 self._schedule_focus_target("console-deck-tray-collapse")
@@ -584,8 +621,9 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
                     expanded=self.state.expanded,
                     visible=self.state.visible,
                 )
+                seq = self._mirror_screen_deck_state(active_item_id=target_id)
                 self.sync_state(next_state)
-                self.post_message(self.DeckActiveItemChanged(target_id))
+                self.post_message(self.DeckActiveItemChanged(target_id, seq=seq))
             return
 
         deck_item: DeckTrayItem | None = getattr(btn, "_deck_item", None)
@@ -789,8 +827,15 @@ def initial_deck_tray_state_for_compose(
         recovery = store.dispatch_recovery_for_presentation(sid)
         with contextlib.suppress(KeyError):
             pendings = store.pending_attachments(sid)
+    recovery_presentation = None
+    if recovery is not None:
+        from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+            derive_dispatch_recovery_presentation,
+        )
+
+        recovery_presentation = derive_dispatch_recovery_presentation(recovery)
     return derive_deck_tray_state(
-        dispatch_recovery=derive_dispatch_recovery_presentation(recovery) if recovery else None,
+        dispatch_recovery=recovery_presentation,
         dispatch_recovery_session_id=sid,
         dispatch_recovery_assistant_id=getattr(recovery, "assistant_message_id", None),
         staged_evidence=screen._build_console_staged_evidence_strip_state(pending_launch),
@@ -830,11 +875,24 @@ def sync_console_deck_tray(
     recovery_presentation = None
     if store is not None and session_id:
         recovery_snapshot = store.dispatch_recovery_for_presentation(session_id)
-        recovery_presentation = derive_dispatch_recovery_presentation(recovery_snapshot)
+        if recovery_snapshot is not None:
+            from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+                derive_dispatch_recovery_presentation,
+            )
+
+            recovery_presentation = derive_dispatch_recovery_presentation(
+                recovery_snapshot
+            )
     recovery_key = (
-        session_id,
-        id(recovery_snapshot) if recovery_snapshot is not None else None,
-        getattr(recovery_snapshot, "in_flight", False) if recovery_snapshot is not None else False,
+        (
+            session_id,
+            getattr(recovery_snapshot, "kind", None),
+            getattr(recovery_snapshot, "assistant_message_id", None),
+            bool(getattr(recovery_snapshot, "in_flight", False)),
+            getattr(recovery_snapshot, "visible_copy", ""),
+        )
+        if recovery_snapshot is not None
+        else (session_id, None, None, False, "")
     )
     if recovery_key != tray._recovery_snapshot_key:
         if tray._pending_recovery_intent is not None:
@@ -880,9 +938,19 @@ def sync_console_deck_tray(
 
     paste_chips = getattr(composer, "paste_chips", ()) if composer is not None else ()
 
-    active_item_id = getattr(screen, "_console_deck_tray_active_item_id", None)
+    pending_active = getattr(tray, "_pending_active_item_id", None)
+    pending_expanded = getattr(tray, "_pending_expanded", None)
+    active_item_id = (
+        pending_active
+        if pending_active is not None
+        else getattr(screen, "_console_deck_tray_active_item_id", None)
+    )
     prev_top_priority = getattr(screen, "_console_deck_tray_top_priority", None)
-    expanded = bool(getattr(screen, "_console_deck_tray_expanded", False))
+    expanded = (
+        bool(pending_expanded)
+        if pending_expanded is not None
+        else bool(getattr(screen, "_console_deck_tray_expanded", False))
+    )
 
     state = derive_deck_tray_state(
         dispatch_recovery=recovery_presentation,
@@ -898,6 +966,9 @@ def sync_console_deck_tray(
         previous_top_priority=prev_top_priority,
         expanded=expanded,
     )
+    tray._pending_active_item_id = None
+    tray._pending_expanded = None
+    tray._state_seq += 1
     screen._console_deck_tray_active_item_id = state.active_item_id
     screen._console_deck_tray_top_priority = state.top_priority
     screen._console_deck_tray_expanded = state.expanded
@@ -913,10 +984,24 @@ def sync_console_deck_tray(
 async def handle_console_deck_tray_event(screen: Any, event: Message) -> None:
     """Route typed ``ConsoleDeckTray`` events to existing screen/controller owners."""
     if isinstance(event, ConsoleDeckTray.DeckActiveItemChanged):
-        screen._console_deck_tray_active_item_id = event.item_id
+        try:
+            tray = screen.query_one("#console-deck-tray", ConsoleDeckTray)
+        except (QueryError, NoMatches):
+            tray = None
+        if tray is None or event.seq is None or event.seq >= tray._state_seq:
+            screen._console_deck_tray_active_item_id = event.item_id
+            if tray is not None:
+                tray._pending_active_item_id = None
         return
     if isinstance(event, ConsoleDeckTray.DeckExpandToggled):
-        screen._console_deck_tray_expanded = event.expanded
+        try:
+            tray = screen.query_one("#console-deck-tray", ConsoleDeckTray)
+        except (QueryError, NoMatches):
+            tray = None
+        if tray is None or event.seq is None or event.seq >= tray._state_seq:
+            screen._console_deck_tray_expanded = event.expanded
+            if tray is not None:
+                tray._pending_expanded = None
         return
     if isinstance(event, ConsoleDeckTray.DeckChipRemoveRequested):
         if event.kind is DeckItemKind.ATTACHMENT_CHIP and event.undo_token:
@@ -943,8 +1028,9 @@ async def handle_console_deck_tray_event(screen: Any, event: Message) -> None:
                     else None
                 )
                 _ensure_undo_slot(screen).record(session_id, target, draft_signature=sig)
+                dash = resolve_glyph("—")
                 screen.app_instance.notify(
-                    f"Removed {escape_markup(target.display_name)} — Undo"
+                    f"Removed {escape_markup(target.display_name)} {dash} Undo"
                 )
             screen._sync_console_control_bar()
         return

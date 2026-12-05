@@ -568,11 +568,13 @@ def test_queue_shelf_has_no_dispatch_recovery_mode() -> None:
     assert "recovery_actions" not in presentation_fields
 
 
-async def _sync_console_deck_settled(console, pilot, *, timeout: float = 5.0) -> None:
+async def _sync_console_deck_settled(
+    console, pilot, *, max_wait_seconds: float = 5.0
+) -> None:
     """Wait for any in-flight mount sync so ConsoleDeckTray renders queue state."""
     import time
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + max_wait_seconds
     while time.monotonic() < deadline:
         if await console._sync_native_console_chat_ui():
             break
@@ -1918,12 +1920,14 @@ class _HeldQueueGateway:
         yield f"reply-{call + 1}"
 
 
-async def _wait_until(pilot, predicate, *, timeout: float = 45.0) -> None:
+async def _wait_until(
+    pilot, predicate, *, max_wait_seconds: float = 45.0
+) -> None:
     # Generous: a mounted Console under a loaded xdist worker can take tens
     # of seconds to stream one reply; the deadline only bounds a hang.
     import time
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + max_wait_seconds
     while time.monotonic() < deadline:
         if predicate():
             return

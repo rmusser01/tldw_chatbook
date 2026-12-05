@@ -346,7 +346,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # Raised for TASK-40716 unproven-cleanup retention, 2026-11-14: +1 line,
     # the sync tick pushes the Release rows (Console_Modules/agent.py).
     # Lowered for ADR-210 Step 1 (Task 7): retired header speech switches and composer collapse handlers.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24447, 738),
+    # Lowered 2026-12-05 by Phase 2 Final Fix Wave: localized cold modal/citation imports and folded footer/reason chrome helpers.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24301, 738),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

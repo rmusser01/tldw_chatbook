@@ -7,6 +7,7 @@ same typed messages, and markup-safety for user-data labels.
 """
 
 import pytest
+from types import SimpleNamespace
 from Tests.UI.consolidated_css import APP_STYLESHEETS, BUNDLED_STYLESHEET
 from Tests.UI.test_console_cost_chip_screen import _configure_anthropic_ready_console
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
@@ -621,7 +622,7 @@ async def test_first_frame_compose_includes_model_warning_and_active_voice_flags
 def test_setup_blocked_footer_shortcuts_key_order_without_positional_slice() -> None:
     """Important 2: setup-blocked footer preserves Enter, Ctrl+P, focus, F1 keys, and disabled F6."""
     from types import SimpleNamespace
-    from tldw_chatbook.UI.Console_Modules.footer_shortcuts import (
+    from tldw_chatbook.UI.Console_Modules.focus_ring import (
         build_console_footer_shortcuts,
     )
 
@@ -648,3 +649,168 @@ def test_setup_blocked_footer_shortcuts_key_order_without_positional_slice() -> 
     assert focused[0] == ("Ctrl+Shift+F", "exit focus")
     assert ("F1", "keys") in focused
     assert ("F6", "pane", False) in focused
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_overflow_popover_traps_tab_and_shift_tab_focus() -> None:
+    """Important 1: Tab and Shift+Tab remain trapped inside #console-status-overflow-popover."""
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(80, 24)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        chips = console.query_one("#console-status-chips", ConsoleStatusChips)
+        chips.sync_voice_flags(
+            auto_speak_enabled=True,
+            auto_speak_paused=False,
+            hands_free_active=True,
+            hands_free_starting=False,
+        )
+        chips.sync_state(
+            ConsoleControlState.from_values(
+                provider="anthropic",
+                model="claude-sonnet-4-6",
+                character="Research Guide",
+                staged_source_count=3,
+                tool_count=5,
+                system_prompt_set=True,
+            )
+        )
+        await pilot.pause(0.1)
+
+        from tldw_chatbook.UI.Console_Modules.action_popovers import (
+            toggle_status_overflow_popover,
+        )
+
+        toggle_status_overflow_popover(console)
+        await pilot.pause(0.1)
+        popover = console.query_one("#console-status-overflow-popover", ConsoleActionPopover)
+        assert popover.is_open is True
+        buttons = [b for b in popover.query(Button) if not b.disabled]
+        assert len(buttons) >= 2
+        assert css_host.focused in buttons
+
+        first_focus = css_host.focused
+        seen_ids: set[str | None] = {getattr(first_focus, "id", None)}
+        for _ in range(len(buttons) + 1):
+            await pilot.press("tab")
+            await pilot.pause(0.02)
+            assert css_host.focused in buttons, f"Tab escaped overflow popover to {css_host.focused!r}"
+            seen_ids.add(getattr(css_host.focused, "id", None))
+        assert len(seen_ids) >= 2
+
+        for _ in range(len(buttons) + 1):
+            await pilot.press("shift+tab")
+            await pilot.pause(0.02)
+            assert css_host.focused in buttons, f"Shift+Tab escaped overflow popover to {css_host.focused!r}"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_voice_popover_anchors_cleanly_at_idle_and_when_dictate_hidden_at_80x24() -> None:
+    """Important 2: Voice popover anchors cleanly at (220, 50) idle AND when Dictate ▾ is hidden at 80x24."""
+    from tldw_chatbook.UI.Console_Modules.action_popovers import (
+        open_voice_popover_from_status,
+        toggle_status_overflow_popover,
+    )
+
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    # 1) Idle status at (220, 50): activating Slot 4 voice flag anchors right and restores cleanly
+    async with css_host.run_test(size=(220, 50)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        chips = console.query_one("#console-status-chips", ConsoleStatusChips)
+        chips.sync_voice_flags(
+            auto_speak_enabled=True,
+            auto_speak_paused=False,
+            hands_free_active=False,
+            hands_free_starting=False,
+        )
+        await pilot.pause(0.1)
+
+        line = chips.query_one("#console-status-text", ConsoleStatusText)
+        open_voice_popover_from_status(console)
+        await pilot.pause(0.1)
+
+        voice_pop = console.query_one("#console-voice-popover", ConsoleActionPopover)
+        assert voice_pop.is_open is True
+        assert voice_pop.region.x > 0, voice_pop.region
+        await pilot.press("escape")
+        await pilot.pause(0.05)
+        assert voice_pop.is_open is False
+        assert css_host.focused is line
+
+    # 2) Narrow (80, 24) with Dictate ▾ hidden (e.g. active run) and flags folded into +N ▾
+    _app2, host2 = _ready_host()
+    css_host2 = _CssConsoleHarness(host2.app_instance)
+    async with css_host2.run_test(size=(80, 24)) as pilot:
+        console = await _settled_console(css_host2, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        chips = console.query_one("#console-status-chips", ConsoleStatusChips)
+        # Raw CLI at 80x24 hides Dictate ▾ while folded Slot 4 voice flag sits in +N ▾
+        for key, char in (
+            ("exclamation_mark", "!"),
+            ("space", " "),
+            ("g", "g"),
+            ("i", "i"),
+            ("t", "t"),
+        ):
+            composer.handle_console_key(
+                SimpleNamespace(
+                    key=key,
+                    character=char,
+                    is_printable=True,
+                    stop=lambda: None,
+                    prevent_default=lambda: None,
+                )
+            )
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=False,
+            stop_available=False,
+            can_save_chatbook=False,
+            send_label="Send",
+        )
+        await pilot.pause(0.1)
+        chips.sync_voice_flags(
+            auto_speak_enabled=True,
+            auto_speak_paused=False,
+            hands_free_active=True,
+            hands_free_starting=False,
+        )
+        chips.sync_state(
+            ConsoleControlState.from_values(
+                provider="anthropic",
+                model="claude-sonnet-4-6",
+                character="Research Guide",
+                staged_source_count=3,
+                tool_count=5,
+                system_prompt_set=True,
+            )
+        )
+        await pilot.pause(0.05)
+        dict_trig = composer.query_one("#console-dictation-menu-trigger", Button)
+        assert dict_trig.styles.display == "none"
+
+        toggle_status_overflow_popover(console)
+        await pilot.pause(0.1)
+        overflow = console.query_one("#console-status-overflow-popover", ConsoleActionPopover)
+        assert overflow.is_open is True
+        voice_btn = overflow.query_one("#console-overflow-flag-voice-auto-speak", Button)
+        voice_btn.press()
+        await pilot.pause(0.1)
+
+        voice_pop = console.query_one("#console-voice-popover", ConsoleActionPopover)
+        line = chips.query_one("#console-status-text", ConsoleStatusText)
+        assert voice_pop.is_open is True
+        assert voice_pop.region.x > 0, f"Anchored at left edge {voice_pop.region}"
+        assert voice_pop.region.right == line.region.right or voice_pop.region.x == 80 - voice_pop.region.width, (
+            voice_pop.region,
+            line.region,
+        )
+        await pilot.press("escape")
+        await pilot.pause(0.05)
+        assert voice_pop.is_open is False
+        assert css_host2.focused is line

@@ -13,7 +13,7 @@ from textual.widget import Widget
 from textual.widgets import Button
 
 from ..glyph_fallback import resolve_chrome_glyphs
-from .console_speech_controls import (
+from .console_control_bar import (
     AUTO_SPEAK_SWITCH_TOOLTIP,
     HANDS_FREE_STARTING_TOOLTIP,
     HANDS_FREE_SWITCH_TOOLTIP,
@@ -29,7 +29,7 @@ from .console_speech_controls import (
 class ConsoleActionPopover(Widget):
     """Focusable screen overlay anchored above a composer split trigger."""
 
-    can_focus = True
+    can_focus = False
     POPOVER_WIDTH = 36
 
     def __init__(self, **kwargs: Any) -> None:
@@ -40,7 +40,7 @@ class ConsoleActionPopover(Widget):
         self._anchor_offset_y = 0
         self._reposition_scheduled = False
         self.display = False
-        self.styles.position = "relative"
+        self.styles.position = "absolute"
         self.styles.overlay = "screen"
 
     @property
@@ -52,10 +52,11 @@ class ConsoleActionPopover(Widget):
         return list(self.query(".console-action-popover-item").results(Button))
 
     def _focus_initial_item(self) -> None:
-        for button in self._item_buttons():
-            if not button.disabled:
-                button.focus()
-                return
+        enabled = [button for button in self._item_buttons() if not button.disabled]
+        self.can_focus = not enabled
+        if enabled:
+            enabled[0].focus()
+            return
         self.focus()
 
     def _schedule_reposition(self) -> None:
@@ -78,6 +79,7 @@ class ConsoleActionPopover(Widget):
         self._anchor_widget = trigger
         self._restore_target = restore_target
         self.display = True
+        self.reposition()
         self._schedule_reposition()
         self.call_after_refresh(self._focus_initial_item)
 
@@ -110,9 +112,6 @@ class ConsoleActionPopover(Widget):
         """Anchor bottom edge clear of `#console-native-composer` and deck strips."""
         if not self.display or self.parent is None:
             return
-        if self.region.height <= 0 or self.region.width <= 0:
-            self._schedule_reposition()
-            return
         try:
             composer = self.screen.query_one("#console-native-composer")
         except NoMatches:
@@ -137,8 +136,10 @@ class ConsoleActionPopover(Widget):
             if strip.display and strip.region.height > 0:
                 bottom_y = min(bottom_y, int(strip.region.y))
 
-        pop_h = int(self.region.height) or (len(self._item_buttons()) + 2)
-        pop_w = int(self.region.width) or self.POPOVER_WIDTH
+        measured_h = int(self.region.height)
+        measured_w = int(self.region.width)
+        pop_h = measured_h if measured_h > 0 else (len(self._item_buttons()) + 2)
+        pop_w = measured_w if measured_w > 0 else self.POPOVER_WIDTH
         trigger = self._anchor_widget or composer
         origin = self.parent.content_region
         screen_w = int(getattr(self.screen.size, "width", 0) or composer.region.right)
@@ -149,10 +150,19 @@ class ConsoleActionPopover(Widget):
         target_y = max(bottom_y - pop_h, 0)
 
         offset_x = max(target_x - int(origin.x), 0)
-        flow_base_y = int(self.region.y) - self._anchor_offset_y
-        offset_y = target_y - flow_base_y
-        self._anchor_offset_y = offset_y
+        if str(getattr(self.styles, "position", "")) == "absolute":
+            offset_y = target_y - int(origin.y)
+        else:
+            flow_base_y = (
+                int(self.region.y) - self._anchor_offset_y
+                if measured_h > 0
+                else int(origin.y)
+            )
+            offset_y = target_y - flow_base_y
+            self._anchor_offset_y = offset_y
         self.styles.offset = (offset_x, offset_y)
+        if measured_h <= 0 or measured_w <= 0:
+            self._schedule_reposition()
 
     def on_resize(self) -> None:
         if self.is_open:
@@ -257,6 +267,7 @@ class ConsoleStopPopover(ConsoleActionPopover):
             if self._stop_subagents_enabled
             else "No active sub-agents to stop."
         )
+        self.can_focus = not (self._redirect_enabled or self._stop_subagents_enabled)
         try:
             redirect_btn = self.query_one("#console-stop-popover-redirect", Button)
             subagents_btn = self.query_one("#console-stop-popover-stop-subagents", Button)

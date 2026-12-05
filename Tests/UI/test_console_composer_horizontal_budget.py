@@ -500,6 +500,49 @@ async def test_stop_popover_actions_positioning_and_dismissal(monkeypatch: pytes
         assert popover.display is False
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_stop_popover_immediate_non_zero_offset_and_auto_dismiss_when_run_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Important 3: `#console-stop-popover` gets non-(0,0) offset synchronously on open
+    and auto-dismisses restoring composer focus when `stop_available` turns False."""
+    from tldw_chatbook.UI.Console_Modules.action_popovers import toggle_stop_popover
+
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(120, 40)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        _install_fake_active_run(console, True)
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=True,
+            stop_available=True,
+            can_save_chatbook=False,
+            send_label="Queue",
+        )
+        await pilot.pause(0.1)
+
+        popover = console.query_one("#console-stop-popover")
+        toggle_stop_popover(console)
+        assert popover.display is True
+        # Synchronous offset computed immediately before any layout pause (never (0, 0)).
+        offset_x = int(popover.styles.offset.x.value)
+        offset_y = int(popover.styles.offset.y.value)
+        assert (offset_x, offset_y) != (0, 0), popover.styles.offset
+        await pilot.pause(0.1)
+        assert css_host.focused in set(popover.query(Button)) | {popover}
+
+        # When run ends and stop_available turns False, popover auto-dismisses & restores composer focus.
+        _clear_fake_active_run(console)
+        console._sync_console_control_bar()
+        await pilot.pause(0.05)
+        assert popover.display is False
+        assert css_host.focused is composer
+
+
 async def _async_record(target: list[str], value: str) -> None:
     target.append(value)
 

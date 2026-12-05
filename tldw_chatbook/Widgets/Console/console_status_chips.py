@@ -171,12 +171,8 @@ class ConsoleVoiceFlagChip:
         """Posted when a voice status flag is activated."""
 
 
-#: TASK-39145 (owner decisions 2026-11-07 and 2026-11-09): shown once refused
-#: core pushes stop owing replays for a config.toml that cannot be parsed; it
-#: clears at the first sync after the next good config load
-#: (``config_sync.sync_config_unreadable_notice``).
-CONSOLE_CONFIG_UNREADABLE_STRIP_LABEL = (
-    "Config file can't be read: showing the last loaded settings"
+from tldw_chatbook.UI.Console_Modules.status_row import (  # noqa: E402
+    CONSOLE_CONFIG_UNREADABLE_STRIP_LABEL as CONSOLE_CONFIG_UNREADABLE_STRIP_LABEL,
 )
 
 

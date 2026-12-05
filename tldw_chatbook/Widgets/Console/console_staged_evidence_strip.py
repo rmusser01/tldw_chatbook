@@ -84,7 +84,7 @@ class ConsoleStagedEvidenceStrip(RecomposeCaptureGuard, Vertical):
 
     def _sync_compact_cap(self) -> None:
         """Apply ADR-375 (F-02) compact 2-row ceiling with internal scroll."""
-        from tldw_chatbook.UI.Console_Modules.composer_cua_helpers import (
+        from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
             is_console_compact_viewport,
         )
 

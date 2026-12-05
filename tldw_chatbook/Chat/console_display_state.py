@@ -283,13 +283,11 @@ CONSOLE_EMERGENCY_STOP_HEADER_SHORT_LABEL = "Held"
 CONSOLE_EMERGENCY_STOP_STRIP_LABEL = "Emergency stop: runs and schedules held"
 CONSOLE_EMERGENCY_STOP_CLEAR_LABEL = "Clear"
 
-from tldw_chatbook.Chat.console_reason_chrome import (  # noqa: E402, F401
+from tldw_chatbook.Chat.console_glyphs import (  # noqa: E402, F401
     CONSOLE_EMERGENCY_STOP_SEND_REASON,
     QUEUE_REASON_FULL,
-    _FIXED_EM_DASH_REASON_CHROME,
     _SETUP_STRIP_COPY,
     _SETUP_STRIP_FALLBACK,
-    console_send_gate_setup_copy,
     format_console_reason_chrome,
 )
 

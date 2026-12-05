@@ -107,8 +107,8 @@ from ..Console_Modules.status_row import (
     sync_temporary_segment,
     temporary_segment_state,
 )
-from ..Console_Modules import footer_shortcuts
-from ..Console_Modules.footer_shortcuts import (
+from ..Console_Modules import focus_ring
+from ..Console_Modules.focus_ring import (
     CONSOLE_WORKBENCH_SHORTCUTS as CONSOLE_WORKBENCH_SHORTCUTS,
     CONSOLE_WORKBENCH_SHORTCUTS_COVERED as CONSOLE_WORKBENCH_SHORTCUTS_COVERED,
     CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED as CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED,
@@ -202,7 +202,6 @@ from ..Console_Modules.wiring import (
 from ..Console_Modules import action_popovers
 from ..Console_Modules import raw_cli as raw_cli_ui
 from ..Console_Modules import composer_run_controls as run_controls
-from ..Console_Modules import focus_ring
 from ..Console_Modules import wiring
 from ..Console_Modules import config_sync  # Resident at compose (context_spend).
 from ...Canvas.config_policy import _end_canvas_poll_handoffs
@@ -402,7 +401,6 @@ from ...Chat.console_display_state import (
     build_console_staged_evidence_strip_state,
     coerce_non_negative_int,
     console_image_blocker,
-    console_send_gate_setup_copy,
     console_sent_source_count,
     console_setup_blocked_reason,
     console_setup_blocker,
@@ -552,7 +550,6 @@ from ...Widgets.Chat_Widgets.watchlists_operation_card import (
 )
 from ...Widgets.Console import (
     ConsoleBoundedSection,
-    ConsoleCitationSourcesModal,
     ConsoleCommandDrawer,
     ConsoleComposerBar,
     ConsoleComposerUndoHistory,
@@ -600,11 +597,9 @@ from ...Widgets.Console.console_settings_summary import (
 )
 from ...Widgets.Console.console_send_authority_summary import COMPACTION_PAUSE_RUN_COPY
 from ...Widgets.Console.console_control_bar import (
+    ConsoleAutoSpeakChanged,
     ConsoleAutoSpeakRetryRequested,
     ConsoleAutoSpeakResumeRequested,
-)
-from ...Widgets.Console.console_speech_controls import (
-    ConsoleAutoSpeakChanged,
     ConsoleHandsFreeToggleRequested,
 )
 from ...Widgets.Console.console_turn_file_card import ConsoleTurnFileCard
@@ -647,9 +642,6 @@ from ...Widgets.Console.console_selection_menu import (
     selection_menus_on_screen,
 )
 from ...Widgets.Console import console_project_instructions as project_instruction_ui
-from ...Widgets.Console.console_citation_sources_modal import (
-    selected_valid_evidence_ordinals,
-)
 from ...Widgets.Console.console_generation_card import generation_card_signature
 from ...Widgets.Console.console_video_card import video_card_signature
 from ...Library.library_rag_state import (
@@ -675,12 +667,7 @@ from ...Widgets.Console.console_status_chips import (
 from ...Widgets.Console.console_retrieval_scope_row import (
     ROW_ID as CONSOLE_RETRIEVAL_SCOPE_ROW_ID,
 )
-from ...Widgets.Console.console_character_picker_modal import (
-    ConsoleCharacterChoice,
-    ConsoleCharacterPickerModal,
-)
 from ...Widgets.glyph_fallback import resolve_glyph_text
-from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
 from ...Widgets.Console.console_setup_modal import (
     CONSOLE_SETUP_MODAL_DETECTED_WORKBENCH_ACTION,
     CONSOLE_SETUP_MODAL_LOOK_AGAIN_WORKBENCH_ACTION,
@@ -704,6 +691,9 @@ SelectionRequest = ConsoleSelectionNoteRequested | ConsoleTraceCopyRequested
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
+        ConsoleCharacterChoice,
+    )
     from tldw_chatbook.Chat.console_environment_state import EnvironmentSnapshot
     from tldw_chatbook.UI.Console_Modules.environment import (
         ConsoleEnvironmentController,
@@ -946,6 +936,7 @@ CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
     ),
     ("console-stop-popover",),
     ("console-voice-popover",),
+    ("console-status-overflow-popover",),
     ("console-command-drawer",),
 )
 #: Map every Console region/strip root back to its owning F6 pane id so
@@ -1041,7 +1032,7 @@ def _consume_console_roleplay_repair_for_current_screen(
 
 #: TASK-362: the full Console keyboard vocabulary for the F1 help panel, grouped
 #: by surface. The flat CONSOLE_WORKBENCH_SHORTCUTS re-exported from
-#: `UI.Console_Modules.footer_shortcuts` stays the compatibility vocabulary;
+#: `UI.Console_Modules.focus_ring` owns the ranked footer shortcut vocabulary;
 #: the transcript j/k/c/e/r keys, F2, Shift+Enter and Alt+M were
 #: previously undiscoverable anywhere in the app.
 CONSOLE_WORKBENCH_SHORTCUT_GROUPS = (
@@ -1806,6 +1797,8 @@ class ChatScreen(BaseAppScreen):
         if action_popovers.dismiss_action_popovers(self):
             return
         if self._dismiss_console_command_popup():
+            return
+        if collapse_expanded_deck_tray_on_escape(self):
             return
         self._hands_free.action_exit_console_hands_free()
 
@@ -4650,7 +4643,7 @@ class ChatScreen(BaseAppScreen):
             return
         self._focus_console_workbench_target(target_id)
 
-    _console_footer_is_single_pane = footer_shortcuts.console_footer_is_single_pane
+    _console_footer_is_single_pane = focus_ring.console_footer_is_single_pane
 
     def _console_workbench_density(self) -> str:
         """Return the supported Console Workbench density from app config."""
@@ -4792,11 +4785,11 @@ class ChatScreen(BaseAppScreen):
         if target is not None:
             self._focus_console_workbench_target(target)
 
-    _register_console_footer_shortcuts = footer_shortcuts.register_console_footer_shortcuts
-    _console_covered_by_dialog = footer_shortcuts.console_covered_by_dialog
-    _console_rail_focus_active = footer_shortcuts.console_rail_focus_active
-    _console_inspector_active = footer_shortcuts.console_inspector_active
-    rendered_footer_text = footer_shortcuts.rendered_footer_text
+    _register_console_footer_shortcuts = focus_ring.register_console_footer_shortcuts
+    _console_covered_by_dialog = focus_ring.console_covered_by_dialog
+    _console_rail_focus_active = focus_ring.console_rail_focus_active
+    _console_inspector_active = focus_ring.console_inspector_active
+    rendered_footer_text = focus_ring.rendered_footer_text
     persistent_authority_text = _status_persistent_authority_text
 
     def _apply_focus_chrome(self) -> None:
@@ -10497,6 +10490,8 @@ class ChatScreen(BaseAppScreen):
 
         if not self._owns_console_screen_stack():  # TASK-34720: one dialog
             return
+        from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
+
         self.app.push_screen(
             ConsoleScopePickerModal(
                 target_label,
@@ -10657,7 +10652,7 @@ class ChatScreen(BaseAppScreen):
     ) -> None:
         """Open ``#console-voice-popover`` from a visible voice status flag."""
         event.stop()
-        action_popovers.toggle_voice_popover(self)
+        action_popovers.open_voice_popover_from_status(self)
 
     @on(ConsoleStatusOverflowPopover.FlagSelected)
     def _console_overflow_flag_selected(
@@ -10844,6 +10839,8 @@ class ChatScreen(BaseAppScreen):
             return
         if not self._owns_console_screen_stack():  # TASK-34720: one dialog
             return
+        from ...Widgets.Console.console_character_picker_modal import ConsoleCharacterPickerModal
+
         self.app.push_screen(
             ConsoleCharacterPickerModal(
                 options=options,
@@ -16231,6 +16228,8 @@ class ChatScreen(BaseAppScreen):
         repository_token, repository = self._console_citation_repository_readiness()
         if repository is None:
             return
+        from ...Widgets.Console.console_citation_sources_modal import ConsoleCitationSourcesModal
+
         modal = ConsoleCitationSourcesModal(
             native_message_id=native_message_id,
             persisted_message_id=persisted_message_id,
@@ -16423,6 +16422,12 @@ class ChatScreen(BaseAppScreen):
     ) -> dict[str, int]:
         """Read verified non-governed trace metadata into integer counts."""
         counts: dict[str, int] = {}
+        if not eligible:
+            return counts
+        from ...Widgets.Console.console_citation_sources_modal import (
+            selected_valid_evidence_ordinals,
+        )
+
         for native_message_id, persisted_message_id, current_body, _status in eligible:
             counts[native_message_id] = 0
             try:
@@ -17848,6 +17853,10 @@ class ChatScreen(BaseAppScreen):
                     code=CONSOLE_BLOCKER_LIBRARY_EVIDENCE,
                 )
         readiness_settings, readiness = self._active_console_settings_readiness()
+        from ..Console_Modules.composer_dispatch_gate import (
+            console_send_gate_setup_copy,
+        )
+
         setup_copy = console_send_gate_setup_copy(readiness)
         if setup_copy:
             return ConsoleBlockedReason(setup_copy, code=CONSOLE_BLOCKER_PROVIDER_SETUP)
@@ -21301,7 +21310,7 @@ class ChatScreen(BaseAppScreen):
             return
         breakpoints = [(0, "-console-compact"), (CONSOLE_COMPACT_HEIGHT_ROWS, "")]
         apply_scoped_breakpoints(shell, breakpoints, event.size.height)  # TASK-39132
-        from ..Console_Modules.composer_cua_helpers import (
+        from ..Console_Modules.composer_dispatch_gate import (
             sync_console_compact_height_caps,
         )
 

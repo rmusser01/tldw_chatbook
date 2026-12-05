@@ -11,45 +11,26 @@ from textual.containers import Horizontal
 from textual.content import Content
 from textual.css.query import NoMatches
 from textual.geometry import Size
-from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import Static, Switch
 
 from ..glyph_fallback import resolve_chrome_glyphs
+from .console_control_bar import (
+    AUTO_SPEAK_SWITCH_TOOLTIP,
+    HANDS_FREE_STARTING_TOOLTIP,
+    HANDS_FREE_SWITCH_TOOLTIP,
+    STATE_OFF,
+    STATE_ON,
+    STATE_PAUSED,
+    STATE_STARTING,
+    ConsoleAutoSpeakChanged,
+    ConsoleHandsFreeToggleRequested,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.app import RenderResult
 
     from .console_composer_bar import ConsoleComposerBar
-
-#: TASK-32015: the two voice switches sit side by side with no other
-#: affordance explaining them, so each tooltip carries the three facts a
-#: first-time user cannot discover elsewhere: scope (per-conversation),
-#: the relationship between the features (hands-free owns reply speech
-#: while it runs -- the two never double-speak), and the interrupt/exit
-#: keys that need no voice round-trip. Pinned by
-#: `test_voice_switch_tooltips_state_relationship_and_interrupts`.
-AUTO_SPEAK_SWITCH_TOOLTIP = (
-    "Speak new assistant replies in this conversation (per-conversation, "
-    "consent-gated). While Hands-free is on, that mode speaks replies."
-)
-HANDS_FREE_SWITCH_TOOLTIP = (
-    "Voice conversation loop: speak, auto-send after a pause, hear the "
-    "reply (Ctrl+Shift+H). Type to interrupt a spoken reply; Esc exits."
-)
-#: TASK-33626.1: shown while the loop waits on the speech model.
-HANDS_FREE_STARTING_TOOLTIP = (
-    "Hands-free is starting: the speech model is loading. Press Enter or Esc "
-    "to cancel."
-)
-
-#: TASK-33626.1 (DESIGN.md: a toggle is paired with a text-state word). The
-#: header read "Speak replies ▌  Hands-free ▌" for both Off and On; the word
-#: is now the state, so the row's text differs between them.
-STATE_OFF = "Off"
-STATE_ON = "On"
-STATE_PAUSED = "Paused"
-STATE_STARTING = "Starting…"
 
 
 class ConsoleStateToggle(Switch):
@@ -83,32 +64,6 @@ class ConsoleStateToggle(Switch):
         self.state_word = resolve_chrome_glyphs(word)
         self.set_class(paused, "-paused")
         self.set_class(starting, "-starting")
-
-
-class ConsoleHandsFreeToggleRequested(Message):
-    """User requested a visible Hands-free state change."""
-
-    def __init__(self, enabled: bool) -> None:
-        """Initialize the request.
-
-        Args:
-            enabled: Requested Hands-free state.
-        """
-        super().__init__()
-        self.enabled = enabled
-
-
-class ConsoleAutoSpeakChanged(Message):
-    """User requested a durable Speak replies state change."""
-
-    def __init__(self, enabled: bool) -> None:
-        """Initialize the request.
-
-        Args:
-            enabled: Requested automatic-reply-speech state.
-        """
-        super().__init__()
-        self.enabled = enabled
 
 
 class ConsoleSpeechControls(Horizontal):

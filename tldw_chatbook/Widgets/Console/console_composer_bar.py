@@ -62,7 +62,7 @@ from ...Chat.console_display_state import (
     ConsoleBlockedReason, format_console_reason_chrome,
 )
 from ...Chat.console_glyphs import GLYPH_VOICE_RECORDING, GLYPH_VOICE_WORKING  # noqa: F401 -- late-bound owner seam used by console_speech_controls
-from ...UI.Console_Modules import composer_cua_helpers as _cua_helpers
+from ...UI.Console_Modules import composer_dispatch_gate as _cua_helpers
 from ...UI.Console_Modules.composer_dispatch_gate import (
     DEFAULT_QUEUE_CAP,
     SEND_READY_TOOLTIP as _GATE_SEND_READY_TOOLTIP,

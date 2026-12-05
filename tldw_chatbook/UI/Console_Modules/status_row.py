@@ -14,7 +14,7 @@ It also resolves what the strip's Temporary segment says (TASK-37840).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import re
 from typing import TYPE_CHECKING, Any, Mapping
 
@@ -573,13 +573,6 @@ def build_four_slot_status_segments(
                     run_clamp=run_cap,
                     model_clamp=model_cap,
                 )
-        if _line_width(final_segs) > width and not focus_mode:
-            final_segs = [
-                replace(s, label=_format_library_label(state.rag_label, wide=False))
-                if s.name == "library"
-                else s
-                for s in final_segs
-            ]
     return FourSlotStatusResult(segments=tuple(final_segs), folded_flags=final_folded)
 
 

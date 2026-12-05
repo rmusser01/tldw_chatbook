@@ -231,9 +231,6 @@ from ...Widgets.Console.console_composer_bar import ComposerDraftSnapshot
 from ...Widgets.Console import (
     ConsoleComposerUndoHistory,
     ConsoleProjectInstructionStatusRow,
-    ConsoleForkChatModal,
-    ConsoleForkDialogSummary,
-    ConsoleForkSubmitResult,
     ProjectInstructionBindingOption,
     ProjectInstructionNoticeModal,
     ProjectInstructionSetupModal,
@@ -256,7 +253,9 @@ from .reaction_preview import ConsoleReactionPreviewCoordinator
 if TYPE_CHECKING:
     from textual.timer import Timer
     from textual.worker import Worker
-
+    from ...Widgets.Console.console_fork_chat_modal import (
+        ConsoleForkChatModal, ConsoleForkDialogSummary, ConsoleForkSubmitResult,
+    )
     from ...Chat.console_conversation_activation import (
         CharacterConversationActivationRequest,
     )
@@ -2618,6 +2617,7 @@ class ConsoleSessionController:
                 "Saved chat · "
                 f"{self._workspace_display_name_fn(source_session.workspace_id)}"
             )
+        from ...Widgets.Console.console_fork_chat_modal import ConsoleForkDialogSummary
         return ConsoleForkDialogSummary(
             default_title=default_fork_title(fence.source_title),
             boundary_label=boundary_label,
@@ -2660,6 +2660,7 @@ class ConsoleSessionController:
             self.app_instance.notify(str(exc), severity="warning")
             return
 
+        from ...Widgets.Console.console_fork_chat_modal import ConsoleForkChatModal
         modal: ConsoleForkChatModal
 
         def submit(result: ConsoleForkSubmitResult) -> None:
