@@ -36,6 +36,7 @@ from typing import Any
 
 from loguru import logger
 
+from tldw_chatbook import emergency_stop
 from tldw_chatbook.emergency_stop import (
     EmergencyStopState,
     clear_emergency_stop,
@@ -163,10 +164,77 @@ def still_held(screen: Any) -> bool:
         return False
     path = getattr(screen, "_console_emergency_stop_path", None)
     if path is None:
+        state = emergency_stop.current_emergency_stop()
+        _reread(screen)
+        if not state.active:
+            screen._console_emergency_stop_copy = ""
+            if screen.is_mounted:
+                screen._sync_console_control_bar()
+            return False
         return True
     state = read_emergency_stop(path)  # Never raises: an unreadable file holds.
     note_state(screen, path, state)
     return state.active
+
+
+def raw_cli_refusal(screen: Any) -> str:
+    """The stop's refusal copy for a raw CLI draft, or "" when it may run.
+
+    TASK-33620.1, owner decision 2026-11-23 ("hold raw CLI too"): the stop
+    holds everything the composer can start. A held view re-reads the file
+    first (a stop cleared elsewhere lets the command run); an unheld view
+    reads it too, so a stop set elsewhere holds.
+
+    Review 2026-11-23: an unknown view is not "off". Until the arrival read
+    lands, or for the whole session when it failed, the shared fail-safe
+    reader decides (``emergency_stop.current_emergency_stop``, TASK-33620.1.12:
+    a cached resolved path, then the file), and the arrival read is asked for
+    again so the view learns the path. A stop that cannot be read at all
+    holds with the shared ``STATE_UNAVAILABLE_COPY`` (clearing would write to
+    the same unreachable folder, so it is not offered).
+    """
+    if held(screen):
+        return screen._console_emergency_stop_copy if still_held(screen) else ""
+    path = getattr(screen, "_console_emergency_stop_path", None)
+    if path is None:
+        state = emergency_stop.current_emergency_stop()  # Fail-safe: doubt holds.
+        _reread(screen)
+        if not state.active:
+            return ""
+        if state.reason == emergency_stop.STATE_UNAVAILABLE_REASON:
+            return emergency_stop.held_copy(state)
+        _show_unresolved_hold(screen)
+        return HELD_COPY
+    state = read_emergency_stop(path)  # Never raises: an unreadable file holds.
+    note_state(screen, path, state)
+    return (screen._console_emergency_stop_copy or HELD_COPY) if state.active else ""
+
+
+def _show_unresolved_hold(screen: Any) -> None:
+    """Show an active stop the shared reader found before the view knows its path.
+
+    The view serial is left alone, so the arrival read (in flight, or asked
+    for again) still lands and records the path and state.
+    """
+    if screen._console_emergency_stop_copy == HELD_COPY:
+        return
+    screen._console_emergency_stop_copy = HELD_COPY
+    if screen.is_mounted:
+        screen._sync_console_control_bar()
+
+
+def _reread(screen: Any) -> None:
+    """Ask for the arrival read again (it failed, or never landed)."""
+    reread = refresh(screen)
+    try:
+        screen.run_worker(
+            reread,
+            exclusive=True,
+            group="console-emergency-stop-reread",
+            name="console-emergency-stop-reread",
+        )
+    except Exception:  # noqa: BLE001 -- the next raw command asks again
+        reread.close()
 
 
 async def run_command(screen: Any, parse: Any) -> bool:
