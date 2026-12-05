@@ -219,6 +219,8 @@ screens) or at `/m` directly. It uses the same browser sign-in as the rest
 of the served app. `tldw-serve --pair` prints a one-use QR that signs a
 phone in before serving (this requires `public_url`).
 
+Chats, notes and media use named buttons that work with Tab, Enter and touch. **Load more** requests the next page, and returning to the list preserves the pages already opened.
+
 **Library tab (Phase 2b).** Next to Chats, a bottom-tab **Library** view
 offers read-only browsing of the main desktop libraries — unlike the chat
 engine, it reads the app's own notes and media databases, not the

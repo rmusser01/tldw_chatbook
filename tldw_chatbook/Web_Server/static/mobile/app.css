@@ -252,8 +252,22 @@ textarea:focus {
   padding: 0;
 }
 
-.session-list li {
+.list-action {
   display: flex;
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  text-align: start;
+}
+
+.list-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.session-list .list-action {
   align-items: center;
   gap: 8px;
   padding: 13px 10px;
@@ -261,7 +275,7 @@ textarea:focus {
   cursor: pointer;
 }
 
-.session-list li:active {
+.session-list .list-action:active {
   background: var(--surface-raised);
 }
 
@@ -490,8 +504,7 @@ textarea:focus {
   padding: 0;
 }
 
-.entry-list li {
-  display: flex;
+.entry-list .list-action {
   flex-wrap: wrap;
   align-items: center;
   column-gap: 8px;
@@ -501,7 +514,7 @@ textarea:focus {
   cursor: pointer;
 }
 
-.entry-list li:active {
+.entry-list .list-action:active {
   background: var(--surface-raised);
 }
 
