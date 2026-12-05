@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-30T05:40:00Z'
-updated_date: '2026-12-05T08:16:00Z'
+updated_date: '2026-12-05T16:53:00Z'
 labels:
   - library
   - focus
@@ -36,7 +36,7 @@ Found during TASK-43527 (2026-11-29), measured on dev 3fd4756b9f; paths are unde
 <!-- AC:BEGIN -->
 - [x] #1 A click or a key that moves focus to a control outside the Media list while its page is loading is not overridden when the page arrives; tests show it for the rail's search box and for Tab, and fail on the current code
 - [x] #2 A first visit that the user leaves alone still lands on the first row, including when the page arrives after the list-entry window has closed
-- [ ] #3 The rail-switch first-row tests pass in repeated runs under parallel load, with the load recorded
+- [x] #3 The rail-switch first-row tests pass in repeated runs under parallel load, with the load recorded
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -60,7 +60,7 @@ Branch `fix/library-media-page-result-keeps-outside-focus`, stacked on TASK-4352
 
 Everything ran on Windows 10 (Python 3.12.10, Textual 8.2.8) under the private test profile. The one Linux result is a CI run of the previous head (see "Linux").
 
-**Status.** Criteria 1 and 2 are met. Criterion 3 is not ticked. On 2026-12-04 the owner decided that it waits for the fix of the resident-Media race (TASK-45086, draft pull request 4003, stacked on this branch) and is not accepted on a matched comparison with the base. See "Under parallel load".
+**Status.** Criteria 1 and 2 are met on this branch. Criterion 3 is met on this branch together with TASK-45086's fix of the resident-Media race (draft pull request 4003, stacked on this branch), not on this branch alone. On 2026-12-04 the owner decided that criterion 3 waits for that fix and is not accepted on a matched comparison with the base; on 2026-12-05 the owner had the rounds run here on this branch with the fix applied, and it was ticked on those (see "With TASK-45086's fix"). So it holds once pull request 4003 merges. The task stays In Progress; whether it is Done is the owner's call.
 
 **What dev's own fix changed for this task (read on dev de9ca3f02b, then measured).** TASK-43743 keeps a Media list entry waiting while its first page loads: inside the 2 s window, and past its close for a bounded number of ticks (about 10 s) when nothing holds focus or only a pane grip does. It does not touch the Media controller's own first-row follow-up, and a key or a focus move still ends the entry. So the defect of this task is still on dev: with dev's three product files in place of this branch's, the four "user's move" nodes fail and the other five pass (1 run, the same result as on 2808cf7e4e).
 - The rebase conflicted in one place, the `LibraryScreen` size row. This branch's four `library_screen.py` hunks applied to dev's file unchanged.
@@ -124,7 +124,19 @@ Why not the rule of `_land_library_media_emptied_page` (leave alone any focus ou
 - Both tasks' new nodes (19 a process), six processes at once: 114 of 114 (28 %).
 - The three resident-Media cases of `test_each_library_switch_lands_on_its_first_row_never_a_grip` alone (`notes-press-resident-media`, `-rows-held`, `-rows-and-page-held`), 72 runs a round at four processes, four rounds a tree (CPU median 8 to 9 %): 271 of 288 with the fix (5, 4, 4 and 4 failures) and 275 of 288 on 2808cf7e4e (2, 2, 5 and 4). Every failure ends on the Library grip; `-rows-held` never failed.
 - Whether the guard can act in those cases was measured, not argued: a scratch probe ran them 72 more times with the fix and logged every write of the flag and every time the guard asked whether focus is held. 4 of the 72 failed. In all 72 the flag was set at the two rail presses and never cleared, and the guard never asked (it asks only once the request has been withdrawn). In these cases the fix runs the same follow-up as the base.
-- That race has its own task and fix: TASK-45086, draft pull request 4003, stacked on this branch. Criterion 3 waits for it by the owner's decision.
+- That race has its own task and fix: TASK-45086, draft pull request 4003, stacked on this branch. Criterion 3 waited for it by the owner's decision.
+
+**With TASK-45086's fix (criterion 3), 2026-12-05, on 69f14e9090.** The fix was taken from commit c96472e4a2, pull request 4003's rebase onto this branch's 69f14e9090, which was its session's local commit when the rounds started and is pull request 4003's head since. It changes two product files, the Media controller and `canvas_sync.py`. For each "race fix" round those two files were put in from c96472e4a2, and every other file stayed as this branch has it, the test file included; nothing was committed. "This branch" rounds ran the branch unchanged. Same nodes on both, rounds alternated, CPU load sampled every 2 s:
+
+| Run | With the race fix | This branch alone |
+|---|---|---|
+| The first-row nodes (44 a process, the three resident-Media cases among them), two processes, two rounds | 176 of 176 (CPU median 10 % and 9 %) | 176 of 176 (9 %, 9 %) |
+| The same, four processes, two rounds | 352 of 352 (16 %, 16 %) | 352 of 352 (17 %, 16 %) |
+| The three resident-Media cases alone, four processes x 6, two rounds of 72 | 144 of 144 (10 %, 8 %) | 137 of 144 (3 and 4 failures; 10 %, 9 %) |
+
+- All seven failures ended on the Library grip (`#library-browse-library-grip`), six of them in the plain `notes-press-resident-media` case and one in `-rows-and-page-held`. No run lost nodes to the profile error.
+- The 44 nodes are the 42 first-row nodes of the earlier rounds plus pull request 3985's two new key nodes.
+- Not run with the fix: pull request 4003's own new nodes (its session ran them, on its own tree), anything on Linux, and the combined tree merged with a newer dev.
 
 Earlier bases, for the record:
 - ecc729f4e5, final code of that round: the whole file serial 48 of 48 twice; the first-row nodes at two processes 80 of 80 and at four 160 of 160; both tasks' 17 new nodes at six processes 102 of 102; the three resident-Media cases alone, 72 runs a round at four processes, 138 of 144 with the fix and 139 of 144 without.
