@@ -80,6 +80,7 @@ def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
         "tldw_chatbook/Backup_Recovery/new.py",
         "tldw_chatbook/Utils/path_validation.py",
         "tldw_chatbook/MCP/permissions.py",
+        "tldw_chatbook/Config_Files/default_config.toml",
         "Docs/QA/fixture.json",
         "Docs/User_Guide/console/agent-runs-and-tools.md",
         "backlog/docs/input.md",
@@ -91,7 +92,23 @@ def test_other_changes_run_sanity_checks_only(path):
     """TASK-42521: the nightly and release runs are the broad gates for these."""
     plan = policy.select_changes([("M", path)], ROOT)
     assert not plan["full"]
-    assert plan["targets"] == sorted(policy.BASE_TESTS)
+    expected = set(policy.BASE_TESTS)
+    if path.startswith("tldw_chatbook/") and Path(path).suffix in {".py", ".tcss"}:
+        # TASK-34000.40.1 (owner 2026-12-03): every product module also runs
+        # the Ctrl+S binding contract (the catch-all SUBSYSTEM_TESTS key);
+        # a non-Python product file still runs the sanity set only.
+        expected.add(policy.CTRL_S_BINDING_CONTRACT)
+    assert plan["targets"] == sorted(expected)
+
+
+def test_every_product_key_lists_the_ctrl_s_contract_and_the_catch_all_is_last():
+    """TASK-34000.40.1: the contract's own self-check runs only when a product
+    module changes, so a PR that edits only tier_policy is pinned here."""
+    keys = list(policy.SUBSYSTEM_TESTS)
+    assert keys[-1] == "tldw_chatbook/", keys
+    for key in keys:
+        assert key.startswith("tldw_chatbook/"), key
+        assert policy.CTRL_S_BINDING_CONTRACT in policy.SUBSYSTEM_TESTS[key], key
 
 
 def _tree(tmp_path, files):
@@ -2713,17 +2730,21 @@ def test_a_removed_application_module_runs_the_tests_that_import_it(tmp_path):
     for gone in ("tldw_chatbook/Feature/gone.py", "tldw_chatbook/Feature/gone/__init__.py"):
         plan = policy.select_changes([("D", gone)], root)
         _noted(plan, f"Removed application file: {gone}")
-        assert _sampled(plan) == {
+        # TASK-34000.40.1: a product module's subsystem smoke is the Ctrl+S
+        # binding contract (the catch-all SUBSYSTEM_TESTS key).
+        assert _sampled(plan, policy.CTRL_S_BINDING_CONTRACT) == {
             "Tests/Feature/test_from_module.py",
             "Tests/Feature/test_from_package.py",
             "Tests/Feature/test_patch.py",
             "Tests/Feature/test_via_rig.py",
         }, gone
     plan = policy.select_changes([("D", "tldw_chatbook/Feature/lonely.py")], root)
-    assert _sampled(plan) == set()
+    assert _sampled(plan) == {policy.CTRL_S_BINDING_CONTRACT}
     assert "nothing imports or names tldw_chatbook/Feature/lonely.py" in plan["reason"]
     # A modified module is not searched this way: its tests are its own.
-    assert _sampled(policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)) == set()
+    assert _sampled(
+        policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)
+    ) == {policy.CTRL_S_BINDING_CONTRACT}
 
 
 # TASK-43230 review I2: broad inputs are visible on the PR at no runner cost.

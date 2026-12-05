@@ -44,27 +44,43 @@ import warnings
 #: touches those trees runs it (a pure ast scan, a few seconds); full-tier PRs
 #: also run it in pr-fast-lane-arch.
 CONSOLE_MESSAGE_DOM_ID_GUARD = "Tests/Architecture/test_console_message_dom_id_derivations.py"
+#: TASK-34000.40.1 (owner 2026-12-03): Ctrl+S is bound once in Library, as the
+#: editor Save, and every other ctrl+s binding is on TASK-34000.43's allowlist.
+#: The contract scans every module under tldw_chatbook/ (AST only; a few
+#: seconds as its own light-job process), so every key holding Python lists
+#: it and the last key catches the rest. The contract checks that each module
+#: lands on a key listing it; Tests/CI/test_tiered_ci.py checks the key order.
+CTRL_S_BINDING_CONTRACT = "Tests/Architecture/test_ctrl_s_binding_contract.py"
 SUBSYSTEM_TESTS = {
     "tldw_chatbook/Chat/": [
         "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
         "Tests/Chat/test_chat_functions.py::test_handler_projection_matches_actual_dispatch_for_every_registered_endpoint",
         CONSOLE_MESSAGE_DOM_ID_GUARD,
         "Tests/Architecture/test_console_store_sync_producer_unwired.py",  # TASK-33628.4 AC#3: AST only, ~1 s
+        CTRL_S_BINDING_CONTRACT,
     ],
     "tldw_chatbook/UI/": [
         "Tests/UI/test_screen_navigation.py::test_lazy_screen_registry_resolves_visible_shell_destinations",
         "Tests/UI/test_screen_navigation.py::test_main_navigation_route_ids_match_shell_destinations",
         CONSOLE_MESSAGE_DOM_ID_GUARD,
+        CTRL_S_BINDING_CONTRACT,
     ],
     "tldw_chatbook/Widgets/": [
         "Tests/Widgets/test_detach_safe_text_area.py",
         CONSOLE_MESSAGE_DOM_ID_GUARD,
+        CTRL_S_BINDING_CONTRACT,
     ],
     "tldw_chatbook/Notes/": [
         "Tests/Notes/test_notes_library_unit.py",
         "Tests/Notes/test_notes_sync_models.py",
+        CTRL_S_BINDING_CONTRACT,
     ],
-    "tldw_chatbook/css/": ["Tests/UI/test_design_token_governance.py"],
+    "tldw_chatbook/css/": [
+        "Tests/UI/test_design_token_governance.py",
+        CTRL_S_BINDING_CONTRACT,  # css/ holds Python too (Themes/, build_css.py)
+    ],
+    # Keep last: `select_changes` takes the first key a path starts with.
+    "tldw_chatbook/": [CTRL_S_BINDING_CONTRACT],
 }
 # What CI runs, how every suite starts, what gets installed, and the schema.
 FULL_PREFIXES = (".github/", "scripts/ci/", "packages/")
