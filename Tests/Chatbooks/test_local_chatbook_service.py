@@ -312,3 +312,38 @@ async def test_local_chatbook_service_home_artifact_snapshot_lists_latest_consol
         older["chatbook_id"],
     ]
     assert snapshot[0]["metadata"]["message_id"] == "msg-new"
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_nested_metadata_is_detached_across_public_crud_and_reload(tmp_path):
+    """An unrelated registry save cannot persist a caller's unsaved nested edit."""
+    path = tmp_path / "books.json"
+    service = LocalChatbookService(db_paths={}, registry_path=path)
+    supplied = {"group": {"labels": ["original"]}}
+    extra_nested = {"items": ["a"]}
+    created = await service.create_chatbook(
+        name="One", metadata=supplied, extra_nested=extra_nested
+    )
+    book_id = created["chatbook_id"]
+    supplied["group"]["labels"].append("caller")
+    extra_nested["items"].append("caller-extra")
+    created["metadata"]["group"]["labels"].append("result")
+    created["metadata"]["extra_nested"]["items"].append("result-extra")
+    initial = await service.get_chatbook(book_id)
+    assert initial["metadata"] == {
+        "group": {"labels": ["original"]},
+        "extra_nested": {"items": ["a"]},
+    }
+
+    edited = {"group": {"labels": ["explicit"]}}
+    updated = await service.update_chatbook(book_id, metadata=edited)
+    edited["group"]["labels"].clear()
+    updated["metadata"]["group"]["labels"].append("result")
+    records = [await service.get_chatbook(book_id), *(await service.list_chatbooks())]
+    for record in records:
+        record["metadata"]["group"]["labels"].clear()
+    await service.create_chatbook(name="Other")
+    reopened = LocalChatbookService(db_paths={}, registry_path=path)
+    persisted = await reopened.get_chatbook(book_id)
+    assert persisted["metadata"] == {"group": {"labels": ["explicit"]}}

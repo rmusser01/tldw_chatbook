@@ -17,6 +17,35 @@ pytestmark = pytest.mark.unit
 FRAME = b"\x10\x00" * 320  # 20 ms of a constant sample
 
 
+@pytest.mark.parametrize(
+    "rate,pcm", [(8000, b""), (16000, bytes(8)), (24000, bytes(range(16))), (44100, bytes(range(32)))]
+)
+def test_speech_and_briefing_pcm_use_recording_header(monkeypatch, rate, pcm):
+    import asyncio
+    import io
+    from tldw_chatbook.Audio import wav_writer
+    from tldw_chatbook.Subscriptions.briefing_audio import _wrap_pcm16_mono_as_wav
+    from tldw_chatbook.TTS import audio_service
+
+    monkeypatch.setattr(audio_service, "PYDUB_AVAILABLE", False)
+    monkeypatch.setattr(audio_service, "SOUNDFILE_AVAILABLE", False)
+    header = wav_writer.wav_header
+    calls = []
+
+    def record(data_bytes, **format_options):
+        calls.append((data_bytes, format_options["sample_rate"]))
+        return header(data_bytes, **format_options)
+
+    monkeypatch.setattr(wav_writer, "wav_header", record)
+    spoken = asyncio.run(audio_service.AudioService().convert_audio(pcm, "wav", "pcm", rate))
+    briefing = _wrap_pcm16_mono_as_wav(pcm, rate)
+    assert spoken == briefing == header(len(pcm), sample_rate=rate) + pcm
+    with wave.open(io.BytesIO(briefing), "rb") as reader:
+        assert (reader.getnchannels(), reader.getsampwidth(), reader.getframerate()) == (1, 2, rate)
+        assert reader.readframes(reader.getnframes()) == pcm
+    assert calls == [(len(pcm), rate)] * 2
+
+
 def test_header_is_44_bytes_and_encodes_sizes():
     header = wav_header(640)
     assert len(header) == 44

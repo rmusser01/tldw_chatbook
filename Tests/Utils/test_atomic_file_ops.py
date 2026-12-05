@@ -459,13 +459,13 @@ def test_private_write_bytes_is_owner_only(tmp_path):
 
 def test_fsync_parent_directory_is_a_noop_on_windows(monkeypatch, tmp_path):
     """Windows has no directory fd to fsync; skip, never crash."""
-    monkeypatch.setattr(file_durability.os, "name", "nt")
     opened: list = []
-    monkeypatch.setattr(
-        file_durability.os, "open", lambda *a, **k: opened.append(a) or 0
-    )
-
-    file_durability.fsync_parent_directory(tmp_path)
+    with monkeypatch.context() as windows:
+        windows.setattr(file_durability.os, "name", "nt")
+        windows.setattr(
+            file_durability.os, "open", lambda *a, **k: opened.append(a) or 0
+        )
+        file_durability.fsync_parent_directory(tmp_path)
 
     assert opened == []
 

@@ -26,6 +26,8 @@ from tldw_chatbook.Chatbooks.conflict_resolver import ConflictResolution
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class TestChatbookImporter:
     """Test ChatbookImporter functionality."""
@@ -486,19 +488,20 @@ Keywords: test, sample"""
             opened = True
             raise AssertionError("archive source open must not run")
 
-        monkeypatch.setattr(Path, "open", fail_open)
-        monkeypatch.setattr(importer_module, "logger", observed_logger)
+        with monkeypatch.context() as mp:
+            mp.setattr(Path, "open", fail_open)
+            mp.setattr(importer_module, "logger", observed_logger)
 
-        if operation == "preview":
-            result = chatbook_importer.preview_chatbook(dangerous_path)
-            assert result == (None, "Invalid chatbook source path.")
-        else:
-            status = ImportStatus()
-            result = chatbook_importer.import_chatbook(
-                dangerous_path, import_status=status
-            )
-            assert result == (False, "Invalid chatbook source path.")
-            assert status.errors == ["Invalid chatbook source path."]
+            if operation == "preview":
+                result = chatbook_importer.preview_chatbook(dangerous_path)
+                assert result == (None, "Invalid chatbook source path.")
+            else:
+                status = ImportStatus()
+                result = chatbook_importer.import_chatbook(
+                    dangerous_path, import_status=status
+                )
+                assert result == (False, "Invalid chatbook source path.")
+                assert status.errors == ["Invalid chatbook source path."]
 
         assert opened is False
         assert canary not in repr(observed_logger.method_calls)
@@ -627,6 +630,7 @@ Keywords: test, sample"""
         mock_db_instance.add_message.return_value = True
         mock_db_instance.add_note.return_value = 1
         mock_db_instance.create_character.return_value = 1
+        mock_db_instance.add_character_card.return_value = 1
         mock_db_instance.get_conversation_by_name.return_value = []
         mock_db_instance.get_note_by_title.return_value = None
         mock_db_instance.get_character_card_by_name.return_value = None
@@ -658,6 +662,7 @@ Keywords: test, sample"""
         mock_db_instance.add_message.return_value = True
         mock_db_instance.add_note.return_value = 1
         mock_db_instance.create_character.return_value = 1
+        mock_db_instance.add_character_card.return_value = 1
         mock_db_instance.get_conversation_by_name.return_value = []
         mock_db_instance.get_note_by_title.return_value = None
         mock_db_instance.get_character_card_by_name.return_value = None
@@ -688,6 +693,7 @@ Keywords: test, sample"""
         mock_db_instance.add_message.return_value = True
         mock_db_instance.add_note.return_value = 1
         mock_db_instance.create_character.return_value = 1
+        mock_db_instance.add_character_card.return_value = 1
         mock_db_instance.get_conversation_by_name.side_effect = (
             lambda name, *, archive_scope: (
                 [{"id": 99, "title": name}] if name == "Test Conversation" else []
@@ -733,6 +739,7 @@ Keywords: test, sample"""
         mock_db_instance.add_message.return_value = True
         mock_db_instance.add_note.return_value = 1
         mock_db_instance.create_character.return_value = 1
+        mock_db_instance.add_character_card.return_value = 1
         mock_db_instance.get_conversation_by_name.return_value = []
         mock_db_instance.get_note_by_title.return_value = None
         mock_db_instance.get_character_card_by_name.return_value = None

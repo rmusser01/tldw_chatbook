@@ -9,6 +9,8 @@ from typing import Any
 
 from loguru import logger
 
+from .watchlist_normalizers import EXECUTABLE_SOURCE_TYPES
+
 try:
     # TASK-19558: this module was the one XML parser in `Subscriptions/`
     # that never adopted defusedxml, while every sibling
@@ -45,6 +47,11 @@ except ImportError:  # pragma: no cover - defusedxml is a core dependency
         "defusedxml not available, using standard xml.etree for OPML import. "
         "Install defusedxml for better security."
     )
+
+
+
+
+_OPML_SOURCE_TYPES = EXECUTABLE_SOURCE_TYPES | {"site", "forum"}
 
 
 class WatchlistOpmlService:
@@ -90,7 +97,7 @@ class WatchlistOpmlService:
                 url = child.get("xmlUrl") or child.get("htmlUrl")
                 if url:
                     source_type = child.get("type", "rss").lower()
-                    if source_type not in {"rss", "site", "forum"}:
+                    if source_type not in _OPML_SOURCE_TYPES:
                         source_type = "rss"
                     items.append(
                         {
