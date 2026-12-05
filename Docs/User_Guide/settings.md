@@ -155,7 +155,7 @@ fills the row; Speech & TTS shows its leave rule in place of the scope;
 Image Gen and Video Gen keep "Draft — save/revert below"; Advanced Config
 reads "State: Validate, then Save · 1 unsaved | Draft kept when you leave; use
 raw editor controls.". Switching categories keeps the draft: no dialog warns
-you when you leave a category or the screen with unsaved edits — the **\*** in
+you when you leave a category or the screen with unsaved draft edits — the **\*** in
 the rail is how you find it again, and **F1** help on the **Draft — save with
 s** categories (but Speech & TTS) and on Network, Image Gen and Video Gen says so;
 on Advanced Config its State line does. The count is of fields, not stored keys: on Image Gen, **Clear** on
@@ -164,11 +164,30 @@ active RAG profile prompts — see [RAG defaults](settings/rag.md); leaving
 Speech & TTS with edits raises its own save/discard dialog instead of keeping
 the draft — see that section and Quirks; and the Theme editor asks **Stay**,
 **Discard**, or **Save** when you switch category or leave Settings with
-unsaved edits — see [Interface — Theme](#interface--theme).) Quitting is different: **Ctrl+Q**
-on Settings with unsaved changes asks "Quit and discard unsaved Settings
-changes?" and names the categories that hold them; **Keep editing** stays,
-**Discard and quit** quits (with unsaved theme edits too, the theme's own
-Save / Discard / Stay prompt asks after it). Quitting from another screen
+unsaved edits — see [Interface — Theme](#interface--theme).) Some edits are
+held by no draft, so leaving their page drops them. These ones ask first: a
+Dreams model, region or topic not yet saved with **Enter** or **Add**, an agent
+definition, routing or review team not yet saved, a workspace's fields not yet
+applied, Exchange capture choices not yet applied, and a theme colour that is
+not a valid `#RRGGBB` value. Switching category or leaving Settings with one of
+these asks in one dialog that names the category and what would be lost:
+**Stay** (focused, and what **Esc** does) keeps it, **Discard** leaves without
+it. Leaving Settings also asks about a persona or Tool Profile picked for a
+workspace and not applied, which a category switch keeps. An edit typed back to
+its saved value, a saved one, and search and filter boxes are never asked
+about. Other fields that apply only on **Enter** or by their own button are
+still dropped without asking when you leave their page: for example Splash
+Screen's **Duration**, the quit summary's duration and a custom endpoint's
+fields in Providers & Models, the Tools & MCP root, and the Overview's adoption
+name.
+Quitting is different: **Ctrl+Q**
+on Settings with unsaved changes asks once, "Quit and discard unsaved Settings
+changes?", and names the categories that hold them, with what would be lost
+for the edits above; **Keep editing** stays,
+**Discard and quit** quits (it also undoes the theme editor's **Try**). With only
+unsaved theme edits, the theme's own Save / Discard / Stay prompt asks instead,
+without **Save** while a colour is not valid. A quit or a leave that starts
+while a Dreams value is still being saved waits for it first. Quitting from another screen
 asks the same question about a draft you left in Settings; there **Keep
 editing** takes you back to Settings, draft and all, or, when you quit from
 an open dialog, leaves you in that dialog. A draft that fails
@@ -1724,6 +1743,13 @@ Back) — returns to the picker; with unsaved edits it asks **Stay**, **Discard*
 Settings category while the editor is open, or leave Settings altogether
 (the tab bar, the command palette or a shortcut) or quit the app, and a Save that needs an
 overwrite confirmation or a valid name keeps you on the editor either way.
+A colour that is not a valid `#RRGGBB` value counts as unsaved too; while one
+is there, **Back**, switching category, leaving Settings and quitting ask with
+only **Stay** and **Discard**, since Save cannot keep that colour. The
+editor's own **Save** and **Save as…** refuse too and write nothing: "Theme not
+saved: the primary colour is not a #RRGGBB value. Correct it first." **Discard**
+puts the theme's colours back, so nothing is asked about once you are on the
+picker.
 Changing only the **Name** box counts as an unsaved edit. The editor's
 **Try** lasts only while you're in the editor: leaving it any way but
 **Save** — **Back** with nothing unsaved, **Discard**, a category switch or

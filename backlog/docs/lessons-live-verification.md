@@ -1,5 +1,11 @@
 # Lessons: verifying against the real thing
 
+## Textual draws on stderr: `2>` a log file under tmux and the pane is empty (TASK-43118, 2026-11-30)
+
+**Incident.** The live check started `vfa.sh` in its own tmux server with `2>live-stderr.log` to keep a traceback. `capture-pane` then printed nothing. The whole UI, escape codes and all, was in the log file, because Textual's driver writes the screen to stderr. Keys still reached the app, so it had to be quit blind (Escape, then `C-q`) and relaunched.
+
+**What to do.** Do not redirect the app's stderr when you drive it through tmux. Read tracebacks from the app log in the scratch home (`<home>/.local/share/tldw_cli/default_user/tldw_cli_app.log`) instead. To click, send an SGR mouse press and release with `tmux send-keys -l $'\e[<0;COL;ROWM'` and then `...m`. Take COL and ROW from an unfiltered `capture-pane` (1-based cells), and spell the numbers out: zsh does not word-split `$VAR`.
+
 ## Re-mark a perf finding's route on current dev before designing: other merges fix findings and revive dead paths (TASK-33620.15.52, 2026-11-19)
 
 **Incident.** TASK-33620.15.52 was filed on 2026-11-05 from origin/dev 29592ecc9b: during run start the tool-surface preview and the Inspector counts each read the MCP kill switch on the UI loop. One marked launch of origin/dev a6df4d8d48 two weeks later (zero-wrap `sys.monitoring` markers on `MCPPermissionStore.get_kill_switch` with its thread and callers) saw no read on the loop in 3 sends at load1 28-54, nor in 9 more at load1 94-101. Two merges from other programmes had moved both reads: de8880504c (TASK-34601.1) put the preview's read on the preparation worker, and 6125fbc5b8 lets the Inspector reuse the run's own read. The same launches also revived a path called dead. #3442's review (2026-11-06) found no live send reaching the catalog fingerprint's worker read or the pending-catalog proof, and the owner ordered both removed once a test pinned that. On a6df4d8d48, every second and later send reached both, in a new chat and in a temporary chat: the ordinary-tree integration (064d5cb014, 2026-11-09) captures the turn's MCP definitions before run start, so an ordinary send can reuse again. A pinning test written from the review's finding would have been red, and a removal written without one would have dropped a live reuse path.
