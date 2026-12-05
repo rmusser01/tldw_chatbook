@@ -2539,3 +2539,123 @@ async def test_uncaptured_construction_recovery_requires_exact_live_first_call(
         # The same proof is single-use, even with the same owner and gateway.
     with pytest.raises(TraceCallPersistenceError):
         gateway._verify_trace_preparation_recovery(owner, failure, signals, mode)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reuse", [False, True], ids=["per-write", "agent-connection"])
+async def test_agent_model_trace_reuses_native_connection_for_same_owner_phases(
+    tmp_path, make_database, monkeypatch, reuse
+):
+    from contextlib import nullcontext
+    import threading
+    from tldw_chatbook.Chat.console_agent_bridge import _ModelCallLifeline
+    from tldw_chatbook.Chat.console_trace_runtime import agent_trace_connections
+
+    database = make_database(tmp_path / "agent-trace.sqlite", "trace-owner")
+    conversation = database.add_conversation({"title": "agent trace"})
+    _, revision = _saved_message(database, conversation, "history question")
+    policy = FrozenTracePolicy(new_opaque_id(), "credentials-v1", False, None)
+    factory = ConsoleTraceBoundaryFactory(database)
+    phases = []
+    for name in ("reserve_call", "bind_call", "advance_call_state"):
+        original = getattr(factory.repository, name)
+
+        def record(cursor, *args, method=original, phase=name, **kwargs):
+            phases.append(
+                (
+                    phase if phase != "advance_call_state" else kwargs["target"].value,
+                    threading.current_thread(),
+                    cursor.connection,
+                )
+            )
+            return method(cursor, *args, **kwargs)
+
+        monkeypatch.setattr(factory.repository, name, record)
+    gateway = ConsoleProviderGateway(
+        chat_api_call_fn=lambda **kwargs: {
+            "choices": [{"message": {"content": "answer"}}]
+        },
+        trace_call_boundary_factory=factory,
+    )
+    resolution = ConsoleProviderResolution(
+        ready=True,
+        provider="openai",
+        model="test",
+        execution_key="openai",
+        base_url="https://api.openai.com/v1",
+        streaming=False,
+    )
+    prepared = gateway.prepare_chat_request(
+        resolution,
+        _semantic_request(
+            [{"role": "user", "content": "history question"}], [revision], policy
+        ),
+        route=ConsoleRequestRoute.FRESH,
+        capture_mode=ConsoleTraceCaptureMode.CAPTURE_ON,
+    )
+    from tldw_chatbook.Backup_Recovery import participants
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
+    admitted_tasks = []
+    entered = participants.owned_call_entered
+
+    def note_admission(db):
+        if db is database:
+            try:
+                admitted_tasks.append(asyncio.current_task())
+            except RuntimeError:
+                pass
+        return entered(db)
+
+    monkeypatch.setattr(participants, "owned_call_entered", note_admission)
+
+    async def separate_task():
+        with operation_owned_connection(database):
+            assert database.get_connection().execute("SELECT 1").fetchone()[0] == 1
+        assert asyncio.current_task() in admitted_tasks
+
+    caller = database.get_connection()
+    baseline = database.registered_connection_count()
+    worker = _ModelCallLifeline(
+        "test-agent-trace", close_current_loop=gateway.aclose_current_loop
+    )
+
+    async def send():
+        with agent_trace_connections() if reuse else nullcontext():
+            result = [
+                v
+                async for v in gateway.stream_chat(
+                    resolution,
+                    prepared,
+                    route=ConsoleRequestRoute.FRESH,
+                    capture_mode=ConsoleTraceCaptureMode.CAPTURE_ON,
+                    signals=ConsoleProviderStreamSignals(),
+                )
+            ]
+            await asyncio.create_task(separate_task())
+        return result
+
+    worker.start()
+    try:
+        assert await asyncio.wrap_future(
+            asyncio.run_coroutine_threadsafe(send(), worker.loop)
+        ) == ["answer"]
+        assert database.registered_connection_count() == baseline
+        assert database.get_connection() is caller
+        same_thread = [
+            (phase, connection)
+            for phase, thread, connection in phases
+            if thread is worker._thread
+        ]
+        assert {phase for phase, _ in same_thread} >= {
+            "reserve_call",
+            "response_started",
+        }
+        assert any(
+            phase == "bind_call" and thread is not worker._thread
+            for phase, thread, _ in phases
+        )
+        assert (len({id(connection) for _, connection in same_thread}) == 1) is reuse
+    finally:
+        worker.shutdown()
+        await gateway.aclose()

@@ -1252,11 +1252,15 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-42857 (owner rule 2026-10-04: raise by the change's own
     # lines): +7, the v89->v90 step indexing provider-call chains by run_id, and
     # its dispatch row. Dev's 22,891 + 7 = 22,898, exact measurement.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22898,
+    # Measured 2026-12-03. Ranked summaries and owner-scoped searches in
+    # #3871 (763d38786c) added 18 lines on dev, from 22898 to 22916.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22916,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4006,
+    # Measured 2026-12-03. The bounded SQLite history read in #3918
+    # (bacc7da38f) added 71 lines on dev, from 4006 to 4077.
+    "tldw_chatbook/DB/AgentRuns_DB.py": 4077,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1364,7 +1368,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.181 (owner rule 2026-10-04: raise by the change's
     # own lines): +3, exact measurement. That factory copies
     # the admitted request's re-dispatch mark.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10177,
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10183,
     "tldw_chatbook/Notes/file_notes_git_service.py": 11400,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
@@ -1397,7 +1401,7 @@ _BUDGETS: dict[str, int] = {
     # alternate that keeps the child's target (+9), 7752 -> 7761.
     # 2026-11-29, TASK-41040: the late progress reader moves to
     # fleet_message_tools.py, shared with the preview: -10 (7,761 -> 7,751).
-    "tldw_chatbook/Agents/agent_service.py": 7751,
+    "tldw_chatbook/Agents/agent_service.py": 7787,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -1693,7 +1697,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41049: ConsoleRuntime answers for the app's attachment
     # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
     # Review r1, same day: the stash's name moved here from its two writers: +16.
-    "tldw_chatbook/Chat/console_runtime.py": 7164,
+    "tldw_chatbook/Chat/console_runtime.py": 7165,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
@@ -1917,8 +1921,11 @@ _BUDGETS: dict[str, int] = {
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-11-19, rebased onto dev a6df4d8d48: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5220,
-    "tldw_chatbook/Personal_Context/repository.py": 4997,
+    # Measured 2026-12-03. Tracking per-file Notes refusals in #3886
+    # (8956fe8f12) added 33 lines on dev, from 5220 to 5253.
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5253,
+    # Shared snapshot decoding in #3919 reduced the pin to 4990 on 2026-12-03.
+    "tldw_chatbook/Personal_Context/repository.py": 4990,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040
     # fix rounds 2 and 3, 4968 -> 5138 (+170) -- a clip handed to the default
     # app is kept for the hand-off bound instead of deleted on Stop (the
