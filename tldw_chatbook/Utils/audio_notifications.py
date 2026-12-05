@@ -1291,7 +1291,15 @@ class ConsoleAudioNotificationDispatcher:
         ):
             sync_bell_reason = "no_player"
 
+        worker_start_error: str | None = None
         with self._lock:
+            if self._shutdown_event.is_set():
+                return AudioNotificationResult(
+                    played=False,
+                    backend="none",
+                    reason="shutdown",
+                    message="Audio notifications are shutting down.",
+                )
             now = self._clock()
             if self._active_tier > 0:
                 if tier > self._active_tier and (
@@ -1324,6 +1332,8 @@ class ConsoleAudioNotificationDispatcher:
                     message="Skipped: cooldown active.",
                 )
 
+            prev_last_played = self._last_played_monotonic
+            prev_last_tier = self._last_played_tier
             self._last_played_monotonic = now
             self._last_played_tier = tier
 
@@ -1337,8 +1347,29 @@ class ConsoleAudioNotificationDispatcher:
                     daemon=False,
                 )
                 self._worker_thread = worker
-            else:
-                worker = None
+                try:
+                    worker.start()
+                except RuntimeError as exc:
+                    worker_start_error = type(exc).__name__
+                    self._active_tier = 0
+                    self._pending_event = None
+                    self._worker_thread = None
+                    self._last_played_monotonic = prev_last_played
+                    self._last_played_tier = prev_last_tier
+                    self._idle_event.set()
+
+        if worker_start_error is not None:
+            logger.debug(
+                f"Audio notification worker failed "
+                f"(kind={kind!r}, mode={mode!r}, backend='none', "
+                f"error={worker_start_error})"
+            )
+            return AudioNotificationResult(
+                played=False,
+                backend="none",
+                reason="worker_start_failed",
+                message="Could not start audio notification playback.",
+            )
 
         if sync_bell_reason == "played":
             return self._ring_bell(
@@ -1373,27 +1404,6 @@ class ConsoleAudioNotificationDispatcher:
                 reason="no_player",
                 played_message="No local audio player found; played terminal bell instead.",
                 unavailable_message="No local audio player found and terminal bell is unavailable.",
-            )
-
-        assert worker is not None
-        try:
-            worker.start()
-        except RuntimeError as exc:
-            logger.debug(
-                f"Audio notification worker failed "
-                f"(kind={kind!r}, mode={mode!r}, backend='none', "
-                f"error={type(exc).__name__})"
-            )
-            with self._lock:
-                self._active_tier = 0
-                self._pending_event = None
-                self._worker_thread = None
-            self._idle_event.set()
-            return AudioNotificationResult(
-                played=False,
-                backend="none",
-                reason="worker_start_failed",
-                message="Could not start audio notification playback.",
             )
 
         return AudioNotificationResult(
@@ -1465,6 +1475,7 @@ class ConsoleAudioNotificationDispatcher:
         """Signal shutdown, kill/reap any active player, and join the worker."""
         self._shutdown_event.set()
         with self._lock:
+            self._shutdown_event.set()
             self._pending_event = None
             worker = self._worker_thread
         if worker is not None and worker is not threading.current_thread():
