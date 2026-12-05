@@ -66,8 +66,7 @@ def _is_async_callable(candidate: Any) -> bool:
     """
     if inspect.iscoroutinefunction(candidate):
         return True
-    call = getattr(candidate, "__call__", None)
-    return call is not None and inspect.iscoroutinefunction(call)
+    return callable(candidate) and inspect.iscoroutinefunction(candidate.__call__)
 
 
 def _node_field(node: Any, key: str, default: Any = None) -> Any:
