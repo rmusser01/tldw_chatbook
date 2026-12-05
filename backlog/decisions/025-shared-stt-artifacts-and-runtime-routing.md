@@ -4,8 +4,15 @@ Status: Accepted
 Date: 2026-07-23
 Related Tasks: TASK-505, TASK-593 through TASK-605, TASK-2062, TASK-2062.1 through TASK-2062.3
 Supersedes: N/A
-Amended By: ADR-041 for direct-path-first transcribe.cpp delivery
+Amended By: ADR-041 for direct-path-first transcribe.cpp delivery; ADR-369 for managed MLX/NeMo speech-model artifacts
 Amended: 2026-08-12 by TASK-2062 for managed and external LLM GGUF ownership
+
+## Managed speech-model amendment (2026-11-29)
+
+[ADR-369](369-managed-speech-artifacts-load-first.md) adds MLX and NeMo
+formats and pinned parakeet-mlx manifests: an installed pin loads from the
+managed store with its resident lease, and off-manifest names keep the
+library download.
 
 ## Decision
 

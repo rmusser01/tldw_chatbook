@@ -4,6 +4,7 @@ Unified transcription service for tldw_chatbook.
 Supports multiple transcription backends including faster-whisper, Qwen2Audio, etc.
 """
 
+import functools
 import importlib.util
 import json
 import os
@@ -14,6 +15,7 @@ import sys
 import threading
 import io
 import wave
+import weakref
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Union, Callable
 from types import SimpleNamespace
@@ -282,6 +284,46 @@ def _ensure_parakeet_mlx_import():
     return parakeet_from_pretrained
 
 
+def _load_parakeet_mlx_from_dir(directory: Path, dtype: Any) -> Any:
+    """Load an installed model with parakeet-mlx's own local branch.
+
+    ``from_pretrained`` tries the Hugging Face hub before a local path; this
+    runs only its local half (``from_config`` -> ``load_weights`` -> dtype
+    cast), so a managed install never contacts the hub (TASK-33621.110.1).
+    """
+    import mlx.core as mx
+    from mlx.utils import tree_flatten, tree_unflatten
+    from parakeet_mlx.utils import from_config
+
+    with open(directory / "config.json", encoding="utf-8") as handle:
+        model = from_config(json.load(handle))
+    model.load_weights(str(directory / "model.safetensors"))
+    cast = [
+        (key, value.astype(dtype)) for key, value in tree_flatten(model.parameters())
+    ]
+    model.update(tree_unflatten(cast))
+    # Materialize now: once its lease is released nothing may still read the files.
+    mx.eval(model.parameters())
+    return model
+
+
+def _parakeet_mlx_in_use(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Count a parakeet-mlx transcription so Backup never drops its model."""
+
+    @functools.wraps(method)
+    def counted(self, *args, **kwargs):
+        with self._parakeet_mlx_model_lock:
+            self._parakeet_mlx_in_flight += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            with self._parakeet_mlx_model_lock:
+                self._parakeet_mlx_in_flight -= 1
+                self._close_retired_parakeet_mlx_leases()
+
+    return counted
+
+
 class ConversionError(TranscriptionError):
     """Error during audio format conversion."""
 
@@ -435,6 +477,13 @@ class _LegacyTranscriptionBackend:
 
         # Parakeet MLX model (lazy loaded, macOS only)
         self._parakeet_mlx_model = None
+        # The managed artifact lease held while that model is resident, and
+        # what keeps Backup from dropping it (in-flight calls, capture holds).
+        self._parakeet_mlx_lease = None
+        self._parakeet_mlx_in_flight = 0
+        self._speech_model_holds: list[str] = []
+        # Leases of replaced models a call or claim may still be using.
+        self._retired_parakeet_mlx_leases: list[Any] = []
         self._parakeet_mlx_model_lock = threading.RLock()
         self._parakeet_mlx_config = {
             "model": get_cli_setting(
@@ -490,8 +539,25 @@ class _LegacyTranscriptionBackend:
         self._parakeet_model = None
         self._canary_model = None
         self._canary_decoding = None
-        if hasattr(self, "_parakeet_mlx_model"):
+        with self._parakeet_mlx_model_lock:
             self._parakeet_mlx_model = None
+            lease, self._parakeet_mlx_lease = self._parakeet_mlx_lease, None
+            retired, self._retired_parakeet_mlx_leases = (
+                self._retired_parakeet_mlx_leases,
+                [],
+            )
+            failures: list[Exception] = []
+            for old in [lease, *retired]:
+                if old is None:
+                    continue
+                try:
+                    old.close()
+                except Exception as error:  # noqa: BLE001 - reraised below
+                    # Still held and retryable: keep it queued.
+                    self._retired_parakeet_mlx_leases.append(old)
+                    failures.append(error)
+            if failures:
+                raise failures[0]
         if hasattr(self, "_lightning_whisper_model"):
             self._lightning_whisper_model = None
 
@@ -2471,6 +2537,159 @@ class _LegacyTranscriptionBackend:
                 f"Lightning Whisper MLX transcription failed: {str(e)}"
             ) from e
 
+    def _load_parakeet_mlx(
+        self,
+        model: str,
+        dtype: Any,
+        *,
+        managed_model_dir: Optional[Union[str, os.PathLike]] = None,
+        resolve_managed: bool = True,
+    ) -> Any:
+        """Load one parakeet-mlx model, managed store first, and keep it resident.
+
+        Shared by the file, buffer and stream load sites (TASK-33621.110.1,
+        ADR-369). A parent-resolved ``managed_model_dir`` (the hands-free
+        child; its parent holds the lease) or an installed exact pin loads
+        through the library's local branch with no hub call; the pin's
+        artifact lease is held until this model is replaced or ``cleanup()``.
+        Any other model keeps the library's own ``from_pretrained`` download.
+
+        Args:
+            model: The parakeet-mlx model name.
+            dtype: MLX dtype for the resident weights.
+            managed_model_dir: Directory the caller already resolved and leased.
+            resolve_managed: False when the caller already resolved (the
+                voice child, whose environment cannot see the profile store).
+
+        Returns:
+            The loaded model, also stored as the resident model.
+        """
+        with self._parakeet_mlx_model_lock:
+            lease = None
+            directory = None
+            if managed_model_dir is not None:
+                directory = validate_path_simple(managed_model_dir, require_exists=True)
+            elif resolve_managed:
+                from ..STT import speech_model_artifacts as speech_artifacts
+
+                # Registered before leasing, under this lock: a Backup drain
+                # that starts mid-load waits for the load, then drops it.
+                speech_artifacts.resident_speech_models.register(self)
+                lease = speech_artifacts.lease_managed_speech_model(
+                    "parakeet-mlx", model
+                )
+                directory = lease.path if lease is not None else None
+            try:
+                if directory is None:
+                    loaded = _ensure_parakeet_mlx_import()(model, dtype=dtype)
+                    # from_pretrained returns lazy arrays and MLX streams are
+                    # per thread: materialize here, or another thread's first
+                    # transcription fails with "There is no Stream(cpu, N)".
+                    import mlx.core as mx
+
+                    mx.eval(loaded.parameters())
+                else:
+                    logger.info(
+                        "[PARAKEET] Loading {} from the managed model store "
+                        "({}; no hub access)",
+                        model,
+                        "leased here" if lease is not None else "leased by parent",
+                    )
+                    loaded = _load_parakeet_mlx_from_dir(Path(directory), dtype)
+            except BaseException:
+                if lease is not None:
+                    lease.close()
+                raise
+            previous, self._parakeet_mlx_lease = self._parakeet_mlx_lease, lease
+            self._parakeet_mlx_model = loaded
+            if previous is not None:
+                # An earlier call or claim may still use the old weights:
+                # its lease goes only once this backend is idle.
+                self._retired_parakeet_mlx_leases.append(previous)
+                self._close_retired_parakeet_mlx_leases()
+            return loaded
+
+    def _close_retired_parakeet_mlx_leases(self) -> None:
+        """Close replaced models' leases once no call or claim can use them."""
+        with self._parakeet_mlx_model_lock:
+            if self._parakeet_mlx_in_flight or self._speech_model_holds:
+                return
+            retired, self._retired_parakeet_mlx_leases = (
+                self._retired_parakeet_mlx_leases,
+                [],
+            )
+            for lease in retired:
+                try:
+                    lease.close()
+                except Exception:  # noqa: BLE001 - never cost the call that ended
+                    # Still held and retryable: keep it for the next idle point.
+                    self._retired_parakeet_mlx_leases.append(lease)
+                    logger.opt(exception=True).warning(
+                        "[PARAKEET] Releasing a replaced model's lease failed"
+                    )
+
+    def release_idle_managed_speech_model(self, timeout: float) -> Optional[str]:
+        """Drop a resident managed parakeet-mlx model and its lease if idle.
+
+        Backup/Restore's pause calls this (``resident_speech_models``). A
+        model still transcribing or held by a capture session is never
+        dropped; the next load after the pause leases again.
+
+        Args:
+            timeout: Seconds to wait for a load that holds the model lock.
+
+        Returns:
+            ``None`` when nothing managed is resident any more, else the
+            reason this holder is busy.
+        """
+        from ..STT import speech_model_artifacts as speech_artifacts
+
+        if not self._parakeet_mlx_model_lock.acquire(timeout=timeout):
+            return speech_artifacts.SPEECH_MODEL_LOADING
+        try:
+            if (
+                self._parakeet_mlx_lease is None
+                and not self._retired_parakeet_mlx_leases
+            ):
+                return None
+            if self._speech_model_holds:
+                return self._speech_model_holds[0]
+            if self._parakeet_mlx_in_flight:
+                return speech_artifacts.SPEECH_TRANSCRIPTION_RUNNING
+            lease, self._parakeet_mlx_lease = self._parakeet_mlx_lease, None
+            self._parakeet_mlx_model = None
+            if lease is not None:
+                try:
+                    lease.close()
+                except Exception:
+                    self._retired_parakeet_mlx_leases.append(lease)
+                    raise
+            self._close_retired_parakeet_mlx_leases()
+            if self._retired_parakeet_mlx_leases:
+                raise RuntimeError("retired_speech_model_lease_release_failed")
+            return None
+        finally:
+            self._parakeet_mlx_model_lock.release()
+
+    def hold_speech_model(self, label: str) -> Any:
+        """Claim the resident model for a capture session until ``release()``.
+
+        Args:
+            label: The reason Backup shows while the claim is held.
+
+        Returns:
+            The claim (``SpeechModelHold``).
+        """
+        from ..STT.speech_model_artifacts import SpeechModelHold
+
+        return SpeechModelHold(
+            self._speech_model_holds,
+            self._parakeet_mlx_model_lock,
+            label,
+            on_release=self._close_retired_parakeet_mlx_leases,
+        )
+
+    @_parakeet_mlx_in_use
     def _transcribe_with_parakeet_mlx(
         self,
         audio_path: str,
@@ -2736,16 +2955,13 @@ class _LegacyTranscriptionBackend:
 
                     # Note: We cannot use signal-based timeout in worker threads
                     # The model loading will either succeed or fail on its own
-                    parakeet_loader = _ensure_parakeet_mlx_import()
-                    self._parakeet_mlx_model = parakeet_loader(model, dtype=dtype)
-                    logger.info(
-                        "[PARAKEET] parakeet_from_pretrained completed successfully"
-                    )
+                    loaded = self._load_parakeet_mlx(model, dtype)
+                    logger.info("[PARAKEET] Parakeet MLX model load completed")
 
                     # Store model name for cache comparison
-                    self._parakeet_mlx_model._model_name = model
-                    self._parakeet_mlx_model._precision = precision
-                    self._parakeet_mlx_model._attention_type = attention_type
+                    loaded._model_name = model
+                    loaded._precision = precision
+                    loaded._attention_type = attention_type
 
                     model_load_time = time.time() - model_load_start
                     logger.info(
@@ -2761,6 +2977,8 @@ class _LegacyTranscriptionBackend:
                     ) from e
             else:
                 logger.info("[PARAKEET] Model already loaded, using cached model")
+            # This call's own reference: a later swap cannot change it mid-file.
+            parakeet_model = self._parakeet_mlx_model
 
         logger.info(
             "[PARAKEET] Model loading/checking complete, proceeding to transcription"
@@ -2879,7 +3097,7 @@ class _LegacyTranscriptionBackend:
                 audio_size = "N/A"
             logger.info(f"File exists: {audio_exists}, size: {audio_size} bytes")
 
-            if use_chunking and hasattr(self._parakeet_mlx_model, "transcribe"):
+            if use_chunking and hasattr(parakeet_model, "transcribe"):
                 logger.info(
                     f"Attempting chunked transcription with chunk_duration={chunk_duration}, overlap={overlap_duration}"
                 )
@@ -2926,7 +3144,7 @@ class _LegacyTranscriptionBackend:
                                 )
                                 chunk_path = audio_path
 
-                        chunk_result = self._parakeet_mlx_model.transcribe(chunk_path)
+                        chunk_result = parakeet_model.transcribe(chunk_path)
                         chunk_text = (
                             chunk_result.text
                             if hasattr(chunk_result, "text")
@@ -2973,7 +3191,7 @@ class _LegacyTranscriptionBackend:
             else:
                 # Regular transcription
                 logger.info("Starting regular transcription...")
-                result = self._parakeet_mlx_model.transcribe(audio_path)
+                result = parakeet_model.transcribe(audio_path)
                 logger.info("Regular transcription completed successfully")
 
             transcribe_audio_time = time.time() - transcribe_audio_start
@@ -3805,6 +4023,7 @@ class _LegacyTranscriptionBackend:
             "buffer_transcription": True,
         }
 
+    @_parakeet_mlx_in_use
     def _transcribe_buffer_with_parakeet_mlx(
         self,
         audio_data: bytes,
@@ -3879,14 +4098,14 @@ class _LegacyTranscriptionBackend:
                     precision = self._parakeet_mlx_config["precision"]
                     dtype = dtype_map.get(precision, mx.bfloat16)
 
-                    parakeet_loader = _ensure_parakeet_mlx_import()
-                    self._parakeet_mlx_model = parakeet_loader(model_name, dtype=dtype)
-                    self._parakeet_mlx_model._model_name = model_name
+                    loaded = self._load_parakeet_mlx(model_name, dtype)
+                    loaded._model_name = model_name
                     logger.info(f"Loaded Parakeet MLX model: {model_name}")
 
                 except Exception as e:
                     logger.error(f"Failed to load Parakeet MLX model: {e}")
                     raise TranscriptionError(f"Failed to load model: {str(e)}") from e
+            parakeet_model = self._parakeet_mlx_model
 
         # Transcribe. The installed parakeet-mlx package's `transcribe()`
         # takes a file path -- internally it does `Path(path)` then
@@ -3940,7 +4159,7 @@ class _LegacyTranscriptionBackend:
                     wav_file.writeframes(pcm.tobytes())
                 tmp_file.flush()
 
-            result = self._parakeet_mlx_model.transcribe(tmp_path)
+            result = parakeet_model.transcribe(tmp_path)
 
             # Extract text
             text = result.text if hasattr(result, "text") else str(result)
@@ -4111,38 +4330,64 @@ class _LegacyTranscriptionBackend:
             precision = kwargs.get("precision", self._parakeet_mlx_config["precision"])
             kwargs.get("attention_type", self._parakeet_mlx_config["attention_type"])
 
-            # Load model if not already loaded
-            if (
-                self._parakeet_mlx_model is None
-                or getattr(self._parakeet_mlx_model, "_model_name", None) != model
-            ):
-                logger.info(f"Loading Parakeet MLX model for streaming: {model}")
-                try:
-                    # Map precision to MLX dtype
-                    import mlx.core as mx
+            from ..STT.speech_model_artifacts import SPEECH_STREAM_OPEN
 
-                    dtype_map = {
-                        "fp32": mx.float32,
-                        "fp16": mx.float16,
-                        "bf16": mx.bfloat16,
-                        "bfloat16": mx.bfloat16,
-                        "float32": mx.float32,
-                        "float16": mx.float16,
-                    }
-                    dtype = dtype_map.get(precision, mx.bfloat16)
+            # The stream claims its model for its own lifetime (released by
+            # close() or garbage collection), taken before any load so Backup
+            # cannot drop it in between; dropped again if nothing is managed.
+            hold = self.hold_speech_model(SPEECH_STREAM_OPEN)
+            try:
+                with self._parakeet_mlx_model_lock:
+                    streaming_model = self._parakeet_mlx_model
+                    if (
+                        streaming_model is None
+                        or getattr(streaming_model, "_model_name", None) != model
+                    ):
+                        logger.info(
+                            f"Loading Parakeet MLX model for streaming: {model}"
+                        )
+                        try:
+                            # Map precision to MLX dtype
+                            import mlx.core as mx
 
-                    parakeet_loader = _ensure_parakeet_mlx_import()
-                    self._parakeet_mlx_model = parakeet_loader(model, dtype=dtype)
-                    self._parakeet_mlx_model._model_name = model
-                    logger.info("Model loaded successfully")
-                except Exception as e:
-                    logger.error(f"Failed to load model: {str(e)}")
-                    return None
+                            dtype_map = {
+                                "fp32": mx.float32,
+                                "fp16": mx.float16,
+                                "bf16": mx.bfloat16,
+                                "bfloat16": mx.bfloat16,
+                                "float32": mx.float32,
+                                "float16": mx.float16,
+                            }
+                            dtype = dtype_map.get(precision, mx.bfloat16)
 
-            # Return a streaming transcriber wrapper
-            return ParakeetMLXStreamingTranscriber(
-                self._parakeet_mlx_model, source_lang=source_lang or "en"
-            )
+                            streaming_model = self._load_parakeet_mlx(
+                                model,
+                                dtype,
+                                managed_model_dir=kwargs.get("managed_model_dir"),
+                                resolve_managed="managed_model_dir" not in kwargs,
+                            )
+                            streaming_model._model_name = model
+                            logger.info("Model loaded successfully")
+                        except Exception as e:
+                            hold.release()
+                            hold = None
+                            logger.error(f"Failed to load model: {str(e)}")
+                            return None
+
+                    if (
+                        self._parakeet_mlx_lease is None
+                        and not self._retired_parakeet_mlx_leases
+                    ):
+                        hold.release()
+                        hold = None
+                # Return a streaming transcriber wrapper
+                return ParakeetMLXStreamingTranscriber(
+                    streaming_model, source_lang=source_lang or "en", hold=hold
+                )
+            except BaseException:
+                if hold is not None:
+                    hold.release()
+                raise
         else:
             logger.warning(
                 f"Streaming transcription not supported for provider: {provider}"
@@ -4215,6 +4460,17 @@ class TranscriptionService:
         finally:
             if self._owns_parakeet_source_service:
                 self._parakeet_source_service.close()
+
+    def hold_speech_model(self, label: str) -> object:
+        """Claim the resident speech model for a capture until ``release()``.
+
+        Args:
+            label: The reason Backup shows while the claim is held.
+
+        Returns:
+            The claim (TASK-33621.110.1).
+        """
+        return self._bridge.hold_speech_model_legacy(label)
 
     def transcribe(
         self,
@@ -4431,8 +4687,15 @@ class TranscriptionService:
 class ParakeetMLXStreamingTranscriber:
     """Wrapper for Parakeet MLX streaming transcription."""
 
-    def __init__(self, model, source_lang="en"):
+    def __init__(self, model, source_lang="en", hold=None):
         self.model = model
+        # A managed model's claim, held until close() or garbage collection.
+        self._hold_release = (
+            None if hold is None else weakref.finalize(self, hold.release)
+        )
+        if self._hold_release is not None:
+            # Never at exit: a daemon stuck on the model lock must not hang it.
+            self._hold_release.atexit = False
         self.source_lang = source_lang
         self.audio_buffer = []
         self.sample_rate = 16000  # Parakeet expects 16kHz
@@ -4539,3 +4802,8 @@ class ParakeetMLXStreamingTranscriber:
     def reset(self):
         """Reset the audio buffer for a new session."""
         self.audio_buffer = []
+
+    def close(self) -> None:
+        """End the stream and release its claim on a managed model."""
+        if self._hold_release is not None:
+            self._hold_release()

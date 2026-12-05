@@ -665,6 +665,7 @@ def _default_dictation_factory(capture: MeetingCapture, facade: Any, cfg: Any):
         enable_commands=False,
         recorder_factory=lambda **_: capture,
         transcription_service_factory=lambda: facade,
+        maintenance_label="A meeting is still transcribing; run Backup after it ends.",
     )
 
 

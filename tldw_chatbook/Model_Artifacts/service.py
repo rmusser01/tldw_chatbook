@@ -445,6 +445,8 @@ class ArtifactFormat(str, Enum):
 
     ONNX = "onnx"
     GGUF = "gguf"
+    MLX = "mlx"
+    NEMO = "nemo"
 
 
 class ProvenanceClass(str, Enum):

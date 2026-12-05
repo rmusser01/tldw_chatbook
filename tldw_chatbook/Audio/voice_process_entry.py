@@ -79,6 +79,7 @@ class _ProductionSession:
                 compute_type=h.get("stt_compute_type"),
                 precision=h.get("stt_precision"),
             ),
+            model_dir=h.get("stt_model_dir"),
         )
         serial = _SerialSttWorker()
         candidate = _UNPREPARED_STREAMING_CANDIDATE
