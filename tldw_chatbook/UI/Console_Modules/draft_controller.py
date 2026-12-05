@@ -806,10 +806,34 @@ class ConsoleDraftController:
         """Monotonic per-controller scope generation counter."""
         return self._generation
 
+    @staticmethod
+    def _resolved_chip_anchor(chip: PasteChip, text_len: int) -> int:
+        if chip.insert_anchor is None:
+            return text_len
+        return max(0, min(chip.insert_anchor, text_len))
+
+    @classmethod
+    def _has_pre_prefix_chip(
+        cls, chips: Sequence[PasteChip], text: str
+    ) -> bool:
+        """Return whether any non-empty chip resolves before offset 2 of ``text``."""
+        text_len = len(text)
+        return any(
+            bool(chip.payload) and cls._resolved_chip_anchor(chip, text_len) < 2
+            for chip in chips
+        )
+
+    def _has_nonempty_chips(self) -> bool:
+        return any(bool(chip.payload) for chip in self._paste_chips)
+
     @property
     def raw_cli_prefix_typed(self) -> bool:
         """Whether ``! `` was physically typed at ``(0, 0..1)`` and remains intact."""
-        return bool(self._raw_cli_prefix_typed and self._text.startswith("! "))
+        return bool(
+            self._raw_cli_prefix_typed
+            and self._text.startswith("! ")
+            and not self._has_pre_prefix_chip(self._paste_chips, self._text)
+        )
 
     @property
     def improvement_undo_available(self) -> bool:
@@ -861,9 +885,6 @@ class ConsoleDraftController:
     ) -> None:
         """Programmatically replace draft text and optional staged chips."""
         self._raw_cli_prefix_stage_one = False
-        self._raw_cli_prefix_typed = bool(
-            raw_cli_prefix_typed and text.startswith("! ")
-        )
         self._text = text
         if cursor_loc is None:
             self._cursor_loc = _offset_to_cursor_loc(text, len(text))
@@ -877,6 +898,11 @@ class ConsoleDraftController:
                     chip = replace(chip, insert_anchor=clamped_anchor)
             normalized_chips.append(chip)
         self._paste_chips = normalized_chips
+        self._raw_cli_prefix_typed = bool(
+            raw_cli_prefix_typed
+            and text.startswith("! ")
+            and not self._has_pre_prefix_chip(normalized_chips, text)
+        )
         self._removed_chip_undo = None
         self._has_literal_paste = False
         if clear_improvement_undo:
@@ -916,9 +942,9 @@ class ConsoleDraftController:
     def _edit_preserves_raw_prefix(
         *,
         prev_text: str,
-        prev_cursor_offset: int,
         new_text: str,
         new_cursor_offset: int,
+        from_paste: bool,
         replaces_selection: bool,
     ) -> bool:
         """Return whether an edit from an already-armed draft leaves ``! `` untouched."""
@@ -929,28 +955,20 @@ class ConsoleDraftController:
         if len(new_text) > len(prev_text):
             added = len(new_text) - len(prev_text)
             ins_start = new_cursor_offset - added
-            if (
-                ins_start >= 0
+            return (
+                new_cursor_offset >= 2
+                and ins_start >= 2
                 and new_text[:ins_start] + new_text[new_cursor_offset:] == prev_text
-            ):
-                return ins_start >= 2
-        elif len(new_text) < len(prev_text):
-            removed = len(prev_text) - len(new_text)
-            del_start = new_cursor_offset
-            if (
-                del_start >= 0
-                and prev_text[:del_start] + prev_text[del_start + removed :] == new_text
-            ):
-                return del_start >= 2
-            if (
-                prev_cursor_offset >= 0
-                and prev_text[:prev_cursor_offset]
-                + prev_text[prev_cursor_offset + removed :]
+            )
+        if not from_paste and len(new_text) < len(prev_text):
+            deleted_len = len(prev_text) - len(new_text)
+            return (
+                new_cursor_offset >= 2
+                and prev_text[:new_cursor_offset]
+                + prev_text[new_cursor_offset + deleted_len :]
                 == new_text
-            ):
-                return prev_cursor_offset >= 2
-        prefix_len, _, _ = _diff_span(prev_text, new_text)
-        return prefix_len >= 2 and new_cursor_offset >= 2
+            )
+        return False
 
     def apply_text_edit(
         self,
@@ -965,7 +983,12 @@ class ConsoleDraftController:
         prev_text = self._text
         prev_cursor_offset = _cursor_loc_to_offset(prev_text, self._cursor_loc)
         prev_stage_one = self._raw_cli_prefix_stage_one
-        prev_typed = self._raw_cli_prefix_typed and prev_text.startswith("! ")
+        prev_has_nonempty_chips = self._has_nonempty_chips()
+        prev_typed = (
+            self._raw_cli_prefix_typed
+            and prev_text.startswith("! ")
+            and not self._has_pre_prefix_chip(self._paste_chips, prev_text)
+        )
 
         clamped_cursor = _clamp_cursor_loc(new_text, cursor_loc)
         new_cursor_offset = _cursor_loc_to_offset(new_text, clamped_cursor)
@@ -983,10 +1006,11 @@ class ConsoleDraftController:
         self._generation += 1
 
         # ADR-094 provenance transitions:
-        # Stage 1 arms only on physical "!" typed into an empty draft at (0, 0) -> (0, 1).
+        # Stage 1 arms only on physical "!" typed into an empty draft without staged chips.
         if (
             not from_paste
             and not replaces_selection
+            and not prev_has_nonempty_chips
             and prev_text == ""
             and prev_cursor_offset == 0
             and new_text == "!"
@@ -1002,6 +1026,7 @@ class ConsoleDraftController:
             prev_stage_one
             and not from_paste
             and not replaces_selection
+            and not self._has_nonempty_chips()
             and prev_text == "!"
             and prev_cursor_offset == 1
             and new_text == "! "
@@ -1013,12 +1038,16 @@ class ConsoleDraftController:
             return
 
         self._raw_cli_prefix_stage_one = False
-        if prev_typed and self._edit_preserves_raw_prefix(
-            prev_text=prev_text,
-            prev_cursor_offset=prev_cursor_offset,
-            new_text=new_text,
-            new_cursor_offset=new_cursor_offset,
-            replaces_selection=replaces_selection,
+        if (
+            prev_typed
+            and not self._has_pre_prefix_chip(self._paste_chips, new_text)
+            and self._edit_preserves_raw_prefix(
+                prev_text=prev_text,
+                new_text=new_text,
+                new_cursor_offset=new_cursor_offset,
+                from_paste=from_paste,
+                replaces_selection=replaces_selection,
+            )
         ):
             self._raw_cli_prefix_typed = True
         else:
@@ -1063,6 +1092,14 @@ class ConsoleDraftController:
         self._improvement_undo = None
         self._history_index = 0
         self._stashed_live_draft = None
+        resolved_anchor = self._resolved_chip_anchor(chip, len(self._text))
+        if (
+            resolved_anchor < 2
+            or not self._text.startswith("! ")
+            or not self._raw_cli_prefix_typed
+            or self._has_pre_prefix_chip(self._paste_chips, self._text)
+        ):
+            self._raw_cli_prefix_typed = False
         self._edit_serial += 1
         self._generation += 1
         return chip
@@ -1118,7 +1155,12 @@ class ConsoleDraftController:
         self._stashed_live_draft = None
         if chip.origin == "paste":
             self._has_literal_paste = True
-        if not (self._raw_cli_prefix_typed and insert_pos >= 2 and new_text.startswith("! ")):
+        if not (
+            self._raw_cli_prefix_typed
+            and insert_pos >= 2
+            and new_text.startswith("! ")
+            and not self._has_pre_prefix_chip(self._paste_chips, new_text)
+        ):
             self._raw_cli_prefix_typed = False
         self._edit_serial += 1
         self._generation += 1
@@ -1142,7 +1184,7 @@ class ConsoleDraftController:
         self._improvement_undo = None
         self._history_index = 0
         self._stashed_live_draft = None
-        if not self._text.startswith("! "):
+        if not self.raw_cli_prefix_typed:
             self._raw_cli_prefix_typed = False
         self._edit_serial += 1
         self._generation += 1
@@ -1164,7 +1206,8 @@ class ConsoleDraftController:
         self._improvement_undo = None
         self._history_index = 0
         self._stashed_live_draft = None
-        if not self._text.startswith("! "):
+        resolved_anchor = self._resolved_chip_anchor(chip, len(self._text))
+        if resolved_anchor < 2 or not self.raw_cli_prefix_typed:
             self._raw_cli_prefix_typed = False
         self._edit_serial += 1
         self._generation += 1
@@ -1225,8 +1268,12 @@ class ConsoleDraftController:
         self._raw_cli_prefix_stage_one = False
         segments = self._assemble_segments()
         text = "".join(segment.text for segment in segments)
-        raw_trusted = bool(self._raw_cli_prefix_typed and self._text.startswith("! "))
-        if not text:
+        raw_trusted = bool(
+            self._raw_cli_prefix_typed
+            and self._text.startswith("! ")
+            and not self._has_pre_prefix_chip(self._paste_chips, self._text)
+        )
+        if not text or not raw_trusted:
             self._raw_cli_prefix_typed = False
             raw_trusted = False
         return ConsoleDraftStash(
@@ -1290,8 +1337,19 @@ class ConsoleDraftController:
         self._text = rebuilt_text
         self._paste_chips = rebuilt_chips
         self._cursor_loc = _offset_to_cursor_loc(rebuilt_text, len(rebuilt_text))
+        non_empty_segments = [s for s in stash.segments if s.text]
+        leading_is_literal_raw = (
+            not non_empty_segments
+            or (
+                non_empty_segments[0].origin == "literal"
+                and non_empty_segments[0].text.startswith("! ")
+            )
+        )
         self._raw_cli_prefix_typed = bool(
-            stash.raw_cli_prefix_typed and rebuilt_text.startswith("! ")
+            stash.raw_cli_prefix_typed
+            and rebuilt_text.startswith("! ")
+            and not self._has_pre_prefix_chip(rebuilt_chips, rebuilt_text)
+            and leading_is_literal_raw
         )
         self._has_literal_paste = has_literal_paste
         self._removed_chip_undo = None
@@ -1383,16 +1441,6 @@ class ConsoleDraftController:
         validate_snapshot_shape(expected_snapshot)
         validate_projection_shape(expected_projection)
 
-        expected_proj_check = project_snapshot_with_secret(
-            self._placeholder_secret,
-            expected_snapshot,
-            request_nonce=expected_projection.placeholder_nonce,
-        )
-        if expected_proj_check != expected_projection:
-            raise ComposerTransactionValidationError(
-                "Composer model projection does not match snapshot state."
-            )
-
         live = self.capture_improvement_snapshot(selection=expected_snapshot.selection)
         if (
             expected_snapshot.edit_serial != live.edit_serial
@@ -1401,6 +1449,16 @@ class ConsoleDraftController:
         ):
             raise ComposerTransactionValidationError(
                 "Composer snapshot is stale and cannot be applied."
+            )
+
+        expected_proj_check = project_snapshot_with_secret(
+            self._placeholder_secret,
+            expected_snapshot,
+            request_nonce=expected_projection.placeholder_nonce,
+        )
+        if expected_proj_check != expected_projection:
+            raise ComposerTransactionValidationError(
+                "Composer model projection does not match snapshot state."
             )
 
         rebuilt_segments, source_projection = validate_apply_parts(
@@ -1424,7 +1482,9 @@ class ConsoleDraftController:
         prev_literal_paste = self._has_literal_paste
 
         file_chips = [
-            chip for _, chip in self._ordered_chips() if chip.origin == "file"
+            chip
+            for _, chip in self._ordered_chips()
+            if chip.origin == "file" and chip.payload
         ]
         file_idx = 0
         text_parts: list[str] = []
@@ -1435,9 +1495,17 @@ class ConsoleDraftController:
                 text_parts.append(segment.text)
                 text_offset += len(segment.text)
             else:
+                if file_idx >= len(file_chips):
+                    raise ComposerTransactionValidationError(
+                        "Protected file chip state does not match snapshot."
+                    )
                 orig_chip = file_chips[file_idx]
                 file_idx += 1
                 staged_anchors.append((text_offset, orig_chip))
+        if file_idx != len(file_chips):
+            raise ComposerTransactionValidationError(
+                "Protected file chip state does not match snapshot."
+            )
 
         new_text = "".join(text_parts)
         new_chips = [
@@ -1644,6 +1712,7 @@ class ConsoleDraftController:
     def ghost_suffix(
         self,
         current_text: str | None = None,
+        *,
         cursor_at_end: bool = True,
     ) -> str:
         """Return the most recent history suffix for a single-line non-raw prefix."""

@@ -460,3 +460,187 @@ def test_ghost_suffix_contract() -> None:
     assert ctrl.ghost_suffix("/he", cursor_at_end=True) == ""
     assert ctrl.ghost_suffix("! ", cursor_at_end=True) == ""
     assert ctrl.ghost_suffix("! l", cursor_at_end=True) == ""
+
+
+def _arm_raw_cli(ctrl: ConsoleDraftController, suffix: str = "") -> None:
+    ctrl.load_text("")
+    ctrl.apply_text_edit("!", (0, 1), typed_key="!")
+    ctrl.apply_text_edit("! ", (0, 2), typed_key="space")
+    if suffix:
+        text = "! "
+        for ch in suffix:
+            text += ch
+            ctrl.apply_text_edit(text, (0, len(text)), typed_key=ch)
+
+
+def test_raw_cli_rejects_ambiguous_same_length_paste_overwrite_and_bang_bang_edits() -> None:
+    ctrl = ConsoleDraftController()
+
+    # Overwriting "! ls" via paste without replaces_selection=True must clear trust
+    _arm_raw_cli(ctrl, "ls")
+    assert ctrl.raw_cli_prefix_typed is True
+    ctrl.apply_text_edit("! rm -rf /", (0, 10), from_paste=True)
+    assert ctrl.raw_cli_prefix_typed is False
+    assert ctrl.capture_stash().raw_cli_prefix_typed is False
+
+    # Same-length overwrite "! ls" -> "! rm" must clear trust
+    _arm_raw_cli(ctrl, "ls")
+    ctrl.apply_text_edit("! rm", (0, 4))
+    assert ctrl.raw_cli_prefix_typed is False
+
+    # Shrinking paste "! ls -la" -> "! x" must clear trust
+    _arm_raw_cli(ctrl, "ls -la")
+    ctrl.apply_text_edit("! x", (0, 3), from_paste=True)
+    assert ctrl.raw_cli_prefix_typed is False
+
+    # Pasting "! " at column 0 of "! foo" must clear trust regardless of reported cursor
+    _arm_raw_cli(ctrl, "foo")
+    ctrl.apply_text_edit("! ! foo", (0, 2), from_paste=True)
+    assert ctrl.raw_cli_prefix_typed is False
+
+    _arm_raw_cli(ctrl, "foo")
+    ctrl.apply_text_edit("! ! foo", (0, 7), from_paste=True)
+    assert ctrl.raw_cli_prefix_typed is False
+
+    # Deleting "! " from "! ! foo" -> "! foo" at col 0 or via ambiguous/paste edit clears trust
+    _arm_raw_cli(ctrl, "! foo")
+    ctrl.apply_text_edit("! foo", (0, 0), typed_key="delete")
+    assert ctrl.raw_cli_prefix_typed is False
+
+    _arm_raw_cli(ctrl, "! foo")
+    ctrl.apply_text_edit("! foo", (0, 5), typed_key="backspace")
+    assert ctrl.raw_cli_prefix_typed is False
+
+    _arm_raw_cli(ctrl, "! foo")
+    ctrl.apply_text_edit("! foo", (0, 2), from_paste=True)
+    assert ctrl.raw_cli_prefix_typed is False
+
+    # Positive controls: single post-prefix Backspace and Delete still preserve trust
+    _arm_raw_cli(ctrl, "ls -la")
+    ctrl.apply_text_edit("! ls -l", (0, 7), typed_key="backspace")
+    assert ctrl.raw_cli_prefix_typed is True
+    ctrl.apply_text_edit("! ls l", (0, 5), typed_key="delete")
+    assert ctrl.raw_cli_prefix_typed is True
+
+
+def test_raw_cli_blocks_pre_prefix_paste_chips() -> None:
+    ctrl = ConsoleDraftController()
+
+    # Exploit A: type "! " then stage a chip at insert_anchor=0
+    _arm_raw_cli(ctrl)
+    assert ctrl.raw_cli_prefix_typed is True
+    evil_chip = ctrl.stage_paste_or_file("! rm -rf /\n", origin="paste", insert_anchor=0)
+    assert ctrl.raw_cli_prefix_typed is False
+    assert ctrl.capture_stash().raw_cli_prefix_typed is False
+    assert ctrl.canonical_text().startswith("! rm -rf /")
+    # Removing the pre-prefix chip must not silently resurrect cleared trust
+    assert ctrl.remove_paste_chip(evil_chip.chip_id) == evil_chip
+    assert ctrl.raw_cli_prefix_typed is False
+
+    # Restoring a removed chip whose anchor is < 2 must also fail closed
+    _arm_raw_cli(ctrl)
+    ctrl.stage_paste_or_file("arg", origin="paste", insert_anchor=2)
+    assert ctrl.raw_cli_prefix_typed is True
+    pre_chip = PasteChip(
+        chip_id="chip-pre",
+        label="pre",
+        payload="prefix",
+        char_count=6,
+        line_count=1,
+        origin="paste",
+        insert_anchor=0,
+    )
+    ctrl.load_text("! ", paste_chips=(pre_chip,), raw_cli_prefix_typed=True)
+    assert ctrl.raw_cli_prefix_typed is False
+    _arm_raw_cli(ctrl)
+    ctrl._removed_chip_undo = (0, pre_chip)  # simulate undo slot targeting anchor 0
+    assert ctrl.restore_removed_paste_chip() == pre_chip
+    assert ctrl.raw_cli_prefix_typed is False
+
+    # Exploit B: stage chip on empty draft (anchored at 0 or None), then type "!" and " "
+    for anchor in (0, None):
+        ctrl.load_text("")
+        ctrl.stage_paste_or_file("prefix", origin="paste", insert_anchor=anchor)
+        ctrl.apply_text_edit("!", (0, 1), typed_key="!")
+        ctrl.apply_text_edit("! ", (0, 2), typed_key="space")
+        assert ctrl.raw_cli_prefix_typed is False
+        assert ctrl.capture_stash().raw_cli_prefix_typed is False
+
+    # restore_stash must reject crafted stashes whose leading content is a collapsed paste chip
+    crafted_stash = ConsoleDraftStash(
+        segments=[
+            _DraftSegment("! rm ", origin="paste", collapse_state="collapsed"),
+            _DraftSegment("! ls", origin="literal", collapse_state="literal"),
+        ],
+        text="! rm ! ls",
+        has_paste=True,
+        raw_cli_prefix_typed=True,
+    )
+    ctrl.restore_stash(crafted_stash)
+    assert ctrl.raw_cli_prefix_typed is False
+    assert ctrl.capture_stash().raw_cli_prefix_typed is False
+
+    # Positive control: chip staged strictly after "! " keeps trust across stash/restore
+    _arm_raw_cli(ctrl)
+    ctrl.stage_paste_or_file("echo safe", origin="paste", insert_anchor=2)
+    assert ctrl.raw_cli_prefix_typed is True
+    trusted_stash = ctrl.capture_stash()
+    assert trusted_stash.raw_cli_prefix_typed is True
+    assert trusted_stash.text == "! echo safe"
+    restored_ctrl = ConsoleDraftController()
+    restored_ctrl.restore_stash(trusted_stash)
+    assert restored_ctrl.raw_cli_prefix_typed is True
+
+
+def test_apply_improvement_preserves_nonempty_file_chip_after_empty_file_chip() -> None:
+    ctrl = ConsoleDraftController()
+    ctrl.apply_text_edit("Prefix ", (0, 7))
+    ctrl.stage_paste_or_file("PASTED BODY", origin="paste", label="pasted")
+    ctrl.stage_paste_or_file("", origin="file", label="empty.txt")
+    secret_payload = "CONFIDENTIAL INLINE FILE CONTENT"
+    ctrl.stage_paste_or_file(secret_payload, origin="file", label="secret.txt")
+
+    snap = ctrl.capture_improvement_snapshot()
+    proj = ctrl.project_for_model(snap)
+    assert secret_payload not in proj.text
+    assert len(proj.placeholder_ids) == 1
+    token = proj.placeholder_ids[0]
+    assert token in proj.text
+
+    rewritten = proj.text.replace("PASTED BODY", "IMPROVED PASTE")
+    assert token in rewritten
+    ctrl.apply_improvement(
+        expected_snapshot=snap,
+        expected_projection=proj,
+        improved_text=rewritten,
+    )
+    assert ctrl.canonical_text() == "Prefix IMPROVED PASTE" + secret_payload
+    assert secret_payload not in ctrl.text
+    assert len(ctrl.paste_chips) == 1
+    assert ctrl.paste_chips[0].origin == "file"
+    assert ctrl.paste_chips[0].label == "secret.txt"
+    assert ctrl.paste_chips[0].payload == secret_payload
+
+    # Undo still restores exact pre-improvement text + all 3 chips
+    ctrl.undo_improvement()
+    assert ctrl.canonical_text() == "Prefix PASTED BODY" + secret_payload
+    assert len(ctrl.paste_chips) == 3
+
+
+def test_apply_improvement_reports_staleness_before_hmac_check_for_foreign_file_chip() -> None:
+    other = ConsoleDraftController()
+    other.apply_text_edit("Inspect ", (0, 8))
+    other.stage_paste_or_file("SECRET FILE BYTES", origin="file", label="secret.txt")
+    other_snap = other.capture_improvement_snapshot()
+    other_proj = other.project_for_model(other_snap)
+
+    # Identical content/chips in twin controller, still fails closed with stale error (not HMAC error)
+    twin = ConsoleDraftController()
+    twin.apply_text_edit("Inspect ", (0, 8))
+    twin.stage_paste_or_file("SECRET FILE BYTES", origin="file", label="secret.txt")
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        twin.apply_improvement(
+            expected_snapshot=other_snap,
+            expected_projection=other_proj,
+            improved_text=other_proj.text.replace("Inspect", "Review"),
+        )
