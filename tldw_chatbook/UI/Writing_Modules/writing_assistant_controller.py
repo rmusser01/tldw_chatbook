@@ -23,10 +23,26 @@ from ...Chat.console_chat_models import (
     ConsoleProviderSelection,
     ConsoleWorkspaceContext,
 )
-from ...Chat.console_provider_gateway import ConsoleProviderGateway
-from ...Chat.console_session_settings import default_console_session_settings
+from ...Chat.console_provider_gateway import (
+    ConsoleProviderGateway,
+    apply_custom_endpoint_engine_swap,
+)
+from ...Chat.console_provider_support import resolve_console_provider_identity
+from ...Chat.console_session_settings import (
+    custom_endpoint_missing_key_readiness,
+    default_console_session_settings,
+)
+from ...Chat.custom_endpoint_registry import (
+    entry_for,
+    family_execution_key,
+    missing_custom_endpoint_copy,
+    split_custom_endpoint_id,
+)
 from ...Chat.provider_catalog import provider_display_name
-from ...Chat.provider_readiness import get_provider_readiness
+from ...Chat.provider_readiness import (
+    custom_endpoint_family_readiness,
+    get_provider_readiness,
+)
 
 
 logger = logger.bind(module="WritingAssistantController")
@@ -35,6 +51,7 @@ DEFAULT_MAX_SCENE_CHARS = 16_000
 _TRUNCATED_PREFIX = "[... truncated ...]\n"
 _TRUNCATED_SUFFIX = "\n[... truncated ...]"
 _UNCONFIGURED_BLOCK_REASON = "No ready provider configured — open Settings (f4)"
+_MISSING_MODEL_BLOCK_REASON = "Select a model in Settings before sending."
 _EDITORIAL_SYSTEM_PREAMBLE = (
     "You are a concise, read-only editorial writing assistant. "
     "Help the author with craft, clarity, pacing, structure, and feedback "
@@ -295,18 +312,68 @@ class GatewayWritingAssistantBackend:
             if not selection.provider:
                 return ("Unconfigured", _UNCONFIGURED_BLOCK_REASON)
 
-            provider_label = provider_display_name(selection.provider, config)
-            model_label = (
-                selection.explicit_model or selection.configured_model or "default model"
-            )
-            label = f"{provider_label} · {model_label}"
+            custom_entry = entry_for(config, selection.provider)
+            if split_custom_endpoint_id(selection.provider) and custom_entry is None:
+                return (
+                    provider_display_name(selection.provider, config),
+                    missing_custom_endpoint_copy(config, selection.provider),
+                )
+            if custom_entry is not None:
+                identity = apply_custom_endpoint_engine_swap(
+                    resolve_console_provider_identity(
+                        family_execution_key(custom_entry.family)
+                    ),
+                    custom_entry,
+                    config,
+                )
+            else:
+                identity = resolve_console_provider_identity(selection.provider)
 
-            readiness = get_provider_readiness(
-                selection.provider,
-                config,
-                environ=self._environ,
-                background_credentials=True,
-            )
+            provider_label = provider_display_name(selection.provider, config)
+            effective_model = (
+                selection.explicit_model or selection.configured_model or ""
+            ).strip()
+            if effective_model:
+                label = f"{provider_label} · {effective_model}"
+            elif identity.uses_direct_llama_path:
+                label = f"{provider_label} · default model"
+            else:
+                label = provider_label
+
+            if not identity.uses_direct_llama_path:
+                if not identity.is_supported:
+                    return (
+                        label,
+                        (
+                            f"Provider blocked: '{selection.provider}' is not available "
+                            "in Console yet. Choose a supported provider."
+                        ),
+                    )
+                if not effective_model:
+                    return (label, _MISSING_MODEL_BLOCK_REASON)
+
+            if custom_entry is not None:
+                missing_key = custom_endpoint_missing_key_readiness(
+                    custom_entry, identity.readiness_key, self._environ
+                )
+                if missing_key is not None:
+                    reason = (
+                        missing_key.user_message or ""
+                    ).strip() or _UNCONFIGURED_BLOCK_REASON
+                    return (label, reason)
+                readiness = custom_endpoint_family_readiness(
+                    identity.readiness_key,
+                    config,
+                    environ=self._environ,
+                    background_credentials=True,
+                )
+            else:
+                readiness = get_provider_readiness(
+                    identity.readiness_key,
+                    config,
+                    environ=self._environ,
+                    background_credentials=True,
+                )
             if readiness.ready:
                 return (label, None)
             reason = (readiness.user_message or "").strip() or _UNCONFIGURED_BLOCK_REASON
