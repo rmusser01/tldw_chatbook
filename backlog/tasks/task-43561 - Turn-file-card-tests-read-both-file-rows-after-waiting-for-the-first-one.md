@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-30T04:52:00Z'
-updated_date: '2026-11-30T05:46:03Z'
+updated_date: '2026-12-05T18:05:00Z'
 labels:
   - tests
   - ci
@@ -82,7 +82,7 @@ After the rebase onto dev `67b6e77e57` (the card, its tests, the CSS and the dep
 - Linux. How much slower a provider read must be there is not known: the 20 ms poll on this Windows machine wakes early (15.6 ms clock), which Linux does not do.
 - No CI failure of these four tests is known, and none was looked for beyond what the brief said.
 
-**Local only.** Three tests in the notes file that mount a real transcript fail on this machine with `RecoveryRequired: raw_source_selection_changed`, on unchanged dev and with no plugin, 7 of 7 file runs. Not investigated.
+**Not local-only: dev reds this PR's CI depends on.** Three tests in `Tests/UI/test_console_turn_file_card_notes.py` that mount a real transcript (`test_note_input_survives_sync_tick_and_selection_move`, `test_note_input_enter_submits_inside_real_transcript_not_select`, `test_note_input_swallows_up_down_arrow_keys_no_selection_move`) fail with `RecoveryRequired: raw_source_selection_changed` on unchanged dev: on this machine (7 of 7 file runs, no plugin) and on Linux in this PR's light CI job (run 46363089477), together with 12 tests in `Tests/UI/test_console_native_transcript.py`. This change does not cause them. TASK-43647 (PR #3976) repairs all fifteen; this PR's CI can pass only after that lands, so the merge queue holds it until then.
 
 **Seen in passing, read from code, not run.** `ConsoleTurnFileCard._expand_all` sets the header to "collapse all" even when it expanded nothing, so a press on the header toggle before the rows have loaded leaves the label wrong until the next press.
 
