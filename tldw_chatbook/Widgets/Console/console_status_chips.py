@@ -40,8 +40,6 @@ from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_cost_tracker import ConsoleCostState
 from tldw_chatbook.Chat.console_display_state import (
-    CONSOLE_EMERGENCY_STOP_CLEAR_LABEL,
-    CONSOLE_EMERGENCY_STOP_STRIP_LABEL,
     CONSOLE_INSPECTOR_NO_APPROVAL_REASON,
     ConsoleControlState,
     ConsoleRetrievalScopeState,
@@ -152,6 +150,27 @@ class ConsoleCostChip:
         """Posted when the cost segment is activated from keyboard or mouse."""
 
 
+class ConsoleLibraryChip:
+    """Library authority segment: activation opens the Library access modal (ADR-079)."""
+
+    class OpenRequested(Message):
+        """Posted when the Library segment is activated from keyboard or mouse."""
+
+
+class ConsoleFlagsOverflowChip:
+    """Slot 4 ``+N ▾`` overflow segment: opens the folded flags popover."""
+
+    class OpenRequested(Message):
+        """Posted when the ``+N ▾`` overflow segment is activated."""
+
+
+class ConsoleVoiceFlagChip:
+    """Non-default active voice flags segment: opens voice options."""
+
+    class OpenRequested(Message):
+        """Posted when a voice status flag is activated."""
+
+
 #: TASK-39145 (owner decisions 2026-11-07 and 2026-11-09): shown once refused
 #: core pushes stop owing replays for a config.toml that cannot be parsed; it
 #: clears at the first sync after the next good config load
@@ -228,6 +247,10 @@ class ConsoleStatusText(Static):
         "approvals": ConsoleApprovalsChip.ReviewRequested,
         "scope": ConsoleScopeChip.OpenRequested,
         "cost": ConsoleCostChip.ConsoleCostChipPressed,
+        "library": ConsoleLibraryChip.OpenRequested,
+        "flags-overflow": ConsoleFlagsOverflowChip.OpenRequested,
+        "voice-hands-free": ConsoleVoiceFlagChip.OpenRequested,
+        "voice-auto-speak": ConsoleVoiceFlagChip.OpenRequested,
     }
 
     def __init__(self, segments: list[StatusSegment], **kwargs: Any) -> None:
@@ -521,6 +544,15 @@ class ConsoleStatusChips(Horizontal):
         temporary_capture_on: bool = False,
         cost_state: ConsoleCostState | None = None,
         run_copy: str = "",
+        next_send_estimate: str = "",
+        consequence: str = "",
+        focus_mode: bool = False,
+        pending_hooks: int = 0,
+        model_warning: bool = False,
+        auto_speak_enabled: bool = False,
+        auto_speak_paused: bool = False,
+        hands_free_active: bool = False,
+        hands_free_starting: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialize the strip.
@@ -540,6 +572,11 @@ class ConsoleStatusChips(Horizontal):
                 hidden (non-Console-native contexts have no cost to show).
             run_copy: Active-run copy for the run segment (TASK-2154.18,
                 FB-08) -- same F1 precedent. ``""`` renders hidden.
+            next_send_estimate: Compact next-send estimate for Slot 3 (``F-10``).
+            consequence: Composer inline consequence copy when idle.
+            focus_mode: Whether Focus mode (`ADR-071`) is active.
+            pending_hooks: Pending hook count shown pinned in Focus mode.
+            model_warning: Whether generation/settings save-retry marker applies.
             **kwargs: Additional Textual widget arguments (id/classes).
         """
         classes = kwargs.pop("classes", "")
@@ -558,6 +595,19 @@ class ConsoleStatusChips(Horizontal):
         # settled yet); the live rate rides the run segment instead.
         self._rate_chip_state: tuple[bool, str, str] = (False, "", "")
         self._config_unreadable = False  # TASK-39145
+        self._next_send_estimate = str(next_send_estimate or "")
+        self._consequence = str(consequence or "")
+        self._focus_mode = bool(focus_mode)
+        self._pending_hooks = max(0, int(pending_hooks or 0))
+        self._model_warning = bool(model_warning)
+        self._voice_flags: tuple[bool, bool, bool, bool] = (
+            bool(auto_speak_enabled),
+            bool(auto_speak_enabled and auto_speak_paused),
+            bool(hands_free_active),
+            bool(hands_free_active and hands_free_starting),
+        )
+        self._folded_flags: tuple[StatusSegment, ...] = ()
+        self._last_measured_width = 0
         # ◀ ▶ mount-layout race budget (see _apply_arrow_state).
         self._arrow_retries = self.ARROW_RETRY_LIMIT
         self.remove_class(*(name for name in self.classes if name.startswith("h-")))
@@ -573,6 +623,46 @@ class ConsoleStatusChips(Horizontal):
         return self.query_one("#console-status-text", ConsoleStatusText)
 
     # -- public read seam (tests, inspector-style consumers) -------------
+
+    def rendered_plain_text(self) -> str:
+        """Return the plain text currently rendered by ``#console-status-text``."""
+        try:
+            line = self._status_text()
+        except NoMatches:
+            return ""
+        renderable = line.renderable
+        return (
+            renderable.plain if hasattr(renderable, "plain") else str(line.render())
+        )
+
+    @property
+    def max_scroll_x(self) -> int:
+        """Return horizontal overflow scroll range (``0`` when zero-overflow holds)."""
+        scroller = self._scroll_scroller()
+        return int(scroller.max_scroll_x) if scroller is not None else 0
+
+    @property
+    def folded_flags(self) -> tuple[StatusSegment, ...]:
+        """Slot 4 non-default flags currently folded inside ``+N ▾``."""
+        return self._folded_flags
+
+    def _usable_width(self) -> int:
+        """Measure strip width monotonically (independent of arrow display state)."""
+        width = int(getattr(self.content_region, "width", 0) or 0)
+        if width <= 0:
+            width = int(getattr(self.size, "width", 0) or 0)
+        if width <= 0:
+            try:
+                width = int(self.screen.size.width or 0)
+            except Exception:
+                width = 0
+        return width if width > 0 else 120
+
+    def _sync_to_viewport_width(self) -> None:
+        measured = self._usable_width()
+        if measured != self._last_measured_width:
+            self._last_measured_width = measured
+            self._refresh_text()
 
     def segment_text(self, name: str) -> str:
         """The rendered text of one segment, or ``""`` when absent.
@@ -661,76 +751,62 @@ class ConsoleStatusChips(Horizontal):
         )
 
     def _build_segments(self) -> list[StatusSegment]:
-        """The full segment list, in the strip's order (see old compose)."""
-        state = self.state
-        held = state.emergency_stop_held
-        segments = [
-            # TASK-33620.1: the emergency stop sits left-most, ahead even of
-            # the run segment, so it stays on screen however the strip
-            # scrolls; it shows only while the stop holds new work.
+        """Build the 4 zero-noise slots with whole-slot compaction and overflow folding."""
+        from tldw_chatbook.UI.Console_Modules.status_row import (
+            build_four_slot_status_segments,
+        )
+
+        measured = self._usable_width()
+        self._last_measured_width = measured
+        run_visible, run_copy = self._run_chip_state
+        rate_visible, rate_copy, _rate_tooltip = self._rate_chip_state
+        auto_speak_enabled, auto_speak_paused, hands_free_active, hands_free_starting = (
+            self._voice_flags
+        )
+        result = build_four_slot_status_segments(
+            self.state,
+            usable_width=measured,
+            scope_state=self.scope_state,
+            ephemeral=self.ephemeral,
+            temporary_capture_on=self.temporary_capture_on,
+            cost_state=self._cost_state,
+            next_send_estimate=self._next_send_estimate,
+            run_visible=run_visible,
+            run_copy=run_copy,
+            consequence=self._consequence,
+            rate_visible=rate_visible,
+            rate_copy=rate_copy,
+            config_unreadable=self._config_unreadable,
+            focus_mode=self._focus_mode,
+            pending_hooks=self._pending_hooks,
+            model_warning=self._model_warning,
+            auto_speak_enabled=auto_speak_enabled,
+            auto_speak_paused=auto_speak_paused,
+            hands_free_active=hands_free_active,
+            hands_free_starting=hands_free_starting,
+        )
+        self._folded_flags = tuple(
             StatusSegment(
-                name="estop",
-                label=CONSOLE_EMERGENCY_STOP_STRIP_LABEL,
-                visible=held,
-                actionable=False,
-                alert=True,
-            ),
+                name=slot.name,
+                label=slot.label,
+                visible=slot.visible,
+                actionable=slot.actionable,
+                dim=slot.dim,
+                alert=slot.alert,
+            )
+            for slot in result.folded_flags
+        )
+        return [
             StatusSegment(
-                name="estop-clear",
-                label=CONSOLE_EMERGENCY_STOP_CLEAR_LABEL,
-                visible=held,
-                alert=True,
-            ),
-            StatusSegment(
-                name="config-unreadable",
-                label=CONSOLE_CONFIG_UNREADABLE_STRIP_LABEL,
-                visible=self._config_unreadable,
-                actionable=False,
-                alert=True,
-            ),
-            self._temporary_segment(),
-            # TASK-2154.18 (FB-08): the run segment sits left-most so it
-            # stays visible when the strip scrolls horizontally.
-            self._run_segment(),
-            # TASK-35100: the settled rate badge rides with the transient
-            # cluster, in the slot the run segment vacates at terminal.
-            self._rate_segment(),
-            StatusSegment(name="provider", label=state.provider_label),
-            StatusSegment(name="model", label=state.model_label),
-            StatusSegment(name="system-prompt", label=state.system_prompt_label),
-            StatusSegment(name="assistant", label=state.assistant_label),
-            StatusSegment(
-                name="sources",
-                label=state.sources_label,
-                dim=not state.sources_active,
-                alert=state.sources_active,
-            ),
-            # TASK-2154.12 (TX-04): hidden entirely at a zero tool count --
-            # the old "Tools: not loaded" placeholder exposed a lazy-loading
-            # implementation detail (Console UX review 2026-08).
-            StatusSegment(
-                name="tools",
-                label=state.tools_label,
-                visible=state.tools_active,
-                dim=not state.tools_active,
-                alert=state.tools_active,
-            ),
-            StatusSegment(
-                name="approvals",
-                label=state.approvals_label,
-                dim=not state.approvals_active,
-                alert=state.approvals_active,
-            ),
-            self._scope_segment(),
-            # task-4 (PR3 cost ticker): last on the line, hidden entirely
-            # when there is no cost state (see ``_cost_chip_render``).
-            self._cost_segment(),
+                name=slot.name,
+                label=slot.label,
+                visible=slot.visible,
+                actionable=slot.actionable,
+                dim=slot.dim,
+                alert=slot.alert,
+            )
+            for slot in result.segments
         ]
-        # The cost segment keeps the chip era's width-aware label choice
-        # (compact under 120 columns, full above); anything still clipped
-        # at the edge is reachable through the strip's own scrolling --
-        # arrows, wheel, Shift+arrows -- which is first-class now.
-        return segments
 
     def _refresh_text(self) -> None:
         """Rebuild all segments from state and push them at the line."""
@@ -787,6 +863,15 @@ class ConsoleStatusChips(Horizontal):
         scroller = self._scroll_scroller()
         if scroller is None:
             return
+        measured = self._usable_width()
+        if measured != self._last_measured_width:
+            self._last_measured_width = measured
+            text_widget = self._status_text()
+            text_widget.set_segments(self._build_segments())
+            if self._arrow_retries > 0:
+                self._arrow_retries -= 1
+                self.call_after_refresh(self._apply_arrow_state)
+                return
         # Mount ordering race: the line can report scroll range 0 before its
         # first real layout even when it overflows. The line's own width is
         # the ground truth -- if it exceeds the viewport, one more deferred
@@ -846,6 +931,7 @@ class ConsoleStatusChips(Horizontal):
             # same fix the old collapse button carried.
             arrow.styles.line_pad = 0
         left_arrow.disabled = True  # the line starts at its left end
+        left_arrow.display = False
         right_arrow.display = False  # arrow state settles on the first sync
 
         chip_scroll = HorizontalScroll(id="console-status-chip-scroll")
@@ -1114,13 +1200,67 @@ class ConsoleStatusChips(Horizontal):
         self._cost_state = state
         self._refresh_text()
 
-    def on_resize(self, _event: events.Resize) -> None:
-        """Rebuild segments from the current state.
+    def on_mount(self) -> None:
+        """Re-evaluate 4-slot fit once initial rail/center geometry settles."""
+        self.call_after_refresh(self._sync_to_viewport_width)
 
-        Args:
-            _event: Textual resize notification; unused (segment labels
-                are width-independent; the line scrolls when it overflows).
-        """
+    def on_resize(self, _event: events.Resize) -> None:
+        """Rebuild 4-slot segments against the updated strip width."""
+        self._last_measured_width = self._usable_width()
+        self._refresh_text()
+
+    def sync_focus_mode(self, focus_mode: bool, *, pending_hooks: int = 0) -> None:
+        """Sync Focus mode state (pins Library and Hooks: N per ADR-071)."""
+        next_focus = bool(focus_mode)
+        next_hooks = max(0, int(pending_hooks or 0))
+        if (next_focus, next_hooks) == (self._focus_mode, self._pending_hooks):
+            return
+        self._focus_mode = next_focus
+        self._pending_hooks = next_hooks
+        self._refresh_text()
+
+    def sync_voice_flags(
+        self,
+        *,
+        auto_speak_enabled: bool = False,
+        auto_speak_paused: bool = False,
+        hands_free_active: bool = False,
+        hands_free_starting: bool = False,
+    ) -> None:
+        """Sync non-default voice status flags from composer voice state."""
+        next_voice = (
+            bool(auto_speak_enabled),
+            bool(auto_speak_enabled and auto_speak_paused),
+            bool(hands_free_active),
+            bool(hands_free_active and hands_free_starting),
+        )
+        if next_voice == self._voice_flags:
+            return
+        self._voice_flags = next_voice
+        self._refresh_text()
+
+    def sync_consequence(self, text: str) -> None:
+        """Sync composer inline consequence text shown in Slot 1 when idle."""
+        normalized = str(text or "")
+        if normalized == self._consequence:
+            return
+        self._consequence = normalized
+        self._refresh_text()
+
+    def sync_next_send_estimate(self, label: str) -> None:
+        """Sync keyboard-accessible Slot 3 next-send estimate (F-10)."""
+        normalized = str(label or "")
+        if normalized == self._next_send_estimate:
+            return
+        self._next_send_estimate = normalized
+        self._refresh_text()
+
+    def sync_model_warning(self, warning: bool) -> None:
+        """Sync ADR-095 persistence-failure warning marker on Slot 2."""
+        next_warning = bool(warning)
+        if next_warning == self._model_warning:
+            return
+        self._model_warning = next_warning
         self._refresh_text()
 
     def sync_config_unreadable(self, shown: bool) -> None:

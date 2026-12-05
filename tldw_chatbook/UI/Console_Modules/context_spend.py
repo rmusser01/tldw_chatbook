@@ -264,6 +264,7 @@ class ConsoleContextSpendController:
         self._console_cost_projection_tokens_cache = None
         self._last_console_context_control_state = None
         self._last_console_cost_state = None
+        self._last_next_send_chip_estimate = ""
         self._console_cost_cache_state = ConsoleCacheState.NONE
         self._console_cost_fp_revisions = {}
         self._console_cost_break_reasons = {}
@@ -1226,6 +1227,25 @@ class ConsoleContextSpendController:
             spend.console_rate_limit_line(provider_key),
         )
 
+    def _next_send_chip_estimate(self, cost_state: ConsoleCostState | None) -> str:
+        """Compute the cached keyboard-accessible Slot 3 next-send estimate without transcript projections."""
+        if cost_state is None:
+            return ""
+        send_price = getattr(self._screen, "_send_price", None)
+        helper = getattr(send_price, "chip_estimate_from_tokens", None)
+        if not callable(helper):
+            return ""
+        provider, model, _settings = self._active_console_provider_model_display()
+        context_state = self._last_console_context_control_state
+        req_tokens = getattr(context_state, "request_tokens", None) if context_state is not None else None
+        has_media = "media cost is not estimated" in (cost_state.tooltip or "").lower()
+        return helper(
+            provider=provider,
+            model=model,
+            input_tokens=req_tokens,
+            has_media=has_media,
+        )
+
     def _refresh_cost_chip(self) -> None:
         """Refresh the cost chip from freshly built state (task-5).
 
@@ -1238,8 +1258,13 @@ class ConsoleContextSpendController:
         EXPIRED with no other sync call in between still repaints.
         """
         cost_state = self._build_console_cost_state()
-        if cost_state != self._last_console_cost_state:
+        next_estimate = self._next_send_chip_estimate(cost_state)
+        if (
+            cost_state != self._last_console_cost_state
+            or next_estimate != getattr(self, "_last_next_send_chip_estimate", "")
+        ):
             self._last_console_cost_state = cost_state
+            self._last_next_send_chip_estimate = next_estimate
             try:
                 status_chips = self.query_one(
                     "#console-status-chips", ConsoleStatusChips
@@ -1248,6 +1273,7 @@ class ConsoleContextSpendController:
                 status_chips = None
             if status_chips is not None:
                 status_chips.sync_cost_state(cost_state)
+                status_chips.sync_next_send_estimate(next_estimate)
         if self._console_cost_cache_state == ConsoleCacheState.WARM:
             self._start_console_cost_ttl_timer()
         else:

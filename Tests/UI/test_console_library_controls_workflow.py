@@ -113,15 +113,25 @@ async def test_four_policy_states_render_exactly_and_open_independent_axes(
 
     async with app.run_test(size=(120, 35)) as pilot:
         await pilot.pause()
-        # TASK-35160 follow-up: the Library policy readout LEFT the status
-        # line (honestly: the four-state label is no longer rendered on the
-        # strip). Its exact-label contract lives on the control state -- the
-        # readout's renderer seam -- and the strip's former click route is
-        # the composer menu's "Library access..." entry, which opens the
-        # same two-axis editor the modal assertions below exercise.
+        # ADR-375 Task 8 (F-11 / ADR-079 / ADR-071): the persistent Library
+        # authority slot stays visible on #console-status-chips alongside the
+        # composer menu's "Library access..." entry.
         strip = app.query_one("#console-status-chips", ConsoleStatusChips)
         line = strip.query_one("#console-status-text", ConsoleStatusText)
-        assert "Library" not in str(line.render())
+        assert strip.segment_visible("library")
+        assert "Library:" in str(line.render())
+        expected_auto = (
+            "Auto on" if auto is ConsoleAutoRetrieve.AUTOMATIC else "Auto off"
+        )
+        expected_agent = (
+            "Agent allowed"
+            if assistant is ConsoleAssistantLibraryAccess.ALLOWED
+            else "Agent blocked"
+        )
+        assert (
+            strip.segment_text("library")
+            == f"Library: {expected_auto} · {expected_agent}"
+        )
         assert (
             ConsoleControlState.from_values(library_policy=snapshot).rag_label
             == label
@@ -294,6 +304,8 @@ async def test_a_sentence_typed_on_the_status_line_does_not_crash_the_console() 
     async with host.run_test(size=(160, 45)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-status-text")
+        console._session._apply_console_session_system_prompt("Be terse.")
+        await pilot.pause(0.1)
         line = _status_line(console)
         line.focus()
         await pilot.pause()
@@ -331,7 +343,7 @@ async def test_a_sentence_typed_on_the_status_line_does_not_crash_the_console() 
 #: an exclusive save worker: none of them pushes a screen, so they are not
 #: listed. Provider and Model open Switch model, whose opener has refused a
 #: covered Console since TASK-33008.3.
-_DIALOG_SEGMENTS = ("provider", "model", "system-prompt", "assistant", "scope", "cost")
+_DIALOG_SEGMENTS = ("model", "library", "system-prompt", "assistant", "scope", "cost")
 
 
 @pytest.mark.asyncio

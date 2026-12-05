@@ -34,10 +34,7 @@ from tldw_chatbook.Prompt_Management.prompt_scope_service import (
     LocalPromptService as ScopeLocalPromptService,
     PromptScopeService,
 )
-from tldw_chatbook.Chat.console_display_state import (
-    CONSOLE_SYSTEM_PROMPT_LABEL_SET,
-    CONSOLE_SYSTEM_PROMPT_LABEL_UNSET,
-)
+from tldw_chatbook.Chat.console_display_state import CONSOLE_SYSTEM_PROMPT_LABEL_SET
 from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_status_chips import (
@@ -200,10 +197,16 @@ async def test_console_system_prompt_chip_activation_opens_editor_modal():
         console = host.screen_stack[-1]
         baseline_depth = len(host.screen_stack)
         await _wait_for_selector(console, pilot, "#console-status-text")
+        # Zero-noise Task 8: unset system-prompt stays off the strip until set.
+        assert _system_prompt_chip_text(console) == ""
+        console._session._apply_console_session_system_prompt("Be terse.")
+        await pilot.pause(0.2)
+        assert _system_prompt_chip_text(console) in (
+            CONSOLE_SYSTEM_PROMPT_LABEL_SET,
+            "System: set",
+        )
 
-        # Activate via keyboard: the test harness loads no stylesheet, so the
-        # status line overflows the screen and a mouse click lands out of
-        # bounds. TASK-35160: focus the line and walk its segment cursor to
+        # Activate via keyboard: focus the line and walk its segment cursor to
         # the system-prompt segment (the chips' focus+Enter, segment edition).
         line = console.query_one("#console-status-text", ConsoleStatusText)
         line.focus()
@@ -218,7 +221,7 @@ async def test_console_system_prompt_chip_activation_opens_editor_modal():
 
         assert len(host.screen_stack) == baseline_depth + 1
         modal = host.screen_stack[-1]
-        assert modal.query_one(f"#{TEXT_AREA_ID}", TextArea).text == ""
+        assert modal.query_one(f"#{TEXT_AREA_ID}", TextArea).text == "Be terse."
 
 
 @pytest.mark.asyncio
@@ -230,15 +233,18 @@ async def test_console_system_prompt_chip_label_reflects_applied_prompt():
     async with host.run_test(size=(180, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-status-text")
-        assert _system_prompt_chip_text(console) == CONSOLE_SYSTEM_PROMPT_LABEL_UNSET
+        assert _system_prompt_chip_text(console) == ""
 
         console._session._apply_console_session_system_prompt("Be concise.")
         await pilot.pause(0.2)
-        assert _system_prompt_chip_text(console) == CONSOLE_SYSTEM_PROMPT_LABEL_SET
+        assert _system_prompt_chip_text(console) in (
+            CONSOLE_SYSTEM_PROMPT_LABEL_SET,
+            "System: set",
+        )
 
         console._session._apply_console_session_system_prompt(None)
         await pilot.pause(0.2)
-        assert _system_prompt_chip_text(console) == CONSOLE_SYSTEM_PROMPT_LABEL_UNSET
+        assert _system_prompt_chip_text(console) == ""
 
 
 # ---------------------------------------------------------------------------

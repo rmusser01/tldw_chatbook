@@ -19,8 +19,8 @@ def test_collapsed_composer_footer_variant_retired_and_focus_mode_keeps_send() -
 
     assert not hasattr(chat_screen, "CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED")
     base = _labels(chat_screen.CONSOLE_WORKBENCH_SHORTCUTS)
-    assert base["Enter"] == "send / queue"
-    assert base["F6"] == "next pane"
+    assert base["Enter"] == "send"
+    assert base["F6"] == "pane"
 
 
 def test_non_composer_variants_drop_send_hint_and_name_way_back() -> None:
@@ -36,7 +36,7 @@ def test_non_composer_variants_drop_send_hint_and_name_way_back() -> None:
         CONSOLE_WORKBENCH_SHORTCUTS_COVERED,
         CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL,
     ):
-        assert _labels(variant).get("Enter") != "send / queue"
+        assert _labels(variant).get("Enter") not in {"send", "send / queue"}
 
     assert _labels(CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED)["Enter"] == "continue setup"
     assert _labels(CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL)["Ctrl+]"] == "release input"

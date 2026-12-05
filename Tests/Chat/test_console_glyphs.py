@@ -192,6 +192,7 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
     from textual.widgets import Button, Static
 
     from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
+    from tldw_chatbook.Chat.console_cost_tracker import ConsoleCostState
     from tldw_chatbook.Chat.console_display_state import (
         CONSOLE_EMERGENCY_STOP_SEND_REASON,
         QUEUE_REASON_FULL,
@@ -550,3 +551,44 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         )
         assert " - " in rendered_line
         assert rendered_line.isascii(), rendered_line
+
+        # ADR-375 Task 8: updated placeholder and 4-slot status + +N v overflow in ASCII.
+        composer.load_draft("")
+        await pilot.pause()
+        placeholder_plain = composer._draft_renderable("", focused=False).plain
+        assert (
+            placeholder_plain == "Ask, / commands, ! shell, or Ctrl+J newline..."
+        ), placeholder_plain
+        assert placeholder_plain.isascii()
+
+        chips.sync_cost_state(
+            ConsoleCostState(
+                label="Context 4% · Current $0.00 · On next send ~+$0.01",
+                compact_label="Ctx 4% · Now $0.00 · Next ~+$0.01",
+                tooltip="cost",
+                alert=False,
+                cold=False,
+            )
+        )
+        chips.sync_next_send_estimate("~$0.01")
+        chips.sync_state(
+            ConsoleControlState.from_values(
+                provider="anthropic",
+                model="claude-3-haiku",
+                character="Guide",
+                staged_source_count=2,
+                tool_count=4,
+                system_prompt_set=True,
+                approval_count=1,
+            )
+        )
+        chips.sync_run_chip(True, "Streaming…")
+        await pilot.resize_terminal(60, 20)
+        await pilot.pause()
+        ascii_strip = chips.rendered_plain_text()
+        assert ascii_strip.isascii(), ascii_strip
+        assert "Run: Streaming..." in ascii_strip
+        assert "[~] Temp" in ascii_strip
+        assert "[!]" in ascii_strip
+        assert "Library:" in ascii_strip
+        assert " v" in ascii_strip or "+" in ascii_strip

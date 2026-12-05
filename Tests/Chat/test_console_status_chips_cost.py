@@ -10,7 +10,6 @@ token-legally); the cold FACT stays on the cost state (tooltip/breakdown).
 """
 
 import pytest
-from rich.cells import cell_len
 from textual import on
 from textual.app import App, ComposeResult
 
@@ -102,7 +101,8 @@ async def test_cost_segment_is_composed_last():
     app = _ChipsApp(_control_state(), cost_state=_cost_state())
     async with app.run_test(size=(200, 6)) as pilot:
         await pilot.pause()
-        assert _visible_names(app)[-1] == "cost"
+        names = _visible_names(app)
+        assert names.index("model") < names.index("cost") < names.index("library")
 
 
 @pytest.mark.asyncio

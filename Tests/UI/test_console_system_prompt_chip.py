@@ -62,18 +62,22 @@ def _segment_start(app: StatusChipsHarness, name: str) -> int:
 
 @pytest.mark.asyncio
 async def test_system_prompt_segment_mounted_between_model_and_assistant():
-    app = StatusChipsHarness(ConsoleControlState.from_values())
-    async with app.run_test():
+    app = StatusChipsHarness(
+        ConsoleControlState.from_values(
+            system_prompt_set=True, character="Research"
+        )
+    )
+    async with app.run_test(size=(200, 10)):
         names = [name for name, _s, _e in _line(app).segment_spans]
-        model_index = names.index("model")
+        assert "library" in names
+        sys_index = names.index("system-prompt")
         assistant_index = names.index("assistant")
-        assert names.index("system-prompt") == model_index + 1
-        assert assistant_index == model_index + 2
+        assert names.index("library") < sys_index < assistant_index
 
 
 @pytest.mark.asyncio
 async def test_system_prompt_segment_click_posts_open_requested():
-    app = StatusChipsHarness(ConsoleControlState.from_values())
+    app = StatusChipsHarness(ConsoleControlState.from_values(system_prompt_set=True))
     async with app.run_test(size=(220, 40)) as pilot:
         await pilot.pause()
         await pilot.click(
@@ -86,8 +90,8 @@ async def test_system_prompt_segment_click_posts_open_requested():
 
 @pytest.mark.asyncio
 async def test_system_prompt_segment_keyboard_activation_posts_open_requested():
-    app = StatusChipsHarness(ConsoleControlState.from_values())
-    async with app.run_test() as pilot:
+    app = StatusChipsHarness(ConsoleControlState.from_values(system_prompt_set=True))
+    async with app.run_test(size=(180, 10)) as pilot:
         await pilot.pause()
         # Keyboard parity: focus the line, walk the cursor right until it
         # reaches the system-prompt segment, activate.
@@ -106,9 +110,11 @@ async def test_system_prompt_segment_keyboard_activation_posts_open_requested():
 @pytest.mark.asyncio
 async def test_sync_state_updates_system_prompt_segment_label():
     app = StatusChipsHarness(ConsoleControlState.from_values())
-    async with app.run_test():
+    async with app.run_test(size=(160, 10)):
         strip = app.query_one(ConsoleStatusChips)
-        assert CONSOLE_SYSTEM_PROMPT_LABEL_UNSET in _line_text(app)
+        # ADR-375 Task 8 zero-noise: unset system prompt is omitted.
+        assert CONSOLE_SYSTEM_PROMPT_LABEL_UNSET not in _line_text(app)
+        assert strip.segment_text("system-prompt") == ""
 
         strip.sync_state(ConsoleControlState.from_values(system_prompt_set=True))
 

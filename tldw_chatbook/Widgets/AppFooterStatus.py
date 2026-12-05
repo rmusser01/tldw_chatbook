@@ -560,21 +560,48 @@ class AppFooterStatus(Widget):
             available_actions = tuple(
                 action for action in self._context_actions if action.available
             )
-            for count in range(len(available_actions) - 1, 0, -1):
-                prefix = available_actions[:count]
-                prefix_text = self._render_actions(prefix)
-                prefix_globals = self._remaining_global_text(
-                    self._GLOBAL_HINT_ITEMS_COMPACT,
-                    prefix,
-                )
-                steps.append(
-                    (
-                        self._combine(prefix_text, prefix_globals),
-                        False,
-                        False,
-                        False,
+            pin_trailing_f1 = (
+                len(available_actions) > 1
+                and available_actions[-1].key.lower() == "f1"
+            )
+            if pin_trailing_f1:
+                middle_actions = available_actions[:-1]
+                pinned_tail = (available_actions[-1],)
+                for count in range(len(middle_actions) - 1, 0, -1):
+                    prefix = (*middle_actions[:count], *pinned_tail)
+                    prefix_text = self._render_actions(prefix)
+                    for global_items in (
+                        self._GLOBAL_HINT_ITEMS_COMPACT,
+                        self._GLOBAL_HINT_ITEMS_MIN,
+                    ):
+                        prefix_globals = self._remaining_global_text(
+                            global_items,
+                            prefix,
+                        )
+                        steps.append(
+                            (
+                                self._combine(prefix_text, prefix_globals),
+                                False,
+                                False,
+                                False,
+                            )
+                        )
+            else:
+                for count in range(len(available_actions) - 1, 0, -1):
+                    prefix = available_actions[:count]
+                    prefix_text = self._render_actions(prefix)
+                    prefix_globals = self._remaining_global_text(
+                        self._GLOBAL_HINT_ITEMS_COMPACT,
+                        prefix,
                     )
-                )
+                    steps.append(
+                        (
+                            self._combine(prefix_text, prefix_globals),
+                            False,
+                            False,
+                            False,
+                        )
+                    )
             steps.extend(
                 (
                     (ellipsis, False, False, False),

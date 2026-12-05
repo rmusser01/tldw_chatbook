@@ -901,7 +901,12 @@ def sync_console_deck_tray(
     screen._console_deck_tray_active_item_id = state.active_item_id
     screen._console_deck_tray_top_priority = state.top_priority
     screen._console_deck_tray_expanded = state.expanded
+    was_displayed = bool(tray.display)
     tray.sync_state(state)
+    if bool(tray.display) != was_displayed:
+        reg = getattr(screen, "_register_console_footer_shortcuts", None)
+        if callable(reg):
+            reg()
     return state
 
 

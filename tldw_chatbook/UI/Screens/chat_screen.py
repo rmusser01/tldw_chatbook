@@ -101,9 +101,18 @@ from ..Console_Modules.frame import (
 from ..Console_Modules.status_row import (
     STATUS_CHIPS_POSITION_ABOVE,
     apply_status_chips_position,
+    persistent_authority_text as _status_persistent_authority_text,
     resolve_status_chips_position,
     sync_temporary_segment,
     temporary_segment_state,
+)
+from ..Console_Modules import footer_shortcuts
+from ..Console_Modules.footer_shortcuts import (
+    CONSOLE_WORKBENCH_SHORTCUTS as CONSOLE_WORKBENCH_SHORTCUTS,
+    CONSOLE_WORKBENCH_SHORTCUTS_COVERED as CONSOLE_WORKBENCH_SHORTCUTS_COVERED,
+    CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED as CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED,
+    CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE as CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE,
+    CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL as CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL,
 )
 
 # The Console controller classes themselves are deliberately NOT imported
@@ -154,7 +163,6 @@ from ..Console_Modules.left_rail import (
     CONSOLE_RETRY_DEFAULT_SAVE_ID,
     CONSOLE_RETRY_GENERATION_SETTINGS_ID,
     ConsoleLeftRail,
-    rail_focus_shortcuts,
 )
 from ..Console_Modules.workspace import (
     CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS as CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS,  # noqa: PLC0414 -- retain the original module export.
@@ -555,6 +563,7 @@ from ...Widgets.Console import (
     ConsoleSessionSurface,
     ConsoleSetupModal,
     ConsoleStagedContextTray,
+    ConsoleStatusOverflowPopover,
     ConsoleStopPopover,
     ConsoleTranscript,
     ConsoleVoicePopover,
@@ -650,6 +659,8 @@ from ...Widgets.Console.console_status_chips import (
     ConsoleAssistantChip,
     ConsoleCostChip,
     ConsoleEmergencyStopChip,
+    ConsoleFlagsOverflowChip,
+    ConsoleLibraryChip,
     ConsoleRunChip,
     ConsoleScopeChip,
     ConsoleSourcesChip,
@@ -657,6 +668,7 @@ from ...Widgets.Console.console_status_chips import (
     ConsoleSystemPromptChip,
     ConsoleTemporaryChip,
     ConsoleToolsChip,
+    ConsoleVoiceFlagChip,
 )
 from ...Widgets.Console.console_retrieval_scope_row import (
     ROW_ID as CONSOLE_RETRIEVAL_SCOPE_ROW_ID,
@@ -1041,82 +1053,10 @@ def _consume_console_roleplay_repair_for_current_screen(
         consume()
 
 
-CONSOLE_WORKBENCH_SHORTCUTS = (
-    ("F6", "next pane"),
-    ("F1", "help"),
-    ("Alt+M", "switch model"),  # TASK-33004.7: mockup (a)'s order
-    ("Ctrl+O", "chat settings"),
-    ("Ctrl+K", "switch session"),
-    ("Ctrl+T", "new tab"),
-    # TASK-24604: the rail's own accelerator has to be advertised here or it
-    # is only discoverable by reading the source. This is the footer/F1
-    # vocabulary the Console teaches from.
-    ("Alt+I", "inspect"),
-    # task-32277: same reasoning as Alt+I directly above -- the approval
-    # card had no key binding at all before this, so its accelerator is
-    # only discoverable if the footer teaches it.
-    ("Alt+A", "approval"),
-    ("Alt+C", "context rail"),
-    ("Ctrl+P", "palette"),
-    ("Enter", "send / queue"),  # Enter/Shift+F6 last: 211x44 keeps Alt+I/A/C
-    ("Shift+F6", "previous pane"),
-)
-
-#: TASK-24703: `AppFooterStatus` degrades by keeping a PREFIX of the hint
-#: list, so a hint near the end is the first thing dropped as width falls.
-#: `("Alt+I", "inspect")` sat 9th of 11 and vanished at exactly 80 columns --
-#: the width where the rail's edge handle is also hidden, making Alt+I the
-#: ONLY route in. Below the single-pane threshold it is therefore promoted to
-#: the front instead of merely being present, the same treatment the focus
-#: toggle already gets for the same reason.
-CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE = (
-    ("Alt+I", "inspect"),
-    ("Alt+C", "context rail"),
-    *(
-        pair
-        for pair in CONSOLE_WORKBENCH_SHORTCUTS
-        if pair[0] not in ("Alt+I", "Alt+C")
-    ),
-)
-
-#: TASK-2154.8 (FR-06): while the first-run setup modal locks the composer,
-#: advertising "Enter send" is a lie -- Enter activates the focused setup-card
-#: action instead. The blocked variant hides the send hint and names the real
-#: action. `_register_console_footer_shortcuts` swaps between the two.
-#: Capture finding 3 (ADR-299 rule 5): every other workbench key returns at
-#: once, or only puts focus back on the card, while the card blocks (Alt+M
-#: and Ctrl+O included, R10), so the blocked footer names only F1 and Ctrl+P.
-#: F6 is listed as unavailable so the app-wide cluster leaves it out too.
-CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED = (
-    ("Enter", "continue setup"),  # the real action leads, as collapsed's Esc does
-    *(pair for pair in CONSOLE_WORKBENCH_SHORTCUTS if pair[0] in ("F1", "Ctrl+P")),
-    ("F6", "next pane", False),
-)
-
-#: Capture fix 3 finding 3 (02b): a dialog over the Console (Switch model, over
-#: the card or not) takes Enter, the Console's own keys do not reach it, and
-#: every app key but Ctrl+P and Ctrl+Q is inert under a modal (measured: F1, F6
-#: and Ctrl+Shift+F do nothing there), so while one covers the Console the
-#: footer names only the palette beside the app's Ctrl+Q.
-CONSOLE_WORKBENCH_SHORTCUTS_COVERED = (
-    ("Ctrl+P", "palette"),
-    ("F1", "help", False),
-    ("F6", "next pane", False),
-)
-
-#: TASK-33622.5: the Terminal owns the center;
-#: a focused viewport forwards every key to the shell but F1/F6/Ctrl+P/Ctrl+Q.
-CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL = (
-    ("Ctrl+]", "release input"),
-    ("F6", "next pane"),
-    ("F1", "help"),
-    ("Ctrl+P", "palette"),
-    ("Shift+F6", "previous pane"),
-)
-
 #: TASK-362: the full Console keyboard vocabulary for the F1 help panel, grouped
-#: by surface. The flat CONSOLE_WORKBENCH_SHORTCUTS above stays the compact
-#: footer set; the transcript j/k/c/e/r keys, F2, Shift+Enter and Alt+M were
+#: by surface. The flat CONSOLE_WORKBENCH_SHORTCUTS re-exported from
+#: `UI.Console_Modules.footer_shortcuts` stays the compatibility vocabulary;
+#: the transcript j/k/c/e/r keys, F2, Shift+Enter and Alt+M were
 #: previously undiscoverable anywhere in the app.
 CONSOLE_WORKBENCH_SHORTCUT_GROUPS = (
     (
@@ -4721,32 +4661,7 @@ class ChatScreen(BaseAppScreen):
             return
         self._focus_console_workbench_target(target_id)
 
-    def _console_footer_is_single_pane(self) -> bool:
-        """Return whether the shell is below the single-pane threshold.
-
-        TASK-24703. Compares columns directly rather than building a rail
-        state: `single_pane` is a pure width comparison in
-        `build_console_rail_state` (`available_columns < CONSOLE_SINGLE_PANE_
-        COLUMNS`), while `_current_console_rail_state` builds an inspector
-        snapshot on the way. The first version of this helper called that,
-        which made footer registration build a SECOND inspector state on
-        every sync -- caught by
-        `test_control_sync_shares_one_inspector_snapshot_with_both_consumers`,
-        whose whole job is that one snapshot is shared.
-
-        Used only to decide hint ORDER, so it never raises: a footer
-        registration is not worth an exception, and an unresolvable width
-        means "not single pane", i.e. the normal ordering.
-        """
-
-        try:
-            available_columns = self._console_rail_available_columns()
-        except Exception:  # noqa: BLE001 - ordering hint only, never fatal
-            return False
-        return (
-            available_columns is not None
-            and available_columns < CONSOLE_SINGLE_PANE_COLUMNS
-        )
+    _console_footer_is_single_pane = footer_shortcuts.console_footer_is_single_pane
 
     def _console_workbench_density(self) -> str:
         """Return the supported Console Workbench density from app config."""
@@ -4888,107 +4803,35 @@ class ChatScreen(BaseAppScreen):
         if target is not None:
             self._focus_console_workbench_target(target)
 
-    def _register_console_footer_shortcuts(self) -> None:
-        """Register Console Workbench shortcuts with this screen's own footer.
-
-        Routed through BaseAppScreen's persisting registration so the hints
-        survive any screen-level recompose, which replaces the footer widget.
-        (TASK-259: `_stage_console_library_rag_launch` no longer recomposes
-        the screen, but the fallback path and future recompose sources keep
-        this persisting registration load-bearing.)
-
-        TASK-2154.8 (FR-06): while the setup modal locks the composer, the
-        blocked variant is registered instead -- the "Enter send" hint is
-        replaced by "Enter continue setup", which is what Enter actually does
-        with focus on the setup card's primary action.
-        """
-        if self._console_covered_by_dialog():
-            self.register_footer_shortcuts(
-                source="console", shortcuts=CONSOLE_WORKBENCH_SHORTCUTS_COVERED
-            )
-            return
-        if self._console_setup_modal_blocking():
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED
-        elif self._console_terminal_open:  # TASK-33622.5: no chat send here
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL
-        elif self._console_footer_is_single_pane():
-            # TASK-24703: below the single-pane threshold the rail's edge
-            # handle is hidden, so Alt+I is the only route in -- and it is
-            # exactly the width where the footer's prefix-keeping degradation
-            # was dropping that hint. Promote it rather than merely keep it.
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE
-        else:
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS
-        # task-18812 / ADR-299: advertise the focus toggle in the footer —
-        # the only exit affordance visible in focus mode (no nav bar). The
-        # label names the action the key will perform, per the truthfulness
-        # rule. PREPENDED, not appended: AppFooterStatus's degradation drops
-        # hints from the END of the context when width runs out, and the
-        # Console context is already at that budget at common widths — an
-        # appended focus hint never rendered (caught in live verification
-        # at 160 cols: 153-cell context vs 152 available).
-        focus_label = (
-            "exit focus"
-            if bool(getattr(self.app_instance, "focus_mode", False))
-            else "focus"
-        )
-        shortcuts = (("Ctrl+Shift+F", focus_label), *shortcuts)
-        if self._console_inspector_active():
-            shortcuts = (("n/p", "Sections"), *shortcuts)
-        if self._console_rail_focus_active():  # TASK-32322: the rail's exits
-            home = "terminal" if self._console_terminal_open else "composer"
-            shortcuts = rail_focus_shortcuts(shortcuts, home=home)
-        shortcuts = run_controls.with_transcript_keys(self, shortcuts)  # 33622.4
-        shortcuts = run_controls.with_stop_shortcut(self, shortcuts)
-        self.register_footer_shortcuts(source="console", shortcuts=shortcuts)
-
-    def _console_covered_by_dialog(self) -> bool:
-        """Return whether a modal screen sits above this one in the stack."""
-        stack = self.app.screen_stack
-        return self in stack[:-1] and stack[-1].is_modal
-
-    def _console_rail_focus_active(self) -> bool:
-        """Return whether live focus is inside either mounted rail (TASK-32322)."""
-
-        try:
-            focused = self.app.focused
-        except ScreenStackError:
-            # A late setup refresh can rebuild hints after the last screen pops.
-            return False
-        if not isinstance(focused, Widget):
-            return False
-        for rail_id in ("console-left-rail", "console-right-rail"):
-            try:
-                rail = self.query_one(f"#{rail_id}")
-            except (NoMatches, QueryError):
-                continue
-            if focused is rail or rail in focused.ancestors:
-                return True
-        return False
-
-    def _console_inspector_active(self) -> bool:
-        """Return whether live focus is the Inspector rail or a descendant."""
-
-        try:
-            rail = self.query_one("#console-right-rail", ConsoleInspectorRail)
-        except (NoMatches, QueryError):
-            return False
-        try:
-            focused = self.app.focused
-        except ScreenStackError:
-            return False
-        return isinstance(focused, Widget) and rail.inspector_active(focused)
+    _register_console_footer_shortcuts = footer_shortcuts.register_console_footer_shortcuts
+    _console_covered_by_dialog = footer_shortcuts.console_covered_by_dialog
+    _console_rail_focus_active = footer_shortcuts.console_rail_focus_active
+    _console_inspector_active = footer_shortcuts.console_inspector_active
+    rendered_footer_text = footer_shortcuts.rendered_footer_text
+    persistent_authority_text = _status_persistent_authority_text
 
     def _apply_focus_chrome(self) -> None:
         """Mirror the app-level focus_mode flag onto this screen (task-18812).
 
         Idempotent: sets/removes the ``-focus`` class that suppresses the
-        nav bar and workbench header (CSS: _agentic_terminal.tcss), and
+        nav bar and workbench header (CSS: _agentic_terminal.tcss),
+        pins Library and pending Hooks on the status strip (ADR-071), and
         refreshes the footer hints so the focus toggle's label tracks the
         target state.
         """
         focused = bool(getattr(self.app_instance, "focus_mode", False))
         self.set_class(focused, "-focus")
+        pending_hooks = getattr(
+            getattr(self, "_console_hook_review_snapshot", None),
+            "pending_count",
+            0,
+        )
+        try:
+            chips = self.query_one("#console-status-chips", ConsoleStatusChips)
+        except QueryError:
+            pass
+        else:
+            chips.sync_focus_mode(focused, pending_hooks=pending_hooks)
         self._register_console_footer_shortcuts()
 
     async def action_open_console_session_switcher(
@@ -5726,11 +5569,20 @@ class ChatScreen(BaseAppScreen):
             if session_id is not None
             else None
         )
+        failures = (
+            session.settings_persistence_failures if session is not None else {}
+        )
+        try:
+            status_chips = self.query_one("#console-status-chips", ConsoleStatusChips)
+        except (NoMatches, QueryError):
+            pass
+        else:
+            status_chips.sync_model_warning(
+                ConsoleSettingsComponent.GENERATION_SETTINGS in failures
+            )
         rail.sync_model_recovery(
             session_id=session_id,
-            failures=(
-                session.settings_persistence_failures if session is not None else {}
-            ),
+            failures=failures,
             default_state=self._console_default_durability_state(),
         )
 
@@ -10849,6 +10701,38 @@ class ChatScreen(BaseAppScreen):
         event.stop()
         self._context_spend._open_console_cost_breakdown()
 
+    @on(ConsoleLibraryChip.OpenRequested)
+    def _console_library_chip_activated(
+        self, event: ConsoleLibraryChip.OpenRequested
+    ) -> None:
+        """Open the Library access policy dialog from the persistent Library slot."""
+        event.stop()
+        self._library_policy.open_access()
+
+    @on(ConsoleFlagsOverflowChip.OpenRequested)
+    def _console_flags_overflow_activated(
+        self, event: ConsoleFlagsOverflowChip.OpenRequested
+    ) -> None:
+        """Open ``#console-status-overflow-popover`` for folded Slot 4 flags."""
+        event.stop()
+        action_popovers.toggle_status_overflow_popover(self)
+
+    @on(ConsoleVoiceFlagChip.OpenRequested)
+    def _console_voice_flag_activated(
+        self, event: ConsoleVoiceFlagChip.OpenRequested
+    ) -> None:
+        """Open ``#console-voice-popover`` from a visible voice status flag."""
+        event.stop()
+        action_popovers.toggle_voice_popover(self)
+
+    @on(ConsoleStatusOverflowPopover.FlagSelected)
+    def _console_overflow_flag_selected(
+        self, event: ConsoleStatusOverflowPopover.FlagSelected
+    ) -> None:
+        """Dispatch the chosen folded Slot 4 flag's real destination action."""
+        event.stop()
+        action_popovers.handle_overflow_flag_selected(self, event.segment_name)
+
     def _push_console_inspector(
         self,
         *,
@@ -14950,6 +14834,15 @@ class ChatScreen(BaseAppScreen):
                 ephemeral=temporary,
                 temporary_capture_on=temporary_capture_on,
                 cost_state=initial_cost_state,
+                next_send_estimate=self._context_spend._next_send_chip_estimate(
+                    initial_cost_state
+                ),
+                focus_mode=bool(getattr(self.app_instance, "focus_mode", False)),
+                pending_hooks=getattr(
+                    getattr(self, "_console_hook_review_snapshot", None),
+                    "pending_count",
+                    0,
+                ),
                 # FB-08 (TASK-2154.18): same first-frame precedent for the
                 # run chip -- returning to Console while a background run
                 # is still active must show it before the next sync tick.
@@ -15005,6 +14898,7 @@ class ChatScreen(BaseAppScreen):
             yield ConsoleCommandPopup()
             yield ConsoleStopPopover(id="console-stop-popover")
             yield ConsoleVoicePopover(id="console-voice-popover")
+            yield ConsoleStatusOverflowPopover(id="console-status-overflow-popover")
             # Console-scoped first-run blocker. Sits on a dedicated overlay
             # layer over the whole Console shell so the workbench (rail,
             # transcript, tabs, composer) is covered/inert while setup is
@@ -18302,6 +18196,13 @@ class ChatScreen(BaseAppScreen):
         try:
             self.query_one("#console-control-hooks", Button).set_class(
                 snapshot.pending_count > 0, "hooks-attention"
+            )
+        except QueryError:
+            pass
+        try:
+            self.query_one("#console-status-chips", ConsoleStatusChips).sync_focus_mode(
+                bool(getattr(self.app_instance, "focus_mode", False)),
+                pending_hooks=snapshot.pending_count,
             )
         except QueryError:
             pass
@@ -22968,12 +22869,16 @@ class ChatScreen(BaseAppScreen):
         """Push native Console task-resume state into its task cards."""
         try:
             task_cards = self.query_one("#console-task-surface", ChatTaskCards)
-            return task_cards.sync_state(
+            changed = task_cards.sync_state(
                 self._task_resume_state,
                 operation_rows=self._watchlists_operation_rows,
             )
         except QueryError:
             return False
+        if changed and getattr(self, "is_mounted", False):
+            self._sync_console_control_bar()
+            self._register_console_footer_shortcuts()
+        return changed
 
     def _follow_console_watchlists_operations(
         self, operation_ids: tuple[str, ...]

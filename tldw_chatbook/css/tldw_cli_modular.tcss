@@ -10963,6 +10963,7 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .console-action-popover { position: relative; overlay: screen; display: none; height: auto; border: round $ds-control-edge; background: $ds-surface-panel; color: $ds-text-primary; padding: $ds-space-0 $ds-space-1; }
 #console-stop-popover { width: $ds-size-30; }
 #console-voice-popover { width: $ds-size-44; }
+#console-status-overflow-popover { width: $ds-size-36; }
 .console-action-popover-item { width: $ds-width-full; min-width: $ds-size-0; height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0 $ds-space-1; text-align: left; content-align: left middle; background: transparent; color: $ds-text-primary; }
 .console-action-popover-item:hover { border: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: $ds-text-strong; }
 .console-action-popover-item:focus,

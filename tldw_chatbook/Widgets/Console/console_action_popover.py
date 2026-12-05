@@ -381,3 +381,63 @@ class ConsoleVoicePopover(ConsoleActionPopover):
         desired = not self.hands_free_active
         self.dismiss(restore_focus=True)
         self.post_message(ConsoleHandsFreeToggleRequested(desired))
+
+
+class ConsoleStatusOverflowPopover(ConsoleActionPopover):
+    """Anchored popover opened by Slot 4 ``+N ▾`` status flags overflow."""
+
+    POPOVER_WIDTH = 36
+
+    class FlagSelected(Message):
+        """User chose a folded Slot 4 flag from `#console-status-overflow-popover`."""
+
+        def __init__(self, segment_name: str) -> None:
+            super().__init__()
+            self.segment_name = segment_name
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("id", "console-status-overflow-popover")
+        super().__init__(**kwargs)
+        self._flags: tuple[tuple[str, str], ...] = ()
+
+    def compose(self) -> ComposeResult:
+        for name, label in self._flags:
+            yield self._build_flag_button(name, label)
+
+    @staticmethod
+    def _build_flag_button(name: str, label: str) -> Button:
+        return Button(
+            label,
+            id=f"console-overflow-flag-{name}",
+            classes="console-action-popover-item",
+            compact=True,
+        )
+
+    def sync_flags(self, flags: Any) -> None:
+        """Rebuild popover buttons when the folded Slot 4 flags change."""
+        normalized = tuple(
+            (str(name), str(label))
+            for name, label in (flags or ())
+            if str(name) and str(label)
+        )
+        if normalized == self._flags:
+            return
+        self._flags = normalized
+        if not self.is_mounted:
+            return
+        self.remove_children()
+        if self._flags:
+            self.mount_all(
+                [self._build_flag_button(name, label) for name, label in self._flags]
+            )
+
+    @on(Button.Pressed, ".console-action-popover-item")
+    def _handle_flag_pressed(self, event: Button.Pressed) -> None:
+        btn_id = str(getattr(event.button, "id", "") or "")
+        prefix = "console-overflow-flag-"
+        if not btn_id.startswith(prefix):
+            return
+        event.stop()
+        segment_name = btn_id[len(prefix) :]
+        self.dismiss(restore_focus=True)
+        self.post_message(self.FlagSelected(segment_name))

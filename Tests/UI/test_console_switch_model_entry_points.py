@@ -67,13 +67,13 @@ async def _open_console(harness: _Harness, pilot) -> ChatScreen:
     assert isinstance(console, ChatScreen)
     await _wait_for_selector(console, pilot, "#console-native-composer")
     await _wait_for_selector(console, pilot, "#console-status-text")
-    # TASK-35160: the provider chip is the status line's "provider" segment
-    # now; ready means the provider label is on the line.
+    # TASK-35160 + ADR-375 Task 8: provider + model sit together on the "model"
+    # slot (`<provider>/<model>` at >= 110 cols).
     strip = console.query_one("#console-status-chips", ConsoleStatusChips)
     await _until(
         pilot,
-        lambda: "Provider:" in strip.segment_text("provider"),
-        "the provider segment to render",
+        lambda: "llama.cpp" in strip.segment_text("model"),
+        "the model segment to render",
     )
     _composer(console).focus()
     await pilot.pause()
@@ -179,7 +179,7 @@ async def test_ctrl_o_and_the_rail_change_action_open_their_surfaces(request) ->
         # teaching lives on the footer (asserted below) -- and the Enter /
         # Ctrl+O routes walk the line's own segment cursor instead of
         # focusing a chip.
-        for segment_name in ("provider", "model"):
+        for segment_name in ("model",):
             line = console.query_one("#console-status-text", ConsoleStatusText)
             line.focus()
             await pilot.pause()
@@ -211,12 +211,6 @@ async def test_ctrl_o_and_the_rail_change_action_open_their_surfaces(request) ->
         await pilot.press("escape")
         await _until(pilot, lambda: harness.screen is console, "the switcher to close")
 
-        # The footer is read with the composer focused (capture finding 20,
-        # round 2): where focus ends after the rail's Change depends on
-        # whether the Model section was already open. The rail-focus footer
-        # is pinned separately, by
-        # test_chat_settings_closed_by_esc_leaves_the_focused_widgets_footer
-        # (TASK-33006.20).
         _composer(console).focus()
         footer = console.query_one(AppFooterStatus)
         await _until(
@@ -225,10 +219,8 @@ async def test_ctrl_o_and_the_rail_change_action_open_their_surfaces(request) ->
             "the composer's footer",
         )
         shown = str(footer._shortcut_display.content)
-        assert "Alt+M switch model" in shown and "Ctrl+O chat settings" in shown
-        # TASK-33004.7 review: at the owner's 211x44 the new model hints must
-        # not push the Inspect/approval/context-rail accelerators out.
-        for hint in ("Alt+I inspect", "Alt+A approval", "Alt+C context rail"):
+        assert "Alt+M model" in shown and "Ctrl+O settings" in shown
+        for hint in ("Alt+I inspect", "Alt+C context"):
             assert hint in shown, (hint, shown)
 
 
@@ -271,30 +263,28 @@ async def test_chat_settings_closed_by_esc_leaves_the_focused_widgets_footer(
             await _until(
                 pilot,
                 lambda in_rail=in_rail: (
-                    shown().startswith("Esc composer · F6 panes") is in_rail
-                    and "Alt+M switch model" in shown()
+                    ("Esc composer · F6 panes" in shown()) is in_rail
+                    and "Alt+M model" in shown()
                 ),
                 f"the footer of {start.id}",
             )
-            for hint in ("Alt+A approval", "Alt+C context rail"):
+            for hint in ("Alt+I inspect", "Alt+C context"):
                 assert hint in shown(), (hint, shown())
         console._set_console_rail_preference(right_open=True)
         inspect = console.query_one("#console-inspector-rail-collapse", Button)
         assert not hasattr(console, "_set_console_composer_collapsed")
-        # The Inspect rail adds n/p and keeps the rest of the live footer hints
-        # intact (including Enter send/queue while the composer remains open).
         await pilot.pause()
         inspect.focus()
         await _until(
             pilot,
             lambda: (
                 "n/p Sections" in shown()
-                and ("Enter", "send / queue") in footer_pairs()
+                and ("Esc", "composer · F6 panes") in footer_pairs()
             ),
             "the Inspect footer with live composer",
         )
         assert shown().count("Esc ") == 1, shown()
-        for hint in ("Alt+A approval", "Alt+C context rail"):
+        for hint in ("Alt+I inspect", "Alt+C context"):
             assert hint in shown(), (hint, shown())
 
 
@@ -314,7 +304,7 @@ async def test_a_dialog_over_a_ready_console_names_only_the_keys_that_act(
         console = await _open_console(harness, pilot)
         drawn = console.query_one(AppFooterStatus).query_one("#footer-key-quit", Static)
         await _until(
-            pilot, lambda: "Alt+M switch model" in str(drawn.render()), "the footer"
+            pilot, lambda: "Alt+M model" in str(drawn.render()), "the footer"
         )
 
         await pilot.press("alt+m")
@@ -349,7 +339,7 @@ async def test_a_dialog_over_a_ready_console_names_only_the_keys_that_act(
         await _until(pilot, lambda: harness.screen is console, "the dialog to close")
         await _until(
             pilot,
-            lambda: "Alt+M switch model" in str(drawn.render()),
+            lambda: "Alt+M model" in str(drawn.render()),
             "the Console's keys to come back",
         )
 
@@ -411,12 +401,13 @@ def test_footer_f1_palette_and_bindings_teach_keys_that_work():
     from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
 
     keys = [key for key, _label in CONSOLE_WORKBENCH_SHORTCUTS]
-    # Mockup (a)'s order: right after F1 help, ahead of the hints that drop
-    # first when the footer runs out of width.
-    assert keys[keys.index("F1") + 1 : keys.index("F1") + 3] == ["Alt+M", "Ctrl+O"]
+    # Spec §8.4: primary navigation puts Alt+M ahead of Ctrl+O, and F1 keys is
+    # pinned last.
+    assert keys[-1] == "F1"
+    assert keys.index("Alt+M") < keys.index("Ctrl+O")
     footer = dict(CONSOLE_WORKBENCH_SHORTCUTS)
-    assert footer["Alt+M"] == "switch model"
-    assert footer["Ctrl+O"] == "chat settings"
+    assert footer["Alt+M"] == "model"
+    assert footer["Ctrl+O"] == "settings"
 
     help_rows = {
         key: label

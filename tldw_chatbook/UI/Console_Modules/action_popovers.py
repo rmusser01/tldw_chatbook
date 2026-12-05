@@ -8,10 +8,12 @@ from textual.css.query import NoMatches, QueryError
 from textual.widgets import Button
 
 from ...Widgets.Console.console_action_popover import (
+    ConsoleStatusOverflowPopover,
     ConsoleStopPopover,
     ConsoleVoicePopover,
 )
 from ...Widgets.Console.console_composer_bar import ConsoleComposerBar
+from ...Widgets.Console.console_status_chips import ConsoleStatusChips
 
 
 def _stop_popover_state(screen: Any) -> tuple[bool, str, bool, str]:
@@ -55,11 +57,12 @@ def sync_stop_popover_actions(screen: Any) -> None:
 
 
 def dismiss_action_popovers(screen: Any, *, restore_focus: bool = True) -> bool:
-    """Close any open Stop/Voice action popover; return True if one closed."""
+    """Close any open Stop/Voice/Overflow action popover; return True if one closed."""
     closed = False
     for selector, cls in (
         ("#console-stop-popover", ConsoleStopPopover),
         ("#console-voice-popover", ConsoleVoicePopover),
+        ("#console-status-overflow-popover", ConsoleStatusOverflowPopover),
     ):
         try:
             popover = screen.query_one(selector, cls)
@@ -131,11 +134,72 @@ def toggle_voice_popover(screen: Any) -> None:
     voice_pop.open_for(trigger, restore_target=composer)
 
 
+def _dismiss_sibling_popovers(screen: Any, keep_id: str) -> None:
+    for selector, cls in (
+        ("#console-stop-popover", ConsoleStopPopover),
+        ("#console-voice-popover", ConsoleVoicePopover),
+        ("#console-status-overflow-popover", ConsoleStatusOverflowPopover),
+    ):
+        if selector == keep_id:
+            continue
+        try:
+            other = screen.query_one(selector, cls)
+        except (NoMatches, QueryError):
+            continue
+        if other.is_open:
+            other.dismiss(restore_focus=False)
+
+
+def toggle_status_overflow_popover(screen: Any) -> None:
+    """Toggle `#console-status-overflow-popover` anchored to `#console-status-text`."""
+    if screen._console_setup_modal_blocking():
+        return
+    try:
+        overflow_pop = screen.query_one(
+            "#console-status-overflow-popover", ConsoleStatusOverflowPopover
+        )
+    except (NoMatches, QueryError):
+        return
+    _dismiss_sibling_popovers(screen, "#console-status-overflow-popover")
+    try:
+        status_chips = screen.query_one("#console-status-chips", ConsoleStatusChips)
+        status_text = status_chips.query_one("#console-status-text")
+    except (NoMatches, QueryError):
+        status_chips = None
+        status_text = screen._console_composer_or_none()
+    if overflow_pop.is_open:
+        overflow_pop.dismiss(restore_focus=True)
+        return
+    folded = tuple(
+        (seg.name, seg.label)
+        for seg in (getattr(status_chips, "folded_flags", ()) or ())
+    )
+    if not folded:
+        return
+    overflow_pop.sync_flags(folded)
+    restore_target = status_text or screen._console_composer_or_none()
+    overflow_pop.open_for(status_text, restore_target=restore_target)
+
+
+def handle_overflow_flag_selected(screen: Any, segment_name: str) -> None:
+    """Dispatch activation for a Slot 4 flag chosen inside the overflow popover."""
+    if segment_name in {"voice-hands-free", "voice-auto-speak"}:
+        toggle_voice_popover(screen)
+        return
+    try:
+        status_chips = screen.query_one("#console-status-chips", ConsoleStatusChips)
+        status_text = status_chips._status_text()
+    except (NoMatches, QueryError):
+        return
+    status_text._post_for(segment_name)
+
+
 def handle_popover_outside_mouse_down(screen: Any, target: Any) -> None:
     """Dismiss an open action popover on outside mouse click (leaving trigger toggle intact)."""
     pairs = (
         ("#console-stop-popover", ConsoleStopPopover, "console-stop-menu-trigger"),
         ("#console-voice-popover", ConsoleVoicePopover, "console-dictation-menu-trigger"),
+        ("#console-status-overflow-popover", ConsoleStatusOverflowPopover, "console-status-text"),
     )
     for selector, cls, trigger_id in pairs:
         try:
@@ -160,7 +224,7 @@ def sync_composer_voice_options(
     hands_free_active: bool | None = None,
     hands_free_starting: bool | None = None,
 ) -> None:
-    """Keep `#console-voice-popover` and `#console-native-composer` in sync."""
+    """Keep `#console-voice-popover`, `#console-native-composer`, and status strip in sync."""
     composer = screen._console_composer_or_none()
     if composer is not None:
         composer.sync_voice_options_state(
@@ -169,34 +233,45 @@ def sync_composer_voice_options(
             hands_free_active=hands_free_active,
             hands_free_starting=hands_free_starting,
         )
+    eff_enabled = bool(
+        getattr(composer, "_auto_speak_enabled", auto_speak_enabled)
+        if composer is not None
+        else auto_speak_enabled
+    )
+    eff_paused = bool(
+        getattr(composer, "_auto_speak_paused", auto_speak_paused)
+        if composer is not None
+        else auto_speak_paused
+    )
+    eff_active = bool(
+        getattr(composer, "_hands_free_active", hands_free_active)
+        if composer is not None
+        else hands_free_active
+    )
+    eff_starting = bool(
+        getattr(composer, "_hands_free_starting", hands_free_starting)
+        if composer is not None
+        else hands_free_starting
+    )
+    try:
+        status_chips = screen.query_one("#console-status-chips", ConsoleStatusChips)
+    except (NoMatches, QueryError):
+        status_chips = None
+    if status_chips is not None:
+        status_chips.sync_voice_flags(
+            auto_speak_enabled=eff_enabled,
+            auto_speak_paused=eff_paused,
+            hands_free_active=eff_active,
+            hands_free_starting=eff_starting,
+        )
     try:
         voice_pop = screen.query_one("#console-voice-popover", ConsoleVoicePopover)
     except (NoMatches, QueryError):
         return
     if auto_speak_enabled is not None or auto_speak_paused is not None:
-        eff_enabled = (
-            getattr(composer, "_auto_speak_enabled", auto_speak_enabled)
-            if composer is not None
-            else bool(auto_speak_enabled)
-        )
-        eff_paused = (
-            getattr(composer, "_auto_speak_paused", auto_speak_paused)
-            if composer is not None
-            else bool(auto_speak_paused)
-        )
-        voice_pop.sync_auto_speak(enabled=bool(eff_enabled), paused=bool(eff_paused))
+        voice_pop.sync_auto_speak(enabled=eff_enabled, paused=eff_paused)
     if hands_free_active is not None or hands_free_starting is not None:
-        eff_active = (
-            getattr(composer, "_hands_free_active", hands_free_active)
-            if composer is not None
-            else bool(hands_free_active)
-        )
-        eff_starting = (
-            getattr(composer, "_hands_free_starting", hands_free_starting)
-            if composer is not None
-            else bool(hands_free_starting)
-        )
-        voice_pop.sync_hands_free_state(bool(eff_active), starting=bool(eff_starting))
+        voice_pop.sync_hands_free_state(eff_active, starting=eff_starting)
 
 
 def handle_stop_subagents_requested(screen: Any) -> None:

@@ -79,6 +79,11 @@ class ConsoleCommandProvider(Provider):
                 "Pick this chat's provider·model pair and quick values (Alt+M)",
             ),
             (
+                "Console: Library access…",
+                lambda: screen._library_policy.open_access(),
+                "View or change automatic Library retrieval and assistant Library access for this chat",
+            ),
+            (
                 "Console: New chat tab",
                 screen.action_new_console_tab,
                 "Open a new Console chat tab (Ctrl+T)",

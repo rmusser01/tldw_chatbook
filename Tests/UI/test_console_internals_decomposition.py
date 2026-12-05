@@ -1213,7 +1213,7 @@ def test_console_typing_and_small_paste_render_contiguously_with_explicit_origin
 def test_console_composer_empty_placeholder_is_task_oriented():
     renderable = ConsoleComposerBar._draft_renderable("")
 
-    assert renderable.plain == "Ask, command, or paste task..."
+    assert renderable.plain == "Ask, / commands, ! shell, or Ctrl+J newline…"
 
 
 @pytest.mark.asyncio

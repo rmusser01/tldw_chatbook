@@ -9,6 +9,7 @@ from .console_assistant_turn import (
 from .console_control_bar import ConsoleControlBar
 from .console_action_popover import (
     ConsoleActionPopover,
+    ConsoleStatusOverflowPopover,
     ConsoleStopPopover,
     ConsoleVoicePopover,
 )
@@ -157,6 +158,7 @@ __all__ = [
     "ConsoleCitationSourcesModal",
     "ConsoleControlBar",
     "ConsoleActionPopover",
+    "ConsoleStatusOverflowPopover",
     "ConsoleStopPopover",
     "ConsoleVoicePopover",
     "ConsoleCharacterContext",

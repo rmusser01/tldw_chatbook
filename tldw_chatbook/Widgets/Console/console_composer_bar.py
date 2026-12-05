@@ -661,7 +661,7 @@ class ConsoleComposerBar(Horizontal):
     INTERACTION_CLASSES = ("console-composer-focused", "console-composer-has-draft")
     INTERACTION_STYLED_DESCENDANTS = ("#console-command-visible-text",)
     DEFAULT_STATUS = "No active Console session."
-    DRAFT_PLACEHOLDER = "Ask, command, or paste task..."
+    DRAFT_PLACEHOLDER = "Ask, / commands, ! shell, or Ctrl+J newline…"
     #: TASK-33622.3 AC#4: the draft area's cue while focus is elsewhere.
     FOCUS_CUE = "Esc to type"
     FOCUS_CUE_STYLE = "bold"
@@ -3688,9 +3688,9 @@ class ConsoleComposerBar(Horizontal):
         ph_style = placeholder_style or cls.PLACEHOLDER_TEXT_STYLE
         if focused:
             placeholder = Text(resolve_glyph(cls.CURSOR_GLYPH) if cursor_visible else " ")
-            placeholder.append(cls.DRAFT_PLACEHOLDER, style=ph_style)
+            placeholder.append(resolve_chrome_glyphs(cls.DRAFT_PLACEHOLDER), style=ph_style)
             return placeholder
-        return Text(cls.DRAFT_PLACEHOLDER, style=ph_style)
+        return Text(resolve_chrome_glyphs(cls.DRAFT_PLACEHOLDER), style=ph_style)
 
     def _placeholder_renderable(self, *, width: int) -> Text:
         """Return the empty composer placeholder copy."""
@@ -4160,7 +4160,7 @@ class ConsoleComposerBar(Horizontal):
             # Cue first: the placeholder row clips at its right edge.
             return Text.assemble(
                 (f"{self.FOCUS_CUE} {resolve_glyph('·')} ", self.FOCUS_CUE_STYLE),
-                (self.DRAFT_PLACEHOLDER, ph_style),
+                (resolve_chrome_glyphs(self.DRAFT_PLACEHOLDER), ph_style),
             )
         return self._placeholder_renderable(width=width)
 
@@ -6927,7 +6927,7 @@ class ConsoleComposerBar(Horizontal):
                 value="",
                 id="console-command-input",
                 classes="console-command-input",
-                placeholder=self.DRAFT_PLACEHOLDER,
+                placeholder=resolve_chrome_glyphs(self.DRAFT_PLACEHOLDER),
                 compact=True,
             )
             command_input.can_focus = False

@@ -845,7 +845,26 @@ def apply_composer_action_state(
     composer._ready_action_tooltip = (
         gate.primary_tooltip if gate.can_submit else composer.SEND_READY_TOOLTIP
     )
+    old_mode = getattr(composer, "_send_mode", None)
+    old_consequence = getattr(composer, "_inline_consequence", "")
     composer._send_mode = gate.mode
+    composer._inline_consequence = gate.inline_consequence
+    if composer.is_mounted:
+        screen = getattr(composer, "screen", None)
+        if screen is not None:
+            if gate.inline_consequence != old_consequence:
+                from ...Widgets.Console.console_status_chips import ConsoleStatusChips
+
+                try:
+                    chips = screen.query_one("#console-status-chips", ConsoleStatusChips)
+                except NoMatches:
+                    chips = None
+                if chips is not None:
+                    chips.sync_consequence(gate.inline_consequence)
+            if gate.mode != old_mode:
+                reg = getattr(screen, "_register_console_footer_shortcuts", None)
+                if callable(reg):
+                    reg()
     price_available = (
         gate.can_submit
         and gate.mode in {"send", "queue"}
