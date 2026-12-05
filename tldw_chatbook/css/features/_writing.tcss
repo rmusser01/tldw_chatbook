@@ -1,26 +1,333 @@
 /* ========================================
- * FEATURES: Writing
- * ========================================
- * The legacy `.window` class forces `layout: horizontal` (see
- * layout/_windows.tcss); WritingWindow has no DEFAULT_CSS of its own, so
- * its status line and three-panel layout ended up side-by-side, jammed
- * onto one row. Outrank it by id (same pattern as #logs-window, UX-046).
- * ======================================== */
-/* ADR-161 §3.10 in-place literal migration (2026-09-13): every dimension
-   value below is a $ds token (space/size/percent scales), transcribed
-   value-identically from the raw literals; comments stay load-bearing. */
+   WRITING SCREEN FEATURE STYLESHEET
+   Lazy screen-owned CSS for WritingScreen, rails, leader popup, agent panel, and modals.
+   ======================================== */
 
-
-#writing-window {
-    layout: vertical;
-}
-
-#writing-status {
-    height: auto;
+#writing-root {
     width: $ds-width-full;
-}
-
-#writing-layout {
     height: $ds-height-fill;
+}
+
+#writing-editor-column {
+    width: $ds-width-fill;
+    height: $ds-height-fill;
+}
+
+WritingScreen.-writing-quiet #writing-editor-column {
+    align-horizontal: center;
+}
+
+#writing-editor-shell {
+    width: $ds-width-fill;
+    height: $ds-height-fill;
+}
+
+#writing-editor-shell.-measure-focused {
+    max-width: 82;
+    width: $ds-width-fill;
+}
+
+#writing-editor-shell.-measure-wide {
+    max-width: 108;
+    width: $ds-width-fill;
+}
+
+#writing-editor-shell.-measure-full {
+    max-width: $ds-width-full;
+    width: $ds-width-fill;
+}
+
+#writing-scene-title {
     width: $ds-width-full;
+    height: $ds-height-auto;
+    text-style: $ds-text-strong;
+    color: $ds-text-muted;
+    padding: $ds-space-0 $ds-space-2;
+}
+
+#writing-empty-state {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    padding: $ds-space-2;
+    display: none;
+}
+
+#writing-empty-message {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-1;
+}
+
+#writing-empty-actions {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+}
+
+#writing-empty-actions Button {
+    width: $ds-width-auto;
+    margin-right: $ds-space-1;
+}
+
+#writing-editor-shell.-writing-no-scene #writing-empty-state {
+    display: block;
+}
+
+#writing-editor-shell.-writing-no-scene #writing-prose-editor {
+    display: none;
+}
+
+#writing-prose-editor {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    border: none;
+    background: $surface;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+WritingScreen.-writing-quiet MainNavigationBar {
+    display: none;
+}
+
+WritingScreen.-writing-quiet #writing-outline-rail {
+    display: none;
+}
+
+WritingScreen.-writing-quiet #writing-agent-panel {
+    display: none;
+}
+
+WritingScreen.-writing-workbench #writing-outline-rail {
+    width: $ds-size-28;
+    height: $ds-height-fill;
+    border-right: solid $ds-column-line;
+    background: $ds-surface-panel;
+}
+
+WritingScreen.-writing-workbench #writing-agent-panel {
+    width: $ds-size-38;
+    height: $ds-height-fill;
+    border-left: solid $ds-column-line;
+    background: $ds-surface-panel;
+}
+
+WritingScreen.-outline-hidden #writing-outline-rail {
+    display: none;
+}
+
+WritingScreen.-agent-hidden #writing-agent-panel {
+    display: none;
+}
+
+#writing-leader-popup {
+    dock: bottom;
+    height: $ds-height-auto;
+    max-height: $ds-size-4;
+    background: $ds-surface-raised;
+    border-top: solid $ds-control-edge;
+    padding: $ds-space-0 $ds-space-2;
+}
+
+#writing-leader-popup .writing-leader-header {
+    height: $ds-size-1;
+    width: $ds-width-full;
+}
+
+#writing-leader-popup .writing-leader-items {
+    height: $ds-height-auto;
+    width: $ds-width-full;
+}
+
+#writing-status-strip {
+    width: $ds-width-full;
+    height: $ds-control-height-compact;
+    background: $ds-surface-sunken;
+    color: $ds-text-muted;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+/* --- Writing Agent Sidepanel --- */
+
+.writing-agent-panel {
+    height: $ds-height-fill;
+}
+
+.writing-agent-panel #writing-agent-provider {
+    height: $ds-height-auto;
+    text-style: $ds-text-strong;
+}
+
+.writing-agent-panel #writing-agent-notice {
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    display: none;
+}
+
+.writing-agent-panel #writing-agent-transcript {
+    height: $ds-height-fill;
+    min-height: $ds-size-1;
+}
+
+.writing-agent-panel #writing-agent-transcript-body {
+    height: $ds-height-auto;
+    width: $ds-width-full;
+}
+
+.writing-agent-panel #writing-agent-actions {
+    height: $ds-height-auto;
+    width: $ds-width-full;
+}
+
+.writing-agent-panel .writing-agent-actions-row {
+    height: $ds-height-auto;
+    width: $ds-width-full;
+}
+
+.writing-agent-panel #writing-agent-actions Button {
+    width: $ds-width-auto;
+    min-width: $ds-size-5;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0 $ds-space-1;
+    margin-right: $ds-space-1;
+}
+
+.writing-agent-panel #writing-agent-composer {
+    width: $ds-width-full;
+    height: $ds-control-height;
+}
+
+/* --- Writing Modals --- */
+
+.writing-modal {
+    align: center middle;
+    background: $background $ds-opacity-dim;
+}
+
+.writing-modal-dialog {
+    border: round $ds-action-focus;
+    background: $ds-surface-panel;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+.writing-modal-heading {
+    text-style: $ds-text-strong;
+    height: $ds-size-1;
+}
+
+.writing-modal-actions {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    align-horizontal: right;
+}
+
+.writing-modal-actions Button {
+    width: $ds-width-auto;
+    min-width: $ds-size-10;
+    margin-left: $ds-space-1;
+}
+
+#writing-quick-jump-dialog {
+    width: 72;
+    max-width: $ds-percent-94;
+    height: 88%;
+    max-height: $ds-size-22;
+}
+
+#writing-metadata-dialog {
+    width: 68;
+    max-width: $ds-percent-94;
+    max-height: $ds-percent-92;
+    height: $ds-height-auto;
+}
+
+#writing-versions-dialog {
+    width: 72;
+    max-width: $ds-percent-94;
+    height: $ds-percent-92;
+    max-height: $ds-size-24;
+}
+
+#writing-trash-dialog {
+    width: 72;
+    max-width: $ds-percent-94;
+    height: 88%;
+    max-height: $ds-size-22;
+}
+
+#writing-name-dialog {
+    width: 56;
+    max-width: $ds-percent-92;
+    height: $ds-height-auto;
+}
+
+#writing-name-heading {
+    height: $ds-height-auto;
+    margin-bottom: $ds-space-1;
+}
+
+#writing-name-actions {
+    margin-top: $ds-space-1;
+}
+
+#writing-quick-jump-input,
+#writing-metadata-title,
+#writing-metadata-status,
+#writing-name-input {
+    width: $ds-width-full;
+    height: $ds-control-height;
+}
+
+#writing-quick-jump-list,
+#writing-versions-list,
+#writing-trash-list {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    min-height: $ds-size-3;
+}
+
+#writing-quick-jump-empty,
+#writing-versions-empty,
+#writing-trash-empty {
+    color: $ds-text-muted;
+    display: none;
+}
+
+#writing-versions-notice,
+#writing-trash-notice {
+    color: $ds-status-warning-readable;
+    display: none;
+    height: $ds-height-auto;
+}
+
+#writing-versions-preview {
+    color: $ds-text-muted;
+    height: $ds-height-auto;
+    max-height: $ds-size-3;
+}
+
+#writing-metadata-fields {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    max-height: $ds-height-fill;
+}
+
+.writing-metadata-label {
+    height: $ds-size-1;
+}
+
+#writing-metadata-synopsis {
+    width: $ds-width-full;
+    height: $ds-size-4;
+}
+
+#writing-metadata-error,
+#writing-name-error {
+    color: $ds-status-error-readable;
+    display: none;
+}
+
+#writing-name-error {
+    margin-top: $ds-space-1;
 }

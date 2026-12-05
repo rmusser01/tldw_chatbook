@@ -9,7 +9,6 @@ from textual.message import Message
 from textual.widgets import TextArea
 from textual.widgets.text_area import LanguageDoesNotExist
 
-from tldw_chatbook.UI.Writing_Modules.writing_session_state import count_words
 from tldw_chatbook.Widgets.detach_safe_text_area import DetachSafeTextArea
 
 _BLOCKED_APP_KEYS: frozenset[str] = frozenset({"f6", "f7"})
@@ -122,6 +121,8 @@ class WritingProseEditor(DetachSafeTextArea):
         """Forward genuine user edits as ``ProseEdited`` with updated word count."""
         if event.text_area is not self or self._hydrating_buffer:
             return
+        from tldw_chatbook.UI.Writing_Modules.writing_session_state import count_words
+
         current_text = self.text
         self.post_message(
             self.ProseEdited(

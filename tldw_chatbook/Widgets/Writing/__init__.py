@@ -1,31 +1,40 @@
-"""Writing Suite widgets."""
+"""Writing Suite widgets, resolved lazily for lightweight pre-import."""
 
-from .writing_agent_panel import WritingAgentPanel
-from .writing_detail_panel import WritingDetailPanel
-from .writing_leader_popup import WritingLeaderPopup
-from .writing_modals import (
-    WritingMetadataModal,
-    WritingNameInputModal,
-    WritingQuickJumpModal,
-    WritingTrashModal,
-    WritingVersionsModal,
-)
-from .writing_outline_rail import WritingOutlineRail
-from .writing_outline_tree import WritingOutlineTree
-from .writing_prose_editor import WritingProseEditor
-from .writing_source_panel import WritingSourcePanel
+from importlib import import_module
+
+_EXPORTS = {
+    "WritingAgentPanel": "writing_agent_panel",
+    "WritingLeaderPopup": "writing_leader_popup",
+    "WritingMetadataModal": "writing_modals",
+    "WritingNameInputModal": "writing_modals",
+    "WritingOutlineRail": "writing_outline_rail",
+    "WritingProseEditor": "writing_prose_editor",
+    "WritingQuickJumpModal": "writing_modals",
+    "WritingTrashModal": "writing_modals",
+    "WritingVersionsModal": "writing_modals",
+}
 
 __all__ = [
     "WritingAgentPanel",
-    "WritingDetailPanel",
     "WritingLeaderPopup",
     "WritingMetadataModal",
     "WritingNameInputModal",
     "WritingOutlineRail",
-    "WritingOutlineTree",
     "WritingProseEditor",
     "WritingQuickJumpModal",
-    "WritingSourcePanel",
     "WritingTrashModal",
     "WritingVersionsModal",
 ]
+
+
+def __getattr__(name: str):
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module("." + module, __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

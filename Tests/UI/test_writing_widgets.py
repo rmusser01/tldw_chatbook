@@ -8,6 +8,7 @@ from textual.binding import Binding
 from textual.widgets import Button, Input, Static
 from textual.widgets.text_area import Selection
 
+from Tests.UI.consolidated_css import APP_STYLESHEETS
 from tldw_chatbook.Widgets.Writing.writing_leader_popup import WritingLeaderPopup
 from tldw_chatbook.Widgets.Writing.writing_outline_rail import WritingOutlineRail
 from tldw_chatbook.Widgets.Writing.writing_prose_editor import WritingProseEditor
@@ -616,6 +617,8 @@ async def test_agent_panel_submit_stream_copy_and_handoff() -> None:
     events: list[tuple[str, str]] = []
 
     class _PanelApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield WritingAgentPanel(id="agent")
 
@@ -663,6 +666,8 @@ async def test_agent_panel_provider_block_clear_render_thread_error_and_escape()
     events: list[tuple[str, str]] = []
 
     class _PanelApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield WritingAgentPanel(id="agent")
 
@@ -751,6 +756,8 @@ async def test_quick_jump_modal_escape_returns_none() -> None:
     results: list[object] = []
 
     class _ModalApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield Static("base")
 
@@ -775,6 +782,8 @@ async def test_quick_jump_modal_filters_selects_and_backdrop_cancels() -> None:
     results: list[object] = []
 
     class _ModalApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield Static("base")
 
@@ -827,6 +836,8 @@ async def test_metadata_modal_scene_and_manuscript_payloads_and_dirty_guards() -
     results: list[object] = []
 
     class _ModalApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield Static("base")
 
@@ -911,6 +922,8 @@ async def test_metadata_modal_confirm_quit_prompts_via_await_quit_prompt_when_di
     decisions: list[bool] = []
 
     class _ModalApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield Static("base")
 
@@ -948,6 +961,8 @@ async def test_versions_and_trash_and_name_input_modals() -> None:
     results: list[object] = []
 
     class _ModalApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield Static("base")
 
@@ -1032,13 +1047,10 @@ async def test_versions_and_trash_and_name_input_modals() -> None:
         assert results[-1] is None
 
 
-def test_writing_widgets_package_exports_new_and_legacy_symbols() -> None:
+def test_writing_widgets_package_exports_active_symbols() -> None:
     import tldw_chatbook.Widgets.Writing as writing_widgets
 
     expected = {
-        "WritingDetailPanel",
-        "WritingOutlineTree",
-        "WritingSourcePanel",
         "WritingProseEditor",
         "WritingOutlineRail",
         "WritingLeaderPopup",
@@ -1049,9 +1061,17 @@ def test_writing_widgets_package_exports_new_and_legacy_symbols() -> None:
         "WritingTrashModal",
         "WritingNameInputModal",
     }
+    retired = {
+        "WritingDetailPanel",
+        "WritingOutlineTree",
+        "WritingSourcePanel",
+    }
     for name in expected:
         assert hasattr(writing_widgets, name), f"Missing export: {name}"
         assert name in writing_widgets.__all__
+    for name in retired:
+        assert not hasattr(writing_widgets, name), f"Retired export remains: {name}"
+        assert name not in writing_widgets.__all__
 
 
 @pytest.mark.asyncio
@@ -1063,6 +1083,8 @@ async def test_agent_panel_transcript_keyboard_focus_and_slim_rail_actions() -> 
     events: list[tuple[str, str]] = []
 
     class _SlimPanelApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield WritingAgentPanel(id="agent")
 
@@ -1140,6 +1162,8 @@ async def test_list_modals_action_buttons_visible_and_clickable_at_80x24() -> No
     results: list[object] = []
 
     class _ModalApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
         def compose(self) -> ComposeResult:
             yield Static("base")
 
