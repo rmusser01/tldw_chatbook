@@ -465,12 +465,51 @@ def test_reparsing_transport_failure_cannot_turn_it_into_empty_success():
     assert result.dispatch_state == "uncertain"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["before_write", "after_write"])
-async def test_service_timeout_preserves_actual_write_observation(tmp_path, phase):
+async def expire_tool_call_at_wire_phase(
+    service, session, arguments, phase, monkeypatch
+):
+    """Deliver the real service deadline after the requested transport milestone."""
     import asyncio
 
     from tldw_chatbook.MCP.tool_results import MCPDispatchObservation, observe_dispatch
+
+    native_timeout = asyncio.timeout
+    deadline = native_timeout(None)
+    monkeypatch.setattr(
+        asyncio,
+        "timeout",
+        lambda seconds: deadline if seconds == 73.0 else native_timeout(seconds),
+    )
+    observation = MCPDispatchObservation()
+    with observe_dispatch(observation):
+        task = asyncio.create_task(
+            service.execute_hub_tool_result(
+                "local:fixture", "fixture", arguments, timeout_seconds=73.0
+            )
+        )
+    try:
+        async with native_timeout(3):
+            while not (
+                session._pending_requests
+                and (phase == "before_write" or observation.state == "uncertain")
+            ):
+                if task.done():
+                    pytest.fail(f"Tool completed before {phase}: {task.result()!r}")
+                await asyncio.sleep(0.001)
+        deadline.reschedule(asyncio.get_running_loop().time())
+        return await task, observation
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["before_write", "after_write"])
+async def test_service_timeout_preserves_actual_write_observation(
+    tmp_path, phase, monkeypatch
+):
+    import asyncio
 
     async with controlled_stdio_client(tmp_path) as client:
         service = await controlled_service(tmp_path, client)
@@ -478,14 +517,12 @@ async def test_service_timeout_preserves_actual_write_observation(tmp_path, phas
             "local:fixture", "fixture", {"payload": {"content": []}}
         ) == {"result": []}
         session = client.sessions["fixture"]
-        observation = MCPDispatchObservation()
         if phase == "before_write":
             await session._write_lock.acquire()
         try:
-            with observe_dispatch(observation):
-                result = await service.execute_hub_tool_result(
-                    "local:fixture", "fixture", {"pause": True}, timeout_seconds=0.03
-                )
+            result, observation = await expire_tool_call_at_wire_phase(
+                service, session, {"pause": True}, phase, monkeypatch
+            )
         finally:
             if phase == "before_write":
                 session._write_lock.release()
@@ -702,14 +739,18 @@ async def test_concurrent_calls_keep_exact_matching_results_and_observations(tmp
 
 @pytest.mark.asyncio
 async def test_late_response_after_service_timeout_is_not_replayed_or_audited_again(
-    tmp_path,
+    tmp_path, monkeypatch,
 ):
     import asyncio
 
     async with controlled_stdio_client(tmp_path) as client:
         service = await controlled_service(tmp_path, client)
-        result = await service.execute_hub_tool_result(
-            "local:fixture", "fixture", {"delay": 0.08}, timeout_seconds=0.02
+        result, _ = await expire_tool_call_at_wire_phase(
+            service,
+            client.sessions["fixture"],
+            {"delay": 0.25},
+            "after_write",
+            monkeypatch,
         )
         assert result.dispatch_state == "uncertain"
         assert result.transport_error == "mcp_tool_timeout"
@@ -965,25 +1006,28 @@ async def test_provider_audit_publication_race_records_one_truthful_outcome(
         append = service.execution_log.append
         import threading
 
-        entered = threading.Event()
+        entered, finished = threading.Event(), threading.Event()
 
         def slow_append(record):
             entered.set()
-            if stall_before_append:
-                time.sleep(0.75)
-            if not audit_fails:
-                append(record)
-            if not stall_before_append:
-                time.sleep(0.75)
-            if audit_fails:
-                raise OSError("PRIVATE_AUDIT_ERROR")
+            try:
+                if stall_before_append:
+                    time.sleep(0.75)
+                if not audit_fails:
+                    append(record)
+                if not stall_before_append:
+                    time.sleep(0.75)
+                if audit_fails:
+                    raise OSError("PRIVATE_AUDIT_ERROR")
+            finally:
+                finished.set()
 
         monkeypatch.setattr(service.execution_log, "append", slow_append)
         result = await asyncio.to_thread(provider.invoke, tool_id, {})
         assert entered.is_set(), "the real audit publication window was not reached"
         assert result.ok is False
         assert result.dispatch_state == "uncertain"
-        await asyncio.sleep(0.02)
+        assert await asyncio.to_thread(finished.wait, 2)
         rows = service.execution_log.read_recent()
         assert [row["status"] for row in rows] == (
             ["success"] if audit_fails else ["success", "success"]
@@ -1152,10 +1196,16 @@ async def test_provider_bridge_first_audit_and_unscheduled_fallback(
         start_thread = threading.Thread.start
         audit_threads = []
 
+        service_recorded = threading.Event()
+
         def delayed_service_record(*args, **kwargs):
-            if threading.current_thread().name != "mcp-bridge-audit":
-                time.sleep(0.75)
-            return record(*args, **kwargs)
+            if threading.current_thread().name == "mcp-bridge-audit":
+                return record(*args, **kwargs)
+            time.sleep(0.75)
+            try:
+                return record(*args, **kwargs)
+            finally:
+                service_recorded.set()
 
         def controlled_start(thread):
             if thread.name == "mcp-bridge-audit":
@@ -1174,6 +1224,7 @@ async def test_provider_bridge_first_audit_and_unscheduled_fallback(
             for thread in audit_threads:
                 await asyncio.to_thread(thread.join, 1)
                 assert not thread.is_alive()
+        assert await asyncio.to_thread(service_recorded.wait, 2)
         rows = service.execution_log.read_recent()
         assert len(rows) == 2
         assert rows[0]["status"] == ("success" if reject_thread_start else "error")
@@ -1236,10 +1287,16 @@ async def test_saturated_bridge_writer_does_not_suppress_later_service_audit(
                 assert release.wait(2)
             append(row)
 
+        service_recorded = threading.Event()
+
         def delayed_service_record(*args, **kwargs):
-            if threading.current_thread().name != "mcp-bridge-audit":
-                time.sleep(0.75)
-            return record(*args, **kwargs)
+            if threading.current_thread().name == "mcp-bridge-audit":
+                return record(*args, **kwargs)
+            time.sleep(0.75)
+            try:
+                return record(*args, **kwargs)
+            finally:
+                service_recorded.set()
 
         monkeypatch.setattr(service.execution_log, "append", blocked_bridge_append)
         closed_loop = asyncio.new_event_loop()
@@ -1257,6 +1314,7 @@ async def test_saturated_bridge_writer_does_not_suppress_later_service_audit(
             result = await asyncio.to_thread(provider.invoke, tool_id, {})
             assert result.ok is False
             assert result.dispatch_state == "uncertain"
+            assert await asyncio.to_thread(service_recorded.wait, 2)
             assert [row["status"] for row in service.execution_log.read_recent()] == [
                 "success",
                 "success",

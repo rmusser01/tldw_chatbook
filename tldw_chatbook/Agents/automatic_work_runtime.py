@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
@@ -30,6 +30,58 @@ _CURRENT: ContextVar[AutomaticWorkContext | None] = ContextVar(
 def current_automatic_work() -> AutomaticWorkContext | None:
     """Return trusted execution context, never deriving origin from payloads."""
     return _CURRENT.get()
+
+
+async def check_automatic_work_for_mcp(
+    context: AutomaticWorkContext,
+) -> AutomaticWorkSnapshot:
+    """Recheck the captured attempt at the MCP effect boundary."""
+    if type(context) is not AutomaticWorkContext:
+        return context.check()
+    if context.goal is not None:
+        from tldw_chatbook.Chat.console_goal_runs import GoalIterationAuthorization
+
+        if type(context.goal) is not GoalIterationAuthorization:
+            return context.check()
+    if context.workflow is not None:
+        from .workflow_phase import WorkflowPhaseAuthorization
+
+        if type(context.workflow) is not WorkflowPhaseAuthorization:
+            return context.check()
+    return await _run_mcp_ledger_check(context.ledger, context.check)
+
+
+async def _run_mcp_ledger_check[Result](
+    ledger, callback: Callable[[], Result]
+) -> Result:
+    """Run a file-backed native check and retire just its new worker handle."""
+    from tldw_chatbook.Backup_Recovery.admission_runtime import execution_identity
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.DB.automatic_work import AutomaticWorkLedger
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+    from tldw_chatbook.MCP.activation import tool_io
+
+    if type(ledger) is not AutomaticWorkLedger:
+        return callback()
+    db = ledger._db
+    if type(db) is not AgentRunsDB or db.is_memory_db:
+        return callback()
+    borrowed = getattr(db._thread_local, "conn", None)
+    if borrowed is not None and borrowed.in_transaction:
+        return callback()
+
+    def check():
+        from .activation import _guard
+
+        state = _guard.context.get()
+        isolate = state is not None and state.identity != execution_identity()
+        with (
+            _guard.worker_isolation() if isolate else nullcontext(),
+            operation_owned_connection(db),
+        ):
+            return callback()
+
+    return await tool_io(check)
 
 
 @contextmanager

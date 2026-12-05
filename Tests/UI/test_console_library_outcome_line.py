@@ -332,8 +332,20 @@ async def _retry_anyway_line(
             await h.pilot.press("enter")
             await _until_completed(h)
         await h.console._sync_native_console_chat_ui()
-        await h.pilot.pause(0.5)
-        return before, visible_text(h), list(queries), len(posts), _outcomes(h)
+        outcomes = _outcomes(h)
+        (outcome,) = outcomes
+        painted_line = {
+            "evidence_sent": ONE_SOURCE_LINE,
+            "zero_matches": ZERO_LINE,
+            "bypassed": "Library: sent once without Library",
+        }[outcome]
+        await _until(
+            h.pilot,
+            lambda: painted_line in visible_text(h),
+            timeout=30.0,
+            what=f"The transcript did not paint the saved Retry outcome {outcome!r}.",
+        )
+        return before, visible_text(h), list(queries), len(posts), outcomes
 
 
 def _outcomes(h) -> list[str]:
