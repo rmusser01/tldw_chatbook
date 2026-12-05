@@ -1078,3 +1078,166 @@ class TestContentFreeDebugLogs:
         for entry in logs:
             assert SECRET_CANARY not in entry
             assert str(tmp_path) not in entry
+
+
+class TestNotifyShutdownSerialization:
+    def test_shutdown_racing_before_lock_never_starts_worker_post_shutdown(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """If shutdown() completes between notify()'s initial check and lock
+        acquisition, notify() must observe shutdown under the lock and must
+        not spawn a worker thread after shutdown() returns."""
+        from tldw_chatbook.Utils import audio_notifications
+
+        spawned_threads: list[threading.Thread] = []
+        runner_calls: list[list[str]] = []
+        orig_thread = audio_notifications.threading.Thread
+
+        class _TrackingThread(orig_thread):
+            def start(self) -> None:
+                spawned_threads.append(self)
+                super().start()
+
+        dispatcher = ConsoleAudioNotificationDispatcher(
+            platform="darwin",
+            cache_dir=tmp_path / "cache",
+            environ={"PATH": "/usr/bin"},
+            which=lambda name: "/usr/bin/afplay" if name == "afplay" else None,
+            subprocess_runner=lambda argv, env, **kw: (
+                runner_calls.append(argv) or True,
+                0,
+            ),
+        )
+
+        # Hook select_audio_player (runs after pre-lock is_set() check, before lock)
+        orig_select = audio_notifications.select_audio_player
+
+        def _interleave_shutdown(platform, ext, *, which=audio_notifications.shutil.which):
+            result = orig_select(platform, ext, which=which)
+            dispatcher.shutdown(timeout=1.0)
+            return result
+
+        monkeypatch.setattr(
+            audio_notifications, "select_audio_player", _interleave_shutdown
+        )
+        monkeypatch.setattr(audio_notifications.threading, "Thread", _TrackingThread)
+
+        res = dispatcher.notify(
+            "run_finished",
+            settings=ConsoleAudioNotificationSettings(enabled=True, mode="chime"),
+        )
+        assert res.played is False
+        assert res.reason == "shutdown"
+        assert spawned_threads == []
+        assert runner_calls == []
+        assert dispatcher.wait_idle(timeout=1.0) is True
+
+    def test_shutdown_during_worker_start_never_joins_unstarted_thread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Because worker.start() executes inside self._lock, a concurrent
+        shutdown() cannot observe an unstarted _worker_thread or raise
+        RuntimeError('cannot join thread before it is started')."""
+        from tldw_chatbook.Utils import audio_notifications
+
+        entered_start = threading.Event()
+        release_start = threading.Event()
+        shutdown_errors: list[BaseException] = []
+        orig_thread = audio_notifications.threading.Thread
+
+        class _SlowStartThread(orig_thread):
+            def start(self) -> None:
+                if self.name == "console-audio-notify":
+                    entered_start.set()
+                    release_start.wait(timeout=2.0)
+                super().start()
+
+        monkeypatch.setattr(audio_notifications.threading, "Thread", _SlowStartThread)
+
+        dispatcher = ConsoleAudioNotificationDispatcher(
+            platform="darwin",
+            cache_dir=tmp_path / "cache",
+            environ={"PATH": "/usr/bin"},
+            which=lambda name: "/usr/bin/afplay" if name == "afplay" else None,
+            subprocess_runner=lambda argv, env, **kw: (True, 0),
+        )
+
+        notify_result: list[AudioNotificationResult] = []
+        t_notify = orig_thread(
+            target=lambda: notify_result.append(
+                dispatcher.notify(
+                    "run_finished",
+                    settings=ConsoleAudioNotificationSettings(
+                        enabled=True, mode="chime"
+                    ),
+                )
+            )
+        )
+        t_notify.start()
+        assert entered_start.wait(timeout=2.0)
+
+        def _run_shutdown() -> None:
+            try:
+                dispatcher.shutdown(timeout=2.0)
+            except BaseException as exc:  # pragma: no cover - regression check
+                shutdown_errors.append(exc)
+
+        t_shutdown = orig_thread(target=_run_shutdown)
+        t_shutdown.start()
+        # Give shutdown a moment to block on self._lock while start() is paused
+        time.sleep(0.05)
+        release_start.set()
+
+        t_notify.join(timeout=2.0)
+        t_shutdown.join(timeout=2.0)
+
+        assert shutdown_errors == []
+        assert len(notify_result) == 1
+        assert dispatcher.wait_idle(timeout=2.0) is True
+
+    def test_concurrent_notify_and_shutdown_stress(self, tmp_path: Path) -> None:
+        """Repeatedly race notify() and shutdown() across threads; assert zero
+        RuntimeErrors and zero lingering workers after shutdown returns."""
+        cache_dir = tmp_path / "cache"
+        settings = ConsoleAudioNotificationSettings(
+            enabled=True, mode="chime", cooldown_seconds=0.0
+        )
+        for _ in range(30):
+            dispatcher = ConsoleAudioNotificationDispatcher(
+                platform="darwin",
+                cache_dir=cache_dir,
+                environ={"PATH": "/usr/bin"},
+                which=lambda name: "/usr/bin/afplay" if name == "afplay" else None,
+                subprocess_runner=lambda argv, env, *, timeout, shutdown_event: (
+                    not shutdown_event.wait(timeout=0.01),
+                    0,
+                ),
+            )
+            barrier = threading.Barrier(2)
+            errors: list[BaseException] = []
+
+            def _do_notify() -> None:
+                try:
+                    barrier.wait(timeout=2.0)
+                    dispatcher.notify("run_finished", settings=settings)
+                except BaseException as exc:  # pragma: no cover
+                    errors.append(exc)
+
+            def _do_shutdown() -> None:
+                try:
+                    barrier.wait(timeout=2.0)
+                    dispatcher.shutdown(timeout=2.0)
+                except BaseException as exc:  # pragma: no cover
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=_do_notify)
+            t2 = threading.Thread(target=_do_shutdown)
+            t1.start()
+            t2.start()
+            t1.join(timeout=3.0)
+            t2.join(timeout=3.0)
+
+            assert errors == []
+            assert dispatcher.wait_idle(timeout=2.0) is True
+            assert dispatcher._worker_thread is None
+
