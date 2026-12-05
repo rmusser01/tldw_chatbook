@@ -1,4 +1,10 @@
-"""Saved automatic-work pauses stay visible and use existing manual actions."""
+"""Saved automatic-work pauses stay visible and use existing manual actions.
+
+The app-building tests are ``private_profile_test`` cases (TASK-43600): ``_app``
+persists a ready provider and writes into ``app.app_config``, so each needs a
+profile of its own. Run on their own under the per-test redirect they were
+refused with ``RecoveryRequired: raw_source_selection_changed``.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +20,7 @@ from Tests.Chat.test_console_fleet_wake import (
     _survivor,
     _terminal_subagent_run,
 )
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
 from Tests.UI.test_console_fleet_panel import _scroll_into_view
@@ -142,8 +149,9 @@ async def _saved_pause(bridge, controller, session, reason):
         ("history_unavailable", "history error", "Retry View all runs"),
     ],
 )
+@private_profile_test
 async def test_pause_copy_is_painted_with_no_live_children_and_survives_view_clear(
-    tmp_path, reason, explanation, next_step
+    tmp_path, reason, explanation, next_step, request
 ):
     app = _app(tmp_path)
     host = _PauseHarness(app)
@@ -204,7 +212,10 @@ async def test_pause_copy_is_painted_with_no_live_children_and_survives_view_cle
         assert _painted_notice(host, console) == painted
 
 
-async def test_run_history_and_manual_send_leave_old_paused_chain_unchanged(tmp_path):
+@private_profile_test
+async def test_run_history_and_manual_send_leave_old_paused_chain_unchanged(
+    tmp_path, request
+):
     app = _app(tmp_path)
     host = _PauseHarness(app)
     async with host.run_test(size=(180, 48)) as pilot:
@@ -269,7 +280,8 @@ async def test_run_history_and_manual_send_leave_old_paused_chain_unchanged(tmp_
         assert next(row for row in chains if row["id"] != chain)["status"] == "active"
 
 
-async def test_mount_seed_discovers_saved_results_without_badges(tmp_path):
+@private_profile_test
+async def test_mount_seed_discovers_saved_results_without_badges(tmp_path, request):
     app = _app(tmp_path)
     host = _PauseHarness(app)
     async with host.run_test(size=(180, 48)) as pilot:
@@ -280,9 +292,25 @@ async def test_mount_seed_discovers_saved_results_without_badges(tmp_path):
         assert not controller.fleet_wake.has_pending(cid)
         console._fleet._claim_console_fleet_wake_marks()
         assert await _settle(pilot, lambda: controller.fleet_wake.has_pending(cid))
+        # The seed starts a wake delivery that reads AgentRuns on a worker
+        # thread. Disposal cancels a delivery still reading, the read's thread
+        # outlives the task, and AgentRuns retirement is refused (TASK-44744).
+        # A chainless result pauses as legacy_lineage, and then no further
+        # delivery starts.
+        wake = controller.fleet_wake
+        assert await _settle(
+            pilot,
+            lambda: (
+                wake.pause_reason(cid) == "legacy_lineage"
+                and cid not in wake.delivering_conversation_ids()
+            ),
+        ), (wake.pause_reason(cid), wake.delivering_conversation_ids())
 
 
-async def test_both_concurrent_wake_sessions_are_recognized_as_active(tmp_path):
+@private_profile_test
+async def test_both_concurrent_wake_sessions_are_recognized_as_active(
+    tmp_path, request
+):
     app = _app(tmp_path)
     host = _PauseHarness(app)
     async with host.run_test(size=(180, 48)) as pilot:
@@ -324,7 +352,10 @@ async def test_both_concurrent_wake_sessions_are_recognized_as_active(tmp_path):
             )
 
 
-async def test_legacy_completion_intake_repaints_the_pause_without_recovery(tmp_path):
+@private_profile_test
+async def test_legacy_completion_intake_repaints_the_pause_without_recovery(
+    tmp_path, request
+):
     app = _app(tmp_path)
     host = _PauseHarness(app)
     async with host.run_test(size=(180, 48)) as pilot:
@@ -406,7 +437,10 @@ async def test_wrapped_notice_updates_in_place_and_clears_with_the_section_state
         assert section.rows == rows
 
 
-async def test_unreadable_history_does_not_claim_unverified_results_are_saved(tmp_path):
+@private_profile_test
+async def test_unreadable_history_does_not_claim_unverified_results_are_saved(
+    tmp_path, request
+):
     app = _app(tmp_path)
     host = _PauseHarness(app)
     async with host.run_test(size=(180, 48)) as pilot:

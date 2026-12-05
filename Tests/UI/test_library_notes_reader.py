@@ -1,4 +1,11 @@
-"""Mounted Database Notes journeys through the shared adaptive reader."""
+"""Mounted Database Notes journeys through the shared adaptive reader.
+
+The app-building tests are ``private_profile_test`` cases (TASK-43600): they
+write reader preferences into ``app.app_config``, the dict ``load_settings()``
+caches, so each needs a profile of its own. Run on their own under the
+per-test redirect they were refused with
+``RecoveryRequired: raw_source_selection_changed``.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +19,7 @@ import pytest
 from textual.widgets import Button, Input, Static, TextArea
 
 from Tests.app_module_patches import patch_app_global
+from Tests.private_profile import private_profile_test
 from Tests.UI.library_quit_guard_support import _no_autosave
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
@@ -43,7 +51,8 @@ from tldw_chatbook.Widgets.Library import (
 )
 
 
-def test_folder_files_reader_authority_scaffold_is_distinct() -> None:
+@private_profile_test
+def test_folder_files_reader_authority_scaffold_is_distinct(request) -> None:
     app = _build_test_app()
     library = app.app_config.setdefault("library", {})
     library["reader"] = {
@@ -98,8 +107,10 @@ def test_folder_files_reader_authority_scaffold_is_distinct() -> None:
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_database_notes_capability_inventory_and_modes(
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     """Database Notes keeps its full inventory behind three explicit modes."""
     app = _build_test_app(configured_default="library")
@@ -516,7 +527,8 @@ def test_notes_header_status_channels_follow_approved_precedence(
 
 
 @pytest.mark.asyncio
-async def test_discard_new_note_appearing_never_shifts_the_mode_row() -> None:
+@private_profile_test
+async def test_discard_new_note_appearing_never_shifts_the_mode_row(request) -> None:
     """task-32623: Edit/Preview/Info must not move under the pointer.
 
     ``#library-note-mode-controls`` and ``#library-note-task-actions`` are
@@ -599,7 +611,8 @@ async def test_discard_new_note_appearing_never_shifts_the_mode_row() -> None:
 
 
 @pytest.mark.asyncio
-async def test_database_note_status_header_paints_actionable_detail() -> None:
+@private_profile_test
+async def test_database_note_status_header_paints_actionable_detail(request) -> None:
     """Detailed failure/recovery copy survives the pure status projection."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
@@ -616,13 +629,16 @@ async def test_database_note_status_header_paints_actionable_detail() -> None:
         snapshot = screen._library_note_session.snapshot
         assert snapshot is not None
         cases = (
+            # TASK-34000.10 (M-4): a standing veto names its fix on the status
+            # line and drops the meta row's "Next: Retry Save.", so the header
+            # gives one instruction (test_library_note_autosave_veto_in_place).
             (
                 "validation",
                 False,
                 False,
                 "",
                 "Title is required before saving.",
-                "Next: Retry Save.",
+                "",
             ),
             (
                 "error",
@@ -743,8 +759,10 @@ def test_folder_status_projects_reachable_read_only_recovery_and_bounds_git() ->
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_notes_reader_persistence_authorities_reconcile_independently(
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     """Database and Folder Items writes cannot supersede or roll back each other."""
     app = _build_test_app()
@@ -834,8 +852,10 @@ async def test_notes_reader_persistence_authorities_reconcile_independently(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_notes_reader_opposite_generation_races_stay_authority_local(
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     """Opposite completion order converges each Items authority independently."""
     app = _build_test_app()
@@ -922,8 +942,10 @@ async def test_notes_reader_opposite_generation_races_stay_authority_local(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_database_notes_work_session_activates_once_and_resets_exactly(
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     app = _build_test_app()
     app.app_config.setdefault("library", {}).setdefault("reader", {})[
@@ -1045,9 +1067,10 @@ async def test_database_notes_work_session_activates_once_and_resets_exactly(
 
 
 @pytest.mark.asyncio
-async def test_notes_global_f6_cycles_only_visible_regions_when_library_collapsed() -> (
-    None
-):
+@private_profile_test
+async def test_notes_global_f6_cycles_only_visible_regions_when_library_collapsed(
+    request,
+) -> None:
     """At 120 columns the hidden Library region is skipped by the F6 cycle."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
@@ -1078,7 +1101,8 @@ async def test_notes_global_f6_cycles_only_visible_regions_when_library_collapse
 
 
 @pytest.mark.asyncio
-async def test_database_notes_mount_three_retained_roles_once() -> None:
+@private_profile_test
+async def test_database_notes_mount_three_retained_roles_once(request) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1110,7 +1134,10 @@ async def test_database_notes_mount_three_retained_roles_once() -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_and_work_identity_survive_open_preview_info_and_edit() -> None:
+@private_profile_test
+async def test_list_and_work_identity_survive_open_preview_info_and_edit(
+    request,
+) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1155,8 +1182,10 @@ def _fire_autosave_timer(screen: LibraryScreen) -> None:
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_reader_route_parks_dirty_note_selection_and_preview_without_saving(
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     """Reader-to-reader routing retains the Notes-owned working session."""
     # Both delays: the burst's max wait caps the debounce, so with the debounce
@@ -1240,8 +1269,10 @@ async def test_reader_route_parks_dirty_note_selection_and_preview_without_savin
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_reader_route_invalidates_autosave_queued_before_park(
     monkeypatch: pytest.MonkeyPatch,
+    request,
 ) -> None:
     """A timer-fired autosave cannot begin persistence after Notes is hidden."""
     _no_autosave(monkeypatch)
@@ -1319,7 +1350,8 @@ async def test_reader_route_invalidates_autosave_queued_before_park(
 
 
 @pytest.mark.asyncio
-async def test_work_pane_focus_is_classified_as_notes_stage() -> None:
+@private_profile_test
+async def test_work_pane_focus_is_classified_as_notes_stage(request) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1343,7 +1375,10 @@ async def test_work_pane_focus_is_classified_as_notes_stage() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_replaces_only_work_content_and_keeps_list_mounted() -> None:
+@private_profile_test
+async def test_create_replaces_only_work_content_and_keeps_list_mounted(
+    request,
+) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1364,7 +1399,8 @@ async def test_create_replaces_only_work_content_and_keeps_list_mounted() -> Non
 
 
 @pytest.mark.asyncio
-async def test_editor_back_preserves_shell_list_and_work_owners() -> None:
+@private_profile_test
+async def test_editor_back_preserves_shell_list_and_work_owners(request) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1397,7 +1433,8 @@ async def test_editor_back_preserves_shell_list_and_work_owners() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_back_preserves_shell_list_and_work_owners() -> None:
+@private_profile_test
+async def test_create_back_preserves_shell_list_and_work_owners(request) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1422,7 +1459,8 @@ async def test_create_back_preserves_shell_list_and_work_owners() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_success_preserves_shell_list_and_work_owners() -> None:
+@private_profile_test
+async def test_create_success_preserves_shell_list_and_work_owners(request) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1447,7 +1485,8 @@ async def test_create_success_preserves_shell_list_and_work_owners() -> None:
 
 
 @pytest.mark.asyncio
-async def test_delete_and_receipt_preserve_shell_list_and_work_owners() -> None:
+@private_profile_test
+async def test_delete_and_receipt_preserve_shell_list_and_work_owners(request) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1474,7 +1513,10 @@ async def test_delete_and_receipt_preserve_shell_list_and_work_owners() -> None:
 
 
 @pytest.mark.asyncio
-async def test_eighty_columns_protect_editor_and_keep_both_restore_grips() -> None:
+@private_profile_test
+async def test_eighty_columns_protect_editor_and_keep_both_restore_grips(
+    request,
+) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1498,9 +1540,10 @@ async def test_eighty_columns_protect_editor_and_keep_both_restore_grips() -> No
 
 
 @pytest.mark.asyncio
-async def test_emergency_width_preserves_manual_collapse_and_notes_adaptive_owner() -> (
-    None
-):
+@private_profile_test
+async def test_emergency_width_preserves_manual_collapse_and_notes_adaptive_owner(
+    request,
+) -> None:
     """Ordinary emergency geometry never mutates requested/adaptive state."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
@@ -1541,7 +1584,10 @@ async def test_emergency_width_preserves_manual_collapse_and_notes_adaptive_owne
 
 
 @pytest.mark.asyncio
-async def test_wide_editor_deep_link_keeps_reader_navigation_and_local_back() -> None:
+@private_profile_test
+async def test_wide_editor_deep_link_keeps_reader_navigation_and_local_back(
+    request,
+) -> None:
     """A first-paint editor uses the adaptive shell, never legacy task mode."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
@@ -1631,7 +1677,8 @@ async def test_wide_editor_deep_link_keeps_reader_navigation_and_local_back() ->
 
 
 @pytest.mark.asyncio
-async def test_bulk_mode_keeps_last_note_as_labelled_read_only_preview() -> None:
+@private_profile_test
+async def test_bulk_mode_keeps_last_note_as_labelled_read_only_preview(request) -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1701,8 +1748,10 @@ async def test_bulk_mode_keeps_last_note_as_labelled_read_only_preview() -> None
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exit_route", ["escape", "filter-submit", "filter-clear"])
+@private_profile_test
 async def test_leaving_select_mode_beside_an_open_note_restores_its_editor(
     exit_route: str,
+    request,
 ) -> None:
     """task-32185 AC#5 (fix round 1): every select-mode EXIT repaints the pane.
 

@@ -10,6 +10,15 @@ from Tests.UI.test_library_ingest_recent_journeys import RECENT_TITLE
 from Tests.UI.test_library_prompt_collection_journeys import _focus
 from tldw_chatbook.Widgets.Library.library_ingest_canvas import LibraryIngestCanvas
 
+# TASK-43600: every test builds the app with `_build_test_app()` (through
+# `_queue_host`), whose `load_settings()` the per-test TLDW_CONFIG_PATH
+# redirect refuses when this file runs on its own (RecoveryRequired
+# raw_source_selection_changed). No test here saves config or writes into
+# `app.app_config` (the first test asserts reader-preference persistence never
+# runs), so keep the collection-time sandbox profile, as app_factory's
+# docstring asks.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _painted(host, widget):
     region = widget.content_region
