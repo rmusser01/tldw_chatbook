@@ -251,5 +251,10 @@ class WritingLeaderPopup(Vertical):
                 self.close()
                 self.post_message(self.LeaderActionSelected(action_id))
 
+    def on_blur(self, _event: Any) -> None:
+        """Close the popup automatically if focus moves elsewhere."""
+        if self._is_open:
+            self.close()
+
 
 __all__ = ["LeaderEntry", "WritingLeaderPopup"]

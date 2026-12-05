@@ -376,8 +376,8 @@ class WritingScreen(BaseAppScreen):
         title_widget.display = True
 
         has_project = bool(self.session_state.project_id)
-        can_scene = bool(self._active_chapter_id or self._active_manuscript_id)
-        create_proj_btn.display = True
+        can_scene = bool(self.current_leader_capabilities().get("new_scene", False))
+        create_proj_btn.display = self._scope_service is not None
         create_scene_btn.display = has_project and can_scene
         if not self._projects:
             empty_msg.update(
@@ -408,12 +408,30 @@ class WritingScreen(BaseAppScreen):
             )
         )
 
-    def on_descendant_focus(self, _event: Any) -> None:
+    def _close_leader_if_open(self) -> bool:
         try:
-            if self.focused is self._editor_widget():
-                self._command_state = False
+            popup = self._leader_widget()
         except NoMatches:
-            pass
+            return False
+        if not popup.is_open:
+            return False
+        popup.close()
+        return True
+
+    def on_descendant_focus(self, event: Any) -> None:
+        self._command_state = False
+        try:
+            popup = self._leader_widget()
+        except NoMatches:
+            popup = None
+        if popup is not None and popup.is_open:
+            focused = getattr(event, "widget", None) or self.focused
+            if (
+                focused is not None
+                and focused is not popup
+                and popup not in focused.ancestors
+            ):
+                popup.close()
         self._refresh_footer_and_status()
 
     def on_descendant_blur(self, _event: Any) -> None:
@@ -431,8 +449,6 @@ class WritingScreen(BaseAppScreen):
             if self._is_leader_open() or isinstance(self.app.screen, ModalScreen):
                 return False
             return True
-        if action == "escape_ladder":
-            return not self._is_leader_open()
         return True
 
     def _enter_command_state(self) -> None:
@@ -495,13 +511,17 @@ class WritingScreen(BaseAppScreen):
 
     def _toggle_workbench_mode(self) -> None:
         self._command_state = False
+        was_leader = self._close_leader_if_open()
         self._has_explicit_mode = True
         self.session_state.toggle_mode()
         self.session_state.effective_rails(
             self.size.width if self.size.width > 0 else 120
         )
         self._apply_session_classes()
-        self._refresh_footer_and_status()
+        if was_leader:
+            self._focus_editor_or_fallback()
+        else:
+            self._refresh_footer_and_status()
 
     def action_toggle_workbench(self) -> None:
         """Toggle Quiet ↔ Workbench (`ctrl+b`) without disturbing editor state."""
@@ -510,33 +530,40 @@ class WritingScreen(BaseAppScreen):
     def action_toggle_agent(self) -> None:
         """Toggle or enter the Writing Agent sidepanel (`ctrl+j`)."""
         self._command_state = False
+        was_leader = self._close_leader_if_open()
         try:
             agent = self._agent_widget()
         except NoMatches:
+            if was_leader:
+                self._focus_editor_or_fallback()
             return
         agent_has_focus = self.focused is agent or (
             self.focused is not None and agent in self.focused.ancestors
         )
-        narrow = self.size.width > 0 and self.size.width < self._narrow_width
+        width = self.size.width if self.size.width > 0 else 120
+        narrow = width < self._narrow_width
+        eff_outline, eff_agent = self.session_state.effective_rails(width)
         if self.session_state.mode == "quiet":
             self._has_explicit_mode = True
             self.session_state.mode = "workbench"
             if narrow:
+                self.session_state.outline_visible = False
                 self.session_state.explicit_rail_override = True
             self.session_state.agent_visible = True
             self._apply_session_classes()
             agent.focus_composer()
             self._refresh_footer_and_status()
             return
-        if self.session_state.agent_visible and agent_has_focus:
+        if eff_agent and agent_has_focus:
             self.session_state.agent_visible = False
-            if not self.session_state.outline_visible:
+            if not eff_outline:
                 self.session_state.explicit_rail_override = False
             self._apply_session_classes()
             self._focus_editor_or_fallback()
             return
-        if not self.session_state.agent_visible:
-            if narrow:
+        if not eff_agent:
+            if narrow and not self.session_state.explicit_rail_override:
+                self.session_state.outline_visible = False
                 self.session_state.explicit_rail_override = True
             self.session_state.agent_visible = True
             self._apply_session_classes()
@@ -561,6 +588,7 @@ class WritingScreen(BaseAppScreen):
         from tldw_chatbook.Widgets.Writing.writing_modals import WritingQuickJumpModal
 
         self._command_state = False
+        self._close_leader_if_open()
         nodes = self._controller.filter_structure_nodes(self._structure, "")
         self.app.push_screen(
             WritingQuickJumpModal(self._projects, nodes),
@@ -586,6 +614,7 @@ class WritingScreen(BaseAppScreen):
         target_project_id: str | None = None,
         target_scene_id: str | None = None,
         restore_focus: str = "editor",
+        preserve_notice: bool = False,
     ) -> None:
         self._ensure_scope_service()
         self._load_seq += 1
@@ -615,7 +644,8 @@ class WritingScreen(BaseAppScreen):
         if seq != self._load_seq:
             return
         self._projects = [dict(p) for p in projects]
-        self._status_notice = None
+        if not preserve_notice:
+            self._status_notice = None
 
         project_id = target_project_id or self.session_state.project_id
         if project_id and not any(
@@ -643,7 +673,9 @@ class WritingScreen(BaseAppScreen):
             return
         self._structure = dict(structure)
         project = self._h.find_project(self._projects, project_id)
-        target = project.get("word_count_target") if project else None
+        target = project.get("target_word_count") if project else None
+        if target is None and project:
+            target = project.get("word_count_target")
         try:
             self.session_state.target_word_count = (
                 int(target) if target is not None else None
@@ -678,15 +710,23 @@ class WritingScreen(BaseAppScreen):
                 resolved_scene_id = str(first_sc.get("id") or "") or None
 
         if resolved_scene_id:
-            detail = await self._controller.load_entity_detail(
-                source, "scene", resolved_scene_id
-            )
-            if seq != self._load_seq:
-                return
-            if detail is not None:
-                self._apply_loaded_scene(detail)
-            else:
+            try:
+                detail = await self._controller.load_entity_detail(
+                    source, "scene", resolved_scene_id
+                )
+            except Exception as exc:
+                if seq != self._load_seq:
+                    return
+                logger.opt(exception=True).warning("Failed to load scene detail")
+                self._status_notice = f"Scene load failed: {exc}"
                 self._clear_active_scene()
+            else:
+                if seq != self._load_seq:
+                    return
+                if detail is not None:
+                    self._apply_loaded_scene(detail)
+                else:
+                    self._clear_active_scene()
         else:
             self._clear_active_scene()
 
@@ -898,19 +938,25 @@ class WritingScreen(BaseAppScreen):
             self._toggle_workbench_mode()
             self._focus_editor_or_fallback()
         elif action_id == "toggle_outline":
+            width = self.size.width if self.size.width > 0 else 120
+            narrow = width < self._narrow_width
+            eff_outline, eff_agent = self.session_state.effective_rails(width)
             if self.session_state.mode == "quiet":
                 self._has_explicit_mode = True
                 self.session_state.mode = "workbench"
-                if self.size.width > 0 and self.size.width < self._narrow_width:
+                if narrow:
+                    self.session_state.agent_visible = False
                     self.session_state.explicit_rail_override = True
                 self.session_state.outline_visible = True
-            else:
-                new_val = not self.session_state.outline_visible
-                self.session_state.outline_visible = new_val
-                if new_val and self.size.width > 0 and self.size.width < self._narrow_width:
-                    self.session_state.explicit_rail_override = True
-                elif not new_val and not self.session_state.agent_visible:
+            elif eff_outline:
+                self.session_state.outline_visible = False
+                if not eff_agent:
                     self.session_state.explicit_rail_override = False
+            else:
+                if narrow and not self.session_state.explicit_rail_override:
+                    self.session_state.agent_visible = False
+                    self.session_state.explicit_rail_override = True
+                self.session_state.outline_visible = True
             self._apply_session_classes()
             self._focus_editor_or_fallback()
         elif action_id == "toggle_agent":
@@ -993,6 +1039,32 @@ class WritingScreen(BaseAppScreen):
         if not scene_id:
             self._focus_editor_or_fallback()
             return
+        if self.session_state.dirty:
+            dialog = ConfirmationDialog(
+                title="Discard Unsaved Changes",
+                message="Discard unsaved prose edits and reload the scene from storage?",
+                confirm_label="Discard",
+                cancel_label="Cancel",
+            )
+            self.app.push_screen(
+                dialog,
+                callback=lambda ok: self._on_reload_confirmed(scene_id, bool(ok)),
+            )
+            return
+        await self._execute_reload_scene(scene_id)
+
+    def _on_reload_confirmed(self, scene_id: str, confirmed: bool) -> None:
+        if not confirmed:
+            self._focus_editor_or_fallback()
+            return
+        self.run_worker(
+            self._execute_reload_scene(scene_id),
+            exclusive=True,
+            group="writing-load",
+            exit_on_error=False,
+        )
+
+    async def _execute_reload_scene(self, scene_id: str) -> None:
         self._cancel_autosave_timer()
         self.session_state.dirty = False
         await self._load_workspace(
@@ -1073,6 +1145,9 @@ class WritingScreen(BaseAppScreen):
         source = self.session_state.source
         try:
             if child_kind == "project":
+                if self.session_state.dirty and not await self._flush_current_scene():
+                    self._restore_focus(restore_focus)
+                    return
                 created = await self._controller.create_project(source, title=title)
                 self.session_state.project_id = str(created.get("id") or "") or None
                 self.session_state.scene_id = None
@@ -1085,6 +1160,10 @@ class WritingScreen(BaseAppScreen):
                 return
             if not parent_context:
                 return
+            if child_kind == "scene" and self.session_state.dirty:
+                if not await self._flush_current_scene():
+                    self._restore_focus(restore_focus)
+                    return
             created = await self._controller.create_child(
                 source, dict(parent_context), {"title": title}
             )
@@ -1093,8 +1172,6 @@ class WritingScreen(BaseAppScreen):
                 self._active_manuscript_id = created_id
             elif child_kind == "chapter":
                 self._active_chapter_id = created_id
-            elif child_kind == "scene" and self.session_state.dirty:
-                await self._flush_current_scene()
             target_scene = created_id if child_kind == "scene" else self.session_state.scene_id
             await self._load_workspace(
                 target_project_id=self.session_state.project_id,
@@ -1212,6 +1289,7 @@ class WritingScreen(BaseAppScreen):
                 target_project_id=self.session_state.project_id,
                 target_scene_id=scene_id,
                 restore_focus="editor",
+                preserve_notice=True,
             )
         except Exception as exc:
             logger.opt(exception=True).warning("Version restore failed")
@@ -1261,6 +1339,7 @@ class WritingScreen(BaseAppScreen):
                 target_project_id=self.session_state.project_id,
                 target_scene_id=self.session_state.scene_id,
                 restore_focus="outline" if self.session_state.mode == "workbench" else "editor",
+                preserve_notice=True,
             )
         except Exception as exc:
             logger.opt(exception=True).warning("Trash restore failed")
@@ -1405,6 +1484,7 @@ class WritingScreen(BaseAppScreen):
                 target_project_id=self.session_state.project_id,
                 target_scene_id=self.session_state.scene_id,
                 restore_focus="outline",
+                preserve_notice=True,
             )
         except Exception as exc:
             logger.opt(exception=True).warning("Metadata save failed")
@@ -1484,6 +1564,7 @@ class WritingScreen(BaseAppScreen):
                 target_project_id=self.session_state.project_id,
                 target_scene_id=self.session_state.scene_id,
                 restore_focus="outline",
+                preserve_notice=True,
             )
         except Exception as exc:
             logger.opt(exception=True).warning("Entity delete failed")

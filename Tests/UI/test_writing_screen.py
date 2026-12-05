@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
+import threading
+import time
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
 
@@ -112,7 +115,7 @@ class _WritingTestApp(ConsolidatedCSSApp):
 
     def __init__(
         self,
-        scope: WritingScopeService,
+        scope: WritingScopeService | None,
         *,
         assistant_backend: _FakeAssistantBackend | None = None,
     ) -> None:
@@ -304,8 +307,8 @@ async def test_reopen_with_existing_scene_lands_in_quiet_and_toggles_preserve_ed
 
     app = _WritingTestApp(scope)
     async with app.run_test(size=(130, 28)) as pilot:
-        await pilot.pause()
         screen = app.writing_screen
+        await _settle(pilot, screen)
         nav = screen.query_one(MainNavigationBar)
         outline = screen.query_one("#writing-outline-rail", WritingOutlineRail)
         agent = screen.query_one("#writing-agent-panel", WritingAgentPanel)
@@ -381,8 +384,8 @@ async def test_three_rung_esc_ladder_command_state_and_measure_cycling(
 
     app = _WritingTestApp(scope)
     async with app.run_test(size=(130, 30)) as pilot:
-        await pilot.pause()
         screen = app.writing_screen
+        await _settle(pilot, screen)
         editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
         popup = screen.query_one("#writing-leader-popup", WritingLeaderPopup)
         shell = screen.query_one("#writing-editor-shell")
@@ -682,8 +685,8 @@ async def test_confirm_quit_flushes_dirty_or_prompts_via_await_quit_prompt(
 
     app = _WritingTestApp(scope)
     async with app.run_test(size=(130, 30)) as pilot:
-        await pilot.pause()
         screen = app.writing_screen
+        await _settle(pilot, screen)
         editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
         editor.focus()
         editor.insert(" Edited")
@@ -830,3 +833,632 @@ async def test_adr299_footer_hints_server_fidelity_narrow_collapse_and_command_p
         screen.restore_state({"mode": "quiet", "prose_measure": "wide"})
         assert screen.has_class("-writing-quiet")
         assert screen.query_one("#writing-editor-shell").has_class("-measure-wide")
+
+
+# --- Review Fix Coverage (Critical #1 & Important #1-#6) ---
+
+
+@pytest.mark.asyncio
+async def test_reload_scene_prompts_when_dirty_and_only_discards_on_confirm(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Stored draft.")
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        editor.focus()
+        await pilot.pause()
+        await pilot.press("x")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        dirty_text = editor.text
+        assert dirty_text != "Stored draft."
+
+        # Leader r while dirty -> ConfirmationDialog; Cancel preserves unsaved prose
+        await pilot.press("ctrl+g", "r")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#cancel-button")
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is True
+        assert editor.text == dirty_text
+
+        # Leader r -> Confirm discards unsaved edits and reloads SQLite prose
+        await pilot.press("ctrl+g", "r")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+        assert editor.text == "Stored draft."
+        assert local_service.get_scene(seeded["scene1"]["id"])["content_markdown"] == "Stored draft."
+
+
+@pytest.mark.asyncio
+async def test_create_project_and_scene_flush_dirty_edits_and_abort_on_flush_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Initial text")
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        status_strip = screen.query_one("#writing-status-strip", Static)
+        editor.focus()
+        await pilot.pause()
+        await pilot.press("!")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        unsaved_text = editor.text
+
+        # Failing flush aborts creating/switching to a new scene
+        orig_save = screen._controller.save_scene
+
+        async def _failing_save(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(screen._controller, "save_scene", _failing_save)
+        await pilot.press("ctrl+g", "n", "s")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Scene Two"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        assert screen.session_state.scene_id == seeded["scene1"]["id"]
+        assert editor.text == unsaved_text
+        assert screen.session_state.dirty is True
+        assert "Save failed" in str(status_strip.render())
+        structure = local_service.get_structure(seeded["project"]["id"])
+        assert len(structure["manuscripts"][0]["chapters"][0]["scenes"]) == 1
+
+        # Restore working save: creating a new project flushes scene 1 first
+        monkeypatch.setattr(screen._controller, "save_scene", orig_save)
+        await pilot.press("ctrl+g", "n", "p")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Second Novel"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        persisted_s1 = local_service.get_scene(seeded["scene1"]["id"])
+        assert persisted_s1 is not None
+        assert persisted_s1["content_markdown"] == unsaved_text
+        assert screen.session_state.project_id != seeded["project"]["id"]
+
+
+@pytest.mark.asyncio
+async def test_narrow_workbench_rail_toggles_reveal_and_focus_rails(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    _seed_sample_novel(local_service)
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(NARROW_WORKBENCH_WIDTH - 10, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        assert screen.has_class("-writing-workbench")
+        assert screen.has_class("-outline-hidden")
+        assert screen.has_class("-agent-hidden")
+
+        # ctrl+j at narrow width reveals the collapsed Agent rail and focuses composer/panel
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+        assert screen.session_state.explicit_rail_override is True
+        assert not screen.has_class("-agent-hidden")
+        assert app.focused is panel or (
+            app.focused is not None and panel in app.focused.ancestors
+        )
+
+        # ctrl+j again when focused inside agent hides it and returns focus to editor
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+        assert screen.has_class("-agent-hidden")
+        assert app.focused is editor
+
+        # Leader o at narrow width reveals the collapsed Outline rail cleanly
+        await pilot.press("ctrl+g", "o")
+        await pilot.pause()
+        assert screen.session_state.explicit_rail_override is True
+        assert not screen.has_class("-outline-hidden")
+
+        # Leader o again hides the Outline rail
+        await pilot.press("ctrl+g", "o")
+        await pilot.pause()
+        assert screen.has_class("-outline-hidden")
+
+
+@pytest.mark.asyncio
+async def test_command_state_and_leader_popup_state_do_not_leak_across_focus_or_shortcuts(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    _seed_sample_novel(local_service)
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        footer = screen.query_one(AppFooterStatus)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+        popup = screen.query_one("#writing-leader-popup", WritingLeaderPopup)
+
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        editor.focus()
+        await pilot.pause()
+
+        # Enter Command state -> focusing outline/non-editor widget clears Command state
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.in_command_state is True
+        assert "Space" in footer.shortcut_text
+
+        rail.focus()
+        await pilot.pause()
+        assert screen.in_command_state is False
+        assert "Space" not in footer.shortcut_text
+        assert "Rename" in footer.shortcut_text
+
+        # ctrl+b while Leader Popup is open closes popup and keeps Esc working
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        assert popup.is_open is True
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        assert popup.is_open is False
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.in_command_state is True
+        await pilot.press("i")
+        await pilot.pause()
+        assert screen.in_command_state is False
+
+        # ctrl+o while Leader Popup is open closes popup before pushing Quick Jump
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        assert popup.is_open is True
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingQuickJumpModal)
+        assert popup.is_open is False
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.in_command_state is True
+
+
+@pytest.mark.asyncio
+async def test_status_notices_persist_after_workspace_reload_and_coexist_with_fidelity_warning(
+    tmp_path: Path,
+) -> None:
+    server_scene = {
+        "id": "srv-s1",
+        "title": "Server Scene",
+        "fidelity": "plain_text_fallback",
+        "content_plain": "Converted server prose.",
+        "version": 1,
+    }
+    local_service, scope = _build_scope(
+        tmp_path, server_service=_MockServerWritingService(server_scene)
+    )
+    _seed_sample_novel(local_service, extra_scene=True)
+    backend = _FakeAssistantBackend(chunks=("Sharper draft.",))
+    app = _WritingTestApp(scope, assistant_backend=backend)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        status_strip = screen.query_one("#writing-status-strip", Static)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        # Quick jump switches scene via ctrl+o while flushing dirty edit
+        editor.focus()
+        await pilot.pause()
+        await pilot.press("!")
+        await pilot.pause()
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingQuickJumpModal)
+        app.screen.query_one("#writing-quick-jump-input", Input).value = "Scene 2"
+        await pilot.pause()
+        await pilot.click("#writing-quick-jump-open")
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_title == "Scene 2"
+
+        # Restore version notice persists after _load_workspace
+        await pilot.press("ctrl+g", "v", "c")
+        await _settle(pilot, screen)
+        assert "Snapshot created" in str(status_strip.render())
+
+        await pilot.press("ctrl+g", "v", "h")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingVersionsModal)
+        await pilot.click("#writing-versions-restore")
+        await _settle(pilot, screen)
+        assert "Restored v1" in str(status_strip.render())
+
+        # Metadata update notice persists after _load_workspace
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+        rail.focus()
+        await pilot.pause()
+        await pilot.press("e")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingMetadataModal)
+        app.screen.query_one("#writing-metadata-title", Input).value = "Scene Two Renamed"
+        await pilot.click("#writing-metadata-save")
+        await _settle(pilot, screen)
+        assert "Metadata saved" in str(status_strip.render())
+
+        # Delete notice and trash restore notice persist after _load_workspace
+        rail.focus()
+        await pilot.pause()
+        await pilot.press("d")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await _settle(pilot, screen)
+        assert "Moved to trash" in str(status_strip.render())
+
+        await pilot.press("ctrl+g", "t")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingTrashModal)
+        await pilot.click("#writing-trash-restore")
+        await _settle(pilot, screen)
+        assert "Restored from trash" in str(status_strip.render())
+
+        # Switch to Server: Reply copied coexists with plain_text_fallback warning
+        await pilot.press("ctrl+g", "s")
+        await _settle(pilot, screen)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+        panel.focus_composer()
+        await pilot.pause()
+        await pilot.press("p", "o", "l", "i", "s", "h", "enter")
+        await _settle(pilot, screen)
+        await pilot.click("#writing-agent-copy")
+        await pilot.pause()
+        strip_text = str(status_strip.render())
+        assert "plain_text_fallback" in strip_text.lower()
+        assert "Reply copied" in strip_text
+
+
+@pytest.mark.asyncio
+async def test_target_word_count_server_empty_state_gate_load_detail_error_and_none_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. None scope degrades gracefully on mount
+    none_app = _WritingTestApp(None)
+    async with none_app.run_test(size=(120, 30)) as pilot:
+        screen = none_app.writing_screen
+        await _settle(pilot, screen)
+        strip_text = str(screen.query_one("#writing-status-strip", Static).render())
+        assert "Writing service unavailable" in strip_text
+
+    # 2. target_word_count renders in status strip & load_entity_detail failure degrades cleanly
+    local_service, scope = _build_scope(tmp_path)
+    proj = local_service.create_project(title="Goal Novel", target_word_count=2500)
+    ms = local_service.create_manuscript(proj["id"], title="Book I")
+    ch = local_service.create_chapter(proj["id"], title="Ch 1", manuscript_id=ms["id"])
+    local_service.create_scene(ch["id"], title="S1", content_markdown="One two three")
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        strip_text = str(screen.query_one("#writing-status-strip", Static).render())
+        assert "3 / 2,500 w" in strip_text
+
+        async def _broken_detail(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("corrupt scene payload")
+
+        monkeypatch.setattr(screen._controller, "load_entity_detail", _broken_detail)
+        await screen._load_workspace(target_project_id=proj["id"])
+        await pilot.pause()
+        assert "Scene load failed" in str(screen.query_one("#writing-status-strip", Static).render())
+        assert screen.session_state.scene_id is None
+
+    # 3. Server empty-state Create Scene button respects new_scene capability gate
+    class _ChapterlessServerService:
+        def list_projects(self, **_kwargs: Any) -> list[dict[str, Any]]:
+            return [{"id": "srv-p1", "title": "Server Empty", "version": 1}]
+
+        def get_structure(self, project_id: str) -> dict[str, Any]:
+            return {
+                "source": "server",
+                "project_id": project_id,
+                "manuscripts": [
+                    {
+                        "manuscript": {"id": "srv-m1", "title": "Book I", "version": 1},
+                        "chapters": [],
+                    }
+                ],
+                "unassigned_chapters": [],
+            }
+
+        def get_scene(self, scene_id: str) -> dict[str, Any]:
+            raise AssertionError(f"unexpected get_scene({scene_id})")
+
+    _, srv_scope = _build_scope(tmp_path / "srv", server_service=_ChapterlessServerService())
+    srv_app = _WritingTestApp(srv_scope)
+    async with srv_app.run_test(size=(130, 30)) as pilot:
+        screen = srv_app.writing_screen
+        await _settle(pilot, screen)
+        await pilot.press("ctrl+g", "s")
+        await _settle(pilot, screen)
+        assert screen.session_state.source == "server"
+        create_scene_btn = screen.query_one("#writing-empty-create-scene", Button)
+        assert create_scene_btn.display is False
+
+
+# --- Restored TASK-21125 / TASK-21105 lifecycle regression tests ---
+
+
+@pytest.mark.asyncio
+async def test_controller_runs_sync_service_calls_off_the_event_loop() -> None:
+    from tldw_chatbook.UI.Writing_Modules.writing_controller import WritingController
+
+    loop_thread = threading.current_thread().name
+    observed: list[str] = []
+
+    class _SyncScopeService:
+        def list_projects(self, *, mode: str | None = None, **_kwargs: Any) -> list[dict[str, Any]]:
+            del mode
+            observed.append(threading.current_thread().name)
+            return [{"id": "local-project", "title": "Novel"}]
+
+        def get_project(
+            self, project_id: str, *, mode: str | None = None, include_deleted: bool = False
+        ) -> dict[str, Any]:
+            del mode, include_deleted
+            observed.append(threading.current_thread().name)
+            return {"id": project_id, "title": "Novel", "version": 1}
+
+        def update_project(
+            self,
+            project_id: str,
+            *,
+            expected_version: int | None = None,
+            mode: str | None = None,
+            **payload: Any,
+        ) -> dict[str, Any]:
+            del expected_version, mode
+            observed.append(threading.current_thread().name)
+            return {"id": project_id, **payload, "version": 2}
+
+    controller = WritingController(_SyncScopeService())
+
+    await controller.load_projects("local")
+    await controller.load_entity_detail("local", "project", "local-project")
+    await controller.save_metadata(
+        "local", "project", "local-project", {"title": "Novel"}, expected_version=1
+    )
+
+    assert len(observed) == 3
+    assert loop_thread not in observed
+
+
+@pytest.mark.asyncio
+async def test_controller_awaits_async_service_calls_without_a_thread_hop() -> None:
+    from tldw_chatbook.UI.Writing_Modules.writing_controller import WritingController
+
+    loop_thread = threading.current_thread().name
+    observed: list[str] = []
+
+    class _AsyncScopeService:
+        async def list_projects(self, *, mode: str | None = None, **_kwargs: Any) -> list[Any]:
+            del mode
+            observed.append(threading.current_thread().name)
+            return []
+
+    controller = WritingController(_AsyncScopeService())
+
+    await controller.load_projects("local")
+
+    assert observed == [loop_thread]
+
+
+@pytest.mark.asyncio
+async def test_app_unmount_closes_the_local_writing_service_by_peeking_the_slot() -> None:
+    """Shutdown releases held connections without constructing a service."""
+    import inspect
+    import types
+
+    from tldw_chatbook.app import TldwCli
+
+    unmount = inspect.getsource(TldwCli.on_unmount)
+    assert "await self._close_local_writing_service()" in unmount, unmount
+
+    closer = inspect.getsource(TldwCli._close_local_writing_service)
+    assert 'getattr(self, "local_writing_service", None)' in closer, closer
+
+    app = object.__new__(TldwCli)
+    logged: list[str] = []
+    app.loguru_logger = types.SimpleNamespace(error=logged.append)
+
+    await app._close_local_writing_service()
+    assert not hasattr(app, "local_writing_service")
+
+    app.local_writing_service = None
+    await app._close_local_writing_service()
+
+    closed: list[str] = []
+    app.local_writing_service = types.SimpleNamespace(
+        close=lambda: closed.append(threading.current_thread().name)
+    )
+    await app._close_local_writing_service()
+    assert closed and closed[0] != threading.current_thread().name, (
+        "close() ran on the event loop thread"
+    )
+    assert logged == []
+
+    def _boom() -> None:
+        raise RuntimeError("close failed")
+
+    app.local_writing_service = types.SimpleNamespace(close=_boom)
+    await app._close_local_writing_service()
+    assert len(logged) == 1
+    assert "RuntimeError" in logged[0]
+    assert "close failed" not in logged[0]
+
+
+@pytest.mark.asyncio
+async def test_unopenable_writing_database_degrades_to_a_status_message(
+    tmp_path: Path,
+) -> None:
+    """A broken writing DB must not crash compose/mount (TASK-21105 caution)."""
+    db_path = tmp_path / "writing.db"
+    db_path.write_bytes(b"this is not a sqlite database" * 64)
+    db_path.chmod(0o600)
+
+    service = LocalWritingService(db_path)
+    scope = WritingScopeService(local_service=service, server_service=None)
+    standalone = WritingScreen(SimpleNamespace(writing_scope_service=scope))
+    assert standalone.session_state.project_id is None
+
+    app = _WritingTestApp(scope)
+    try:
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = app.writing_screen
+            await _settle(pilot, screen)
+            strip_text = str(screen.query_one("#writing-status-strip", Static).render())
+            assert "Load failed:" in strip_text
+
+            # Still degrading cleanly (not latched into a crash) on the second attempt
+            await screen._load_workspace(initial=False)
+            await pilot.pause()
+            assert "Load failed:" in str(
+                screen.query_one("#writing-status-strip", Static).render()
+            )
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
+async def test_app_unmount_close_never_freezes_the_loop_or_breaks_an_autosave(
+    tmp_path: Path,
+) -> None:
+    """MAJOR-3 regression: the settle wait must not run on the event loop."""
+    import types
+
+    from tldw_chatbook.app import TldwCli
+
+    service = LocalWritingService(tmp_path / "writing.db")
+    project = service.create_project(title="Novel")
+
+    entered = threading.Event()
+    release = threading.Event()
+    failures: list[BaseException] = []
+
+    def _park_then_write() -> None:
+        try:
+            with service._transaction() as conn:
+                entered.set()
+                assert release.wait(10)
+                conn.execute(
+                    "UPDATE writing_projects SET synopsis = 'in flight' WHERE id = ?",
+                    (project["id"],),
+                )
+        except BaseException as exc:
+            failures.append(exc)
+
+    worker = threading.Thread(target=_park_then_write)
+    worker.start()
+    assert entered.wait(10), "the parked transaction never started"
+
+    ticks = 0
+
+    async def _ticker() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.05)
+            ticks += 1
+
+    unhandled: list[dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+
+    app = object.__new__(TldwCli)
+    app.loguru_logger = types.SimpleNamespace(error=lambda *_a, **_k: None)
+    app.local_writing_service = service
+
+    ticker = asyncio.create_task(_ticker())
+    try:
+        releaser = threading.Timer(0.3, release.set)
+        releaser.start()
+        started = time.perf_counter()
+        await app._close_local_writing_service()
+        waited = time.perf_counter() - started
+        releaser.join(10)
+        worker.join(10)
+        await asyncio.sleep(0.05)
+    finally:
+        ticker.cancel()
+        loop.set_exception_handler(previous_handler)
+
+    assert not failures, f"the in-flight operation was broken by close(): {failures}"
+    assert waited >= 0.25, "close() did not wait for the in-flight operation"
+    assert ticks >= 3, f"the event loop was frozen during close() ({ticks} ticks)"
+    assert not unhandled, f"an exception escaped to the loop: {unhandled}"
+    assert service.get_project(project["id"])["synopsis"] == "in flight"
+    service.close()
+
+
+@pytest.mark.asyncio
+async def test_close_leaves_a_wedged_operations_connection_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A settle timeout must not hand a live operation a closed database."""
+    from tldw_chatbook.Writing_Interop import local_writing_service
+
+    monkeypatch.setattr(local_writing_service, "_LIFECYCLE_SETTLE_TIMEOUT", 0.2)
+
+    service = LocalWritingService(tmp_path / "writing.db")
+    project = service.create_project(title="Novel")
+
+    entered = threading.Event()
+    release = threading.Event()
+    failures: list[BaseException] = []
+
+    def _wedged() -> None:
+        try:
+            with service._transaction() as conn:
+                entered.set()
+                assert release.wait(10)
+                conn.execute(
+                    "UPDATE writing_projects SET synopsis = 'survived' WHERE id = ?",
+                    (project["id"],),
+                )
+        except BaseException as exc:
+            failures.append(exc)
+
+    worker = threading.Thread(target=_wedged)
+    worker.start()
+    assert entered.wait(10)
+
+    await asyncio.to_thread(service.close)
+    release.set()
+    worker.join(10)
+
+    assert not failures, f"the wedged operation hit a closed connection: {failures}"
+    assert service.get_project(project["id"])["synopsis"] == "survived"
+    service.close()
