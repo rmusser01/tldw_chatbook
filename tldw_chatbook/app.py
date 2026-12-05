@@ -2879,7 +2879,12 @@ class TldwCli(
             self.post_message(NavigateToScreen(TAB_CHAT))
 
     def action_toggle_focus_mode(self) -> None:
-        """Ctrl+Shift+F: toggle the chrome-free Console focus mode."""
+        """Ctrl+Shift+F: delegate to screen-local focus toggle if supported (ADR-360), else toggle Console focus mode (ADR-071)."""
+        get_screen = getattr(self, "_navigation_outgoing_screen", None)
+        content_screen = get_screen() if callable(get_screen) else None
+        local_toggle = getattr(content_screen, "handle_focus_toggle", None)
+        if callable(local_toggle) and local_toggle():
+            return
         self._set_focus_mode(not self.focus_mode)
 
     def _clear_focus_if_leaving_console(self, screen_name: str) -> None:

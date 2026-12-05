@@ -676,6 +676,20 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         },
         pinned=frozenset(),
     ),
+    ScreenOwnedSplit(
+        modules=("features/_writing.tcss",),
+        sheets={"writing": "screen_feature_writing.tcss"},
+        prefixes={
+            "writing": (
+                "writing",
+                "-writing",
+                "-measure",
+                "-outline-hidden",
+                "-agent-hidden",
+            )
+        },
+        pinned=frozenset(),
+    ),
 )
 
 _SPLITS_BY_MODULE: dict[str, ScreenOwnedSplit] = {
