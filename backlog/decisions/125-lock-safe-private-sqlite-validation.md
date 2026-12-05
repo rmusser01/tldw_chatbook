@@ -258,6 +258,138 @@ Owner decision, 2026-11-20: the inherit-then-close-first posture is accepted. It
 relies on PEP 446 plus the helper's own first-statement close, instead of the
 fork's close.
 
+## 2026-11-29 amendment (TASK-43480, owner-approved): one helper answers every ordinary preparation
+
+Status: **approved by the owner on 2026-11-29** ("Build 1A"), chosen from a
+written design note that set out three options. It revises two sentences of
+this decision and of its design: "bounded operation-owned helper processes"
+and "use a fresh exec'd helper for one private-file preparation batch". The
+design itself said how such a change must be made: "If end-to-end performance
+fails them, revise this design rather than add a persistent pool, skip privacy
+checks or increase budgets unilaterally." This is that revision.
+
+**Why.** Measured on the owner's Linux box (Debian 13, Python 3.13.5) on `dev`
+`9c3f984b30`: one Console turn opens 77 to 80 private SQLite connections, each
+started its own helper, and each helper cost about 27 ms of waiting, nearly all
+of it the child's interpreter start (starting the process costs the app
+0.45 ms). That is 0.6 to 0.9 s of the README turn and 0.8 to 1.1 s of the edit
+turn (3.3 to 3.7 s and 4.0 to 4.4 s; Windows, which prepares in-process, 2.3 to
+2.5 s and 2.7 to 3.0 s). A switch that answered repeat preparations from
+memory showed the size of it and was never a candidate: it skips the checks.
+
+**The rule.** One helper per app process, started at the first ordinary
+connect, answers each `prepare` request over its private pipes, one request at
+a time (`private_sqlite_process.SharedPrepareHelper`).
+
+- **Every check, every connection.** Each request runs the same
+  `prepare_batch` as before against the files as they then are: the walk from
+  the root with the owner and permission check on every folder, the no-follow
+  open of the database and of each sidecar name, type, link count, owner,
+  identity, mode repair, postcondition and sidecar generation recheck. The
+  helper keeps nothing from one request to the next; the POSIX check code has
+  no cache. The parent's own checks around the call are unchanged.
+- **No descriptor in the parent.** Unchanged: only private pipes cross the
+  boundary.
+- **The same launch.** The shared helper is started exactly as a one-shot
+  helper is: the fixed entry, the launch-only parent pid, and the platform's
+  launch of TASK-33620.15.55 (`posix_spawn` on macOS, where the entry first
+  closes what it inherited). On macOS that note counted 25 to 55 launches
+  per Console send; with this amendment an ordinary send launches one.
+- **Nothing but `prepare`.** The helper is marked shared by a new closed first
+  frame, `serve_prepare` (no path, no result). After it the helper accepts
+  `prepare` and `close` only. It refuses `pin_source`, `recheck_source` and
+  every TTS operation, so it never holds a descriptor between requests, and a
+  helper started for one operation cannot be turned into the shared one.
+  Source pins and TTS proofs keep the fresh, operation-owned helpers this
+  decision gave them.
+- **Each reply names its request.** The pipes are reused, so every `prepare`
+  sent to the shared helper carries a number (`sequence`, allowed on `prepare`
+  and its reply only) and the helper repeats it in whatever it answers. The
+  parent refuses a reply with another number or none, bytes that were waiting
+  before a request, and bytes that follow a reply; each ends the helper. The
+  shared helper itself refuses a `prepare` without a number.
+- **What ends it.** Thirty seconds without a request, enforced in the helper
+  itself; end-of-file or its parent's death (the existing check, at least once
+  a second); any reply that is not "ok", any error or timeout; a descriptor it
+  finds itself holding after a reply (it compares its open descriptors with
+  those it held before its first request; that reply stands, the process
+  ends); the beginning of a local pause (`storage_admission._pause_listeners`);
+  interpreter exit; a `subprocess.Popen` a test has replaced. A helper that
+  cannot list its own descriptors (no `/proc/self/fd` and no `/dev/fd`)
+  refuses the opening frame, so on such a system there is no shared helper at
+  all and every preparation starts its own, as before.
+- **What falls back, and to what.** A paused profile, a helper that ended
+  without answering, one that could not be started and a predecessor that is
+  not reaped yet all start a one-shot helper for the call, exactly as before
+  this amendment, inside the same five-second phase (the attempt and its
+  fallback share one budget). A timeout or a malformed reply refuses the
+  preparation, as it does for a one-shot helper. A forked child is refused
+  every helper, as it was before (`HelperAdmission._check_process`). No state
+  falls back to checks inside the app.
+- **Ownership.** The helper belongs to the process, not to an operation. One
+  lock serialises its requests and owns every wait on the child, so one owner
+  reaps it. A child whose exit is not confirmed stays owned, and no second
+  shared helper is started while one is unreaped. A forked child drops its
+  copies of the pipes and cannot use the helper (the defect and the fix of
+  ADR-101's 2026-11-21 note).
+- **Admission.** An ordinary connect still reserves its transient slot, and
+  the re-entry refusal and the operation deadline apply; requests queue at the
+  helper within each caller's own budget. A preparation answered by the shared
+  helper claims no child of its envelope, so the per-envelope child count no
+  longer limits preparations (no caller on `dev` relied on that). The shared
+  helper is one process outside the four-plus-four accounting. Every envelope
+  on `dev` launches at most one child of its own besides preparations (one
+  source pin per two-slot envelope, one proof per retained permit), so in
+  ordinary running at most seven helpers are alive with the shared helper in
+  use, and eight with it closed, as before. The exception: a shared helper
+  that survives a kill signal stays owned while one-shot helpers take over,
+  which makes nine until it exits.
+- **Tests.** Off under pytest unless a test pins it on
+  (`private_sqlite_process._SHARE_PREPARE_HELPER`), on the signal
+  `held_connections._holding` uses, so the suite's helper tests keep running
+  the one-shot path, which stays the rule for every case above.
+
+**What the owner accepted.**
+
+- A helper process is no longer fresh for each request. A fault that leaves
+  state in it can reach later requests until one of the endings above. The
+  endings reduce that; they do not make it impossible.
+- One stuck check holds up other threads' connects for up to five seconds,
+  where four could run side by side before, and a connect whose own budget
+  runs out while it waits is refused with a timeout without its check having
+  run. All profile databases share one folder chain, so they would mostly have
+  hung together.
+- The helper keeps the environment, working directory and umask it started
+  with. The checks read none of them (the launch-only parent pid aside).
+- While the app is in use one idle interpreter stays alive. After its idle
+  limit its exit status waits to be collected at the next connect, pause or
+  quit.
+- "No daemon" now reads: no listener, no SQL, no callable, no descriptor kept,
+  one fixed operation, parent-bound and idle-bounded.
+
+**Not changed.** Handles are not held open on POSIX (an open handle pins
+nothing there; ADR-126, 2026-11-21 note), control-record reads are not reused
+on POSIX, and Windows is untouched.
+
+**Evidence.** `Tests/DB/test_private_sqlite_shared_helper.py`, with real helper
+processes: the lock-preservation regression of this decision with the helper
+reused, a refusal of a path that was fine one request earlier, sidecar repair
+by a later request, the refused operations, the idle limit, a killed helper, a
+helper that ends without answering, faulty replies, several threads, a pause,
+quit, the parent's death and a fork. None of it can run on the Windows machine
+the work was done on; CI's Linux and macOS jobs and the owner's Linux box are
+the evidence, recorded in TASK-43480.
+
+**Measured** (owner's Linux box, 2026-11-29, three alternating runs each,
+seconds less human waits): README question 3.55, 3.31, 3.60 before and 2.84,
+2.96, 2.78 after; approved edit 4.13, 3.61, 4.29 before and 3.20, 3.40, 3.17
+after. Each run after started one shared helper and no one-shot helper; the
+same branch with sharing pinned off started 262 to 269 by the edit reply and
+timed like the code before. All 45 cases the test file then had passed there.
+Not measured: macOS, Python 3.12 on Linux. A review before the pull request
+was marked ready added the request numbers, the refusal without a descriptor
+listing and the single budget; those were not run on the box, only by CI.
+
 ## Links
 
 - [Task15 static qualification evidence](../../Docs/superpowers/reviews/2026-09-08-sqlite-no-new-static-debt.md)
