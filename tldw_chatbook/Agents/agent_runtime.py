@@ -2685,7 +2685,10 @@ def _recover_model_failure(
     """
     # ADR-097 boot ratchet: deferred off the boot path (loads on first use).
     from .fallback_chain import is_credit_terminal
-    from tldw_chatbook.Provider_Contract import ChatModelUnavailableError
+    from tldw_chatbook.Provider_Contract import (
+        ChatModelUnavailableError,
+        ChatUnreadableReplyError,
+    )
     from .history_projection import ProjectionError, project_history_for_protocol
     from .model_retry import (
         RetryPolicy,
@@ -2758,6 +2761,9 @@ def _recover_model_failure(
                 and isinstance(exc, ChatModelUnavailableError)
             )
             or (not deps.fallback.pre_tool_only and is_credit_terminal(exc))
+            # TASK-34100.5.2: never re-asked, but another provider may read it
+            # (dev's 502 reached the chain once its retries ran out).
+            or isinstance(exc, ChatUnreadableReplyError)
         )
     ):
         while state.fallback_candidates:

@@ -30,9 +30,11 @@ from tldw_chatbook.Provider_Contract import (
     ChatConfigurationError,
     ChatProviderError,
     ChatRateLimitError,
+    ChatUnreadableReplyError,
 )
 from tldw_chatbook.LLM_Calls.hosted_chat_streaming import (
     HostedSSEIncompleteError,
+    HostedSSETransportError,
     OwnedSSEStream,
     SSERecord,
 )
@@ -89,6 +91,15 @@ class HostedChatBaseURLValidationError(ValueError):
 class HostedChatProtocolError(ValueError):
     """Raised when a hosted provider returns malformed Chat data."""
 
+    #: TASK-34100.5.2: True for a stream that was cut off before its terminal
+    #: record: its bytes stopped arriving (the connection failed mid-read), or
+    #: the server or a proxy closed the body early. Not all of that reply
+    #: arrived, so it is not one the parser refused, and asking again may get
+    #: the whole of it (dev's retried 502). A verdict set where it is raised,
+    #: never read back from the message; the class name stays the same because
+    #: diagnostics record it.
+    cut_off = False
+
 
 class HostedChatStreamIncompleteError(HostedChatProtocolError):
     """Raised when a hosted Chat stream ends before its terminal metadata.
@@ -97,8 +108,45 @@ class HostedChatStreamIncompleteError(HostedChatProtocolError):
     answer that is not SSE), or the ``[DONE]`` came with no finish reason or
     required usage. A malformed record or a failed read raises the parent
     type only. Console asks a retried server once more without streaming for
-    this one (TASK-37762).
+    this one (TASK-37762). The first shape is ``cut_off``; a ``[DONE]`` the
+    server sent too early is not (TASK-34100.5.2).
     """
+
+
+def unreadable_reply_error(provider: str, label: str) -> ChatUnreadableReplyError:
+    """Return the one error a provider wrapper raises for a reply it cannot read.
+
+    TASK-34100.5.2: OpenRouter, Groq, Mistral, Moonshot and Z.ai each raised
+    ``ChatProviderError(..., status_code=502)`` here, which was retried as
+    an outage. The diagnostic names only the provider, never the reply, and
+    does not call the reply malformed: the parser that refused it may be the
+    party at fault (the incident's allowlist was).
+
+    Args:
+        provider: Provider key, e.g. ``"openrouter"``.
+        label: Display name for the diagnostic, e.g. ``"OpenRouter"``.
+
+    Returns:
+        A status-less, non-retryable unreadable-reply error.
+    """
+    return ChatUnreadableReplyError(
+        provider=provider,
+        message=f"{label}'s reply could not be read.",
+    )
+
+
+def is_unreadable_stream_failure(exc: BaseException) -> bool:
+    """Whether a stream failure means the reply could not be read.
+
+    Args:
+        exc: What iterating a :class:`HostedChatStream` raised.
+
+    Returns:
+        True for a protocol error the parser raised on what arrived; False
+        for a stream that was cut off (``cut_off``) and for every other
+        exception.
+    """
+    return isinstance(exc, HostedChatProtocolError) and not exc.cut_off
 
 
 def _same_json_value(left: object, right: object) -> bool:
@@ -246,12 +294,21 @@ class HostedChatStream(Iterator[dict[str, Any]]):
             record = next(self._records)
         except (StopIteration, HostedSSEIncompleteError):
             self.close()
-            raise HostedChatStreamIncompleteError(
+            ended = HostedChatStreamIncompleteError(
                 "Hosted Chat stream ended before a clean terminal record."
-            ) from None
-        except Exception:
+            )
+            # The body ended before its terminal record: cut off by a server
+            # or proxy close, not refused (TASK-34100.5.2 review r1).
+            ended.cut_off = True
+            raise ended from None
+        except Exception as exc:
             self.close()
-            raise HostedChatProtocolError("Hosted Chat stream read failed.") from None
+            failure = HostedChatProtocolError("Hosted Chat stream read failed.")
+            # The transport's own failure, or a raw socket/requests error from
+            # a records iterator that is not an OwnedSSEStream; a decoder
+            # refusal (HostedSSEReadError) is the reply's.
+            failure.cut_off = isinstance(exc, (HostedSSETransportError, OSError))
+            raise failure from None
         if record.data == "[DONE]":
             # Tolerant profile: a terminal frame without any usage (both
             # captured long-tail servers ship none) ends a usage-None turn;
@@ -704,6 +761,7 @@ def hosted_chat_request(
     tolerant_top_level_extras: bool = False,
     wire_normalizer: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     allowed_tool_call_keys: frozenset[str] = frozenset(),
+    refused_body_protocol_error: bool = False,
 ) -> HostedChatTurn | HostedChatStream:
     """Run one hosted Chat-Completions request through the shared boundary.
 
@@ -713,12 +771,14 @@ def hosted_chat_request(
     rule. ``wire_normalizer`` is the call-owned provider normalizer
     (ADR-179) that runs before the strict checks; OpenRouter's repeated
     terminal usage choice is handled there, not in the engine.
+    ``refused_body_protocol_error`` is passed to :func:`owned_json_post`.
     """
     response = owned_json_post(
         config=config,
         route="chat/completions",
         payload=payload,
         streaming=streaming,
+        refused_body_protocol_error=refused_body_protocol_error,
     )
     if streaming:
         return HostedChatStream(
@@ -791,6 +851,7 @@ def owned_json_post(
     route: Literal["chat/completions", "responses"],
     payload: Mapping[str, Any],
     streaming: bool,
+    refused_body_protocol_error: bool = False,
 ) -> dict[str, Any] | OwnedSSEStream:
     """POST JSON with bounded retries and explicit response/session ownership.
 
@@ -799,6 +860,14 @@ def owned_json_post(
         route: Exact hosted generation route.
         payload: Already-built provider request body.
         streaming: Transfer resource ownership to an SSE stream when true.
+        refused_body_protocol_error: When true, a successful body that
+            arrived whole but is not a JSON object raises
+            :class:`HostedChatProtocolError`, which the caller reports as an
+            unreadable reply (TASK-34100.5.2); off, it stays the retryable
+            502 the other callers keep. A body that was cut off is a
+            transport failure (502) either way: one whose read fails, an
+            empty one, and one with no ``Content-Length`` or chunked
+            framing that stops partway through its JSON.
 
     Returns:
         A decoded object response or an owned SSE record stream.
@@ -810,6 +879,7 @@ def owned_json_post(
         ChatRateLimitError: For exhausted rate limiting.
         ChatBadRequestError: For other client request failures.
         ChatProviderError: For network, service, or malformed response failures.
+        HostedChatProtocolError: Only with ``refused_body_protocol_error``.
     """
     label = (
         config.display_name
@@ -963,6 +1033,7 @@ def owned_json_post(
                             if key != "stream_options"
                         },
                         streaming=streaming,
+                        refused_body_protocol_error=refused_body_protocol_error,
                     )
                 _raise_http_error(
                     config.provider,
@@ -977,13 +1048,24 @@ def owned_json_post(
                 stream = OwnedSSEStream(response=response, session=None)
                 response = None
                 return stream
+            body: object = None
             try:
+                if refused_body_protocol_error:
+                    body = response.content  # a read that fails is the transport's
                 result = response.json()
             except Exception:
+                if body is not None and not _cut_short_or_unknown(response, body):
+                    raise HostedChatProtocolError(
+                        "Hosted Chat response JSON is malformed."
+                    ) from None
                 raise _transport_error(
                     config.provider, "returned malformed provider JSON", label=label
                 ) from None
             if not isinstance(result, Mapping):
+                if refused_body_protocol_error:
+                    raise HostedChatProtocolError(
+                        "Hosted Chat response envelope must be an object."
+                    )
                 raise _transport_error(
                     config.provider, "response envelope must be an object", label=label
                 )
@@ -1614,6 +1696,205 @@ def _best_effort_close(resource: object) -> None:
         cast(Any, resource).close()
     except Exception:
         pass
+
+
+#: One JSON string (group 1 is its closing quote, absent while it is still
+#: open where the text stops) or one bracket. Linear: the string's two inner
+#: alternatives start on different characters, so nothing backtracks.
+_JSON_STRUCTURE_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(")?|[\[\]{}]', re.DOTALL)
+#: Characters of a bare JSON token: a number, ``true``, ``false`` or ``null``.
+_BARE_TOKEN_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+-"
+)
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+#: The most digits a ``Content-Length`` this module compares may have.
+_MAX_LENGTH_DIGITS = 19
+
+
+def _cut_short_or_unknown(response: object, body: object) -> bool:
+    """:func:`_body_was_cut_short`, or True when the judgement itself fails.
+
+    Re-review (2026-11-29): a judgement that raises (odd headers, a decoder
+    error) must not leave the send as some other error. It keeps dev's
+    answer, the transport's retried 502, and logs only the error's type.
+    """
+    try:
+        return _body_was_cut_short(response, body)
+    except Exception as exc:
+        logger.warning(
+            "Hosted Chat could not judge an unreadable body's framing ({}); "
+            "treating it as cut off.",
+            type(exc).__name__,
+        )
+        return True
+
+
+def _body_was_cut_short(response: object, body: object) -> bool:
+    """Whether a successful body that did not decode was cut off, not refused.
+
+    TASK-34100.5.2 review r2: a response with neither ``Content-Length`` nor
+    chunked ``Transfer-Encoding`` ends when the connection closes, so
+    ``requests`` reads a body a server or proxy closed early as if it were
+    whole. That body, and an empty one (the stream path's rule: an empty
+    body is cut off too), stay the transport's retried 502, as on dev. A
+    framed body that arrived whole is refused.
+
+    Code review (2026-11-28): the framing is checked here, not trusted to
+    the transport. urllib3 2.x raises on a body shorter than its
+    ``Content-Length``, but urllib3 1.26 returns it, so the bytes that came
+    over the wire are compared with the length the server declared.
+
+    Args:
+        response: The ``requests`` response the body was read from.
+        body: Its bytes.
+
+    Returns:
+        True for an empty body, a body shorter than its ``Content-Length``,
+        or an unframed one (or one whose wire length is unknown) that stops
+        partway through its JSON.
+    """
+    if not isinstance(body, (bytes, bytearray)):
+        return False
+    if not body.strip():
+        return True
+    headers = cast(Any, response).headers
+    if "chunked" in str(headers.get("Transfer-Encoding", "")).casefold():
+        # urllib3 (1.26 and 2.x) raises on a chunked body that stops before
+        # its last chunk, so one that was read arrived whole.
+        return False
+    declared = _declared_content_length(headers)
+    if declared is not None:
+        received = _wire_bytes_received(response, body, headers)
+        if received is not None:
+            return received < declared
+    raw = bytes(body)
+    # Decode by the bytes, as RFC 8259 and requests' own guess do, not by a
+    # charset label that may be wrong; a BOM is stripped.
+    encoding = requests.utils.guess_json_utf(raw) or "utf-8"
+    return _json_text_ends_early(raw.decode(encoding, errors="replace"))
+
+
+def _declared_content_length(headers: Any) -> int | None:
+    """The ``Content-Length`` the server declared, or None if it framed none."""
+    value = headers.get("Content-Length")
+    if value is None:
+        return None
+    parts = {part.strip() for part in str(value).split(",")}
+    if len(parts) != 1:
+        # Conflicting lengths. urllib3 refuses them (InvalidHeader) before a
+        # body is read, so this is defensive: no length to compare with.
+        return None
+    (part,) = parts
+    # Re-review (2026-11-29): no real body needs more than 19 digits (2**63
+    # has 19), and int() refuses a string past 4,300 digits with ValueError,
+    # which would escape the send as a configuration error.
+    if not (part.isascii() and part.isdigit()) or len(part) > _MAX_LENGTH_DIGITS:
+        return None
+    try:
+        return int(part)
+    except ValueError:
+        return None
+
+
+def _wire_bytes_received(response: object, body: bytes | bytearray, headers: Any) -> int | None:
+    """How many body bytes came over the wire, or None when it cannot be told.
+
+    urllib3's ``tell()`` counts the bytes before content decoding. Without
+    it, the decoded length stands in only for a body sent unencoded.
+    """
+    tell = getattr(getattr(response, "raw", None), "tell", None)
+    if callable(tell):
+        try:
+            count = tell()
+        except Exception:
+            count = None
+        if type(count) is int:
+            return count
+    coding = str(headers.get("Content-Encoding", "identity")).strip().casefold()
+    return len(body) if coding in ("", "identity") else None
+
+
+def _json_text_ends_early(text: str) -> bool:
+    """Whether ``text`` stops partway through a JSON value.
+
+    True only when a non-empty ending makes ``text`` parse, so it is never
+    true for a body that is whole, valid or not (an HTML page, extra data
+    after the object, a bracket that closes nothing, a complete document).
+    Every step is linear in the text (code review, 2026-11-28: a regex
+    anchored at the end made it quadratic). A text nested deeper than the
+    hosted parser accepts (``_MAX_JSON_DEPTH``) is not judged: even whole,
+    that reply could not be read.
+
+    Args:
+        text: The decoded body.
+
+    Returns:
+        Whether ``text`` is a proper prefix of a JSON document.
+    """
+    closers: list[str] = []
+    ending: str | None = None
+    for match in _JSON_STRUCTURE_RE.finditer(text):
+        token = match.group()
+        if token in ("{", "["):
+            closers.append("}" if token == "{" else "]")
+            if len(closers) > _MAX_JSON_DEPTH:
+                return False
+        elif token in ("}", "]"):
+            if not closers or closers.pop() != token:
+                return False
+        elif match.group(1) is None:  # a string still open where the text stops
+            ending = _open_string_ending(token, lone_backslash=match.end() < len(text))
+    if ending is None:
+        start = len(text)
+        while start and text[start - 1] in _BARE_TOKEN_CHARACTERS:
+            start -= 1
+        bare = text[start:]
+        ending = next(
+            (
+                word[len(bare) :]
+                for word in ("true", "false", "null")
+                if bare and word.startswith(bare)
+            ),
+            "",
+        )
+        if bare and bare[0] in "-0123456789" and bare[-1] in ".eE+-":
+            ending = "0"  # a number cut after its sign, point or exponent
+    closing = "".join(reversed(closers))
+    for filler in ("", "null", ":null", '"":null'):
+        completion = ending + filler + closing
+        if not completion:
+            continue  # the text is already whole, so it is not cut short
+        try:
+            json.loads(text + completion)
+        except (ValueError, RecursionError):
+            continue
+        return True
+    return False
+
+
+def _open_string_ending(token: str, *, lone_backslash: bool) -> str:
+    """The characters that close a JSON string the text stops inside.
+
+    Args:
+        token: The open string, from its opening quote.
+        lone_backslash: Whether the text stops after an unpaired backslash.
+
+    Returns:
+        A closing quote, after whatever finishes a cut escape.
+    """
+    if lone_backslash:
+        return 'n"'
+    digits = 0
+    while digits < 4 and digits < len(token) and token[-1 - digits] in _HEX_DIGITS:
+        digits += 1
+    head = len(token) - digits  # index just past the would-be ``u``
+    if digits < 4 and head >= 2 and token[head - 1] == "u":
+        slashes = 0
+        while slashes < head - 1 and token[head - 2 - slashes] == "\\":
+            slashes += 1
+        if slashes % 2:
+            return "0" * (4 - digits) + '"'  # a \u escape cut before its digits
+    return '"'
 
 
 def _transport_error(

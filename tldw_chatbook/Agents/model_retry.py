@@ -28,13 +28,17 @@ from tldw_chatbook.Provider_Contract import (
     ChatConfigurationError,
     ChatProviderError,
     ChatRateLimitError,
+    ChatUnreadableReplyError,
 )
 
-#: Provider errors that cannot be fixed by asking again.
+#: Provider errors that cannot be fixed by asking again. An unreadable reply
+#: is one: the provider answered, and asking again returns the same reply
+#: the app cannot read (TASK-34100.5.2; it was a 502 and retried three times).
 _TERMINAL_TYPES: tuple[type[Exception], ...] = (
     ChatAuthenticationError,
     ChatBadRequestError,
     ChatConfigurationError,
+    ChatUnreadableReplyError,
 )
 
 #: Transport failures. These are the ordinary shape of a dropped or slow

@@ -187,14 +187,14 @@ def test_a_real_streamed_reply_is_accepted() -> None:
 def test_a_key_outside_openrouters_allowances_still_fails_closed() -> None:
     message = {"role": "assistant", "content": "OK"}
 
-    with pytest.raises(ChatProviderError, match="malformed"):
+    with pytest.raises(ChatProviderError, match="could not be read"):
         _send(_response(_body(message, unexpected_top_level={"x": 1})), streaming=False)
 
 
 def test_reasoning_details_must_be_a_list_of_mappings() -> None:
     message = {"role": "assistant", "content": "OK", "reasoning_details": ["text"]}
 
-    with pytest.raises(ChatProviderError, match="malformed"):
+    with pytest.raises(ChatProviderError, match="could not be read"):
         _send(_response(_body(message)), streaming=False)
 
 
@@ -301,7 +301,7 @@ def test_a_tool_call_index_must_be_a_small_integer(index: object) -> None:
     body = _recorded("body_tool_gpt_4o_mini")
     body["choices"][0]["message"]["tool_calls"][0]["index"] = index
 
-    with pytest.raises(ChatProviderError, match="malformed"):
+    with pytest.raises(ChatProviderError, match="could not be read"):
         _send(_response(body), streaming=False)
 
 
@@ -309,7 +309,7 @@ def test_a_tool_call_key_outside_openrouters_allowances_still_fails_closed() -> 
     body = _recorded("body_tool_gpt_4o_mini")
     body["choices"][0]["message"]["tool_calls"][0]["unexpected"] = 1
 
-    with pytest.raises(ChatProviderError, match="malformed"):
+    with pytest.raises(ChatProviderError, match="could not be read"):
         _send(_response(body), streaming=False)
 
 
