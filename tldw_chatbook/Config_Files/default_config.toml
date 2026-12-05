@@ -128,6 +128,28 @@ run_finished = true
 run_failed = true
 needs_approval = true
 
+# Opt-in Console audio notifications (ADR-361):
+# Plays a chime, terminal bell, or custom audio file when a Console turn
+# finishes, fails, asks a question (ask_user), or requests approval/confirmation.
+# Off by default; TLDW_CONSOLE_AUDIO_NOTIFICATIONS overrides `enabled`.
+# When enabled, suppresses legacy [console] interrupt_bell on all interrupt rounds.
+[console.audio_notifications]
+enabled = false                  # Opt-in master toggle. Env override: TLDW_CONSOLE_AUDIO_NOTIFICATIONS
+mode = "chime"                   # "chime" | "bell" | "custom"
+focus_policy = "unfocused"       # "unfocused" | "always"
+volume = 0.6                     # 0.0-1.0 (baked into synthesized chimes; best-effort player flag for custom)
+cooldown_seconds = 1.5           # 0.0-30.0 minimum gap within same/lower priority tier
+suppress_during_speech = true    # Skip audio while TTS playback, dictation, or realtime voice is active
+run_finished = true              # Primary turn completed (coalesced across queued prompt chains)
+run_failed = true                # Primary turn failed
+ask_user = true                  # Agent or sub-agent asked a question (ask_user)
+needs_approval = true            # Tool approval, skill install/script, worktree merge, or chat-create confirm
+custom_sound_path = ""           # Shared fallback audio file when mode = "custom"
+custom_sound_run_finished = ""   # Optional per-event override (blank -> custom_sound_path)
+custom_sound_run_failed = ""     # Optional per-event override (blank -> custom_sound_path)
+custom_sound_ask_user = ""       # Optional per-event override (blank -> custom_sound_path)
+custom_sound_needs_approval = "" # Optional per-event override (blank -> custom_sound_path)
+
 [console_ssh]
 # SSH ControlMaster lifecycle for remote workspace bindings (spec
 # 2026-09-24-ssh-remote-workspace-bindings). `control_persist` rides the
