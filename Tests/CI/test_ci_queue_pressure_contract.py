@@ -667,6 +667,7 @@ ARCHITECTURE_GUARD_TARGETS = (
     # on no lane before.
     "Tests/Backup_Recovery/test_locator_indexes_sandbox.py",
     "Tests/Backup_Recovery/test_child_segments_sandbox.py",
+    "Tests/Backup_Recovery/test_lineage_trigger_sandbox.py",
     "Tests/Backup_Recovery/test_prompt_mixin_restore.py",
     # TASK-42025: the loguru/stdlib logging-style scans and the network guard
     # (DNS refusal included), on no PR lane before (~6 s and ~1 s serially).
@@ -684,6 +685,7 @@ ARCHITECTURE_GUARD_TARGETS = (
     # (pure AST, sandboxed, so before the ChaChaNotesDB and Tests/DB files below).
     "Tests/Architecture/test_timer_path_static_update_inventory.py",
     "Tests/Architecture/test_console_store_sync_producer_unwired.py",  # TASK-33628.4 AC#3, pure AST
+    "Tests/Architecture/test_migration_step_versions.py",
     # TASK-42654: the real-profile guard file, before the bootstrap block (its
     # one bootstrap_profile node is its second-last test); needs pytest-xdist.
     "Tests/test_real_profile_guard.py",
@@ -703,6 +705,8 @@ ARCHITECTURE_GUARD_TARGETS = (
     # TASK-42026: the Media DB diagnostics privacy file (Tests/DB keeps the
     # bootstrap profile, so after the sandboxed block; ~1 s serially).
     "Tests/DB/test_client_media_debug_logging.py",
+    "Tests/DB/test_console_trace_replacement_lineage_refusals.py",
+    "Tests/DB/test_chachanotes_v91_replacement_lineage_trigger.py",
     # TASK-39153: last, after every sandboxed suite (one bootstrap_profile node).
     "Tests/Architecture/test_persistent_terminal_privacy_boundary.py",
 )

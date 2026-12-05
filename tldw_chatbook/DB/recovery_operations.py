@@ -1498,6 +1498,8 @@ _SUBSCRIPTIONS_SCHEMA += (
 
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
+    if schema in _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS:
+        return ((91,),)
     if schema in _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS:
         return ((90,),)
     if schema in _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS:
@@ -1684,6 +1686,7 @@ from .recovery_core_schema import (
     CHACHANOTES_V88_SCHEMAS,
     CHACHANOTES_V89_SCHEMAS,
     CHACHANOTES_V90_SCHEMAS,
+    CHACHANOTES_V91_SCHEMAS,
     _installed_schema_order,
 )
 
@@ -1698,6 +1701,7 @@ from .recovery_core_schema import (
     _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS,
     _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS,
     _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
+    _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
 ) = (
     tuple(
         tuple(
@@ -1728,6 +1732,7 @@ from .recovery_core_schema import (
         CHACHANOTES_V88_SCHEMAS,
         CHACHANOTES_V89_SCHEMAS,
         CHACHANOTES_V90_SCHEMAS,
+        CHACHANOTES_V91_SCHEMAS,
     )
 )
 _SUBSCRIPTIONS_SCHEMA += tuple(
@@ -1743,6 +1748,7 @@ _SUBSCRIPTIONS_SCHEMA += tuple(
         + _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS
         + _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS
         + _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS
+        + _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
     )
 )
 
