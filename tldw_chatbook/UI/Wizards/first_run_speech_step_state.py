@@ -70,6 +70,35 @@ def routing_policy() -> RoutingPolicy:
     return _ROUTING_POLICY
 
 
+def parakeet_label(model_id: str, language: str, precision: str = "") -> str:
+    """The step's name for an exact Parakeet model, e.g. "Parakeet v3 (German, F32)".
+
+    One name for the pick (``SpeechSetupStep._model_label``) and the saved
+    default alike: the replace warning used to name one model two ways, the
+    saved one by its id (code review 2026-11-28).
+
+    Args:
+        model_id: A Parakeet model id; one outside the curated two is named
+            as it is.
+        language: A language code (shown by name when this step knows it).
+        precision: The precision, or "" when none is saved.
+
+    Returns:
+        The label, with whichever of language and precision is known.
+    """
+    names = {
+        _ROUTING_POLICY.parakeet_v2_model_id: "Parakeet v2",
+        _ROUTING_POLICY.parakeet_v3_model_id: "Parakeet v3",
+    }
+    name = names.get(model_id, model_id or "Parakeet")
+    detail = ", ".join(
+        part
+        for part in (LANGUAGE_DISPLAY_NAMES.get(language, language), precision.upper())
+        if part
+    )
+    return f"{name} ({detail})" if detail else name
+
+
 @dataclass(frozen=True)
 class SpeechLanguageOption:
     """One language choice sourced from the canonical STT policy/catalog."""
@@ -350,6 +379,7 @@ def speech_prefill_status(
     acted_this_run: bool = False,
     runtime_installed: bool = True,
     selected_label: str = "Parakeet v2",
+    selection_differs: bool = False,
 ) -> str:
     """Human copy describing what is currently persisted, or "" for nothing.
 
@@ -385,6 +415,9 @@ def speech_prefill_status(
             composed, so the sentence must not direct the user to a button
             that is not on screen (final-review residual of NEW-2).
         selected_label: Human label for the exact model/precision selection.
+        selection_differs: Whether that selection differs from a saved
+            Parakeet default, so installing or activating it would replace
+            the default (TASK-34100.10 AC#11).
 
     Returns:
         Empty when nothing is persisted at all; otherwise a sentence
@@ -395,7 +428,24 @@ def speech_prefill_status(
     if not prefill.provider_id:
         return ""
     if prefill.provider_id == _ROUTING_POLICY.parakeet_provider_id:
-        return f"Already your default: {prefill.model_id} ({prefill.language})."
+        # Review r1 (F4): name the saved precision, or a precision-only change
+        # ("German, F32" -> "German, INT8") reads as no change at all.
+        saved = parakeet_label(prefill.model_id, prefill.language, prefill.precision)
+        if not selection_differs:
+            return f"Already your default: {saved}."
+        if acted_this_run:
+            return (
+                f"{selected_label} will become your default when you continue "
+                f"(currently: {saved})."
+            )
+        if installed_active or not runtime_installed:
+            # Review r1 (g02-r1-07): without the runtime Install is disabled,
+            # so, as in the branch below, promise no install (NEW-2).
+            return f"Your default is {saved}."
+        return (
+            f"Your default is {saved} — installing or activating "
+            f"{selected_label} here will replace it."
+        )
     if acted_this_run:
         return (
             f"{selected_label} will become your default when you continue "

@@ -8,6 +8,7 @@ from tldw_chatbook.LLM_Calls import recovery_review as _provider_recovery
 
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from loguru import logger
@@ -131,6 +132,19 @@ def _record_key_check_verdict(
         CONSOLE_SEND_OUTCOMES.record_key_check(provider_key, api_key, rejected=rejected)
     except Exception:  # noqa: BLE001 - readiness bookkeeping never fails discovery
         logger.debug("provider_key_check_verdict_record_failed")
+
+
+@dataclass(frozen=True)
+class StartupRefreshScope:
+    """The providers a startup model-list pass would fetch (TASK-34100.10 AC#7).
+
+    Attributes:
+        keyed: List keys fetched with the user's API key.
+        public: List keys fetched without a key (OpenRouter's public list).
+    """
+
+    keyed: tuple[str, ...] = ()
+    public: tuple[str, ...] = ()
 
 
 class LocalLLMProviderCatalogService:
@@ -736,6 +750,55 @@ class LocalLLMProviderCatalogService:
                 result.models,
             )
         return result
+
+    def startup_refresh_scope(
+        self,
+        *,
+        catalog_settings: ModelCatalogSettings,
+        provider_list_keys: Sequence[str] = AUTO_REFRESH_PROVIDER_LIST_KEYS,
+    ) -> StartupRefreshScope:
+        """What ``refresh_stale_configured_providers(force=True)`` would fetch.
+
+        TASK-34100.10 AC#7: the "Check model lists online?" question names
+        these, so it never lists a provider with no key. The gates are the
+        refresh loop's own, in its order (a parity test pins the two); the
+        loop is not routed through this so its outcomes stay byte-identical.
+
+        Args:
+            catalog_settings: Parsed ``[model_catalog]`` settings.
+            provider_list_keys: Provider list keys to consider.
+
+        Returns:
+            The keyed and keyless providers, in request order.
+        """
+        self._enforce("llm.catalog.models.discover.local")
+        catalog = self._catalog()
+        saved_settings = self._settings()
+        keyed: list[str] = []
+        public: list[str] = []
+        for requested_key in provider_list_keys:
+            try:
+                resolution = resolve_provider_list_key(requested_key, catalog)
+                list_key = resolution.provider_list_key
+                if resolution.status != "resolved" or list_key is None:
+                    continue
+                provider_key = resolution.normalized_provider
+                if provider_key in catalog_settings.auto_refresh_disabled:
+                    continue
+                api_key = self._resolve_api_key(
+                    provider=list_key,
+                    provider_key=provider_key,
+                    saved_settings=saved_settings,
+                    staged_settings=None,
+                )
+                if api_key is None and provider_key != "openrouter":
+                    continue
+                if self._current_endpoint_fingerprint(provider_key=provider_key) is None:
+                    continue
+            except Exception:  # noqa: BLE001 - the refresh skips it as failed
+                continue
+            (keyed if api_key is not None else public).append(list_key)
+        return StartupRefreshScope(keyed=tuple(keyed), public=tuple(public))
 
     @_provider_recovery.unqualified
     async def refresh_stale_configured_providers(

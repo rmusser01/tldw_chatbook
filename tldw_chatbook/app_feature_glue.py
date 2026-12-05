@@ -654,6 +654,9 @@ class FeatureGlueMixin:
         ):
             self._startup_model_catalog_refresh_scheduled = True
             self._startup_model_catalog_consent_required = True
+            # The launch's own call (no setup offer owns that launch, see the
+            # gate above) holds its .SKILLS offer for the answer (app.py).
+            self._startup_skills_offer_held = not after_setup_completion
             self.call_after_refresh(self._push_model_catalog_consent_modal)
             return True
 
@@ -667,7 +670,13 @@ class FeatureGlueMixin:
         return True
 
     def _push_model_catalog_consent_modal(self) -> None:
-        """Show the one-time consent dialog for online model-list checks."""
+        """Show the one-time consent dialog for online model-list checks.
+
+        TASK-34100.10 AC#7: it names only the providers the pass would reach
+        with a key. With none there is nothing to ask: no check runs, a later
+        release may ask again, and what the launch held for the answer (the
+        env-key notice, the .SKILLS offer) happens now (review r2).
+        """
         if self.is_headless:
             # Headless/embedded runs have no user to answer a modal; stay
             # unconsented (no refresh) rather than blocking startup behind
@@ -676,14 +685,29 @@ class FeatureGlueMixin:
         try:
             from tldw_chatbook.UI.Screens.model_catalog_consent import (
                 ModelCatalogConsentModal,
+                consent_scope,
             )
         except Exception as exc:
             logger.error(
                 "Failed to import the model catalog consent modal "
                 f"(screen=model_catalog_consent): {type(exc).__name__}"
             )
+            self._release_what_the_launch_held()  # nothing is asked (code review)
             return
-        self.push_screen(ModelCatalogConsentModal(), self._handle_model_catalog_consent)
+        scope = consent_scope(self)
+        if not scope.keyed:
+            self._startup_model_catalog_consent_required = False
+            self._startup_model_catalog_refresh_scheduled = False
+            self._release_what_the_launch_held()
+            return
+        self.push_screen(ModelCatalogConsentModal(scope), self._handle_model_catalog_consent)
+
+    def _release_what_the_launch_held(self) -> None:
+        """No question this launch: show the held notice, make the held offer once."""
+        self._show_pending_env_key_notice()
+        if getattr(self, "_startup_skills_offer_held", False):
+            self._startup_skills_offer_held = False
+            self._maybe_offer_project_skills_import()
 
     async def _handle_model_catalog_consent(self, allowed: bool | None) -> None:
         """Persist the consent answer; on allow, run the startup refresh."""

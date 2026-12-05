@@ -3802,9 +3802,9 @@ class TldwCli(
     # ``app_env_key_notice``, imported only once a notice is held or shown, so
     # a normal launch never loads it (ADR-097; round-24 port, no boot raise).
     def _schedule_catalog_refresh_then_env_key_notice(self) -> bool:
-        """AC#11 (R2-5): schedule the catalog pass, then show the held notice
-        unless it opened the consent question, whose answer flushes it.
-        Returns whether that question is still open."""
+        """AC#11 (R2-5): schedule the catalog pass, then show the held notice unless a
+        consent push is due. Returns whether one is; it asks only about providers with
+        a key, and with none shows the notice and makes the held .SKILLS offer (AC#7)."""
         self._schedule_startup_model_catalog_refresh()
         consent_pending = getattr(self, "_startup_model_catalog_consent_required", False)
         if self.is_headless or not consent_pending:  # headless: no modal to wait on
@@ -3828,11 +3828,9 @@ class TldwCli(
         _env_key_notice().EnvKeyNoticeMixin._persist_env_key_notice_flag(self)
 
     def _push_first_run_wizard(self) -> None:
-        from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import FirstRunSetupWizard
+        from tldw_chatbook.UI.Wizards.setup_entry import ORIGIN_BOOT, open_setup_wizard
 
-        self.push_screen(
-            FirstRunSetupWizard(self), self._handle_first_run_wizard_result
-        )
+        open_setup_wizard(self, origin=ORIGIN_BOOT)
 
     def _maybe_offer_project_skills_import(self) -> None:
         """Offer to import a project's .SKILLS/ folder (spec 2026-08-17 §5.4).
@@ -3932,7 +3930,7 @@ class TldwCli(
             return
 
         from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
-        from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import FirstRunSetupWizard
+        from tldw_chatbook.UI.Wizards.setup_entry import ORIGIN_RECOVERY, open_setup_wizard
         from tldw_chatbook.config import save_settings_to_cli_config
 
         resume_draft = None
@@ -3979,10 +3977,7 @@ class TldwCli(
             return
 
         self._mirror_first_run_setup_mutation(settings, delete_keys)
-        self.push_screen(
-            FirstRunSetupWizard(self, resume_draft=resume_draft),
-            self._handle_first_run_wizard_result,
-        )
+        open_setup_wizard(self, origin=ORIGIN_RECOVERY, resume_draft=resume_draft)
 
     def _schedule_first_run_recovery_retry(self) -> None:
         """Reopen one actionable recovery prompt after a failed mutation."""
@@ -4231,41 +4226,36 @@ class TldwCli(
             exit_on_error=False,
         )
 
-    def handle_first_run_wizard_result(self, result: dict | None) -> None:
-        """Public alias for ``_handle_first_run_wizard_result``.
+    def handle_first_run_wizard_result(
+        self, result: dict | None, *, cancel_to_console: bool = True
+    ) -> None:
+        """Test and back-compat alias for ``_handle_first_run_wizard_result``.
 
-        The wizard's re-entry points outside this module -- Settings'
-        "Run setup wizard" button and the command-palette provider below --
-        need a non-private way to wire this callback into their own
-        ``push_screen(FirstRunSetupWizard(...), ...)`` calls, so a truthy
-        exit_route from the Summary step still navigates on re-run instead
-        of silently being dropped (the auto-offer path already wires
-        ``_push_first_run_wizard`` with this same handler).
+        No production code calls it (TASK-34100.10): every entry wires its
+        callback in ``setup_entry.open_setup_wizard``. Tests drive results
+        through it, so it forwards ``cancel_to_console`` (dropping that flag
+        is how a Settings re-run's cancel once landed on the Console).
         """
-        self._handle_first_run_wizard_result(result)
+        self._handle_first_run_wizard_result(
+            result, cancel_to_console=cancel_to_console
+        )
 
     def action_run_setup_wizard(self) -> None:
         """Open the setup wizard for a re-run (TASK-21145, UAT H-3).
 
         An app-level action so any surface can offer it as an action link
         (e.g. the Console composer's "Send blocked — finish provider setup"
-        strip renders "[@click=app.run_setup_wizard]Open setup[/]"), not
-        just the Settings button and the command palette.
+        strip renders "[@click=app.run_setup_wizard]Open setup[/]"). Through
+        the one guarded entry (TASK-34100.10): cancelling returns to the
+        screen it was opened from, and a second request says setup is open.
         """
         try:
-            if any(
-                type(screen).__name__ == "FirstRunSetupWizard"
-                for screen in self.screen_stack
-            ):
-                return
-            from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-                FirstRunSetupWizard,
+            from tldw_chatbook.UI.Wizards.setup_entry import (
+                ORIGIN_ACTION,
+                open_setup_wizard,
             )
 
-            self.push_screen(
-                FirstRunSetupWizard(self, rerun=True),
-                self.handle_first_run_wizard_result,
-            )
+            open_setup_wizard(self, origin=ORIGIN_ACTION)
         except Exception as exc:
             self.notify(f"Failed to open setup wizard: {exc}", severity="error")
 
@@ -4356,7 +4346,7 @@ class TldwCli(
             logger.error(f"Second-instance warning failed: {e}")
 
         # Schedule after splash and the initial screen, before optional startup
-        # offers; ADR-020 consent owns this launch when it is still required.
+        # offers; consent holds .SKILLS (a push with nothing to ask releases it).
         consent_pending = self._schedule_catalog_refresh_then_env_key_notice()
         if not wizard_offered and not consent_pending:
             # Spec 2026-08-17 §5.4: wizard wins; .SKILLS offer defers to next launch.

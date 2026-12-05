@@ -14,7 +14,7 @@ can sync with a tldw server you configure).
 1. Install and launch — see the [README](../../README.md#installation). On a
    brand-new install the app opens on Home underneath the
    [first-run setup wizard](First_Run_Setup.md), which offers to do step 2
-   for you; skipping it leaves you on [Home](home.md), and Console's
+   for you; skipping or exiting it lands you on [Console](console.md), whose
    composer stays locked with a "Get started" card until a provider exists.
 2. Open **[Settings](settings.md)** — press **F4**, click **F4 Settings** in
    the nav bar, or **Ctrl+P** → "Tab Navigation: Switch to Settings" — and
