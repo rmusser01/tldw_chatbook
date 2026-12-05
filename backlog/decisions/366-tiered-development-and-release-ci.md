@@ -199,7 +199,7 @@ The cost report's warning budget now follows the tier (review M4): light 60, lig
 
 ## Amendment: the UI-gate tests that import a changed application module (2026-12-04, TASK-45217)
 
-Proposed in TASK-45217's pull request; it is in force once the owner merges that pull request.
+Taken by the owner at 120 s on 2026-12-05 (TASK-45217's pull request); in force from that pull request's merge.
 
 **Why.** Under the amendment above the UI lane runs on a dev PR only when the change holds UI source. The UI census also gates tests that import application code outside those three directories, and nothing ran them on the PR that changed that code.
 - PR 3878 (merged 2026-12-03 02:06 UTC) changed `tldw_chatbook/Study_Interop/server_study_service.py`. Its preflight logged `"ui": false`, "No UI source change", and five targets: the smoke set and the PR's two test files. `Tests/UI/test_study_flashcards_real_service_contract.py`, a census file that imports the module, ran nowhere.
@@ -227,7 +227,7 @@ Proposed in TASK-45217's pull request; it is in force once the owner merges that
 - the slowest light job of the span (PR 3971, 35.4 minutes) gets two entries, 78 s recorded;
 - the selection itself took a median 1.0 s and at most 4.6 s a plan with the tree already read, on a loaded Windows machine.
 
-The same replay on all 225 PRs merged from 2026-11-20 adds files to 58: a median of 5 files and 94 s, 79 runner-minutes in all. A 60 s budget costs 16 runner-minutes over the 76 PRs, 180 s costs 37 and 300 s costs 49; each still runs PR 3878's test. On these 76 PRs 60 s covers as much as 120 s (the same 22 of 24 PRs). 120 s was taken because 64 of the 608 census files cost between 60 and 120 s and could never run under 60 s.
+The same replay on all 225 PRs merged from 2026-11-20 adds files to 58: a median of 5 files and 94 s, 79 runner-minutes in all. A 60 s budget costs 16 runner-minutes over the 76 PRs, 180 s costs 37 and 300 s costs 49; each still runs PR 3878's test. On these 76 PRs 60 s covers as much as 120 s (the same 22 of 24 PRs). The owner chose 120 s (2026-12-05): 64 of the 608 census files cost between 60 and 120 s and could never run under 60 s.
 
 The replay was checked against CI: for the 96 light plans whose tested base is the commit the PR merged onto, replaying the tree's own selector gives exactly the targets CI logged (96 of 96; of 11 more where dev had moved before the merge, 8 are equal).
 
