@@ -719,13 +719,15 @@ def _kill_process_group(pid: int) -> None:
     """Kill the original group even after its leader has been reaped."""
     try:
         if sys.platform == "win32":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-                timeout=1,
+            # The system's own taskkill.exe by absolute path: a bare name is
+            # looked up in the app's current directory before the system
+            # directory (TASK-43170). A missing program is an OSError, a
+            # failed kill like any other; nothing falls back to the name.
+            from tldw_chatbook.Utils.windows_system_programs import (
+                taskkill_process_tree,
             )
+
+            taskkill_process_tree(pid, timeout=1)
         else:
             # start_new_session makes the pid the group id. getpgid(pid)
             # cannot recover it once a short-lived leader has exited.
