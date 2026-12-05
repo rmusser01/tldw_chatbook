@@ -861,6 +861,7 @@ def gate_effect_scopes() -> dict[tuple[str, str], str]:
         ``_gate_key_pairs()``.
     """
     from .code_review_models import CODE_REVIEW_GATE_KEY
+    from .kanban_tool_specs import KANBAN_TOOLS_GATE_KEY
     from .local_tool_provider import (
         ASK_USER_GATE_KEY,
         CHARACTER_TOOLS_GATE_KEY,
@@ -886,6 +887,7 @@ def gate_effect_scopes() -> dict[tuple[str, str], str]:
             ("tools", WEB_DEEP_SEARCH_GATE_KEY): EFFECT_SCOPE_RESTART,
             ("tools", ASK_USER_GATE_KEY): EFFECT_SCOPE_NEXT_CHAT,
             ("tools", CHARACTER_TOOLS_GATE_KEY): EFFECT_SCOPE_NEXT_CHAT,
+            ("tools", KANBAN_TOOLS_GATE_KEY): EFFECT_SCOPE_NEXT_CHAT,
         }
     )
     # TASK-34100.5.3: Full agent tools is read on every Console send
@@ -962,6 +964,15 @@ _CHARACTER_TOOLS_DESCRIPTION = (
     "Lets the Console assistant search, read, create, and update your local "
     "character cards (and set their avatars) when Full agent tools is on. On "
     "by default; every save asks for your approval first."
+)
+
+#: TASK-43781: hand-written like the character gate's. The kanban_* tools are
+#: LocalToolSpecs too, reach the model only with Full agent tools on, and
+#: every change asks via the mutates floor.
+_KANBAN_TOOLS_DESCRIPTION = (
+    "Lets the Console assistant read your local Kanban boards and cards, and "
+    "move cards, edit them, and comment on them when Full agent tools is on. "
+    "Off by default; every change asks for your approval first."
 )
 
 
@@ -1166,6 +1177,23 @@ def all_tool_gates(config: Mapping[str, Any] | None = None) -> list[ToolGate]:
             effect_scope=scopes[("tools", CHARACTER_TOOLS_GATE_KEY)],
         )
     )
+    from .kanban_tool_specs import KANBAN_TOOLS_DEFAULT_ENABLED, KANBAN_TOOLS_GATE_KEY
+
+    gates.append(
+        ToolGate(
+            section="tools",
+            key=KANBAN_TOOLS_GATE_KEY,
+            tool_name="kanban_move_card",
+            title="Kanban board (kanban_*)",
+            description=_KANBAN_TOOLS_DESCRIPTION,
+            enabled=coerce_bool_setting(
+                tools_cfg.get(KANBAN_TOOLS_GATE_KEY, KANBAN_TOOLS_DEFAULT_ENABLED),
+                KANBAN_TOOLS_DEFAULT_ENABLED,
+            ),
+            group="local",
+            effect_scope=scopes[("tools", KANBAN_TOOLS_GATE_KEY)],
+        )
+    )
     from .plain_chat_tool_surface import (
         FULL_AGENT_TOOLS_DESCRIPTION,
         FULL_AGENT_TOOLS_GATE_KEY,
@@ -1247,6 +1275,7 @@ def _gate_key_pairs() -> list[tuple[str, str]]:
         WEB_DEEP_SEARCH_GATE_KEY,
     )
     from .tool_catalog import _GATEABLE_BUILTINS
+    from .kanban_tool_specs import KANBAN_TOOLS_GATE_KEY
 
     pairs: list[tuple[str, str]] = [
         ("tools", entry.gate_key) for entry in _GATEABLE_BUILTINS
@@ -1256,6 +1285,7 @@ def _gate_key_pairs() -> list[tuple[str, str]]:
     pairs.append(("tools", WEB_DEEP_SEARCH_GATE_KEY))
     pairs.append(("tools", ASK_USER_GATE_KEY))
     pairs.append(("tools", CHARACTER_TOOLS_GATE_KEY))
+    pairs.append(("tools", KANBAN_TOOLS_GATE_KEY))
     from .plain_chat_tool_surface import FULL_AGENT_TOOLS_GATE_KEY
 
     pairs.append(("tools", FULL_AGENT_TOOLS_GATE_KEY))

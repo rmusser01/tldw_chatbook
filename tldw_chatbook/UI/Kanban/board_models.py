@@ -3,14 +3,17 @@
 Pure logic, no Textual and no store imports: adapted from backlog-md-py's
 ``tui/models.py`` (filtering, refresh-stable selection) with the
 markdown-project fields (file paths, orchestration queue, run history)
-replaced by kanban card fields. The screen's snapshot loader is the only
-code that maps store rows onto these models.
+replaced by kanban card fields. :func:`card_view` is the one mapper from
+store rows onto these models; the screen's snapshot loader is its only
+caller (TASK-43782 moved it here from an inline construction in the loader).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -25,10 +28,58 @@ class CardView:
     priority: str | None = None
     due_date: str | None = None
     updated_at: str | None = None
+    assigned_persona_id: str | None = None
+    assigned_persona_name: str | None = None
+    assigned_workspace_id: str | None = None
+    assigned_workspace_name: str | None = None
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+    #: The store row's version when the board loaded it; an edit sends it back
+    #: as ``expected_version`` so it cannot overwrite a change made since.
+    version: int | None = None
 
     @property
     def display_id(self) -> str:
         return f"#{self.id}"
+
+
+def parse_metadata(raw: Any) -> dict[str, Any]:
+    """The card's metadata as a dict, whatever shape the store handed back."""
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        return dict(parsed) if isinstance(parsed, dict) else {}
+    return {}
+
+
+def card_view(card: dict[str, Any], *, status: str, list_id: int) -> CardView:
+    """Map one store row onto the board's ``CardView``.
+
+    Args:
+        card: A row as ``LocalKanbanService`` returns it.
+        status: The column name the board gives the row's list.
+        list_id: The row's list id, for rows that do not carry their own.
+    """
+    metadata = parse_metadata(card.get("metadata"))
+    return CardView(
+        id=int(card["id"]),
+        list_id=int(card.get("list_id") or list_id),
+        title=str(card.get("title") or ""),
+        status=status,
+        description=str(card.get("description") or ""),
+        priority=card.get("priority"),
+        due_date=card.get("due_date"),
+        updated_at=card.get("updated_at"),
+        assigned_persona_id=metadata.get("assigned_persona_id"),
+        assigned_persona_name=metadata.get("assigned_persona_name"),
+        assigned_workspace_id=metadata.get("assigned_workspace_id"),
+        assigned_workspace_name=metadata.get("assigned_workspace_name"),
+        metadata=metadata,
+        version=card.get("version"),
+    )
 
 
 @dataclass(frozen=True)
@@ -78,7 +129,13 @@ def filter_snapshot(snapshot: BoardSnapshot, filters: FilterState) -> BoardSnaps
 def _matches(card: CardView, needle: str) -> bool:
     return any(
         needle in value.casefold()
-        for value in (str(card.id), card.title, card.description)
+        for value in (
+            str(card.id),
+            card.title,
+            card.description,
+            card.assigned_persona_name or "",
+            card.assigned_workspace_name or "",
+        )
         if value
     )
 

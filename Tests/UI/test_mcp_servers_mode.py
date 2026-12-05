@@ -833,8 +833,10 @@ async def test_builtin_toggles_container_does_not_expand_past_content():
         # external-MCP one) + TASK-34100.5.3's light-surface line (wraps to
         # two rows at this width) above the Full agent tools row -- still a
         # content-sized handful of rows, not an expanding 1fr container,
-        # which measured in the hundreds.
-        assert tool_gates.size.height < 29
+        # which measured in the hundreds. TASK-43781 added the kanban_tools
+        # gate (one more row, measured 29), so the content-sized bound moves
+        # with it; the hundreds-high failure this test exists for is far off.
+        assert tool_gates.size.height < 30
 
         # The tool-gates container sits directly under the [mcp] toggles.
         gap_between = tool_gates.region.y - (toggles.region.y + toggles.region.height)

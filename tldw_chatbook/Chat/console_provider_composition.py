@@ -674,10 +674,35 @@ def _compose_local_provider(
         **({} if planning is not None else self._todo_wiring(session_id)),
         **({} if planning is not None else self._ask_user_wiring(session_id)),
         **({} if planning is not None else self._character_wiring(session_id)),
+        **({} if planning is not None else _kanban_wiring(self, session_id)),
     )
     return provider, native_host.build_local_review_hook(
         provider, bound_request_approvals
     )
+
+
+def _kanban_wiring(
+    controller: native_host.Any, session_id: str | None
+) -> dict[str, native_host.Any]:
+    """The ``kanban_service`` kwarg for ``LocalToolProvider`` (TASK-43781).
+
+    Empty without a session or an app, like the character wiring. A temporary
+    chat needs no case here: its registry refuses every local tool, reads
+    included (``Chat/console_ephemeral.py::tool_blocked_reason``).
+    """
+    if session_id is None or getattr(controller, "app", None) is None:
+        return {}
+    app = controller.app
+
+    def _service() -> native_host.Any:
+        service = getattr(app, "local_kanban_service", None)
+        if service is None:
+            raise RuntimeError("local kanban service unavailable")
+        return service
+
+    from tldw_chatbook.Tools.kanban_tool_service import KanbanToolService
+
+    return {"kanban_service": KanbanToolService(_service)}
 
 
 def _compose_virtual_cli_provider(
