@@ -2063,6 +2063,8 @@ class LibraryMediaController:
             or self._library_media_view != "list"
         ):
             return
+        if not self._media_state.reader_layout.items_open:
+            self._sync_library_media_reader_layout_from_shell(priority="items")
         self._register_footer_shortcuts()
         viewer = self._mounted_library_media_viewer()
         if viewer is not None:
@@ -3143,7 +3145,14 @@ class LibraryMediaController:
             self._cancel_library_media_bulk_delete()
 
     def _capture_library_media_trash_return(self) -> _LibraryMediaReturnReceipt:
-        """Capture the normal-Media row, scroll, and semantic toolbar focus."""
+        return self._capture_library_media_return(
+            self._selected_media_id, focus_control="library-media-trash-open"
+        )
+
+    def _capture_library_media_return(
+        self, stable_id: str | None, *, focus_control: str | None = None
+    ) -> _LibraryMediaReturnReceipt:
+        """Remember the original list row, scroll and focus destination."""
         scroll_offset: tuple[int, int] | None = None
         try:
             scroll = self.query_one("#library-media-row-scroll", Widget)
@@ -3152,12 +3161,12 @@ class LibraryMediaController:
         else:
             scroll_offset = (int(scroll.scroll_x), int(scroll.scroll_y))
         return _LibraryMediaReturnReceipt(
-            stable_id=self._selected_media_id,
+            stable_id=stable_id,
             scroll_offset=scroll_offset,
             content_signature=self._library_media_content_signature(),
             layout_signature=self._library_media_layout_signature(),
-            final_focus_policy="control",
-            final_focus_identity="library-media-trash-open",
+            final_focus_policy="control" if focus_control else "row",
+            final_focus_identity=focus_control,
         )
 
     @on(Input.Changed, "#library-media-trash-search")
@@ -3396,20 +3405,7 @@ class LibraryMediaController:
             self._disarm_library_list_entry_focus()
         self._library_media_viewer_return = None
         if media_id and self._library_media_view == "list" and self.is_mounted:
-            try:
-                scroll = self.query_one("#library-media-row-scroll", Widget)
-            except (NoMatches, QueryError):
-                scroll_offset = None
-            else:
-                scroll_offset = (int(scroll.scroll_x), int(scroll.scroll_y))
-            self._library_media_viewer_return = _LibraryMediaReturnReceipt(
-                stable_id=media_id,
-                scroll_offset=scroll_offset,
-                content_signature=self._library_media_content_signature(),
-                layout_signature=self._library_media_layout_signature(),
-                final_focus_policy="row",
-                final_focus_identity=None,
-            )
+            self._library_media_viewer_return = self._capture_library_media_return(media_id)
         if media_id:
             self._acknowledge_library_destination_change()
             title = next(
@@ -5603,6 +5599,10 @@ class LibraryMediaController:
         if self._library_media_editor_dirty():
             self._notify_media_editor_dirty_veto()
             return
+        if self._media_state.viewer_return is None and self._selected_media_id:
+            # Adaptive row activation can load the permanent reader directly,
+            # without the legacy list-to-viewer opener's return receipt.
+            self._media_state.viewer_return = self._capture_library_media_return(self._selected_media_id)
         self._cancel_library_media_selection_settlement()
         self._media_state.reader_session = leave_external_detail(
             self._media_state.reader_session
