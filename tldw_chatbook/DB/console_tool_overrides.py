@@ -30,12 +30,18 @@ def read_tool_overrides(
     if row is None:
         return decode_tool_overrides(None, revision=0)
     schema_version, revision, raw_json = row[0], row[1], row[2]
-    if schema_version != 1 or type(revision) is not int or revision < 0:
+    if (
+        type(schema_version) is not int
+        or schema_version != 1
+        or type(revision) is not int
+        or revision < 0
+    ):
         return ConsoleSessionToolOverrides(
-            revision=revision if isinstance(revision, int) and revision >= 0 else 0,
+            revision=revision if type(revision) is int and revision >= 0 else 0,
             read_status=ToolOverrideReadStatus.CORRUPT,
             error_detail=(
-                f"Unsupported tool override row metadata (schema_version={schema_version!r})."
+                "Unsupported tool override row metadata "
+                f"(schema_version={schema_version!r}, revision={revision!r})."
             ),
         )
     return decode_tool_overrides(raw_json, revision=revision)
@@ -61,23 +67,10 @@ def save_tool_overrides(
     if current.blocks_send or current.revision != expected_revision:
         raise ToolOverrideConflictError("tool_override_revision_conflict")
     next_revision = expected_revision + 1
-    if not value.disabled_tools:
-        if current.read_status is ToolOverrideReadStatus.ABSENT:
-            return ConsoleSessionToolOverrides(
-                disabled_tools=frozenset(),
-                revision=expected_revision,
-                read_status=ToolOverrideReadStatus.ABSENT,
-            )
-        result = cursor.execute(
-            "DELETE FROM console_tool_override_preferences "
-            "WHERE conversation_id=? AND revision=? AND schema_version=1",
-            (conversation_id, expected_revision),
-        )
-        if result.rowcount != 1:
-            raise ToolOverrideConflictError("tool_override_revision_conflict")
+    if not value.disabled_tools and current.read_status is ToolOverrideReadStatus.ABSENT:
         return ConsoleSessionToolOverrides(
             disabled_tools=frozenset(),
-            revision=next_revision,
+            revision=expected_revision,
             read_status=ToolOverrideReadStatus.ABSENT,
         )
     saved = ConsoleSessionToolOverrides(
