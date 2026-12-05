@@ -21568,6 +21568,9 @@ class LibraryScreen(BaseAppScreen):
                 self._sync_library_notes_reader_layout_from_shell()
                 self._restore_library_notes_authority_focus("database")
                 retained_switch = True
+            # The remounted Items list can receive a wheel before its first
+            # after-refresh focus sample. Let that scroll supersede this receipt.
+            self._notes_controller._install_library_notes_scroll_observers()
             receipt = self._notes_state.browse_return_receipt
             items_focus = self._notes_state.source_return_items_focus
             self._notes_state.source_return_items_focus = None

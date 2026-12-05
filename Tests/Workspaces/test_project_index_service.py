@@ -1,7 +1,7 @@
 """Application index lifecycle uses real private stores and contained scanners."""
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 import importlib
 import threading
@@ -176,12 +176,21 @@ async def test_pause_and_explicit_resume_keep_exact_job_cas(tmp_path, request):
         job = rig.refresh()
         assert scanner.before_publish.wait(10)
         current = rig.service.status(rig.key)
-        scanner.release.set()
-        paused = rig.service.pause(
-            job,
-            expected_scope=current.scope,
-            expected_job_revision=current.job_revision,
+        stop = rig.service._runs[job].stop
+        pause = asyncio.create_task(
+            asyncio.to_thread(
+                rig.service.pause,
+                job,
+                expected_scope=current.scope,
+                expected_job_revision=current.job_revision,
+            )
         )
+        try:
+            # Pause commits the fence before it signals this exact run.
+            assert await asyncio.to_thread(stop.wait, 10)
+        finally:
+            scanner.release.set()
+            paused = await pause
         replacement = rig.service.resume(
             job, expected_scope=paused.scope, expected_job_revision=paused.job_revision
         )
@@ -726,6 +735,84 @@ async def test_policy_narrowing_filters_existing_text_and_widening_needs_refresh
         assert rig.settle().indexed == 2
     finally:
         await rig.close()
+
+
+@private_profile_test
+async def test_console_inspection_observes_existing_index_without_recovering_it(
+    tmp_path, request, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Workspaces.project_index.lifetime import BindingLifetime
+    from tldw_chatbook.Workspaces.project_index.runtime import (
+        close_project_index_service,
+        get_project_index_service,
+        project_index_key,
+    )
+    from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryService
+
+    root = tmp_path / "project"
+    root.mkdir()
+    registry = LocalWorkspaceRegistryService(WorkspaceDB(tmp_path / "registry.db"))
+    registry.create_workspace(workspace_id="ws", name="Project")
+    binding = registry.add_folder_binding("ws", root)
+    app = SimpleNamespace(workspace_registry_service=registry)
+    service = get_project_index_service(app)
+    key = project_index_key(app, "ws", binding.binding_id, root)
+    path = index_store_path(service._factory.data_root, key)
+    group = path.parent.parent
+    try:
+        with monkeypatch.context() as probe:
+            probe.setattr(
+                service._factory, "open_inspection",
+                lambda _: pytest.fail("a foreign binding reached the cache"),
+            )
+            with pytest.raises(ValueError, match="authority_unavailable"):
+                service.inspection_snapshot(replace(key, workspace_id="other"))
+
+        assert not group.exists()
+        off, upgrade = service.inspection_snapshot(key)
+        assert (off.state, off.indexed, off.cache_bytes, upgrade) == ("Off", 0, 0, False)
+        assert not group.exists()
+
+        # A prior data/root generation can still have a cache in this binding.
+        obsolete = group / "old-generation"
+        obsolete.mkdir(parents=True, mode=0o700)
+        retained = obsolete / "retained"
+        retained.write_bytes(b"old cache")
+        off, upgrade = service.inspection_snapshot(key)
+        assert (off.state, off.cache_bytes, upgrade) == ("Off", 9, False)
+        assert not path.parent.exists()
+        retained.unlink()
+        obsolete.rmdir()
+
+        enabled = service.enable(key, POLICY, expected_scope=off.scope)
+        with service._store(key) as store, service._fence(key) as live:
+            claim = store.claim_job(
+                enabled.scope,
+                owner_token=f"native-v1:{key.binding_namespace}:test",
+                authority_revision=live.authority_revision,
+                expected_job_revision=enabled.job_revision,
+            )
+        original = {p: p.read_bytes() for p in group.rglob("*") if p.is_file()}
+        with closing(BindingLifetime.acquire(group / key.lifetime_name, existing_only=True)):
+            building, upgrade = service.inspection_snapshot(key)
+            assert (building.state, building.job_id, upgrade) == ("Building", claim.job_id, False)
+        interrupted, upgrade = service.inspection_snapshot(key)
+        assert (interrupted.state, interrupted.job_id, upgrade) == ("Interrupted", claim.job_id, False)
+        assert {p: p.read_bytes() for p in group.rglob("*") if p.is_file()} == original
+
+        with service._store(key) as store:
+            assert store.load_status(key).state == "Building"
+            assert store.read_claim(enabled.scope) == claim
+        recovered, _, _ = service.management_snapshot(key)
+        assert recovered.state == "Interrupted"
+        with service._store(key) as store:
+            assert store.load_status(key).state == "Interrupted"
+    finally:
+        await close_project_index_service(app)
+        registry.db.close()
 
 
 @private_profile_test

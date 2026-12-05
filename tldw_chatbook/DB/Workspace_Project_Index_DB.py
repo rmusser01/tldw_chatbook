@@ -7,12 +7,15 @@ from dataclasses import asdict
 from functools import wraps
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 from uuid import uuid4
 
 from tldw_chatbook.DB import declare_store
+from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 from tldw_chatbook.DB.store_kernel import SQLiteStoreKernel
 from tldw_chatbook.Utils.path_validation import fold_path_part
 from tldw_chatbook.Utils.timestamps import utc_now_iso
@@ -205,17 +208,34 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
     _CURRENT_SCHEMA_VERSION = 3
 
     def __init__(
-        self, path: Path, *, cleanup_only: bool = False, migration_context=None
+        self,
+        path: Path,
+        *,
+        cleanup_only: bool = False,
+        inspection_only: bool = False,
+        migration_context=None,
     ) -> None:
         self.db_path = Path(path).absolute()
         self.db_path_str = str(self.db_path)
         self.is_memory_db = False
+        self._inspection_only = inspection_only
         self._claims: dict[str, str] = {}
         self.publication_cache_bytes: int | None = None
         self.status_cache_bytes: int | None = None
         self.schema_version = 0
         self._init_store_kernel()
         try:
+            if inspection_only:
+                with self.transaction(immediate=False) as conn:
+                    versions = [
+                        row[0] for row in conn.execute("SELECT version FROM schema_version")
+                    ]
+                    if versions not in ([2], [3]):
+                        raise ValueError("project_index_schema_version")
+                    self.schema_version = versions[0]
+                    schema = _SCHEMA_V2 if self.schema_version == 2 else _SCHEMA
+                    _validate_catalog(conn, schema, self.schema_version)
+                return
             # Native ownership acquisition and disk accounting never happen in a
             # SQL transaction. Recheck the version after the migration capability.
             with self.connection() as conn:
@@ -313,10 +333,33 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
 
     @_activated
     def _open_connection(self):
+        if self._inspection_only:
+            # An inspection must neither repair mode bits nor read a shared
+            # cache. The private SQLite boundary also verifies owners and links.
+            if os.name == "posix":
+                for suffix in ("", "-journal", "-shm", "-wal"):
+                    try:
+                        mode = Path(f"{self.db_path}{suffix}").lstat().st_mode
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_IMODE(mode) not in (0o400, 0o600):
+                        raise ValueError("index_cache_permissions")
+            return connect_private_sqlite(
+                OWNER_ID, self.db_path, read_only=True, must_exist=True
+            )
         return super()._open_connection()
 
     def _configure_connection(self, conn):
         super()._configure_connection(conn)
+        if self._inspection_only:
+            # Even mode=ro may create a WAL index on first access. Check the
+            # cache's required rollback journal mode without shared memory,
+            # then use ordinary concurrent reads for supported stores.
+            conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+            if conn.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                raise ValueError("index_journal_mode")
+            conn.execute("PRAGMA locking_mode=NORMAL")
+            return conn
         if conn.execute("PRAGMA page_count").fetchone()[0] == 0:
             conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
         conn.execute("PRAGMA foreign_keys=ON")
@@ -330,11 +373,13 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
         )
         return conn
 
-    def _control(self, conn, key: ProjectIndexKey):
+    def _control(self, conn, key: ProjectIndexKey, *, create: bool = True):
         if type(key) is not ProjectIndexKey:
             raise TypeError("index_key_required")
         row = conn.execute("SELECT * FROM control WHERE singleton=1").fetchone()
         if row is None:
+            if not create:
+                return None
             conn.execute(
                 "INSERT INTO control VALUES(1,?,0,0,'[[],[]]',0,'Off',0,0,NULL)",
                 (key.namespace,),
@@ -364,10 +409,20 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
                 pass
         return total
 
-    def load_status(self, key: ProjectIndexKey) -> ProjectIndexStatus:
+    def load_status(
+        self, key: ProjectIndexKey, *, authority_revision: int | None = None
+    ) -> ProjectIndexStatus:
         """Read control state; a fresh key is Off and starts no background work."""
-        with self.transaction() as conn:
-            row = self._control(conn, key)
+        with self.transaction(immediate=not self._inspection_only) as conn:
+            row = self._control(conn, key, create=not self._inspection_only)
+            if self._inspection_only:
+                if row is None:
+                    return ProjectIndexStatus.off(key, self.status_cache_bytes or 0)
+                witness = conn.execute(
+                    "SELECT revision FROM authority_witness"
+                ).fetchone()
+                if witness is None or witness[0] != authority_revision:
+                    raise ValueError("index_binding_authority_changed")
             job = conn.execute("SELECT job_id FROM active_job").fetchone()
             counts = [
                 conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
