@@ -1540,7 +1540,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 8,453 ->
     # 8,458 (+5), exact. The run signals carry a Retry response's dispatch
     # write to the agent bridge.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8458,
+    # 2026-12-03, TASK-37237 (owner rule: raise by the change's own lines):
+    # 8,458 -> 8,502 (+44), exact. Drop SSE keep-alive comment/control frames
+    # defensively in the streaming content sink while preserving plain text.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8502,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -1908,7 +1911,10 @@ _BUDGETS: dict[str, int] = {
     # OpenAI's stream generator classifies its status error, 5,232 -> 5,239.
     # 2026-11-25: re-measured after rebasing onto dev 692acb43dc, whose
     # #3763 removed one line here: 5,239 -> 5,238, exact.
-    "tldw_chatbook/LLM_Calls/LLM_API_Calls.py": 5238,
+    # 2026-12-03, TASK-37237 (owner rule: raise by the change's own lines):
+    # 5,238 -> 5,240 (+2), exact. Yield empty string on non-data SSE lines in
+    # chat_with_openai so keep-alive heartbeats never stream into transcripts.
+    "tldw_chatbook/LLM_Calls/LLM_API_Calls.py": 5240,
     # 2026-11-05, rebased onto dev 29592ecc9b: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 5167 -> 5220 (polish-1b's
