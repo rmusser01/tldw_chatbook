@@ -20009,22 +20009,6 @@ LogsWindow {
 /* ===== MODULE: features/_writing.tcss ===== */
 
 
-
-
-#writing-window {
-    layout: vertical;
-}
-
-#writing-status {
-    height: auto;
-    width: $ds-width-full;
-}
-
-#writing-layout {
-    height: $ds-height-fill;
-    width: $ds-width-full;
-}
-
 /* ===== MODULE: features/_workflows.tcss ===== */
     WorkflowEditor TextArea { height: $ds-size-6; min-height: $ds-control-height; }
     WorkflowEditor Collapsible { padding: $ds-space-0; margin: $ds-space-0 $ds-space-0 $ds-space-stack $ds-space-0; border: none; }

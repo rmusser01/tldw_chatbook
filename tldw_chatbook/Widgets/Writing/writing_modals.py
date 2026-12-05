@@ -42,56 +42,6 @@ class WritingQuickJumpModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | 
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    DEFAULT_CSS = """
-    WritingQuickJumpModal {
-        align: center middle;
-        background: $background 70%;
-    }
-
-    #writing-quick-jump-dialog {
-        width: 72;
-        max-width: 94%;
-        height: 88%;
-        max-height: 22;
-        border: round $primary;
-        background: $panel;
-        padding: 1 2;
-    }
-
-    #writing-quick-jump-heading {
-        text-style: bold;
-        height: 1;
-    }
-
-    #writing-quick-jump-input {
-        width: 100%;
-        height: 3;
-    }
-
-    #writing-quick-jump-list {
-        width: 100%;
-        height: 1fr;
-        min-height: 3;
-    }
-
-    #writing-quick-jump-empty {
-        color: $text-muted;
-        display: none;
-    }
-
-    #writing-quick-jump-actions {
-        width: 100%;
-        height: auto;
-        align-horizontal: right;
-    }
-
-    #writing-quick-jump-actions Button {
-        width: auto;
-        min-width: 10;
-        margin-left: 1;
-    }
-    """
-
     def __init__(
         self,
         projects: Sequence[Mapping[str, Any]],
@@ -99,6 +49,7 @@ class WritingQuickJumpModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | 
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.add_class("writing-modal")
         self._all_items: list[dict[str, Any]] = self._normalize_items(
             projects, structure_nodes
         )
@@ -301,65 +252,6 @@ class WritingMetadataModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | N
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    DEFAULT_CSS = """
-    WritingMetadataModal {
-        align: center middle;
-        background: $background 70%;
-    }
-
-    #writing-metadata-dialog {
-        width: 68;
-        max-width: 94%;
-        max-height: 92%;
-        height: auto;
-        border: round $primary;
-        background: $panel;
-        padding: 1 2;
-    }
-
-    #writing-metadata-heading {
-        text-style: bold;
-    }
-
-    #writing-metadata-fields {
-        width: 100%;
-        height: auto;
-        max-height: 1fr;
-    }
-
-    .writing-metadata-label {
-        height: 1;
-    }
-
-    #writing-metadata-title,
-    #writing-metadata-status {
-        width: 100%;
-        height: 3;
-    }
-
-    #writing-metadata-synopsis {
-        width: 100%;
-        height: 4;
-    }
-
-    #writing-metadata-error {
-        color: $error;
-        display: none;
-    }
-
-    #writing-metadata-actions {
-        width: 100%;
-        height: auto;
-        align-horizontal: right;
-    }
-
-    #writing-metadata-actions Button {
-        width: auto;
-        min-width: 10;
-        margin-left: 1;
-    }
-    """
-
     def __init__(
         self,
         entity_kind: str,
@@ -369,6 +261,7 @@ class WritingMetadataModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | N
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.add_class("writing-modal")
         self.entity_kind = str(entity_kind or "scene").strip().lower()
         self._supports_status = self.entity_kind != "manuscript"
         self._initial_title = str(title or "")
@@ -540,63 +433,6 @@ class WritingVersionsModal(SafeModalDismissMixin, ModalScreen[int | None]):
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    DEFAULT_CSS = """
-    WritingVersionsModal {
-        align: center middle;
-        background: $background 70%;
-    }
-
-    #writing-versions-dialog {
-        width: 72;
-        max-width: 94%;
-        height: 92%;
-        max-height: 24;
-        border: round $primary;
-        background: $panel;
-        padding: 1 2;
-    }
-
-    #writing-versions-heading {
-        text-style: bold;
-        height: 1;
-    }
-
-    #writing-versions-notice {
-        color: $warning;
-        display: none;
-        height: auto;
-    }
-
-    #writing-versions-list {
-        width: 100%;
-        height: 1fr;
-        min-height: 3;
-    }
-
-    #writing-versions-empty {
-        color: $text-muted;
-        display: none;
-    }
-
-    #writing-versions-preview {
-        color: $text-muted;
-        height: auto;
-        max-height: 3;
-    }
-
-    #writing-versions-actions {
-        width: 100%;
-        height: auto;
-        align-horizontal: right;
-    }
-
-    #writing-versions-actions Button {
-        width: auto;
-        min-width: 10;
-        margin-left: 1;
-    }
-    """
-
     def __init__(
         self,
         entity_title: str,
@@ -606,6 +442,7 @@ class WritingVersionsModal(SafeModalDismissMixin, ModalScreen[int | None]):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.add_class("writing-modal")
         self.entity_title = str(entity_title or "Untitled")
         self._versions: list[dict[str, Any]] = [dict(v) for v in (versions or ())]
         self._can_restore = bool(can_restore)
@@ -762,57 +599,6 @@ class WritingTrashModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | None
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    DEFAULT_CSS = """
-    WritingTrashModal {
-        align: center middle;
-        background: $background 70%;
-    }
-
-    #writing-trash-dialog {
-        width: 72;
-        max-width: 94%;
-        height: 88%;
-        max-height: 22;
-        border: round $primary;
-        background: $panel;
-        padding: 1 2;
-    }
-
-    #writing-trash-heading {
-        text-style: bold;
-        height: 1;
-    }
-
-    #writing-trash-notice {
-        color: $warning;
-        display: none;
-        height: auto;
-    }
-
-    #writing-trash-list {
-        width: 100%;
-        height: 1fr;
-        min-height: 3;
-    }
-
-    #writing-trash-empty {
-        color: $text-muted;
-        display: none;
-    }
-
-    #writing-trash-actions {
-        width: 100%;
-        height: auto;
-        align-horizontal: right;
-    }
-
-    #writing-trash-actions Button {
-        width: auto;
-        min-width: 10;
-        margin-left: 1;
-    }
-    """
-
     def __init__(
         self,
         entries: Sequence[Mapping[str, Any]],
@@ -821,6 +607,7 @@ class WritingTrashModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | None
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.add_class("writing-modal")
         self._entries: list[dict[str, Any]] = [dict(entry) for entry in (entries or ())]
         self._can_restore = bool(can_restore)
 
@@ -926,51 +713,6 @@ class WritingNameInputModal(SafeModalDismissMixin, ModalScreen[str | None]):
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    DEFAULT_CSS = """
-    WritingNameInputModal {
-        align: center middle;
-        background: $background 70%;
-    }
-
-    #writing-name-dialog {
-        width: 56;
-        max-width: 92%;
-        height: auto;
-        border: round $primary;
-        background: $panel;
-        padding: 1 2;
-    }
-
-    #writing-name-heading {
-        text-style: bold;
-        margin-bottom: 1;
-    }
-
-    #writing-name-input {
-        width: 100%;
-        height: 3;
-    }
-
-    #writing-name-error {
-        color: $error;
-        display: none;
-        margin-top: 1;
-    }
-
-    #writing-name-actions {
-        width: 100%;
-        height: auto;
-        align-horizontal: right;
-        margin-top: 1;
-    }
-
-    #writing-name-actions Button {
-        width: auto;
-        min-width: 10;
-        margin-left: 1;
-    }
-    """
-
     def __init__(
         self,
         prompt_title: str,
@@ -981,6 +723,7 @@ class WritingNameInputModal(SafeModalDismissMixin, ModalScreen[str | None]):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.add_class("writing-modal")
         self.prompt_title = str(prompt_title or "Enter Name")
         self._initial_value = str(initial_value or "")
         self._placeholder = str(placeholder or "Enter title…")
