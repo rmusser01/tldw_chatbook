@@ -1065,9 +1065,11 @@ def select_changes(
                 f"ran {len(gated & set(own))} of {len(gated)} UI-gate files that import"
                 f" the changed application modules ({GATED_BUDGET_SECONDS} s budget)"
             )
-            untimed = sum(cost[f] == math.inf for f in gated)
-            if untimed:  # left out until the recording is refreshed, not for cost
-                note += f", {untimed} of them not yet timed in {UI_DURATIONS}"
+            # Left out until the recording is refreshed, not for their cost: the
+            # files that would have been dealt had they been timed.
+            untimed = sum(cost[f] == math.inf and runnable(f) for f in gated - set(own))
+            if untimed:
+                note += f", {untimed} left out as not yet timed in {UI_DURATIONS}"
             notes.append(note)
     for e in samples:
         ran = sum(f in own for f in e["sample"])

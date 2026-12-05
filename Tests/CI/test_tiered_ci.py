@@ -3342,9 +3342,29 @@ def test_a_gate_file_with_an_untimed_entry_never_runs_this_way(tmp_path, monkeyp
         assert _gated(plan) == {"Tests/UI/test_timed.py"}, budget
         # The reason tells a stale recording from cost (TASK-45217 review 2).
         assert (
-            f"{_gate_note(1, 4)}, 3 of them not yet timed in {policy.UI_DURATIONS};"
+            f"{_gate_note(1, 4)}, 3 left out as not yet timed in {policy.UI_DURATIONS};"
             in plan["reason"]
         )
+
+
+@pytest.mark.parametrize("status", ["M", "A"])
+def test_the_untimed_count_holds_only_files_left_out_for_want_of_a_time(
+    tmp_path, status
+):
+    """An untimed census file the PR itself changes runs as the PR's own file,
+    and one the light job cannot run would not run once timed either: neither
+    is counted as left out (TASK-45217 review 3)."""
+    heavy = "Tests/UI/test_library_shell.py"
+    assert heavy in policy.HEAVY_TEST_FILES
+    new = "Tests/UI/test_new.py"
+    root = _gate(
+        _tree(tmp_path, []), {"Tests/UI/test_timed.py": 1.0, new: None, heavy: None}
+    )
+    plan = policy.select_changes([("M", _STUDY), (status, new)], root)
+    assert {"Tests/UI/test_timed.py", new} <= set(plan["targets"])
+    assert heavy not in plan["targets"]
+    assert _gate_note(2, 3) in plan["reason"]
+    assert "not yet timed" not in plan["reason"]
 
 
 def test_a_gate_file_listed_by_node_runs_those_nodes_and_costs_their_sum(tmp_path):
