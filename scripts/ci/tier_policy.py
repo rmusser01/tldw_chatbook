@@ -1066,9 +1066,10 @@ def select_changes(
                 f" the changed application modules ({GATED_BUDGET_SECONDS} s budget)"
             )
             # Left out until the recording is refreshed, not for their cost: the
-            # files that would have been dealt had they been timed.
+            # files that could have been dealt had they been timed. When the deal
+            # ended at the file cap they might not have been, so none is counted.
             untimed = sum(cost[f] == math.inf and runnable(f) for f in gated - set(own))
-            if untimed:
+            if untimed and len(own) < LIGHT_FILE_CAP:
                 note += f", {untimed} left out as not yet timed in {UI_DURATIONS}"
             notes.append(note)
     for e in samples:

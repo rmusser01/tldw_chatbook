@@ -3406,6 +3406,30 @@ def test_gate_importers_take_only_the_room_the_file_cap_leaves(tmp_path):
     assert _gate_note(3, 3) in plan["reason"]
 
 
+def test_a_full_file_cap_is_not_put_down_to_a_missing_time(tmp_path):
+    """When the deal ends at the file cap, an untimed importer might not have
+    run even if timed: the plan does not say it was left out for want of a
+    time (TASK-45217 review 4)."""
+    own = [
+        f"Tests/Study_Interop/test_own_{n:02d}.py" for n in range(policy.LIGHT_FILE_CAP)
+    ]
+    root = _gate(
+        _tree(tmp_path, own),
+        {"Tests/UI/test_timed.py": 1.0, "Tests/UI/test_new.py": None},
+    )
+    changes = [("M", _STUDY), *(("M", f) for f in own)]
+    for free in (0, 1):  # the cap is full before the deal, or the deal fills it
+        plan = policy.select_changes(changes[: len(changes) - free], root)
+        assert _gate_note(free, 2) in plan["reason"], free
+        assert "not yet timed" not in plan["reason"], free
+    plan = policy.select_changes(changes[:-2], root)  # room to spare
+    assert _gated(plan, *own) == {"Tests/UI/test_timed.py"}
+    assert (
+        f"{_gate_note(1, 2)}, 1 left out as not yet timed in {policy.UI_DURATIONS};"
+        in plan["reason"]
+    )
+
+
 def test_a_gate_file_the_light_job_cannot_run_is_passed_over(tmp_path):
     heavy = "Tests/UI/test_library_shell.py"
     assert heavy in policy.HEAVY_TEST_FILES
