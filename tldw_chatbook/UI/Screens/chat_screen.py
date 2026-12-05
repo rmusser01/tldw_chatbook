@@ -22834,6 +22834,7 @@ class ChatScreen(BaseAppScreen):
         self._refresh_console_background_effects()
         if (composer := self._console_composer_or_none()) is not None:
             composer.refresh_raw_cli_authority()  # TASK-33622.9: Settings' arm
+            sync_console_deck_tray_if_raw_cli_changed(self)
         # TASK-31520: re-arm what on_screen_suspend quiesced. mount() is
         # idempotency-guarded, so the first visit's mount+resume pair does
         # the wiring once. A run left active while the user was away needs

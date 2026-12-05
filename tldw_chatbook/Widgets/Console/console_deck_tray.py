@@ -84,13 +84,13 @@ def _format_pill_text(slot_number: int, item: DeckTrayItem) -> str:
     """Build a compact clickable pill string, resolving only chrome prefix glyphs."""
     raw = str(item.pill_label or item.summary_compact)
     if len(raw) > MAX_PILL_LABEL_CHARS:
-        raw = raw[: MAX_PILL_LABEL_CHARS - 1].rstrip() + "…"
-    # Only map leading status glyphs (`📎`, `📋`, `●`, etc.) + bracket chrome;
+        raw = raw[: MAX_PILL_LABEL_CHARS - 1].rstrip() + resolve_chrome_glyphs("…")
+    # Only map leading chrome prefixes (`📎 `, `📋 `, `📄 `) via resolve_chrome_glyphs;
     # keep arbitrary user filenames verbatim inside the body.
     prefix = ""
     rest = raw
     if rest.startswith(("📎 ", "📋 ", "📄 ")):
-        prefix = resolve_glyph_text(rest[:2])
+        prefix = resolve_chrome_glyphs(rest[:2])
         rest = rest[2:]
     return f"[{slot_number}: {prefix}{rest}]"
 
@@ -211,8 +211,9 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
         button_id: str | None = None,
     ) -> DeckTrayButton:
         label = resolve_glyph_text(action.label) if action.label in {"✕"} else resolve_chrome_glyphs(action.label)
+        tooltip_text = escape_markup(action.tooltip or action.disabled_reason or action.label)
         btn = DeckTrayButton(
-            label,
+            Content(label),
             id=button_id if button_id is not None else action.button_id,
             classes=f"destination-action-button console-deck-tray-action severity-{item.severity}",
             variant=action.variant,
@@ -224,7 +225,7 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
                 )
                 else not action.enabled
             ),
-            tooltip=action.tooltip or action.disabled_reason or action.label,
+            tooltip=tooltip_text,
             compact=True,
         )
         btn._deck_item = item
@@ -334,10 +335,10 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
                     if item.item_id == active.item_id:
                         continue
                     pill_btn = DeckTrayButton(
-                        _format_pill_text(idx + 1, item),
+                        Content(_format_pill_text(idx + 1, item)),
                         id=f"console-deck-tray-pill-{idx}",
                         classes="destination-action-button console-deck-tray-pill",
-                        tooltip=f"Show: {item.summary_compact}",
+                        tooltip=escape_markup(f"Show: {item.summary_compact}"),
                         compact=True,
                     )
                     pill_btn._deck_role = "pill"

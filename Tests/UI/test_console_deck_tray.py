@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from textual.app import App
-from textual.widgets import Button, Static
+from textual.widgets import Button, Static, Tooltip
 
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
@@ -685,31 +687,205 @@ async def test_control_deck_tab_order_has_zero_container_stops_and_f6_reaches_5_
         ]
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_narrow_raw_cli_arm_button_and_resume_refresh_promoted_deck_banner() -> None:
+    """Clicking #console-deck-raw-cli-arm, _raw_cli_authority_changed, and on_screen_resume refresh <110-col banner."""
+    from tldw_chatbook.UI.Console_Modules.wiring import _raw_cli_authority_changed
+
+    _app, host = _ready_host()
+    runtime = RawCliRuntime(lambda: True)
+    host.app_instance.raw_cli_runtime = runtime
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(95, 24)) as pilot:
+        console = await _mounted_console(css_host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        composer.focus()
+        composer.load_draft("")
+        await pilot.pause()
+
+        for key, char in (("exclamation_mark", "!"), ("space", " "), ("l", "l"), ("s", "s")):
+            composer.handle_console_key(
+                SimpleNamespace(
+                    key=key,
+                    character=char,
+                    is_printable=True,
+                    stop=lambda: None,
+                    prevent_default=lambda: None,
+                )
+            )
+        await pilot.pause(0.1)
+
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        arm_btn = tray.query_one("#console-deck-raw-cli-arm", Button)
+        assert any(
+            i.kind is DeckItemKind.RAW_CLI_BANNER and "NOT ARMED" in i.summary_full
+            for i in tray.state.items
+        )
+
+        # Click [Arm...] inside #console-deck-tray and confirm modal -> immediate ARMED update (no extra keystroke)
+        arm_btn.press()
+        deadline = time.monotonic() + 5.0
+        while (
+            not (isinstance(css_host.screen, ConfirmationDialog) and css_host.screen.query("#confirm-button"))
+            and time.monotonic() < deadline
+        ):
+            await pilot.pause(0.02)
+        assert isinstance(css_host.screen, ConfirmationDialog)
+        css_host.screen.query_one("#confirm-button", Button).press()
+        deadline = time.monotonic() + 5.0
+        while (not runtime.armed or isinstance(css_host.screen, ConfirmationDialog)) and time.monotonic() < deadline:
+            await pilot.pause(0.02)
+        await pilot.pause(0.1)
+
+        assert runtime.armed is True
+        assert any(
+            i.kind is DeckItemKind.RAW_CLI_BANNER and "ARMED" in i.summary_full and "NOT ARMED" not in i.summary_full
+            for i in tray.state.items
+        )
+        assert list(tray.query("#console-deck-raw-cli-arm")) == []
+
+        # _raw_cli_authority_changed alone (e.g. disarming without modal resume or keystroke) refreshes tray
+        runtime.disarm()
+        _raw_cli_authority_changed(console)
+        await pilot.pause(0.05)
+        assert any(
+            i.kind is DeckItemKind.RAW_CLI_BANNER and "NOT ARMED" in i.summary_full
+            for i in tray.state.items
+        )
+        assert len(tray.query("#console-deck-raw-cli-arm")) == 1
+
+        # on_screen_resume (returning from Settings) refreshes LOCKED -> ARMED immediately
+        console.app_instance.raw_cli_runtime = RawCliRuntime(lambda: False)
+        _raw_cli_authority_changed(console)
+        await pilot.pause(0.05)
+        assert any(
+            i.kind is DeckItemKind.RAW_CLI_BANNER and "LOCKED" in i.summary_full
+            for i in tray.state.items
+        )
+        assert len(tray.query("#console-deck-raw-cli-settings")) == 1
+
+        unlocked_armed = RawCliRuntime(lambda: True)
+        unlocked_armed.arm()
+        console.app_instance.raw_cli_runtime = unlocked_armed
+        console.on_screen_resume()
+        await pilot.pause(0.1)
+        assert any(
+            i.kind is DeckItemKind.RAW_CLI_BANNER and "ARMED" in i.summary_full and "NOT ARMED" not in i.summary_full
+            for i in tray.state.items
+        )
+        assert list(tray.query("#console-deck-raw-cli-settings")) == []
+
+
+@pytest.mark.asyncio
+async def test_deck_tray_button_tooltips_and_pills_escape_rich_markup() -> None:
+    """User-supplied [tag] strings in filenames/paste labels are escaped in tooltips and safe in pills."""
+    evil_name = "[red]evil[/].png"
+    evil_paste = "[blue]snippet[/]"
+    att = _sample_attachment(evil_name, 512, att_id="att-evil")
+    paste = PasteChipProjection("p-evil", evil_paste, 320, 4, origin="paste")
+
+    # 1) Attachment active -> remove button tooltip escapes [red]evil[/] cleanly
+    state_att_active = derive_deck_tray_state(
+        prompt_queue=_sample_queue_presentation(count=2),
+        attachments=(att,),
+        paste_chips=(paste,),
+        active_item_id="attachment:att-evil",
+    )
+    host = _StandaloneTrayHost(state_att_active)
+    async with host.run_test(size=(160, 24)) as pilot:
+        tray = host.tray
+        await pilot.pause()
+
+        remove_btn = tray.query_one("#console-deck-remove-attachment-att-evil-0", Button)
+        assert remove_btn.tooltip is not None
+        rendered_remove = Tooltip(remove_btn.tooltip).render()
+        assert str(rendered_remove) == f"Remove {evil_name}"
+        assert getattr(rendered_remove, "spans", []) == []
+
+        # 2) Queue active -> attachment and paste appear as clickable wide pills; tooltips & labels preserve literal tags
+        state_queue_active = derive_deck_tray_state(
+            prompt_queue=_sample_queue_presentation(count=2),
+            attachments=(att,),
+            paste_chips=(paste,),
+            active_item_id="prompt-queue",
+        )
+        tray.sync_state(state_queue_active)
+        await pilot.pause()
+
+        pills = list(tray.query(".console-deck-tray-pill"))
+        assert len(pills) == 2
+        att_pill, paste_pill = pills[0], pills[1]
+        assert att_pill.tooltip is not None and paste_pill.tooltip is not None
+
+        rendered_att_tip = Tooltip(att_pill.tooltip).render()
+        assert evil_name in str(rendered_att_tip)
+        assert getattr(rendered_att_tip, "spans", []) == []
+
+        rendered_paste_tip = Tooltip(paste_pill.tooltip).render()
+        assert evil_paste in str(rendered_paste_tip)
+        assert getattr(rendered_paste_tip, "spans", []) == []
+
+        assert evil_name in str(att_pill.label)
+        assert evil_paste in str(paste_pill.label)
+
+
 @pytest.mark.asyncio
 async def test_ascii_mode_deck_tray_chrome_pure_ascii_and_preserves_filenames() -> None:
     set_ascii_glyph_mode(True)
     try:
+        # Active attachment preserves arbitrary user punctuation verbatim; inactive long pill & file paste stay pure ASCII
         filename = "report…·—_[red].png"
+        long_filename = "very_long_attachment_filename_over_18.png"
         state = derive_deck_tray_state(
-            raw_cli_banner=derive_raw_cli_banner_presentation("armed", promoted=True),
-            staged_evidence=_sample_staged_evidence(count=2),
-            attachments=(_sample_attachment(filename, 512),),
-            paste_chips=(PasteChipProjection("p1", "Pasted text", 900, 12),),
-            active_item_id=f"attachment:att-{filename}",
+            attachments=(
+                _sample_attachment(filename, 512, att_id="att-short"),
+                _sample_attachment(long_filename, 512, att_id="att-long"),
+            ),
+            paste_chips=(
+                PasteChipProjection("p1", "run_script.py", 900, 12, origin="file"),
+            ),
+            active_item_id="attachment:att-short",
             expanded=False,
         )
         host = _StandaloneTrayHost(state)
         async with host.run_test(size=(160, 24)) as pilot:
             await pilot.pause()
             tray = host.tray
-            # Every button label is pure ASCII
+            # Every button label (including >18-char truncated pill & origin="file" paste pill) is pure ASCII
+            pill_labels = [str(btn.label) for btn in tray.query(".console-deck-tray-pill")]
+            assert len(pill_labels) == 2
             for btn in tray.query(Button):
                 plain = str(btn.label)
                 assert plain.isascii(), f"Non-ASCII chrome button label: {plain!r}"
-            # Header prefix & chrome separators are pure ASCII while filename stays verbatim
+            assert any("..." in lbl and "…" not in lbl for lbl in pill_labels), pill_labels
+            assert any("[F] " in lbl and "📄" not in lbl for lbl in pill_labels), pill_labels
+
+            # Header prefix & chrome separators are pure ASCII while user filename stays verbatim
             all_statics = [str(st.render()) for st in tray.query(Static) if st.display]
             joined = " ".join(all_statics)
             assert filename in joined
-            assert not any(g in joined for g in ("▲", "▸", "▾", "▴", "📎", "📋", "✕"))
+            assert not any(g in joined for g in ("▲", "▸", "▾", "▴", "📎", "📋", "📄", "✕"))
+
+            # Activate file-paste item -> active summary emits [F] rather than 📄; also check raw banner + clipboard paste
+            state_with_clipboard = derive_deck_tray_state(
+                raw_cli_banner=derive_raw_cli_banner_presentation("armed", promoted=True),
+                staged_evidence=_sample_staged_evidence(count=2),
+                paste_chips=(
+                    PasteChipProjection("p1", "run_script.py", 900, 12, origin="file"),
+                    PasteChipProjection("p2", "Pasted text", 400, 5, origin="paste"),
+                ),
+                active_item_id="paste:p1",
+                expanded=False,
+            )
+            tray.sync_state(state_with_clipboard)
+            await pilot.pause()
+            for btn in tray.query(Button):
+                plain = str(btn.label)
+                assert plain.isascii(), f"Non-ASCII chrome button label: {plain!r}"
+            active_statics = " ".join(str(st.render()) for st in tray.query(Static) if st.display)
+            assert "[F] run_script.py" in active_statics
+            assert "📄" not in active_statics
     finally:
         set_ascii_glyph_mode(False)

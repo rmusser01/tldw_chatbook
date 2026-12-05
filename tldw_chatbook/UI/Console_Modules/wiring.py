@@ -87,6 +87,9 @@ from tldw_chatbook.Widgets.Console.console_character_context import (
     ConsoleCharacterContext,
 )
 from tldw_chatbook.Widgets.Console.console_control_bar import ConsoleControlBar
+from tldw_chatbook.Widgets.Console.console_deck_tray import (
+    sync_console_deck_tray_if_raw_cli_changed,
+)
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 from tldw_chatbook.Widgets.Console.console_speech_controls import (
     ConsoleSpeechControls,
@@ -1278,6 +1281,7 @@ def _raw_cli_authority_changed(screen: Any) -> None:
     composer = screen._console_composer_or_none()
     if composer is not None:
         composer.refresh_raw_cli_authority()
+        sync_console_deck_tray_if_raw_cli_changed(screen)
         screen._focus_console_composer_if_needed(force=True)
 
 

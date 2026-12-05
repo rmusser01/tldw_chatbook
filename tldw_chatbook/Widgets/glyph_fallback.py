@@ -64,6 +64,7 @@ ASCII_GLYPH_FALLBACKS: dict[str, str] = {
     "▌": "|",  # draft caret
     "📎": "[+]",  # staged attachment indicator
     "📋": "[P]",  # prompt / paste marker
+    "📄": "[F]",  # inserted / staged file marker
 }
 
 #: Roleplay frame vocabulary (spec section 4.12; frame slice B1). Resolved
