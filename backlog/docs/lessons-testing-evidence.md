@@ -8502,6 +8502,21 @@ one.
    you find one, ask whether the *product's* ordering is guaranteed before you
    "fix" the test to match whatever it did today.
 
+## A widget a poll finds can lack what its `compose()` nests, but only when other work mounted it (TASK-43450, 2026-11-30)
+
+**Incident.** "UI Fast Lane (7)" (run 46306183250) failed `test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thread` with `NoMatches` for `.console-turn-file-undo-all-btn` on a `ConsoleTurnFileCard` the test had just found with a screen query. The first reading rested on a stand-in that mounted a widget without awaiting and queried it in the same task: no button, 200 of 200. The test is never in that state. A trace of the unchanged tests showed three things.
+
+- The test's own `await screen._sync_native_console_chat_ui()` normally mounts the card and returns after the card's children are mounted, so there is no gap on that path. A hold on the header row's children there ran to its limit in 6 of 6 runs, and the tests passed.
+- The same call returns `False` without syncing when a sync is already running, and a `console-sync` worker mounts the card later. Unforced, that happened in 1 of 15 local runs, in the test that failed in CI: its call comes 12 to 158 ms after the Console's last mount-time sync ends (about 300 ms in the other two tests).
+- The button is nested: `compose()` yields it inside `with Horizontal(...)`. The card's first step mounts the row, and the row's first step, one loop pass later, mounts the button (2 passes after the card in 15 of 15 runs).
+
+A second stand-in, with one task mounting and another polling on a timer, found a directly yielded button 200 of 200 times. It missed a nested one 200 of 200 times when the timer came due in the loop pass of the mount, and 0 of 200 one pass later. Forced on the real tests (a `console-sync` worker started before the test's call, the row's children held until the test asked for the button), the unchanged tests failed 15 of 15 with CI's message. The revert confirmation had the same shape in three more tests: it is pushed by the app, and its text sits inside a `Vertical`.
+
+**What to do.**
+- After a poll finds a widget, wait for the descendant you need. Each `with Container():` level in `compose()` is one more loop pass before its children exist. The same holds for a pushed screen found on `app.screen`.
+- Do not read `await screen._sync_native_console_chat_ui()` returning as "the sync ran". Before trusting a stand-in for a mounted-test race, trace the real test: which task mounts, which task polls, and what wakes the poll.
+- To force the order, hold `Widget.mount_composed_widgets` (Textual's hook between `compose()` and the mount of what it yielded) on the nesting container, and release it when the test makes its query. First make other work do the mount. A hold on a mount the test's own task awaits blocks the test before its query: that state is not reachable, and a failure there proves nothing.
+
 ## A fixed `pilot.pause()` before querying a worker-mounted widget is an ordering landmine (2026-08-05)
 
 **Incident.** TASK-2154.3 added one event-loop turn to the Console left rail's
