@@ -10,7 +10,7 @@ boot_speed = 0.03
 show_cursor = true
 line_delay = 0.1
 
-content = """
+content = '''
 Starting MS-DOS...
 
 C:\>MEM
@@ -24,7 +24,7 @@ Loading HIMEM.SYS...
 Loading EMM386.EXE...
 Loading MOUSE.COM...
 Loading SOUNDBLASTER.DRV...
-"""
+'''
 
 # Progress messages
 progress_messages = [

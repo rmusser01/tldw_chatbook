@@ -30,6 +30,50 @@ from tldw_chatbook.UI.Kanban.kanban_board_screen import (
 )
 
 
+@pytest.mark.asyncio
+async def test_default_snapshot_only_loads_the_selected_boards_children(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+
+    store = LocalKanbanService(db_path=tmp_path / "kanban.db")
+    app = _FakeAppInstance()
+    app.local_kanban_service = store
+    screen = KanbanBoardScreen(app)
+    assert (await screen._default_snapshot_loader()).board_id is None
+    selected = await store.create_board({"name": "Selected", "client_id": "fixture"})
+    column = await store.create_list(
+        selected["id"], {"name": "Doing", "client_id": "fixture"}
+    )
+    await store.create_card(column["id"], {"title": "Visible", "client_id": "fixture"})
+    statements = []
+    connect = store.connect
+
+    def trace():
+        conn = connect()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(store, "connect", trace)
+    for target in (1, 100):
+        with store.transaction() as conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO kanban_boards (uuid, name, created_at, updated_at) VALUES (?, 'Earlier', '2000', '2000')",
+                [(f"earlier-{i}",) for i in range(target)],
+            )
+        statements.clear()
+        snapshot = await screen._default_snapshot_loader()
+        assert snapshot.board_id == selected["id"]
+        assert [card.title for card in snapshot.columns["Doing"]] == ["Visible"]
+        counts = [sql for sql in statements if "COUNT(*)" in sql.upper()]
+        if target == 1:
+            first_counts = counts
+        else:
+            assert counts == first_counts
+    summary = (await store.list_boards(limit=1))["boards"][0]
+    assert (summary["list_count"], summary["card_count"]) == (1, 1)
+
+
 def _card(card_id: str, title: str = "Card", description: str = "") -> CardView:
     return CardView(
         id=card_id, list_id=0, title=title, status="", description=description
@@ -281,8 +325,8 @@ async def test_board_screen_moves_card_to_adjacent_column_via_store(
             moves.append((card_id, dict(request_data)))
             return {"id": card_id}
 
-        async def list_boards(self) -> dict:
-            return {"boards": [{"id": 7, "name": "Board"}]}
+        async def first_active_board(self) -> dict:
+            return {"id": 7, "name": "Board"}
 
         async def list_lists(self, board_id: int) -> dict:
             return {

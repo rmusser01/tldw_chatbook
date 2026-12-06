@@ -578,6 +578,7 @@ class ChatbookCreator:
 
             # Prepare dependency info
             dependency_info = {
+                "output_path": str(output_path),
                 "missing_dependencies": list(self.missing_dependencies),
                 "auto_included": list(self.auto_included_characters),
                 "archive_version": manifest.version.value,

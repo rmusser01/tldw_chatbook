@@ -1731,7 +1731,15 @@ async def test_source_switch_clears_foreign_rows_before_unavailable_result() -> 
 
 
 @pytest.mark.asyncio
-async def test_recipe_save_as_prompt_becomes_the_guarded_saved_prompt() -> None:
+async def test_recipe_save_as_prompt_becomes_the_guarded_saved_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+
+    from tldw_chatbook.Prompt_Management import prompt_artifact_codec
+
+    project = Mock(wraps=prompt_artifact_codec.block_wire_payload)
+    monkeypatch.setattr(prompt_artifact_codec, "block_wire_payload", project)
     backend = _PromptBackend()
     backend.detail_result = _detail(artifact_type="recipe")
     backend.save_result = {
@@ -1752,11 +1760,13 @@ async def test_recipe_save_as_prompt_becomes_the_guarded_saved_prompt() -> None:
         await modal.open_artifact("recipe-1")
         await pilot.pause()
         assert modal.state.working_copy_unsaved is True
+        project.reset_mock()
 
         _choose_save_action(modal, "prompt")
         await pilot.pause()
         await pilot.pause()
 
+        assert project.called
         assert modal.state.working_copy_unsaved is False
         assert modal.state.selected_identity == "new-77"
         assert modal.state.selected_version == 9

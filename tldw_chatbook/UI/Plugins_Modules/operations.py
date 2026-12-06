@@ -94,11 +94,13 @@ class PluginOperations:
                 self.service.revoke_variable_reference(installation_id, reference_id),
                 name="plugin-variable-revoke",
             )
-            task.add_done_callback(
-                lambda finished: (
-                    finished.exception() if not finished.cancelled() else None
-                )
-            )
+
+            def release_failed(finished):
+                if finished.cancelled() or finished.exception() is not None:
+                    if self.variable_tasks.get(token) is finished:
+                        del self.variable_tasks[token]
+
+            task.add_done_callback(release_failed)
         return await asyncio.shield(task)
 
     def submit(self, action, review, *, installation_id=None, workspace_id=None):
@@ -258,11 +260,10 @@ class PluginOperations:
 
 def app_operations(app, service):
     """Retain one lazy UI state object even on embedded/test app shells."""
-    try:
-        owner = app.plugin_operations
-    except AttributeError:
-        owner = None
-    if owner is None:
-        owner = PluginOperations(service)
-        app.plugin_operations = owner
+    # TldwCli exposes this slot through a read-only property that calls here.
+    # Read the instance storage directly so embedded shells share the same slot.
+    state = vars(app)
+    owner = state.get("plugin_operations")
+    if owner is None or owner.service is not service:
+        owner = state["plugin_operations"] = PluginOperations(service)
     return owner

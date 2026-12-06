@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from . import prompt_artifact_codec
 from .prompt_artifact_codec import decode_prompt_artifact, deserialize_definition
 from .prompt_artifact_models import (
     LOCAL_COMPILED_LANE_LIMIT,
@@ -259,37 +260,7 @@ def validate_console_artifact_payload(
             "placement": decoded.definition.placement,
         }
     else:
-        normalized_definition = {
-            "schema_version": decoded.definition.schema_version,
-            "kind": decoded.definition.kind,
-            "lanes": [
-                {
-                    "id": lane.id,
-                    "blocks": [
-                        {
-                            **{
-                                "id": block.id,
-                                "title": block.title,
-                                "syntax": block.syntax,
-                                "content": block.content,
-                            },
-                            **(
-                                {"xml_tag": block.xml_tag}
-                                if block.xml_tag is not None
-                                else {}
-                            ),
-                            **(
-                                {"mapping_hint": block.mapping_hint}
-                                if block.mapping_hint is not None
-                                else {}
-                            ),
-                        }
-                        for block in lane.blocks
-                    ],
-                }
-                for lane in decoded.definition.lanes
-            ],
-        }
+        normalized_definition = prompt_artifact_codec.block_wire_payload(decoded.definition)
     normalized_payload = dict(payload)
     normalized_payload.update(
         {

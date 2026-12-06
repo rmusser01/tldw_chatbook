@@ -39,10 +39,12 @@ from tldw_chatbook.Library.collections_capture_service import (
 from tldw_chatbook.Library.server_collections_capture_service import (
     ServerCollectionsCaptureService,
 )
+from tldw_chatbook.Utils.egress import UrlProvenance
 from tldw_chatbook.runtime_policy.types import RuntimeSourceState
 from tldw_chatbook.tldw_api.client import TLDWAPIClient
 
 
+pytestmark = pytest.mark.bootstrap_profile
 SIZES = ((160, 50), (120, 35), (100, 30), (80, 24))
 
 
@@ -759,12 +761,11 @@ async def test_live_local_capture_commit_failure_retry_modes_archive_delete_and_
     assert authority is not None
     extraction_started = threading.Event()
     extraction_release = threading.Event()
-    attempts = 0
+    attempts: list[UrlProvenance] = []
 
-    def extractor(_url: str):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
+    def extractor(_url: str, *, url_provenance: UrlProvenance):
+        attempts.append(url_provenance)
+        if len(attempts) == 1:
             extraction_started.set()
             if not extraction_release.wait(timeout=5):
                 raise RuntimeError("test extraction release timed out")
@@ -855,10 +856,11 @@ async def test_live_local_capture_commit_failure_retry_modes_archive_delete_and_
             screen.query_one("#library-collections-retry-extraction", Button).press()
             await _wait_for_condition(
                 pilot,
-                lambda: attempts == 2,
+                lambda: len(attempts) == 2,
                 message="Explicit Retry did not start a second extraction",
             )
             await service.drain_extractions()
+            assert attempts == [UrlProvenance.USER_ENTERED, UrlProvenance.USER_ENTERED]
             await _wait_for_condition(
                 pilot,
                 lambda: bool(

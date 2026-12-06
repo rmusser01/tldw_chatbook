@@ -49,6 +49,8 @@ def _assistant_header(
 
 
 class MarkdownHarness(App):
+    """Mounted rows read the admitted profile for the Console file-card setting."""
+
     CSS = "ConsoleTranscript { height: 24; }"
 
     def compose(self) -> ComposeResult:
@@ -276,6 +278,7 @@ async def test_detached_roleplay_markdown_blocks_take_styles_at_native_mount(
         assert detached_updates == []
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 async def test_immersive_markdown_flavor_is_distinct_and_accessibly_painted(theme):
@@ -383,6 +386,7 @@ async def test_immersive_markdown_flavor_is_distinct_and_accessibly_painted(them
         assert len(failed_styles) == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_assistant_rows_render_markdown_and_other_roles_stay_plain():
     app = MarkdownHarness()
@@ -417,6 +421,7 @@ async def test_assistant_rows_render_markdown_and_other_roles_stay_plain():
         assert row.query_one_optional(".console-markdown-footer") is None
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_roleplay_renderer_preserves_full_markdown_block_structure():
     source = """# Heading
@@ -453,6 +458,7 @@ print("literal")
         } <= widget_types
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_config_off_keeps_plain_assistant_rows():
     app = MarkdownHarness()
@@ -467,6 +473,7 @@ async def test_config_off_keeps_plain_assistant_rows():
         assert not isinstance(row, ConsoleMarkdownMessage)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_streaming_appends_without_reparse(monkeypatch):
     app = MarkdownHarness()
@@ -526,6 +533,7 @@ async def test_streaming_appends_without_reparse(monkeypatch):
         assert len(update_calls) == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_streaming_append_activates_flavor_when_marker_closes(monkeypatch):
     app = MarkdownHarness()
@@ -564,6 +572,7 @@ async def test_streaming_append_activates_flavor_when_marker_closes(monkeypatch)
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_streaming_append_activates_thought_only_when_quote_closes(monkeypatch):
     """Streaming activates thought styling only after the delimiter closes.
@@ -613,6 +622,7 @@ async def test_streaming_append_activates_thought_only_when_quote_closes(monkeyp
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_footer_renders_chips_and_citation_notice():
     app = MarkdownHarness()
@@ -668,6 +678,7 @@ async def test_link_policy_http_opens_browser_other_schemes_do_not(monkeypatch):
         assert opened == ["https://example.com"]  # nothing else opened
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_plain_text_export_unchanged_by_renderer():
     app = MarkdownHarness()
@@ -682,6 +693,7 @@ async def test_plain_text_export_unchanged_by_renderer():
         assert "**bold**" in exported
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_roleplay_markdown_row_uses_literal_named_label_and_updates_in_place():
     app = MarkdownHarness()
@@ -748,3 +760,84 @@ async def test_roleplay_markdown_row_uses_literal_named_label_and_updates_in_pla
         assert transcript.query_one("#console-message-a-roleplay") is row
         assert row.query_one(ConsoleRoleplayMarkdown) is markdown
         assert "console-transcript-message-immersive-character" in row.classes
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frames", [8, 16])
+async def test_default_markdown_stream_skips_plain_body_formatting(monkeypatch, frames):
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Widgets.Console import console_transcript as module
+
+    store = ConsoleChatStore()
+    session = store.create_session(title="Stream")
+    store.append_message(session.id, role=ConsoleMessageRole.USER, content="Begin.")
+    reply = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    initial, delta = "Initial.\n\n", "abcdef.\n"
+    store.append_stream_chunk(reply.id, initial)
+    app = MarkdownHarness()
+    async with app.run_test() as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+
+        async def paint():
+            transcript.set_messages(store.messages_for_session(session.id))
+            await transcript.refresh_messages()
+            await pilot.pause()
+
+        await paint()
+        md = transcript.query_one(Markdown)
+        fallback, appended = [], []
+        original_spans, original_append = module._markdown_body_spans, md.append
+
+        def format_plain(text):
+            fallback.append(len(text))
+            return original_spans(text)
+
+        def append(text):
+            appended.append(text)
+            return original_append(text)
+
+        monkeypatch.setattr(module, "_markdown_body_spans", format_plain)
+        monkeypatch.setattr(md, "append", append)
+        for _ in range(frames):
+            for _ in range(4):
+                store.append_stream_chunk(reply.id, delta)
+            await paint()
+        store.mark_message_complete(reply.id)
+        await paint()
+        before = transcript.message_signature_compute_counts()
+        await paint()
+        assert transcript.message_signature_compute_counts() == before
+        assert md.source == initial + delta * 4 * frames
+        assert appended == [delta * 4] * frames
+        assert fallback == []
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_markdown_row_refreshes_when_only_header_or_empty_result_changes():
+    from dataclasses import replace
+
+    message = _assistant("", status="complete", assistant_generation_state="complete")
+    app = MarkdownHarness()
+    async with app.run_test() as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([message])
+        await transcript.refresh_messages()
+        await pilot.pause()
+        row = transcript.query_one(ConsoleMarkdownMessage)
+        assert row.query_one(Markdown).source == "No response was generated."
+        updated = replace(
+            message,
+            sibling_count=3,
+            sibling_index=1,
+            assistant_generation_state="failed",
+        )
+        transcript.set_messages([updated])
+        await transcript.refresh_messages()
+        await pilot.pause()
+        assert row.query_one(Markdown).source == "Response failed."
+        header = transcript.query_one(".console-transcript-speaker-label", Static)
+        assert "(2/3)" in header.render().plain

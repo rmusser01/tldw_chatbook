@@ -31,8 +31,8 @@ def test_splash_screen_reads_configured_duration():
     """A configured value must win over the hardcoded default."""
 
     def fake_get_cli_setting(section, key=None, default=None):
-        if section == "splash_screen" and key == "duration":
-            return 9.5
+        if section == "splash_screen" and key is None:
+            return {"duration": 9.5}
         return default
 
     with patch(

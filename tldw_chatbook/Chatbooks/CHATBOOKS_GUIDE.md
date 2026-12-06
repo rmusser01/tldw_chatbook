@@ -9,7 +9,7 @@ Chatbooks are knowledge packs that allow you to export, share, and import curate
 ### 1. **Chatbook Creation**
 - Multi-step wizard interface for guided creation
 - Smart content selection with search and filtering
-- Flexible export options (compression, formats, privacy)
+- Portable ZIP archives for selected content
 - Dependency tracking for characters
 - Progress tracking with detailed status
 
@@ -57,17 +57,14 @@ Chatbooks are knowledge packs that allow you to export, share, and import curate
    - Visual indicators for selected items
 
 4. **Step 3: Export Options**
-   - Choose format (ZIP, JSON, SQLite, Markdown)
+   - Local and server exports produce ZIP archives
    - Enable compression
    - Select what to include:
      - Embeddings (for RAG search)
      - Media files
      - Metadata and timestamps
      - User preferences
-   - Privacy options:
-     - Anonymize user names
-     - Remove sensitive data
-     - Include license file
+   - Review selected content before sharing. Archives preserve names and can contain private provider continuation data.
 
 5. **Step 4: Preview & Confirm**
    - Review chatbook details
@@ -291,8 +288,7 @@ Each error provides:
    - Consider file size when including media
 
 3. **Sharing**
-   - Verify no sensitive data is included
-   - Use anonymization when appropriate
+   - Only share archives with people who may access the selected conversations and their private metadata
    - Include license information
 
 4. **Storage**

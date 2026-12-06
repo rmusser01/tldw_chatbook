@@ -1643,7 +1643,8 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 generation,
             )
         elif self._tree_pager_authority_is_current(guard, generation):
-            pager.focus()
+            # Restore before this recompose's navigation callback focuses its row.
+            self.screen.set_focus(pager)
 
     def _tree_pager_authority_is_current(
         self,

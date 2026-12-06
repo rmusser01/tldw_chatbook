@@ -47,11 +47,11 @@ class WritingOutlineTree(Vertical):
             self._append_node(source, "project", project, project_id=project_id)
 
         for manuscript_node in self.structure.get("manuscripts") or []:
-            manuscript = self._mapping_get(manuscript_node, "manuscript")
+            manuscript = manuscript_node
             manuscript_id = self._record_id(manuscript)
             self._append_node(source, "manuscript", manuscript, project_id=project_id)
             for chapter_node in self._mapping_get(manuscript_node, "chapters") or []:
-                chapter = self._mapping_get(chapter_node, "chapter")
+                chapter = chapter_node
                 chapter_id = self._record_id(chapter)
                 self._append_node(
                     source,
@@ -69,7 +69,7 @@ class WritingOutlineTree(Vertical):
                         manuscript_id=manuscript_id,
                         chapter_id=chapter_id,
                     )
-            for scene in self._mapping_get(manuscript_node, "direct_scenes") or []:
+            for scene in self._mapping_get(manuscript_node, "scenes") or []:
                 self._append_node(
                     source,
                     "scene",
@@ -93,7 +93,7 @@ class WritingOutlineTree(Vertical):
                 }
             )
             for chapter_node in unassigned_chapters:
-                chapter = self._mapping_get(chapter_node, "chapter")
+                chapter = chapter_node
                 chapter_id = self._record_id(chapter)
                 self._append_node(
                     source,
@@ -157,7 +157,7 @@ class WritingOutlineTree(Vertical):
             )
 
         for manuscript_node in self.structure.get("manuscripts") or []:
-            manuscript = self._mapping_get(manuscript_node, "manuscript")
+            manuscript = manuscript_node
             manuscript_id = self._record_id(manuscript)
             manuscript_tree_node = tree.root.add(
                 self._record_title(manuscript, fallback="Untitled Manuscript"),
@@ -170,7 +170,7 @@ class WritingOutlineTree(Vertical):
                 expand=True,
             )
             for chapter_node in self._mapping_get(manuscript_node, "chapters") or []:
-                chapter = self._mapping_get(chapter_node, "chapter")
+                chapter = chapter_node
                 chapter_id = self._record_id(chapter)
                 chapter_tree_node = manuscript_tree_node.add(
                     self._record_title(chapter, fallback="Untitled Chapter"),
@@ -195,7 +195,7 @@ class WritingOutlineTree(Vertical):
                             chapter_id=chapter_id,
                         ),
                     )
-            for scene in self._mapping_get(manuscript_node, "direct_scenes") or []:
+            for scene in self._mapping_get(manuscript_node, "scenes") or []:
                 manuscript_tree_node.add(
                     self._record_title(scene, fallback="Untitled Scene"),
                     data=self._make_node_data(
@@ -223,7 +223,7 @@ class WritingOutlineTree(Vertical):
                 expand=True,
             )
             for chapter_node in unassigned_chapters:
-                chapter = self._mapping_get(chapter_node, "chapter")
+                chapter = chapter_node
                 chapter_id = self._record_id(chapter)
                 chapter_tree_node = bucket_node.add(
                     self._record_title(chapter, fallback="Untitled Chapter"),

@@ -651,7 +651,7 @@ import asyncio
 import dataclasses
 import time
 import webbrowser
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import suppress
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -797,6 +797,14 @@ if TYPE_CHECKING:
     from ...Library.review_set_service import ReviewSetService
     from ...Utils.adaptive_reader_state import PaneName
     from ...Workspaces.display_state import LibraryWorkspaceDepthState
+
+
+def _media_row_by_id(rows: Iterable[Widget], media_id: str) -> Widget | None:
+    """Find the mounted row for a stable Media record."""
+    for row in rows:
+        if str(getattr(row, "media_id", "") or "") == media_id:
+            return row
+    return None
 
 
 # TASK-41757 (owner ruling 2026-11-22: "the screen implements protocols"):
@@ -1789,19 +1797,7 @@ class LibraryMediaController:
             != (geometry.size, geometry.virtual_size, geometry.container_size)
         ):
             return False
-        last_outcome = self._library_media_last_settlement_outcome
-        if (
-            last_outcome is not None
-            and last_outcome[0] == request.request_id
-            and last_outcome[2] == geometry.revision
-        ):
-            return True
-        last_exact = self._library_media_last_exact_settlement
-        if (
-            last_exact is not None
-            and last_exact[0].request_id == request.request_id
-            and last_exact[1] >= geometry.revision
-        ):
+        if self._media_state.has_return_outcome(request.request_id, geometry.revision):
             return True
         desired = request.receipt.scroll_offset
         if desired is None:
@@ -1845,13 +1841,24 @@ class LibraryMediaController:
         ):
             return
         request = self._library_media_return_settlement
-        if request is None:
-            self._disarm_library_list_entry_focus()
+        if request is not None and request.request_id != request_id:
             return
-        if request.request_id != request_id:
+        receipt = self._library_pending_list_entry_media_return
+        if request is None:
+            row_return = self._media_state.settled_row_return(receipt, outer_generation)
+            if (
+                row_return is not None
+                and self.focused is None
+                and any(
+                    canvas.has_pending_recompose_callback
+                    for canvas in self.query("#library-media-canvas")
+                )
+            ):
+                self._arm_library_list_entry_focus(media_return=row_return)
+            else:
+                self._disarm_library_list_entry_focus()
             return
         tree = self._library_media_settlement_tree()
-        receipt = self._library_pending_list_entry_media_return
         if (
             tree is None
             or receipt is None
@@ -3977,16 +3984,8 @@ class LibraryMediaController:
         """
         rows = list(self.query(".library-media-row"))
         if rows:
-            selected = str(self._selected_media_id or "")
-            target = next(
-                (
-                    row
-                    for row in rows
-                    if str(getattr(row, "media_id", "") or "") == selected
-                ),
-                rows[0],
-            )
-            self.set_focus(target)
+            target = _media_row_by_id(rows, str(self._selected_media_id or ""))
+            self.set_focus(rows[0] if target is None else target)
             return
         self._focus_library_control("#library-media-filter")
 
@@ -7561,11 +7560,10 @@ class LibraryMediaController:
         self._adopt_library_media_highlight(media_state)
         focused = self.focused
         focused_id = getattr(focused, "id", None)
-        pager_focus_ids = {
-            "library-media-previous",
-            "library-media-next",
-            "library-media-retry",
-            "library-media-type-filter",
+        pager_selectors = {
+            "#library-media-previous",
+            "#library-media-next",
+            "#library-media-retry",
         }
         pending_receipt = self._library_pending_list_entry_media_return
         exact_pending_return = bool(
@@ -7590,6 +7588,7 @@ class LibraryMediaController:
             )
             else None
         )
+        focused_media_id = None
         if (
             not exact_pending_return
             and pending_entry_focus_generation is None
@@ -7597,16 +7596,15 @@ class LibraryMediaController:
             and focused_id
             and any(widget.id == "library-media-canvas" for widget in focused.ancestors)
             and not (
-                focus_identity
-                in {
-                    "#library-media-previous",
-                    "#library-media-next",
-                    "#library-media-retry",
-                }
-                and focused_id in pager_focus_ids
+                focus_identity in pager_selectors
+                and (
+                    f"#{focused_id}" in pager_selectors
+                    or focused_id == "library-media-type-filter"
+                )
             )
         ):
             focus_identity = f"#{focused_id}"
+            focused_media_id = getattr(focused, "media_id", None)
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -7631,16 +7629,18 @@ class LibraryMediaController:
                     self._library_notes_restoring_focus = False
 
             then = focus_pending_entry
-        elif focus_identity in {
-            "#library-media-previous",
-            "#library-media-next",
-            "#library-media-retry",
-        }:
+        elif focus_identity in pager_selectors:
+            then = partial(self._focus_library_media_page_control, focus_identity)
+        elif focused_media_id:
+            # The row's positional widget ID may name a different record after repaint.
+            def focus_retained_row() -> None:
+                row = _media_row_by_id(self.query(".library-media-row"), focused_media_id)
+                if row is not None:
+                    row.focus()
+                else:
+                    self._focus_library_control(focus_identity)
 
-            def focus_page_control() -> None:
-                self._focus_library_media_page_control(focus_identity)
-
-            then = focus_page_control
+            then = focus_retained_row
         else:
             then = (
                 (lambda: self._focus_library_control(focus_identity))
@@ -10423,15 +10423,14 @@ class LibraryMediaController:
             for row in self.query(".library-media-row")
             if row.is_attached and items_host in row.ancestors
         ]
-        semantic_row = next(
-            (
-                row
-                for row in rows
-                if str(getattr(row, "media_id", "") or "") == request.receipt.stable_id
-            ),
-            None,
-        )
+        semantic_row = _media_row_by_id(rows, request.receipt.stable_id)
         if request.final_focus_policy == "row":
+            if request.content_signature != request.receipt.content_signature:
+                # A retiring page can report Resize before its replacement mounts.
+                _, accepted_ids = request.content_signature
+                mounted_ids = tuple(getattr(row, "media_id", None) for row in rows)
+                if mounted_ids != accepted_ids:
+                    return None
             if semantic_row is not None:
                 return semantic_row, False
             if not revised:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -347,22 +346,12 @@ class LibraryArtifactsController:
         self.resize(
             priority=pane if opening else None, manual_reopen=pane if opening else None
         )
-        self.screen.run_worker(
-            self._persist(section, key, opening), group="library-artifacts-preferences"
-        )
-
-    async def _persist(self, section, key, value) -> None:
         from ...config import save_setting_to_cli_config
+        from ..pane_preferences import pane_preference_writer
 
-        try:
-            await asyncio.to_thread(
-                save_setting_to_cli_config,
-                "library",
-                section,
-                {**self.app_instance.app_config["library"][section], key: value},
-            )
-        except Exception:  # noqa: BLE001 - preserve the mounted reader on owner failure
-            self.notify("Pane preference could not be saved.", "warning")
+        pane_preference_writer(self.screen.app).submit(
+            f"library.{section}", key, opening, save_setting_to_cli_config
+        )
 
     def focus_reader(self, *, request_focus: bool = True) -> None:
         if not self.active() or self.selected is None:

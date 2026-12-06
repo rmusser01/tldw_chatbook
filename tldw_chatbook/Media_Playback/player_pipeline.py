@@ -23,6 +23,7 @@ simply isn't offered -- the footer only names implemented actions).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -56,6 +57,14 @@ def playback_tools_available() -> tuple[bool, str]:
         return True, ""
     missing = [tool for tool in ("ffmpeg", "ffplay") if shutil.which(tool) is None]
     return False, f"Missing {', '.join(missing)}. {PLAYBACK_TOOLS_GUIDANCE}"
+
+
+async def open_external_ffplay(source: Path) -> asyncio.subprocess.Process:
+    """Open one managed local clip with its audio in a standalone player."""
+    return await asyncio.create_subprocess_exec(
+        "ffplay", "-autoexit", "-loglevel", "error", "-i", str(source),
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
 
 
 @dataclass(frozen=True)
