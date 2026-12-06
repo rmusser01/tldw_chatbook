@@ -4,6 +4,7 @@ title: "About 130 nodes in 18 unlaned test files are red on dev"
 status: To Do
 assignee: []
 created_date: 2026-11-26 15:35
+updated_date: 2026-12-06 01:20
 labels:
 - follow-up
 - dev-red
@@ -15,6 +16,7 @@ references:
 - Tests/Chat/test_console_workflow_scheduling.py
 - Tests/Chat/test_console_archive_recovery_dispatch.py
 - Tests/MCP/test_console_snapshot_source_contracts.py
+- Tests/UI/test_console_fallback_input_boundaries.py
 dependencies: []
 ---
 
@@ -42,6 +44,10 @@ Red nodes per file. Each note is the deepest frame from a `--tb=line` run of the
 Also seen, but load flakes rather than dev reds: in the same files, `test_console_send_without_ready_runtime_keeps_setup_block_tooltip_only` failed 1 of 6 on dev; `test_actual_console_registers_selected_managed_agent` had a teardown `plugin_owned_work_not_drained` once at `-n 4` and passed 3 of 3 serially. `test_late_subagent_stop_retains_original_tree_until_physical_return` and `test_real_mounted_console_stop_entry_emits_interrupt` passed on dev but failed in the heavily loaded run.
 
 This task may be split per area (MCP snapshot and capture; workflow scheduling and native journeys; archive recovery dispatch; SSH custody; Console UI). Each part is filed as its own task when it is picked up and takes the criteria below; this task stays the umbrella until every part is done.
+**Added in round 32 (2026-12-06): `Tests/UI/test_console_fallback_input_boundaries.py` (3 red nodes).** It is in no lane (no workflow, Tests/CI list or UI census entry names it), and TASK-41900's covering run had already counted these three as pre-existing reds. Run on plain dev 69c2bc04d5 through the scratch wrapper, `--tb=short -p no:randomly`, load 40-45: 3 failed, 4 passed in 19.6 s.
+- `test_fallback_request_preserves_pressed_revision_through_cancel[image_only]`: `assert () == (PendingAttachment(... display_name='fallback-image' ...),)`, the fallback request carries no pending attachment where the test expects the image.
+- `test_late_fallback_adapter_drift_refuses_before_admission[_launch_chain_async]` and `[_commit_queued_draft]`: `RuntimeError: Console preparation source unavailable; Send again.` raised where the test expects a refusal before admission.
+Not yet read: whether the product or the test is wrong for the first one. The coordinator's note says #4007 (open, not run here) makes the two `_late_fallback_adapter_drift` cases pass.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

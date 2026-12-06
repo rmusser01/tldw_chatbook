@@ -821,10 +821,6 @@ jobs:
             Tests/UI/test_console_session_settings.py::test_console_settings_context_view_says_where_to_save_an_unsaved_endpoint \
             Tests/UI/test_console_session_settings.py::test_console_settings_default_recovery_adds_no_unsaved_endpoint_reason \
             Tests/Chat/test_console_stop_silent_provider.py \
-            Tests/Chat/test_console_dispatch_recovery_relaunch.py::test_opening_an_open_chat_again_reuses_its_session_so_the_recovery_settles \
-            Tests/Chat/test_console_dispatch_recovery_relaunch.py::test_two_overlapping_opens_of_a_chat_make_one_session \
-            Tests/Chat/test_console_dispatch_recovery_relaunch.py::test_missing_policy_repair_survives_restart_and_reuses_accepted_rows \
-            Tests/Chat/test_console_dispatch_recovery_fix_round1.py::test_missing_policy_recovery_preserves_frozen_authority \
             Tests/Chat/test_console_durable_turn_acceptance.py::test_missing_policy_repair_rolls_back_with_a_late_turn_failure \
             Tests/Chat/test_automatic_launch_recovery.py::test_chat_opened_while_the_wake_loads_its_tree_is_not_opened_twice \
             Tests/UI/test_schedules_disabled_state.py::test_enabled_recurring_reminder_shows_its_next_run_whatever_its_last_status \
@@ -1350,6 +1346,41 @@ jobs:
               for case in cases
               for tag in ("skipped", "failure", "error")
           ), "Managed native hook and MCP events require executed passing cases"
+
+      # TASK-33621.236 (round 32): the three Console dispatch-recovery files,
+      # whole. Their nodes ran by explicit id (four in admission-sensitive 2,
+      # which moved here), so the tests added to them since ran in no nightly
+      # lane. Mixed profiles (a module-wide bootstrap_profile file, two mixed
+      # ones) in one invocation, as they passed locally. Here because this is
+      # the one nightly lane with 12 min of room: over the 2026-12-02..05
+      # nightlies every Console P0 profile and Dreams tracking ran within
+      # 12 min of its cap (restore 32.6 of 35 once), and this job took
+      # 7.7-10.0 of its 25. Measured serially on macOS at load 50: 133 passed in
+      # 261 s (88.6 + 157.7 + 15.1), so about 14.5 of 25 min at worst, 10 min
+      # of margin.
+      - name: Run the Console dispatch recovery suites
+        run: |
+          pytest \
+            Tests/Chat/test_console_dispatch_recovery.py \
+            Tests/Chat/test_console_dispatch_recovery_relaunch.py \
+            Tests/Chat/test_console_dispatch_recovery_fix_round1.py \
+            --timeout=300 --tb=short --junitxml=dispatch-recovery.xml
+      - name: Require the Console dispatch recovery suites to execute
+        shell: python
+        run: |
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("dispatch-recovery.xml").iter("testcase"))
+          files = {case.get("classname", "").rsplit(".", 1)[-1] for case in cases}
+          assert files == {
+              "test_console_dispatch_recovery",
+              "test_console_dispatch_recovery_relaunch",
+              "test_console_dispatch_recovery_fix_round1",
+          }, f"Expected all three dispatch recovery files, got {sorted(files)}"
+          assert all(
+              case.find(tag) is None
+              for case in cases
+              for tag in ("skipped", "failure", "error")
+          ), "Console dispatch recovery requires executed passing cases"
 
   console-p0-gate:
     needs: [preflight]
