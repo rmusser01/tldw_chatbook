@@ -275,6 +275,16 @@ def _is_project_row(descriptor: TraceProvenance) -> bool:
     )
 
 
+def _reply_deleted(cursor: sqlite3.Cursor, revision_id: str) -> bool:
+    """Whether the saved message of a revision is deleted."""
+    row = cursor.execute(
+        "SELECT m.deleted FROM console_trace_semantic_revisions r "
+        "JOIN messages m ON m.id = r.source_message_id WHERE r.revision_id = ?",
+        (revision_id,),
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
 def _after_action_proof(
     cursor: sqlite3.Cursor,
     *,
@@ -311,7 +321,13 @@ def _after_action_proof(
     if after.rerecord:
         return _untraced_replies(cursor, after, rest)
     if after.response_revision_id is not None:
-        return rest == [after.response_revision_id]
+        # The user deleted the run's verified reply (ADR-337 amendment
+        # 2026-12-06, owner decision 18; TASK-33621.243): the request no longer
+        # carries it. Read again at binding; an edited or replaced reply, or
+        # one missing for another reason, still refuses.
+        return rest == [after.response_revision_id] or (
+            not rest and _reply_deleted(cursor, after.response_revision_id)
+        )
     if (
         len(rest) == 1
         and rest[0] is not None
@@ -500,6 +516,24 @@ def build_rewritten_tail_witness(
         # The run bore nothing and its user was a transform: the request
         # restores the user's saved source, and the new user hangs off the
         # run's failed, empty reply after it, which the request skips.
+        parents = history_parents(cursor, conversation_id, (current_turn_id,))
+        skipped_reply_id = None if parents is None else parents[current_turn_id]
+        chain = (
+            None
+            if skipped_reply_id is None
+            else _chain_messages(
+                cursor,
+                repository,
+                conversation_id=conversation_id,
+                revision_ids=chain_ids,
+                current_turn_id=current_turn_id,
+                skipped_reply_id=skipped_reply_id,
+            )
+        )
+    if chain is None and after_action is None and user_index is None and history:
+        # The user hangs off an unanswered reply over the last history row,
+        # which the request skips (ADR-337 amendment 2026-12-06, owner decision
+        # 17; TASK-33621.242). Binding proves the skip again through the chain.
         parents = history_parents(cursor, conversation_id, (current_turn_id,))
         skipped_reply_id = None if parents is None else parents[current_turn_id]
         chain = (

@@ -275,6 +275,61 @@ def test_a_tail_may_hang_off_a_skipped_reply_only_after_the_last_kept_row(
         assert witness is None
 
 
+@pytest.mark.parametrize("where", ["before_user", "inside_history", "has_text"])
+def test_a_skipped_reply_is_admitted_only_directly_before_the_current_user(
+    branch, where
+):
+    """Owner decision 17 (TASK-33621.242): the current user may hang off an
+    unanswered reply over the last history row, which the request skips. A
+    skip anywhere else inside the history, or a reply that holds text, stays
+    refused."""
+
+    branch.remember(branch.a1)
+    skipped = branch.message(branch.a2_edit)
+    if where != "has_text":
+        branch.db.execute(
+            "UPDATE messages SET role = 'assistant', content = '' WHERE id = ?",
+            (skipped,),
+        )
+    else:
+        branch.db.execute(
+            "UPDATE messages SET role = 'assistant' WHERE id = ?", (skipped,)
+        )
+    if where == "inside_history":
+        after = branch.message(skipped)  # a row follows the skip, then the user
+        user = branch.message(after)
+        rows = (branch.q2_edit, branch.a2_edit, after, user)
+    else:
+        user = branch.message(skipped)
+        rows = (branch.q2_edit, branch.a2_edit, user)
+
+    witness = branch.build([_system_row()], [branch.saved(m) for m in rows], user)
+
+    if where == "before_user":
+        assert witness is not None
+        assert witness.skipped_reply_id == skipped
+        assert witness.after_call_id is None and len(witness.history) == 2
+    else:
+        assert witness is None
+
+
+def test_a_skipped_reply_over_no_history_row_is_a_malformed_witness(branch):
+    """The dataclass keeps the skip off the oldest row: no history, or an
+    unanswered anchor already, is `rewritten_tail_shape`."""
+
+    revision = branch.revisions[branch.q3].revision_id
+    with pytest.raises(ValueError, match="rewritten_tail_shape"):
+        RewrittenTailWitness((), revision, skipped_reply_id=branch.a1)
+    with pytest.raises(ValueError, match="rewritten_tail_shape"):
+        RewrittenTailWitness(
+            (branch.saved(branch.q2_edit),),
+            revision,
+            anchor_message_id=branch.a1,
+            unanswered_anchor=True,
+            skipped_reply_id=branch.a2_edit,
+        )
+
+
 def test_a_memory_anchor_may_follow_retained_saved_rows(branch):
     """The shape a manual range memory sends: kept turns, a gap, later turns.
 
