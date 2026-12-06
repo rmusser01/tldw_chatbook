@@ -138,6 +138,60 @@ async def test_dismissed_picker_is_a_noop(tmp_path) -> None:
         assert app.screen is screen
 
 
+async def _real_picker_on_screen(app: App, pilot):
+    """Press ``o`` with the picker unstubbed; return the real picker screen."""
+    from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileOpen
+
+    await pilot.press("o")
+    for _ in range(50):
+        await pilot.pause()
+        if isinstance(app.screen, EnhancedFileOpen):
+            return app.screen
+    raise AssertionError(f"picker never mounted; screen is {app.screen!r}")
+
+
+@pytest.mark.asyncio
+async def test_o_with_the_real_picker_opens_the_picked_trace(tmp_path) -> None:
+    """TASK-43320: the unstubbed picker is pushed from a worker, not the pump."""
+    trace = _build_trace(tmp_path)
+    app = _Harness()
+    async with app.run_test() as pilot:
+        screen = TrajectoryScreen(base_snapshot())
+        await app.push_screen(screen)
+        await pilot.pause()
+        picker = await _real_picker_on_screen(app, pilot)
+        picker.query_one("#filename-input").value = str(trace)
+        picker._confirm_single()
+        for _ in range(100):
+            await pilot.pause()
+            if app.screen is not picker and app.screen is not screen:
+                break
+        imported = app.screen
+        assert isinstance(imported, TrajectoryScreen)
+        assert imported is not screen
+        state = str(imported.query_one("#trajectory-state", Static).render())
+        assert "READ-ONLY SHARED TRACE" in state
+
+
+@pytest.mark.asyncio
+async def test_o_with_the_real_picker_cancelled_leaves_the_trace_view(
+    tmp_path,
+) -> None:
+    app = _Harness()
+    async with app.run_test() as pilot:
+        screen = TrajectoryScreen(base_snapshot())
+        await app.push_screen(screen)
+        await pilot.pause()
+        before = str(screen.query_one("#trajectory-state", Static).render())
+        picker = await _real_picker_on_screen(app, pilot)
+        picker.dismiss(None)
+        for _ in range(20):
+            await pilot.pause()
+        assert app.screen is screen
+        assert str(screen.query_one("#trajectory-state", Static).render()) == before
+        assert screen._import_in_flight is False
+
+
 @pytest.mark.asyncio
 async def test_malformed_trace_notifies_and_keeps_screen(tmp_path) -> None:
     bad = tmp_path / "bad.json"

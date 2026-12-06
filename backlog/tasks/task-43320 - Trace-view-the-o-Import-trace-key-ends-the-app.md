@@ -1,10 +1,11 @@
 ---
 id: TASK-43320
 title: 'Trace view: the o (Import trace) key ends the app'
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-11-29 15:22'
-updated_date: '2026-11-29 16:05'
+updated_date: '2026-12-06 00:27'
 labels:
   - console
   - trajectory
@@ -36,7 +37,19 @@ Why it matters: the Console opens the Trace view, and **o** is advertised in its
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Pressing o in the Trace view opens the trace picker without an unhandled exception; picking a trace file opens it as a read-only shared trace, and cancelling the picker leaves the Trace view as it was
-- [ ] #2 A test presses o with the real picker on screen, then picks a file and, separately, cancels; it is red on dev d7bab8ee25
-- [ ] #3 The W003 census row for TrajectoryScreen.action_open_trace is gone and scripts/check_textual_worker_contract.py passes
+- [x] #1 Pressing o in the Trace view opens the trace picker without an unhandled exception; picking a trace file opens it as a read-only shared trace, and cancelling the picker leaves the Trace view as it was
+- [x] #2 A test presses o with the real picker on screen, then picks a file and, separately, cancels; it is red on dev d7bab8ee25
+- [x] #3 The W003 census row for TrajectoryScreen.action_open_trace is gone and scripts/check_textual_worker_contract.py passes
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Test first with the real EnhancedFileOpen (pick + cancel).
+2. Run the import in a worker (`action_open_trace` starts `_open_trace`).
+3. Retire the census row.
+
+## Implementation Notes
+
+- `TrajectoryScreen.action_open_trace` is now sync and starts the former body, `_open_trace`, via `run_worker(group='trajectory-import', exclusive=True)`, so `push_screen_wait` has an active worker (the repo's W003 pattern). `test_trace_export_ui.py` calls `_open_trace` directly.
+- Two new tests in `Tests/UI/test_trajectory_import_ui.py` press `o` with the unstubbed picker: picking a real trace file opens a read-only shared trace; dismissing leaves the Trace view unchanged. Red at base with `NoActiveWorker: push_screen must be run from a worker...`; green after.
+- Census row for `action_open_trace` removed; `scripts/check_textual_worker_contract.py` passes.
