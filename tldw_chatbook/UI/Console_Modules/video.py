@@ -1349,7 +1349,13 @@ class ConsoleVideoController:
                 prepared_probe = await asyncio.to_thread(probe_file, path)
                 if prepared_probe.has_audio:
                     # The in-app audio pipe requires POSIX descriptor inheritance.
-                    await open_external_ffplay(path)
+                    proc = await open_external_ffplay(path)
+                    wait_fn = getattr(proc, "wait", None)
+                    if callable(wait_fn):
+                        waiters = vars(self).setdefault("_external_ffplay_waiters", set())
+                        task = asyncio.create_task(wait_fn())
+                        waiters.add(task)
+                        task.add_done_callback(waiters.discard)
                     self.app_instance.notify("Playing video with sound in ffplay.", severity="information")
                     return
             except (OSError, RuntimeError, ValueError):

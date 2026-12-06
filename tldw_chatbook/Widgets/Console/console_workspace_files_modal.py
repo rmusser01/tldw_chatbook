@@ -902,8 +902,6 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             await tree.mount(Static(self._state.status_copy, markup=False))
             return
         rows: list[Button] = []
-        self._tree_entries = {}
-        self._tree_more = {}
         binding = self._selected_binding()
         exclusions = binding.exclusions if binding is not None else ()
 

@@ -32,13 +32,23 @@ class PanePreferenceWriter:
             except Exception:
                 saved = False
             if not saved:
-                self.app.notify(
-                    "Pane preference could not be saved.", severity="warning"
-                )
+                try:
+                    self.app.notify(
+                        "Pane preference could not be saved.", severity="warning"
+                    )
+                except Exception:
+                    pass
 
     async def flush(self) -> None:
-        if self._task is not None:
+        while self._task is not None and not self._task.done():
             await asyncio.shield(self._task)
+
+    async def flush_for_shutdown(self) -> bool:
+        try:
+            await self.flush()
+            return False
+        except asyncio.CancelledError:
+            return True
 
 
 def pane_preference_writer(app: App) -> PanePreferenceWriter:

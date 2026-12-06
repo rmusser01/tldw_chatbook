@@ -37,7 +37,7 @@ class WritingWindow(Container):
 
     def compose(self) -> ComposeResult:
         yield Label("Writing Suite")
-        yield Static(self.status_message, id="writing-status")
+        yield Static(self.status_message, id="writing-status", markup=False)
         with Horizontal(id="writing-layout"):
             yield self.source_panel
             with Vertical(id="writing-main"):

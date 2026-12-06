@@ -367,7 +367,7 @@ class SplashScreen(Container):
             return None
         path = get_cli_config_path().parent / "splash_cards" / f"{name}.toml"
         try:
-            if path.is_symlink() or not path.is_file():
+            if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
                 return None
             with path.open("rb") as source:
                 raw = source.read(256 * 1024 + 1)

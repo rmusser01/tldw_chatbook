@@ -682,7 +682,11 @@ class AudioBookGenerationWidget(Widget):
                         scope=ScopeType.LOCAL_NOTE, user_id=user_id, note_id=note_id
                     )
                 except Exception as error:
-                    self.app.notify(f"Failed to import note: {error}", severity="error")
+                    self.app.notify(
+                        f"Failed to import note: {error}",
+                        severity="error",
+                        markup=False,
+                    )
                     return
                 if not note:
                     self.app.notify(

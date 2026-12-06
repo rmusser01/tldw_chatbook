@@ -32,7 +32,7 @@ class WritingSourcePanel(Vertical):
             yield Button(
                 "Create Project", id="writing-create-project", variant="primary"
             )
-        yield Static(self.notice, id="writing-source-status")
+        yield Static(self.notice, id="writing-source-status", markup=False)
         yield ListView(id="writing-project-list", classes="writing-project-list")
 
     def set_source(self, source: str) -> None:
