@@ -298,6 +298,8 @@ def test_original_opaque_claim_is_borrowed_and_bounded_claim_refuses(native_revi
     try:
         reservation = register(h, owner=owner, claim=claim)
         assert reservation.await_baseline(4)
+        wait_for(lambda: reservation.baseline_completion.value == "observed")
+        wait_for(lambda: capacity.snapshot().tool_workers == 0)
         assert not reservation._handle.errors
         ticket = reservation._baseline_completion.ticket
         assert ticket is not None and ticket.retired.wait(3)
@@ -311,13 +313,7 @@ def test_original_opaque_claim_is_borrowed_and_bounded_claim_refuses(native_revi
         claim.settle(durable=True)
         owner.finish_root()
 
-    def released():
-        with activity.prelaunch(footprint=WorktreeFootprint(opaque=True)) as probe:
-            return probe is not None
-
-    # The first claim retires on the owner's drain callback, a beat after
-    # finish_root returns; acquiring before that refuses (about 20 ms measured).
-    wait_for(released)
+    assert not owner.is_admitted
     owner = capacity.begin_execution(origin=WorkOrigin.MANUAL, conversation_id="narrow")
     claim = activity.try_acquire(owner=owner, footprint=WorktreeFootprint())
     try:
@@ -705,10 +701,17 @@ def test_borrowed_tree_keeps_its_unsettled_claim_after_both_publications_fail(
         monkeypatch.setattr(h.coordinator, "_publish", fail)
         h.coordinator.finalize(reservation, run_id="", kind="turn")
         # An unresolved write keeps its ticket unretired, so the public
-        # completion stays "pending" (ADR-285); the disposition is the proof.
+        # completion stays "pending" (ADR-285); wait until both worker and
+        # handoff return have run before checking that the ticket stayed unretired.
         disposition = reservation._completion
-        wait_for(lambda: disposition.disposition.value != "pending")
+        wait_for(
+            lambda: disposition.disposition.value != "pending"
+            and disposition.ticket is not None
+            and disposition.ticket._worker_returned
+            and disposition.ticket._handoff_returned
+        )
         assert disposition.disposition.value == "unresolved"
+        assert not disposition.ticket.retired.is_set()
         assert reservation.completion.value == "pending"
         owner.finish_root()
         # The unretired ticket still holds the original owner, as in
