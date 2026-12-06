@@ -236,6 +236,21 @@ FIELD_SEARCH_DISABLED_FOCUS_FALLBACKS: dict[str, str] = {
     "settings-appearance-library-notes-files-tree-width": (
         "settings-appearance-library-media-custom-widths"
     ),
+    "settings-console-audio-notifications-custom-path": (
+        "settings-console-audio-notifications-mode"
+    ),
+    "settings-console-audio-notifications-custom-run-finished": (
+        "settings-console-audio-notifications-mode"
+    ),
+    "settings-console-audio-notifications-custom-run-failed": (
+        "settings-console-audio-notifications-mode"
+    ),
+    "settings-console-audio-notifications-custom-ask-user": (
+        "settings-console-audio-notifications-mode"
+    ),
+    "settings-console-audio-notifications-custom-needs-approval": (
+        "settings-console-audio-notifications-mode"
+    ),
 }
 
 
@@ -474,6 +489,64 @@ def build_field_search_index() -> None:
                 (
                     "settings-console-os-notifications-needs-approval",
                     "Notify needs approval",
+                ),
+                # ADR-361: Console audio notifications section (15 persisted settings).
+                ("settings-console-audio-notifications-enabled", "Audio notifications"),
+                (
+                    "settings-console-audio-notifications-enabled",
+                    "Enable audio notifications",
+                ),
+                ("settings-console-audio-notifications-mode", "Audio sound mode"),
+                ("settings-console-audio-notifications-mode", "Audio chime mode"),
+                (
+                    "settings-console-audio-notifications-focus-policy",
+                    "Audio when to play",
+                ),
+                (
+                    "settings-console-audio-notifications-focus-policy",
+                    "Audio focus policy",
+                ),
+                ("settings-console-audio-notifications-volume", "Audio volume (%)"),
+                ("settings-console-audio-notifications-cooldown", "Audio cooldown (s)"),
+                (
+                    "settings-console-audio-notifications-suppress-speech",
+                    "Suppress while speaking or dictating",
+                ),
+                (
+                    "settings-console-audio-notifications-run-finished",
+                    "Sound: turn finished",
+                ),
+                (
+                    "settings-console-audio-notifications-run-failed",
+                    "Sound: turn failed",
+                ),
+                (
+                    "settings-console-audio-notifications-ask-user",
+                    "Sound: agent question",
+                ),
+                (
+                    "settings-console-audio-notifications-needs-approval",
+                    "Sound: approval needed",
+                ),
+                (
+                    "settings-console-audio-notifications-custom-path",
+                    "Custom sound file",
+                ),
+                (
+                    "settings-console-audio-notifications-custom-run-finished",
+                    "Turn finished custom sound",
+                ),
+                (
+                    "settings-console-audio-notifications-custom-run-failed",
+                    "Turn failed custom sound",
+                ),
+                (
+                    "settings-console-audio-notifications-custom-ask-user",
+                    "Agent question custom sound",
+                ),
+                (
+                    "settings-console-audio-notifications-custom-needs-approval",
+                    "Approval needed custom sound",
                 ),
                 # Review finding 5: a toggle with no labeled row (a Checkbox
                 # since capture finding 12), indexed by hand.

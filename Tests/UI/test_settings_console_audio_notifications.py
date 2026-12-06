@@ -444,3 +444,141 @@ async def test_audio_notifications_preview_uses_unsaved_draft_and_escapes_markup
         await _settle(host, pilot)
         assert len(calls) == 1
         assert "volume" in _rendered_text(test_result).lower()
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_audio_notifications_rejects_non_ascii_digits_and_keeps_scale_unambiguous(
+    request,
+    monkeypatch,
+):
+    from tldw_chatbook.UI.Settings_Modules.console_audio_notifications import (
+        format_audio_volume_percent,
+        normalise_console_audio_volume,
+        parse_audio_volume_percent_input,
+    )
+
+    monkeypatch.delenv(AUDIO_NOTIFICATION_ENV_VAR, raising=False)
+
+    # Numeric scale is strictly fractional [0.0, 1.0]: int 1 means 1.0 (100%), not 1%.
+    assert normalise_console_audio_volume(1) == 1.0
+    assert format_audio_volume_percent(1) == "100"
+    assert parse_audio_volume_percent_input("1") == 0.01
+    for bad in ("٥", "²", "1.5", "-5", "101", ""):
+        with pytest.raises(ValueError, match="integer between 0 and 100"):
+            parse_audio_volume_percent_input(bad)
+
+    app = _build_test_app()
+    app.app_config["console"] = {}
+    host = _StyledDestinationHarness(app, "settings")
+
+    async with host.run_test(size=(170, 48)) as pilot:
+        await _category(host, pilot, "Console Behavior")
+        screen = host.screen
+        result_line = screen.query_one("#settings-console-behavior-result", Static)
+        vol_input = screen.query_one(
+            "#settings-console-audio-notifications-volume", Input
+        )
+        vol_input.value = "٥"
+        await _settle(host, pilot)
+        await pilot.press("escape", "s")
+        await _settle(host, pilot)
+        assert screen._category_has_unsaved_changes(
+            SettingsCategoryId.CONSOLE_BEHAVIOR
+        )
+        assert "volume" in _rendered_text(result_line).lower()
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_audio_notifications_staged_save_ack_and_search_fallback(
+    request,
+    monkeypatch,
+):
+    monkeypatch.delenv(AUDIO_NOTIFICATION_ENV_VAR, raising=False)
+    app = _build_test_app()
+    app.app_config["console"] = {"paste_collapse_threshold": 50}
+    host = _StyledDestinationHarness(app, "settings")
+
+    async with host.run_test(size=(170, 48)) as pilot:
+        await _category(host, pilot, "Console Behavior")
+        screen = host.screen
+
+        # Saving an unrelated Console Behavior setting must NOT dirty audio_notifications.volume.
+        screen.query_one(
+            "#settings-console-paste-collapse-threshold", Input
+        ).value = "120"
+        await _settle(host, pilot)
+        await pilot.press("escape", "s")
+        await _settle(host, pilot)
+        assert not screen._category_has_unsaved_changes(
+            SettingsCategoryId.CONSOLE_BEHAVIOR
+        )
+        assert SettingsCategoryId.CONSOLE_BEHAVIOR not in screen._settings_drafts
+
+        # Search fallback: disabled custom path focuses Sound mode selector.
+        screen._land_search_focus_on_field(
+            "settings-console-audio-notifications-custom-path",
+            "Custom sound file",
+        )
+        await _settle(host, pilot)
+        mode_select = screen.query_one(
+            "#settings-console-audio-notifications-mode", Select
+        )
+        assert screen.app.focused is mode_select
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_audio_preview_fallback_dispatcher_shuts_down_on_leave_and_unmount(
+    request,
+    monkeypatch,
+):
+    import tldw_chatbook.Utils.audio_notifications as audio_mod
+
+    monkeypatch.delenv(AUDIO_NOTIFICATION_ENV_VAR, raising=False)
+    shutdowns: list[float] = []
+
+    class _TrackedDispatcher:
+        def preview(self, kind, *, settings, bell_callback=None, is_headless=False):
+            return AudioNotificationResult(
+                played=True, backend="chime", reason="ok", message="Preview ok"
+            )
+
+        def shutdown(self, timeout: float = 1.0) -> None:
+            shutdowns.append(timeout)
+
+    monkeypatch.setattr(
+        audio_mod, "ConsoleAudioNotificationDispatcher", _TrackedDispatcher
+    )
+
+    app = _build_test_app()
+    app.app_config["console"] = {}
+    app.console_runtime = None
+    host = _StyledDestinationHarness(app, "settings")
+
+    async with host.run_test(size=(170, 48)) as pilot:
+        await _category(host, pilot, "Console Behavior")
+        screen = host.screen
+        test_btn = screen.query_one(
+            "#settings-console-audio-notifications-test", Button
+        )
+        test_btn.press()
+        await asyncio.wait_for(host.workers.wait_for_complete(), timeout=10)
+        await _settle(host, pilot)
+        assert len(shutdowns) == 0
+        assert screen._audio_notification_preview_fallback_dispatcher is not None
+
+        # Leaving Console Behavior shuts down the temporary fallback dispatcher.
+        await _category(host, pilot, "Overview")
+        assert len(shutdowns) == 1
+        assert screen._audio_notification_preview_fallback_dispatcher is None
+
+        # Second preview followed by unmount also shuts down cleanly.
+        await _category(host, pilot, "Console Behavior")
+        screen.query_one("#settings-console-audio-notifications-test", Button).press()
+        await asyncio.wait_for(host.workers.wait_for_complete(), timeout=10)
+        await _settle(host, pilot)
+        assert screen._audio_notification_preview_fallback_dispatcher is not None
+
+    assert len(shutdowns) == 2

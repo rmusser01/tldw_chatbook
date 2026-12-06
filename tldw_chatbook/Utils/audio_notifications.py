@@ -403,9 +403,16 @@ def validate_custom_sound_path(raw_path: str) -> tuple[Path | None, str | None]:
 
 
 def _quantize_volume_pct(volume: float) -> int:
-    """Quantize volume ``[0.0, 1.0]`` into 5% integer steps ``0..100``."""
+    """Quantize volume ``[0.0, 1.0]`` into 5% integer steps ``0..100``.
+
+    Any positive volume above ``0.0`` clamps to at least ``5`` so valid
+    ``1%``–``2%`` configurations synthesize an audible ``vol5.wav`` rather
+    than silent ``vol0.wav``.
+    """
     clamped = _coerce_clamped_float(volume, _DEFAULT_VOLUME, 0.0, 1.0)
-    return int(round(clamped * 20) * 5)
+    if clamped <= 0.0:
+        return 0
+    return max(5, int(round(clamped * 20) * 5))
 
 
 def _synthesize_chime_pcm(kind: str, volume_pct: int) -> bytes:
@@ -505,7 +512,7 @@ def ensure_chime_wav(
         pass
 
     dir_existed = target_dir.exists()
-    target_dir.mkdir(parents=True, exist_ok=True)
+    target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not dir_existed and os.name == "posix":
         os.chmod(target_dir, 0o700)
 

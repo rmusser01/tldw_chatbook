@@ -769,12 +769,13 @@ def test_disabled_audio_notifications_never_import_audio_module(monkeypatch) -> 
     assert app.bells == 1
     assert "tldw_chatbook.Utils.audio_notifications" not in sys.modules
 
-    # Also verify no top-level import of audio_notifications in the 3 Chat modules.
+    # Also verify no top-level import of audio_notifications in the Chat modules.
     repo_root = Path(__file__).resolve().parents[2]
     for rel in (
         "tldw_chatbook/Chat/console_runtime.py",
         "tldw_chatbook/Chat/console_chat_controller.py",
         "tldw_chatbook/Chat/console_interrupt_rounds.py",
+        "tldw_chatbook/Chat/console_audio_notifications.py",
     ):
         tree = ast.parse((repo_root / rel).read_text(encoding="utf-8"))
         for node in tree.body:
@@ -783,3 +784,134 @@ def test_disabled_audio_notifications_never_import_audio_module(monkeypatch) -> 
                     assert "audio_notifications" not in alias.name, rel
             elif isinstance(node, ast.ImportFrom):
                 assert "audio_notifications" not in (node.module or ""), rel
+                for alias in node.names:
+                    assert "audio_notifications" not in alias.name, rel
+
+
+@pytest.mark.unit
+def test_set_chat_controller_wires_audio_and_disposed_bell_guard() -> None:
+    from tldw_chatbook.Chat.console_audio_notifications import build_audio_bell_callback
+
+    app = _FakeApp(headless=False)
+    runtime = ConsoleRuntime(app, canvas_enabled_reader=lambda: False)
+    store = ConsoleChatStore()
+    runtime.set_chat_store(store)
+    controller = ConsoleChatController(store=store, provider_gateway=None)
+    assert controller.notify_audio_event is None
+
+    runtime.set_chat_controller(controller)
+    assert controller.notify_audio_event == runtime.handle_console_audio_event
+
+    bell_cb = build_audio_bell_callback(runtime)
+    assert callable(bell_cb)
+    bell_cb()
+    assert app.bells == 1
+
+    runtime._disposed = True
+    bell_cb()
+    assert app.bells == 1
+
+
+@pytest.mark.unit
+def test_request_chat_create_confirm_fires_needs_approval_and_suppresses_legacy_bell(
+    monkeypatch,
+) -> None:
+    _patch_audio_config(
+        monkeypatch, {"enabled": True, "focus_policy": "always"}, interrupt_bell=True
+    )
+    dispatcher = _FakeDispatcher()
+    _runtime, controller, app = _make_runtime_and_controller(
+        attached=False, view_visible=False, dispatcher=dispatcher
+    )
+    session = controller.store.ensure_session()
+    mounted: list[dict[str, object] | None] = []
+    controller.set_pending_chat_create = mounted.append
+
+    decision_box: dict[str, object] = {}
+
+    def _run_confirm() -> None:
+        decision_box["result"] = controller.request_chat_create_confirm(
+            {
+                "tool": "fork_chat",
+                "title": "Forked branch",
+                "opening_prompt": "continue",
+                "instructions": "",
+            },
+            session_id=session.id,
+        )
+
+    worker = threading.Thread(target=_run_confirm, daemon=True)
+    worker.start()
+    try:
+        deadline = threading.Event()
+        import time
+
+        end = time.monotonic() + 5.0
+        while time.monotonic() < end and not controller.pending_chat_create_ids():
+            deadline.wait(0.01)
+        round_ids = controller.pending_chat_create_ids()
+        assert len(round_ids) == 1
+        end = time.monotonic() + 5.0
+        while time.monotonic() < end and not dispatcher.calls:
+            deadline.wait(0.01)
+        assert [c["kind"] for c in dispatcher.calls] == ["needs_approval"]
+        assert app.bells == 0
+    finally:
+        for rid in controller.pending_chat_create_ids():
+            controller.resolve_pending_chat_create(True, False, rid)
+        worker.join(timeout=5.0)
+
+    assert decision_box["result"] == {"allow": True, "remember": False}
+    assert dispatcher.calls == [dispatcher.calls[0]]
+
+
+@pytest.mark.asyncio
+async def test_begin_hook_review_marshals_live_needs_approval_and_skips_settled(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    _patch_audio_config(
+        monkeypatch, {"enabled": True, "focus_policy": "always"}, interrupt_bell=True
+    )
+    dispatcher = _FakeDispatcher()
+    runtime, controller, app = _make_runtime_and_controller(
+        attached=False, view_visible=False, dispatcher=dispatcher
+    )
+    session = controller.store.ensure_session()
+    owner = runtime.ensure_hook_permissions()
+    snapshot = SimpleNamespace(rows=())
+    loop = asyncio.get_running_loop()
+
+    ans_live = controller._interrupt_host.begin_hook_review(
+        session.id,
+        "review-live",
+        1,
+        snapshot,
+        waiting_for_send=True,
+        owner=owner,
+        loop=loop,
+    )
+    await asyncio.sleep(0)
+    assert [c["kind"] for c in dispatcher.calls] == ["needs_approval"]
+    assert app.bells == 0
+    controller._interrupt_host._cancel_hook_review_exact("review-live", 1)
+    await asyncio.sleep(0)
+    assert ans_live.done()
+
+    # If settled/revoked before loop callback runs, no audio notification fires.
+    ans_settled = controller._interrupt_host.begin_hook_review(
+        session.id,
+        "review-settled",
+        2,
+        snapshot,
+        waiting_for_send=True,
+        owner=owner,
+        loop=loop,
+    )
+    controller._interrupt_host._cancel_hook_review_exact("review-settled", 2)
+    await asyncio.sleep(0)
+    assert ans_settled.done()
+    assert len(dispatcher.calls) == 1
+    assert app.bells == 0
+    await runtime.dispose()
