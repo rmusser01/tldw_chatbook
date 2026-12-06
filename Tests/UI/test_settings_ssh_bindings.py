@@ -448,10 +448,19 @@ async def test_add_runs_off_the_ui_thread_and_blocks_double_submit(
             registry.add_ssh_binding = original
         assert not add_button.disabled
         assert len(registry.list_ssh_bindings("ws-ssh-slow")) == 1
+
         # The landed tail reported the add; the stubbed probe may already
-        # have replaced that line with its own receipt.
-        text = _visible_text(screen)
-        assert "SSH folder added (read-only)." in text or "Probe: ready." in text
+        # have replaced that line with its own receipt. The tail re-enables
+        # Add and then rebuilds the pane, so the line can be mid-rebuild here.
+        def reported() -> bool:
+            text = _visible_text(screen)
+            return "SSH folder added (read-only)." in text or "Probe: ready." in text
+
+        for _ in range(100):
+            if reported():
+                break
+            await pilot.pause(0.05)
+        assert reported(), _visible_text(screen)
 
 
 @pytest.mark.timeout(240)
