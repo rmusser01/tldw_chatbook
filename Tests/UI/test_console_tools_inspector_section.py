@@ -812,3 +812,82 @@ async def test_inspector_section_filter_clear_and_concurrent_sync_during_rebuild
             "local:beta",
             "local:gamma",
         ]
+
+
+@pytest.mark.asyncio
+async def test_inspector_section_in_place_lock_flip_updates_row_item_and_space_action():
+    events: list[str] = []
+
+    unlocked_snap = ConsoleToolInventorySnapshot(
+        status="ready",
+        surface_banner="Local: repo (rw) · Full",
+        groups=(
+            ConsoleToolGroup(
+                group_id="local",
+                title="Workspace / Local",
+                items=(_make_item("local:fs_write", lock_reason=None),),
+            ),
+        ),
+        active_count=1,
+        toggleable_count=1,
+    )
+    locked_snap = ConsoleToolInventorySnapshot(
+        status="ready",
+        surface_banner="Local: repo (ro) · Full",
+        groups=(
+            ConsoleToolGroup(
+                group_id="local",
+                title="Workspace / Local",
+                items=(
+                    _make_item(
+                        "local:fs_write",
+                        lock_reason=ToolLockReason.READ_ONLY_BINDING,
+                        lock_detail="Read-only binding.",
+                    ),
+                ),
+            ),
+        ),
+        active_count=0,
+        toggleable_count=0,
+    )
+
+    class Harness(App):
+        def compose(self) -> ComposeResult:
+            yield ConsoleToolsInspectorSection(
+                unlocked_snap,
+                open=True,
+                id="console-tools-section",
+            )
+
+        def on_console_tools_inspector_section_tool_toggle_requested(self, msg):
+            events.append(f"toggle:{msg.canonical_id}")
+
+        def on_console_tools_inspector_section_tool_details_requested(self, msg):
+            events.append(f"details:{msg.canonical_id}")
+
+    async with Harness().run_test(size=(40, 24)) as pilot:
+        section = pilot.app.query_one(ConsoleToolsInspectorSection)
+        row = section.query_one(".console-tools-row")
+        assert row.item.lock_reason is None
+        row.focus()
+        await pilot.press("space")
+        assert events == ["toggle:local:fs_write"]
+
+        # Flip unlocked -> locked in place
+        section.sync_state(locked_snap)
+        assert section.recompose_count == 0
+        assert section.query_one(".console-tools-row") is row
+        assert row.item.lock_reason is ToolLockReason.READ_ONLY_BINDING
+        await pilot.press("space")
+        assert events == ["toggle:local:fs_write", "details:local:fs_write"]
+
+        # Flip locked -> unlocked in place
+        section.sync_state(unlocked_snap)
+        assert section.recompose_count == 0
+        assert row.item.lock_reason is None
+        await pilot.press("space")
+        assert events == [
+            "toggle:local:fs_write",
+            "details:local:fs_write",
+            "toggle:local:fs_write",
+        ]

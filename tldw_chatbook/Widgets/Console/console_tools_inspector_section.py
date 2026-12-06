@@ -336,6 +336,11 @@ class _ConsoleToolRow(_ConsoleToolRovingTarget):
         layout: bool = True,
     ) -> None:
         """Patch glyph, label, availability class, and tooltip in place."""
+        self.item = item
+        self.canonical_id = item.canonical_id
+        self.group_id = item.group_id
+        self.focus_identity = f"tools-row:{item.canonical_id}"
+
         new_avail = item.availability
         target_cls = _ROW_AVAILABILITY_CLASSES.get(new_avail)
         self.update_classes(
