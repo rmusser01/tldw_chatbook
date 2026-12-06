@@ -105,7 +105,7 @@ class AudioBookRequest(BaseModel):
     def chapters_for_generation(self) -> list[Chapter]:
         """Return the reviewed sequence or resolve chapters from the current source."""
         if self.chapter_detection:
-            if self.reviewed_chapters is not None:
+            if self.reviewed_chapters:
                 return [replace(chapter) for chapter in self.reviewed_chapters]
             return ChapterDetector.detect_chapters(self.content)
         return [Chapter(1, self.title, self.content, 0, len(self.content.split("\n")))]

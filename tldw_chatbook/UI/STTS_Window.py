@@ -1002,6 +1002,7 @@ class AudioBookGenerationWidget(Widget):
         """
         if not self.content_text:
             return
+        self._published_chapter_source = None
         self._chapter_detect_generation += 1
         generation = self._chapter_detect_generation
         self._detect_chapters_worker(self.content_text, generation)
@@ -1111,6 +1112,13 @@ class AudioBookGenerationWidget(Widget):
         provider = self.query_one("#audiobook-provider-select", Select).value
         audio_format = self.query_one("#audiobook-format-select", Select).value
         narrator_voice = self.query_one("#narrator-voice-select", Select).value
+
+        if not isinstance(provider, str) or not provider:
+            self.app.notify("Please select a valid TTS provider", severity="warning")
+            return
+        if not isinstance(audio_format, str) or not audio_format:
+            self.app.notify("Please select a valid audio format", severity="warning")
+            return
 
         # Validate voice selection
         if not self._is_valid_voice(narrator_voice):
@@ -1349,14 +1357,14 @@ class AudioBookGenerationWidget(Widget):
         available_voice_ids = tuple(
             value
             for _label, value in voice_select._options
-            if type(value) is str and value != Select.BLANK
+            if self._is_valid_voice(value)
         )
         normalized = normalize_provider_voice_selection(
             provider,
             voice_select.value,
             available_voice_ids,
         )
-        voice_select.value = normalized if normalized is not None else Select.BLANK
+        voice_select.value = normalized if normalized is not None else Select.NULL
         self._last_valid_narrator_voice = normalized
 
     def _export_audiobook(self) -> None:
@@ -1432,7 +1440,7 @@ class AudioBookGenerationWidget(Widget):
             provider = self.query_one("#audiobook-provider-select", Select).value
             narrator_voice = self.query_one("#narrator-voice-select", Select).value
 
-            if not narrator_voice or narrator_voice == Select.BLANK:
+            if not self._is_valid_voice(narrator_voice):
                 self.app.notify(
                     "Please select a valid narrator voice", severity="warning"
                 )
