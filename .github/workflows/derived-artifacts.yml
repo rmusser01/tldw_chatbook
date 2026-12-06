@@ -1526,6 +1526,14 @@ jobs:
       # TASK-43750 (round 31): the four Tests/DB targets are bootstrap_profile
       # by the conftest's directory rule, so they run after the sandboxed
       # targets, before the trace-recovery file.
+      # TASK-33621.245 (round 33): the three response-rules restore nodes and
+      # the registered-root file (sandboxed) came from the restore profile,
+      # before the Tests/DB targets, and the default-config send file
+      # (bootstrap_profile) after them, before the trace-recovery file: 288 s
+      # on the 12-05 nightly's timestamps (57 + 109 + 122), 256 s on 12-06's.
+      # Projection, job minutes: 12-05 nightly (run 47503804672) 17.9 + 4.8 =
+      # 22.7; 12-06 nightly (run 47632646877) 20.3 + 4.3 = 24.6; worst
+      # 25.1 (the 12-06 base with the larger move) of 35.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1558,10 +1566,15 @@ jobs:
             Tests/Dreams/test_query_synthesis.py \
             Tests/Chat/test_console_trace_chained_replacement.py \
             Tests/Chat/test_console_async_mcp_snapshot.py \
+            Tests/Backup_Recovery/test_response_rules_restore.py::test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant \
+            Tests/Backup_Recovery/test_response_rules_restore.py::test_restricted_import_preparation_disables_only_qualified_selected_payload \
+            "Tests/Backup_Recovery/test_response_rules_restore.py::test_restricted_historical_restore_migrates_only_disposable_copy[76]" \
+            Tests/Backup_Recovery/test_registered_root_removed.py \
             Tests/DB/test_chachanotes_v74_auxiliary_failure_reason.py \
             "Tests/DB/test_response_rules_migration.py::test_historical_migrates_using_installed_sql_without_losing_history[80]" \
             Tests/DB/test_response_rules_migration.py::test_rule_lookup_indexes_without_statistics \
             Tests/DB/test_private_sqlite_inventory.py::test_response_rule_import_dispatch_is_exact_and_validated \
+            Tests/Chat/test_console_default_send_capture.py \
             Tests/UI/test_console_trace_recovery_after_provider_error.py \
             --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows \
             --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds \
@@ -1602,16 +1615,24 @@ jobs:
       # TASK-42656 (round 30 review): the default-config second-chat send file
       # (bootstrap_profile, 4 tests in private children, 107 s serially at load
       # 24-28; no xfails since round 31, held_check pins TASK-43755), last, moved here
-      # from architecture-guards. About 19.5 + 2.0 = 21.5 of 35 min at the
-      # traced actions file's slowest speed (x1.246).
+      # from architecture-guards. (Its old projection, 21.5 of 35 min, was stale:
+      # the profile took 32.6 and 29.8 on the 2026-12-05 and 12-06 nightlies.)
+      # TASK-33621.245 (round 33, decision 4: move by measured nightly times):
+      # this step now holds the traced actions file alone, whole, minus nine
+      # test functions. The response-rules restore nodes, the registered-root
+      # file and the default-config send file moved to the sandboxed profile
+      # (57 + 109 + 122 s on the slower 12-05 nightly, 44 + 96 + 116 s on
+      # 12-06; read from the step's pytest progress timestamps), and two of
+      # the file's slowest functions to the traced profile (82.7 s serially at
+      # load 11, x1.30 / x1.18 for the file's 1611 / 1463 s in CI, so 107.5 /
+      # 97.6 s). Projection for the profile, job minutes: 12-05 nightly (run
+      # 47503804672) 32.6 - (288 + 107.5) / 60 = 26.0; 12-06 nightly (run
+      # 47632646877) 29.8 - (256 + 97.6) / 60 = 23.9. Worst 26.0 of 35, 9 min
+      # under the cap. A measured nightly after this lands replaces it.
       - name: Run the restore Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'restore' }}
         run: |
           pytest \
-            Tests/Backup_Recovery/test_response_rules_restore.py::test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant \
-            Tests/Backup_Recovery/test_response_rules_restore.py::test_restricted_import_preparation_disables_only_qualified_selected_payload \
-            "Tests/Backup_Recovery/test_response_rules_restore.py::test_restricted_historical_restore_migrates_only_disposable_copy[76]" \
-            Tests/Backup_Recovery/test_registered_root_removed.py \
             Tests/Chat/test_console_trace_action_calls.py \
             --deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message \
             --deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_on_the_turn_after_a_skipped_failed_reply \
@@ -1620,7 +1641,8 @@ jobs:
             --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured \
             --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed \
             --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it \
-            Tests/Chat/test_console_default_send_capture.py \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_after_a_skipped_failed_reply_in_other_shapes \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_retry_of_a_failed_turn_is_traced_and_so_are_the_next_messages \
             --timeout=180 \
             --tb=short
 
@@ -1646,6 +1668,11 @@ jobs:
       # tests, 132.2 s serially at load 15-21), whole, last, moved here from
       # dreams-boundary's admission-sensitive step for that job's margin: this
       # profile then projects to about 21.8 + 2.2-3.0 = 24.0-24.8 of 35 min.
+      # TASK-33621.245 (round 33): two more of the traced actions file's
+      # functions (82.7 s serially at load 11; 107.5 s at the 12-05 nightly's
+      # x1.30, 97.6 s at 12-06's x1.18) run here. Measured profile times were
+      # 23.7 (run 47503804672, 12-05) and 19.0 (run 47632646877, 12-06), so
+      # 25.5 and 20.6 of 35 with them; worst 25.5.
       - name: Run the traced Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'traced' }}
         run: |
@@ -1662,6 +1689,8 @@ jobs:
             Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured \
             Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed \
             Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it \
+            Tests/Chat/test_console_trace_action_calls.py::test_an_action_after_a_skipped_failed_reply_in_other_shapes \
+            Tests/Chat/test_console_trace_action_calls.py::test_a_retry_of_a_failed_turn_is_traced_and_so_are_the_next_messages \
             Tests/Chat/test_console_prompt_mixin_retry.py \
             --timeout=180 \
             --tb=short
@@ -2081,6 +2110,22 @@ jobs:
     # 5, 410.3 s serially at load 9.1-16.4) left for console-p0-gate's
     # admission-sensitive step. The whole step, now 42 targets: 1595 passed in 759.3 s locally at
     # load 5-6.
+    # TASK-33621.245 / TASK-45304 (round 33): four bootstrap_profile files that
+    # ran on no PR lane, last, after Tool_Packs and the other bootstrap files: the
+    # Console trace skip file (11 tests; 69-92 s serially at load 11-15), the
+    # native legacy-hook handoff file (10 tests, 24.4 s), the native
+    # change-review ownership file (43 tests, 44.1 s; two of its nodes are red
+    # on dev, TASK-45305, and take their time here too) and the worktree
+    # activity file (53 tests, 1.3 s; one marked node, so not before
+    # Tool_Packs; run in this order the whole step passed but those two reds).
+    # Chosen by the lane's measured times: this job took 13.5-18.0 min on the
+    # 2026-12-05 and 12-06 nightlies and the ci:full run of 12-06 (runs
+    # 47503804672, 47632646877, 47639279593) of its 30; admission-sensitive 4
+    # took up to 28.2 of 35 and the MCP workbench lane's two-file contract is
+    # pinned exactly. The four add about 161 s serially at load 11, 3.5 min at
+    # x1.30 (the slowest file factor measured on those nightlies), so the job
+    # projects to 18.0 + 3.5 = 21.5 of 30 min at worst, 8.5 under the cap.
+    # Whole step locally, 1723 tests: 1016.8 s at load 7-12.
     name: Dreams tracking tests and unlaned riders
     if: needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
@@ -2161,6 +2206,10 @@ jobs:
             Tests/DB/test_chachanotes_v56_console_trace_query_plans.py \
             Tests/DB/test_chachanotes_v72_voice_trace_provenance_migration.py \
             Tests/Backup_Recovery/test_character_presentation_cadence.py \
+            Tests/Chat/test_console_trace_compacted_and_deleted_skips.py \
+            Tests/Chat/test_native_legacy_hook_handoff.py \
+            Tests/Workspaces/test_native_change_review_ownership.py \
+            Tests/Workspaces/test_worktree_activity.py \
             --timeout=180 \
             --tb=short
 

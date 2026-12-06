@@ -230,13 +230,16 @@ _BOOTSTRAP_OK = (
     # TASK-42533: the admission-sensitive step's tail, split into its own profile.
     "Console P0 gate (admission-sensitive 2)",
     "Dreams contracts (admission-sensitive)",
+    # TASK-33621.245 (round 33): the restore step now holds only the traced
+    # actions file, bootstrap_profile whole.
+    "Console P0 gate (restore)",
 )
 
-#: The two console-p0-gate steps that run bootstrap_profile targets after
-#: their sandboxed ones; ``test_no_sandboxed_target_follows_a_bootstrap_profile_one``
+#: The console-p0-gate step that runs bootstrap_profile targets after its
+#: sandboxed ones; ``test_no_sandboxed_target_follows_a_bootstrap_profile_one``
 #: pins that order. The Tests/DB P0 targets (bootstrap_profile by the conftest's
 #: directory rule) run at the sandboxed step's tail (TASK-43750).
-_MIXED_OK = ("Console P0 gate (sandboxed)", "Console P0 gate (restore)")
+_MIXED_OK = ("Console P0 gate (sandboxed)",)
 
 
 @lru_cache(maxsize=1)
@@ -488,14 +491,19 @@ def _after_a_bootstrap_target(targets: tuple[str, ...]) -> list[str]:
 
 @pytest.mark.parametrize("profile", ["sandboxed", "restore"])
 def test_no_sandboxed_target_follows_a_bootstrap_profile_one(profile):
-    """The two steps that mix profiles keep their bootstrap_profile ones last."""
+    """The step that mixes profiles keeps its bootstrap_profile ones last; the
+    restore step holds bootstrap_profile targets only."""
     targets = _step_targets(
         "console-p0-gate", f"Run the {profile} Console P0 regression tests"
     )
     assert any(map(_uses_bootstrap_profile, targets))
     assert _after_a_bootstrap_target(targets) == []
+    if profile == "restore":
+        assert all(map(_uses_bootstrap_profile, targets))
     # The check sees a misplaced one.
-    assert _after_a_bootstrap_target((*targets, targets[0])) == [targets[0]]
+    sandboxed = "Tests/Chat/test_console_trace_row_sources.py"
+    assert not _uses_bootstrap_profile(sandboxed)
+    assert _after_a_bootstrap_target((*targets, sandboxed)) == [sandboxed]
 
 
 @pytest.mark.parametrize(("task", "target"), _CASES)

@@ -532,7 +532,7 @@ DREAMS_TRACKING_TARGET = "Tests/Dreams/test_track_service.py"
 DREAMS_TRACKING_RIDERS = (
     # TASK-34100.16.1 (round-24 port): Backup_Recovery files it extends that
     # ran on no lane (its registered-root file runs in console-p0-gate's
-    # restore profile). Sandboxed and reading config in-process, so before
+    # sandboxed profile). Sandboxed and reading config in-process, so before
     # Tool_Packs; and before the Workspaces riders, because the create-handler
     # and reconcile files each leave a storage lease a backup's local pause
     # cannot drain, which fails the finite-retirement file's drain checks when
@@ -605,6 +605,14 @@ DREAMS_TRACKING_RIDERS = (
     # TASK-42468: bootstrap_profile, so after Tool_Packs (nothing sandboxed
     # may follow it).
     "Tests/Backup_Recovery/test_character_presentation_cadence.py",
+    # TASK-33621.245 / TASK-45304 (round 33): four bootstrap_profile files that
+    # ran on no PR lane (the Console trace skip file, the hook handoff and
+    # change-review ownership files, and the worktree activity file with one
+    # marked node), so after Tool_Packs.
+    "Tests/Chat/test_console_trace_compacted_and_deleted_skips.py",
+    "Tests/Chat/test_native_legacy_hook_handoff.py",
+    "Tests/Workspaces/test_native_change_review_ownership.py",
+    "Tests/Workspaces/test_worktree_activity.py",
 )
 #: TASK-42191's C7 nodes, the only bootstrap_profile tests in Tests/Tool_Packs.
 TOOL_PACKS_BOOTSTRAP_NODES = (
