@@ -9,7 +9,6 @@ import time
 import pytest
 from loguru import logger
 from textual.css.query import NoMatches
-from textual.widgets import Input
 
 from Tests.app_module_patches import set_app_global
 import tldw_chatbook.app as app_module
@@ -34,6 +33,7 @@ from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 from tldw_chatbook.Video_Generation.video_store import VideoStore
 from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 from tldw_chatbook.Widgets.Console.console_session_surface import ConsoleSessionSurface
 
 
@@ -310,7 +310,9 @@ async def test_registered_chat_route_uses_only_native_console_and_restores_snaps
             assert session_id is not None
             chat.query_one("#console-session-surface", ConsoleSessionSurface)
             composer = chat.query_one("#console-native-composer", ConsoleComposerBar)
-            chat.query_one("#console-command-input", Input)
+            chat.query_one("#console-draft-input", ConsoleDraftTextArea)
+            assert list(chat.query("#console-command-input")) == []
+            assert list(chat.query("#console-command-visible-text")) == []
             assert not hasattr(chat, "chat_window")
             with pytest.raises(NoMatches):
                 chat.query_one("#chat-window")

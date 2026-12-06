@@ -355,7 +355,7 @@ async def test_tab_click_moves_highlight_draft_and_focus_before_its_first_await(
         assert store.active_session_id == a.id
         seen = _facts(console, composer, a, b)
         seen["B stored draft"] = store.session_draft(b.id)
-        seen["composer focused"] = console.app.focused is composer
+        seen["composer focused"] = composer.draft_has_focus
         assert seen == {
             "draft owner": "A",
             "highlighted tabs": ["A"],
@@ -440,7 +440,7 @@ async def test_pressing_a_session_tab_leaves_the_keyboard_in_the_composer():
             "composer": composer.draft_text(),
             "active": store.active_session_id == b.id,
         } == {
-            "focused": "console-native-composer",
+            "focused": "console-draft-input",
             "trace opened": [],
             "composer": B_LEFTOVER + "y",
             "active": True,
@@ -768,7 +768,7 @@ async def test_pressing_tab_strip_buttons_leaves_the_keyboard_in_the_composer(
             "trace opened": traces,
             "composer": composer.draft_text(),
         } == {
-            "focused": "console-native-composer",
+            "focused": "console-draft-input",
             "trace opened": [],
             "composer": B_LEFTOVER + "y",
         }

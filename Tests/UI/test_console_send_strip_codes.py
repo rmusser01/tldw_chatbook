@@ -136,18 +136,18 @@ async def test_long_model_image_strip_keeps_the_limitation_visible(
                         "#console-composer-expanded"
                     ).content_region.width,
                     "draft": composer.query_one(
-                        "#console-command-visible-text"
+                        "#console-draft-input"
                     ).region.width,
                     "draft_content": composer.query_one(
-                        "#console-command-visible-text"
+                        "#console-draft-input"
                     ).content_region.width,
                     "draft_displayed": bool(
-                        composer.query_one("#console-command-visible-text").display
+                        composer.query_one("#console-draft-input").display
                     ),
                     "draft_in_row": composer.query_one(
                         "#console-composer-expanded"
                     ).region.contains_region(
-                        composer.query_one("#console-command-visible-text").region
+                        composer.query_one("#console-draft-input").region
                     ),
                     "strip": strip.region.width,
                     "content": strip.content_region.width,

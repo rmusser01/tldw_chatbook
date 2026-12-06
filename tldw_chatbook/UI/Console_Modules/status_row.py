@@ -414,7 +414,9 @@ def build_four_slot_status_segments(
             )
             slot1.append(StatusSlotSpec(name="run", label=label, alert=True))
         elif include_ready and not show_rate and width >= CONSOLE_STATUS_READY_MIN_COLS:
-            slot1.append(StatusSlotSpec(name="run", label="Ready", dim=True))
+            slot1.append(
+                StatusSlotSpec(name="ready", label="Ready", actionable=False, dim=True)
+            )
 
         if show_rate:
             slot1.append(

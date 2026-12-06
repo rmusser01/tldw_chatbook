@@ -293,8 +293,7 @@ async def test_a_click_elsewhere_during_the_activity_focus_retry_keeps_that_focu
             "#console-selected-turn", ConsoleSelectedTurnActivity
         )
         old_heading = screen.query_one(f"#{heading_id}", Static)
-        # The composer bar takes focus itself on a click in its visible text
-        # (``ConsoleComposerBar.on_click``); its ``Input`` is a hidden carrier.
+        # Clicking #console-draft-input gives focus to the ConsoleDraftTextArea inside composer.
         composer = screen.query_one("#console-native-composer")
 
         # Open the window: the heading is being removed when the user asks.
@@ -303,9 +302,9 @@ async def test_a_click_elsewhere_during_the_activity_focus_retry_keeps_that_focu
         rail.request_library_activity_focus()
         await removal
         # The user clicks the composer inside the settle window...
-        await pilot.click("#console-command-visible-text")
+        await pilot.click("#console-draft-input")
         await pilot.pause()
-        assert pilot.app.focused is composer, pilot.app.focused
+        assert composer.draft_has_focus, pilot.app.focused
         # ...and a replacement heading then mounts while retries are pending.
         selected_turn.sync_state(_view(), citation_count=5, flush_result=None)
         for _ in range(60):
@@ -319,12 +318,12 @@ async def test_a_click_elsewhere_during_the_activity_focus_retry_keeps_that_focu
                 break
         assert live, "the replacement heading never mounted"
         await pilot.pause(0.5)
-        assert pilot.app.focused is composer, pilot.app.focused
+        assert composer.draft_has_focus, pilot.app.focused
         # The retry chain runs one pass per refresh and may already be spent;
         # this IS the pass that finds the live heading after the user's click.
         rail._focus_library_activity()
         await pilot.pause()
-        assert pilot.app.focused is composer, (
+        assert composer.draft_has_focus, (
             f"the activity-focus retry took focus from the composer: {pilot.app.focused!r}"
         )
 

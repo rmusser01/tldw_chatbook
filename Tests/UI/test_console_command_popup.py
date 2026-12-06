@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -578,7 +578,7 @@ async def test_popup_option_click_accepts_suggestion_and_refocuses_composer():
         await pilot.pause()
         assert not popup.is_open
         assert composer.draft_text() == expected_insert
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
         # Part 2: OptionList.action_select() emits SuggestionSelected and accepts.
         composer.load_draft("")
@@ -591,7 +591,7 @@ async def test_popup_option_click_accepts_suggestion_and_refocuses_composer():
         await pilot.pause()
         assert not popup.is_open
         assert composer.draft_text() == "/system "
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
@@ -692,7 +692,7 @@ async def test_shift_tab_dismisses_open_command_popup():
         await pilot.press("shift+tab")
         await pilot.pause(0.05)
         assert not popup.is_open
-        assert host.focused is not composer
+        assert not composer.draft_has_focus
 
         # Shift+Tab hides without latching Escape dismissal: returning and typing re-opens.
         composer.focus()
@@ -752,9 +752,9 @@ async def test_composer_blur_dismisses_open_command_popup():
         await pilot.press("/")
         await pilot.pause(0.15)
         assert popup.is_open
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
         transcript.focus()
         await pilot.pause(0.05)
-        assert host.focused is not composer
+        assert not composer.draft_has_focus
         assert not popup.is_open

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -373,10 +373,10 @@ async def test_busy_parakeet_mic_stays_reachable_and_cancels_at_80_columns(
 
             actions = composer.query_one("#console-composer-actions")
             mic = composer.query_one("#console-dictation", Button)
-            assert "Local transcription busy — queued." in _painted(
+            assert "Local transcription busy — dictation will run next." in _painted(
                 composer.query_one("#console-voice-status", Static)
             )
-            assert actions.region.width == 33
+            assert actions.region.width == 14
             assert actions.region.right <= composer.region.right <= host.size.width
             assert mic.region.right <= composer.region.right
             assert mic.visible
@@ -399,13 +399,13 @@ async def test_busy_parakeet_mic_stays_reachable_and_cancels_at_80_columns(
             hit_widget, _ = host.screen.get_widget_at(*click_offset)
             assert hit_widget is mic
             assert await pilot.click(offset=click_offset) is True
-            await _wait_for_mic_label(composer, pilot, "Dictate")
+            await _wait_for_mic_label(composer, pilot, "Mic")
 
             assert console._console_dictation_state == "idle"
             assert console._console_dictation_session is None
             assert list(composer.query("#console-composer-collapse")) == []
             assert composer.query_one("#console-composer-menu").display
-            assert composer.query_one("#console-command-visible-text").display
+            assert composer.query_one("#console-draft-input").display
             assert (
                 composer.query_one("#console-send-disabled-reason").display
                 == reason_was_visible
@@ -442,8 +442,12 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
 
             from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
 
+            from tldw_chatbook.Widgets.Console.console_draft_text_area import (
+                ConsoleDraftTextArea,
+            )
+
             indicator = composer.query_one("#console-attachment-indicator", Static)
-            draft = composer.query_one("#console-command-visible-text", Static)
+            draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
             actions = composer.query_one("#console-composer-actions")
             tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
             # ADR-375 Task 6: ConsoleDeckTray owns per-item attachments; retired
@@ -453,7 +457,7 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
             assert tray.display
             assert len(tray.state.items) >= 2
             assert draft.content_region.width >= 19
-            assert actions.region.width == 33
+            assert actions.region.width == 14
 
             mic = composer.query_one("#console-dictation", Button)
             mic.press()
@@ -469,11 +473,11 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
             console._sync_console_composer_action_state(can_save_chatbook=False)
             await pilot.pause()
 
-            assert "Local transcription busy — queued." in _painted(
+            assert "Local transcription busy — dictation will run next." in _painted(
                 composer.query_one("#console-voice-status", Static)
             )
             assert not indicator.display
-            assert actions.region.width == 33
+            assert actions.region.width == 14
             assert actions.region.right <= composer.region.right <= host.size.width
             assert mic.region.right <= composer.region.right
             click_offset = (
@@ -487,7 +491,7 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
             while time.monotonic() < deadline and mic.has_class("-active"):
                 await pilot.pause(0.01)
             assert await pilot.click(offset=click_offset) is True
-            await _wait_for_mic_label(composer, pilot, "Dictate")
+            await _wait_for_mic_label(composer, pilot, "Mic")
             await pilot.pause()
 
             assert console._console_dictation_state == "idle"
@@ -495,7 +499,7 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
             assert tray.display
             assert len(tray.state.items) >= 2
             assert not indicator.display
-            assert actions.region.width == 33
+            assert actions.region.width == 14
 
             await pilot.resize_terminal(120, 42)
             await pilot.pause()

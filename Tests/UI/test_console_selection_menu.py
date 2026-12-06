@@ -1315,7 +1315,7 @@ async def test_escape_with_composer_focus_still_restores_composer():
         await pilot.pause()
 
         assert not app.query(ConsoleSelectionMenu)
-        assert app.focused is composer
+        assert composer.draft_has_focus
 
 
 # --- Phase 3 task 2: feedback entries + run gating -------------------------

@@ -4011,9 +4011,11 @@ async def test_native_acceptance_consumes_only_open_target_revision(
                         break
                 assert composer.draft_text() == expected
                 assert target.draft == expected
-                from textual.widgets import Static
+                from tldw_chatbook.Widgets.Console.console_draft_text_area import (
+                    ConsoleDraftTextArea,
+                )
 
-                painted = composer.query_one("#console-command-visible-text", Static)
+                painted = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
                 assert painted.region.width > 0
                 if later_edit in {
                     "unchanged",
@@ -4021,9 +4023,9 @@ async def test_native_acceptance_consumes_only_open_target_revision(
                     "selection_only",
                     "switch_away",
                 }:
-                    assert "original" not in str(painted.content)
+                    assert "original" not in painted.text
                 await asyncio.gather(*controller._chat_start.tasks())
-                assert app.focused is composer
+                assert composer.draft_has_focus
                 # Another save and navigation cannot put the accepted prompt
                 # back into the unchanged target.
                 chat._session._sync_console_session_draft()

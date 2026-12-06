@@ -185,7 +185,7 @@ async def test_actual_composer_refusal_preserves_draft_and_rules_is_native(tmp_p
         assert calls == []
         await pilot.press("escape")
         await _until(
-            lambda: host.screen is console and host.focused is composer,
+            lambda: host.screen is console and composer.draft_has_focus,
             "Escape returning to the Console with the composer focused",
             lambda: pilot.pause(0.01),
         )
@@ -242,7 +242,7 @@ async def test_actual_stop_after_generation_cancels_rule_check(tmp_path):
         assert case.rules.state(case.session_id).phase == "idle"
         assert len(case.requests) == before
         await _until(
-            lambda: case.host.focused is case.composer,
+            lambda: case.composer.draft_has_focus,
             "focus returning to the composer after Stop",
         )
 

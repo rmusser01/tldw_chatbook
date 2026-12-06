@@ -144,8 +144,8 @@ async def exercise():
             else:
                 composer = screen._console_composer_or_none()
                 composer.load_draft("first default chat")
-                composer.screen.set_focus(composer)
-                assert await _until(lambda: app.focused is composer, 5)
+                composer.focus()
+                assert await _until(lambda: composer.draft_has_focus, 5)
                 _key(app, "enter", "\r")
             assert await _until(entered.is_set, 60), facts
             if MODE != "writable":

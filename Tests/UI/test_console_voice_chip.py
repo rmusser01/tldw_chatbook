@@ -15,6 +15,7 @@ from tldw_chatbook.Chat.console_voice_input import (
     STATE_PREPARING,
 )
 from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 
 
 class ComposerApp(App):
@@ -256,7 +257,7 @@ async def test_busy_dictation_copy_uses_the_existing_chip_and_clears_at_idle():
             composer.query_one(selector)
             for selector in (
                 "#console-composer-menu",
-                "#console-command-visible-text",
+                "#console-draft-input",
                 "#console-send-disabled-reason",
             )
         ]
@@ -318,7 +319,7 @@ async def test_busy_presentation_preserves_draft_and_caret_then_restores_recordi
             composer.query_one(selector)
             for selector in (
                 "#console-composer-menu",
-                "#console-command-visible-text",
+                "#console-draft-input",
             )
         ]
         reason = composer.query_one("#console-send-disabled-reason")
@@ -348,7 +349,7 @@ async def test_busy_presentation_suppresses_and_restores_staged_attachment():
     async with app.run_test(size=(80, 12)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         indicator = composer.query_one("#console-attachment-indicator", Static)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         actions = composer.query_one("#console-composer-actions")
         # ADR-375 Task 6 retired bulk #console-clear-attachment from the composer action bar.
         assert list(composer.query("#console-clear-attachment")) == []

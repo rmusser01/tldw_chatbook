@@ -55,8 +55,8 @@ async def test_footer_focus_checks_survive_empty_stack_without_losing_live_hints
         screen._register_console_footer_shortcuts()
         assert dict(screen._footer_shortcut_registration[1]) == rail_hints
         composer = screen.query_one("#console-native-composer")
-        screen.set_focus(composer)
-        assert pilot.app.focused is composer
+        screen.set_focus(composer.focus_target_widget())
+        assert composer.draft_has_focus
         assert screen._console_rail_focus_active() is False
         assert screen._console_inspector_active() is False
         screen._register_console_footer_shortcuts()

@@ -569,7 +569,13 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
                     btn.focus()
                     return
             with contextlib.suppress(Exception):
-                self.screen.query_one("#console-native-composer").focus()
+                composer = self.screen.query_one("#console-native-composer")
+                target = (
+                    composer.focus_target_widget()
+                    if hasattr(composer, "focus_target_widget")
+                    else composer
+                )
+                target.focus()
 
         self.call_after_refresh(_restore)
 
@@ -936,7 +942,13 @@ def sync_console_deck_tray(
         with contextlib.suppress(KeyError):
             pendings = store.pending_attachments(session_id)
 
-    paste_chips = getattr(composer, "paste_chips", ()) if composer is not None else ()
+    paste_chips = (
+        composer.deck_tray_paste_chips()
+        if composer is not None and hasattr(composer, "deck_tray_paste_chips")
+        else getattr(composer, "paste_chips", ())
+        if composer is not None
+        else ()
+    )
 
     pending_active = getattr(tray, "_pending_active_item_id", None)
     pending_expanded = getattr(tray, "_pending_expanded", None)
@@ -1004,6 +1016,22 @@ async def handle_console_deck_tray_event(screen: Any, event: Message) -> None:
                 tray._pending_expanded = None
         return
     if isinstance(event, ConsoleDeckTray.DeckChipRemoveRequested):
+        if event.kind is DeckItemKind.PASTE_CHIP:
+            chip_id = event.undo_token or event.item_id.removeprefix("paste:")
+            composer = screen._console_composer_or_none()
+            if composer is None or not chip_id:
+                sync_console_deck_tray(screen)
+                return
+            removed = composer.remove_paste_chip(chip_id)
+            if removed is None:
+                sync_console_deck_tray(screen)
+                return
+            dash = resolve_glyph("—")
+            screen.app_instance.notify(
+                f"Removed {escape_markup(removed.label)} {dash} Ctrl+Z to undo"
+            )
+            screen._sync_console_control_bar()
+            return
         if event.kind is DeckItemKind.ATTACHMENT_CHIP and event.undo_token:
             store = screen._ensure_console_chat_store()
             session_id = store.active_session_id
@@ -1106,6 +1134,18 @@ async def handle_console_deck_tray_event(screen: Any, event: Message) -> None:
                 ),
                 group="console-prompt-queue-shelf",
             )
+        return
+
+    if event.kind is DeckItemKind.PASTE_CHIP:
+        if event.action_id == "expand_paste":
+            meta = event.metadata or {}
+            chip_id = str(meta.get("chip_id") or "") or event.item_id.removeprefix("paste:")
+            composer = screen._console_composer_or_none()
+            if composer is not None and composer.expand_paste_chip(chip_id or None):
+                screen._sync_console_control_bar()
+                composer.focus()
+            else:
+                sync_console_deck_tray(screen)
         return
 
     if event.kind is DeckItemKind.STAGED_EVIDENCE:

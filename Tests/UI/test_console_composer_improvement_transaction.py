@@ -43,8 +43,6 @@ def _semantic_snapshot(snapshot):
 
 def test_capture_snapshot_preserves_explicit_origins_state_cursor_and_selection():
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.move_cursor_home()
     composer.move_cursor_right()
     snapshot = composer.capture_draft_snapshot()
@@ -58,13 +56,14 @@ def test_capture_snapshot_preserves_explicit_origins_state_cursor_and_selection(
     ]
     assert [segment.collapse_state for segment in snapshot.segments] == [
         "literal",
-        "expanded",
-        "confirm",
+        "literal",
+        "collapsed",
         "collapsed",
         "literal",
     ]
-    assert snapshot.segments[3].text == INLINE_BODY
-    assert snapshot.segments[3].label == INLINE_LABEL
+    file_segment = next(s for s in snapshot.segments if s.origin == "inline_file")
+    assert file_segment.text == INLINE_BODY
+    assert file_segment.label == INLINE_LABEL
     assert snapshot.cursor_index == 1
     assert snapshot.selection is None
     assert snapshot.edit_serial == composer.edit_serial
@@ -93,8 +92,6 @@ def test_restore_snapshot_round_trips_exact_semantic_state_without_legacy_load(
     monkeypatch,
 ):
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.select_all_draft()
     before = composer.capture_draft_snapshot()
     pending_before = "photo.png · 240 KB"
@@ -115,8 +112,6 @@ def test_restore_snapshot_round_trips_exact_semantic_state_without_legacy_load(
 
 def test_prompt_replacement_consumes_all_segments_as_one_paste_and_undo_restores_exactly():
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.select_all_draft()
     before = composer.capture_draft_snapshot()
     composer.set_pending_attachment_label("photo.png · 240 KB")
@@ -341,7 +336,8 @@ def test_apply_rewrites_only_improvable_spans_and_rehydrates_files_exactly():
         )
     )
     protected = [s for s in after.segments if s.origin == "inline_file"]
-    assert protected == [before.segments[3], before.segments[5]]
+    expected_protected = [s for s in before.segments if s.origin == "inline_file"]
+    assert protected == expected_protected
     assert all(
         segment.origin == "literal"
         for segment in after.segments
@@ -459,8 +455,6 @@ def test_no_change_has_no_mutation_serial_bump_or_new_undo():
 
 def test_improvement_undo_restores_exact_state_and_preserves_attachment():
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.select_all_draft()
     before = composer.capture_draft_snapshot()
     projection = composer.project_snapshot_for_model(before, request_nonce="undo-1")

@@ -27,28 +27,30 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from textual.widgets import Input, Static
 
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from Tests.UI.test_console_native_chat_flow import (
     CapturingGateway,
+    _build_console_send_test_app,
     _configure_native_ready_console,
-    _wait_for_text,
+    _wait_for_reply,
 )
-from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
+from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
-from Tests.UI.app_factory import attach_chachanotes_db
 from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
+from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.UI.Screens import chat_screen as chat_screen_module
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_composer_bar import (
+    ComposerDraftSegmentSnapshot,
     ComposerDraftSnapshot,
     ComposerTransactionValidationError,
     _DraftHistorySnapshot,
     _snapshot_fingerprint,
 )
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 
 # ---------------------------------------------------------------------------
 # Pure composer-level tests: typed-run coalescing, mutation-kind boundaries,
@@ -129,22 +131,22 @@ def test_composer_undo_reverts_paste_insertion():
     assert composer.draft_text() == "before "
 
 
-def test_second_collapsed_paste_and_boundary_are_one_undo_transaction():
+def test_second_collapsed_paste_is_one_undo_transaction():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
-    assert composer.draft_text() == first + "\n" + second
+    assert composer.draft_text() == first + second
 
     assert composer.undo() is True
     assert composer.draft_text() == first
 
     assert composer.redo() is True
-    assert composer.draft_text() == first + "\n" + second
+    assert composer.draft_text() == first + second
 
 
-def test_undo_redo_preserves_collapsed_tokens_and_generated_boundary_identity():
+def test_undo_redo_preserves_collapsed_chip_tokens_and_states():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
@@ -159,20 +161,18 @@ def test_undo_redo_preserves_collapsed_tokens_and_generated_boundary_identity():
 
     assert composer.redo() is True
     after_redo = composer.capture_draft_snapshot()
-    assert [segment.text for segment in after_redo.segments] == [first, "\n", second]
+    assert [segment.text for segment in after_redo.segments] == [first, second]
     assert [segment.generated_boundary for segment in after_redo.segments] == [
         False,
-        True,
         False,
     ]
     assert [segment.collapse_state for segment in after_redo.segments] == [
         "collapsed",
-        "literal",
         "collapsed",
     ]
 
 
-def test_backspace_right_paste_removes_orphan_boundary_and_undo_restores_both():
+def test_backspace_right_paste_removes_second_chip_and_undo_restores_both():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
@@ -183,24 +183,32 @@ def test_backspace_right_paste_removes_orphan_boundary_and_undo_restores_both():
 
     assert composer.draft_text() == first
     assert composer.undo() is True
-    assert composer.draft_text() == first + "\n" + second
-    assert composer.capture_draft_snapshot().segments[1].generated_boundary is True
+    assert composer.draft_text() == first + second
+    assert [seg.text for seg in composer.capture_draft_snapshot().segments] == [
+        first,
+        second,
+    ]
+    assert len(composer.deck_tray_paste_chips()) == 2
 
 
-def test_delete_left_paste_removes_orphan_boundary_and_undo_restores_both():
+def test_delete_left_paste_removes_first_chip_and_undo_restores_both():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
-    composer.position_cursor_from_display_index(0)
+    composer.set_cursor_index(0)
 
     composer.delete_right()
 
     assert composer.draft_text() == second
     assert composer.undo() is True
-    assert composer.draft_text() == first + "\n" + second
-    assert composer.capture_draft_snapshot().segments[1].generated_boundary is True
+    assert composer.draft_text() == first + second
+    assert [seg.text for seg in composer.capture_draft_snapshot().segments] == [
+        first,
+        second,
+    ]
+    assert len(composer.deck_tray_paste_chips()) == 2
 
 
 def test_deleting_paste_does_not_remove_user_authored_newline():
@@ -236,29 +244,41 @@ def test_export_restore_history_preserves_current_and_undo_structured_paste_stat
     assert restored.capture_draft_snapshot().segments[0].collapse_state == "collapsed"
     assert restored.undo() is True
     snapshot = restored.capture_draft_snapshot()
-    assert [segment.text for segment in snapshot.segments] == [first, "\n", second]
-    assert snapshot.segments[1].generated_boundary is True
+    assert [segment.text for segment in snapshot.segments] == [first, second]
+    assert len(restored.deck_tray_paste_chips()) == 2
 
 
 def _snapshot_with_orphaned_generated_boundary() -> ComposerDraftSnapshot:
-    composer = ConsoleComposerBar(paste_collapse_threshold=50)
-    composer.insert_pasted_text("A" * 80)
-    composer.insert_pasted_text("B" * 90)
-    snapshot = composer.capture_draft_snapshot()
-    orphaned_segments = snapshot.segments[1:]
+    orphaned_segments = (
+        ComposerDraftSegmentSnapshot(
+            text="\n",
+            origin="literal",
+            collapse_state="literal",
+            label=None,
+            generated_boundary=True,
+        ),
+        ComposerDraftSegmentSnapshot(
+            text="B" * 90,
+            origin="paste",
+            collapse_state="collapsed",
+            label=None,
+            paste_block=True,
+        ),
+    )
     cursor_index = sum(len(segment.text) for segment in orphaned_segments)
     fingerprint = _snapshot_fingerprint(
         segments=orphaned_segments,
         cursor_index=cursor_index,
         selection=None,
-        edit_serial=snapshot.edit_serial,
-        generation=snapshot.generation,
+        edit_serial=0,
+        generation=1,
     )
-    return replace(
-        snapshot,
+    return ComposerDraftSnapshot(
         segments=orphaned_segments,
         cursor_index=cursor_index,
         selection=None,
+        edit_serial=0,
+        generation=1,
         fingerprint=fingerprint,
     )
 
@@ -287,6 +307,7 @@ def test_restore_history_discards_orphaned_generated_boundary_entry():
     assert composer.draft_text() == "safe"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_session_switch_restores_current_collapsed_paste_structure():
     _, host = _ready_host()
@@ -310,13 +331,12 @@ async def test_session_switch_restores_current_collapsed_paste_structure():
         console._session._sync_console_session_draft()
 
         snapshot = composer.capture_draft_snapshot()
-        assert [segment.text for segment in snapshot.segments] == [first, "\n", second]
+        assert [segment.text for segment in snapshot.segments] == [first, second]
         assert [segment.collapse_state for segment in snapshot.segments] == [
             "collapsed",
-            "literal",
             "collapsed",
         ]
-        assert snapshot.segments[1].generated_boundary is True
+        assert len(composer.deck_tray_paste_chips()) == 2
 
 
 def test_composer_undo_reverts_file_segment_insertion():
@@ -660,6 +680,7 @@ def test_ctrl_z_and_ctrl_shift_z_are_not_registered_as_bindings():
     assert "ctrl+shift+Z" not in keys
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_ctrl_z_reverts_typed_run_and_ctrl_shift_z_redoes_it():
     _, host = _ready_host()
@@ -683,6 +704,7 @@ async def test_console_ctrl_z_reverts_typed_run_and_ctrl_shift_z_redoes_it():
         assert composer.draft_text() == "hi"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_ctrl_u_clear_is_undoable_via_ctrl_z():
     _, host = _ready_host()
@@ -704,6 +726,7 @@ async def test_console_ctrl_u_clear_is_undoable_via_ctrl_z():
         assert composer.cursor_index == len("keep me")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_dictation_insertion_is_undoable():
     _, host = _ready_host()
@@ -728,6 +751,7 @@ async def test_console_dictation_insertion_is_undoable():
         assert store.session_draft(session_id) == "hello world"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_undo_and_redo_keep_store_in_sync_with_composer():
     """Store consistency: `store.session_draft(...)` matches the composer
@@ -756,6 +780,7 @@ async def test_console_undo_and_redo_keep_store_in_sync_with_composer():
         assert store.session_draft(session_id) == composer.draft_text()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_undo_redo_empty_stack_is_silent_noop_via_screen():
     """No toast, no bell, no store write on an empty stack (AC-adjacent)."""
@@ -784,6 +809,7 @@ async def test_console_undo_redo_empty_stack_is_silent_noop_via_screen():
         assert composer.draft_text() == "untouched"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_undo_history_scoped_per_session_never_leaks():
     """AC4: editing in session A, switching to B, must not let Ctrl+Z touch
@@ -837,6 +863,7 @@ async def test_console_undo_history_scoped_per_session_never_leaks():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_undo_during_switch_settle_window_does_not_apply_or_corrupt():
     """F1 (HIGH), exact reviewer repro: `store.active_session_id` can change
@@ -889,6 +916,7 @@ async def test_console_undo_during_switch_settle_window_does_not_apply_or_corrup
         assert composer.draft_text() == "bbb-b-own-draft"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_redo_during_switch_settle_window_does_not_apply():
     """F1 (HIGH): the same settle-window guard for redo."""
@@ -920,15 +948,20 @@ async def test_console_redo_during_switch_settle_window_does_not_apply():
         assert store.session_draft(session_b.id) == "b-own-draft"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_undo_after_accepted_send_does_not_resurrect_sent_content():
+async def test_console_undo_after_accepted_send_does_not_resurrect_sent_content(
+    tmp_path,
+):
     """F2, exact reviewer repro: the pre-send mutations stayed reachable on
     the undo stack after an accepted send, so Ctrl+Z resurrected already-
     sent content back into the composer AND re-persisted it into the store
     as the session's "live" draft."""
     gateway = CapturingGateway()
-    app = _build_test_app()
-    attach_chachanotes_db(app)
+    app = _build_console_send_test_app()
+    app.console_prompt_history_factory = lambda: PromptHistory(
+        tmp_path / "prompt_history.jsonl"
+    )
     _configure_native_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -947,7 +980,7 @@ async def test_console_undo_after_accepted_send_does_not_resurrect_sent_content(
         assert composer.draft_text() == "PASTED-SECRET q?"
 
         await pilot.press("enter")
-        await _wait_for_text(console, pilot, "accepted")
+        await _wait_for_reply(console, pilot, "accepted")
         assert composer.draft_text() == ""
 
         await pilot.press("ctrl+z")
@@ -957,6 +990,7 @@ async def test_console_undo_after_accepted_send_does_not_resurrect_sent_content(
         assert store.session_draft(store.active_session_id) == ""
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_background_dictation_drops_stale_session_history():
     """F5, exact reviewer repro: a dictation transcript that lands via the
@@ -1003,6 +1037,7 @@ async def test_console_background_dictation_drops_stale_session_history():
         assert composer.draft_text() == "hello dictated words"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_prompt_append_undo_removes_separator_newline_too():
     """N1: `_insert_prompt_text_into_composer(replace=False)` used to record
@@ -1029,23 +1064,17 @@ async def test_console_prompt_append_undo_removes_separator_newline_too():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_delete_left_uninitialized_fallback_is_undoable():
-    """NEW-1: `delete_left`'s uninitialized-segments fallback used to
-    record a snapshot immediately discarded by the `load_draft()` shortcut
-    it then called (F4 made `load_draft` unconditionally wipe history),
-    silently making that one deletion path non-undoable. The mounted
-    composer normally initializes segments immediately (`compose()` calls
-    `load_draft`), so this state is only reachable defensively; forced
-    directly here, matching how the reviewer reproduced it."""
+async def test_console_composer_delete_left_mounted_draft_is_undoable():
+    """Deleting a single character from a loaded mounted draft restores cleanly on undo."""
     _, host = _ready_host()
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer._segments = []
-        composer._segments_initialized = False
-        composer.query_one("#console-command-input", Input).value = "legacy"
+        composer.load_draft("legacy")
+        await pilot.pause()
 
         composer.delete_left()
         assert composer.draft_text() == "legac"
@@ -1054,29 +1083,16 @@ async def test_console_composer_delete_left_uninitialized_fallback_is_undoable()
         assert composer.draft_text() == "legacy"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_undo_redo_re_collapses_over_threshold_restored_segment():
-    """NEW-2 (MEDIUM, severity-corrected F7): a restored over-threshold
-    segment used to flatten into one giant LITERAL segment, so
-    `_refresh_visible_draft` ran its O(n^2) wrap/render path against the
-    full text on every undo/redo -- measured by the reviewer at up to 283s
-    frozen for a 2.4 MB restored draft, and 2.89s for a realistic
-    one-keystroke repro (attach 200 KB, type one character, undo). The
-    restored segment must instead re-collapse into the same paste-token
-    display a fresh over-threshold paste gets -- a BEHAVIOR pin (what
-    paints), not a timing pin.
-
-    Gated on `UNDO_RECOLLAPSE_CHAR_THRESHOLD` (review W-1), NOT the
-    cosmetic `paste_collapse_threshold` -- see
-    `test_console_undo_of_ordinary_typed_text_stays_literal_not_a_paste_token`
-    for the regression an earlier version of this fix introduced by using
-    the wrong (much smaller) threshold."""
+    """Over-threshold restored drafts stage as a PasteChip in DeckTray instead of huge editor text."""
     _, host = _ready_host()
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         threshold = composer.UNDO_RECOLLAPSE_CHAR_THRESHOLD
         big_text = "x" * (threshold + 500)
 
@@ -1087,59 +1103,42 @@ async def test_console_undo_redo_re_collapses_over_threshold_restored_segment():
         composer.insert_text("!")
         assert composer.undo() is True
 
-        # The painted composer must show the collapsed token, not the
-        # literal payload -- painting the literal is exactly what froze
-        # the UI thread.
-        painted = visible_draft.render_line(0).text.rstrip()
-        assert f"Pasted text | {len(big_text)} characters | Ctrl+E expand" in painted
-        assert big_text not in painted
-
-        # Sanity: canonical text still round-trips the FULL content --
-        # store persistence and send must see the whole payload, not the
-        # short display token.
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert [seg.text for seg in composer.capture_draft_snapshot().segments] == [
+            big_text
+        ]
+        assert big_text not in editor.text
         assert composer.draft_text() == big_text
 
-        # Redo lands back on the "!"-appended state, also over threshold --
-        # must repaint collapsed too, not expanded.
         assert composer.redo() is True
-        painted_after_redo = visible_draft.render_line(0).text.rstrip()
-        assert "Pasted text |" in painted_after_redo
-        assert big_text not in painted_after_redo
+        chips_after_redo = composer.deck_tray_paste_chips()
+        assert len(chips_after_redo) == 1
         assert composer.draft_text() == big_text + "!"
 
 
 def test_composer_undo_redo_does_not_double_collapse_already_collapsed_snapshot():
-    """NEW-2 cross-check (requested explicitly): undoing back to a state
-    that itself contained an over-threshold paste -- already collapsed at
-    INSERTION time, not by the undo/redo re-collapse -- must show that
-    same token correctly: not a token wrapping a token, and not a wrong
-    character count. Confirms the re-collapse operates on the segment's
-    real underlying text, never on a previously-rendered display string.
-
-    The payload must exceed `UNDO_RECOLLAPSE_CHAR_THRESHOLD` (review W-1),
-    not merely `paste_collapse_threshold`: a paste collapsed at insertion
-    (over the small cosmetic threshold) but under the large recollapse
-    threshold is EXPECTED to come back as ordinary literal text after an
-    undo -- that's the whole point of W-1's fix -- so testing "stays
-    collapsed" needs a payload big enough to still cross the real gate."""
     composer = ConsoleComposerBar()
     threshold = composer.UNDO_RECOLLAPSE_CHAR_THRESHOLD
     big_text = "y" * (threshold + 100)
 
-    composer.insert_pasted_text(big_text)  # collapsed at insertion, not by undo/redo
-    composer.insert_text("!")  # a second, unrelated edit -- its own entry
+    composer.insert_pasted_text(big_text)
+    composer.insert_text("!")
 
     assert composer.undo() is True
     assert composer.draft_text() == big_text
-    assert [segment.collapse_state for segment in composer._segments] == ["collapsed"]
-    # The segment's real text is the raw payload, never the display string
-    # ("Pasted text | N characters | Ctrl+E expand") -- a token-of-a-token would fail this.
-    assert composer._segments[0].text == big_text
+    assert [
+        segment.collapse_state for segment in composer.capture_draft_snapshot().segments
+    ] == ["collapsed"]
+    assert [seg.text for seg in composer.capture_draft_snapshot().segments] == [
+        big_text
+    ]
 
     assert composer.undo() is True
     assert composer.draft_text() == ""
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_refused_send_preserves_undo_history(monkeypatch):
     """NEW-5: a REFUSED send (`result.accepted=False`) must leave a
@@ -1197,66 +1196,47 @@ async def test_console_refused_send_preserves_undo_history(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_undo_of_ordinary_typed_text_stays_literal_not_a_paste_token():
-    """W-1 (HIGH): the NEW-2 re-collapse fix reused `paste_collapse_
-    threshold` (shipped default 50 chars) as the undo-restore gate, so
-    undo of ordinary TYPED draft text over 50 characters repainted as an
-    opaque "Pasted text | N characters | Ctrl+E expand" token -- `has_paste_segments()`
-    became True for text that was never pasted, and one Backspace then
-    deleted the WHOLE restored draft in a single step (a collapsed token
-    deletes as one unit). This lands squarely on the AC's own flagship
-    recovery path: Ctrl+U on a real message, then Ctrl+Z, must still show
-    (and let you edit character-by-character) the recovered text."""
+    """W-1 (HIGH): Ctrl+U then Ctrl+Z keeps typed drafts literal inside ConsoleDraftTextArea."""
     _, host = _ready_host()
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         message = (
             "Please summarise the attached report and list the three "
             "biggest risks that stand out to you."
         )
-        # Comfortably over the cosmetic paste threshold (50), comfortably
-        # under the dedicated recollapse threshold (20,000).
         assert 50 < len(message) < composer.UNDO_RECOLLAPSE_CHAR_THRESHOLD
 
         composer.load_draft(message)
         composer.focus()
         await pilot.pause()
 
-        # The AC's own flagship recovery path: Ctrl+U, then Ctrl+Z.
         composer.clear_draft(record_history=True)
         assert composer.draft_text() == ""
         assert composer.undo() is True
 
         assert composer.draft_text() == message
         assert composer.has_paste_segments() is False
-        painted = visible_draft.render_line(0).text.rstrip()
-        assert message[:20] in painted
-        assert "Pasted text |" not in painted
+        assert composer.deck_tray_paste_chips() == ()
+        assert editor.text == message
 
-        # One Backspace removes exactly one character -- not the token
-        # that a collapsed segment would delete as an atomic unit.
         composer.delete_left()
         assert composer.draft_text() == message[:-1]
 
 
 def test_composer_undo_snaps_cursor_out_of_a_collapsed_restored_token():
-    """W-1: `_apply_history_snapshot` used to restore the raw
-    `snapshot.cursor_index` verbatim even when the restored segment
-    collapsed, leaving the caret INSIDE a token -- no other code path can
-    produce that state, since paste-token caret movement always treats a
-    token as atomic (reviewer repro: a 120-char draft with the caret
-    reporting 60 inside a now-collapsed segment, where typing then
-    inserted at canonical offset 0, not 60)."""
+    """W-1: `_apply_history_snapshot` snaps cursor cleanly onto chip boundary."""
     composer = ConsoleComposerBar()
     threshold = composer.UNDO_RECOLLAPSE_CHAR_THRESHOLD
     base = "A" * (threshold + 100)  # even length: midpoint splits it exactly
 
     composer.load_draft(base)
-    composer.position_cursor_from_display_index(len(base) // 2)
+    composer.set_cursor_index(len(base) // 2)
     assert composer.cursor_index == len(base) // 2
 
     composer.insert_text("Z")
@@ -1289,6 +1269,7 @@ def test_ctrl_y_is_not_registered_as_a_binding():
     assert "ctrl+y" not in keys
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_ctrl_z_then_ctrl_y_restores_the_undone_edit():
     """AC1/AC2: Ctrl+Y redoes exactly like Ctrl+Shift+Z does, and both keys
@@ -1323,6 +1304,7 @@ async def test_console_ctrl_z_then_ctrl_y_restores_the_undone_edit():
         assert composer.draft_text() == "hi"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_ctrl_y_on_empty_redo_stack_matches_ctrl_shift_z_behavior():
     """Consistency matters more than the choice itself: whatever
@@ -1360,20 +1342,16 @@ def test_composer_help_documents_ctrl_y_alongside_ctrl_shift_z_for_redo():
     assert "ctrl+shift+z" in flat
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_undo_recollapses_regardless_of_collapse_large_pastes_setting():
-    """W-2 (LOW): the re-collapse used to also gate on
-    `collapse_large_pastes_enabled` -- a cosmetic paste-display preference
-    -- so a user with `collapse_large_pastes = False` got NEW-2's
-    multi-second freeze back in full. The performance guard must hold
-    regardless of that preference; only collapse-ON-PASTE cosmetics should
-    respect it."""
+    """W-2 (LOW): over-threshold history undo always re-stages into DeckTray."""
     _, host = _ready_host()
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         composer.collapse_large_pastes = False
         threshold = composer.UNDO_RECOLLAPSE_CHAR_THRESHOLD
         big_text = "z" * (threshold + 500)
@@ -1385,7 +1363,6 @@ async def test_console_undo_recollapses_regardless_of_collapse_large_pastes_sett
         composer.insert_text("!")
         assert composer.undo() is True
 
-        painted = visible_draft.render_line(0).text.rstrip()
-        assert f"Pasted text | {len(big_text)} characters | Ctrl+E expand" in painted
-        assert big_text not in painted
+        assert len(composer.deck_tray_paste_chips()) == 1
+        assert big_text not in editor.text
         assert composer.draft_text() == big_text

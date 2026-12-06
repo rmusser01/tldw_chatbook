@@ -6,6 +6,7 @@ import pytest
 from textual.widgets import Static
 
 from Tests.UI import test_console_voice_chip as original
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -14,8 +15,9 @@ class VisibleChipApp(original.ProductionCssComposerApp):
     """Give ordinary chip states room beside current composer furniture."""
 
     @asynccontextmanager
-    async def run_test(self, *, size=(120, 24), **kwargs):
-        async with super().run_test(size=size, **kwargs) as pilot:
+    async def run_test(self, *, size=(130, 24), **kwargs):
+        wider = (max(int(size[0]), 130), int(size[1]))
+        async with super().run_test(size=wider, **kwargs) as pilot:
             composer = self.query_one(original.ConsoleComposerBar)
             assert composer._voice_chip_width_cap() >= len("No microphone access.") + 2
             yield pilot
@@ -40,7 +42,7 @@ async def test_original_narrow_composer_keeps_draft_space_and_hides_chip(state):
         composer = app.query_one(original.ConsoleComposerBar)
         composer.load_draft("draft remains visible")
         await pilot.pause()
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         before = (draft.region.width, draft.render_line(0).text)
         assert before[0] > 0 and "draft remains" in before[1]
         assert composer._voice_chip_width_cap() == 0

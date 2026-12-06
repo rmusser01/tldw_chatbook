@@ -317,6 +317,7 @@ _NON_FOCUSABLE_CONTAINER_IDS = frozenset(
         "console-prompt-queue",
         "console-attachment-block",
         "console-status-chips",
+        "console-native-composer",
     }
 )
 
@@ -591,3 +592,44 @@ def discard_interrupted_turn(screen: Any) -> None:
     """Discard the active session's interrupted or recoverable turn (palette twin)."""
 
     _run_recovery_palette_action(screen, retry=False)
+
+
+def sync_console_setup_modal_presentation(
+    screen: Any,
+    modal: Any,
+    card_state: Any,
+    *,
+    action_label: str,
+    action_tooltip: str,
+    staged_evidence_notice: str,
+    detected_server_action: Any,
+) -> None:
+    """Sync setup modal state, composer lock, and focus across block transitions."""
+    app = getattr(screen, "app", None)
+    focused = getattr(app, "focused", None)
+    was_blocking = bool(modal.is_blocking)
+    focus_in_modal = was_blocking and (
+        focused is None or screen._is_descendant_or_self(focused, modal)
+    )
+    modal.sync_card_state(
+        card_state,
+        action_label=action_label,
+        action_tooltip=action_tooltip,
+        staged_evidence_notice=staged_evidence_notice,
+    )
+    modal.sync_detected_server_action(detected_server_action)
+    blocking = bool(modal.is_blocking)
+    screen._apply_console_setup_block(blocking)
+    if blocking:
+        screen._maybe_start_console_local_discovery()
+        if not screen._resume_navigation_startup_in_progress:
+            screen.call_after_refresh(modal.focus_primary_action)
+        return
+    if (
+        was_blocking
+        and focus_in_modal
+        and getattr(screen, "is_current", False)
+        and not screen._resume_navigation_startup_in_progress
+        and not screen._console_covered_by_dialog()
+    ):
+        screen._restore_console_workbench_focus()

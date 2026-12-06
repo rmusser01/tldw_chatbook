@@ -266,16 +266,7 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "second."
     ),
     # -- tldw_chatbook/Widgets/Console/console_composer_bar.py
-    (
-        "tldw_chatbook/Widgets/Console/console_composer_bar.py",
-        "ConsoleComposerBar._refresh_visible_draft",
-        "self.query_one('#console-command-visible-text', Static)",
-    ): (
-        "NEEDS-LAYOUT: _refresh_visible_draft is the draft-mutation path "
-        "and must recompute the composer height. TASK-21692 split the blink "
-        "tick off into _render_visible_draft_only, which passes "
-        "layout=False."
-    ),
+    # ConsoleComposerBar._refresh_visible_draft (Static) retired by ADR-375 Task 12.
     (
         "tldw_chatbook/Widgets/Console/console_composer_bar.py",
         "ConsoleComposerBar._sync_send_disabled_reason",
@@ -1460,12 +1451,7 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "ConsoleBackgroundEffect",
             "_advance_frame",
         ),
-        (
-            "set_interval",
-            "tldw_chatbook/Widgets/Console/console_composer_bar.py",
-            "ConsoleComposerBar",
-            "_toggle_cursor_blink",
-        ),
+        # ConsoleComposerBar._toggle_cursor_blink retired by ADR-375 Task 12 (TextArea native cursor).
         (
             "set_interval",
             "tldw_chatbook/Widgets/Console/console_prompt_queue_modal.py",
@@ -2647,10 +2633,10 @@ def test_census_actually_finds_the_known_clock_roots() -> None:
     }
     assert ("splash_screen", "SplashScreen", "_update_animation") in flattened
     assert (
-        "console_composer_bar",
-        "ConsoleComposerBar",
-        "_toggle_cursor_blink",
-    ) in flattened, "the TASK-21692 blink clock disappeared from the census"
+        "console_background_effect",
+        "ConsoleBackgroundEffect",
+        "_advance_frame",
+    ) in flattened, "the Console background effect interval disappeared from the census"
 
     # TASK-23028 regression pins: the clocks the exact-name matcher missed.
     assert (

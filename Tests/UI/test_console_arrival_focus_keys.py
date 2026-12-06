@@ -141,12 +141,12 @@ async def test_keys_typed_before_the_activation_restore_land_in_the_draft_in_ord
                 f"{_name(console.focused)}"
             ),
         )
-        assert console.focused is composer
+        assert composer.draft_has_focus
 
         # The restore, once it lands, keeps the focus the keys moved.
         ChatScreen._restore_console_workbench_focus(console)
         await pilot.pause()
-        assert console.focused is composer
+        assert composer.draft_has_focus
         assert composer.draft_text() == "name one colour"
 
         # The window is over: Home, focused on purpose now, is not re-armed.
@@ -162,7 +162,7 @@ async def test_keys_typed_before_the_activation_restore_land_in_the_draft_in_ord
             lambda: composer.draft_text() == "name one colourx",
             lambda: f"draft {composer.draft_text()!r}, focus {_name(console.focused)}",
         )
-        assert console.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
@@ -207,7 +207,7 @@ async def test_a_focus_the_user_moves_before_the_restore_closes_the_arrival_wind
             lambda: composer.draft_text() == "y",
             lambda: f"draft {composer.draft_text()!r}, focus {_name(console.focused)}",
         )
-        assert console.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
@@ -248,7 +248,7 @@ async def test_a_modal_keeps_its_input_and_typing_after_it_closes_lands_in_the_d
                 f"{_name(console.focused)}"
             ),
         )
-        assert console.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio

@@ -679,10 +679,11 @@ def sync_terminal_center_chrome(screen: Any) -> None:
             if popup is not None:
                 popup.hide()
         composer.display = not terminal_open
-        composer.can_focus = (
-            not terminal_open
-            and not screen._console_setup_modal_blocking()
-        )
+        focusable = not terminal_open and not screen._console_setup_modal_blocking()
+        if hasattr(composer, "set_draft_focusable"):
+            composer.set_draft_focusable(focusable)
+        else:
+            composer.can_focus = focusable
     screen._register_console_footer_shortcuts()
 
 

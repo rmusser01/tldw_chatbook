@@ -38,7 +38,6 @@ from textual.events import (
     DescendantFocus,
     Key,
     MouseDown,
-    MouseUp,
     Paste,
     Resize,
     ScreenResume,
@@ -460,7 +459,6 @@ from ...Chat.console_image_view import (
     resolve_show_character_avatar,
 )
 from ...Chat.console_paste_attach import (
-    extract_dropped_path,
     grab_clipboard_image,
     looks_attachable,
 )
@@ -917,7 +915,7 @@ CONSOLE_FOCUS_TARGETS_BY_PANE = {
         "console-send-authority-summary",
         "console-inspector-rail-collapse",
     ),
-    "console-native-composer": ("console-native-composer",),
+    "console-native-composer": ("console-draft-input",),
 }
 #: ADR-375 (F-03) / ADR-210: Tab/Shift+Tab cycle WITHIN the focused widget's
 #: reading-order Console region (Top Bar, Left Rail, Transcript, Right Rail,
@@ -947,6 +945,7 @@ CONSOLE_FOCUS_PANE_FOR_WIDGET = {
     "console-native-tab-strip": "console-top-bar",
     "console-transcript-region": "console-transcript-surface",
     "console-deck-tray": "console-native-composer",
+    "console-draft-input": "console-native-composer",
     "console-staged-evidence-strip": "console-native-composer",
     "console-dispatch-recovery": "console-native-composer",
     "console-prompt-queue": "console-native-composer",
@@ -1821,7 +1820,7 @@ class ChatScreen(BaseAppScreen):
         the Console's keyboard home base.
         """
         composer = self._console_composer_or_none()
-        if composer is not None and self.app.focused is composer:
+        if composer is not None and composer.draft_has_focus:
             self._ensure_console_command_popup_current()
         if self._accept_console_command_popup():
             return
@@ -4706,7 +4705,7 @@ class ChatScreen(BaseAppScreen):
             # center (F6, a closing rail's hand-back, the activation restore).
             return self._terminal.focus_target_ids()
         if pane_id == "console-native-composer":
-            return ("console-native-composer",)
+            return ("console-draft-input",)
         targets = CONSOLE_FOCUS_TARGETS_BY_PANE.get(pane_id, (pane_id,))
         if pane_id == "console-top-bar":
             try:
@@ -13641,26 +13640,20 @@ class ChatScreen(BaseAppScreen):
             modal = self.query_one("#console-setup-modal", ConsoleSetupModal)
         except QueryError:
             return
-        modal.sync_card_state(
+        focus_ring.sync_console_setup_modal_presentation(
+            self,
+            modal,
             card_state,
             action_label=action_label,
             action_tooltip=action_tooltip,
             staged_evidence_notice=console_setup_staged_receipt(
                 self._pending_console_launch_context
             ),
-        )
-        modal.sync_detected_server_action(
-            build_console_detected_server_action(
+            detected_server_action=build_console_detected_server_action(
                 self._console_detected_local_server,
                 card_mode=card_state.mode,
-            )
+            ),
         )
-        blocking = modal.is_blocking
-        self._apply_console_setup_block(blocking)
-        if blocking:
-            self._maybe_start_console_local_discovery()
-            if not self._resume_navigation_startup_in_progress:
-                self.call_after_refresh(modal.focus_primary_action)
 
     def _maybe_start_console_local_discovery(self) -> None:
         """Start the local-server discovery worker while blocked.
@@ -14817,7 +14810,7 @@ class ChatScreen(BaseAppScreen):
             composer._authored_draft_observer = self._publish_console_authored_draft
             if self._console_terminal_open:  # TASK-33622.5: stays collapsed
                 composer.display = False
-                composer.can_focus = False
+                composer.set_draft_focusable(False)
             # TASK-17651: the composer is a dense-form field, not a framed
             # region — CSS owns its left-edge marker and focus treatment.
             yield composer
@@ -19083,25 +19076,17 @@ class ChatScreen(BaseAppScreen):
 
         await append_command_output(self._append_native_console_system_message, text)
 
-    @on(Input.Changed, "#console-command-input")
-    def _on_console_composer_draft_changed(self, event: Input.Changed) -> None:
+    @on(ConsoleComposerBar.DraftContentChanged)
+    def _on_console_composer_draft_changed(
+        self, event: ConsoleComposerBar.DraftContentChanged
+    ) -> None:
         """Disarm the unknown-command Enter-again escape on any draft edit.
 
-        ``ConsoleComposerBar`` keeps a hidden compatibility ``Input`` synced to
-        the canonical draft text on every segment mutation (typing, pasting,
-        backspace, clear, ``load_draft``); its reactive ``value`` posts this
-        `Changed` message whenever that text actually changes. Any such edit
-        must invalidate a pending unknown-command arm -- otherwise a user
-        could edit away from an armed unknown draft and back to the exact
-        same text and have a *second*, unrelated Enter silently send it.
-
-        PR3a-2 Task 5: this is also the auto-wake retry poke for the
-        user-wins-ties deferral. This handler (unlike its
-        ``DraftChanged`` sibling) fires on EVERY draft mutation from any
-        source -- typing, backspace-to-empty, clear, ``load_draft`` -- so
-        the moment the composer empties, the user's sending claim is gone
-        and a deferred wake may try again. A no-op when nothing is
-        pending (``retry_soon`` -> gated ``_attempt``).
+        ``ConsoleComposerBar`` posts ``DraftContentChanged`` whenever canonical
+        draft content (literal buffer + staged paste/file chips) changes from
+        typing, pasting, chip expand/remove, undo/redo, clear, or ``load_draft``.
+        Any edit must invalidate a pending unknown-command arm and re-poke a
+        deferred fleet wake when empty.
         """
         self._console_unknown_send_armed = None
         if not str(event.value or "").strip():
@@ -19111,7 +19096,6 @@ class ChatScreen(BaseAppScreen):
         store = self._console_chat_store
         session_id = store.active_session_id if store is not None else None
         # A pending handoff owns durable draft custody, including empty edits.
-        # Read the current composer, not an older queued Input.Changed value.
         if (
             session_id is not None
             and session_id == self._console_visible_draft_session_id
@@ -19133,6 +19117,32 @@ class ChatScreen(BaseAppScreen):
             )
         )
         sync_console_deck_tray_if_raw_cli_changed(self)
+
+    @on(ConsoleComposerBar.SubmitRequested)
+    def _on_console_composer_submit_requested(
+        self, event: ConsoleComposerBar.SubmitRequested
+    ) -> None:
+        """Handle Enter submission posted by the inner ``ConsoleDraftTextArea``."""
+        event.stop()
+        if self._console_setup_modal_blocking():
+            return
+        hands_free = self._console_hands_free
+        if hands_free is not None:
+            hands_free.controller.on_composer_key()
+        composer = event.composer
+        self._ensure_console_command_popup_current()
+        popup = self._console_command_popup_or_none()
+        if popup is not None and popup.is_open:
+            context_info = completion_context_for_draft(composer.draft_text())
+            if context_info is not None and context_info[1]:
+                self._accept_console_command_popup()
+                return
+            self._dismiss_console_command_popup()
+        from ..Console_Modules.composer_dispatch_gate import (
+            submit_console_composer_draft,
+        )
+
+        submit_console_composer_draft(self, composer)
 
     @on(ConsoleStopPopover.RedirectRequested)
     async def handle_console_stop_popover_redirect(
@@ -21469,17 +21479,21 @@ class ChatScreen(BaseAppScreen):
             event.widget if isinstance(event, DescendantFocus) else self.app.focused
         )
         composer = self._console_composer_or_none()
-        if (
-            composer is not None
-            and (
-                (isinstance(event, DescendantBlur) and event.widget is composer)
-                or (isinstance(event, DescendantFocus) and event.widget is not composer)
+        if composer is not None:
+            editor = composer._draft_editor_or_none()
+            draft_blurred = isinstance(event, DescendantBlur) and (
+                event.widget is composer
+                or (editor is not None and event.widget is editor)
             )
-            and focused is not composer
-        ):
-            popup = self._console_command_popup_or_none()
-            if popup is not None and popup.is_open:
-                popup.hide()
+            other_focused = isinstance(event, DescendantFocus) and not (
+                event.widget is composer
+                or (editor is not None and event.widget is editor)
+            )
+            if (draft_blurred or other_focused) and not composer.draft_has_focus:
+                popup = self._console_command_popup_or_none()
+                if popup is not None and popup.is_open:
+                    popup.hide()
+            composer._sync_focus_cue()
         sync_console_focus_paint(self, focused)
         run_controls.sync_transcript_keys_footer(self, focused)
 
@@ -21569,6 +21583,11 @@ class ChatScreen(BaseAppScreen):
                 event.stop()
                 event.prevent_default()
                 return
+            if self._session._console_composer_history_session_synced() and composer.undo():
+                self._persist_console_composer_draft_after_history_navigation(composer)
+                event.stop()
+                event.prevent_default()
+                return
         if (
             event.key == "m"
             and isinstance(focused, Button)
@@ -21649,35 +21668,11 @@ class ChatScreen(BaseAppScreen):
             # Enter always sends; Ctrl+E expands a token (owner, 2026-10-30).
             event.stop()
             event.prevent_default()
-
-            def send_action_ready() -> bool:
-                try:
-                    send_button = self.query_one("#console-send-message", Button)
-                except QueryError:
-                    self.app_instance.notify(
-                        "Console send is unavailable.", severity="error"
-                    )
-                    return False
-                if not send_button.display:
-                    # A hidden/pruned action is unavailable. The capture was
-                    # non-destructive, so releasing the duplicate gate is enough.
-                    logger.warning(
-                        "Console send Enter: no-op press guard tripped "
-                        "(disabled={}, display={}) -- keeping the live draft.",
-                        send_button.disabled,
-                        send_button.display,
-                    )
-                    return False
-                return True
-
-            # Enter, Send and the Workbench send converge here (TASK-33620.15):
-            # the single-source dispatch gate governs readiness/refusal while
-            # an idle chat send is painted "Sending…" first (TASK-33620.5).
             from ..Console_Modules.composer_dispatch_gate import (
-                enter_console_composer_dispatch,
+                submit_console_composer_draft,
             )
 
-            enter_console_composer_dispatch(self, composer, send_action_ready)
+            submit_console_composer_draft(self, composer)
             return
         if event.key in {"pageup", "pagedown"}:
             # TASK-348: scrollback must be keyboard-reachable. The composer
@@ -22166,46 +22161,17 @@ class ChatScreen(BaseAppScreen):
         if not self._should_capture_console_input(composer):
             return
         run_controls.hand_paste_to_draft(self, composer)
-        dropped = extract_dropped_path(event.text)
-        if dropped is not None and looks_attachable(dropped.path):
+        from ..Console_Modules.composer_dispatch_gate import (
+            handle_console_dropped_paste,
+        )
+
+        if handle_console_dropped_paste(self, event.text):
             event.stop()
-            self._dismiss_console_guidance()
-            if dropped.total_dropped > 1:
-                # `extract_dropped_path` only ever surfaces the first
-                # decoded path (plus the total line count); terminal
-                # drag-drop paste can attach at most that one file, so the
-                # truncation toast's "n" is always 1 here.
-                self.app_instance.notify(
-                    f"Attached first 1 of {dropped.total_dropped} dropped files."
-                )
-            self.run_worker(
-                self._process_console_attachment(dropped.path),
-                exclusive=True,
-                group="console-attachment",
-            )
             return
         composer.insert_pasted_text(event.text)
         self._sync_console_workbench_actions_from_draft()
         self._dismiss_console_guidance()
         event.stop()
-
-    def on_mouse_up(self, event: MouseUp) -> None:
-        """Route terminal mouse-up events to paste tokens in textual-web."""
-        try:
-            composer = self.query_one("#console-native-composer", ConsoleComposerBar)
-        except QueryError:
-            return
-        if composer.collapsed:
-            return
-        screen_x = getattr(event, "screen_x", None)
-        screen_y = getattr(event, "screen_y", None)
-        if screen_x is None or screen_y is None:
-            return
-        if not composer.activate_visible_draft_screen_position(screen_x, screen_y):
-            return
-        composer.suppress_next_draft_click()
-        event.stop()
-        event.prevent_default()
 
     def _dismiss_console_selection_menus_outside_transcript(
         self, target: object
@@ -22324,38 +22290,15 @@ class ChatScreen(BaseAppScreen):
         action_popovers.handle_popover_outside_mouse_down(self, target)
 
     def on_click(self, event: Click) -> None:
-        """Reset pending paste unfurl confirmation when clicking outside the token."""
+        """Dismiss floating selection menus and handle rail-level click shortcuts."""
         target = getattr(event, "widget", None) or getattr(event, "control", None)
         self._dismiss_console_selection_menus_outside_transcript(target)
-        if getattr(target, "id", None) == "console-command-visible-text":
+        if getattr(target, "id", None) == "console-draft-input":
             return
         if getattr(target, "id", None) == "console-rail-system-line":
             event.stop()
             self.run_worker(self._open_console_system_prompt_editor(), exclusive=False)
             return
-        try:
-            composer = self.query_one("#console-native-composer", ConsoleComposerBar)
-        except QueryError:
-            return
-        screen_x = getattr(event, "screen_x", None)
-        screen_y = getattr(event, "screen_y", None)
-        targets_visible_draft = (
-            screen_x is not None
-            and screen_y is not None
-            and composer.is_visible_draft_screen_position(screen_x, screen_y)
-        )
-        if targets_visible_draft:
-            if composer.consume_suppressed_draft_click():
-                event.stop()
-                event.prevent_default()
-                return
-            if composer.activate_visible_draft_screen_position(screen_x, screen_y):
-                event.stop()
-                event.prevent_default()
-                return
-        elif composer.has_suppressed_draft_click():
-            composer.clear_suppressed_draft_click()
-        composer.reset_pending_unfurl()
 
     def _sync_compact_shell_controls(
         self,

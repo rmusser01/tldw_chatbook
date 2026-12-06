@@ -243,7 +243,7 @@ async def test_escape_with_focus_outside_the_menu_closes_it(request) -> None:
         assert screen.query(ConsoleConversationActionMenu)
 
         composer = screen.query_one("#console-native-composer")
-        screen.set_focus(composer)
+        composer.focus()
         await pilot.pause()
 
         await pilot.press("escape")
@@ -252,7 +252,7 @@ async def test_escape_with_focus_outside_the_menu_closes_it(request) -> None:
         assert not screen.query(ConsoleConversationActionMenu), (
             "escape from outside the menu left it stranded"
         )
-        assert pilot.app.focused is composer, (
+        assert composer.draft_has_focus, (
             "escape-from-elsewhere moved focus instead of only closing the menu"
         )
 
@@ -991,7 +991,7 @@ async def test_fold_helper_dismisses_both_registries_without_focus_restore(
         )
         await pilot.pause(0.3)
         composer = screen.query_one("#console-native-composer")
-        screen.set_focus(composer)
+        composer.focus()
         await pilot.pause()
 
         transcript._fold_row_action_menus_for_pointer()
@@ -999,7 +999,7 @@ async def test_fold_helper_dismisses_both_registries_without_focus_restore(
 
         assert not screen.query(ConsoleConversationActionMenu)
         assert not screen.query(ConsoleWorkspaceActionMenu)
-        assert pilot.app.focused is composer, (
+        assert composer.draft_has_focus, (
             "fold restored opener focus instead of honouring the press"
         )
 

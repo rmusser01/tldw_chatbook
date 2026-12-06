@@ -905,7 +905,7 @@ async def test_poll_landing_yields_to_a_same_tick_focus_move():
         await pilot.pause()
         await pilot.pause()
 
-        assert screen.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
@@ -970,7 +970,7 @@ async def test_poll_landing_yields_to_a_one_tick_later_focus_move():
         await pilot.pause()
         await pilot.pause()
 
-        assert screen.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
@@ -1939,11 +1939,11 @@ async def test_fleet_section_sync_yields_to_a_focus_move_outside_the_rail():
         screen._sync_console_agent_section()
         # ...and in the recompose window the user clicks into the composer.
         composer = screen.query_one("#console-native-composer")
-        screen.set_focus(composer)
+        composer.focus()
         await pilot.pause()
         await pilot.pause()
 
-        assert screen.focused is composer, (
+        assert composer.draft_has_focus, (
             "the fleet sync fought the user for focus they had just moved"
         )
 

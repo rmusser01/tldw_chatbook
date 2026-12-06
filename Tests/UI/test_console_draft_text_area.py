@@ -33,20 +33,26 @@ def _reset_ascii_glyph_mode():
 def test_lazy_export_and_css_source_consolidation():
     """ConsoleDraftTextArea must load lazily from Widgets.Console without DEFAULT_CSS."""
     module_name = "tldw_chatbook.Widgets.Console.console_draft_text_area"
-    sys.modules.pop(module_name, None)
-
     import tldw_chatbook.Widgets.Console as console_widgets
 
-    assert "ConsoleDraftTextArea" in console_widgets.__all__
-    assert module_name not in sys.modules
+    prev_mod = sys.modules.pop(module_name, None)
+    prev_attr = console_widgets.__dict__.pop("ConsoleDraftTextArea", None)
+    try:
+        assert "ConsoleDraftTextArea" in console_widgets.__all__
+        assert module_name not in sys.modules
 
-    cls = console_widgets.ConsoleDraftTextArea
-    assert module_name in sys.modules
-    assert "DEFAULT_CSS" not in cls.__dict__
-    assert "CSS" not in cls.__dict__
+        cls = console_widgets.ConsoleDraftTextArea
+        assert module_name in sys.modules
+        assert "DEFAULT_CSS" not in cls.__dict__
+        assert "CSS" not in cls.__dict__
 
-    src = Path(inspect.getfile(cls)).read_text(encoding="utf-8")
-    assert "bright_black" not in src
+        src = Path(inspect.getfile(cls)).read_text(encoding="utf-8")
+        assert "bright_black" not in src
+    finally:
+        if prev_mod is not None:
+            sys.modules[module_name] = prev_mod
+        if prev_attr is not None:
+            setattr(console_widgets, "ConsoleDraftTextArea", prev_attr)
 
 
 def test_defaults_and_clean_bindings_exclude_textual_traps():

@@ -286,6 +286,82 @@ def snapshot_generated_boundaries_are_owned(
     )
 
 
+def history_entry_is_valid(
+    entry: object, *, structured_segment_cap: int = 512
+) -> bool:
+    """Validate one serialized undo/redo history snapshot defensively."""
+    if (
+        not isinstance(entry, _DraftHistorySnapshot)
+        or type(entry.text) is not str
+        or type(entry.cursor_index) is not int
+        or not 0 <= entry.cursor_index <= len(entry.text)
+    ):
+        return False
+    if entry.segments is None:
+        return True
+    if (
+        type(entry.segments) is not tuple
+        or len(entry.segments) > structured_segment_cap
+        or sum(len(seg.text) for seg in entry.segments) != len(entry.text)
+        or "".join(seg.text for seg in entry.segments) != entry.text
+    ):
+        return False
+    for seg in entry.segments:
+        if not isinstance(seg, ComposerDraftSegmentSnapshot):
+            return False
+        if (
+            not seg.text
+            or seg.origin not in _VALID_DRAFT_ORIGINS
+            or seg.collapse_state not in _VALID_COLLAPSE_STATES
+            or (seg.label is not None and not isinstance(seg.label, str))
+            or type(seg.generated_boundary) is not bool
+            or type(seg.paste_block) is not bool
+            or (seg.paste_block and seg.origin != "paste")
+        ):
+            return False
+        if seg.generated_boundary and (
+            seg.text != "\n"
+            or seg.origin != "literal"
+            or seg.collapse_state != "literal"
+            or seg.label is not None
+            or seg.paste_block
+        ):
+            return False
+    return snapshot_generated_boundaries_are_owned(entry.segments)
+
+
+def validate_transaction_checkpoint(
+    checkpoint: object,
+    *,
+    structured_segment_cap: int = 512,
+) -> None:
+    """Validate a captured rollback checkpoint before mutating draft state."""
+    if not isinstance(checkpoint, ComposerTransactionCheckpoint):
+        raise ComposerTransactionValidationError(
+            "Composer transaction checkpoint has an unsupported shape."
+        )
+    validate_snapshot_shape(checkpoint.draft)
+    if checkpoint.improvement_undo is not None:
+        validate_snapshot_shape(checkpoint.improvement_undo)
+    if (
+        type(checkpoint.undo_stack) is not tuple
+        or type(checkpoint.redo_stack) is not tuple
+        or type(checkpoint.coalescing_active) is not bool
+    ):
+        raise ComposerTransactionValidationError(
+            "Composer transaction checkpoint history is invalid."
+        )
+    if any(
+        not history_entry_is_valid(
+            entry, structured_segment_cap=structured_segment_cap
+        )
+        for entry in (*checkpoint.undo_stack, *checkpoint.redo_stack)
+    ):
+        raise ComposerTransactionValidationError(
+            "Composer transaction checkpoint history is invalid."
+        )
+
+
 def validate_snapshot_shape(snapshot: ComposerDraftSnapshot) -> None:
     """Validate a public snapshot and its deterministic fingerprint."""
     if not isinstance(snapshot, ComposerDraftSnapshot):
@@ -684,6 +760,9 @@ class _ImprovementUndoState:
     cursor_loc: tuple[int, int]
     paste_chips: tuple[PasteChip, ...]
     has_literal_paste: bool = False
+    literal_segment_spans: tuple[
+        tuple[int, int, DraftSegmentOrigin, str | None], ...
+    ] = ()
 
 
 def _clean_chip_label(
@@ -767,6 +846,9 @@ class ConsoleDraftController:
         self._paste_chips: list[PasteChip] = []
         self._removed_chip_undo: tuple[int, PasteChip] | None = None
         self._has_literal_paste: bool = False
+        self._literal_segment_spans: list[
+            tuple[int, int, DraftSegmentOrigin, str | None]
+        ] = []
         self._chip_seq: int = 0
         self._edit_serial: int = 0
         self._generation: int = secrets.randbits(63)
@@ -780,6 +862,8 @@ class ConsoleDraftController:
         self._stashed_live_draft: (
             tuple[str, tuple[int, int], tuple[PasteChip, ...], bool] | None
         ) = None
+        self._pending_cursor_canon: int | None = None
+        self._pending_after_edit_canon: int | None = None
 
     @property
     def text(self) -> str:
@@ -882,6 +966,7 @@ class ConsoleDraftController:
         paste_chips: Sequence[PasteChip] = (),
         raw_cli_prefix_typed: bool = False,
         clear_improvement_undo: bool = True,
+        preserve_edit_serial: bool = False,
     ) -> None:
         """Programmatically replace draft text and optional staged chips."""
         self._raw_cli_prefix_stage_one = False
@@ -905,27 +990,64 @@ class ConsoleDraftController:
         )
         self._removed_chip_undo = None
         self._has_literal_paste = False
+        self._literal_segment_spans = []
         if clear_improvement_undo:
             self._improvement_undo = None
         self._history_index = 0
         self._stashed_live_draft = None
-        self._edit_serial += 1
+        self._pending_after_edit_canon = None
+        if not preserve_edit_serial:
+            self._edit_serial += 1
         self._generation += 1
 
-    def _adjust_anchors_for_text_edit(self, prev_text: str, new_text: str) -> None:
+    def _adjust_anchors_for_text_edit(
+        self,
+        prev_text: str,
+        new_text: str,
+        *,
+        cursor_canon: int | None = None,
+    ) -> None:
         """Keep anchored PasteChips aligned across edits to ``self._text``."""
         if prev_text == new_text or not self._paste_chips:
             return
         edit_start, old_end, new_end = _diff_span(prev_text, new_text)
         delta = new_end - old_end
+        spans_by_id = (
+            {
+                chip.chip_id: (canon_start, canon_end)
+                for canon_start, canon_end, chip in self.chip_canonical_spans()
+            }
+            if cursor_canon is not None
+            else {}
+        )
         updated: list[PasteChip] = []
         for chip in self._paste_chips:
             if chip.insert_anchor is None:
-                updated.append(chip)
+                if (
+                    delta > 0
+                    and old_end == edit_start == len(prev_text)
+                    and cursor_canon is not None
+                    and chip.chip_id in spans_by_id
+                    and cursor_canon > spans_by_id[chip.chip_id][0]
+                ):
+                    updated.append(replace(chip, insert_anchor=edit_start))
+                else:
+                    updated.append(chip)
                 continue
             anchor = chip.insert_anchor
-            if anchor <= edit_start:
+            if anchor < edit_start:
                 new_anchor = anchor
+            elif anchor == edit_start:
+                if (
+                    delta > 0
+                    and old_end == edit_start
+                    and cursor_canon is not None
+                    and chip.chip_id in spans_by_id
+                    and cursor_canon <= spans_by_id[chip.chip_id][0]
+                ):
+                    new_anchor = anchor + delta
+                else:
+                    new_anchor = anchor
             elif anchor >= old_end:
                 new_anchor = anchor + delta
             else:
@@ -937,6 +1059,46 @@ class ConsoleDraftController:
                 else chip
             )
         self._paste_chips = updated
+
+    def _adjust_literal_spans_for_edit(
+        self,
+        edit_start: int,
+        old_end: int,
+        new_end: int,
+    ) -> None:
+        """Shift or split inline literal-paste spans across a buffer edit."""
+        if not self._literal_segment_spans:
+            return
+        delta = new_end - old_end
+        updated: list[tuple[int, int, DraftSegmentOrigin, str | None]] = []
+        for span_start, span_end, origin, label in self._literal_segment_spans:
+            if span_end <= edit_start:
+                updated.append((span_start, span_end, origin, label))
+            elif span_start >= old_end:
+                updated.append(
+                    (span_start + delta, span_end + delta, origin, label)
+                )
+            else:
+                if span_start < edit_start:
+                    updated.append((span_start, edit_start, origin, label))
+                if span_end > old_end:
+                    updated.append(
+                        (old_end + delta, span_end + delta, origin, label)
+                    )
+        self._literal_segment_spans = updated
+
+    def _record_literal_span(
+        self,
+        start: int,
+        end: int,
+        origin: DraftSegmentOrigin,
+        label: str | None = None,
+    ) -> None:
+        """Record a non-overlapping inline literal-paste/file span."""
+        if end <= start or origin == "literal":
+            return
+        self._literal_segment_spans.append((start, end, origin, label))
+        self._literal_segment_spans.sort(key=lambda item: (item[0], item[1]))
 
     @staticmethod
     def _edit_preserves_raw_prefix(
@@ -992,15 +1154,50 @@ class ConsoleDraftController:
 
         clamped_cursor = _clamp_cursor_loc(new_text, cursor_loc)
         new_cursor_offset = _cursor_loc_to_offset(new_text, clamped_cursor)
+        pending_canon = self._pending_cursor_canon
+        self._pending_cursor_canon = None
+        pre_canon_starts = (
+            {chip.chip_id: start for start, _end, chip in self.chip_canonical_spans()}
+            if (pending_canon is not None and self._paste_chips)
+            else None
+        )
 
-        self._adjust_anchors_for_text_edit(prev_text, new_text)
+        self._adjust_anchors_for_text_edit(
+            prev_text,
+            new_text,
+            cursor_canon=pending_canon,
+        )
+        if prev_text != new_text:
+            edit_start, old_end, new_end = _diff_span(prev_text, new_text)
+            self._adjust_literal_spans_for_edit(edit_start, old_end, new_end)
+            if from_paste and new_end > edit_start:
+                self._record_literal_span(edit_start, new_end, "paste", None)
         self._text = new_text
         self._cursor_loc = clamped_cursor
+        if pre_canon_starts is not None and pending_canon is not None and self._paste_chips:
+            new_len = len(new_text)
+            shift = sum(
+                len(chip.payload)
+                for chip in self._paste_chips
+                if (
+                    (anchor := self._resolved_chip_anchor(chip, new_len)) < new_cursor_offset
+                    or (
+                        anchor == new_cursor_offset
+                        and pre_canon_starts.get(chip.chip_id, pending_canon + 1)
+                        < pending_canon
+                    )
+                )
+            )
+            self._pending_after_edit_canon = new_cursor_offset + shift
+        else:
+            self._pending_after_edit_canon = None
         self._removed_chip_undo = None
         self._improvement_undo = None
         self._history_index = 0
         self._stashed_live_draft = None
-        if from_paste and new_text != prev_text:
+        if self._literal_segment_spans:
+            self._has_literal_paste = True
+        elif from_paste and new_text != prev_text:
             self._has_literal_paste = True
         self._edit_serial += 1
         self._generation += 1
@@ -1069,6 +1266,7 @@ class ConsoleDraftController:
         origin: Literal["paste", "file"] = "paste",
         label: str | None = None,
         insert_anchor: int | None = None,
+        insert_before_chip_id: str | None = None,
     ) -> PasteChip:
         """Stage a collapsed large paste or inline-file chip without touching raw trust."""
         self._raw_cli_prefix_stage_one = False
@@ -1087,7 +1285,22 @@ class ConsoleDraftController:
             insert_anchor=clamped_anchor,
             expanded=False,
         )
-        self._paste_chips.append(chip)
+        insert_idx = (
+            next(
+                (
+                    idx
+                    for idx, existing in enumerate(self._paste_chips)
+                    if existing.chip_id == insert_before_chip_id
+                ),
+                None,
+            )
+            if insert_before_chip_id is not None
+            else None
+        )
+        if insert_idx is not None:
+            self._paste_chips.insert(insert_idx, chip)
+        else:
+            self._paste_chips.append(chip)
         self._removed_chip_undo = None
         self._improvement_undo = None
         self._history_index = 0
@@ -1147,6 +1360,9 @@ class ConsoleDraftController:
             else:
                 updated_chips.append(remaining)
         self._paste_chips = updated_chips
+        self._adjust_literal_spans_for_edit(insert_pos, insert_pos, insert_pos + delta)
+        if chip.origin == "paste":
+            self._record_literal_span(insert_pos, insert_pos + delta, "paste", None)
         self._text = new_text
         self._cursor_loc = _offset_to_cursor_loc(new_text, insert_pos + delta)
         self._removed_chip_undo = None
@@ -1227,15 +1443,94 @@ class ConsoleDraftController:
         indexed.sort(key=lambda item: (item[0], item[1]))
         return [(anchor, chip) for anchor, _, chip in indexed]
 
+    def chip_canonical_spans(self) -> list[tuple[int, int, PasteChip]]:
+        """Return ``(canon_start, canon_end, chip)`` tuples in canonical text order."""
+        spans: list[tuple[int, int, PasteChip]] = []
+        pos = 0
+        buf_cursor = 0
+        for anchor, chip in self._ordered_chips():
+            if anchor > buf_cursor:
+                pos += anchor - buf_cursor
+                buf_cursor = anchor
+            end = pos + len(chip.payload)
+            spans.append((pos, end, chip))
+            pos = end
+        return spans
+
+    def build_stash_from_segments(
+        self,
+        segments: Sequence[_DraftSegment | ComposerDraftSegmentSnapshot],
+        *,
+        raw_cli_prefix_typed: bool = False,
+    ) -> ConsoleDraftStash:
+        """Build a ``ConsoleDraftStash`` from literal segments or snapshot segments."""
+        draft_segments = [
+            replace(seg)
+            if isinstance(seg, _DraftSegment)
+            else _DraftSegment(
+                text=seg.text,
+                origin=seg.origin,
+                collapse_state=seg.collapse_state,
+                label=seg.label,
+                generated_boundary=seg.generated_boundary,
+                paste_block=seg.paste_block,
+            )
+            for seg in segments
+        ]
+        text = "".join(seg.text for seg in draft_segments)
+        return ConsoleDraftStash(
+            segments=draft_segments,
+            text=text,
+            has_paste=any(seg.origin != "literal" for seg in draft_segments),
+            raw_cli_prefix_typed=raw_cli_prefix_typed,
+            edit_serial=self._edit_serial,
+            generation=self._generation,
+        )
+
+    def _emit_literal_slice(
+        self,
+        segments: list[_DraftSegment],
+        slice_start: int,
+        slice_end: int,
+    ) -> None:
+        """Append literal or inline-paste sub-segments covering ``[slice_start, slice_end)``."""
+        if slice_end <= slice_start:
+            return
+        if not self._literal_segment_spans:
+            segments.append(_DraftSegment(self._text[slice_start:slice_end]))
+            return
+        pos = slice_start
+        for span_start, span_end, origin, label in self._literal_segment_spans:
+            if span_end <= pos:
+                continue
+            if span_start >= slice_end:
+                break
+            if span_start > pos:
+                segments.append(_DraftSegment(self._text[pos:span_start]))
+            seg_start = max(pos, span_start)
+            seg_end = min(span_end, slice_end)
+            segments.append(
+                _DraftSegment(
+                    self._text[seg_start:seg_end],
+                    origin=origin,
+                    collapse_state="literal",
+                    label=label,
+                    paste_block=(origin == "paste"),
+                )
+            )
+            pos = seg_end
+            if pos >= slice_end:
+                break
+        if pos < slice_end:
+            segments.append(_DraftSegment(self._text[pos:slice_end]))
+
     def _assemble_segments(self) -> list[_DraftSegment]:
         """Assemble non-empty canonical segments from ``_text`` and ``_paste_chips``."""
         segments: list[_DraftSegment] = []
         cursor = 0
         for anchor, chip in self._ordered_chips():
             if anchor > cursor:
-                slice_text = self._text[cursor:anchor]
-                if slice_text:
-                    segments.append(_DraftSegment(slice_text))
+                self._emit_literal_slice(segments, cursor, anchor)
                 cursor = anchor
             if chip.payload:
                 seg_origin: DraftSegmentOrigin = (
@@ -1254,9 +1549,7 @@ class ConsoleDraftController:
                     )
                 )
         if cursor < len(self._text):
-            tail = self._text[cursor:]
-            if tail:
-                segments.append(_DraftSegment(tail))
+            self._emit_literal_slice(segments, cursor, len(self._text))
         return segments
 
     def canonical_text(self) -> str:
@@ -1290,10 +1583,13 @@ class ConsoleDraftController:
         self._raw_cli_prefix_stage_one = False
         if stash is None:
             return
+        rebuilt_spans: list[tuple[int, int, DraftSegmentOrigin, str | None]] = []
         if not stash.segments:
             rebuilt_text = stash.text
             rebuilt_chips: list[PasteChip] = []
             has_literal_paste = bool(stash.has_paste and stash.text)
+            if has_literal_paste:
+                rebuilt_spans.append((0, len(rebuilt_text), "paste", None))
         else:
             raw_entries: list[tuple[int, PasteChip] | None] = []
             text_parts: list[str] = []
@@ -1304,10 +1600,14 @@ class ConsoleDraftController:
                     "literal",
                     "expanded",
                 }:
+                    seg_start = text_len
                     text_parts.append(segment.text)
                     text_len += len(segment.text)
                     if segment.origin != "literal":
                         has_literal_paste = True
+                        rebuilt_spans.append(
+                            (seg_start, text_len, segment.origin, segment.label)
+                        )
                     raw_entries.append(None)
                 else:
                     chip_origin: Literal["paste", "file"] = (
@@ -1336,6 +1636,7 @@ class ConsoleDraftController:
 
         self._text = rebuilt_text
         self._paste_chips = rebuilt_chips
+        self._literal_segment_spans = rebuilt_spans
         self._cursor_loc = _offset_to_cursor_loc(rebuilt_text, len(rebuilt_text))
         non_empty_segments = [s for s in stash.segments if s.text]
         leading_is_literal_raw = (
@@ -1364,7 +1665,7 @@ class ConsoleDraftController:
         shift = sum(
             len(chip.payload)
             for anchor, chip in self._ordered_chips()
-            if anchor < buf_offset
+            if anchor <= buf_offset
         )
         return buf_offset + shift
 
@@ -1430,6 +1731,178 @@ class ConsoleDraftController:
             self._placeholder_secret, target, request_nonce=nonce
         )
 
+    def _assert_live_snapshot(
+        self,
+        snapshot: ComposerDraftSnapshot,
+        *,
+        current_selection: DraftSelection = None,
+    ) -> ComposerDraftSnapshot:
+        """Validate shape and assert ``snapshot`` still matches live controller state."""
+        validate_snapshot_shape(snapshot)
+        live = self.capture_improvement_snapshot(selection=current_selection)
+        if (
+            snapshot.edit_serial != live.edit_serial
+            or snapshot.generation != live.generation
+            or not hmac.compare_digest(snapshot.fingerprint, live.fingerprint)
+        ):
+            raise ComposerTransactionValidationError(
+                "Composer snapshot is stale and cannot be applied."
+            )
+        return live
+
+    def _apply_rebuilt_improvement(
+        self,
+        snapshot: ComposerDraftSnapshot,
+        rebuilt_segments: Sequence[_DraftSegment],
+    ) -> None:
+        """Apply pre-validated rebuilt segments while preserving protected file chips."""
+        prev_text = self._text
+        prev_cursor = self._cursor_loc
+        prev_chips = tuple(self._paste_chips)
+        prev_literal_paste = self._has_literal_paste
+        prev_literal_spans = tuple(self._literal_segment_spans)
+
+        file_chips = [
+            chip
+            for _, chip in self._ordered_chips()
+            if chip.origin == "file" and chip.payload
+        ]
+        file_idx = 0
+        text_parts: list[str] = []
+        staged_anchors: list[tuple[int, PasteChip]] = []
+        text_offset = 0
+        for segment in rebuilt_segments:
+            if segment.origin != "inline_file":
+                text_parts.append(segment.text)
+                text_offset += len(segment.text)
+            else:
+                if file_idx >= len(file_chips):
+                    raise ComposerTransactionValidationError(
+                        "Protected file chip state does not match snapshot."
+                    )
+                staged_anchors.append((text_offset, file_chips[file_idx]))
+                file_idx += 1
+        if file_idx != len(file_chips):
+            raise ComposerTransactionValidationError(
+                "Protected file chip state does not match snapshot."
+            )
+
+        new_text = "".join(text_parts)
+        new_chips = [
+            replace(
+                chip,
+                insert_anchor=None if anchor == len(new_text) else anchor,
+            )
+            for anchor, chip in staged_anchors
+        ]
+
+        self._raw_cli_prefix_stage_one = False
+        self._raw_cli_prefix_typed = False
+        self._text = new_text
+        self._paste_chips = new_chips
+        self._cursor_loc = _offset_to_cursor_loc(new_text, len(new_text))
+        self._removed_chip_undo = None
+        self._has_literal_paste = False
+        self._literal_segment_spans = []
+        self._history_index = 0
+        self._stashed_live_draft = None
+        self._edit_serial += 1
+        self._generation += 1
+        self._improvement_undo = _ImprovementUndoState(
+            snapshot=snapshot,
+            text=prev_text,
+            cursor_loc=prev_cursor,
+            paste_chips=prev_chips,
+            has_literal_paste=prev_literal_paste,
+            literal_segment_spans=prev_literal_spans,
+        )
+
+    def apply_snapshot_improvement(
+        self,
+        snapshot: ComposerDraftSnapshot,
+        rewritten_model_text: str,
+        *,
+        current_selection: DraftSelection = None,
+    ) -> ComposerDraftSnapshot | None:
+        """Validate ``snapshot`` + ``rewritten_model_text`` and apply if changed."""
+        self._assert_live_snapshot(snapshot, current_selection=current_selection)
+        rebuilt_segments, source_projection = validate_apply_parts(
+            self._placeholder_secret, snapshot, rewritten_model_text
+        )
+        if rewritten_model_text == source_projection:
+            return None
+        self._apply_rebuilt_improvement(snapshot, rebuilt_segments)
+        return snapshot
+
+    def replace_snapshot_as_paste(
+        self,
+        snapshot: ComposerDraftSnapshot,
+        text: str,
+        *,
+        current_selection: DraftSelection = None,
+        collapse_large_pastes_enabled: bool = True,
+    ) -> ComposerDraftSnapshot | None:
+        """Replace ``snapshot`` with replacement ``text`` using paste collapse rules."""
+        validate_snapshot_shape(snapshot)
+        if not isinstance(text, str):
+            raise ComposerTransactionValidationError(
+                "Prompt replacement text must be a string."
+            )
+        self._assert_live_snapshot(snapshot, current_selection=current_selection)
+        if not snapshot.segments and not text:
+            return None
+
+        prev_text = self._text
+        prev_cursor = self._cursor_loc
+        prev_chips = tuple(self._paste_chips)
+        prev_literal_paste = self._has_literal_paste
+        prev_literal_spans = tuple(self._literal_segment_spans)
+        should_collapse = (
+            bool(text)
+            and collapse_large_pastes_enabled
+            and len(text) > self.paste_collapse_threshold
+        )
+        self._raw_cli_prefix_stage_one = False
+        self._raw_cli_prefix_typed = False
+        if should_collapse:
+            chip = PasteChip(
+                chip_id=self._next_chip_id(),
+                label="Pasted text",
+                payload=text,
+                char_count=len(text),
+                line_count=text.count("\n") + 1,
+                origin="paste",
+                insert_anchor=0,
+                expanded=False,
+            )
+            self._text = ""
+            self._paste_chips = [chip]
+            self._cursor_loc = (0, 0)
+            self._has_literal_paste = False
+            self._literal_segment_spans = []
+        else:
+            self._text = text
+            self._paste_chips = []
+            self._cursor_loc = _offset_to_cursor_loc(text, len(text))
+            self._has_literal_paste = bool(text)
+            self._literal_segment_spans = (
+                [(0, len(text), "paste", None)] if text else []
+            )
+        self._removed_chip_undo = None
+        self._history_index = 0
+        self._stashed_live_draft = None
+        self._edit_serial += 1
+        self._generation += 1
+        self._improvement_undo = _ImprovementUndoState(
+            snapshot=snapshot,
+            text=prev_text,
+            cursor_loc=prev_cursor,
+            paste_chips=prev_chips,
+            has_literal_paste=prev_literal_paste,
+            literal_segment_spans=prev_literal_spans,
+        )
+        return snapshot
+
     def apply_improvement(
         self,
         *,
@@ -1438,18 +1911,10 @@ class ConsoleDraftController:
         improved_text: str,
     ) -> ComposerDraftSnapshot:
         """Validate snapshot, projection, and placeholders fail-closed, then apply."""
-        validate_snapshot_shape(expected_snapshot)
         validate_projection_shape(expected_projection)
-
-        live = self.capture_improvement_snapshot(selection=expected_snapshot.selection)
-        if (
-            expected_snapshot.edit_serial != live.edit_serial
-            or expected_snapshot.generation != live.generation
-            or not hmac.compare_digest(expected_snapshot.fingerprint, live.fingerprint)
-        ):
-            raise ComposerTransactionValidationError(
-                "Composer snapshot is stale and cannot be applied."
-            )
+        live = self._assert_live_snapshot(
+            expected_snapshot, current_selection=expected_snapshot.selection
+        )
 
         expected_proj_check = project_snapshot_with_secret(
             self._placeholder_secret,
@@ -1476,64 +1941,7 @@ class ConsoleDraftController:
         if improved_text == source_projection:
             return live
 
-        prev_text = self._text
-        prev_cursor = self._cursor_loc
-        prev_chips = tuple(self._paste_chips)
-        prev_literal_paste = self._has_literal_paste
-
-        file_chips = [
-            chip
-            for _, chip in self._ordered_chips()
-            if chip.origin == "file" and chip.payload
-        ]
-        file_idx = 0
-        text_parts: list[str] = []
-        staged_anchors: list[tuple[int, PasteChip]] = []
-        text_offset = 0
-        for segment in rebuilt_segments:
-            if segment.origin != "inline_file":
-                text_parts.append(segment.text)
-                text_offset += len(segment.text)
-            else:
-                if file_idx >= len(file_chips):
-                    raise ComposerTransactionValidationError(
-                        "Protected file chip state does not match snapshot."
-                    )
-                orig_chip = file_chips[file_idx]
-                file_idx += 1
-                staged_anchors.append((text_offset, orig_chip))
-        if file_idx != len(file_chips):
-            raise ComposerTransactionValidationError(
-                "Protected file chip state does not match snapshot."
-            )
-
-        new_text = "".join(text_parts)
-        new_chips = [
-            replace(
-                chip,
-                insert_anchor=None if anchor == len(new_text) else anchor,
-            )
-            for anchor, chip in staged_anchors
-        ]
-
-        self._raw_cli_prefix_stage_one = False
-        self._raw_cli_prefix_typed = False
-        self._text = new_text
-        self._paste_chips = new_chips
-        self._cursor_loc = _offset_to_cursor_loc(new_text, len(new_text))
-        self._removed_chip_undo = None
-        self._has_literal_paste = False
-        self._history_index = 0
-        self._stashed_live_draft = None
-        self._edit_serial += 1
-        self._generation += 1
-        self._improvement_undo = _ImprovementUndoState(
-            snapshot=expected_snapshot,
-            text=prev_text,
-            cursor_loc=prev_cursor,
-            paste_chips=prev_chips,
-            has_literal_paste=prev_literal_paste,
-        )
+        self._apply_rebuilt_improvement(expected_snapshot, rebuilt_segments)
         return self.capture_improvement_snapshot()
 
     def undo_improvement(self) -> ComposerDraftSnapshot | None:
@@ -1549,6 +1957,7 @@ class ConsoleDraftController:
         self._paste_chips = list(undo_state.paste_chips)
         self._removed_chip_undo = None
         self._has_literal_paste = undo_state.has_literal_paste
+        self._literal_segment_spans = list(undo_state.literal_segment_spans)
         self._history_index = 0
         self._stashed_live_draft = None
         self._edit_serial = undo_state.snapshot.edit_serial
@@ -1642,6 +2051,7 @@ class ConsoleDraftController:
             self._paste_chips = []
             self._removed_chip_undo = None
             self._has_literal_paste = False
+            self._literal_segment_spans = []
             self._improvement_undo = None
             self._raw_cli_prefix_stage_one = False
             self._raw_cli_prefix_typed = False
@@ -1670,6 +2080,7 @@ class ConsoleDraftController:
         self._history_index = new_index
         self._removed_chip_undo = None
         self._has_literal_paste = False
+        self._literal_segment_spans = []
         self._improvement_undo = None
         self._raw_cli_prefix_stage_one = False
         self._raw_cli_prefix_typed = False
@@ -1741,3 +2152,249 @@ class ConsoleDraftController:
     def deck_tray_paste_chips(self) -> tuple[PasteChipProjection, ...]:
         """Return Deck Tray projections for all currently staged paste/file chips."""
         return tuple(chip.to_deck_tray_projection() for chip in self._paste_chips)
+
+    def _buffer_offset_for_canonical(self, canon_offset: int) -> tuple[int, int]:
+        """Map canonical offset -> ``(clamped_buffer_offset, snapped_canonical_offset)``."""
+        buf_cursor = 0
+        canon_cursor = 0
+        for anchor, chip in self._ordered_chips():
+            if anchor > buf_cursor:
+                seg_len = anchor - buf_cursor
+                if canon_offset <= canon_cursor + seg_len:
+                    delta = max(0, canon_offset - canon_cursor)
+                    return (buf_cursor + delta, canon_cursor + delta)
+                canon_cursor += seg_len
+                buf_cursor = anchor
+            chip_len = len(chip.payload)
+            if canon_offset < canon_cursor + chip_len:
+                if (canon_offset - canon_cursor) * 2 < chip_len:
+                    return (anchor, canon_cursor)
+                return (anchor, canon_cursor + chip_len)
+            canon_cursor += chip_len
+            if canon_offset == canon_cursor:
+                return (anchor, canon_cursor)
+        tail_delta = max(
+            0, min(canon_offset - canon_cursor, len(self._text) - buf_cursor)
+        )
+        return (buf_cursor + tail_delta, canon_cursor + tail_delta)
+
+    def commit_captured_prefix(self, stash: ConsoleDraftStash) -> bool:
+        """Consume only the exact captured prefix revision after admission."""
+        current = self.canonical_text()
+        if (
+            self._generation != stash.generation
+            or not current.startswith(stash.text)
+            or (current == stash.text and self._edit_serial != stash.edit_serial)
+        ):
+            return False
+        remaining = len(stash.text)
+        kept: list[_DraftSegment] = []
+        for segment in self._assemble_segments():
+            if remaining >= len(segment.text):
+                remaining -= len(segment.text)
+                continue
+            if remaining:
+                kept.append(replace(segment, text=segment.text[remaining:]))
+                remaining = 0
+            else:
+                kept.append(replace(segment))
+        if remaining:
+            return False
+        self.spend_captured_draft(stash)
+        self.restore_stash(self.build_stash_from_segments(kept))
+        return True
+
+    def prepend_stashed_segments(self, stash: ConsoleDraftStash) -> None:
+        """Prepend a rejected send's stash ahead of any newly authored segments."""
+        existing_text = self.canonical_text()
+        existing_segments = self._assemble_segments()
+        restore_raw_trust = (
+            stash.raw_cli_prefix_typed
+            and not existing_text
+            and all(seg.collapse_state == "literal" for seg in stash.segments)
+        )
+        combined = [replace(seg) for seg in stash.segments] + existing_segments
+        combined_text = "".join(seg.text for seg in combined)
+        self.restore_stash(
+            self.build_stash_from_segments(
+                combined,
+                raw_cli_prefix_typed=restore_raw_trust
+                and combined_text.startswith("! "),
+            )
+        )
+
+    def apply_literal_insert(
+        self,
+        text: str,
+        buf_offset: int,
+        *,
+        cursor_canon: int,
+        mark_literal_paste: bool = False,
+    ) -> int | None:
+        """Splice literal text while preserving chip boundary cursor side."""
+        pre_canon_starts = (
+            {c.chip_id: start for start, _end, c in self.chip_canonical_spans()}
+            if self._paste_chips
+            else None
+        )
+        new_text = self._text[:buf_offset] + text + self._text[buf_offset:]
+        self._adjust_anchors_for_text_edit(
+            self._text, new_text, cursor_canon=cursor_canon
+        )
+        self._adjust_literal_spans_for_edit(
+            buf_offset, buf_offset, buf_offset + len(text)
+        )
+        self._text = new_text
+        new_buf_offset = buf_offset + len(text)
+        self._cursor_loc = _offset_to_cursor_loc(new_text, new_buf_offset)
+        if mark_literal_paste:
+            self._has_literal_paste = True
+            self._record_literal_span(buf_offset, new_buf_offset, "paste", None)
+        if pre_canon_starts is not None and self._paste_chips:
+            new_len = len(new_text)
+            shift = sum(
+                len(chip.payload)
+                for chip in self._paste_chips
+                if (
+                    (anchor := self._resolved_chip_anchor(chip, new_len)) < new_buf_offset
+                    or (
+                        anchor == new_buf_offset
+                        and pre_canon_starts.get(chip.chip_id, cursor_canon + 1)
+                        < cursor_canon
+                    )
+                )
+            )
+            return new_buf_offset + shift
+        return None
+
+    def delete_selected_range(
+        self, start_loc: tuple[int, int], end_loc: tuple[int, int]
+    ) -> int:
+        """Delete an editor selection span from controller state and return start offset."""
+        s_loc, e_loc = sorted((start_loc, end_loc))
+        start_off = _cursor_loc_to_offset(self._text, s_loc)
+        end_off = _cursor_loc_to_offset(self._text, e_loc)
+        new_text = self._text[:start_off] + self._text[end_off:]
+        self._adjust_anchors_for_text_edit(self._text, new_text)
+        self._adjust_literal_spans_for_edit(start_off, end_off, start_off)
+        self._text = new_text
+        self._cursor_loc = _offset_to_cursor_loc(new_text, start_off)
+        return start_off
+
+    def word_left_span(self, canon_cursor: int) -> tuple[int, int] | None:
+        """Return ``(start, end)`` canonical deletion span for ``Ctrl+W``, or ``None``."""
+        if canon_cursor <= 0:
+            return None
+        full = self.canonical_text()
+        chip_ranges = [(s, e) for s, e, _ in self.chip_canonical_spans()]
+
+        def inside_chip(idx: int) -> bool:
+            return any(s <= idx < e for s, e in chip_ranges)
+
+        start = canon_cursor
+        while start > 0 and full[start - 1].isspace() and not inside_chip(start - 1):
+            start -= 1
+        if start > 0 and inside_chip(start - 1):
+            start = min(s for s, e in chip_ranges if s <= start - 1 < e)
+        else:
+            while (
+                start > 0
+                and not full[start - 1].isspace()
+                and not inside_chip(start - 1)
+            ):
+                start -= 1
+        if start == canon_cursor:
+            return None
+        return (start, canon_cursor)
+
+    def delete_canonical_span(self, start: int, end: int) -> int:
+        """Delete ``[start, end)`` across segments and return snapped cursor offset."""
+        if start >= end:
+            return start
+        pos = 0
+        new_segments: list[_DraftSegment] = []
+        for seg in self._assemble_segments():
+            seg_start = pos
+            seg_end = pos + len(seg.text)
+            pos = seg_end
+            if seg_end <= start or seg_start >= end:
+                new_segments.append(seg)
+                continue
+            if seg.collapse_state == "collapsed":
+                continue
+            kept = (
+                seg.text[: max(0, start - seg_start)]
+                + seg.text[max(0, end - seg_start) :]
+            )
+            if kept:
+                new_segments.append(replace(seg, text=kept, generated_boundary=False))
+        self.restore_stash(self.build_stash_from_segments(new_segments))
+        buf_off, snapped = self._buffer_offset_for_canonical(start)
+        self._cursor_loc = _offset_to_cursor_loc(self._text, buf_off)
+        return snapped
+
+    def make_history_snapshot(
+        self,
+        cursor_canon: int,
+        *,
+        recollapse_threshold: int,
+        structured_segment_cap: int,
+    ) -> _DraftHistorySnapshot:
+        """Serialize current draft + bounded structured segments for undo/redo."""
+        snap = self.capture_improvement_snapshot()
+        text = "".join(seg.text for seg in snap.segments)
+        cursor_idx = max(0, min(cursor_canon, len(text)))
+        segments = None
+        if (
+            len(text) <= recollapse_threshold
+            and len(snap.segments) <= structured_segment_cap
+        ):
+            segments = snap.segments
+        return _DraftHistorySnapshot(
+            text=text,
+            cursor_index=cursor_idx,
+            segments=segments,
+        )
+
+    def apply_history_snapshot_state(
+        self,
+        snapshot: _DraftHistorySnapshot,
+        *,
+        recollapse_threshold: int,
+        structured_segment_cap: int,
+    ) -> int:
+        """Restore ``snapshot`` into controller state and return canonical caret offset."""
+        self._raw_cli_prefix_stage_one = False
+        self._raw_cli_prefix_typed = False
+        self._removed_chip_undo = None
+        text_length = len(snapshot.text)
+        raw_cursor = max(0, min(snapshot.cursor_index, text_length))
+
+        if snapshot.segments is not None and history_entry_is_valid(
+            snapshot, structured_segment_cap=structured_segment_cap
+        ):
+            self.restore_stash(self.build_stash_from_segments(snapshot.segments))
+            buf_off, snapped = self._buffer_offset_for_canonical(raw_cursor)
+            self._cursor_loc = _offset_to_cursor_loc(self._text, buf_off)
+            return snapped
+        if not snapshot.text:
+            self.load_text("", preserve_edit_serial=True)
+            return 0
+        if text_length > recollapse_threshold:
+            chip = PasteChip(
+                chip_id=self._next_chip_id(),
+                label="Pasted text",
+                payload=snapshot.text,
+                char_count=text_length,
+                line_count=snapshot.text.count("\n") + 1,
+                origin="paste",
+                insert_anchor=0,
+                expanded=False,
+            )
+            self.load_text(
+                "", cursor_loc=(0, 0), paste_chips=[chip], preserve_edit_serial=True
+            )
+            return 0 if raw_cursor * 2 < text_length else text_length
+        cursor_loc = _offset_to_cursor_loc(snapshot.text, raw_cursor)
+        self.load_text(snapshot.text, cursor_loc=cursor_loc, preserve_edit_serial=True)
+        return raw_cursor

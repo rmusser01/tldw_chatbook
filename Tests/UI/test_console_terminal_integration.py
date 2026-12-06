@@ -501,7 +501,7 @@ async def test_terminal_rail_focus_capture_release_tab_and_return(
         await _wait_for_selector(console, pilot, "#console-native-transcript")
         # TASK-33622.8 AC#3: the return lands in the composer, not the transcript.
         composer = console.query_one("#console-native-composer")
-        await _wait_until(pilot, lambda: pilot.app.focused is composer)
+        await _wait_until(pilot, lambda: composer.draft_has_focus)
         assert console._terminal.is_open is False
 
     manager.finalize_shutdown()
@@ -574,7 +574,7 @@ async def test_unarmed_terminal_replaces_only_center_and_return_restores_transcr
         assert console._terminal.is_open is False
         # TASK-33622.8 AC#3: the return lands in the composer.
         await _wait_until(
-            pilot, lambda: pilot.app.focused is surrounding["composer"]
+            pilot, lambda: surrounding["composer"].draft_has_focus
         )
         assert isinstance(
             console.query_one("#console-main-column"), ConsoleTranscriptRegion
@@ -837,7 +837,7 @@ async def test_terminal_round_trip_restores_tabs_transcript_and_composer_focus()
             lambda: _session_tab_labels(console) == labels_before
             and _rendered_message_ids(console) == ids_before
             and restored.scroll_y == 2
-            and pilot.app.focused is composer,
+            and composer.draft_has_focus,
             detail=lambda: (
                 _session_tab_labels(console),
                 len(_rendered_message_ids(console)),
@@ -1265,7 +1265,7 @@ async def test_unsent_draft_survives_a_terminal_round_trip(tmp_path: Path) -> No
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer")
         composer.focus()
-        await _wait_until(pilot, lambda: pilot.app.focused is composer)
+        await _wait_until(pilot, lambda: composer.draft_has_focus)
         await pilot.press("h", "e", "l", "l", "o")
         await _wait_until(pilot, lambda: _composer_draft(console) == "hello")
 
@@ -1285,7 +1285,7 @@ async def test_unsent_draft_survives_a_terminal_round_trip(tmp_path: Path) -> No
         )
         await _wait_until(
             pilot,
-            lambda: pilot.app.focused is composer,
+            lambda: composer.draft_has_focus,
             detail=lambda: pilot.app.focused,
         )
         await pilot.press("!")

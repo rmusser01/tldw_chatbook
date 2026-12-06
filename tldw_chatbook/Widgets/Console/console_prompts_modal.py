@@ -755,7 +755,10 @@ class ConsolePromptsModal(
                 composer = screen.query_one("#console-native-composer")
             except NoMatches:
                 continue
-            composer.can_focus = True
+            if hasattr(composer, "set_draft_focusable"):
+                composer.set_draft_focusable(True)
+            else:
+                composer.can_focus = True
             composer.focus()
             return
 

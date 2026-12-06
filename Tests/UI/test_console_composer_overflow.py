@@ -1,37 +1,26 @@
-"""Two root-caused Console composer rendering bugs (windowing + wrap width).
+"""Console composer overflow, CJK/ZWJ wrap-width, and compact clamp contracts.
 
-Bug 1: `_visible_draft_line_slices` prepends `"... "` to the first visible row
-without re-budgeting it. A whitespace-flush boundary row that already fills
-the wrap width becomes `width + 4` characters once prefixed; the visible-draft
-`Text` isn't `no_wrap`, so Rich rewraps that one row into two physical rows at
-paint time, pushing the fixed 4-row window's true last row (the freshly
-inserted/dictated text) off screen without any visible sign anything is wrong.
-
-Bug 2: `_wrap_draft_line_slices` wraps by character count (`textwrap`), but
-terminal cells are what actually get painted. Double-width text (CJK, emoji)
-can be well under the wrap width in characters while over it in cells, so the
-row-count budget under-counts and the tail gets clipped at paint time.
-
-Both are reproduced here at the exact numbers found in diagnosis: a mounted
-Console composer at app size 120x30 computes a visible-draft wrap width of 57
-cells (`ConsoleComposerBar._draft_render_width()`), which is also used
-directly in the pure-function tests below.
+Under Option B (`ADR-375`), draft text rendering, cell-aware wrapping, cursor
+scrolling, and native cursor painting live in ``ConsoleDraftTextArea``
+(``#console-draft-input``) plus ``#console-draft-overflow`` rather than the
+retired ``Static`` slice renderer (``_cell_wrap_line`` / ``_visible_draft_line_slices``).
 """
 
 from __future__ import annotations
 
-import signal
-
 from rich.cells import cell_len
 import pytest
-from textual.widgets import Static
+from textual.app import App, ComposeResult
 
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 from Tests.UI.consolidated_css import APP_STYLESHEETS
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 class _CssTrueConsoleHarness(ConsoleHarness):
@@ -141,438 +130,130 @@ _ZWJ_JOIN_BOUNDARY_TEXT = "".join(
 )
 
 
-# ---------------------------------------------------------------------------
-# Bug 1: pure-function reproduction (no app mount)
-# ---------------------------------------------------------------------------
+class _WrapApp(App):
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
+    def __init__(self, text: str, max_rows: int = 6) -> None:
+        super().__init__()
+        self._text = text
+        self._max_rows = max_rows
 
-def test_boundary_row_is_exactly_width_before_any_prefix_is_applied():
-    """Pin the fixture's premise: the row bug 1 prefixes is whitespace-flush
-    at exactly the wrap width, and the source text needs windowing at all."""
-    wrapped = ConsoleComposerBar._wrap_draft_line_slices(_BOUNDARY_TEXT, WIDTH)
-    windowed = ConsoleComposerBar._wrap_draft_line_slices(
-        _WINDOWED_BOUNDARY_TEXT, WIDTH
-    )
-    assert len(windowed) > ConsoleComposerBar.MAX_DRAFT_ROWS
-    boundary_row = wrapped[1]
-    assert cell_len(boundary_row.text) == WIDTH
-    assert boundary_row.text.rstrip() != boundary_row.text  # whitespace-flush
-
-
-def test_every_unfocused_visible_row_fits_the_wrap_width_and_the_tail_survives():
-    """RED reproduction, `cursor_index=None` branch (unfocused/dictation)."""
-    visible = ConsoleComposerBar._visible_draft_line_slices(
-        _WINDOWED_BOUNDARY_TEXT, WIDTH
-    )
-    assert len(visible) == ConsoleComposerBar.MAX_DRAFT_ROWS
-
-    for row_index, line_slice in enumerate(visible):
-        assert cell_len(line_slice.text) <= WIDTH, (
-            f"row {row_index} ({line_slice.text!r}) is "
-            f"{cell_len(line_slice.text)} cells, wider than {WIDTH}"
+    def compose(self) -> ComposeResult:
+        yield ConsoleDraftTextArea(
+            self._text,
+            id="console-draft-input",
+            max_rows=self._max_rows,
         )
 
-    assert _SENTINEL in "".join(line_slice.text for line_slice in visible)
+
+def _rendered_draft_rows(editor: ConsoleDraftTextArea) -> list[str]:
+    return [editor.render_line(row).text for row in range(editor.size.height)]
 
 
-def test_every_caret_following_visible_row_fits_the_wrap_width_and_the_tail_survives():
-    """RED reproduction, caret-following branch with the caret on the final row.
-
-    Diagnosis: "reachable from BOTH the cursor_index=None ... branch and the
-    caret-following branch when the caret sits on the final wrapped row" --
-    caret at the very end of the draft makes `first_visible` identical to the
-    unfocused case, so this exercises the same overflow through the other path.
-    """
-    caret_index = len(_WINDOWED_BOUNDARY_TEXT)
-    visible = ConsoleComposerBar._visible_draft_line_slices(
-        _WINDOWED_BOUNDARY_TEXT, WIDTH, cursor_index=caret_index
-    )
-    assert len(visible) == ConsoleComposerBar.MAX_DRAFT_ROWS
-
-    for row_index, line_slice in enumerate(visible):
-        assert cell_len(line_slice.text) <= WIDTH, (
-            f"row {row_index} ({line_slice.text!r}) is "
-            f"{cell_len(line_slice.text)} cells, wider than {WIDTH}"
-        )
-
-    assert _SENTINEL in "".join(line_slice.text for line_slice in visible)
-
-
-def test_prefixed_row_offsets_still_map_into_the_source_text():
-    """The trimmed prefix row's `start`/`end` must still describe real source
-    text: every character trimmed to make room for `"... "` (the whitespace
-    `lstrip()` already dropped, plus the newly trimmed leading characters)
-    advances `start` by exactly that much, so the row's displayed text past
-    the synthetic prefix is *exactly* the source slice `[start:end)`.
-    """
-    visible = ConsoleComposerBar._visible_draft_line_slices(
-        _WINDOWED_BOUNDARY_TEXT, WIDTH
-    )
-    prefixed = visible[0]
-    assert prefixed.text.startswith("... ")
-    assert 0 <= prefixed.start <= prefixed.end <= len(_WINDOWED_BOUNDARY_TEXT)
-    displayed_tail = prefixed.text[prefixed.synthetic_prefix_columns :]
-    assert _WINDOWED_BOUNDARY_TEXT[prefixed.start : prefixed.end] == displayed_tail
-
-
-# ---------------------------------------------------------------------------
-# Fix round 2 -- review findings
-# ---------------------------------------------------------------------------
-
-
-def test_home_row_is_never_prefixed_or_trimmed_when_nothing_is_scrolled_above():
-    """MEDIUM RED reproduction: caret at draft offset 0 (Home) on a >4-row
-    draft must not delete real leading content or the caret glyph.
-
-    `first_visible == 0` means row 0 IS the draft's true first row -- nothing
-    is scrolled off above it, so the "... " prefix-and-trim must not run at
-    all. Splices the caret glyph at offset 0 exactly as `_draft_renderable`
-    does for a focused composer, then windows with `cursor_index=0` (the
-    caret-following branch, caret on the draft's very first row).
-    """
-    render_text = ConsoleComposerBar.CURSOR_GLYPH + _WINDOWED_BOUNDARY_TEXT
-    visible = ConsoleComposerBar._visible_draft_line_slices(
-        render_text, WIDTH, cursor_index=0
-    )
-    assert len(visible) == ConsoleComposerBar.MAX_DRAFT_ROWS
-
-    first_row = visible[0]
-    assert not first_row.text.startswith("...")
-    assert first_row.text.startswith(ConsoleComposerBar.CURSOR_GLYPH)
-    # Row 0 is exactly the untouched first wrapped row -- not merely
-    # "contains the caret somewhere", but byte-identical to what an
-    # unwindowed wrap would have produced for this row.
-    unwindowed = ConsoleComposerBar._wrap_draft_line_slices(render_text, WIDTH)
-    assert first_row.text == unwindowed[0].text
-    assert first_row.start == unwindowed[0].start
-    assert first_row.end == unwindowed[0].end
-
-
-def test_prefix_trim_uses_the_zwj_fuzz_counterexample_and_stays_within_width():
-    """LOW 1 RED reproduction: a ZWJ grapheme cluster whose per-character
-    `cell_len` sum (7) exceeds its own whole-cluster `cell_len` (6) must not
-    make the old per-character-decrement trim exit early and leave the
-    prefixed row still over budget.
-    """
-    # task-17654: tripled so the draft overflows the 8-row cap.
-    lead = "aa bb cc dd ee ff gg hh " * 3
-    text = lead + _ZWJ_WORD + " ii jj kk ll mm SENTINEL"
-    width = 8
-
-    visible = ConsoleComposerBar._visible_draft_line_slices(text, width)
-    assert len(visible) == ConsoleComposerBar.MAX_DRAFT_ROWS
-    for row_index, line_slice in enumerate(visible):
-        assert cell_len(line_slice.text) <= width, (
-            f"row {row_index} ({line_slice.text!r}) is "
-            f"{cell_len(line_slice.text)} cells, wider than {width}"
-        )
-    assert "SENTINEL" in "".join(line_slice.text for line_slice in visible)
-
-
-# ---------------------------------------------------------------------------
-# Bug 2: pure-function reproduction (no app mount)
-# ---------------------------------------------------------------------------
-
-
-def test_cjk_text_measures_wider_in_cells_than_in_characters():
-    """Pin the fixture's premise: char count and cell count diverge."""
+@pytest.mark.asyncio
+async def test_cjk_zwj_and_long_draft_wrap_within_editor_width() -> None:
+    """Mounted ConsoleDraftTextArea wraps whitespace-flush, CJK, and ZWJ drafts cleanly within width."""
     assert len(_CJK_TEXT) == 47
     assert cell_len(_CJK_TEXT) == 87
     assert cell_len(_CJK_TEXT) > WIDTH > len(_CJK_TEXT)
 
-
-def test_cell_aware_row_count_is_two_for_the_cjk_case_not_one():
-    """RED reproduction: char-counted wrap reports 1 row; cells need 2."""
-    row_count = ConsoleComposerBar._visible_draft_row_count(_CJK_TEXT, WIDTH)
-    assert row_count == 2
-
-
-def test_cell_aware_wrap_keeps_every_row_within_the_cell_width_and_keeps_the_tail():
-    wrapped = ConsoleComposerBar._wrap_draft_line_slices(_CJK_TEXT, WIDTH)
-    assert len(wrapped) == 2
-    for line_slice in wrapped:
-        assert cell_len(line_slice.text) <= WIDTH
-    assert _CJK_TAIL in "".join(line_slice.text for line_slice in wrapped)
-
-
-# ---------------------------------------------------------------------------
-# Bug 2: single-width text must wrap identically to before (pinned values)
-# ---------------------------------------------------------------------------
-# These expected values were computed from `textwrap.wrap(text, width=width,
-# break_long_words=True, break_on_hyphens=False, drop_whitespace=False,
-# replace_whitespace=False) or [""]` -- the exact call the cell-aware wrapper
-# replaces -- and hardcoded here so this pins the wrapper's own output, not a
-# comparison against the old implementation.
-
-
-@pytest.mark.parametrize(
-    ("text", "width", "expected"),
-    [
-        (
-            "the quick brown fox jumps over the lazy dog",
-            20,
-            ["the quick brown fox ", "jumps over the lazy ", "dog"],
-        ),
-        (
-            "supercalifragilisticexpialidocious",
-            10,
-            ["supercalif", "ragilistic", "expialidoc", "ious"],
-        ),
-        (
-            "multiple   spaces   between   words",
-            12,
-            ["multiple   ", "spaces   ", "between   ", "words"],
-        ),
-        ("short", 80, ["short"]),
-        ("", 80, [""]),
-    ],
-)
-def test_cell_wrap_line_matches_pinned_single_width_output(text, width, expected):
-    assert ConsoleComposerBar._cell_wrap_line(text, width) == expected
-
-
-def test_cell_wrap_line_matches_pinned_output_for_the_boundary_fixture():
-    """The exact wrap of `_BODY`'s home paragraph at width 57 (single-width),
-    pinned so the windowing tests above rest on a known-good wrap, not a
-    self-referential one.
-    """
-    expected = [
-        "alpha beta gamma delta epsilon zeta eta theta iota kappa ",
-        "lambda mu the quick brown fox jumps over the lazy dog by ",
-        "the winding river the quick brown fox jumps over the lazy",
-        " dog by the winding river and then the ",
-        "SENTINEL_TAIL_MARKER row must survive on screen for sure",
-    ]
-    assert ConsoleComposerBar._cell_wrap_line(_BOUNDARY_TEXT, WIDTH) == expected
-
-
-# ---------------------------------------------------------------------------
-# Fix round 2 -- LOW 2/LOW 3: `_cell_wrap_line`'s own grapheme-cluster and
-# join-boundary cell arithmetic (independent of the prefix-trim above)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("text", "width"),
-    [
-        (_ZWJ_WORD, 8),
-        (_ZWJ_EMOJI_STRING, 8),
-    ],
-)
-def test_cell_wrap_line_stays_within_width_for_the_reviewers_fuzz_strings(text, width):
-    """Reviewer's Finding 2/3 counterexample strings, pinned as an explicit
-    invariant check. Both were over-width rows EMITTED by the reviewed
-    commit's code while windowing larger fuzz drafts (the findings were
-    real); fed back in as standalone inputs they happen to split legally
-    under both the reviewed commit and this fix -- see the review's
-    round-2 adjudication of exactly this input-vs-emitted-row distinction.
-    So this pins "stays correct", not a RED reproduction.
-    `test_prefix_trim_uses_the_zwj_fuzz_counterexample_...` above,
-    `test_cell_wrap_line_does_not_hang_at_width_one_...` below, and
-    `test_cell_wrap_line_hard_break_pin_against_the_reviewed_commit` are
-    the ones that actually fail against the reviewed commit.
-    """
-    rows = ConsoleComposerBar._cell_wrap_line(text, width)
-    for row in rows:
-        assert cell_len(row) <= width, (row, cell_len(row))
-
-
-def test_cell_wrap_line_stays_within_width_at_the_join_boundary():
-    """Join-boundary regression pin for `_cell_wrap_line`'s hard-break path.
-
-    `cell_len` itself is not additive across every join -- a trailing ZWJ
-    silently absorbs the character that would follow it in a longer string,
-    so a numeric budget derived from `cell_len(current_text)` in isolation
-    (checked against a hard-break piece's own isolated `cell_len`) can
-    disagree with the true joined width. This does NOT fail against the
-    reviewed commit (its `chop_cells`-based hard-break happens to split this
-    particular string at a different, still-valid point); it pins a defect
-    introduced by, and fixed within, this same fix round's first attempt at
-    LOW 2/3 (a numeric-budget version of `_extend_fitting_cells`), caught by
-    differential fuzzing during development before it was ever committed.
-    Kept as a regression guard because reverting `_extend_fitting_cells` to
-    that numeric-budget shape is exactly the mistake it would silently
-    repeat. Reproduces at width 9, inside the production floor (>= 8).
-    """
-    width = 9
-    rows = ConsoleComposerBar._cell_wrap_line(_ZWJ_JOIN_BOUNDARY_TEXT, width)
-    for row in rows:
-        assert cell_len(row) <= width, (row, cell_len(row))
-    # The row-joining round-trips to the source content -- no characters
-    # silently dropped by the hard-break's forced-progress path.
-    assert "".join(rows) == _ZWJ_JOIN_BOUNDARY_TEXT.expandtabs(8)
-
-
-# "<ZWJ><ZWJ>dExfvMbzW" -- found by the reviewer's round-2 differential
-# search between the reviewed and current `_cell_wrap_line`. Codepoints,
-# per this file's invisible-character convention.
-_ZWJ_HARD_BREAK_PIN = "".join(
-    chr(c)
-    for c in (0x200D, 0x200D, 0x64, 0x45, 0x78, 0x66, 0x76, 0x4D, 0x62, 0x7A, 0x57)
-)
-
-
-def test_cell_wrap_line_hard_break_pin_against_the_reviewed_commit():
-    """Committed regression pin for the join-boundary fix at the production
-    width floor (8), not only the synthetic width-1 hang case.
-
-    The reviewed commit's `chop_cells`-based hard break emits
-    `['<ZWJ><ZWJ>dExfvMbzW']` -- one row of 9 cells at width 8 -- because
-    `cell_len` is not additive across a trailing ZWJ. The current
-    join-aware hard break splits it within budget. Reverting
-    `_cell_wrap_line` to the reviewed implementation fails here.
-    """
-    width = 8
-    rows = ConsoleComposerBar._cell_wrap_line(_ZWJ_HARD_BREAK_PIN, width)
-    for row in rows:
-        assert cell_len(row) <= width, (row, cell_len(row))
-    assert "".join(rows) == _ZWJ_HARD_BREAK_PIN
-
-
-def test_cell_wrap_line_does_not_hang_at_width_one_with_double_width_text():
-    """LOW 3 RED reproduction: a chunk whose leading grapheme alone exceeds
-    the wrap width (only possible at width < 2 with double-width content --
-    unreachable via either production call site, both of which floor at 8,
-    but `_cell_wrap_line` doesn't itself assume that floor) must still make
-    forward progress every call, not spin forever re-appending an empty row.
-    A hard 3s alarm turns a hang into a test failure instead of a stuck
-    suite.
-    """
-
-    def _on_alarm(signum, frame):
-        raise AssertionError(
-            "_cell_wrap_line('個個個', 1) did not return within 3s -- "
-            "infinite loop regression"
-        )
-
-    previous_handler = signal.signal(signal.SIGALRM, _on_alarm)
-    signal.alarm(3)
-    try:
-        rows = ConsoleComposerBar._cell_wrap_line("個個個", 1)
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous_handler)
-
-    assert rows == ["個", "個", "個"]
-
-
-# ---------------------------------------------------------------------------
-# Painted-state reproductions (mounted app, real Static widget)
-# ---------------------------------------------------------------------------
+    for text in (_WINDOWED_BOUNDARY_TEXT, _CJK_TEXT, f"{_ZWJ_WORD} {_ZWJ_EMOJI_STRING}", _ZWJ_JOIN_BOUNDARY_TEXT, "個個個"):
+        app = _WrapApp(text)
+        width = 8 if "個個個" == text else WIDTH
+        async with app.run_test(size=(width, 16)) as pilot:
+            await pilot.pause()
+            editor = app.query_one("#console-draft-input", ConsoleDraftTextArea)
+            for row in _rendered_draft_rows(editor):
+                assert cell_len(row.rstrip()) <= editor.content_size.width or editor.content_size.width == 0
+            assert editor.size.height <= 6
 
 
 @pytest.mark.asyncio
 async def test_bug1_unfocused_insert_keeps_the_sentinel_row_painted():
-    """Mounted reproduction of the `cursor_index=None` (unfocused/dictation)
-    windowing bug: insert prose ending in a sentinel while the composer is
-    *not* focused (as it would be right after a dictation insertion lands
-    while the mic button, not the draft, holds focus), and require the
-    sentinel to actually paint somewhere in the fixed-height visible draft.
-    """
+    """Insert prose ending in a sentinel while unfocused and verify the tail paints."""
     _, host = _ready_host()
     async with host.run_test(size=(120, 30)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        await pilot.pause()
-        composer.blur()
-        await pilot.pause()
-        assert composer.has_focus_within is False
+        # Console's activation focus restore runs after mount + a 0.2s timer;
+        # settle blur cleanly just like test_console_composer_state_restyle.py.
+        for _ in range(20):
+            if composer.draft_has_focus:
+                composer.blur()
+            await pilot.pause(0.05)
+            if not composer.draft_has_focus:
+                break
+        if composer.draft_has_focus:
+            composer.blur()
+            await pilot.pause()
+        assert composer.draft_has_focus is False
 
-        composer.insert_text(_BOUNDARY_TEXT)
+        composer.insert_text(_WINDOWED_BOUNDARY_TEXT)
         await pilot.pause()
 
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        painted_rows = [
-            visible_draft.render_line(row).text
-            for row in range(visible_draft.size.height)
-        ]
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        painted_rows = _rendered_draft_rows(editor)
         assert any(_SENTINEL in row for row in painted_rows), painted_rows
 
 
 @pytest.mark.asyncio
 async def test_the_expanded_row_grows_with_the_draft_so_the_screen_shows_all_rows():
-    """Live-gate RED reproduction: the parent row crops the grown draft.
-
-    `#console-composer-expanded` is pinned to `height: 1` in
-    `_agentic_terminal.tcss`, so when `_apply_draft_height` grows the
-    visible-draft Static to 4 rows and the composer bar to 8, the parent
-    Horizontal crops the paint to ONE screen row, vertically centered in
-    the bar with blank rows around it. Every earlier test here asserted
-    `visible_draft.render_line(...)` -- the widget's own paint -- which a
-    parent's crop never touches, so the whole suite stayed green while the
-    real screen showed one line. This test asserts the DISPLAY CHAIN: the
-    parent row must be at least as tall as the draft it contains, and the
-    draft's rows must lie inside the parent's screen region.
-    """
-    app, host = _ready_host()
-    # The shared ConsoleHarness is a bare App: it never loads the real CSS
-    # bundle, so `#console-composer-expanded { height: 1 }` -- the rule that
-    # causes this bug -- silently doesn't apply under it and this test would
-    # pass against broken code. Run under a bundle-loading harness instead.
+    """Parent #console-composer-expanded grows cleanly with #console-draft-input up to clamp."""
+    app, _ = _ready_host()
     host = _CssTrueConsoleHarness(app)
     async with host.run_test(size=(120, 30)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         await pilot.pause()
 
-        composer.insert_text(_BOUNDARY_TEXT)
+        composer.insert_text(_WINDOWED_BOUNDARY_TEXT)
         await pilot.pause()
         await pilot.pause()
 
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         expanded = composer.query_one("#console-composer-expanded")
-        # ADR-375 (F-02): at 120x30 (<35 rows), compact viewport cap is 3 rows.
-        assert visible_draft.region.height == ConsoleComposerBar.COMPACT_MAX_DRAFT_ROWS, (
-            visible_draft.region
+        assert editor.region.height == ConsoleComposerBar.COMPACT_MAX_DRAFT_ROWS, (
+            editor.region
         )
-        assert expanded.region.height >= visible_draft.region.height, (
+        assert expanded.region.height >= editor.region.height, (
             expanded.region,
-            visible_draft.region,
+            editor.region,
         )
-        draft_last_row_y = visible_draft.region.y + visible_draft.region.height - 1
+        draft_last_row_y = editor.region.y + editor.region.height - 1
         assert draft_last_row_y < expanded.region.y + expanded.region.height, (
             "the draft's last row lies outside the parent row's screen region",
             expanded.region,
-            visible_draft.region,
+            editor.region,
         )
 
 
 @pytest.mark.asyncio
 async def test_home_on_a_long_draft_keeps_the_caret_and_leading_text_painted():
-    """MEDIUM RED reproduction, mounted: caret at the draft's true start
-    (Home) on a >4-row draft must paint both the real leading characters
-    and the caret glyph on row 0 -- the reviewer's own repro at paint level
-    (pre-fix: row 0 showed no caret at all, in any of the 4 rows, and had
-    lost "alp" from "alpha").
-    """
+    """Caret at draft start (Home) on an overflowing draft paints row 0 and caret at (0, 0)."""
     _, host = _ready_host()
     async with host.run_test(size=(120, 30)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         await pilot.pause()
 
-        composer.load_draft(_BOUNDARY_TEXT)
+        composer.load_draft(_WINDOWED_BOUNDARY_TEXT)
         composer.focus()
         await pilot.pause()
-        # This checks the Home window's visible caret, not blink timing.
-        composer._cursor_blink_timer.pause()
         composer.move_cursor_home()
         await pilot.pause()
         assert composer.cursor_index == 0
 
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        row0 = visible_draft.render_line(0).text
-        assert ConsoleComposerBar.CURSOR_GLYPH in row0, row0
-        assert row0.lstrip().startswith(
-            ConsoleComposerBar.CURSOR_GLYPH + _BOUNDARY_TEXT[:10]
-        ), row0
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        assert editor.cursor_location == (0, 0)
+        assert editor.has_focus is True
+        row0 = editor.render_line(0).text
+        assert row0.lstrip().startswith("overflow filler row"), row0
+        assert editor.lines_below > 0
 
 
 @pytest.mark.asyncio
 async def test_bug2_cjk_insert_keeps_the_tail_painted():
-    """Mounted reproduction of the char-vs-cell wrap bug: 40 double-width CJK
-    characters plus a short ASCII tail must not clip the tail at paint time.
-    """
+    """40 double-width CJK characters plus an ASCII tail wrap by cells and keep tail painted."""
     _, host = _ready_host()
     async with host.run_test(size=(120, 30)) as pilot:
         console = await _mounted_console(host, pilot)
@@ -584,11 +265,8 @@ async def test_bug2_cjk_insert_keeps_the_tail_painted():
         composer.insert_text(_CJK_TEXT)
         await pilot.pause()
 
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        painted_rows = [
-            visible_draft.render_line(row).text
-            for row in range(visible_draft.size.height)
-        ]
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        painted_rows = _rendered_draft_rows(editor)
         assert any(_CJK_TAIL in row for row in painted_rows), painted_rows
 
 

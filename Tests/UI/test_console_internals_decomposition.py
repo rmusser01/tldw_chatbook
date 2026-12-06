@@ -64,6 +64,7 @@ from tldw_chatbook.Widgets.Console import (
     ConsoleSetupModal,
     ConsoleStagedContextTray,
 )
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 from tldw_chatbook.Widgets.Console.console_status_chips import ConsoleStatusChips
 from tldw_chatbook.Widgets.Console.console_library_search_modal import (
     ConsoleLibrarySearchModal,
@@ -123,34 +124,28 @@ def _assert_visible(plain: str, expected: str) -> None:
     assert "\n".join(lines + rows) == expected
 
 
-def _without_trailing_cursor(text: str) -> str:
-    """Strip a blinking-cursor placeholder from rendered composer text.
+def _editor_rendered_plain(composer: ConsoleComposerBar) -> str:
+    editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+    rows = min(editor.total_visual_lines, max(1, editor.size.height or 1))
+    return "\n".join(editor.render_line(r).text.rstrip() for r in range(rows))
 
-    The composer draft is often focused by default in these harnesses, so a
-    solid caret (``ConsoleComposerBar.CURSOR_GLYPH``) may be present in the
-    rendered text: trailing when there is draft content, or leading (ahead of
-    the dim placeholder copy) when the draft is empty. While focused, the
-    hidden half of the blink cycle reserves that same single display cell
-    with a plain space instead of the glyph (see
-    ``ConsoleComposerBar._draft_renderable``), so a test can race the real
-    blink timer under load; strip that placeholder form too. Draft-content
-    assertions should stay agnostic to that focus/blink state. An unfocused
-    composer also shows its "Esc to type" cue (TASK-33622.3), ahead of the
-    placeholder or after a draft; strip that too.
-    """
+
+async def _wait_composer_attach_settled(console, pilot) -> None:
+    await _wait_for_selector(console, pilot, "#console-native-composer")
+    deadline = time.monotonic() + 10.0
+    while (
+        not getattr(console, "_console_attach_reconciled", False)
+        or getattr(console, "_console_attach_resume_in_progress", False)
+    ):
+        assert time.monotonic() < deadline, "Console attach/resume never settled"
+        await pilot.pause(0.05)
+    await pilot.pause(0.05)
+
+
+def _without_trailing_cursor(text: str) -> str:
+    """Strip focus cue formatting from rendered ConsoleDraftTextArea text."""
     cue = ConsoleComposerBar.FOCUS_CUE
     text = text.removeprefix(f"{cue} · ").removesuffix(f" · {cue}")
-    glyph = ConsoleComposerBar.CURSOR_GLYPH
-    if text.startswith(glyph):
-        return text[len(glyph) :]
-    if text.endswith(glyph):
-        return text[: -len(glyph)]
-    if text.startswith(" ") and text[1:].startswith(
-        ConsoleComposerBar.DRAFT_PLACEHOLDER
-    ):
-        return text[1:]
-    if text.endswith(" "):
-        return text[:-1]
     return text
 
 
@@ -484,6 +479,7 @@ async def test_console_gate15_keeps_existing_chat_send_control_reachable():
         assert not list(console.query("#console-control-save-chatbook"))
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_native_composer_spans_below_workbench_with_single_input_surface():
     app = _build_test_app()
@@ -495,8 +491,9 @@ async def test_console_native_composer_spans_below_workbench_with_single_input_s
 
         workbench = console.query_one("#console-workspace-grid")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        command_input = composer.query_one("#console-command-input", Input)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        assert list(composer.query("#console-command-input")) == []
+        assert list(composer.query("#console-command-visible-text")) == []
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         send_button = composer.query_one("#console-send-message", Button)
         stop_button = composer.query_one("#console-stop-generation", Button)
         mic_button = composer.query_one("#console-dictation", Button)
@@ -510,16 +507,15 @@ async def test_console_native_composer_spans_below_workbench_with_single_input_s
         assert composer.region.width == workbench.region.width
         assert composer.region.y > workbench.region.y
         assert composer.region.y + composer.region.height <= console.size.height
-        assert command_input.display is False
-        assert visible_draft.region.width > 20
+        assert editor.region.width > 20
         # task-17651 / ADR-375 (F-02): dense-form composer — zero chrome rows, 1-6 total.
         assert 1 <= composer.region.height <= 6
-        assert visible_draft.region.height == 1
+        assert editor.region.height == 1
         composer.load_draft("visible composer text")
         await pilot.pause(0.1)
         assert composer.draft_text() == "visible composer text"
-        assert "visible composer text" in visible_draft.renderable.plain
-        assert "visible composer text" in _visible_text(composer)
+        assert editor.text == "visible composer text"
+        assert "visible composer text" in _editor_rendered_plain(composer)
         for action_button in (
             send_button,
             stop_button,
@@ -549,6 +545,7 @@ async def test_console_native_composer_spans_below_workbench_with_single_input_s
         assert legacy_inputs == []
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_native_composer_receives_typing_on_open():
     app = _build_test_app()
@@ -560,18 +557,18 @@ async def test_console_native_composer_receives_typing_on_open():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        command_input = composer.query_one("#console-command-input", Input)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        assert list(composer.query("#console-command-input")) == []
 
-        assert command_input.display is False
         await pilot.press("v", "i", "s", "i", "b", "l", "e")
         await pilot.pause(0.1)
 
         assert composer.draft_text() == "visible"
-        assert "visible" in visible_draft.renderable.plain
-        assert "visible" in _visible_text(composer)
+        assert editor.text == "visible"
+        assert "visible" in _editor_rendered_plain(composer)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_composer_marks_focus_state():
     app = _build_test_app()
@@ -583,13 +580,14 @@ async def test_console_composer_marks_focus_state():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         transcript = console.query_one("#console-native-transcript")
 
-        visible_draft.focus()
+        editor.focus()
         await pilot.pause(0.1)
 
         assert composer.has_focus_within
+        assert composer.draft_has_focus
         assert composer.has_class("console-composer-focused")
 
         transcript.can_focus = True
@@ -597,6 +595,7 @@ async def test_console_composer_marks_focus_state():
         await pilot.pause(0.1)
 
         assert not composer.has_focus_within
+        assert not composer.draft_has_focus
         assert not composer.has_class("console-composer-focused")
 
 
@@ -625,6 +624,7 @@ async def test_console_composer_marks_has_draft_state():
         assert composer.has_class("console-composer-has-draft")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_composer_shows_cursor_when_focused():
     app = _build_test_app()
@@ -636,16 +636,18 @@ async def test_console_composer_shows_cursor_when_focused():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
         composer.focus()
         await pilot.pause(0.1)
 
         assert composer.has_focus_within
-        assert ConsoleComposerBar.CURSOR_GLYPH in visible_draft.renderable.plain
-        assert ConsoleComposerBar.DRAFT_PLACEHOLDER in visible_draft.renderable.plain
+        assert composer.draft_has_focus
+        assert editor.has_focus
+        assert ConsoleComposerBar.DRAFT_PLACEHOLDER in _editor_rendered_plain(composer)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_composer_hides_cursor_when_blurred():
     app = _build_test_app()
@@ -657,28 +659,43 @@ async def test_console_composer_hides_cursor_when_blurred():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         transcript = console.query_one("#console-native-transcript")
 
         composer.focus()
         await pilot.pause(0.1)
-        assert ConsoleComposerBar.CURSOR_GLYPH in visible_draft.renderable.plain
+        assert editor.has_focus
 
         transcript.can_focus = True
         transcript.focus()
         await pilot.pause(0.1)
 
         assert not composer.has_focus_within
+        assert not composer.draft_has_focus
         assert not composer.has_class("console-composer-focused")
-        assert ConsoleComposerBar.CURSOR_GLYPH not in visible_draft.renderable.plain
+        assert not editor.has_focus
         assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
+            _without_trailing_cursor(_editor_rendered_plain(composer))
             == ConsoleComposerBar.DRAFT_PLACEHOLDER
         )
 
 
+def test_console_composer_retired_static_blink_and_visible_text_absent():
+    for retired in (
+        "_draft_renderable",
+        "_cursor_blink_timer",
+        "_toggle_cursor_blink",
+        "_draft_render_width",
+        "PASTE_TOKEN_STYLE",
+        "CURSOR_GLYPH",
+    ):
+        assert not hasattr(ConsoleComposerBar, retired)
+
+
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_cursor_blink_toggles():
+async def test_console_composer_text_area_row_count_matches_wrap_width():
+    """Verify ConsoleDraftTextArea wraps precisely beyond wrap_width without jitter."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -688,80 +705,21 @@ async def test_console_composer_cursor_blink_toggles():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
         composer.focus()
-        # De-flake (2026-07-17): same hazard as the wrap-width test below —
-        # focus auto-resumes the real 0.53s blink interval; pause it so the
-        # manual toggles below own every phase flip.
-        composer._cursor_blink_timer.pause()
-        await pilot.pause(0.1)
-        assert ConsoleComposerBar.CURSOR_GLYPH in visible_draft.renderable.plain
-
-        composer._toggle_cursor_blink()
-        assert ConsoleComposerBar.CURSOR_GLYPH not in visible_draft.renderable.plain
-
-        composer._toggle_cursor_blink()
-        assert ConsoleComposerBar.CURSOR_GLYPH in visible_draft.renderable.plain
-
-
-@pytest.mark.asyncio
-async def test_console_composer_cursor_blink_keeps_row_count_stable_at_wrap_width():
-    """Verify a blink tick never changes the composer's rendered row count.
-
-    When the last wrapped draft line lands exactly at the wrap width, the
-    caret glyph used to be appended only after wrapping, so it silently
-    overflowed onto an extra visual row only while visible: the hidden
-    blink phase rendered one row fewer, clipping/jittering the composer.
-    """
-    app = _build_test_app()
-    _configure_native_ready_console(app)
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-
-        composer.focus()
-        await pilot.pause(0.1)
-        # De-flake (2026-07-17): focus auto-resumes the REAL 0.53s blink
-        # interval timer; on a loaded machine the pilot pauses below can
-        # cross a real tick, which fires an extra toggle and desyncs the
-        # manual _toggle_cursor_blink() phase assertions. Pause the timer so
-        # this test owns every toggle and is clock-independent.
-        composer._cursor_blink_timer.pause()
-
-        # TASK-2154.6: the empty composer's "Send disabled: type a message"
-        # reason strip borrows cells from the 1fr draft -- measure the wrap
-        # width only with a draft present (strip hidden) so the fixture and
-        # the painted window share one width.
         composer.load_draft("probe")
         await pilot.pause()
-        width = composer._draft_render_width()
+        width = composer.draft_viewport_width()
         composer.load_draft("a" * width)
         await pilot.pause(0.1)
+        assert editor.total_visual_lines == 1
+        assert editor.region.height == 1
 
-        # load_draft/focus paths re-sync blink state; make sure the caret is
-        # in its VISIBLE phase and the timer is still ours before asserting.
-        if ConsoleComposerBar.CURSOR_GLYPH not in visible_draft.renderable.plain:
-            composer._toggle_cursor_blink()
-        composer._cursor_blink_timer.pause()
-
-        height_visible = composer.styles.height
-        assert ConsoleComposerBar.CURSOR_GLYPH in visible_draft.renderable.plain
-        rows_visible = _wrapped_plain_lines(visible_draft.renderable, width)
-
-        composer._toggle_cursor_blink()
-        height_hidden = composer.styles.height
-        assert ConsoleComposerBar.CURSOR_GLYPH not in visible_draft.renderable.plain
-        rows_hidden = _wrapped_plain_lines(visible_draft.renderable, width)
-
-        assert height_visible == height_hidden
-        assert len(rows_visible) == len(rows_hidden)
-        assert len(rows_visible) == 2
+        composer.load_draft("a" * (width + 1))
+        await pilot.pause(0.1)
+        assert editor.total_visual_lines == 2
+        assert editor.region.height == 2
 
 
 @pytest.mark.asyncio
@@ -866,17 +824,20 @@ async def test_console_composer_save_chatbook_left_this_row_for_the_menu():
         assert composer.query_one("#console-composer-menu", Button)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_empty_setup_blocked_state_shows_reason():
+async def test_console_composer_empty_setup_blocked_state_shows_reason(monkeypatch):
     app = _build_test_app()
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _wait_composer_attach_settled(console, pilot)
+        monkeypatch.setattr(
+            console, "_sync_console_composer_action_state", lambda *args, **kwargs: None
+        )
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
         recovery = composer.query_one("#console-composer-recovery", Static)
         disabled_reason = composer.query_one("#console-send-disabled-reason", Static)
         send_button = composer.query_one("#console-send-message", Button)
@@ -894,7 +855,7 @@ async def test_console_composer_empty_setup_blocked_state_shows_reason():
         await pilot.pause(0.1)
 
         assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
+            _without_trailing_cursor(_editor_rendered_plain(composer))
             == ConsoleComposerBar.DRAFT_PLACEHOLDER
         )
         assert recovery.styles.display == "none"
@@ -913,7 +874,7 @@ async def test_console_composer_empty_setup_blocked_state_shows_reason():
         await pilot.pause(0.1)
 
         assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
+            _without_trailing_cursor(_editor_rendered_plain(composer))
             == "draft despite missing setup"
         )
         # A typed draft does not lift a setup block.
@@ -922,17 +883,20 @@ async def test_console_composer_empty_setup_blocked_state_shows_reason():
         assert send_button.tooltip == "Choose a model in Chat settings before sending."
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_active_run_blocker_keeps_generic_placeholder():
+async def test_console_composer_active_run_blocker_keeps_generic_placeholder(monkeypatch):
     app = _build_test_app()
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _wait_composer_attach_settled(console, pilot)
+        monkeypatch.setattr(
+            console, "_sync_console_composer_action_state", lambda *args, **kwargs: None
+        )
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
         send_button = composer.query_one("#console-send-message", Button)
 
         composer.sync_action_state(
@@ -944,9 +908,10 @@ async def test_console_composer_active_run_blocker_keeps_generic_placeholder():
         )
         await pilot.pause(0.1)
 
-        assert "Setup required" not in visible_draft.renderable.plain
+        rendered = _editor_rendered_plain(composer)
+        assert "Setup required" not in rendered
         assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
+            _without_trailing_cursor(rendered)
             == ConsoleComposerBar.DRAFT_PLACEHOLDER
         )
         assert (
@@ -955,6 +920,7 @@ async def test_console_composer_active_run_blocker_keeps_generic_placeholder():
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_composer_actions_remain_visible_inside_composer_bounds():
     app = _build_test_app()
@@ -967,14 +933,14 @@ async def test_console_composer_actions_remain_visible_inside_composer_bounds():
         await pilot.pause(0.1)
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         actions = composer.query_one("#console-composer-actions")
         send_button = composer.query_one("#console-send-message", Button)
         stop_button = composer.query_one("#console-stop-generation", Button)
         mic_button = composer.query_one("#console-dictation", Button)
 
         composer_right = composer.region.x + composer.region.width
-        assert actions.region.x > visible_draft.region.x
+        assert actions.region.x > editor.region.x
         assert actions.region.x + actions.region.width <= composer_right
         for button in (
             send_button,
@@ -1088,6 +1054,7 @@ async def test_console_stop_button_tooltip_scopes_to_this_tab():
         assert list(console.query("#console-collapsed-stop-generation")) == []
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_native_composer_auto_expands_for_long_drafts():
     app = _build_test_app()
@@ -1098,24 +1065,25 @@ async def test_console_native_composer_auto_expands_for_long_drafts():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         long_draft = "long composer qa " * 20
 
         composer.load_draft(long_draft)
         await pilot.pause(0.2)
 
-        visible_plain = visible_draft.renderable.plain
+        visible_plain = _editor_rendered_plain(composer)
         assert composer.draft_text() == long_draft
         # task-17651 / ADR-375 (F-02): growth is draft rows alone (no chrome), capped at 6.
         assert composer.region.height > 1
         assert composer.region.height <= 6
-        assert visible_draft.region.height > 1
-        assert visible_draft.region.height <= 6
+        assert editor.region.height > 1
+        assert editor.region.height <= 6
         assert "\n" in visible_plain
         assert "Pasted text |" not in visible_plain
         assert "long composer qa" in visible_plain
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_large_paste_collapses_visible_token_but_preserves_payload():
     app = _build_test_app()
@@ -1124,72 +1092,37 @@ async def test_console_large_paste_collapses_visible_token_but_preserves_payload
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _wait_composer_attach_settled(console, pilot)
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        command_input = composer.query_one("#console-command-input", Input)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         pasted_text = "pasted composer qa " * 80
-        expected_token = f"Pasted text | {len(pasted_text)} characters | Ctrl+E expand"
 
         console.on_paste(Paste(pasted_text))
         await pilot.pause(0.2)
 
-        visible_plain = visible_draft.renderable.plain
-        assert composer.draft_text() == pasted_text
-        assert command_input.value == pasted_text
+        assert composer.draft_text() == pasted_text.replace("\r\n", "\n")
+        assert editor.text == ""
         assert composer.region.height <= 6
-        assert visible_draft.region.height <= 6
-        assert expected_token in visible_plain
-        assert pasted_text not in visible_plain
-        assert len(visible_plain) < len(pasted_text)
-        assert isinstance(visible_draft.renderable, Text)
-        _assert_single_style_span(
-            visible_draft.renderable,
-            style=ConsoleComposerBar.PASTE_TOKEN_STYLE,
-            expected_text=expected_token,
-        )
+        assert editor.region.height <= 6
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert chips[0].char_count == len(pasted_text)
+        tray = console.query_one("#console-deck-tray")
+        assert tray.display is True
+        assert f"{len(pasted_text)} chars" in _visible_text(tray)
 
 
-def test_console_paste_token_style_span_survives_literal_ellipsis_prefix():
-    pasted_text = "x" * 51
-    expected_token = f"Pasted text | {len(pasted_text)} characters | Ctrl+E expand"
-    display_text = f"... {expected_token}"
+def test_console_paste_chip_label_sanitizes_control_chars_and_preserves_payload():
+    pasted_text = "... \x1b[31mbefore\r\n" + ("x" * 60)
+    composer = ConsoleComposerBar()
+    composer.insert_pasted_text(pasted_text)
 
-    renderable = ConsoleComposerBar._draft_renderable(
-        display_text,
-        width=200,
-        style_ranges=[(4, len(display_text), ConsoleComposerBar.PASTE_TOKEN_STYLE)],
-    )
-
-    assert renderable.plain == display_text
-    _assert_single_style_span(
-        renderable,
-        style=ConsoleComposerBar.PASTE_TOKEN_STYLE,
-        expected_text=expected_token,
-    )
-
-
-def test_console_paste_token_style_span_survives_crlf_before_token():
-    pasted_text = "x" * 51
-    expected_token = f"Pasted text | {len(pasted_text)} characters | Ctrl+E expand"
-    display_text = f"before\r\n{expected_token}"
-    token_start = display_text.index(expected_token)
-
-    renderable = ConsoleComposerBar._draft_renderable(
-        display_text,
-        width=200,
-        style_ranges=[
-            (token_start, len(display_text), ConsoleComposerBar.PASTE_TOKEN_STYLE)
-        ],
-    )
-
-    assert renderable.plain == f"before\n{expected_token}"
-    _assert_single_style_span(
-        renderable,
-        style=ConsoleComposerBar.PASTE_TOKEN_STYLE,
-        expected_text=expected_token,
-    )
+    chips = composer.deck_tray_paste_chips()
+    assert len(chips) == 1
+    assert "\x1b" not in chips[0].label
+    assert "\n" not in chips[0].label
+    assert composer.draft_text() == pasted_text.replace("\r\n", "\n")
 
 
 def test_console_typing_and_small_paste_render_contiguously_with_explicit_origins():
@@ -1200,10 +1133,10 @@ def test_console_typing_and_small_paste_render_contiguously_with_explicit_origin
     composer.insert_pasted_text("small paste")
 
     assert composer.draft_text() == "absmall paste"
-    assert composer._display_draft_text() == "absmall paste"
+    assert composer.deck_tray_paste_chips() == ()
     assert [
         (segment.text, segment.origin, segment.collapse_state)
-        for segment in composer._segments
+        for segment in composer.capture_draft_snapshot().segments
     ] == [
         ("ab", "literal", "literal"),
         ("small paste", "paste", "literal"),
@@ -1212,11 +1145,13 @@ def test_console_typing_and_small_paste_render_contiguously_with_explicit_origin
 
 
 def test_console_composer_empty_placeholder_is_task_oriented():
-    renderable = ConsoleComposerBar._draft_renderable("")
+    assert (
+        ConsoleComposerBar.DRAFT_PLACEHOLDER
+        == "Ask, / commands, ! shell, or Ctrl+J newline…"
+    )
 
-    assert renderable.plain == "Ask, / commands, ! shell, or Ctrl+J newline…"
 
-
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_paste_under_threshold_remains_literal():
     app = _build_test_app()
@@ -1227,19 +1162,19 @@ async def test_console_paste_under_threshold_remains_literal():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         pasted_text = "x" * ConsoleComposerBar.PASTE_COLLAPSE_THRESHOLD
 
         composer.insert_pasted_text(pasted_text)
         await pilot.pause(0.1)
 
-        visible_plain = visible_draft.renderable.plain
-        assert composer.draft_text() == pasted_text
-        assert composer._display_draft_text() == pasted_text
-        _assert_visible_literal_projection(visible_plain, pasted_text)
-        assert "Pasted text |" not in visible_plain
+        assert composer.draft_text() == pasted_text.replace("\r\n", "\n")
+        assert editor.text == pasted_text
+        assert composer.deck_tray_paste_chips() == ()
+        _assert_visible_literal_projection(_editor_rendered_plain(composer), pasted_text)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_paste_threshold_can_be_configured_from_app_config():
     app = _build_test_app()
@@ -1254,16 +1189,17 @@ async def test_console_paste_threshold_can_be_configured_from_app_config():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
         under_custom_threshold = "x" * 60
         composer.insert_pasted_text(under_custom_threshold)
         await pilot.pause(0.1)
 
         assert composer.draft_text() == under_custom_threshold
-        assert composer._display_draft_text() == under_custom_threshold
+        assert editor.text == under_custom_threshold
+        assert composer.deck_tray_paste_chips() == ()
         _assert_visible_literal_projection(
-            visible_draft.renderable.plain,
+            _editor_rendered_plain(composer),
             under_custom_threshold,
         )
 
@@ -1273,13 +1209,13 @@ async def test_console_paste_threshold_can_be_configured_from_app_config():
         await pilot.pause(0.1)
 
         assert composer.draft_text() == over_custom_threshold
-        # The chip names its key now, so it can soft-wrap (TASK-37870).
-        _assert_visible(
-            visible_draft.renderable.plain,
-            "Pasted text | 81 characters | Ctrl+E expand",
-        )
+        assert editor.text == ""
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert chips[0].char_count == 81
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("collapse_setting", [False, "false"])
 @pytest.mark.asyncio
 async def test_console_large_paste_collapse_can_be_disabled_from_config(
@@ -1295,20 +1231,22 @@ async def test_console_large_paste_collapse_can_be_disabled_from_config(
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         pasted_text = "literal paste chunk " * 10
         assert len(pasted_text) > ConsoleComposerBar.PASTE_COLLAPSE_THRESHOLD
 
+        composer.focus()
         composer.insert_pasted_text(pasted_text)
         await pilot.pause(0.1)
 
-        visible_plain = visible_draft.renderable.plain
-        assert composer.draft_text() == pasted_text
-        assert composer._display_draft_text() == pasted_text
-        assert "Pasted text |" not in visible_plain
-        _assert_visible_literal_projection(visible_plain, pasted_text)
+        assert composer.draft_text() == pasted_text.replace("\r\n", "\n")
+        assert editor.text == pasted_text
+        assert composer.deck_tray_paste_chips() == ()
+        rendered = _without_trailing_cursor(_editor_rendered_plain(composer))
+        assert " ".join(rendered.split()) == " ".join(pasted_text.split())
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_clear_draft_keeps_canonical_payload_empty():
     app = _build_test_app()
@@ -1320,7 +1258,6 @@ async def test_console_clear_draft_keeps_canonical_payload_empty():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
         pasted_text = "clear me " * 20
 
         composer.insert_pasted_text(pasted_text)
@@ -1328,13 +1265,15 @@ async def test_console_clear_draft_keeps_canonical_payload_empty():
         await pilot.pause(0.1)
 
         assert composer.draft_text() == ""
+        assert composer.deck_tray_paste_chips() == ()
         assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
+            _without_trailing_cursor(_editor_rendered_plain(composer))
             == ConsoleComposerBar.DRAFT_PLACEHOLDER
         )
-        assert pasted_text not in visible_draft.renderable.plain
+        assert pasted_text not in _editor_rendered_plain(composer)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_collapsed_paste_backspace_deletes_whole_chunk():
     app = _build_test_app()
@@ -1346,7 +1285,6 @@ async def test_console_collapsed_paste_backspace_deletes_whole_chunk():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
         prefix = "literal prefix "
         pasted_text = "delete after paste " * 10
 
@@ -1355,22 +1293,16 @@ async def test_console_collapsed_paste_backspace_deletes_whole_chunk():
         composer.delete_left()
         await pilot.pause(0.1)
 
-        visible_plain = visible_draft.renderable.plain
         assert composer.draft_text() == prefix
-        assert _without_trailing_cursor(visible_plain) == prefix
+        assert composer.deck_tray_paste_chips() == ()
+        assert _without_trailing_cursor(_editor_rendered_plain(composer)) == prefix.rstrip()
         assert pasted_text not in composer.draft_text()
-        assert "Pasted text |" not in visible_plain
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_collapsed_paste_delete_key_deletes_whole_chunk():
-    """Forward Delete removes the paste token right of the caret as a unit.
-
-    Since the composer caret is now a real editable position, ``delete`` is a
-    forward delete (``backspace`` deletes left): with the caret at the draft
-    end it is a no-op, so this first steps left over the token -- arrows skip
-    collapsed paste tokens as units -- and then deletes it forward.
-    """
+    """Forward delete_right / Tray remove removes a staged PasteChip as a unit."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -1380,246 +1312,63 @@ async def test_console_collapsed_paste_delete_key_deletes_whole_chunk():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
         prefix = "literal prefix "
         pasted_text = "delete key paste " * 10
 
         composer.insert_text(prefix)
         composer.insert_pasted_text(pasted_text)
         composer.focus()
-        await pilot.press("delete")
+        composer.delete_right()
         await pilot.pause(0.1)
 
         # Forward delete at the end of the draft is a no-op.
         assert composer.draft_text() == f"{prefix}{pasted_text}"
 
         await pilot.press("left")
-        await pilot.press("delete")
+        composer.delete_right()
         await pilot.pause(0.1)
 
-        visible_plain = visible_draft.renderable.plain
         assert composer.draft_text() == prefix
-        assert _without_trailing_cursor(visible_plain) == prefix
+        assert composer.deck_tray_paste_chips() == ()
+        assert _without_trailing_cursor(_editor_rendered_plain(composer)) == prefix.rstrip()
         assert pasted_text not in composer.draft_text()
-        assert "Pasted text |" not in visible_plain
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_collapsed_paste_real_click_enters_unfurl_prompt():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "click to confirm paste " * 10
-
-        composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text")
-        await pilot.pause(0.1)
-
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-        assert composer.draft_text() == pasted_text
-        assert isinstance(visible_draft.renderable, Text)
-        confirm_spans = [
-            span
-            for span in visible_draft.renderable.spans
-            if span.style == ConsoleComposerBar.PASTE_CONFIRM_STYLE
-        ]
-        assert confirm_spans
-        assert "".join(
-            visible_draft.renderable.plain[span.start : span.end]
-            for span in confirm_spans
-        ).replace("\n", "") == _paste_confirm(pasted_text)
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_composer_row_click_enters_unfurl_prompt():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "container row paste " * 8
-
-        composer.insert_pasted_text(pasted_text)
-        visible_draft_offset = (
-            visible_draft.region.offset - composer.region.offset + (1, 0)
-        )
-        await pilot.click(
-            "#console-native-composer",
-            offset=visible_draft_offset,
-        )
-        await pilot.pause(0.1)
-
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-        assert composer.draft_text() == pasted_text
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_top_boundary_click_stays_with_neighbor():
-    """task-17651: the row above the draft belongs to the widget above.
-
-    The textual-web boundary forgiveness keys off the composer's real box;
-    with zero chrome rows the draft IS the composer, so a click one row up
-    lands on the neighboring strip and must not steal the activation —
-    while the draft's own first row still activates.
-    """
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(205, 62)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "textual web paste coordinate " * 6
-
-        composer.insert_pasted_text(pasted_text)
-        await pilot.pause(0.1)
-
-        visible_region = composer._screen_region(visible_draft)
-        assert not composer.activate_visible_draft_screen_position(
-            visible_region.x + 4,
-            visible_region.y - 1,
-        )
-        assert composer.activate_visible_draft_screen_position(
-            visible_region.x + 4,
-            visible_region.y,
-        )
-
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-        assert composer.draft_text() == pasted_text
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_bottom_boundary_click_stays_with_neighbor():
-    """task-17651: the row below the draft belongs to the widget below.
-
-    Mirror of the top-boundary contract: the old +1-row forgiveness only
-    ever covered the composer's own padding row, which no longer exists —
-    the draft's own last row still activates.
-    """
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(205, 62)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "textual web bottom boundary paste " * 5
-
-        composer.insert_pasted_text(pasted_text)
-        await pilot.pause(0.1)
-
-        visible_region = composer._screen_region(visible_draft)
-        assert not composer.activate_visible_draft_screen_position(
-            visible_region.x + 4,
-            visible_region.y + visible_draft.size.height,
-        )
-        assert composer.activate_visible_draft_screen_position(
-            visible_region.x + 4,
-            visible_region.y + visible_draft.size.height - 1,
-        )
-
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-        assert composer.draft_text() == pasted_text
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_row_click_keeps_focus_on_composer():
+async def test_console_collapsed_paste_deck_tray_expand_expands_into_editor():
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
 
-    async with host.run_test(size=(205, 62)) as pilot:
+    async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "focused composer visible paste " * 6
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        pasted_text = "click to expand paste " * 10
 
         composer.insert_pasted_text(pasted_text)
         await pilot.pause(0.1)
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert editor.text == ""
+        assert composer.draft_text() == pasted_text.replace("\r\n", "\n")
 
-        visible_region = composer._screen_region(visible_draft)
-        # task-17651: click the draft's own last row (the old +1 forgiveness
-        # row was the composer's padding, which no longer exists).
-        assert composer.activate_visible_draft_screen_position(
-            visible_region.x + 4,
-            visible_region.y + visible_draft.size.height - 1,
+        expand_btn = console.query_one(
+            f"#console-deck-expand-paste-{chips[0].chip_id}-0"
         )
-
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-        assert console.app.focused is composer
-        assert composer.draft_text() == pasted_text
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_second_click_unfurls_literal_text():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "literal unfurled paste " * 10
-
-        composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text")
-        await pilot.click("#console-command-visible-text")
+        await pilot.click(expand_btn)
         await pilot.pause(0.1)
 
-        visible_plain = visible_draft.renderable.plain
-        assert "literal unfurled paste" in visible_plain
-        assert "Pasted text |" not in visible_plain
-        assert "Expand pasted text" not in visible_plain
-        assert composer.draft_text() == pasted_text
+        assert composer.deck_tray_paste_chips() == ()
+        assert editor.text == pasted_text
+        assert composer.draft_text() == pasted_text.replace("\r\n", "\n")
+        assert composer.draft_has_focus
 
 
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_confirm_click_outside_token_resets_to_collapsed():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "literal forgiving paste " * 10
-
-        composer.load_draft("prefix ")
-        composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text", offset=(8, 0))
-        await pilot.pause(0.1)
-        assert _paste_confirm(pasted_text) in composer._display_draft_text()
-
-        await pilot.click("#console-command-visible-text", offset=(0, 0))
-        await pilot.pause(0.1)
-
-        visible_plain = visible_draft.renderable.plain
-        assert "prefix " in visible_plain
-        assert "Pasted text |" in visible_plain
-        assert "Expand pasted text" not in visible_plain
-        assert composer.draft_text() == f"prefix {pasted_text}"
-
-
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_collapsed_paste_ctrl_e_on_focused_composer_expands_in_place():
     """Owner decision 2026-10-30: Ctrl+E, not Enter, expands a token, at once."""
@@ -1632,7 +1381,7 @@ async def test_console_collapsed_paste_ctrl_e_on_focused_composer_expands_in_pla
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         pasted_text = "keyboard unfurl paste " * 10
 
         composer.insert_pasted_text(pasted_text)
@@ -1640,90 +1389,16 @@ async def test_console_collapsed_paste_ctrl_e_on_focused_composer_expands_in_pla
         await pilot.press("ctrl+e")
         await pilot.pause(0.1)
 
-        assert console.app.focused is composer
-        visible_plain = visible_draft.renderable.plain
-        assert "keyboard unfurl paste" in visible_plain
-        assert "Pasted text |" not in visible_plain
-        assert "Expand pasted text" not in visible_plain
-        assert composer.draft_text() == pasted_text
+        assert console.app.focused is editor
+        assert composer.draft_has_focus
+        assert editor.text == pasted_text
+        assert composer.deck_tray_paste_chips() == ()
+        assert composer.draft_text() == pasted_text.replace("\r\n", "\n")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_collapsed_paste_click_targets_token_after_literal_newline():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "newline preceded paste " * 10
-
-        composer.load_draft("prefix\n")
-        composer.insert_pasted_text(pasted_text)
-        await pilot.pause(0.1)
-
-        await pilot.click("#console-command-visible-text", offset=(0, 1))
-        await pilot.pause(0.1)
-
-        _assert_visible(
-            visible_draft.renderable.plain, f"prefix\n{_paste_confirm(pasted_text)}"
-        )
-        assert composer.draft_text() == f"prefix\n{pasted_text}"
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_click_targets_second_chunk_independently():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(180, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        first_paste = "first large paste " * 10
-        second_paste = "second large paste " * 10
-        first_token = f"Pasted text | {len(first_paste)} characters | Ctrl+E expand"
-        second_token = f"Pasted text | {len(second_paste)} characters | Ctrl+E expand"
-
-        composer.insert_pasted_text(first_paste)
-        composer.insert_pasted_text(second_paste)
-        await pilot.pause(0.1)
-        assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
-            == f"{first_token}\n{second_token}"
-        )
-
-        await pilot.click(
-            "#console-command-visible-text",
-            offset=(2, 1),
-        )
-        await pilot.pause(0.1)
-        _assert_visible(
-            visible_draft.renderable.plain,
-            f"{first_token}\n{_paste_confirm(second_paste)}",
-        )
-
-        await pilot.click(
-            "#console-command-visible-text",
-            offset=(2, 1),
-        )
-        await pilot.pause(0.1)
-
-        visible_plain = visible_draft.renderable.plain
-        assert first_token in visible_plain.replace("\n", "")
-        assert "second large paste" in visible_plain
-        assert "first large paste" not in visible_plain
-        assert "Expand pasted text" not in visible_plain
-        assert composer.draft_text() == f"{first_paste}\n{second_paste}"
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_typing_resets_pending_unfurl_prompt():
+async def test_console_collapsed_paste_after_literal_newline_preserves_order():
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -1733,149 +1408,83 @@ async def test_console_collapsed_paste_typing_resets_pending_unfurl_prompt():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "typing resets pending paste " * 10
-        expected_token = f"Pasted text | {len(pasted_text)} characters | Ctrl+E expand"
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        pasted_text = "newline preceded paste " * 10
+
+        composer.load_draft("prefix\n")
+        composer.insert_pasted_text(pasted_text)
+        await pilot.pause(0.1)
+
+        assert editor.text == "prefix\n"
+        assert composer.draft_text() == f"prefix\n{pasted_text}"
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        expand_btn = console.query_one(
+            f"#console-deck-expand-paste-{chips[0].chip_id}-0"
+        )
+        await pilot.click(expand_btn)
+        await pilot.pause(0.1)
+        assert editor.text == f"prefix\n{pasted_text}"
+        assert composer.draft_text() == f"prefix\n{pasted_text}"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_console_collapsed_paste_targets_second_chunk_independently():
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(180, 42)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        first_paste = "first large paste " * 10
+        second_paste = "second large paste " * 10
+
+        composer.insert_pasted_text(first_paste)
+        composer.insert_pasted_text(second_paste)
+        await pilot.pause(0.1)
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 2
+
+        assert composer.expand_paste_chip(chips[1].chip_id) is True
+        await pilot.pause(0.1)
+
+        remaining = composer.deck_tray_paste_chips()
+        assert len(remaining) == 1
+        assert remaining[0].chip_id == chips[0].chip_id
+        assert second_paste in editor.text
+        assert first_paste not in editor.text
+        assert composer.draft_text() == f"{first_paste}{second_paste}"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_console_collapsed_paste_typing_around_chip_preserves_canonical_order():
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(140, 42)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        pasted_text = "typing preserves chip " * 10
 
         composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text", offset=(1, 0))
-        await pilot.pause(0.1)
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-
+        composer.focus()
         await pilot.press("x")
         await pilot.pause(0.1)
-        assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
-            == f"{expected_token}x"
-        )
-        assert composer.draft_text() == f"{pasted_text}x"
 
-        await pilot.click("#console-command-visible-text", offset=(1, 0))
-        await pilot.pause(0.1)
-        # TASK-33622.1: the click also puts the caret on the token, between
-        # it and the typed "x", so Ctrl+E answers this confirm.
-        assert composer._display_draft_text() == f"{_paste_confirm(pasted_text)}x"
-        assert composer.cursor_index == len(pasted_text)
+        assert len(composer.deck_tray_paste_chips()) == 1
         assert composer.draft_text() == f"{pasted_text}x"
 
 
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_click_targets_token_after_visible_clipping():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(120, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        prefix = "preceding wrapped composer text " * 40
-        pasted_text = "visible clipped paste " * 10
-        expected_token = f"Pasted text | {len(pasted_text)} characters | Ctrl+E expand"
-
-        composer.insert_text(prefix)
-        composer.insert_pasted_text(pasted_text)
-        await pilot.pause(0.1)
-
-        visible_plain = visible_draft.renderable.plain
-        visible_lines = visible_plain.splitlines()
-        display_text = composer._display_draft_text()
-        token_start = display_text.index(expected_token)
-        token_end = token_start + len(expected_token)
-        visible_slices = composer._visible_draft_line_slices(
-            display_text,
-            composer._draft_render_width(),
-        )
-        assert len(
-            composer._wrap_draft_lines(
-                composer._display_draft_text(), composer._draft_render_width()
-            )
-        ) > (ConsoleComposerBar.MAX_DRAFT_ROWS)
-        assert visible_lines[0].startswith("...")
-        assert expected_token in visible_plain.replace("\n", "")
-        token_row, token_slice = next(
-            (index, line_slice)
-            for index, line_slice in enumerate(visible_slices)
-            if max(line_slice.start, token_start) < min(line_slice.end, token_end)
-        )
-        click_source_index = max(token_start, token_slice.start)
-        if click_source_index + 1 < min(token_end, token_slice.end):
-            click_source_index += 1
-        token_column = (
-            click_source_index
-            - token_slice.start
-            + token_slice.synthetic_prefix_columns
-        )
-
-        await pilot.click(
-            "#console-command-visible-text",
-            offset=(token_column, token_row),
-        )
-        await pilot.pause(0.1)
-
-        assert _paste_confirm(pasted_text) in composer._display_draft_text()
-        assert expected_token not in visible_draft.renderable.plain
-        assert composer.draft_text() == f"{prefix}{pasted_text}"
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_paste_click_elsewhere_resets_unfurl_prompt():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "reset pending unfurl " * 10
-        expected_token = f"Pasted text | {len(pasted_text)} characters | Ctrl+E expand"
-
-        composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text")
-        await pilot.pause(0.1)
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-
-        await pilot.click("#console-workspace-grid")
-        await pilot.pause(0.1)
-
-        visible_plain = visible_draft.renderable.plain
-        _assert_visible(visible_plain, expected_token)
-        assert "Expand pasted text" not in visible_plain
-        assert composer.draft_text() == pasted_text
-
-
-@pytest.mark.asyncio
-async def test_console_stale_suppressed_click_does_not_swallow_unrelated_click():
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        pasted_text = "stale suppressed click reset paste " * 6
-        expected_token = f"Pasted text | {len(pasted_text)} characters | Ctrl+E expand"
-
-        composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text")
-        await pilot.pause(0.1)
-        _assert_visible(visible_draft.renderable.plain, _paste_confirm(pasted_text))
-
-        composer.suppress_next_draft_click()
-        await pilot.click("#console-workspace-grid")
-        await pilot.pause(0.1)
-
-        visible_plain = visible_draft.renderable.plain
-        _assert_visible(visible_plain, expected_token)
-        assert "Expand pasted text" not in visible_plain
-        assert composer.draft_text() == pasted_text
-
-
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_normal_typing_remains_literal_over_paste_threshold():
     app = _build_test_app()
@@ -1887,21 +1496,19 @@ async def test_console_normal_typing_remains_literal_over_paste_threshold():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         typed_text = "normaltypedcomposertext" * 4
 
         await pilot.press(*typed_text)
         await pilot.pause(0.1)
 
-        visible_plain = visible_draft.renderable.plain
         assert len(typed_text) > ConsoleComposerBar.PASTE_COLLAPSE_THRESHOLD
         assert composer.draft_text() == typed_text
-        assert "Pasted text |" not in visible_plain
-        assert "normaltypedcomposertext" in visible_plain
-        assert isinstance(visible_draft.renderable, Text)
-        assert not visible_draft.renderable.spans
+        assert editor.text == typed_text
+        assert composer.deck_tray_paste_chips() == ()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_native_composer_captures_printable_typing_from_non_text_focus():
     app = _build_test_app()
@@ -1913,10 +1520,7 @@ async def test_console_native_composer_captures_printable_typing_from_non_text_f
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        command_input = composer.query_one("#console-command-input", Input)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
-        # Focus any non-text control in the row; the point is that a
-        # printable key still reaches the draft from non-text focus.
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         menu_button = composer.query_one("#console-composer-menu", Button)
 
         menu_button.focus()
@@ -1924,12 +1528,12 @@ async def test_console_native_composer_captures_printable_typing_from_non_text_f
         await pilot.press("k")
         await pilot.pause(0.1)
 
-        assert command_input.display is False
         assert composer.draft_text() == "k"
-        assert "k" in visible_draft.renderable.plain
-        assert "k" in _visible_text(composer)
+        assert editor.text == "k"
+        assert "k" in _editor_rendered_plain(composer)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_native_composer_select_all_shortcut_preserves_draft_and_copies():
     app = _build_test_app()
@@ -1943,7 +1547,7 @@ async def test_console_native_composer_select_all_shortcut_preserves_draft_and_c
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
         composer.load_draft("replace this text")
         composer.focus()
@@ -1952,10 +1556,7 @@ async def test_console_native_composer_select_all_shortcut_preserves_draft_and_c
 
         assert composer.draft_text() == "replace this text"
         assert composer.has_full_draft_selection()
-        assert (
-            _without_trailing_cursor(visible_draft.renderable.plain)
-            == "replace this text"
-        )
+        assert editor.selected_text == "replace this text"
 
         await pilot.press("ctrl+c")
         await pilot.pause(0.1)
@@ -1967,10 +1568,11 @@ async def test_console_native_composer_select_all_shortcut_preserves_draft_and_c
         await pilot.pause(0.1)
 
         assert composer.draft_text() == "new"
-        assert _without_trailing_cursor(visible_draft.renderable.plain) == "new"
+        assert editor.text == "new"
         assert not composer.has_full_draft_selection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_native_composer_clicking_visible_draft_captures_typing():
     app = _build_test_app()
@@ -1982,18 +1584,19 @@ async def test_console_native_composer_clicking_visible_draft_captures_typing():
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
-        await pilot.click("#console-command-visible-text")
+        await pilot.click("#console-draft-input")
         await pilot.press("a", "b", "c")
         await pilot.pause(0.1)
 
         assert composer.draft_text() == "abc"
-        assert "abc" in visible_draft.renderable.plain
+        assert editor.text == "abc"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_native_composer_click_focuses_composer_not_visible_static():
+async def test_console_native_composer_click_focuses_draft_editor_not_container():
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -2003,13 +1606,14 @@ async def test_console_native_composer_click_focuses_composer_not_visible_static
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
-        await pilot.click("#console-command-visible-text")
+        await pilot.click("#console-draft-input")
         await pilot.pause(0.1)
 
-        assert console.app.focused is composer
-        assert console.app.focused is not visible_draft
+        assert console.app.focused is editor
+        assert console.app.focused is not composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
@@ -2097,6 +1701,7 @@ async def test_console_send_without_ready_runtime_keeps_setup_block_tooltip_only
         assert composer.draft_text() == "hello console"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_enter_while_setup_blocked_is_inert_behind_modal(monkeypatch):
     # Formerly ``test_console_enter_sends_native_composer_draft``: while setup
@@ -2121,6 +1726,7 @@ async def test_console_enter_while_setup_blocked_is_inert_behind_modal(monkeypat
         modal = console.query_one("#console-setup-modal", ConsoleSetupModal)
         assert modal.display is True
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        assert composer.draft_focusable is False
         assert composer.can_focus is False
         await pilot.press("h", "e", "l", "l", "o")
         await pilot.press("enter")
@@ -2137,6 +1743,7 @@ async def test_console_enter_while_setup_blocked_is_inert_behind_modal(monkeypat
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_setup_modal_blocks_workbench_with_three_steps():
     # Spec section 2 (revised): setup incomplete -> blocking modal over the
@@ -2158,13 +1765,14 @@ async def test_console_setup_modal_blocks_workbench_with_three_steps():
         assert "Get started" in _visible_text(console)
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        assert composer.can_focus is False
+        assert composer.draft_focusable is False
         await pilot.press("b", "l", "o", "c", "k", "e", "d")
         await pilot.pause(0.1)
         assert composer.draft_text() == ""
-        assert console.app.focused is not composer
+        assert not composer.draft_has_focus
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_setup_modal_dismisses_when_readiness_and_model_satisfied():
     app = _build_test_app()
@@ -2190,10 +1798,11 @@ async def test_console_setup_modal_dismisses_when_readiness_and_model_satisfied(
         assert modal.display is False
         assert modal.is_blocking is False
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        assert composer.can_focus is True
+        assert composer.draft_focusable is True
         assert "Ready · not tested — type a message to begin." in _visible_text(console)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_setup_modal_visible_again_on_fresh_blocked_mount():
     # Returning to a Console with setup still incomplete re-runs the same
@@ -2216,7 +1825,7 @@ async def test_console_setup_modal_visible_again_on_fresh_blocked_mount():
         assert modal.display is True
         assert modal.is_blocking
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        assert composer.can_focus is False
+        assert composer.draft_focusable is False
 
 
 def _console_widget_is_inside_setup_modal(widget: object) -> bool:
@@ -2287,6 +1896,7 @@ async def test_console_setup_modal_traps_shift_tab_focus_cycle():
             )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_on_screen_resume_resyncs_stale_setup_modal_block():
     # Regression: some provider recovery flows navigate to the full Settings
@@ -2326,7 +1936,7 @@ async def test_console_on_screen_resume_resyncs_stale_setup_modal_block():
         assert modal.display is False
         assert modal.is_blocking is False
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        assert composer.can_focus is True
+        assert composer.draft_focusable is True
         assert "Ready · not tested — type a message to begin." in _visible_text(console)
 
 

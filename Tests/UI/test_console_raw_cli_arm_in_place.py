@@ -204,13 +204,14 @@ async def test_text_inserted_into_an_armed_raw_command_shows_in_full_before_it_r
             pasted = "! " + HIDDEN_BODY
             await until(lambda: composer.draft_text() == pasted)
             await pilot.pause(0.2)
-            assert composer._display_draft_text() == pasted
+            assert composer.query_one("#console-draft-input").text == pasted
 
             composer.insert_file_segment(FILE_BODY, "📄 run.sh · 1 KB")
             expected = pasted + FILE_BODY
             await until(lambda: composer.draft_text() == expected)
             await pilot.pause(0.2)
-            assert composer._display_draft_text() == expected
+            assert composer.query_one("#console-draft-input").text == expected
+            assert composer.deck_tray_paste_chips() == ()
             assert _status(composer) == "RAW CLI · HOST ACCESS"
             assert str(_send(composer).label) == "Run (Host)"
             started = _record_starts(console, accept=True)

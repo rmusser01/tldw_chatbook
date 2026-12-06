@@ -321,6 +321,8 @@ class ConsoleCommandDrawer(Widget):
                 target = self.screen.query_one("#console-native-composer")
             except Exception:
                 return
+        if hasattr(target, "focus_target_widget"):
+            target = target.focus_target_widget()
         try:
             self.screen.set_focus(target, scroll_visible=False)
         except Exception:

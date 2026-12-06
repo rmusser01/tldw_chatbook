@@ -82,6 +82,7 @@ class _NaturalInputFrame:
         )
         self.edit_serial = composer.edit_serial
         self.insert_code = ConsoleComposerBar.insert_text.__code__
+        self.after_edit_code = ConsoleComposerBar._on_editor_after_edit.__code__
         self.display_code = App._display.__code__
         self.refresh_code = Screen._compositor_refresh.__code__
         self.sent_at = self.mutated_at = self.frame_at = None
@@ -89,10 +90,14 @@ class _NaturalInputFrame:
         self.painted = threading.Event()
 
     def _returned(self, code, _offset, _value):
-        if self.sent_at is None or code not in (self.insert_code, self.display_code):
+        if self.sent_at is None or code not in (
+            self.insert_code,
+            self.after_edit_code,
+            self.display_code,
+        ):
             return
         frame = sys._getframe(1)
-        if code is self.insert_code:
+        if code in (self.insert_code, self.after_edit_code):
             if (
                 self.mutated_at is None
                 and frame.f_locals.get("self") is self.composer
@@ -115,7 +120,7 @@ class _NaturalInputFrame:
             parent = parent.f_back
         if parent is None:
             return
-        region = self.console.query_one("#console-command-visible-text").region
+        region = self.console.query_one("#console-draft-input").region
         if _update_contains(frame.f_locals.get("renderable"), region, "Z"):
             self.frame_at = time.perf_counter()
             self.frame_while_held = not self.probe.release.is_set()
@@ -130,11 +135,11 @@ class _NaturalInputFrame:
             monitoring.register_callback(
                 tool, monitoring.events.PY_RETURN, self._returned
             )
-            for code in (self.insert_code, self.display_code):
+            for code in (self.insert_code, self.after_edit_code, self.display_code):
                 monitoring.set_local_events(tool, code, monitoring.events.PY_RETURN)
             yield self
         finally:
-            for code in (self.insert_code, self.display_code):
+            for code in (self.insert_code, self.after_edit_code, self.display_code):
                 monitoring.set_local_events(tool, code, 0)
             monitoring.register_callback(tool, monitoring.events.PY_RETURN, None)
             monitoring.free_tool_id(tool)
@@ -190,8 +195,8 @@ async def test_actual_send_composes_new_input_while_configuration_reader_is_held
                 composer.load_draft("Native configuration")
                 composer.focus()
                 await pilot.pause()
-                assert host.focused is composer
-                draft_region = console.query_one("#console-command-visible-text").region
+                assert composer.draft_has_focus
+                draft_region = console.query_one("#console-draft-input").region
                 assert (
                     draft_region and draft_region.overlaps(console.region)
                 ), "the normal composer must be visible before measuring input/frame readiness"

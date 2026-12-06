@@ -8,7 +8,7 @@ App/Screen global shortcuts (`F6`, `Ctrl+K`, `PageUp`/`PageDown`, `Tab`).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
@@ -33,7 +33,7 @@ from ...config import DEFAULT_CONSOLE_PASTE_COLLAPSE_THRESHOLD
 from ...UI.Console_Modules.composer_dispatch_gate import (
     resolve_widget_placeholder_style,
 )
-from ..glyph_fallback import resolve_chrome_glyphs
+from ..glyph_fallback import resolve_chrome_glyphs, resolve_glyph
 
 if TYPE_CHECKING:
     from ...UI.Console_Modules.draft_controller import ConsoleDraftController
@@ -146,12 +146,13 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         Binding("ctrl+c,super+c", "copy", "Copy", show=False),
         Binding("ctrl+v", "paste", "Paste", show=False),
         Binding("ctrl+z,super+z", "undo", "Undo", show=False),
-        Binding("ctrl+shift+z,ctrl+y,super+y", "redo", "Redo", show=False),
+        Binding("ctrl+shift+z,ctrl+shift+Z,ctrl+y,super+y", "redo", "Redo", show=False),
         Binding("ctrl+e", "expand_paste_chip", "Expand paste chip", show=False),
     ]
 
     max_rows: reactive[int] = reactive(6)
     ghost_text: reactive[str] = reactive("")
+    unfocused_cue: reactive[str] = reactive("")
 
     class SubmitRequested(Message):
         """Posted when bare Enter is pressed inside the draft editor."""
@@ -289,6 +290,14 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         collapse_large_pastes: bool = True,
         paste_collapse_threshold: int = DEFAULT_CONSOLE_PASTE_COLLAPSE_THRESHOLD,
         controller: ConsoleDraftController | None = None,
+        delegate_undo_redo: bool = False,
+        before_edit_callback: Callable[[str | None, bool, bool], None] | None = None,
+        after_edit_callback: Callable[[str | None, bool], None] | None = None,
+        selection_moved_callback: Callable[[], None] | None = None,
+        boundary_nav_callback: Callable[[str], bool] | None = None,
+        skip_up_down_if: Callable[[], bool] | None = None,
+        paste_interceptor: Callable[[str], bool] | None = None,
+        paste_validator: Callable[[str, int, bool], tuple[bool, bool]] | None = None,
         placeholder: str | Content = "",
         name: str | None = None,
         id: str | None = None,
@@ -298,36 +307,54 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         **kwargs: Any,
     ) -> None:
         self._controller: ConsoleDraftController | None = controller
+        self._delegate_undo_redo: bool = bool(delegate_undo_redo)
+        self._before_edit_callback = before_edit_callback
+        self._after_edit_callback = after_edit_callback
+        self._selection_moved_callback = selection_moved_callback
+        self._boundary_nav_callback = boundary_nav_callback
+        self._skip_up_down_if = skip_up_down_if
+        self._paste_interceptor = paste_interceptor
+        self._paste_validator = paste_validator
         self._applied_height: int | None = None
+        self._frozen_max_rows: int | None = None
         self._pending_height_sync: bool = False
         self._reconcile_scheduled: bool = False
         self._last_overflow_state: tuple[int, int, int, int] | None = None
         self._history_navigating: bool = False
         self._suppress_controller_sync: bool = False
+        self._suppress_changed_post: bool = False
         self._active_typed_key: str | None = None
         self._active_from_paste: bool = False
         self._active_replaces_selection: bool = False
         self._in_text_mutation: bool = False
+        self._last_edit_typed_key: str | None = None
+        self._last_edit_from_paste: bool = False
 
         self.collapse_large_pastes = bool(collapse_large_pastes)
         self.paste_collapse_threshold = max(1, int(paste_collapse_threshold))
 
-        super().__init__(
-            text,
-            soft_wrap=soft_wrap,
-            tab_behavior=tab_behavior,
-            show_cursor=show_cursor,
-            show_line_numbers=show_line_numbers,
-            highlight_cursor_line=highlight_cursor_line,
-            compact=compact,
-            placeholder=placeholder,
-            name=name,
-            id=id,
-            classes=classes,
-            disabled=disabled,
-            tooltip=tooltip,
-            **kwargs,
-        )
+        self._suppress_controller_sync = True
+        try:
+            super().__init__(
+                text,
+                soft_wrap=soft_wrap,
+                tab_behavior=tab_behavior,
+                show_cursor=show_cursor,
+                show_line_numbers=show_line_numbers,
+                highlight_cursor_line=highlight_cursor_line,
+                compact=compact,
+                placeholder=placeholder,
+                name=name,
+                id=id,
+                classes=classes,
+                disabled=disabled,
+                tooltip=tooltip,
+                **kwargs,
+            )
+            if controller is not None and self.text == controller.text:
+                self.move_cursor(controller.cursor_loc)
+        finally:
+            self._suppress_controller_sync = False
         self.show_vertical_scrollbar = False
         self.show_horizontal_scrollbar = False
         self.max_rows = max_rows
@@ -365,9 +392,28 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         self._sync_auto_height()
         self._emit_overflow_if_changed()
 
+    def set_frozen_max_rows(self, max_rows: int | None) -> None:
+        """Temporarily freeze auto-growth at ``max_rows`` while a send prepares."""
+        normalized = None if max_rows is None else max(1, int(max_rows))
+        if normalized == self._frozen_max_rows:
+            return
+        self._frozen_max_rows = normalized
+        self._sync_auto_height()
+        self._emit_overflow_if_changed()
+
     def watch_ghost_text(self, _old: str, _new: str) -> None:
         self._line_cache.clear()
         self.refresh()
+
+    def watch_unfocused_cue(self, _old: str, _new: str) -> None:
+        self._line_cache.clear()
+        self.refresh()
+
+    def post_message(self, message: Message) -> bool:
+        """Suppress ``TextArea.Changed`` during programmatic ``load_draft`` syncing."""
+        if self._suppress_changed_post and isinstance(message, TextArea.Changed):
+            return True
+        return super().post_message(message)
 
     @property
     def total_visual_lines(self) -> int:
@@ -376,7 +422,10 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         return max(1, wrapped_height, self.document.line_count)
 
     def _target_height(self) -> int:
-        return max(1, min(int(self.max_rows), self.total_visual_lines))
+        cap = int(self.max_rows)
+        if self._frozen_max_rows is not None:
+            cap = min(cap, self._frozen_max_rows)
+        return max(1, min(cap, self.total_visual_lines))
 
     def _visible_viewport_rows(self) -> int:
         target_height = self._target_height()
@@ -391,7 +440,11 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     @property
     def lines_above(self) -> int:
         """Number of wrapped visual lines scrolled above the viewport."""
-        return max(0, int(round(self.scroll_y)))
+        if self._pending_height_sync and self.total_visual_lines <= self._target_height():
+            return 0
+        visible = self._visible_viewport_rows()
+        max_above = max(0, self.total_visual_lines - visible)
+        return min(max_above, max(0, int(round(self.scroll_y))))
 
     @property
     def lines_below(self) -> int:
@@ -451,6 +504,8 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     def _reconcile_after_height_change(self) -> None:
         self._reconcile_scheduled = False
         self._pending_height_sync = False
+        if self.total_visual_lines <= self._visible_viewport_rows() and self.scroll_y != 0:
+            self.scroll_to(y=0, animate=False)
         self.scroll_cursor_visible(animate=False)
         self._emit_overflow_if_changed()
 
@@ -517,30 +572,43 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         *,
         cursor_location: Location | None = None,
         history_navigating: bool = False,
+        suppress_changed: bool = False,
+        ghost_text: str = "",
     ) -> None:
         """Replace draft text without feeding back into an attached controller."""
         prev_suppress = self._suppress_controller_sync
+        prev_suppress_changed = self._suppress_changed_post
         self._suppress_controller_sync = True
+        self._suppress_changed_post = bool(suppress_changed)
         try:
             super().load_text(text)
             if cursor_location is not None:
                 self.move_cursor(cursor_location)
         finally:
             self._suppress_controller_sync = prev_suppress
+            self._suppress_changed_post = prev_suppress_changed
         self._history_navigating = bool(history_navigating)
-        self.ghost_text = ""
+        self.ghost_text = ghost_text
         self._sync_auto_height()
         self._reconcile_scroll_after_mutation()
         self._emit_overflow_if_changed()
 
-    def load_text(self, text: str) -> None:
+    def load_text(
+        self,
+        text: str,
+        *,
+        suppress_changed: bool = False,
+    ) -> None:
         """Load draft text and reset history/ghost/overflow/controller state."""
         prev_suppress = self._suppress_controller_sync
+        prev_suppress_changed = self._suppress_changed_post
         self._suppress_controller_sync = True
+        self._suppress_changed_post = bool(suppress_changed)
         try:
             super().load_text(text)
         finally:
             self._suppress_controller_sync = prev_suppress
+            self._suppress_changed_post = prev_suppress_changed
         self._history_navigating = False
         self.ghost_text = ""
         if self._controller is not None and not prev_suppress:
@@ -556,13 +624,22 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
 
     def edit(self, edit: Edit) -> EditResult:
         selection_was_active = not self.selection.is_empty
+        replaces_selection = self._active_replaces_selection or selection_was_active
         self._in_text_mutation = True
         try:
+            if not self._suppress_controller_sync and self._before_edit_callback is not None:
+                self._before_edit_callback(
+                    self._active_typed_key,
+                    self._active_from_paste,
+                    replaces_selection,
+                )
+            self._last_edit_typed_key = self._active_typed_key
+            self._last_edit_from_paste = self._active_from_paste
             result = super().edit(edit)
-            self._active_replaces_selection = (
-                self._active_replaces_selection or selection_was_active
-            )
+            self._active_replaces_selection = replaces_selection
             self._sync_controller_after_edit()
+            if not self._suppress_controller_sync and self._after_edit_callback is not None:
+                self._after_edit_callback(self._active_typed_key, self._active_from_paste)
             self._reconcile_scroll_after_mutation()
         finally:
             self._in_text_mutation = False
@@ -608,27 +685,45 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     def _watch_selection(self, previous_selection: Any, selection: Any) -> None:
         super()._watch_selection(previous_selection, selection)
         controller = self._controller
-        if (
-            controller is not None
-            and not self._in_text_mutation
-            and not self._suppress_controller_sync
-        ):
-            if selection.end != (0, 1):
-                controller.clear_raw_cli_stage_one()
-            if getattr(controller, "_history", None) is not None:
-                self.ghost_text = controller.ghost_suffix(
-                    self.text,
-                    cursor_at_end=(selection.end == self.document.end),
-                )
-            else:
-                self.ghost_text = ""
+        if not self._in_text_mutation and not self._suppress_controller_sync:
+            if controller is not None:
+                if self.text == controller.text:
+                    controller._cursor_loc = selection.end
+                if selection.end != (0, 1):
+                    controller.clear_raw_cli_stage_one()
+                if getattr(controller, "_history", None) is not None:
+                    self.ghost_text = controller.ghost_suffix(
+                        self.text,
+                        cursor_at_end=(selection.end == self.document.end),
+                    )
+                else:
+                    self.ghost_text = ""
+            if self._selection_moved_callback is not None:
+                self._selection_moved_callback()
         self._emit_overflow_if_changed()
 
     def on_mount(self) -> None:
+        controller = self._controller
+        if (
+            controller is not None
+            and self.text == controller.text
+            and self.cursor_location != controller.cursor_loc
+        ):
+            prev_suppress = self._suppress_controller_sync
+            self._suppress_controller_sync = True
+            try:
+                self.move_cursor(controller.cursor_loc)
+            finally:
+                self._suppress_controller_sync = prev_suppress
         self._sync_auto_height()
         self._emit_overflow_if_changed()
 
+    def _on_focus(self, event: events.Focus) -> None:
+        self._line_cache.clear()
+        super()._on_focus(event)
+
     def _on_blur(self, event: events.Blur) -> None:
+        self._line_cache.clear()
         super()._on_blur(event)
         if self._controller is not None:
             self._controller.clear_raw_cli_stage_one()
@@ -691,13 +786,20 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         """Capture large pastes or insert small pastes with paste provenance."""
         payload = _normalize_paste_payload(raw_text)
         anchor_loc = min(*self.selection)
-        if self._should_collapse_paste(payload):
-            insert_offset = self._linear_offset_for_location(anchor_loc)
+        insert_offset = self._linear_offset_for_location(anchor_loc)
+        selection_active = not self.selection.is_empty
+        allow_collapse = True
+        if self._paste_validator is not None:
+            allowed, allow_collapse = self._paste_validator(
+                payload, insert_offset, selection_active
+            )
+            if not allowed:
+                return False
+        if allow_collapse and self._should_collapse_paste(payload):
             self.post_message(
                 self.LargePasteCaptured(self, payload, insert_offset)
             )
             return True
-        selection_active = not self.selection.is_empty
         with self._edit_context(
             typed_key=None,
             from_paste=True,
@@ -710,6 +812,10 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     async def _on_paste(self, event: events.Paste) -> None:
         if self.read_only:
             return
+        if self._paste_interceptor is not None and self._paste_interceptor(event.text):
+            event.stop()
+            event.prevent_default()
+            return
         event.stop()
         event.prevent_default()
         if not self._intercept_or_paste_text(event.text):
@@ -720,6 +826,8 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         if self.read_only:
             return
         clipboard = self.app.clipboard
+        if self._paste_interceptor is not None and self._paste_interceptor(clipboard):
+            return
         self._intercept_or_paste_text(clipboard)
 
     def _has_screen_text_selection(self) -> bool:
@@ -769,16 +877,40 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
             return
         self._delete_via_keyboard((row, 0), (row, col))
 
+    def action_cursor_left(self, select: bool = False) -> None:
+        """Step across boundary PasteChips cleanly before moving left in literal text."""
+        if (
+            not select
+            and self.selection.is_empty
+            and self._boundary_nav_callback is not None
+            and self._boundary_nav_callback("left")
+        ):
+            return
+        super().action_cursor_left(select=select)
+
     def action_cursor_line_start(self, select: bool = False) -> None:
         """Move cursor to start of current line (column 0 on unwrapped lines)."""
         if not self._has_cursor:
             self.scroll_home()
+            return
+        if (
+            not select
+            and self.cursor_location[0] == 0
+            and self._boundary_nav_callback is not None
+            and self._boundary_nav_callback("home")
+        ):
             return
         target = self.get_cursor_line_start_location(smart_home=False)
         self.move_cursor(target, select=select)
 
     def action_cursor_document_start(self, select: bool = False) -> None:
         """Move cursor to start of the entire draft ``(0, 0)``."""
+        if (
+            not select
+            and self._boundary_nav_callback is not None
+            and self._boundary_nav_callback("home")
+        ):
+            return
         self.move_cursor((0, 0), select=select)
 
     def action_cursor_document_end(self, select: bool = False) -> None:
@@ -791,7 +923,12 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
             return
         if self.text:
             self.history.checkpoint()
-            self.replace("", (0, 0), self.document.end, maintain_selection_offset=False)
+            with self._edit_context(
+                typed_key="__clear_draft__",
+                from_paste=False,
+                replaces_selection=True,
+            ):
+                self.replace("", (0, 0), self.document.end, maintain_selection_offset=False)
             self.ghost_text = ""
         self.post_message(self.DraftCleared(self))
 
@@ -799,10 +936,20 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         """Undo buffer edit, or emit ``UndoRequested`` when undo stack is empty."""
         if self.read_only:
             return
+        if self._delegate_undo_redo:
+            raise SkipAction()
         if self.history.undo_stack:
             self.undo()
             return
         self.post_message(self.UndoRequested(self))
+
+    def action_redo(self) -> None:
+        """Redo buffer edit, or delegate to the owning composer history."""
+        if self.read_only:
+            return
+        if self._delegate_undo_redo:
+            raise SkipAction()
+        super().action_redo()
 
     def action_expand_paste_chip(self) -> None:
         """Request expansion of the staged paste chip beside the caret."""
@@ -817,8 +964,12 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
 
     def action_cursor_up_or_history(self) -> None:
         """Recall older history on empty/single-line row 0; navigate normally otherwise."""
-        if "\n" not in self.text and self.navigator.is_first_wrapped_line(
-            self.cursor_location
+        if callable(self._skip_up_down_if) and self._skip_up_down_if():
+            raise SkipAction()
+        if (
+            self.selection.is_empty
+            and "\n" not in self.text
+            and self.navigator.is_first_wrapped_line(self.cursor_location)
         ):
             self.post_message(
                 self.HistoryRecallRequested(self, direction=-1, explicit_chord=False)
@@ -828,8 +979,11 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
 
     def action_cursor_down_or_history(self) -> None:
         """Recall newer history when history-navigating single-line; else move cursor."""
+        if callable(self._skip_up_down_if) and self._skip_up_down_if():
+            raise SkipAction()
         if (
-            self._is_history_navigating()
+            self.selection.is_empty
+            and self._is_history_navigating()
             and "\n" not in self.text
             and self.navigator.is_last_wrapped_line(self.cursor_location)
         ):
@@ -854,6 +1008,13 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
                 self.insert(accepted)
             self.post_message(self.GhostTextAccepted(self, accepted))
             return
+        if (
+            not select
+            and self.selection.is_empty
+            and self._boundary_nav_callback is not None
+            and self._boundary_nav_callback("right")
+        ):
+            return
         self.action_cursor_right(select=select)
 
     def _placeholder_rich_style(self) -> Style:
@@ -871,10 +1032,28 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         )
         display_text = resolve_chrome_glyphs(raw_text)
         wrap_width = max(1, self.content_size.width or self.size.width or len(display_text))
+        ph_style = ContentStyle.from_rich_style(self._placeholder_rich_style())
+        cue = (
+            f"{self.unfocused_cue} {resolve_glyph('·')} "
+            if (self.unfocused_cue and not self.has_focus)
+            else ""
+        )
+        if cue:
+            if y > 0:
+                return None
+            cue_len = len(cue)
+            full = f"{cue}{display_text}"
+            content = Content.from_text(_clip_to_cells(full, wrap_width))
+            cue_end = min(cue_len, len(content.plain))
+            if cue_end > 0:
+                content = content.stylize(ContentStyle(bold=True), 0, cue_end)
+            if len(content.plain) > cue_end:
+                content = content.stylize(ph_style, cue_end, len(content.plain))
+            return Strip(content.render_segments(self.visual_style), content.cell_length)
+
         placeholder_lines = Content.from_text(display_text).wrap(wrap_width)
         if y >= len(placeholder_lines):
             return None
-        ph_style = ContentStyle.from_rich_style(self._placeholder_rich_style())
         content = placeholder_lines[y].stylize(ph_style)
         if self._draw_cursor and y == 0:
             theme = self._theme
@@ -886,13 +1065,33 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         return Strip(content.render_segments(self.visual_style), content.cell_length)
 
     def render_line(self, y: int) -> Strip:
-        """Render line ``y`` with theme placeholder and italic ghost suffix."""
+        """Render line ``y`` with theme placeholder, focus cue, and italic ghost suffix."""
         if not self.text and self.placeholder:
             placeholder_strip = self._render_placeholder_line(y)
             if placeholder_strip is not None:
                 return placeholder_strip
 
         strip = super().render_line(y)
+        last_cue_y = self.total_visual_lines - 1 - self.lines_above
+        if (
+            self.unfocused_cue
+            and not self.has_focus
+            and self.text
+            and y == last_cue_y
+        ):
+            cue_suffix = f" {resolve_glyph('·')} {self.unfocused_cue}"
+            used_cells = cell_len(strip.text.rstrip())
+            cue_cells = cell_len(cue_suffix)
+            total_width = strip.cell_length
+            base_rich = self.rich_style
+            cue_style = Style.combine([base_rich, Style(bold=True)])
+            if used_cells + cue_cells <= total_width:
+                prefix = strip.crop(0, used_cells)
+                cue_strip = Strip([Segment(cue_suffix, cue_style)], cell_length=cue_cells)
+                return Strip.join([prefix, cue_strip]).extend_cell_length(
+                    total_width, base_rich
+                )
+
         if (
             not self.ghost_text
             or self.selected_text

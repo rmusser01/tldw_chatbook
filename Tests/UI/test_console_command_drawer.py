@@ -262,7 +262,7 @@ async def test_command_drawer_geometry_scroll_navigation_and_filter(
         await pilot.press("escape")
         await pilot.pause(0.05)
         assert drawer.is_open is False
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
         # Alt+. toggles drawer open and closed
         await pilot.press("alt+.")
@@ -271,7 +271,7 @@ async def test_command_drawer_geometry_scroll_navigation_and_filter(
         await pilot.press("alt+full_stop")
         await pilot.pause(0.05)
         assert drawer.is_open is False
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
@@ -348,7 +348,7 @@ async def test_command_drawer_invokes_enabled_actions_and_palette_route(
         await pilot.pause(0.05)
         assert drawer.is_open is False
         assert paste_calls == [True]
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
         # Open via Alt+., filter "video", Enter -> seeds /generate-video
         await pilot.press("alt+.")
@@ -360,7 +360,7 @@ async def test_command_drawer_invokes_enabled_actions_and_palette_route(
         await pilot.pause(0.05)
         assert drawer.is_open is False
         assert composer.draft_text() == "/generate-video "
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
         # Open via button, filter "search library", Enter -> opens ConsoleLibrarySearchModal
         await pilot.click("#console-composer-menu")
@@ -391,7 +391,7 @@ async def test_command_drawer_esc_and_outside_click_dismiss_including_hands_free
         await pilot.click(offset=(2, 6))
         await pilot.pause(0.05)
         assert drawer.is_open is False
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
         # Active Hands-free: Esc dismisses drawer FIRST without exiting Hands-free
         exit_calls: list[bool] = []
@@ -412,7 +412,7 @@ async def test_command_drawer_esc_and_outside_click_dismiss_including_hands_free
             await pilot.pause(0.05)
             assert drawer.is_open is False
             assert exit_calls == []
-            assert css_host.focused is composer
+            assert composer.draft_has_focus
         finally:
             console._console_hands_free = None
 
