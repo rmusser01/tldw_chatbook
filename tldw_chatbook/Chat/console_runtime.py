@@ -144,7 +144,12 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleViewHookSlot as ConsoleViewHookSlot,
 )
 from tldw_chatbook.Chat.console_display_state import console_sent_source_count
-from tldw_chatbook.Chat.console_hook_review import HookReviewResult, screen_hook_review_projection
+from tldw_chatbook.Chat.console_hook_review import (
+    HookReviewResult,
+    await_hook_review_work,
+    is_hook_review_presentation_current,
+    screen_hook_review_projection,
+)
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -840,92 +845,12 @@ __all__ = [
 ]
 
 
-def _audio_notifications_enabled_fast() -> tuple[bool, object]:
-    """Cheap pre-check for ``[console.audio_notifications] enabled``.
+def __getattr__(name: str) -> Any:
+    if name == "is_console_audio_busy":
+        from .console_audio_notifications import is_console_audio_busy
 
-    Avoids importing ``tldw_chatbook.Utils.audio_notifications`` on the
-    default disabled path (ADR-097 / ADR-361).
-    """
-    from tldw_chatbook.Utils.Utils import coerce_bool_flag
-
-    raw_env = os.environ.get("TLDW_CONSOLE_AUDIO_NOTIFICATIONS")
-    if isinstance(raw_env, str):
-        stripped = raw_env.strip()
-        if stripped:
-            if not coerce_bool_flag(stripped, False):
-                return (False, None)
-            try:
-                from tldw_chatbook.config import get_cli_setting
-
-                return (True, get_cli_setting("console", "audio_notifications", None))
-            except Exception:  # noqa: BLE001 -- fail-safe config read
-                return (True, None)
-
-    try:
-        from tldw_chatbook.config import get_cli_setting
-
-        raw_cfg = get_cli_setting("console", "audio_notifications", None)
-    except Exception:  # noqa: BLE001 -- opt-in feature fails closed on config error
-        return (False, None)
-    if isinstance(raw_cfg, Mapping):
-        return (coerce_bool_flag(raw_cfg.get("enabled"), False), raw_cfg)
-    return (False, raw_cfg)
-
-
-def is_console_audio_busy(runtime: Any) -> bool:
-    """Return whether TTS playback, dictation, or realtime voice is currently active.
-
-    Inspects already-loaded modules via ``sys.modules`` and runtime view state
-    only — never imports ``sounddevice``, ``TTS.audio_player``, or
-    ``Audio.streaming_sink``, and never instantiates audio singletons (ADR-361).
-
-    Args:
-        runtime: The ``ConsoleRuntime`` instance (or compatible view holder).
-
-    Returns:
-        ``True`` if Console speech/audio output or capture is currently active.
-    """
-    modules = _maintenance_source_sys.modules
-
-    audio_player_mod = modules.get("tldw_chatbook.TTS.audio_player")
-    if audio_player_mod is not None:
-        player = getattr(audio_player_mod, "_audio_player_instance", None)
-        is_playing = getattr(player, "is_playing", None) if player is not None else None
-        if callable(is_playing):
-            try:
-                if bool(is_playing()):
-                    return True
-            except Exception:  # noqa: BLE001 -- broken player must not crash check
-                pass
-
-    sink_mod = modules.get("tldw_chatbook.Audio.streaming_sink")
-    if sink_mod is not None:
-        sink_lock = getattr(sink_mod, "_LIVE_SINK_LOCK", None)
-        try:
-            if sink_lock is not None:
-                with sink_lock:
-                    live_sink = getattr(sink_mod, "_LIVE_SINK", None)
-            else:
-                live_sink = getattr(sink_mod, "_LIVE_SINK", None)
-            if live_sink is not None:
-                return True
-        except Exception:  # noqa: BLE001 -- defensive check on sink module
-            pass
-
-    view = getattr(runtime, "view", None)
-    if view is not None:
-        try:
-            if getattr(view, "_console_dictation_state", "idle") != "idle":
-                return True
-        except Exception:  # noqa: BLE001 -- partial/detached view
-            pass
-        try:
-            if getattr(view, "_console_realtime", None) is not None:
-                return True
-        except Exception:  # noqa: BLE001 -- partial/detached view
-            pass
-
-    return False
+        return is_console_audio_busy
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def viewless_user_display_name() -> str:
@@ -2411,6 +2336,7 @@ class ConsoleRuntime:
             )
             value.set_pending_decision = self._project_pending_decision_to_attached_view
             value.on_console_attention_changed = self.request_console_attention_refresh
+            value.notify_audio_event = self.handle_console_audio_event
         coordinator = getattr(value, "prompt_queue_coordinator", None)
         bind_submitter = getattr(coordinator, "bind_runtime_submitter", None)
         if callable(bind_submitter):
@@ -5141,7 +5067,6 @@ class ConsoleRuntime:
         self.set_chat_controller(ConsoleChatController(**kwargs))
         self._chat_controller._archive_recovery_runtime = self._archive_recovery
         self._chat_controller.prompt_history = self.ensure_prompt_history()
-        self._chat_controller.notify_audio_event = self.handle_console_audio_event
         if self.view is None:
             # task-15860 Task 4: a runtime can be VIEWLESS FROM BIRTH, not
             # only after a detach — nothing about the caller that supplies
@@ -5173,111 +5098,14 @@ class ConsoleRuntime:
         return self._chat_controller
 
     def ensure_audio_notification_dispatcher(self) -> Any:
-        """Lazily construct and return the runtime-owned audio notification dispatcher."""
-        dispatcher = self._audio_notification_dispatcher
-        if dispatcher is not None:
-            return dispatcher
-        with self._audio_notification_lock:
-            dispatcher = self._audio_notification_dispatcher
-            if dispatcher is None:
-                from tldw_chatbook.Utils.audio_notifications import (
-                    ConsoleAudioNotificationDispatcher,
-                )
+        from .console_audio_notifications import ensure_audio_notification_dispatcher
 
-                dispatcher = ConsoleAudioNotificationDispatcher()
-                self._audio_notification_dispatcher = dispatcher
-        return dispatcher
+        return ensure_audio_notification_dispatcher(self)
 
-    def _build_audio_bell_callback(self) -> Callable[[], None] | None:
-        """Return a UI-thread-safe terminal bell callback for ``self._app``."""
-        app = self._app
-        bell = getattr(app, "bell", None) if app is not None else None
-        if not callable(bell):
-            return None
-        call_from_thread = getattr(app, "call_from_thread", None)
+    def handle_console_audio_event(self, kind: str, session_id: str | None = None) -> bool:
+        from .console_audio_notifications import handle_console_audio_event
 
-        def _ring_bell() -> None:
-            app_thread_id = getattr(app, "_thread_id", None)
-            ui_thread_id = (
-                app_thread_id
-                if isinstance(app_thread_id, int)
-                else self._receipt_owner_thread_id
-            )
-            if get_ident() == ui_thread_id or not callable(call_from_thread):
-                bell()
-            else:
-                call_from_thread(bell)
-
-        return _ring_bell
-
-    def handle_console_audio_event(
-        self, kind: str, session_id: str | None = None
-    ) -> bool:
-        """Evaluate gating rules and dispatch a Console audio notification (ADR-361).
-
-        Args:
-            kind: Event category (``run_finished``, ``run_failed``, ``ask_user``,
-                ``needs_approval``).
-            session_id: Owning Console session id, if any.
-
-        Returns:
-            ``True`` when the dispatcher played or queued the notification.
-        """
-        if self._disposed or bool(getattr(self._app, "is_headless", False)):
-            return False
-        enabled, raw_cfg = _audio_notifications_enabled_fast()
-        if not enabled:
-            return False
-
-        from tldw_chatbook.Utils.audio_notifications import (
-            normalize_console_audio_notifications,
-        )
-
-        settings = normalize_console_audio_notifications(raw_cfg)
-        if not settings.allows(kind):
-            return False
-
-        if settings.focus_policy != "always":
-            controller = self._chat_controller
-            store = getattr(controller, "store", None) if controller is not None else None
-            active_session_id = (
-                getattr(store, "active_session_id", None) or ""
-                if store is not None
-                else ""
-            )
-            interrupt_host = (
-                getattr(controller, "_interrupt_host", None)
-                if controller is not None
-                else None
-            )
-            is_unfocused = (
-                (session_id is not None and session_id != active_session_id)
-                or getattr(interrupt_host, "view_visible", None) is False
-                or self.view is None
-                or getattr(self._app, "app_focus", True) is False
-            )
-            if not is_unfocused:
-                return False
-
-        if settings.suppress_during_speech and is_console_audio_busy(self):
-            return False
-
-        try:
-            dispatcher = self.ensure_audio_notification_dispatcher()
-            result = dispatcher.notify(
-                kind,
-                settings=settings,
-                bell_callback=self._build_audio_bell_callback(),
-                is_headless=bool(getattr(self._app, "is_headless", False)),
-            )
-            return bool(getattr(result, "played", False))
-        except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
-            logger.debug(
-                "Console audio notification dispatch failed (kind={}, error={})",
-                kind,
-                type(exc).__name__,
-            )
-            return False
+        return handle_console_audio_event(self, kind, session_id)
 
     async def request_initial_hook_review(
         self,
@@ -5301,48 +5129,6 @@ class ConsoleRuntime:
             loop=asyncio.get_running_loop(),
         )
         return await asyncio.shield(answer)
-
-
-    def _hook_review_presentation_current(
-        self,
-        review_id: str,
-        generation: int,
-        token: object,
-    ) -> bool:
-        view = self.view
-        if self._disposed or view is None:
-            return False
-        # The owning modal suspends the Console and clears reconciliation.
-        # Its current token and attachment still identify an answerable review.
-        try:
-            projection = screen_hook_review_projection(view.app.screen)
-        except (AttributeError, RuntimeError):
-            return False
-        return bool(
-            projection is not None
-            and projection.review_id == review_id
-            and projection.generation == generation
-            and projection.presentation_token is token
-            and projection.attachment_generation == self._attached_generation
-        )
-
-
-    @staticmethod
-    async def _await_hook_review_work(task):
-        """Retain the original finite producer through repeated waiter cancellation."""
-        cancelled = None
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError as error:
-                cancelled = error
-            except BaseException:  # noqa: BLE001 - continue owned shutdown and preserve its existing failure policy.
-                break
-        if cancelled is not None:
-            if not task.cancelled():
-                task.exception()
-            raise cancelled
-        return task.result()
 
 
     async def _execute_hook_review_operation(self, host, operation, expected, keys):
@@ -5388,7 +5174,7 @@ class ConsoleRuntime:
                 submit_resolved.set()
             # Keep the native Future private: cancelling all Tasks must not
             # turn cancellation of a to_thread wrapper into physical retirement.
-            snapshot = await self._await_hook_review_work(producer)
+            snapshot = await await_hook_review_work(producer)
             return snapshot
         except BaseException as failure:
             error = failure
@@ -5444,8 +5230,8 @@ class ConsoleRuntime:
             action in {"recover", "reset"} and keys
         ):
             raise ValueError("Invalid hook review selection.")
-        if not self._hook_review_presentation_current(
-            review_id, generation, presentation_token
+        if not is_hook_review_presentation_current(
+            self.view, self._disposed, review_id, generation, presentation_token, self._attached_generation
         ):
             raise RuntimeError("Hook review presentation changed.")
         host = self._chat_controller._interrupt_host
@@ -5455,7 +5241,7 @@ class ConsoleRuntime:
         if operation is None:
             raise RuntimeError("Hook review changed or is busy.")
         task = self._start_hook_review_operation(host, operation, expected, keys)
-        return await self._await_hook_review_work(task)
+        return await await_hook_review_work(task)
 
 
     def resolve_initial_hook_review(
@@ -5467,8 +5253,8 @@ class ConsoleRuntime:
         presentation_token: object,
     ) -> bool:
         """Treat Ready as a fresh verification intent; other answers settle exactly."""
-        if not self._hook_review_presentation_current(
-            review_id, generation, presentation_token
+        if not is_hook_review_presentation_current(
+            self.view, self._disposed, review_id, generation, presentation_token, self._attached_generation
         ):
             return False
         host = self._chat_controller._interrupt_host
@@ -5495,7 +5281,7 @@ class ConsoleRuntime:
         while completions := retirements(session_id):
             for completion in completions:
                 try:
-                    await self._await_hook_review_work(completion)
+                    await await_hook_review_work(completion)
                 except asyncio.CancelledError:
                     if completion.cancelled():
                         raise RuntimeError(
@@ -6708,10 +6494,9 @@ class ConsoleRuntime:
             raise
         finally:
             if self._audio_notification_dispatcher is not None:
-                try:
-                    self._audio_notification_dispatcher.shutdown()
-                except Exception:  # noqa: BLE001 -- shutdown must not block teardown
-                    logger.debug("Audio notification dispatcher shutdown failed")
+                from .console_audio_notifications import shutdown_audio_notification_dispatcher
+
+                shutdown_audio_notification_dispatcher(self)
             cancelled = False
             cancelled |= await self._drain_change_review_initialization()
             if recovery_owner is not None:

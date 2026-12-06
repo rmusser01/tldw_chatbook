@@ -260,6 +260,11 @@ class InitialHookReviewMixin:
             ] = CONSOLE_PENDING_HOOK_REVIEW_KIND
         self._hook_review_accounting_changed(session_id, review_id, True)
         self._hook_review_changed(state)
+        from tldw_chatbook.Chat.console_audio_notifications import (
+            schedule_hook_review_audio_attention,
+        )
+
+        schedule_hook_review_audio_attention(self, state)
         return answer
 
     def claim_hook_review_presentation(

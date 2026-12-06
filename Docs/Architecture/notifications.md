@@ -125,30 +125,40 @@ stdlib PCM WAV chime synthesis, custom file validation, and bounded playback.
 per-event toggles (`run_finished`, `run_failed`, `ask_user`, `needs_approval`)
 defaulting `true`, and `custom_sound_path` plus four `custom_sound_*` overrides
 defaulting `""`. `TLDW_CONSOLE_AUDIO_NOTIFICATIONS` overrides `enabled` via
-`env -> config -> default` precedence. Canonical Settings -> Console Behavior
-stages flat `audio_notifications.*` draft keys, validates volume (`0`–`100`%),
-cooldown (`0`–`30`s), and absolute custom sound paths (`.wav`, `.aiff`, `.aif`,
-`.flac`, `.ogg`, `.mp3`, `.m4a`, `<= 10 MiB`) on Save, and tests draft state
-in an exclusive `settings_audio_preview` worker calling `dispatcher.preview(...)`
-via `asyncio.to_thread` without substituting a built-in chime when a custom
-file is invalid.
+`env -> config -> default` precedence. Canonical Settings -> Console Behavior (implemented via
+`UI/Settings_Modules/console_audio_notifications.py`) stages flat
+`audio_notifications.*` draft keys, validates integer volume (`0`–`100`%, ASCII
+digits), cooldown (`0`–`30`s), and absolute custom sound paths (`.wav`, `.aiff`,
+`.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `<= 10 MiB`) on Save, and tests draft
+state in an exclusive `settings_audio_preview` worker calling
+`dispatcher.preview(...)` via `asyncio.to_thread` without substituting a
+built-in chime when a custom file is invalid; any temporary fallback dispatcher
+created when no runtime dispatcher exists is shut down on cancel, unmount, or
+leaving Console Behavior.
 
-`ConsoleRuntime` owns one lazy `ConsoleAudioNotificationDispatcher`
-(`ensure_audio_notification_dispatcher()`), keeping cold boot free of audio
-imports when `_audio_notifications_enabled_fast()` is false and binding
-`controller.notify_audio_event = self.handle_console_audio_event` so delivery
-survives `ChatScreen` detach; `ConsoleRuntime.dispose()` calls
-`dispatcher.shutdown()`. `is_console_audio_busy(runtime)` checks only already-loaded
-`sys.modules` entries (`TTS.audio_player._audio_player_instance`,
+`Chat/console_audio_notifications.py` (Rank 2 domain) owns the runtime gating,
+bell callback, terminal/queue-chain dispatch helpers, and interrupt-round
+attention hooks so `ConsoleRuntime` keeps only lazy entrypoint wiring and one
+runtime-owned `ConsoleAudioNotificationDispatcher`
+(`ensure_audio_notification_dispatcher()`), keeping cold boot and default
+disabled runs free of audio imports (`audio_notifications_enabled_fast()`) and
+binding `controller.notify_audio_event = self.handle_console_audio_event` in
+`ConsoleRuntime.set_chat_controller` so delivery survives `ChatScreen` detach;
+`ConsoleRuntime.dispose()` calls `dispatcher.shutdown()` and `bell_callback`
+guards against `runtime._disposed`. `is_console_audio_busy(runtime)` checks
+only already-loaded `sys.modules` entries (`TTS.audio_player._audio_player_instance`,
 `Audio.streaming_sink._LIVE_SINK`) and runtime view state
 (`_console_dictation_state`, `_console_realtime`) so speech suppression never
 lazily imports `sounddevice` or constructs singletons. Events hook into the
 existing once-guarded boundaries: `ConsoleChatController._set_run_state`
-(non-terminal -> `COMPLETED`/`FAILED`), `_publish_queue_chain_terminal`
-(coalesced queued chains), and `console_interrupt_rounds.py::on_pending_rounds_changed`
+(non-terminal `previous_status` excluding `BLOCKED`, `COMPLETED`, `FAILED`, and
+`STOPPED`, and requiring `terminal_notification_eligible`, transitioning into
+`COMPLETED`/`FAILED`), `_publish_queue_chain_terminal`
+(coalesced queued chains), `console_interrupt_rounds.py::on_pending_rounds_changed`
 (`ask_user` for `CONSOLE_PENDING_QUESTION_KIND`, `needs_approval` for approvals,
-confirmations, hook reviews, and pending chat-create rounds, gated against
-revoked rounds). With `focus_policy="unfocused"`, notifications fire only when
+confirmations, and `request_chat_create_confirm`), and
+`console_hook_review_host.py::begin_hook_review` (marshalling a live-checked
+`needs_approval` event onto `state["loop"]`). With `focus_policy="unfocused"`, notifications fire only when
 `session_id != active_session_id`, `interrupt_host.view_visible is False`,
 `runtime.view is None`, or `app.app_focus is False`. When
 `[console.audio_notifications] enabled = true`, legacy `[console] interrupt_bell`

@@ -284,6 +284,31 @@ class TestEnsureChimeWav:
 
         assert _peak(p_louder) > _peak(p_a)
 
+    def test_positive_sub_5_percent_volume_quantizes_to_audible_vol5(
+        self, tmp_path: Path
+    ) -> None:
+        cache_dir = tmp_path / "cache"
+        for volume in (0.01, 0.02):
+            wav_path = ensure_chime_wav("run_finished", volume, cache_dir=cache_dir)
+            assert wav_path.name == "run_finished_v1_vol5.wav"
+            with wave.open(str(wav_path), "rb") as wf:
+                frames = wf.readframes(wf.getnframes())
+            samples = struct.unpack(f"<{len(frames) // 2}h", frames)
+            assert max(abs(s) for s in samples) > 0
+
+        dispatcher = ConsoleAudioNotificationDispatcher(
+            platform="linux",
+            cache_dir=cache_dir,
+            environ={"PATH": "/usr/bin"},
+            which=lambda name: f"/usr/bin/{name}" if name == "paplay" else None,
+        )
+        zero_res = dispatcher.preview(
+            "run_finished",
+            settings=ConsoleAudioNotificationSettings(enabled=True, volume=0.0),
+        )
+        assert zero_res.played is False
+        assert zero_res.reason == "volume_zero"
+
     @pytest.mark.skipif(os.name != "posix", reason="POSIX chmod permissions test")
     def test_readonly_cache_falls_back_to_bell(self, tmp_path: Path) -> None:
         ro_dir = tmp_path / "ro_cache"
