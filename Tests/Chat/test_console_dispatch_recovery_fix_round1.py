@@ -119,6 +119,7 @@ def _assert_original_owner_rolled_back(db, store, controller) -> None:
     assert controller.run_state_for(session_id).status is ConsoleRunStatus.BLOCKED
 
 
+@pytest.mark.bootstrap_profile  # hook admission reads the config, as the first-send suite runs
 @pytest.mark.asyncio
 async def test_restored_source_owner_refuses_fresh_submit_before_echo_or_acceptance(
     tmp_path: Path,
@@ -209,6 +210,7 @@ def test_repository_rejects_every_existing_conversation_owner(
     )
 
 
+@pytest.mark.bootstrap_profile  # hook admission reads the config, as the first-send suite runs
 @pytest.mark.asyncio
 async def test_healthy_durable_owner_is_not_recovery_before_checkpoint_transition(
     tmp_path: Path,
@@ -259,6 +261,7 @@ async def test_healthy_durable_owner_is_not_recovery_before_checkpoint_transitio
     assert observed == [(None, False, True, False)]
 
 
+@pytest.mark.bootstrap_profile  # hook admission reads the config, as the first-send suite runs
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["success", "failure"])
 async def test_original_send_terminal_settlement_failure_restores_blocked_owner(
@@ -283,6 +286,7 @@ async def test_original_send_terminal_settlement_failure_restores_blocked_owner(
     _assert_original_owner_rolled_back(db, store, controller)
 
 
+@pytest.mark.bootstrap_profile  # hook admission reads the config, as the first-send suite runs
 @pytest.mark.asyncio
 async def test_original_send_cancel_settlement_failure_restores_blocked_owner(
     tmp_path: Path,
@@ -308,6 +312,7 @@ async def test_original_send_cancel_settlement_failure_restores_blocked_owner(
     _assert_original_owner_rolled_back(db, store, controller)
 
 
+@pytest.mark.bootstrap_profile  # hook admission reads the config, as the first-send suite runs
 @pytest.mark.asyncio
 async def test_queued_settlement_failure_hydrates_exact_fence_before_return(
     tmp_path: Path,
