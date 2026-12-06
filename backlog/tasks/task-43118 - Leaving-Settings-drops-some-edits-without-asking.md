@@ -4,7 +4,7 @@ title: Leaving Settings drops some edits without asking
 status: Done
 assignee: ['@claude']
 created_date: '2026-11-30 03:10'
-updated_date: '2026-11-30 21:07'
+updated_date: '2026-12-06 19:30'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -121,4 +121,5 @@ Category leaves press the real rail button, so the screen's handler and its queu
 **Review r2 fixes** (2 Minor):
 - **N-1.** While a colour is refused, the editor's Save and Save as refuse and write nothing. Before, they wrote the theme without the colour and said "Theme 'mine' saved". The warning names the colours, plural as in the prompts and with `markup=False`: "Theme not saved: the primary colour is not a #RRGGBB value. Correct it first." Save as refuses before it asks for a name. Red on the reviewer's case ("Theme 'mine' saved"). `test_save_and_save_as_refuse_while_a_colour_is_refused` also checks that Save saves once the colour is valid. The guide says so.
 - **N-2.** The node-id count above is corrected.
+**After the rebase onto dev d28094d420 (2026-12-06).** Twenty of 21 commits replayed cleanly; the lane commit met TASK-41773's seven census entries at the same tail, so both blocks are kept and the floor is the measured 3,164. The 164 changed and covering test files: 831 failed and 26 errored in 38 files the PR does not change, and dev alone fails the same ids (833 failed); of the 4 that failed only on the PR, two fail 3/3 on dev too and one passes 3/3 on both. The fourth, `test_settings_ssh_bindings.py::test_add_runs_off_the_ui_thread_and_blocks_double_submit`, failed 3/10 here and 1/10 on dev with the same assertion: the add's landing re-enables Add and then rebuilds the Workspaces pane, and the test read the screen as soon as Add re-enabled, sometimes mid-rebuild. It now waits up to 5 s for the report line: 0/20.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
