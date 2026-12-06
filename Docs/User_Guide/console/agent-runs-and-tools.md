@@ -1186,8 +1186,9 @@ file tools never wait for it. Settings counts the folders that are preparing,
 ready or failed, and offers **Retry failed preparation** when any failed. A
 full queue also marks a folder failed, so it can be retried. A folder whose
 workspace is held until restart (an unproven cleanup or a failed save)
-instead waits for an app restart, which a retry does not clear. A turn that starts while a folder is not ready continues
-normally, and its transcript gets a "⚠ change review skipped …" warning that
+instead waits for an app restart, which a retry does not clear. A turn that
+starts while a folder is not ready continues normally, and its transcript gets
+a "⚠ change review skipped …" warning that
 names the folder by its binding id, not its path, and gives the reason. The
 warning is only a note: it is not a snapshot, so it cannot be reviewed,
 reverted, retained or cleaned up.
