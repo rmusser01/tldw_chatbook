@@ -1398,9 +1398,7 @@ def prepare_in_helper(
 ) -> PrepareResult:
     """Validate all four fixed artifacts without opening their inodes locally."""
     with _owned_helper(
-        HelperLease.start(
-            request, operation="prepare", reservation=reservation, deadline=deadline
-        )
+        HelperLease.prepared(request, reservation=reservation, deadline=deadline)
     ) as lease:
         return _helper_result(Path(request.path), lease.initial_response)
 
