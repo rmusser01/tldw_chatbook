@@ -504,9 +504,9 @@ def test_all_tool_gates_enumerates_every_gate_with_sections_and_groups(monkeypat
     _patch_gate_config(monkeypatch)
 
     gates = all_tool_gates()
-    # Every table builtin, the hand-listed code-review gate, four local
+    # Every table builtin, the hand-listed code-review gate, five local
     # gates, and the Full agent tools gate retain their own contract.
-    assert len(gates) == len(_GATEABLE_BUILTINS) + 6
+    assert len(gates) == len(_GATEABLE_BUILTINS) + 7
     assert all(isinstance(gate, ToolGate) for gate in gates)
 
     # The _GATEABLE_BUILTINS rows come first, in registration order,
@@ -533,9 +533,10 @@ def test_all_tool_gates_enumerates_every_gate_with_sections_and_groups(monkeypat
     assert review.title.strip() and review.description.strip()
 
     # The local group: master switch FIRST, then web_deep_search, then
-    # ask_user, then character_tools (PRD A12 / TASK-32954: both default ON).
-    local_gates = gates[len(_GATEABLE_BUILTINS) + 1 : len(_GATEABLE_BUILTINS) + 5]
-    assert len(local_gates) == 4
+    # ask_user, then character_tools (PRD A12 / TASK-32954: both default ON),
+    # then kanban_tools (TASK-43781: opt-in, so default OFF).
+    local_gates = gates[len(_GATEABLE_BUILTINS) + 1 : len(_GATEABLE_BUILTINS) + 6]
+    assert len(local_gates) == 5
     assert local_gates[0].section == "console"
     assert local_gates[0].key == "local_tools_enabled"
     assert local_gates[0].group == "local"
@@ -555,6 +556,11 @@ def test_all_tool_gates_enumerates_every_gate_with_sections_and_groups(monkeypat
     assert local_gates[3].tool_name == "character_save"
     assert local_gates[3].group == "local"
     assert local_gates[3].enabled is True  # missing key -> ON by default
+    assert local_gates[4].section == "tools"
+    assert local_gates[4].key == "kanban_tools_enabled"
+    assert local_gates[4].tool_name == "kanban_move_card"
+    assert local_gates[4].group == "local"
+    assert local_gates[4].enabled is False  # opt-in: missing key -> OFF
     assert all(g.description for g in local_gates)
 
     # TASK-34100.5.3: the agent group's one gate comes last and is off by
@@ -811,8 +817,9 @@ def test_tool_gate_breadcrumb_names_the_off_count(monkeypatch):
 
     _patch_gate_config(monkeypatch)
     gates = all_tool_gates()  # master defaults on; every other gate defaults off
-    # + web_deep_search + Full agent tools (TASK-34100.5.3), - the master
-    off_count = len(_GATEABLE_BUILTINS) + 2
+    # + web_deep_search + kanban_tools (TASK-43781) + Full agent tools
+    # (TASK-34100.5.3), - the master
+    off_count = len(_GATEABLE_BUILTINS) + 3
     text = tool_gate_breadcrumb(gates)
     assert text is not None
     assert str(off_count) in text
@@ -882,8 +889,9 @@ def test_count_off_tool_gates_constructs_no_tools(monkeypatch):
 
     monkeypatch.setattr(tool_catalog, "build_gateable_tool", explode)
     _patch_gate_config(monkeypatch)
-    # + web_deep_search + Full agent tools (TASK-34100.5.3), - the master
-    off_count = len(_GATEABLE_BUILTINS) + 2
+    # + web_deep_search + kanban_tools (TASK-43781) + Full agent tools
+    # (TASK-34100.5.3), - the master
+    off_count = len(_GATEABLE_BUILTINS) + 3
     assert builtin_tool_gate.count_off_tool_gates() == off_count
     breadcrumb = builtin_tool_gate.tool_gate_breadcrumb()
     assert breadcrumb is not None

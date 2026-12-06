@@ -90,3 +90,30 @@ client, and the board needs no changes to surface them.
   upstream's thread + 5s interval polling.
 - Re-syncing with upstream backlog-md-py improvements is a manual diff
   exercise, accepted in exchange for in-tree evolvability.
+
+## Amendment 2026-12-01: agent tools and card assignment (TASK-43781, TASK-43782)
+
+The "future integration seams" paragraph above is now in use, in the way it described: a
+client writing through `LocalKanbanService`, with no change to the board to surface the
+result.
+
+- **Agent tools.** Six Console-only local tools (`kanban_list_boards`,
+  `kanban_list_cards`, `kanban_get_card`, `kanban_move_card`, `kanban_update_card`,
+  `kanban_add_comment`) reach the model through `LocalToolProvider` behind
+  `[tools] kanban_tools_enabled` (default off). They use the same `local:__local__`
+  permission model as every other local tool, so the board's "honest empty start" is
+  unchanged: a card still exists only because a user or an approved agent call put it
+  there. Temporary chats get none of them: the registry refuses every local
+  tool in a temporary session (`Chat/console_ephemeral.py`), reads included.
+- **Keyboard.** One key added to the board's map: `e` edits the selected card (title,
+  description, priority, assigned persona, workspace). `n` stays title-only so quick
+  capture stays quick.
+- **Card metadata contract.** A card's assignment lives in the existing
+  `kanban_cards.metadata` under four keys: `assigned_persona_id`,
+  `assigned_persona_name`, `assigned_workspace_id`, `assigned_workspace_name`. The ids
+  are authoritative and the names are a render cache. No schema migration. Any client
+  writing `metadata` replaces the whole dict, so it must carry the keys it does not own;
+  the board's editor does. A run-link key, when TASK-43783 adds one, joins the same dict.
+- **Unchanged.** Storage ownership (`LocalKanbanService`), the store's own
+  `kanban.*.local` policy, the board as the only reader of the view-models, and the
+  rule that the board never fabricates data a source did not emit.
