@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import inspect
+import sys
 import threading
 import time
 
@@ -16,6 +18,55 @@ from Tests.Plugins.test_owned_mcp_tools import (
 shared_connection_case = _owned_connection_fixture
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cold", [False, True])
+async def test_owned_tool_checks_storage_off_loop_and_writes_on_client_loop(
+    shared_connection_case,
+    cold,
+):
+    from tldw_chatbook.MCP import recovery_activation
+    from tldw_chatbook.MCP.client import _StdioJSONRPCConnection
+    from tldw_chatbook.MCP.local_store import LocalMCPStore
+    from tldw_chatbook.MCP.permission_store import MCPPermissionStore
+
+    case = shared_connection_case
+    if cold:
+        case.release.touch()
+        assert (await case.pending).ok
+        for connection in tuple(case.ownership.connections.values()):
+            for owner_id in tuple(connection.owners):
+                await case.ownership.detach(connection.connection_id, owner_id)
+        assert not case.client.sessions
+    operations = {
+        inspect.unwrap(LocalMCPStore.get_profile).__code__: "profile",
+        inspect.unwrap(MCPPermissionStore.load).__code__: "permission",
+        inspect.unwrap(_StdioJSONRPCConnection.call_tool).__code__: "transport",
+        recovery_activation.allowed.__code__: "admission",
+        inspect.unwrap(LocalMCPStore.save_discovery_snapshot).__code__: "discovery",
+    }
+    threads = {operation: set() for operation in operations.values()}
+
+    def observe(frame, event, _arg):
+        if event == "call" and (operation := operations.get(frame.f_code)):
+            threads[operation].add(threading.get_ident())
+
+    owner = threading.get_ident()
+    prior, all_threads = sys.getprofile(), threading.getprofile()
+    try:
+        threading.setprofile_all_threads(observe)
+        result = await case.invoke("b")
+    finally:
+        threading.setprofile_all_threads(all_threads)
+        sys.setprofile(prior)
+    assert result.ok, result.error
+    assert threads["transport"] == {owner}
+    expected = ["profile", "permission", "admission"]
+    if cold:
+        expected.append("discovery")
+    for operation in expected:
+        assert threads[operation] and owner not in threads[operation], operation
+
+
 def restriction(**changes):
     from tldw_chatbook.Agents.mcp_tool_provider import MCPInvocationPolicy
 
@@ -27,6 +78,57 @@ def restriction(**changes):
         wait_scope=lambda _kind: contextlib.nullcontext(),
         **changes,
     )
+
+
+@pytest.mark.asyncio
+async def test_owned_permission_refuses_revocation_between_file_read_and_loop_resume(
+    shared_connection_case, monkeypatch
+):
+    from tldw_chatbook.MCP import activation
+    from tldw_chatbook.Plugins.mcp_provider import _permission_profile
+
+    case = shared_connection_case
+    provider = case.providers["b"]
+    tool, _ = next(iter(provider._entry_by_llm_name.values()))
+    read = activation.tool_io
+
+    async def revoke_after_read(function, *args, **kwargs):
+        result = await read(function, *args, **kwargs)
+        await asyncio.to_thread(case.unified.set_kill_switch, True)
+        return result
+
+    token = _permission_profile.set(provider._profile_kwargs())
+    try:
+        monkeypatch.setattr(activation, "tool_io", revoke_after_read)
+        with pytest.raises(PermissionError, match="plugin_permission_changed"):
+            await provider._check_invocation_permission(tool, {}, "approved")
+    finally:
+        _permission_profile.reset(token)
+        await asyncio.to_thread(case.unified.set_kill_switch, False)
+
+
+@pytest.mark.asyncio
+async def test_last_native_review_cannot_send_revoked_owned_tool(
+    shared_connection_case, monkeypatch
+):
+    from Tests.Agents.test_mcp_dispatch_native_authority import hold_last_tool_review
+
+    case = shared_connection_case
+    prior = case.calls.read_bytes()
+    session = next(iter(case.client.sessions.values()))
+    arrived, release = hold_last_tool_review(monkeypatch, session)
+    task = asyncio.create_task(case.invoke("b"))
+    try:
+        assert await asyncio.to_thread(arrived.wait, 5)
+        await asyncio.to_thread(case.unified.set_kill_switch, True)
+    finally:
+        release.set()
+    try:
+        result = await task
+        assert not result.ok and result.dispatch_state == "not_started"
+        assert case.calls.read_bytes() == prior
+    finally:
+        await asyncio.to_thread(case.unified.set_kill_switch, False)
 
 
 @pytest.mark.asyncio

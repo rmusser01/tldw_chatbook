@@ -1006,7 +1006,9 @@ async def test_disconnect_closes_http_resources_before_caller_finalization(
             assert not session._http._transport._pool.connections
             assert all(connection.is_closed() for connection in connections)
             if fault == "hang":
-                assert finalizing.is_set() and not caller.done()
+                # The caller can still be releasing its native admission scope.
+                await asyncio.wait_for(finalizing.wait(), timeout=2)
+                assert not caller.done()
                 assert observation.state == "uncertain"
             else:
                 assert observation.state == "settled"
