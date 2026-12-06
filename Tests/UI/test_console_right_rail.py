@@ -142,8 +142,9 @@ _EXPECTED_BOUNDARY_ANCHORS = (
     ("console-environment-section", "Environment"),
     ("console-tasks-section", "Tasks"),
     # task-10: the Agent rail's fleet mini-section, moved here from the
-    # left rail's Agent section -- directly below Tasks, ahead of Sources.
+    # left rail's Agent section -- directly below Tasks, ahead of Tools/Sources.
     ("console-agent-section-subagents", "Agents"),
+    ("console-tools-section", "Tools"),
     ("console-staged-context-tray", "Sources — next send"),
     # TASK-24611: the Library search controls, moved out of the live-work
     # readiness card to sit beside the empty state that names them. It is a
@@ -234,16 +235,17 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
     # the sentence it answers. It used to be the first three children of the
     # readiness card at the very bottom, ~25 rows further down. The readiness
     # card itself still anchors last, which is task-400's placement.
-    assert direct_children[:7] == (
+    assert direct_children[:8] == (
         "console-environment-section",
         "console-tasks-section",
         "console-agent-section-subagents",
+        "console-tools-section",
         "console-staged-context-tray",
         "console-library-search-region",
         "console-retrieval-scope-row",
         "console-run-inspector",
     )
-    assert len(direct_children) == 8
+    assert len(direct_children) == 9
     assert direct_children[-1] == "console-live-work-section"
 
     run_wrapper = rail.query_one("#console-run-inspector")
@@ -277,8 +279,8 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         # Tasks were prepended ahead of the Sources tray/Library
         # search/Scope trio (TASK-24611 added the middle one, "three ...
         # not two", to that trio). task-10 then prepended the Agent
-        # fleet mini-section after Tasks, making six.
-        *direct_children[:6],
+        # fleet mini-section after Tasks, making six; Tools after Agents makes seven.
+        *direct_children[:7],
         *inspector_boundaries,
         run_wrapper_children[-1],
         next(card_id for card_id in _LIVE_WORK_IDS if list(rail.query(f"#{card_id}"))),
@@ -294,6 +296,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Environment",
         "Tasks",
         "Agents",
+        "Tools",
         "Sources — next send",
         "Library search",
         "Scope",
@@ -311,7 +314,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Session Settings",
         "Live Work",
     )
-    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:8]) | {
+    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:9]) | {
         "console-settings-summary": "Session Settings",
     } | {live_id: "Live Work" for live_id in _LIVE_WORK_IDS} == {
         "console-project-instruction-status": "Project Instructions",
@@ -319,6 +322,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "console-environment-section": "Environment",
         "console-tasks-section": "Tasks",
         "console-agent-section-subagents": "Agents",
+        "console-tools-section": "Tools",
         "console-staged-context-tray": "Sources — next send",
         "console-library-search-region": "Library search",
         "console-retrieval-scope-row": "Scope",

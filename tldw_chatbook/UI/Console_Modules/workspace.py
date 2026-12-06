@@ -5431,7 +5431,8 @@ class ConsoleWorkspaceController:
                 registry,
                 getattr(self.app_instance, "local_character_persona_service", None),
                 workspace_id,
-            )
+            ),
+            callback=lambda _result=None: self._sync_console_workspace_context(),
         )
 
     def _handle_workspace_create_result(

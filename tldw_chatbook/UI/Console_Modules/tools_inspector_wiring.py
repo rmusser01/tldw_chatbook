@@ -1,0 +1,1287 @@
+"""Screen wiring between ConsoleToolsInspectorController, ConsoleInspectorRail, and ChatScreen.
+
+Keeps ``UI/Console_Modules/tools_inspector.py`` free of Textual imports and
+keeps ``ChatScreen`` within its module-size ratchet by housing all Tools
+Inspector gather/save/invalidation/modal glue here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+import copy
+import dataclasses
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+from typing import Any
+
+from loguru import logger
+from textual.app import ScreenStackError
+from textual.css.query import NoMatches, QueryError
+from textual.dom import NoScreen
+
+from ...Agents.agent_models import TERMINAL_RUN_STATUSES
+from ...Chat.console_library_policy import ConsoleAssistantLibraryAccess
+from ...Chat.console_rail_state import CONSOLE_TOOLS_DISCLOSURE_ID
+from ...Chat.console_tool_inventory import (
+    CORRUPT_OVERRIDES_WARNING,
+    ConsoleToolInventorySnapshot,
+    ConsoleToolItem,
+    gather_console_tool_inventory,
+)
+from ...Chat.console_tool_overrides import (
+    ConsoleSessionToolOverrides,
+    ToolOverrideReadStatus,
+    reset_tool_overrides as build_reset_tool_overrides,
+    with_group_toggled,
+    with_tool_toggled,
+)
+from ...Constants import TAB_SETTINGS
+from ...Widgets.Console.console_tools_inspector_section import (
+    ConsoleToolsInspectorSection,
+)
+from ..Navigation.main_navigation import NavigateToScreen
+from .tools_inspector import ConsoleToolsInspectorController
+
+
+ACTIVE_SUBAGENTS_WARNING = (
+    "Active subagents keep their current tool list; changes take effect on the next run."
+)
+_STATE_ATTR = "_console_tools_state"
+
+
+@dataclass(slots=True)
+class _ScreenToolsState:
+    """Per-screen runtime state for the Console Inspector Tools section."""
+
+    controller: ConsoleToolsInspectorController
+    corrupt_reset_pending: set[tuple[Any, ...]] = field(default_factory=set)
+    last_scope_key: tuple[Any, ...] | None = None
+    last_invalidation_key: tuple[Any, ...] | None = None
+    last_run_active: bool = False
+    last_run_history_len: int = 0
+    last_subagents_warning: str | None = None
+    last_override_summary_sig: tuple[Any, ...] | None = None
+
+
+def _app_instance(screen: Any) -> Any | None:
+    try:
+        return screen.app_instance
+    except AttributeError:
+        return None
+
+
+def _read_app_config(app: Any | None) -> Mapping[str, Any]:
+    if app is None:
+        return {}
+    try:
+        cfg = app.app_config
+    except AttributeError:
+        cfg = None
+    if isinstance(cfg, Mapping):
+        return cfg
+    return {}
+
+
+def _read_workspace_registry(app: Any | None) -> Any | None:
+    if app is None:
+        return None
+    try:
+        return app.workspace_registry_service
+    except AttributeError:
+        return None
+
+
+def _read_persona_service(app: Any | None) -> Any | None:
+    if app is None:
+        return None
+    try:
+        return app.local_character_persona_service
+    except AttributeError:
+        return None
+
+
+def _read_consent_service(app: Any | None) -> Any | None:
+    if app is None:
+        return None
+    try:
+        return app.change_review_consent_service
+    except AttributeError:
+        return None
+
+
+def _read_mcp_service(app: Any | None) -> Any | None:
+    if app is None:
+        return None
+    try:
+        return app.unified_mcp_service
+    except AttributeError:
+        return None
+
+
+def _read_skills_service(app: Any | None) -> Any | None:
+    if app is None:
+        return None
+    try:
+        return app.skills_scope_service
+    except AttributeError:
+        return None
+
+
+def _read_raw_cli_runtime(app: Any | None) -> Any | None:
+    if app is None:
+        return None
+    try:
+        return app.raw_cli_runtime
+    except AttributeError:
+        return None
+
+
+def _read_mcp_counts(app: Any | None) -> tuple[Any, ...]:
+    if app is None:
+        return (None, None, None)
+    try:
+        tool_cnt = app.console_tool_count
+    except AttributeError:
+        tool_cnt = None
+    try:
+        mcp_cnt = app.console_mcp_tool_count
+    except AttributeError:
+        mcp_cnt = None
+    try:
+        not_conn = app.console_mcp_not_connected_count
+    except AttributeError:
+        not_conn = None
+    return (tool_cnt, mcp_cnt, not_conn)
+
+
+def _get_store(screen: Any, *, ensure: bool = False) -> Any | None:
+    store = getattr(screen, "_console_chat_store", None)
+    if store is None and ensure:
+        ensurer = getattr(screen, "_ensure_console_chat_store", None)
+        if callable(ensurer):
+            try:
+                store = ensurer()
+            except Exception:  # noqa: BLE001 -- bare test shells may omit store
+                store = None
+    return store
+
+
+def _active_session(store: Any | None) -> Any | None:
+    if store is None:
+        return None
+    active_id = getattr(store, "active_session_id", None)
+    if not active_id:
+        return None
+    try:
+        sessions = store.sessions()
+    except Exception:  # noqa: BLE001
+        return None
+    for session in sessions:
+        if getattr(session, "id", None) == active_id:
+            return session
+    return None
+
+
+def _session_identity(session: Any | None) -> tuple[Any, ...] | None:
+    if session is None:
+        return None
+    return (
+        getattr(session, "id", None),
+        getattr(session, "incarnation_id", None),
+        getattr(session, "persisted_conversation_id", None),
+        getattr(session, "conversation_binding_revision", None),
+    )
+
+
+def _active_session_and_store(
+    screen: Any, *, ensure_store: bool = False
+) -> tuple[Any | None, Any | None]:
+    store = _get_store(screen, ensure=ensure_store)
+    return store, _active_session(store)
+
+
+def handles_console_tools(screen: Any) -> bool:
+    """Return True when ``screen`` hosts a Console chat store/rail."""
+    if screen is None:
+        return False
+    return callable(getattr(screen, "_ensure_console_chat_store", None)) or (
+        getattr(screen, "_console_chat_store", None) is not None
+    )
+
+
+def active_tool_overrides_corrupt(screen: Any) -> bool:
+    """Return True iff the viewed session carries CORRUPT stored overrides."""
+    _store, session = _active_session_and_store(screen, ensure_store=False)
+    if session is None:
+        return False
+    overrides = getattr(session, "tool_overrides", None)
+    return (
+        isinstance(overrides, ConsoleSessionToolOverrides)
+        and overrides.read_status is ToolOverrideReadStatus.CORRUPT
+    )
+
+
+def current_tools_snapshot(screen: Any) -> ConsoleToolInventorySnapshot | None:
+    """Return existing Tools snapshot if initialized, without forcing boot creation."""
+    state: _ScreenToolsState | None = (
+        screen.__dict__.get(_STATE_ATTR) if hasattr(screen, "__dict__") else None
+    )
+    if state is None:
+        return None
+    return state.controller.snapshot
+
+
+def _section_widget(screen: Any) -> ConsoleToolsInspectorSection | None:
+    try:
+        return screen.query_one("#console-tools-section", ConsoleToolsInspectorSection)
+    except (NoMatches, QueryError):
+        return None
+
+
+def _is_active_console_screen(screen: Any) -> bool:
+    checker = getattr(screen, "_is_active_console_screen", None)
+    if callable(checker):
+        try:
+            return bool(checker())
+        except Exception:  # noqa: BLE001
+            return False
+    try:
+        app = screen.app
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        return app.screen is screen
+    except ScreenStackError:
+        return False
+
+
+def is_tools_section_visible(screen: Any) -> bool:
+    """Return True only when ``screen`` is active, Inspect rail is open, and Tools is expanded."""
+    if not getattr(screen, "is_mounted", False) or not getattr(
+        screen, "is_attached", False
+    ):
+        return False
+    if not _is_active_console_screen(screen):
+        return False
+    rail_displayed_fn = getattr(screen, "_is_console_widget_displayed", None)
+    if callable(rail_displayed_fn):
+        if not rail_displayed_fn("console-right-rail"):
+            return False
+    else:
+        try:
+            rail = screen.query_one("#console-right-rail")
+            if not (bool(rail.display) and rail.styles.display != "none"):
+                return False
+        except (NoMatches, QueryError):
+            return False
+    section = _section_widget(screen)
+    return bool(section is not None and section.open)
+
+
+def active_subagents_warning(screen: Any) -> str | None:
+    """Return an advisory string when live non-terminal subagents exist for the chat."""
+    store, session = _active_session_and_store(screen, ensure_store=False)
+    if session is None:
+        return None
+    agent = getattr(screen, "_agent", None)
+    bridge = None
+    if agent is not None:
+        ensure_bridge = getattr(agent, "_ensure_console_agent_bridge", None)
+        if callable(ensure_bridge):
+            try:
+                bridge = ensure_bridge()
+            except Exception:  # noqa: BLE001
+                bridge = None
+    if bridge is None:
+        bridge = getattr(screen, "_console_agent_bridge", None)
+    if bridge is None:
+        return None
+    fleet_snapshot = getattr(bridge, "fleet_snapshot", None)
+    if not callable(fleet_snapshot):
+        return None
+    candidates: list[str] = []
+    conv_id = getattr(session, "persisted_conversation_id", None)
+    if conv_id:
+        candidates.append(str(conv_id))
+    session_id = getattr(session, "id", None)
+    if session_id and str(session_id) not in candidates:
+        candidates.append(str(session_id))
+    for key in candidates:
+        try:
+            handles = fleet_snapshot(key) or ()
+        except Exception:  # noqa: BLE001
+            continue
+        if any(
+            getattr(handle, "status", None) not in TERMINAL_RUN_STATUSES
+            for handle in handles
+        ):
+            return ACTIVE_SUBAGENTS_WARNING
+    return None
+
+
+def warm_tokenizer_fn(screen: Any) -> Callable[[str], int] | None:
+    """Return an exact schema tokenizer only if the screen's tokenizer is already warm."""
+    store, session = _active_session_and_store(screen, ensure_store=False)
+    if store is None or session is None:
+        return None
+    try:
+        settings = store.effective_session_settings(session.id)
+    except Exception:  # noqa: BLE001
+        return None
+    provider = str(getattr(settings, "provider", "") or "").strip()
+    model = str(getattr(settings, "model", "") or "").strip()
+    if not model:
+        return None
+
+    from ...Chat.console_session_settings import _estimate_tokens_locally
+    from . import console_spend_projection as spend
+
+    try:
+        ready = spend.console_tokenizer_display_ready(screen, model, provider)
+    except Exception:  # noqa: BLE001
+        return None
+    if not ready:
+        return None
+
+    def _count(payload: str) -> int:
+        return _estimate_tokens_locally(
+            [{"role": "system", "content": payload}],
+            model,
+            provider,
+        )
+
+    return _count
+
+
+def _scope_keys_and_run_active(
+    screen: Any,
+) -> tuple[tuple[Any, ...] | None, tuple[Any, ...] | None, bool, tuple[Any, ...]]:
+    """Compute lightweight in-memory scope and invalidation fingerprints without DB I/O."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Chat.console_chat_models import FEEDBACK_ACTIVE_RUN_STATUSES
+
+    store, session = _active_session_and_store(screen, ensure_store=False)
+    scope_key = (id(store), _session_identity(session)) if session is not None else None
+    app = _app_instance(screen)
+    registry = _read_workspace_registry(app)
+    consent = _read_consent_service(app)
+    raw_cli = _read_raw_cli_runtime(app)
+    chat_ctrl = getattr(screen, "_console_chat_controller", None)
+    session_id = getattr(session, "id", None) if session is not None else None
+    run_active = False
+    run_history: tuple[Any, ...] = ()
+    if chat_ctrl is not None and session_id:
+        try:
+            run_status = chat_ctrl.run_state_for(session_id).status
+            run_active = run_status in FEEDBACK_ACTIVE_RUN_STATUSES
+        except Exception:  # noqa: BLE001
+            run_active = False
+        history_fn = getattr(chat_ctrl, "run_state_history_for", None)
+        if callable(history_fn):
+            try:
+                run_history = tuple(history_fn(session_id) or ())
+            except Exception:  # noqa: BLE001
+                run_history = ()
+
+    if session is None:
+        return None, None, run_active, run_history
+
+    one_shot = False
+    if store is not None and session_id:
+        try:
+            one_shot = bool(store.session_one_shot_prefill(session_id))
+        except Exception:  # noqa: BLE001
+            one_shot = False
+
+    policy_holder = getattr(session, "library_policy_holder", None)
+    policy_snap = getattr(policy_holder, "snapshot", None)
+    overrides = getattr(session, "tool_overrides", None)
+    project_state = getattr(session, "project_instruction_state", None)
+    raw_cli_sig = (
+        (getattr(raw_cli, "permitted", False), getattr(raw_cli, "armed", False))
+        if raw_cli is not None
+        else None
+    )
+    invalidation_key = (
+        getattr(session, "workspace_id", None),
+        getattr(session, "ephemeral", False),
+        getattr(session, "assistant_kind", None),
+        getattr(session, "assistant_id", None),
+        getattr(session, "identity_revision", None),
+        getattr(session, "runtime_backend", None),
+        project_state,
+        one_shot,
+        policy_snap,
+        getattr(overrides, "read_status", None),
+        getattr(overrides, "disabled_tools", None),
+        getattr(registry, "mutation_generation", None),
+        getattr(consent, "admission_revision", None),
+        config.current_config_identity(),
+        _read_mcp_counts(app),
+        raw_cli_sig,
+    )
+    return scope_key, invalidation_key, run_active, run_history
+
+
+def _refresh_context_and_authority_surfaces(screen: Any) -> None:
+    """Propagate synchronous override changes into Summary, Authority, and Controls."""
+    sync_summary = getattr(screen, "_sync_console_settings_summary", None)
+    if callable(sync_summary):
+        try:
+            sync_summary()
+        except Exception:  # noqa: BLE001
+            pass
+    sync_all = getattr(screen, "_sync_console_rail_and_controls", None)
+    if callable(sync_all):
+        try:
+            sync_all()
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    req_sync = getattr(screen, "_request_console_control_bar_sync", None)
+    if callable(req_sync):
+        try:
+            req_sync()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _sync_section_from_controller(
+    screen: Any,
+    state: _ScreenToolsState,
+    snapshot: ConsoleToolInventorySnapshot | None = None,
+) -> None:
+    target_snap = snapshot if snapshot is not None else state.controller.snapshot
+    _store, session = _active_session_and_store(screen, ensure_store=False)
+    overrides = getattr(session, "tool_overrides", None) if session is not None else None
+    summary = state.controller.collapsed_header_summary(
+        overrides if isinstance(overrides, ConsoleSessionToolOverrides) else None
+    )
+    warning = active_subagents_warning(screen)
+    state.last_subagents_warning = warning
+    state.last_override_summary_sig = (
+        getattr(overrides, "read_status", None),
+        getattr(overrides, "disabled_tools", None),
+    )
+    section = _section_widget(screen)
+    try:
+        rail = screen.query_one("#console-right-rail")
+    except (NoMatches, QueryError):
+        rail = None
+    if rail is not None:
+        rail._tools_snapshot = target_snap
+        if section is not None:
+            rail._tools_open = bool(section.open)
+    if section is not None:
+        section.sync_state(
+            target_snap,
+            summary=summary,
+            active_subagents_warning=warning,
+        )
+
+
+def _find_tool_item(
+    snapshot: ConsoleToolInventorySnapshot, canonical_id: str
+) -> ConsoleToolItem | None:
+    for group in snapshot.groups:
+        for item in group.items:
+            if item.canonical_id == canonical_id:
+                return item
+    return None
+
+
+def _owned_plugin_profile_ids(skills_svc: Any | None, workspace_id: str | None) -> frozenset[str]:
+    if skills_svc is None:
+        return frozenset()
+    local_svc = getattr(skills_svc, "local_service", None)
+    plugins = getattr(local_svc, "plugin_service", None)
+    if plugins is None or not callable(getattr(plugins, "capture_maximum", None)):
+        return frozenset()
+    try:
+        maximum = plugins.capture_maximum(workspace_id)
+    except Exception:  # noqa: BLE001 -- fail closed: unowned plugins stay excluded
+        return frozenset()
+    proof = maximum.get("_plugin_requirement_ceiling") if isinstance(maximum, Mapping) else None
+    originals = getattr(proof, "originals", ()) if proof is not None else ()
+    owned: set[str] = set()
+    for _token, snap in originals:
+        raw_mappings = getattr(snap, "mappings_json", None)
+        selection = getattr(snap, "selection", None) or ()
+        inspection = getattr(snap, "inspection", None)
+        inventory = getattr(inspection, "inventory", None) or {}
+        if not isinstance(raw_mappings, str):
+            continue
+        try:
+            mappings = json.loads(raw_mappings)
+        except Exception:  # noqa: BLE001
+            continue
+        for row in mappings:
+            if not isinstance(row, Mapping):
+                continue
+            comp_id = row.get("component_id")
+            comp = inventory.get(comp_id)
+            if (
+                row.get("kind") == "tool"
+                and comp_id in selection
+                and getattr(comp, "kind", None) == "mcp"
+            ):
+                target = str(row.get("target_reference") or "")
+                profile = target.partition("::")[0].removeprefix("local:")
+                if profile:
+                    owned.add(profile)
+    return frozenset(owned)
+
+
+def _capture_canvas_available(screen: Any, app_config: Mapping[str, Any]) -> bool:
+    runtime = getattr(screen, "_console_runtime_ref", None)
+    if runtime is not None:
+        fn = getattr(runtime, "canvas_enabled", None)
+        if callable(fn):
+            try:
+                return bool(fn())
+            except Exception:  # noqa: BLE001
+                return False
+    from ...Canvas.config_policy import get_canvas_execution_enabled
+
+    canvas_cfg = app_config.get("canvas") if isinstance(app_config, Mapping) else None
+    if isinstance(canvas_cfg, Mapping) and "enabled" in canvas_cfg:
+        from ...config import coerce_bool_setting
+
+        return coerce_bool_setting(canvas_cfg.get("enabled"), True)
+    try:
+        return bool(get_canvas_execution_enabled())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _resolve_service_inputs(
+    *,
+    app: Any | None,
+    session_copy: Any,
+    registry: Any | None,
+    persona_svc: Any | None,
+    skills_svc: Any | None,
+) -> dict[str, Any]:
+    """Resolve DB/service-backed tool inventory inputs cleanly off the UI loop."""
+    from ...Chat.console_chat_controller import (
+        ProjectInstructionBindingRecovery,
+        _app_remote_binding_status_cache,
+        capture_run_admitted_workspace_roots,
+        resolve_project_instruction_binding,
+    )
+    from ...Chat.console_turn_context import (
+        resolve_turn_persona_policy_rules,
+        resolve_turn_tool_policy_profile_id,
+    )
+    from ...DB.base_db import operation_owned_connection
+
+    workspace_id = getattr(session_copy, "workspace_id", None)
+    reg_db = getattr(registry, "db", None)
+    persona_db = getattr(persona_svc, "db", None)
+
+    with (
+        operation_owned_connection(reg_db) if reg_db is not None else _null_ctx(),
+        operation_owned_connection(persona_db) if persona_db is not None else _null_ctx(),
+    ):
+        profile_id = resolve_turn_tool_policy_profile_id(app, workspace_id)
+        persona_rules = resolve_turn_persona_policy_rules(app, session_copy)
+        project_state = getattr(session_copy, "project_instruction_state", None)
+        project_selection = None
+        if (
+            registry is not None
+            and project_state is not None
+            and getattr(project_state, "project_instructions_enabled", False)
+        ):
+            try:
+                project_selection = resolve_project_instruction_binding(
+                    session_copy,
+                    registry,
+                    status_cache=_app_remote_binding_status_cache(),
+                )
+            except ProjectInstructionBindingRecovery:
+                project_selection = None
+
+        admitted = capture_run_admitted_workspace_roots(
+            session=session_copy,
+            registry=registry,
+            project_selection=project_selection,
+        )
+
+    admitted_roots: list[str] = []
+    short_labels: list[str] = []
+    any_write = False
+    for auth in admitted:
+        raw_root = getattr(auth, "root", None)
+        root_str = str(getattr(raw_root, "root", raw_root) or "")
+        if root_str:
+            admitted_roots.append(root_str)
+            short_labels.append(Path(root_str).name or root_str)
+        if getattr(auth, "allow_write", False):
+            any_write = True
+
+    workspace_banner: str | None = None
+    if admitted_roots:
+        mode = "rw" if any_write else "ro"
+        if len(admitted_roots) == 1:
+            workspace_banner = f"Local: {short_labels[0]} ({mode})"
+        else:
+            workspace_banner = f"Local: {len(admitted_roots)} folders ({mode})"
+
+    owned_plugins = _owned_plugin_profile_ids(skills_svc, workspace_id)
+    return {
+        "profile_id": profile_id,
+        "persona_policy_rules": persona_rules,
+        "admitted_roots": tuple(admitted_roots),
+        "any_write_binding": any_write,
+        "workspace_banner": workspace_banner,
+        "owned_plugin_profile_ids": owned_plugins,
+    }
+
+
+class _NullContext:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_args: Any) -> None:
+        return None
+
+
+def _null_ctx() -> _NullContext:
+    return _NullContext()
+
+
+def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
+    """Create or return the screen-scoped ``ConsoleToolsInspectorController``."""
+    existing: _ScreenToolsState | None = (
+        screen.__dict__.get(_STATE_ATTR) if hasattr(screen, "__dict__") else None
+    )
+    if existing is not None:
+        return existing.controller
+
+    state_holder: list[_ScreenToolsState] = []
+
+    def _on_snapshot(snapshot: ConsoleToolInventorySnapshot) -> None:
+        if state_holder:
+            _sync_section_from_controller(screen, state_holder[0], snapshot)
+
+    def _dispatch_gather(token: int) -> None:
+        state = state_holder[0]
+        app = _app_instance(screen)
+        store, session = _active_session_and_store(screen, ensure_store=False)
+        session_ident = _session_identity(session)
+        scope_key_at_dispatch, _inv_key, _, _ = _scope_keys_and_run_active(screen)
+        if session is None:
+            state.controller.land_gather(
+                token,
+                ConsoleToolInventorySnapshot(
+                    status="unavailable",
+                    surface_banner="No active chat",
+                ),
+            )
+            return
+
+        session_copy = copy.copy(session)
+        app_config = _read_app_config(app)
+        if not app_config:
+            from ...config import load_settings
+
+            try:
+                app_config = load_settings()
+            except Exception:  # noqa: BLE001
+                app_config = {}
+
+        tools_cfg = app_config.get("tools")
+        tools_config = dict(tools_cfg) if isinstance(tools_cfg, Mapping) else None
+        console_cfg = app_config.get("console")
+        console_config = dict(console_cfg) if isinstance(console_cfg, Mapping) else {}
+
+        from ..Screens.settings_library_rag_defaults import load_direct_library_tools
+        from .turn_admission import console_live_runtime_enabled
+
+        agent_runtime_on = console_live_runtime_enabled(app_config, console_config)
+        one_shot = False
+        if store is not None:
+            try:
+                one_shot = bool(store.session_one_shot_prefill(session_copy.id))
+            except Exception:  # noqa: BLE001
+                one_shot = False
+        agent_tools_enabled = bool(
+            agent_runtime_on
+            and not one_shot
+            and getattr(session_copy, "assistant_kind", None) != "character"
+        )
+        ephemeral = bool(getattr(session_copy, "ephemeral", False))
+        overrides = getattr(session_copy, "tool_overrides", None)
+        if not isinstance(overrides, ConsoleSessionToolOverrides):
+            overrides = ConsoleSessionToolOverrides()
+
+        policy_holder = getattr(session_copy, "library_policy_holder", None)
+        policy_snap = getattr(policy_holder, "snapshot", None)
+        library_allowed = (
+            getattr(policy_snap, "assistant_access", None)
+            is ConsoleAssistantLibraryAccess.ALLOWED
+            if policy_snap is not None
+            else True
+        )
+        direct_lib = bool(load_direct_library_tools(app_config))
+        canvas_avail = _capture_canvas_available(screen, app_config)
+        runtime_backend = getattr(session_copy, "runtime_backend", "local")
+        archive_avail = bool(not ephemeral and library_allowed and runtime_backend == "local")
+
+        raw_cli = _read_raw_cli_runtime(app)
+        registry = _read_workspace_registry(app)
+        persona_svc = _read_persona_service(app)
+        mcp_svc = _read_mcp_service(app)
+        skills_svc = _read_skills_service(app)
+        chat_ctrl = getattr(screen, "_console_chat_controller", None)
+        prep_reads = getattr(chat_ctrl, "_preparation_reads", None)
+
+        def _require_current() -> None:
+            if not _is_active_console_screen(screen):
+                return
+            now_scope, _now_inv, _, _ = _scope_keys_and_run_active(screen)
+            if now_scope != scope_key_at_dispatch:
+                from ...Backup_Recovery.bootstrap import RecoveryRequired
+
+                raise RecoveryRequired("console_tools_scope_changed")
+
+        async def _gather_worker() -> None:
+            from ...Chat.console_preparation_reads import run_preparation_read
+
+            reads_set = prep_reads if isinstance(prep_reads, set) else set()
+            creator = chat_ctrl if chat_ctrl is not None else screen
+            try:
+                service_inputs = await run_preparation_read(
+                    lambda: _resolve_service_inputs(
+                        app=app,
+                        session_copy=session_copy,
+                        registry=registry,
+                        persona_svc=persona_svc,
+                        skills_svc=skills_svc,
+                    ),
+                    creator=creator,
+                    session_id=session_copy.id,
+                    reads=reads_set,
+                    require_current=_require_current,
+                )
+                snapshot = await gather_console_tool_inventory(
+                    app=app,
+                    session_id=session_copy.id,
+                    unified_mcp_service=mcp_svc,
+                    skills_scope_service=skills_svc,
+                    preparation_reads=reads_set,
+                    creator=creator,
+                    require_current=_require_current,
+                    overrides=overrides,
+                    ephemeral=ephemeral,
+                    agent_tools_enabled=agent_tools_enabled,
+                    tools_config=tools_config,
+                    console_config=console_config,
+                    raw_cli_runtime=raw_cli,
+                    library_assistant_allowed=library_allowed,
+                    library_direct_tools_enabled=direct_lib,
+                    canvas_available=canvas_avail,
+                    archive_recovery_available=archive_avail,
+                    **service_inputs,
+                )
+            except Exception as exc:  # noqa: BLE001 -- degrade visibly on gather error
+                if type(exc).__name__ == "RecoveryRequired":
+                    return
+                logger.warning(
+                    "Console Tools inventory gather failed (exception_type={})",
+                    type(exc).__name__,
+                )
+                snapshot = ConsoleToolInventorySnapshot(
+                    status="unavailable",
+                    surface_banner="Tool inventory unavailable",
+                    warnings=(f"Tool inventory refresh failed ({type(exc).__name__}).",),
+                )
+
+            now_store, now_session = _active_session_and_store(screen, ensure_store=False)
+            if (now_store is store) and (_session_identity(now_session) == session_ident):
+                state.controller.land_gather(token, snapshot)
+
+        run_worker = getattr(screen, "run_worker", None)
+        if callable(run_worker):
+            run_worker(
+                _gather_worker,
+                group=ConsoleToolsInspectorController.GATHER_WORKER_GROUP,
+                exclusive=True,
+                exit_on_error=False,
+            )
+
+    def _dispatch_save(overrides: ConsoleSessionToolOverrides, save_token: int) -> None:
+        state = state_holder[0]
+        store, session = _active_session_and_store(screen, ensure_store=True)
+        if store is None or session is None:
+            state.controller.land_save(save_token, saved_overrides=overrides)
+            return
+
+        ident = _session_identity(session)
+        session_id = session.id
+        incarnation_id = session.incarnation_id
+        conversation_id = session.persisted_conversation_id
+        binding_revision = session.conversation_binding_revision
+        persistence = getattr(store, "persistence", None)
+        save_fn = getattr(persistence, "save_conversation_tool_overrides", None)
+        reset_fn = getattr(persistence, "reset_conversation_tool_overrides", None)
+
+        async def _save_worker() -> None:
+            if (
+                conversation_id is None
+                or persistence is None
+                or not callable(save_fn)
+            ):
+                await asyncio.sleep(0)
+                if ident is not None:
+                    state.corrupt_reset_pending.discard(ident)
+                state.controller.land_save(save_token, saved_overrides=overrides)
+                return
+
+            db = getattr(persistence, "db", None)
+            is_memory_db = (
+                getattr(db, "is_memory_db", None) is True
+                or str(getattr(db, "db_path", "")) == ":memory:"
+            )
+            needs_reset = ident in state.corrupt_reset_pending and callable(reset_fn)
+            expected_rev = getattr(session, "tool_overrides_durable_revision", 0)
+
+            def _do_persist() -> tuple[ConsoleSessionToolOverrides, bool]:
+                from ...DB.base_db import operation_owned_connection
+
+                ctx = (
+                    operation_owned_connection(db)
+                    if db is not None and not is_memory_db
+                    else _null_ctx()
+                )
+                with ctx:
+                    if needs_reset:
+                        reset_res = reset_fn(str(conversation_id))
+                        if not overrides.disabled_tools:
+                            return reset_res, True
+                        saved = save_fn(
+                            conversation_id=str(conversation_id),
+                            expected_revision=0,
+                            value=overrides,
+                        )
+                        return saved, True
+                    saved = save_fn(
+                        conversation_id=str(conversation_id),
+                        expected_revision=expected_rev,
+                        value=overrides,
+                    )
+                    return saved, False
+
+            try:
+                if is_memory_db:
+                    await asyncio.sleep(0)
+                    saved, reset_done = _do_persist()
+                else:
+                    saved, reset_done = await asyncio.to_thread(_do_persist)
+            except Exception as exc:  # noqa: BLE001 -- preserve in-memory override & show retry
+                logger.warning(
+                    "Console tool override persistence failed (exception_type={})",
+                    type(exc).__name__,
+                )
+                state.controller.land_save(
+                    save_token,
+                    error=str(exc) or type(exc).__name__,
+                )
+                return
+
+            if reset_done and ident is not None:
+                state.corrupt_reset_pending.discard(ident)
+            mark_durable = getattr(store, "mark_tool_overrides_durable", None)
+            if callable(mark_durable):
+                mark_durable(
+                    session_id,
+                    saved.revision,
+                    expected_conversation_id=conversation_id,
+                    expected_incarnation_id=incarnation_id,
+                    expected_binding_revision=binding_revision,
+                )
+            _now_store, now_session = _active_session_and_store(screen, ensure_store=False)
+            if _session_identity(now_session) == ident:
+                state.controller.land_save(save_token, saved_overrides=saved)
+                _refresh_context_and_authority_surfaces(screen)
+
+        run_worker = getattr(screen, "run_worker", None)
+        if callable(run_worker):
+            run_worker(
+                _save_worker,
+                group=ConsoleToolsInspectorController.SAVE_WORKER_GROUP,
+                exclusive=False,
+                exit_on_error=False,
+            )
+
+    controller = ConsoleToolsInspectorController(
+        is_visible=lambda: is_tools_section_visible(screen),
+        dispatch_gather=_dispatch_gather,
+        on_snapshot=_on_snapshot,
+        dispatch_save=_dispatch_save,
+    )
+    state = _ScreenToolsState(controller=controller)
+    state_holder.append(state)
+    scope_key, inv_key, run_active, run_history = _scope_keys_and_run_active(screen)
+    state.last_scope_key = scope_key
+    state.last_invalidation_key = inv_key
+    state.last_run_active = run_active
+    state.last_run_history_len = len(run_history)
+    screen.__dict__[_STATE_ATTR] = state
+    return controller
+
+
+def _apply_updated_overrides(
+    screen: Any,
+    state: _ScreenToolsState,
+    store: Any,
+    session: Any,
+    next_overrides: ConsoleSessionToolOverrides,
+    *,
+    expected_revision: int,
+    strip_corrupt_warning: bool = False,
+) -> bool:
+    try:
+        applied = store.set_tool_overrides(
+            session.id,
+            next_overrides,
+            expected_revision=expected_revision,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug(
+            "Unable to store Console tool override update (exception_type={})",
+            type(exc).__name__,
+        )
+        return False
+
+    if strip_corrupt_warning and CORRUPT_OVERRIDES_WARNING in state.controller.snapshot.warnings:
+        state.controller.snapshot = dataclasses.replace(
+            state.controller.snapshot,
+            warnings=tuple(
+                w for w in state.controller.snapshot.warnings if w != CORRUPT_OVERRIDES_WARNING
+            ),
+        )
+    state.controller.apply_local_override(applied)
+    _sync_section_from_controller(screen, state)
+    _refresh_context_and_authority_surfaces(screen)
+    return True
+
+
+def handle_section_toggled(screen: Any, *, open: bool) -> None:
+    """Persist ``tools_open`` disclosure state and gather if newly opened."""
+    set_pref = getattr(screen, "_set_console_rail_preference", None)
+    if callable(set_pref):
+        set_pref(
+            section_updates={CONSOLE_TOOLS_DISCLOSURE_ID: bool(open)},
+            notify_on_failure=False,
+        )
+    ctrl = ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    if open:
+        ctrl.request_refresh(reason="section_opened")
+    else:
+        _sync_section_from_controller(screen, state)
+
+
+def handle_tool_toggle_requested(screen: Any, canonical_id: str) -> None:
+    """Toggle one tool's session override synchronously and save off-loop."""
+    store, session = _active_session_and_store(screen, ensure_store=True)
+    if store is None or session is None:
+        return
+    current = session.tool_overrides
+    try:
+        updated = with_tool_toggled(current, canonical_id)
+    except ValueError:
+        return
+    if updated == current:
+        return
+    ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    _apply_updated_overrides(
+        screen,
+        state,
+        store,
+        session,
+        updated,
+        expected_revision=current.revision,
+    )
+
+
+def handle_clear_tool_override_requested(screen: Any, canonical_id: str) -> None:
+    """Clear a single orthogonal override on an otherwise locked tool."""
+    store, session = _active_session_and_store(screen, ensure_store=True)
+    if store is None or session is None:
+        return
+    current = session.tool_overrides
+    try:
+        updated = with_tool_toggled(current, canonical_id, disabled=False)
+    except ValueError:
+        return
+    if updated == current:
+        return
+    ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    _apply_updated_overrides(
+        screen,
+        state,
+        store,
+        session,
+        updated,
+        expected_revision=current.revision,
+    )
+
+
+def handle_group_toggle_requested(
+    screen: Any,
+    group_id: str,
+    canonical_ids: tuple[str, ...],
+    disabled: bool,
+) -> None:
+    """Bulk-toggle all unlocked tools in one group cleanly."""
+    del group_id
+    store, session = _active_session_and_store(screen, ensure_store=True)
+    if store is None or session is None:
+        return
+    current = session.tool_overrides
+    try:
+        updated = with_group_toggled(current, canonical_ids, disabled=disabled)
+    except ValueError:
+        return
+    if updated == current:
+        return
+    ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    _apply_updated_overrides(
+        screen,
+        state,
+        store,
+        session,
+        updated,
+        expected_revision=current.revision,
+    )
+
+
+def handle_reset_overrides_requested(screen: Any) -> None:
+    """Reset all stored tool overrides (and recover CORRUPT state)."""
+    store, session = _active_session_and_store(screen, ensure_store=True)
+    if store is None or session is None:
+        return
+    current = session.tool_overrides
+    ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    ident = _session_identity(session)
+    if ident is not None:
+        state.corrupt_reset_pending.add(ident)
+
+    reset_fn = getattr(store, "reset_tool_overrides", None)
+    if callable(reset_fn):
+        next_overrides = reset_fn(session.id, expected_revision=current.revision)
+    else:
+        next_overrides = build_reset_tool_overrides(current)
+        store.set_tool_overrides(
+            session.id, next_overrides, expected_revision=current.revision
+        )
+
+    if CORRUPT_OVERRIDES_WARNING in state.controller.snapshot.warnings:
+        state.controller.snapshot = dataclasses.replace(
+            state.controller.snapshot,
+            warnings=tuple(
+                w
+                for w in state.controller.snapshot.warnings
+                if w != CORRUPT_OVERRIDES_WARNING
+            ),
+        )
+    state.controller.apply_local_override(next_overrides)
+    _sync_section_from_controller(screen, state)
+    _refresh_context_and_authority_surfaces(screen)
+
+
+def handle_retry_save_requested(screen: Any) -> None:
+    """Retry the newest failed off-loop tool override write."""
+    ctrl = ensure_tools_controller(screen)
+    ctrl.retry_save()
+
+
+def handle_refresh_requested(screen: Any) -> None:
+    """Force an explicit user-triggered Tools inventory refresh."""
+    ctrl = ensure_tools_controller(screen)
+    ctrl.request_refresh(reason="explicit_refresh", force=True)
+
+
+def handle_tool_details_requested(screen: Any, canonical_id: str) -> None:
+    """Open ``ConsoleToolDetailsModal`` for ``canonical_id`` and handle dismiss actions."""
+    ctrl = ensure_tools_controller(screen)
+    item = _find_tool_item(ctrl.snapshot, canonical_id)
+    if item is None:
+        return
+    if not _is_active_console_screen(screen):
+        return
+    try:
+        push_screen = screen.app.push_screen
+    except (AttributeError, NoScreen, ScreenStackError):
+        return
+    if not callable(push_screen):
+        return
+
+    _store, session = _active_session_and_store(screen, ensure_store=False)
+    captured_ident = _session_identity(session)
+    warning = active_subagents_warning(screen)
+    tok_fn = warm_tokenizer_fn(screen)
+
+    from ...Widgets.Console.console_tool_details_modal import (
+        ConsoleToolDetailsModal,
+        ToolDetailsModalResult,
+    )
+
+    modal = ConsoleToolDetailsModal(
+        item,
+        active_subagents_warning=warning,
+        tokenizer_fn=tok_fn,
+    )
+
+    def _on_dismiss(result: ToolDetailsModalResult | None) -> None:
+        if result is None or result.action is None:
+            return
+        if result.action == "open_settings":
+            screen.post_message(
+                NavigateToScreen(TAB_SETTINGS, screen_context={"category": "tools"})
+            )
+            return
+        _now_store, now_session = _active_session_and_store(screen, ensure_store=False)
+        if _session_identity(now_session) != captured_ident:
+            return
+        if result.action == "toggle":
+            handle_tool_toggle_requested(screen, result.canonical_id)
+        elif result.action == "clear_override":
+            handle_clear_tool_override_requested(screen, result.canonical_id)
+
+    push_screen(modal, callback=_on_dismiss)
+
+
+def notify_rail_opened(screen: Any) -> None:
+    """Trigger Tools gather when the Inspect rail opens while Tools is expanded."""
+    ctrl = ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    _sync_section_from_controller(screen, state)
+    ctrl.request_refresh(reason="rail_opened")
+
+
+def sync_rail_visibility(
+    screen: Any,
+    *,
+    rail_state: Any,
+    previous: Any | None,
+) -> None:
+    """Sync ``#console-tools-section`` disclosure open state and gather when opened."""
+    tools_open = bool(getattr(rail_state, "tools_open", False))
+    right_open = bool(getattr(rail_state, "right_open", False))
+    if right_open or tools_open:
+        from .right_rail import ConsoleInspectorRail
+
+        for rail in screen.query("#console-right-rail"):
+            if isinstance(rail, ConsoleInspectorRail):
+                rail.ensure_tools_section(tools_open=tools_open)
+    section = _section_widget(screen)
+    prev_open = section.open if section is not None else False
+    if section is not None and prev_open != tools_open:
+        section.set_open(tools_open, post_message=False)
+    right_opened = right_open and not bool(
+        getattr(previous, "right_open", False)
+    )
+    if right_opened or (tools_open and not prev_open):
+        notify_rail_opened(screen)
+
+
+def notify_scope_changed(screen: Any, *, reason: str = "scope_changed") -> None:
+    """Invalidate and refresh Tools inventory after an explicit external scope edit."""
+    ctrl = ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    scope_key, inv_key, run_active, run_history = _scope_keys_and_run_active(screen)
+    state.last_scope_key = scope_key
+    state.last_invalidation_key = inv_key
+    state.last_run_active = run_active
+    state.last_run_history_len = len(run_history)
+    _sync_section_from_controller(screen, state)
+    ctrl.request_refresh(reason=reason)
+
+
+def on_screen_resume(screen: Any, *, mount_already_refreshed: bool = False) -> None:
+    """Refresh Tools inventory when returning to ChatScreen from Settings/Skills/Personas."""
+    if mount_already_refreshed:
+        return
+    state: _ScreenToolsState | None = (
+        screen.__dict__.get(_STATE_ATTR) if hasattr(screen, "__dict__") else None
+    )
+    if state is None and not is_tools_section_visible(screen):
+        return
+    ctrl = ensure_tools_controller(screen)
+    state = screen.__dict__[_STATE_ATTR]
+    scope_key, inv_key, run_active, run_history = _scope_keys_and_run_active(screen)
+    state.last_scope_key = scope_key
+    state.last_invalidation_key = inv_key
+    state.last_run_active = run_active
+    state.last_run_history_len = len(run_history)
+    _sync_section_from_controller(screen, state)
+    ctrl.request_refresh(reason="screen_resume")
+
+
+def sync_from_screen_state(screen: Any) -> None:
+    """Detect session switches, workspace/persona/config/MCP edits, and turn completion."""
+    from ...Chat.console_chat_models import FEEDBACK_ACTIVE_RUN_STATUSES
+
+    ctrl = ensure_tools_controller(screen)
+    state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
+    scope_key, inv_key, run_active, run_history = _scope_keys_and_run_active(screen)
+    warning = active_subagents_warning(screen)
+    _store, session = _active_session_and_store(screen, ensure_store=False)
+    overrides = getattr(session, "tool_overrides", None) if session is not None else None
+    override_sig = (
+        getattr(overrides, "read_status", None),
+        getattr(overrides, "disabled_tools", None),
+    )
+
+    if scope_key != state.last_scope_key:
+        state.last_scope_key = scope_key
+        state.last_invalidation_key = inv_key
+        state.last_run_active = run_active
+        state.last_run_history_len = len(run_history)
+        ctrl.reset_scope()
+        _sync_section_from_controller(screen, state)
+        ctrl.request_refresh(reason="session_changed")
+        return
+
+    new_history = (
+        run_history[state.last_run_history_len :]
+        if len(run_history) >= state.last_run_history_len
+        else run_history
+    )
+    state.last_run_history_len = len(run_history)
+    had_active = state.last_run_active or any(
+        status in FEEDBACK_ACTIVE_RUN_STATUSES for status in new_history
+    )
+    turn_completed = had_active and not run_active
+    state.last_run_active = run_active
+    if turn_completed:
+        state.last_invalidation_key = inv_key
+        _sync_section_from_controller(screen, state)
+        ctrl.request_refresh(reason="turn_completed")
+        return
+
+    if inv_key != state.last_invalidation_key:
+        state.last_invalidation_key = inv_key
+        _sync_section_from_controller(screen, state)
+        ctrl.request_refresh(reason="scope_changed")
+        return
+
+    if (
+        warning != state.last_subagents_warning
+        or override_sig != state.last_override_summary_sig
+    ):
+        _sync_section_from_controller(screen, state)
+        return
+
+    if is_tools_section_visible(screen) and not ctrl.has_landed and ctrl._gather_token == 0:
+        _sync_section_from_controller(screen, state)
+        ctrl.request_refresh(reason="section_visible")

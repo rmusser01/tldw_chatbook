@@ -37,11 +37,13 @@ CONSOLE_INSPECTOR_MORE_DISCLOSURE_ID = "inspector_more"
 # (that tuple is left-rail sections and other code iterates it).
 CONSOLE_ENVIRONMENT_DISCLOSURE_ID = "environment"
 CONSOLE_TASKS_DISCLOSURE_ID = "tasks"
+CONSOLE_TOOLS_DISCLOSURE_ID = "tools"
 CONSOLE_RAIL_PREFERENCE_DISCLOSURE_IDS = (
     *CONSOLE_RAIL_SECTION_IDS,
     CONSOLE_INSPECTOR_MORE_DISCLOSURE_ID,
     CONSOLE_ENVIRONMENT_DISCLOSURE_ID,
     CONSOLE_TASKS_DISCLOSURE_ID,
+    CONSOLE_TOOLS_DISCLOSURE_ID,
 )
 CONSOLE_RAIL_LAYOUT_SCOPE_GLOBAL = "global"
 CONSOLE_RAIL_LAYOUT_SCOPE_WORKSPACE = "workspace"
@@ -135,6 +137,7 @@ class ConsoleRailPreferences:
     inspector_more_open: bool = False
     environment_open: bool = True
     tasks_open: bool = True
+    tools_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,6 +184,7 @@ class ConsoleRailState:
     inspector_more_open: bool = False
     environment_open: bool = True
     tasks_open: bool = True
+    tools_open: bool = False
 
 
 #: (DOM selector, label field, badge field) for each rail's collapsed handle.
@@ -492,6 +496,7 @@ def coerce_console_rail_preferences(raw: Any) -> ConsoleRailPreferences:
             raw.get("environment_open"), defaults.environment_open
         ),
         tasks_open=coerce_bool_flag(raw.get("tasks_open"), defaults.tasks_open),
+        tools_open=coerce_bool_flag(raw.get("tools_open"), defaults.tools_open),
     )
 
 
@@ -523,6 +528,7 @@ def serialize_console_rail_preferences(
         "inspector_more_open": bool(preferences.inspector_more_open),
         "environment_open": bool(preferences.environment_open),
         "tasks_open": bool(preferences.tasks_open),
+        "tools_open": bool(preferences.tools_open),
     }
 
 
@@ -1092,4 +1098,5 @@ def build_console_rail_state(
         inspector_more_open=preferences.inspector_more_open,
         environment_open=preferences.environment_open,
         tasks_open=preferences.tasks_open,
+        tools_open=preferences.tools_open,
     )
