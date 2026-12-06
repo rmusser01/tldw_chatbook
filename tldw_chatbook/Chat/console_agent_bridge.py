@@ -3983,6 +3983,7 @@ def _compose_prospective_hook_context(
         workspace_id=workspace_id,
         ephemeral=ephemeral,
         persona_policy_rules=configuration.persona_policy_rules,
+        session_disabled_tools=getattr(configuration, "disabled_tools", ()),
     )
 
     def requirements(definition):

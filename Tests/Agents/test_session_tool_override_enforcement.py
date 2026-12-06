@@ -921,3 +921,199 @@ async def test_explicit_dollar_skill_preflight_refuses_disabled_skill_with_exact
     assert bindings_ok == ("doc-gen",)
     assert out_ok[0]["content"] == "RENDERED[summarize]"
     assert skills.executions == [("doc-gen", "summarize")]
+
+    # Enabled leading skill keeps opaque args (does not trigger embedded refusal on $code-review)
+    arg_msgs = [{"role": "user", "content": "$doc-gen inspect $code-review"}]
+    out_arg, refuse_arg, _notes_arg, bindings_arg, _ = (
+        await controller._apply_skill_substitution(arg_msgs, turn_context)
+    )
+    assert refuse_arg is None
+    assert bindings_arg == ("doc-gen",)
+    assert out_arg[0]["content"] == "RENDERED[inspect $code-review]"
+
+
+def test_plugin_mcp_canonical_key_and_first_wins_precedence():
+    from tldw_chatbook.Chat.console_tool_override_enforcement import (
+        narrow_catalog_names_by_disabled_tools,
+    )
+
+    plugin_mcp_provider = SimpleNamespace(
+        _entry_by_llm_name={
+            "mcp__p__first": (SimpleNamespace(tool_id="local:p::first"), None),
+            "mcp__p__second": (SimpleNamespace(tool_id="local:p::second"), None),
+        },
+        list_catalog=lambda: [
+            ToolCatalogEntry(
+                id="mcp__p__first",
+                name="mcp__p__first",
+                one_line_description="plugin tool 1",
+                source="plugin_mcp",
+            ),
+            ToolCatalogEntry(
+                id="mcp__p__second",
+                name="mcp__p__second",
+                one_line_description="plugin tool 2",
+                source="plugin_mcp",
+            ),
+        ],
+    )
+    _reg, allowed, _, _ = _compose_run_registry_and_allowed(
+        {},
+        mcp_provider=plugin_mcp_provider,
+        session_disabled_tools=frozenset(
+            {"plugin_mcp:mcp__p__first", "mcp:local:p::second"}
+        ),
+    )
+    assert "mcp__p__first" not in allowed
+    assert "mcp__p__second" not in allowed
+
+    # First-wins id_by_name / source_by_name precedence matching ToolCatalogRegistry:
+    class _OrderedProvider:
+        def __init__(self, entries):
+            self._entries = entries
+
+        def list_catalog(self):
+            return list(self._entries)
+
+    first_provider = _OrderedProvider(
+        [ToolCatalogEntry(id="builtin:tool_x", name="tool_x", one_line_description="b", source="builtin")]
+    )
+    shadowed_provider = _OrderedProvider(
+        [ToolCatalogEntry(id="skill:tool_x", name="tool_x", one_line_description="s", source="skill")]
+    )
+    reg = ToolCatalogRegistry()
+    reg.register_provider(first_provider)
+    reg.register_provider(shadowed_provider)
+
+    # Disabling only the shadowed second registrant keeps active first registrant tool_x
+    kept, kept_builtins, _, _, _ = narrow_catalog_names_by_disabled_tools(
+        reg, ("tool_x",), ("tool_x",), (), frozenset({"skill:tool_x"})
+    )
+    assert kept == ("tool_x",)
+    assert kept_builtins == ("tool_x",)
+
+    # Disabling the active first registrant excludes tool_x even when shadowed isn't disabled
+    dropped, dropped_builtins, _, _, _ = narrow_catalog_names_by_disabled_tools(
+        reg, ("tool_x",), ("tool_x",), (), frozenset({"builtin:tool_x"})
+    )
+    assert dropped == ()
+    assert dropped_builtins == ()
+
+
+@pytest.mark.asyncio
+async def test_prospective_hook_context_excludes_disabled_mcp_tools(monkeypatch):
+    from tldw_chatbook.Agents.hooks_v2.budgets import HookBudgetOwner
+    from tldw_chatbook.Agents.hooks_v2.engine import HookEngine
+    from tldw_chatbook.Agents.hooks_v2.lifecycle import HookSessionLifecycle
+    from tldw_chatbook.Chat.console_agent_bridge import _compose_prospective_hook_context
+
+    allow = EffectiveToolState(state="allow", origin="tool_override")
+    service = _FakeMCPService(
+        catalog_records=[_catalog_record("srv", [_tool_dict("fetch")])],
+        inventory={"tools": [_tool_dict("list_notes")]},
+        states={
+            ("local:srv", "fetch"): allow,
+            ("builtin:tldw_chatbook", "list_notes"): allow,
+        },
+    )
+    loop = asyncio.get_running_loop()
+    direct_provider = MCPToolProvider(
+        service=service,
+        main_loop=loop,
+        disabled_tool_ids=frozenset({"builtin:tldw_chatbook::list_notes"}),
+    )
+    await direct_provider.compose_catalog()
+
+    engine = HookEngine((), lambda *_: True, HookBudgetOwner())
+    lifecycle = HookSessionLifecycle(engine, "s1")
+    scope = lifecycle.open_scope()
+    lifecycle.turn_scope = scope
+
+    cfg = ConsoleTurnConfigurationSnapshot(
+        session_id="s1",
+        provider_selection=ConsoleProviderSelection(
+            provider="openai",
+            explicit_model="gpt-4o",
+            workspace_context=ConsoleWorkspaceContext(active_workspace_id="default"),
+        ),
+        disabled_tools=frozenset({"mcp:builtin:tldw_chatbook::list_notes"}),
+    )
+
+    try:
+        direct_ctx = _compose_prospective_hook_context(
+            cfg,
+            mcp_provider=direct_provider,
+            lifecycle=lifecycle,
+            input_scope=scope,
+            current=lambda: True,
+            runtime_current=lambda: True,
+            workspace_id="default",
+            ephemeral=False,
+        )
+        assert "mcp__tldw_chatbook__list_notes" not in direct_ctx.allowed_names
+        assert "mcp__srv__fetch" in direct_ctx.allowed_names
+        assert "mcp__tldw_chatbook__list_notes" not in {
+            entry.name for entry in direct_ctx.registry.list_catalog()
+        }
+
+        # Controller compose_prospective_hook_context extracts MCP disabled IDs and
+        # passes disabled_tool_ids through _compose_mcp_provider.
+        store = persisted_console_store()
+        session = store.ensure_session()
+        controller = ConsoleChatController(
+            store=store,
+            provider_gateway=object(),
+            provider="openai",
+            model="gpt-4o",
+        )
+        controller_cfg = ConsoleTurnConfigurationSnapshot(
+            session_id=session.id,
+            provider_selection=cfg.provider_selection,
+            disabled_tools=frozenset({"mcp:builtin:tldw_chatbook::list_notes"}),
+            mcp_definition_capture="captured",
+        )
+        seen_kwargs: list[dict] = []
+
+        async def fake_compose_mcp(session_id=None, **kwargs):
+            seen_kwargs.append(dict(kwargs))
+            provider = MCPToolProvider(
+                service=service,
+                main_loop=loop,
+                disabled_tool_ids=kwargs.get("disabled_tool_ids"),
+            )
+            await provider.compose_catalog()
+            return provider
+
+        monkeypatch.setattr(controller, "_compose_mcp_provider", fake_compose_mcp)
+        monkeypatch.setattr(
+            controller,
+            "_hook_authority_values",
+            lambda _sid: {
+                "disabled_tools": controller_cfg.disabled_tools,
+            },
+        )
+        task = asyncio.current_task()
+        assert task is not None
+        monkeypatch.setattr(
+            controller,
+            "_hooks_v2_submissions",
+            {task: (lifecycle, scope, session.id)},
+            raising=False,
+        )
+
+        hook_ctx = await controller.compose_prospective_hook_context(
+            controller_cfg, lifecycle, scope
+        )
+        assert seen_kwargs[-1]["disabled_tool_ids"] == frozenset(
+            {"builtin:tldw_chatbook::list_notes"}
+        )
+        assert "mcp__tldw_chatbook__list_notes" not in hook_ctx.allowed_names
+        assert "mcp__srv__fetch" in hook_ctx.allowed_names
+        assert "mcp__tldw_chatbook__list_notes" not in {
+            entry.name for entry in hook_ctx.registry.list_catalog()
+        }
+    finally:
+        lifecycle.close_scope(scope)
+        lifecycle.turn_scope = None
+        lifecycle.seal()
+        await engine.close()

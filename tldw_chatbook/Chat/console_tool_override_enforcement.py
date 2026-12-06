@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 
@@ -29,6 +29,29 @@ def disabled_runtime_tool_names(
 
     _, _, runtime_names = _split_disabled(session_disabled_tools)
     return runtime_names - {FIND_TOOLS_NAME, LOAD_TOOLS_NAME}
+
+
+def disabled_mcp_tool_ids_from_config(source: Any) -> frozenset[str]:
+    """Extract canonical MCP hub tool IDs (``<server>::<name>``) from a config/context."""
+    raw_disabled = getattr(source, "disabled_tools", ()) if source is not None else ()
+    if not raw_disabled:
+        return frozenset()
+    _, disabled_mcp_ids, _ = _split_disabled(raw_disabled)
+    return disabled_mcp_ids
+
+
+def prospective_hook_mcp_kwargs(configuration: Any) -> dict[str, Any]:
+    """Build optional ``_compose_mcp_provider`` kwargs for prospective hook admission."""
+    kwargs: dict[str, Any] = {}
+    skill_max = getattr(configuration, "skill_context_maximum", {}) or {}
+    if skill_max.get("_plugin_requirement_ceiling") or any(
+        row.get("plugin_owned") for row in skill_max.get("available_skills", ())
+    ):
+        kwargs["plugin_maximum"] = skill_max
+    disabled_mcp_ids = disabled_mcp_tool_ids_from_config(configuration)
+    if disabled_mcp_ids:
+        kwargs["disabled_tool_ids"] = disabled_mcp_ids
+    return kwargs
 
 
 def mcp_hub_tool_id(
@@ -147,22 +170,30 @@ def narrow_catalog_names_by_disabled_tools(
     if not valid_disabled and not disabled_runtime:
         return allowed_tools, builtin_names, local_names, frozenset(), frozenset()
 
-    id_by_name = {entry.name: entry.id for entry in registry.list_catalog()}
+    id_by_name: dict[str, str] = {}
+    source_by_name: dict[str, str] = {}
+    for entry in registry.list_catalog():
+        id_by_name.setdefault(entry.name, entry.id)
+        source_by_name.setdefault(entry.name, entry.source)
     if canvas_provider is None and preview_canvas_profile_snapshot is not None:
         from tldw_chatbook.Agents.canvas_tool_provider import build_canvas_tool_catalog
 
         for entry in build_canvas_tool_catalog():
             id_by_name.setdefault(entry.name, entry.id)
+            source_by_name.setdefault(entry.name, entry.source)
+
+    def _is_disabled_name(name: str) -> bool:
+        if id_by_name.get(name) in valid_disabled:
+            return True
+        source = source_by_name.get(name)
+        if source and f"{source}:{name}" in valid_disabled:
+            return True
+        if disabled_mcp_ids and mcp_hub_tool_id(mcp_provider, name) in disabled_mcp_ids:
+            return True
+        return name == SPAWN_TOOL_NAME and SPAWN_TOOL_NAME in disabled_runtime
 
     filtered_allowed = tuple(
-        name
-        for name in allowed_tools
-        if id_by_name.get(name) not in valid_disabled
-        and not (
-            disabled_mcp_ids
-            and mcp_hub_tool_id(mcp_provider, name) in disabled_mcp_ids
-        )
-        and not (name == SPAWN_TOOL_NAME and SPAWN_TOOL_NAME in disabled_runtime)
+        name for name in allowed_tools if not _is_disabled_name(name)
     )
     allowed_set = frozenset(filtered_allowed)
     filtered_builtins = tuple(name for name in builtin_names if name in allowed_set)
@@ -229,4 +260,74 @@ def disabled_skill_refusal(
             f"Skill '{skill_name}' is disabled for this chat — "
             "re-enable it in Inspector → Tools to run it."
         )
+    return None
+
+
+def _split_leading_word(text: str) -> tuple[str, str]:
+    for index, character in enumerate(text):
+        if character.isspace():
+            return text[:index], text[index + 1 :]
+    return text, ""
+
+
+async def preflight_disabled_skill_refusal(
+    controller: Any,
+    provider_messages: Sequence[Mapping[str, Any]],
+    turn_context: Any = None,
+    *,
+    invocation_source: str | None = None,
+) -> str | None:
+    """Refuse leading or embedded ``$skill`` mentions disabled for this session."""
+    disabled_skills = disabled_skills_from_turn_context(turn_context)
+    if (
+        not disabled_skills
+        or getattr(controller, "_skills_service", None) is None
+        or not getattr(controller, "_skill_substitution_enabled", True)
+    ):
+        return None
+    final_content: str | None = None
+    for message in reversed(provider_messages):
+        if message.get("role") == "user":
+            raw_content = message.get("content")
+            if isinstance(raw_content, str):
+                final_content = raw_content
+            break
+    if final_content is None:
+        return None
+    source_content = final_content if invocation_source is None else invocation_source
+    from .console_skill_resolver import (
+        MENTION_SIGIL,
+        find_embedded_mentions,
+        resolve_skill_command,
+    )
+
+    if MENTION_SIGIL not in source_content:
+        return None
+    frozen_context = (
+        getattr(turn_context, "skill_context_maximum", None) or {}
+        if turn_context is not None
+        else {}
+    )
+    context = (
+        frozen_context
+        if frozen_context.get("backend") == "local"
+        else await controller._skills_service.get_context(mode="local")
+    )
+    detection_candidates = controller._skill_candidates_from_context(
+        context
+    ) + controller._skill_blocked_candidates_from_context(context)
+
+    stripped_content = source_content.lstrip()
+    if stripped_content.startswith(MENTION_SIGIL):
+        word, rest = _split_leading_word(stripped_content)
+        name = word[len(MENTION_SIGIL) :]
+        if name:
+            resolution = resolve_skill_command(name, rest, detection_candidates)
+            if resolution.kind == "resolved":
+                return disabled_skill_refusal(resolution.name, disabled_skills)
+
+    names = frozenset(candidate.name for candidate in detection_candidates)
+    for mention in find_embedded_mentions(source_content, names):
+        if (refusal := disabled_skill_refusal(mention.name, disabled_skills)) is not None:
+            return refusal
     return None

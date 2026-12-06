@@ -15743,6 +15743,7 @@ class ConsoleChatController:
         from tldw_chatbook.Agents.persona_policy import parse_persona_policy_from_rules
 
         from .console_agent_bridge import _compose_prospective_hook_context
+        from .console_tool_override_enforcement import prospective_hook_mcp_kwargs
 
         session_id = configuration.session_id
         task = asyncio.current_task()
@@ -15791,19 +15792,7 @@ class ConsoleChatController:
                 None if deferred else configuration.mcp_definition_maximum
             ),
             **({"_freeze_definition_maximum_on_compose": True} if deferred else {}),
-            **(
-                {"plugin_maximum": configuration.skill_context_maximum}
-                if configuration.skill_context_maximum.get(
-                    "_plugin_requirement_ceiling"
-                )
-                or any(
-                    row.get("plugin_owned")
-                    for row in configuration.skill_context_maximum.get(
-                        "available_skills", ()
-                    )
-                )
-                else {}
-            ),
+            **prospective_hook_mcp_kwargs(configuration),
         )
         if not current():
             raise PermissionError("hook admission changed")
@@ -21946,12 +21935,6 @@ class ConsoleChatController:
         detection_candidates = candidates + self._skill_blocked_candidates_from_context(
             context
         )
-        from .console_tool_override_enforcement import (
-            disabled_skill_refusal,
-            disabled_skills_from_turn_context,
-        )
-
-        disabled_skills = disabled_skills_from_turn_context(turn_context)
 
         # --- Leading form: message starts with a resolvable $skill-name.
         # Leading whitespace is tolerated (stripped before the sigil check
@@ -21966,8 +21949,6 @@ class ConsoleChatController:
             if name:
                 resolution = resolve_skill_command(name, rest, detection_candidates)
                 if resolution.kind == "resolved":
-                    if (refuse := disabled_skill_refusal(resolution.name, disabled_skills)) is not None:
-                        return provider_messages, refuse, (), (), ""
                     args = (
                         rest
                         if plugin_entries.get(resolution.name, {}).get("plugin_kind")
@@ -22040,9 +22021,6 @@ class ConsoleChatController:
         mentions = find_embedded_mentions(source_content, names)
         if not mentions:
             return provider_messages, None, (), (), ""
-        for mention in mentions:
-            if (refuse := disabled_skill_refusal(mention.name, disabled_skills)) is not None:
-                return provider_messages, refuse, (), (), ""
 
         rendered_by_name: dict[str, str | None] = {}
         # Task 5: results_by_name only keeps a name's execute_skill result

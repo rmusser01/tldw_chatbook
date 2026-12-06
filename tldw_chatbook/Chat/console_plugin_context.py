@@ -266,6 +266,22 @@ async def _apply_skill_substitution(
             "",
         )
     legacy_result = result is not None
+    if (
+        result is None
+        and turn_context is not None
+        and getattr(turn_context, "disabled_tools", ())
+    ):
+        from .console_tool_override_enforcement import preflight_disabled_skill_refusal
+
+        if (
+            refusal := await preflight_disabled_skill_refusal(
+                self,
+                provider_messages,
+                turn_context,
+                invocation_source=invocation_source,
+            )
+        ) is not None:
+            return provider_messages, refusal, (), (), ""
     if result is None:
         result = await self._substitute_skills(
             provider_messages,
