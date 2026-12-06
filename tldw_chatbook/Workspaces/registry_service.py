@@ -2706,7 +2706,7 @@ class LocalWorkspaceRegistryService:
         """Resolve a bounded page of Media source association identities."""
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
         if len(membership_ids) > 100:
-            raise ValueError("source_ids must be a bounded tuple")
+            raise ValueError("membership_ids must be a bounded tuple")
         safe_ids = [_normalize_required_text(item, "membership_id") for item in membership_ids]
         if not safe_ids:
             return {}

@@ -155,7 +155,8 @@ class LocalAudioServicesService:
 
     def _read_history(self, *, strict: bool = False) -> list[dict[str, Any]]:
         if self.history_store_path is None:
-            return self._history_records
+            with _history_lock:
+                return [dict(item) for item in self._history_records]
         try:
             payload = json.loads(self.history_store_path.read_text(encoding="utf-8"))
             records = payload.get("items") if isinstance(payload, dict) else payload
@@ -182,11 +183,14 @@ class LocalAudioServicesService:
         lock_path = path.with_name(path.name + ".lock")
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(lock_path, flags, 0o600), "r+b") as handle:
+            deadline = time.monotonic() + 10.0
             while True:
                 try:
                     portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
                     break
                 except portalocker.exceptions.AlreadyLocked:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("local_audio_history_lock_timeout")
                     await asyncio.sleep(0.01)
             try:
                 records = self._read_history(strict=True)
