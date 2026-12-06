@@ -26677,6 +26677,17 @@ class ConsoleChatController:
             visible_copy += image_refusal_hint(
                 exc, lambda: self._session_history_carries_images(owner_id)
             )
+            # A recovery Retry that failed before provider entry sent nothing:
+            # its card stays (TASK-33621.235).
+            from .console_retry_capture import keep_unsent_recovery_card
+
+            keep_unsent_recovery_card(
+                self,
+                before_provider_dispatch,
+                owner_id,
+                assistant_message_id,
+                visible_copy,
+            )
             self.store.record_trajectory_timing(
                 assistant_message_id, model_status="failed"
             )

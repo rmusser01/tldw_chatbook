@@ -280,6 +280,19 @@ to `not_dispatched`. A crash between the two writes leaves the same pair: the
 call recovers as delivery unknown, and the card offers Retry response, which
 is true.
 
+A recovery Retry whose run fails before its request reaches provider entry
+sent nothing, so it keeps its card and checkpoint, on both paths (2026-12-05,
+TASK-33621.235): the same start gate that fences a refused start tells the two
+cases apart (a gate that never ran is "before entry"; one that ran is "after",
+and the turn ends as before, its reply failed and no card). Three exits had
+failed the reply and deleted the checkpoint: the agent run's failed outcome and
+its catch-all (a bridge error), the plain path's catch-all, and the agent
+path's project-setup refusal (reachable when the chat pins a folder binding
+whose locator changed since the turn, so it no longer resolves). Each now
+raises the refusal's copy through `_block_context_preflight`, as the
+mix-in refusals already did (TASK-33621.224); a reply with no card fails as
+before.
+
 Terminal completion and Discard use one expected-revision transaction to write
 the assistant terminal state/content, guard the frozen USER/assistant
 `messages.version` values and both `deleted = 0`, record sync intent, and delete
