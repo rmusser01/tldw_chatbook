@@ -399,14 +399,7 @@ class ContentSelectionStep(WizardStep):
 
         except Exception as e:
             logger.error(f"Error loading content: {e}")
-            if (
-                hasattr(self, "wizard")
-                and self.wizard
-                and hasattr(self.wizard, "app_instance")
-            ):
-                self.wizard.app_instance.notify(
-                    f"Error loading content: {str(e)}", severity="error"
-                )
+            raise
 
         return content_data
 

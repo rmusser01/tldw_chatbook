@@ -106,6 +106,16 @@ class SmartContentTree(Container):
             content_type: True for content_type in ContentType
         }
         self._loaded_content: Dict[ContentType, List[ContentNodeData]] = {}
+        self._category_expanded: Dict[ContentType, bool] = {
+            ContentType.CONVERSATION: True,
+            ContentType.NOTE: True,
+            ContentType.CHARACTER: True,
+            ContentType.MEDIA: False,
+            ContentType.PROMPT: False,
+            ContentType.KEPT_BRIEFING: False,
+        }
+        self._category_nodes: Dict[ContentType, TreeNode] = {}
+        self._last_render_had_search: bool = False
         self.all_nodes: List[TreeNode] = []
         self.content_nodes: Dict[tuple[ContentType, str], TreeNode] = {}
         self.original_labels: Dict[TreeNode, str] = {}  # Store original labels
@@ -225,6 +235,8 @@ class SmartContentTree(Container):
     def _accept_page(
         self, page: int, content: Dict[ContentType, List[ContentNodeData]]
     ) -> None:
+        if not self.is_mounted:
+            return
         self._page = page
         if self._load_page is not None:
             button = self.query_one("#content-load-more", Button)
@@ -233,8 +245,15 @@ class SmartContentTree(Container):
             )
         if page:
             for kind, rows in content.items():
-                self._loaded_content.setdefault(kind, []).extend(rows)
+                existing = self._loaded_content.setdefault(kind, [])
+                seen_ids = {item.id for item in existing}
+                for row in rows:
+                    if row.id not in seen_ids:
+                        existing.append(row)
+                        seen_ids.add(row.id)
             content = self._loaded_content
+        else:
+            content = {kind: list(rows) for kind, rows in content.items()}
         self._populate_tree(content)
 
     def _report_load_failure(self, error: Exception, page: int = 0) -> None:
@@ -243,6 +262,8 @@ class SmartContentTree(Container):
         The exception text renders literally (``markup=False``, TASK-1513):
         a ``[/b]`` in it must not raise ``MarkupError`` in the toast.
         """
+        if not self.is_mounted:
+            return
         if page and self._load_page is not None:
             self.query_one("#content-load-more", Button).disabled = False
         self.notify(
@@ -287,6 +308,9 @@ class SmartContentTree(Container):
 
     def _render_filtered_content(self) -> None:
         """Rebuild the real keyboard-visible rows from the loaded page model."""
+        if self._category_nodes and not self._last_render_had_search:
+            for content_type, cat_node in self._category_nodes.items():
+                self._category_expanded[content_type] = cat_node.is_expanded
         tree = self.query_one("#content-tree", Tree)
         tree.clear()
         self.all_nodes.clear()
@@ -295,15 +319,29 @@ class SmartContentTree(Container):
 
         root = tree.root
 
-        # Create category nodes
+        # Create category nodes preserving user expand/collapse state
         category_nodes = {
-            ContentType.CONVERSATION: root.add("💬 Conversations", expand=True),
-            ContentType.NOTE: root.add("📝 Notes", expand=True),
-            ContentType.CHARACTER: root.add("👤 Characters", expand=True),
-            ContentType.MEDIA: root.add("🎬 Media", expand=False),
-            ContentType.PROMPT: root.add("💡 Prompts", expand=False),
-            ContentType.KEPT_BRIEFING: root.add("📰 Kept Briefings", expand=False),
+            ContentType.CONVERSATION: root.add(
+                "💬 Conversations", expand=self._category_expanded[ContentType.CONVERSATION]
+            ),
+            ContentType.NOTE: root.add(
+                "📝 Notes", expand=self._category_expanded[ContentType.NOTE]
+            ),
+            ContentType.CHARACTER: root.add(
+                "👤 Characters", expand=self._category_expanded[ContentType.CHARACTER]
+            ),
+            ContentType.MEDIA: root.add(
+                "🎬 Media", expand=self._category_expanded[ContentType.MEDIA]
+            ),
+            ContentType.PROMPT: root.add(
+                "💡 Prompts", expand=self._category_expanded[ContentType.PROMPT]
+            ),
+            ContentType.KEPT_BRIEFING: root.add(
+                "📰 Kept Briefings", expand=self._category_expanded[ContentType.KEPT_BRIEFING]
+            ),
         }
+        self._category_nodes = category_nodes
+        self._last_render_had_search = bool(self.search_query)
 
         # Add content nodes
         for content_type, items in self._loaded_content.items():
@@ -375,8 +413,9 @@ class SmartContentTree(Container):
 
         if button_id == "content-load-more" and self._load_page is not None:
             event.button.disabled = True
+            next_page = self._page + 1
             self.run_worker(
-                lambda: self._load_content_worker(self._page + 1),
+                lambda page=next_page: self._load_content_worker(page),
                 thread=True,
                 exclusive=True,
                 group="smart-content-tree-load",
