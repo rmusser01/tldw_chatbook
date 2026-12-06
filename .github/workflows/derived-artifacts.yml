@@ -1423,8 +1423,10 @@ jobs:
     # Tests/CI/test_console_p0_regression_gate.py pins where each one runs.
     # Two exceptions: the restore step runs one bootstrap_profile file, the
     # traced actions file (TASK-42560, round 27), and the sandboxed step its
-    # last six targets (TASK-33621.6, round 29; since TASK-33621.245 four Tests/DB targets, the default-send file and the trace-recovery file). Each is last in its single
-    # invocation, so no sandboxed target may follow it there.
+    # last six targets (TASK-33621.6, round 29; since TASK-33621.245 four
+    # Tests/DB targets, the default-send file and the trace-recovery file).
+    # Each is last in its single invocation, so no sandboxed target may
+    # follow it there.
     #
     # Historical combined budget: setup ~1 min (checkout 20 s, python 3 s, install 19 s
     # in run 38064483856) + sandboxed step ~3 min (6 private-profile app
