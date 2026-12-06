@@ -766,3 +766,115 @@ async def test_accepted_review_capacity_rechecks_after_held_metadata(
         finally:
             release.set()
             await gateway.aclose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_review_admission_ends_only_after_its_agent_runs_read(
+    ledger_case, monkeypatch
+):
+    """TASK-44744: a review wake's admission reads AgentRuns on a worker thread.
+
+    Console disposal cancels the turn (or the delivery awaiting it) and then
+    retires AgentRuns. The cancelled admission must not end while that read
+    still holds its connection.
+    """
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    import httpx
+
+    from Tests.Chat.test_console_review_wake_transport import MODEL, profile, selection
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_fleet_wake import (
+        _WAKE_AUTHORIZATION_KEY,
+        AgentWakeAuthorization,
+        ConsoleFleetWakeCoordinator,
+        _WakeDelivery,
+    )
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    c = ledger_case
+    c.claim()
+    assert c.ledger.accept_wake("attempt-1", owner_id=c.owner_id)
+    context = AutomaticWorkContext(c.ledger, c.chain_id, c.owner_id, "attempt-1")
+    context.mark_accepted()
+
+    async def metadata(request):
+        return httpx.Response(
+            200, json={"data": [{"id": MODEL, "context_length": 32000}]}
+        )
+
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = c.ledger.read_attempt
+
+    def held_read(*args, **kwargs):
+        try:
+            with c.ledger._db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args, **kwargs)
+        finally:
+            returned.set()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(metadata)) as client:
+        gateway = ConsoleProviderGateway(
+            config_provider=profile, environ={}, http_client=client
+        )
+        controller = SimpleNamespace(
+            store=c.chat_store,
+            code_review=c.coordinator,
+            _code_review=c.coordinator,
+            provider_gateway=gateway,
+            _disposed=False,
+            _shutdown_requested=threading.Event(),
+            _session_close_generations={},
+            max_parallel_runs=3,
+            PROVIDER_VALIDATION_TIMEOUT_SECONDS=1,
+        )
+        fleet = controller._fleet_wake = ConsoleFleetWakeCoordinator(controller)
+        fleet._owner_id = c.owner_id
+        authorization = AgentWakeAuthorization(
+            fleet,
+            "chat",
+            _key=_WAKE_AUTHORIZATION_KEY,
+            conversation_id="chat",
+            work_chain_id=c.chain_id,
+            attempt_id="attempt-1",
+            owner_id=c.owner_id,
+            context=context,
+            review_boundary=c.live_boundary,
+        )
+        authorization.accepted = True
+        fleet._active["chat"] = _WakeDelivery("chat", authorization=authorization)
+        task = None
+        try:
+            resolution = await gateway.resolve_for_send(selection())
+            monkeypatch.setattr(c.ledger, "read_attempt", held_read)
+            task = asyncio.create_task(
+                ConsoleChatController._resolve_accepted_review_capacity(
+                    controller,
+                    c.chat_store._session_or_raise("chat"),
+                    authorization,
+                    resolution,
+                    SimpleNamespace(
+                        resolved_destination=resolution.resolved_destination
+                    ),
+                )
+            )
+            assert await asyncio.to_thread(entered.wait, 5)
+            task.cancel()
+            await asyncio.wait({task}, timeout=0.2)
+            assert not task.done(), "the cancelled admission ended while its read ran"
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert returned.is_set()
+        finally:
+            release.set()
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+            if entered.is_set():
+                assert await asyncio.to_thread(returned.wait, 10)
+            await gateway.aclose()

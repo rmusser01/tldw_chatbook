@@ -1385,26 +1385,48 @@ class ConsoleFleetWakeCoordinator:
                     conversation_id, chain_id, "interrupted_work", review=True
                 )
         finally:
-            if watcher is not None:
-                watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
-            try:
-                if authorization is not None:
-                    await self._finish_attempt(authorization, returned)
-            finally:
-                # The turn has ended: leave delivery now, so a close can release
-                # its fence; the claim alone holds the slot through the drain.
-                delivery = self._active.get(conversation_id)
-                if delivery is not None and (
-                    slot_token is None or delivery.slot_token is slot_token
-                ):
-                    self._active.pop(conversation_id, None)
-                else:
-                    delivery = None
-                await self.drain_automatic_primary(conversation_id)
-                if delivery is not None:
-                    self.release_automatic_primary(session_id, delivery.slot_token)
-                self.retry_soon()
+            settlement = asyncio.ensure_future(
+                self._settle_delivery(
+                    watcher,
+                    authorization,
+                    returned,
+                    conversation_id,
+                    session_id,
+                    slot_token,
+                )
+            )
+            # The watcher's join waits for its AgentRuns check: a cancel landing
+            # there must not skip the attempt's settlement or the slot release.
+            while not settlement.done():
+                try:
+                    await asyncio.shield(settlement)
+                except asyncio.CancelledError:
+                    continue
+            settlement.result()
+
+    async def _settle_delivery(
+        self, watcher, authorization, returned, conversation_id, session_id, slot_token
+    ):
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+        try:
+            if authorization is not None:
+                await self._finish_attempt(authorization, returned)
+        finally:
+            # The turn has ended: leave delivery now, so a close can release
+            # its fence; the claim alone holds the slot through the drain.
+            delivery = self._active.get(conversation_id)
+            if delivery is not None and (
+                slot_token is None or delivery.slot_token is slot_token
+            ):
+                self._active.pop(conversation_id, None)
+            else:
+                delivery = None
+            await self.drain_automatic_primary(conversation_id)
+            if delivery is not None:
+                self.release_automatic_primary(session_id, delivery.slot_token)
+            self.retry_soon()
 
     async def _finish_attempt(self, authorization, returned):
         cid, chain_id = authorization.conversation_id, authorization.work_chain_id

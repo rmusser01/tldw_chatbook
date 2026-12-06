@@ -547,14 +547,17 @@ async def test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read(
 ):
     """TASK-44744: the seed worker's task outlives its cancel until the read ends."""
     chacha, _app, runs_db, *_, controller = _controller_rig(tmp_path)
-    entered, release = threading.Event(), threading.Event()
+    entered, release, returned = (threading.Event() for _ in range(3))
     original_read = runs_db.pending_wake_conversation_ids
 
     def held_read():
-        with runs_db.connection():
-            entered.set()
-            assert release.wait(10), "the held AgentRuns read was not released"
-        return original_read()
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read()
+        finally:
+            returned.set()
 
     monkeypatch.setattr(runs_db, "pending_wake_conversation_ids", held_read)
     seed = asyncio.create_task(controller.fleet_wake._seed_owned_history())
@@ -569,6 +572,81 @@ async def test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read(
     finally:
         release.set()
         await asyncio.gather(seed, return_exceptions=True)
+        if entered.is_set():
+            assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_cancel_while_joining_the_deadline_watcher_still_settles_the_wake(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744 review M1: a cancel that lands while the delivery's ``finally``
+    joins a deadline watcher still inside its AgentRuns check must not skip the
+    attempt's settlement or the slot bookkeeping."""
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+
+    chacha, _app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    entered, release = threading.Event(), threading.Event()
+    original_check = AutomaticWorkContext.check
+
+    def held_check(self):
+        if threading.current_thread() is not threading.main_thread():
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(10), "the held deadline check was not released"
+        return original_check(self)
+
+    monkeypatch.setattr(AutomaticWorkContext, "check", held_check)
+    turns = []
+
+    def submitter(notice, *, session_id, wake_authorization, on_terminal):
+        async def turn():
+            assert await wake.accept(wake_authorization, session_id)
+            assert await asyncio.to_thread(entered.wait, 5)
+            on_terminal(True)
+
+        turns.append(asyncio.create_task(turn()))
+        return "turn"
+
+    wake.bind_runtime_submitter(submitter)
+    _, child = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(child)))
+    delivery = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        (delivery,) = tuple(wake._delivery_tasks)
+        attempt_id = wake._active[session.id].authorization.attempt_id
+        (watcher,) = (
+            task
+            for task in asyncio.all_tasks()
+            if getattr(task.get_coro(), "__name__", "") == "_watch_deadline"
+        )
+        assert await _settle(lambda: watcher.cancelling() > 0), (
+            "precondition: the delivery's finally is joining its watcher"
+        )
+        delivery.cancel()
+        await asyncio.sleep(0.1)
+        release.set()
+        await asyncio.gather(delivery, return_exceptions=True)
+        attempt = runs_db.automatic_work.read_attempt(
+            attempt_id, owner_id=wake._owner_id
+        )
+        assert attempt.state == "completed", attempt.state
+        assert session.id not in wake._active
+        assert session.id not in wake._automatic_primary_claims
+    finally:
+        release.set()
+        if delivery is not None:
+            await asyncio.gather(delivery, return_exceptions=True)
+        await asyncio.gather(*turns, return_exceptions=True)
+        await asyncio.gather(*wake._delivery_tasks, return_exceptions=True)
+        wake.dispose()
         runs_db.close()
         chacha.close()
 
