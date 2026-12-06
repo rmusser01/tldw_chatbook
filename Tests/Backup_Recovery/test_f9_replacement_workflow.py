@@ -13,7 +13,7 @@ import pytest
 from Tests.Backup_Recovery.native_package import (
     native_package as native_package,  # noqa: PLC0414 - installed product fixture
 )
-from Tests.Backup_Recovery.progress_wait import with_progress_wait
+from Tests.Backup_Recovery.progress_wait import IDLE, with_progress_wait
 from Tests.Backup_Recovery.restart_observation import _wait_while_busy, wait_for_restart
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
@@ -60,9 +60,11 @@ _ORDINARY_REOPEN = with_progress_wait(
 # pytest-timeout's dump. It is a backstop, not the hang test: a run of the later
 # node at load 70 (30 busy loops added) spent 283 s in the replacement and then
 # passed 290 s into the later child, burning CPU throughout, so 600 s failed a
-# healthy run. Windows retains the native runner's 2400 s.
-_LIMIT = 2400 if sys.platform == "win32" else 1200
-_IDLE = 180 if sys.platform == "win32" else 60
+# healthy run. Kept under 1200 s, the cap of the step that runs the later
+# node (backup-recovery-binding-dev, 20 min, plus the wheel install this mark
+# does not charge), so pytest, not Actions, ends a CPU-burning hang. Windows retains the native runner's 2400 s.
+_LIMIT = 2400 if sys.platform == "win32" else 1000
+_IDLE = IDLE
 
 
 def _observed_ordinary_reopen(script: str) -> str:

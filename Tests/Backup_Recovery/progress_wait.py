@@ -8,7 +8,13 @@ script at its ``#PROGRESS_WAIT#`` line, because each child is a fresh
 ``python -c`` process (one of them re-exec'd by the product's restart).
 """
 
+import sys
+
 MARKER = "#PROGRESS_WAIT#\n"
+
+#: The one idle bound (s) for the children and their parents. Windows's 180 is
+#: scaled from its old fixed budgets (90-360 s); it was not measured.
+IDLE = 180.0 if sys.platform == "win32" else 60.0
 
 _HELPERS = r'''
 import psutil
@@ -25,7 +31,7 @@ def _tree_cpu_seconds():
 
 # Await done() (its truthy value), failing only on lack of progress. Windows
 # keeps the larger bound its fixed budgets had.
-async def until(done, what, idle=180.0 if sys.platform == "win32" else 60.0):
+async def until(done, what, idle=__IDLE__):
     still = window = time.monotonic()
     used = _tree_cpu_seconds()
     while True:
@@ -77,6 +83,5 @@ def with_progress_wait(script: str, failure_log: str) -> str:
     """
     if script.count(MARKER) != 1:
         raise ValueError("progress_wait_marker_missing")
-    return script.replace(
-        MARKER, f"FAILURE_LOG = Path.home() / {failure_log!r}\n{_HELPERS}"
-    )
+    helpers = _HELPERS.replace("__IDLE__", repr(IDLE))
+    return script.replace(MARKER, f"FAILURE_LOG = Path.home() / {failure_log!r}\n{helpers}")

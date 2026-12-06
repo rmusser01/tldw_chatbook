@@ -12,7 +12,7 @@ from Tests.Backup_Recovery.later_failure_diagnostics import record_failure
 from Tests.Backup_Recovery.native_package import (
     native_package as native_package,  # noqa: PLC0414 - installed product fixture
 )
-from Tests.Backup_Recovery.progress_wait import with_progress_wait
+from Tests.Backup_Recovery.progress_wait import IDLE, with_progress_wait
 from Tests.Backup_Recovery.restart_observation import _wait_while_busy
 from Tests.Backup_Recovery.test_f9_replacement_workflow import (
     _LIMIT,
@@ -279,13 +279,13 @@ def test_f9_later_rollback_requires_explicit_credential_review(
             )
             # Four native reviews, two execution attempts, Abort, and readback
             # (Linux measured 189s). TASK-43745: the child's own waits fail a
-            # hang (no CPU progress for 60s) and exit at once. The parent's
+            # hang (no CPU progress for IDLE s) and exit at once. The parent's
             # idle kill seldom fires, because the child's observer threads
             # wake every 10s, so its bound is what is left of the test body's
             # limit less 30s; a child stopped there fails with its log.
             returncode = _wait_while_busy(
                 process,
-                idle=60,
+                idle=IDLE,
                 timeout=max(1.0, _LIMIT - 30 - (time.monotonic() - started)),
             )
     except subprocess.TimeoutExpired as error:

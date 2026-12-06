@@ -32,7 +32,7 @@ def test_parent_records_immediate_later_child_failure(tmp_path, monkeypatch, kin
         return object()
 
     def wait(process, *, idle, timeout):
-        assert idle == 60 and 0 < timeout <= workflow._LIMIT
+        assert idle == workflow.IDLE and 0 < timeout <= workflow._LIMIT
         if kind == "timeout":
             raise error
         return 17
