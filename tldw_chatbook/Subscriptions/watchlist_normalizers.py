@@ -16,6 +16,11 @@ from .watchlist_failure import (
 )
 
 
+# Canonical local subscription kinds used for checking, scheduling and OPML.
+FEED_SOURCE_TYPES = frozenset({"rss", "atom", "json_feed", "podcast"})
+EXECUTABLE_SOURCE_TYPES = FEED_SOURCE_TYPES | {"url", "url_list", "sitemap", "api"}
+
+
 def _model_to_dict(value: Any) -> dict[str, Any]:
     if hasattr(value, "model_dump"):
         return value.model_dump(mode="json")

@@ -2592,7 +2592,7 @@
     },
     {
       "call_count": 1,
-      "diagnostic_digest": "a7773a8739a94b6e87e4",
+      "diagnostic_digest": "48f06b5129fb8524b993",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Scheduling/scheduler/queue.py",
       "reason": "remaining Chatbook production diagnostic owner"

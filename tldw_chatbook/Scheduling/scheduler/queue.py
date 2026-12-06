@@ -176,33 +176,25 @@ class PriorityQueue:
     def pop_due(self, now: datetime) -> list[dict[str, Any]]:
         """Remove and return all tasks scheduled at or before ``now``."""
         due: list[dict[str, Any]] = []
-        while self._items:
-            run_at_str = self._items[0].get("next_run_at")
-            if not run_at_str:
-                # Tasks without a run time cannot be dispatched; discard them.
-                self._items.pop(0)
-                continue
-
+        consumed = 0
+        for item in self._items:
+            run_at_str = item.get("next_run_at")
             run_at = self._coerce_run_at(run_at_str)
-            if run_at is None:
-                # TASK-38607: a hand-edited junk timestamp must not escape
-                # pop_due (it used to raise ValueError out of
-                # fromisoformat, terminating tick()/run() on every
-                # restart). Skip and log, like load() discards rows
-                # without a run time.
+            if run_at is not None:
+                if run_at > now:
+                    break
+                due.append(item)
+            elif run_at_str:
                 logger.warning(
                     "Skipping scheduled task with unparseable next_run_at={!r} "
                     "(id={!r})",
                     run_at_str,
-                    self._items[0].get("id"),
+                    item.get("id"),
                 )
-                self._items.pop(0)
-                continue
-            if run_at <= now:
-                due.append(self._items.pop(0))
-            else:
-                break
+            consumed += 1
 
+        if consumed:
+            del self._items[:consumed]
         return due
 
     @staticmethod

@@ -9,6 +9,33 @@ import pytest
 import toml
 
 
+@pytest.mark.parametrize("size", [8, 2048])
+@pytest.mark.parametrize("literal", [False, True])
+def test_public_writers_classify_once(size, literal):
+    import sys
+
+    from tldw_chatbook import config
+    from tldw_chatbook.Utils import toml_serialization
+
+    document = {"values": [r"C:\x64" if literal else "ordinary"] + ["value"] * size}
+    walks = []
+
+    def trace(frame, event, arg):
+        if event == "call" and frame.f_code.co_name == "_contains_literal_backslash_x":
+            walks.append(frame.f_code)
+
+    for writer in (config.dumps_cli_config, toml_serialization.dumps_cli_config):
+        walks.clear()
+        previous = sys.getprofile()
+        sys.setprofile(trace)
+        try:
+            encoded = writer(document)
+        finally:
+            sys.setprofile(previous)
+        assert tomllib.loads(encoded) == document
+        assert len(walks) == 1
+
+
 @pytest.mark.parametrize(
     "value",
     [

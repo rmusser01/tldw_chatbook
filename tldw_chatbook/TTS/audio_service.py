@@ -10,6 +10,8 @@ from typing import Optional, Dict, Sequence, Union
 import tempfile
 from loguru import logger
 
+from tldw_chatbook.Audio import wav_writer
+
 # Optional numpy import
 try:
     import numpy as np
@@ -256,29 +258,7 @@ class AudioService:
 
     def _pcm_to_wav(self, pcm_data: bytes, sample_rate: int) -> bytes:
         """Convert raw PCM to WAV format with header"""
-        # WAV header for 16-bit mono PCM
-        channels = 1
-        bits_per_sample = 16
-        byte_rate = sample_rate * channels * bits_per_sample // 8
-        block_align = channels * bits_per_sample // 8
-
-        # Create WAV header
-        header = bytearray()
-        header.extend(b"RIFF")
-        header.extend((36 + len(pcm_data)).to_bytes(4, "little"))
-        header.extend(b"WAVE")
-        header.extend(b"fmt ")
-        header.extend((16).to_bytes(4, "little"))  # fmt chunk size
-        header.extend((1).to_bytes(2, "little"))  # PCM format
-        header.extend((channels).to_bytes(2, "little"))
-        header.extend((sample_rate).to_bytes(4, "little"))
-        header.extend((byte_rate).to_bytes(4, "little"))
-        header.extend((block_align).to_bytes(2, "little"))
-        header.extend((bits_per_sample).to_bytes(2, "little"))
-        header.extend(b"data")
-        header.extend((len(pcm_data)).to_bytes(4, "little"))
-
-        return bytes(header) + pcm_data
+        return wav_writer.wav_header(len(pcm_data), sample_rate=sample_rate) + pcm_data
 
     async def _convert_with_pydub(
         self,
