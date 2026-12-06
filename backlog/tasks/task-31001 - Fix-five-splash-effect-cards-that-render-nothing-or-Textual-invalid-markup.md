@@ -1,14 +1,15 @@
 ---
 id: TASK-31001
 title: Fix five splash effect cards that render nothing or Textual-invalid markup
-status: To Do
+status: Done
 assignee:
-  - '@{self}'
-created_date: '2026-09-02 15:41'
+- '@codex'
+created_date: 2026-09-02 15:41
 labels:
-  - splash-screen
-  - bug
+- splash-screen
+- bug
 dependencies: []
+updated_date: 2026-12-03 00:07
 ---
 
 ## Description
@@ -19,8 +20,14 @@ Verified 2026-09-01 while fixing splash playback stability (task-30016): five an
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 cyberpunk_glitch renders frames that pass Content.from_markup on every draw,hypno_swirl renders frames that pass Content.from_markup,phonebooths renders frames that pass Content.from_markup,world_map effect constructs and renders without AttributeError,typewriter_news update() returns rendered frames (render() wired in or inlined),Removed from KNOWN_BROKEN_EFFECT_CARDS in Tests/Widgets/test_splash_animation_playback.py and the smoke test still passes
+- [x] #1 cyberpunk_glitch renders frames that pass Content.from_markup on every draw,hypno_swirl renders frames that pass Content.from_markup,phonebooths renders frames that pass Content.from_markup,world_map effect constructs and renders without AttributeError,typewriter_news update() returns rendered frames (render() wired in or inlined),Removed from KNOWN_BROKEN_EFFECT_CARDS in Tests/Widgets/test_splash_animation_playback.py and the smoke test still passes
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no. ADR path: N/A. This restores the established splash effect/plugin contracts. Exercise registered cards with a deterministic clock and random sequence at 80×24 and 60×18. Repair frame delivery and safe Textual markup for the affected styles and literal grid symbols. Verify the full seven-second intervals and mounted playback.
+<!-- SECTION:PLAN:END -->
 
 
 ## Renumbering provenance
@@ -30,3 +37,10 @@ Second collision: the renumbered ids 30016/30017 were themselves minted on dev (
 Originally created as TASK-28028; renumbered to TASK-31001 alongside
 TASK-30016 (see its Renumbering provenance section) after dev independently
 minted a colliding TASK-28026 and merged it first.
+
+## Implementation Notes
+
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+World Map and Typewriter News return live frames. Cyberpunk Glitch, Hypno Swirl and Phone Booths now render styles accepted by Textual. Removed the five-card exception from the mounted registry test. The new controlled frame contract checks both sizes over seven seconds and the mounted gallery passes.
+Linux qualification on PR #3895 mounted Cyberpunk Glitch, Phonebooths, Hypno Swirl and World Map through the normal startup widget. All four constructed an effect handler and started the animation timer. An unrelated UI shard exposed a retiring approval choice whose Mount event raced replacement by the finishing card. The existing guarded selector protects that path. A real mounted regression reproduces the original SelectOverlay failure before the fix. The same Linux run passed the regression, the original Buddy finishing case and all four animations.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
