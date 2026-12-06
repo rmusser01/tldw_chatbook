@@ -108,43 +108,33 @@ async def _load_row_with_document(screen, pilot, service, index: int, content: s
 
 
 async def _open_raw_view_ready(screen, pilot) -> LibraryMediaContentBody:
-    """Return the mounted body once its Raw view has a built wrap index.
+    """Wait for the mounted Raw view to index its final painted width.
 
-    Session state settling (what ``_load_row_with_document`` waits for) can
-    land a pump or two before the Raw view's own ``on_mount``/``on_resize``
-    layout pass gives it a real size and builds ``wrap_index`` -- without
-    this, an immediate ``scroll_to`` right after load can be clamped to 0
-    against a still-zero ``virtual_size``.
+    The reader session can settle between removing the old viewer children
+    and mounting the new body. The scrollbar can then change the available
+    width and trigger another index build.
     """
-    body = screen.query_one("#library-media-viewer-content", LibraryMediaContentBody)
-    await _wait_for_condition(
-        pilot,
-        lambda: body.raw_view is not None and body.raw_view.wrap_index is not None,
-        message="Raw view's wrap index never built (no layout pass yet).",
-    )
-    await _wait_for_stable_index(pilot, body.raw_view)
-    return body
-
-
-async def _wait_for_stable_index(pilot, raw_view) -> None:
-    """Wait until the Raw view's wrap index has settled at its final width.
-
-    The first index is built from the width measured BEFORE the vertical
-    scrollbar exists; once it appears, the render width shrinks and the view
-    re-indexes (debounced) to converge. A row number captured across that
-    rebuild belongs to the old index and can never be reached, which is how
-    this file produced an intermittent timeout under load.
-    """
+    selector = "#library-media-viewer-content"
 
     def settled() -> bool:
+        body = screen.query_one(selector, LibraryMediaContentBody)
+        raw_view = body.raw_view
+        if body.active_mode != "raw" or raw_view is None or raw_view.wrap_index is None:
+            return False
         painted = raw_view.scrollable_content_region.width or raw_view.size.width
-        return raw_view._reindex_timer is None and raw_view._indexed_width == painted
+        return (
+            raw_view.is_mounted
+            and painted > 0
+            and raw_view._reindex_timer is None
+            and raw_view._indexed_width == painted
+        )
 
     await _wait_for_condition(
         pilot,
         settled,
-        message="Raw view's wrap index never settled at its painted width.",
+        message="The mounted Raw view never indexed its final painted width.",
     )
+    return screen.query_one(selector, LibraryMediaContentBody)
 
 
 def _markdown_wrapping_document(
@@ -170,6 +160,7 @@ def _markdown_wrapping_document(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # _flow_app loads the bootstrap configuration.
 async def test_match_scroll_moves_the_visible_scroller_after_a_mode_round_trip():
     """FINDING 2 regression: rendered -> raw -> rendered must scroll Rendered again.
 
@@ -332,6 +323,7 @@ async def test_restore_progress_resolves_the_real_scroller_and_applies_the_saved
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # _flow_app loads the bootstrap configuration.
 async def test_match_scroll_resolves_the_real_scroller_and_maps_through_the_wrap_index():
     """``_scroll_library_media_content_to_line`` must land exactly, post-wrap.
 
@@ -406,6 +398,7 @@ async def _open_rendered_body_ready(screen, pilot) -> LibraryMediaContentBody:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # _flow_app loads the bootstrap configuration.
 async def test_read_analysis_read_round_trip_restores_the_rendered_scroll_offset():
     """task-31968: Read -> Analysis -> Read must land back on the saved offset.
 
