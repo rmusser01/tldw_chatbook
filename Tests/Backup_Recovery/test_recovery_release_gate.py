@@ -86,7 +86,18 @@ class _ServiceDouble:
         return None
 
     def current_requirements(self):
-        return None
+        return MappingProxyType(
+            {
+                "config": "",
+                "operation_id": None,
+                "generation": None,
+                "required_owners": None,
+                "pending_owners": None,
+                "requirements_checked": False,
+                "needs_setup": None,
+                "status": "no_verified_generation",
+            }
+        )
 
     def pending_operations(self):
         return ()
@@ -98,7 +109,7 @@ class _ServiceDouble:
         return ()
 
     def __getattr__(self, name):
-        raise AssertionError(f"RecoveryService double has no {name!r}")
+        raise AttributeError(f"RecoveryService double has no {name!r}")
 
 
 def test_service_double_matches_real_surface():
@@ -118,6 +129,10 @@ def test_service_double_matches_real_surface():
         if name.startswith("_"):
             continue
         assert hasattr(RecoveryService, name), f"{name} is not on RecoveryService"
+        real_member = inspect.getattr_static(RecoveryService, name)
+        assert isinstance(member, staticmethod) == isinstance(
+            real_member, staticmethod
+        ), name
         skip = 0 if isinstance(member, staticmethod) else 1
         mine = shape(getattr(_ServiceDouble, name), skip)
         assert mine == shape(getattr(RecoveryService, name), skip), name

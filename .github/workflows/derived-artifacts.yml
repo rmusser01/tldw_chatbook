@@ -309,7 +309,7 @@ jobs:
         with:
           node-version: '24'
       - name: Install smoke dependencies
-        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging aiohttp-jinja2 hypothesis pytest-xdist
+        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging aiohttp-jinja2 hypothesis pytest-xdist 'setuptools>=77' build
       # These selected contracts open an on-disk Chroma store and exercise
       # the installed embedding stack. Use the native qualification's Chroma
       # pin and the CPU wheel on the Linux smoke runner.
