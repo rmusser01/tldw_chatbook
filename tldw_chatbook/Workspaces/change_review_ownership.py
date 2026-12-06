@@ -215,6 +215,11 @@ class _SnapshotSource:
             ), ""
         with activity._snapshot_prelaunch(self) as claim:
             if claim is None:
+                # A claim held until restart never releases: refuse, do not
+                # wait for a release that never comes (TASK-42605).
+                refused = activity.restart_refusal(WorktreeFootprint(opaque=True))
+                if refused is not None:
+                    raise refused
                 return None, "activity"
             owner = capacity.begin_execution(
                 origin=self.origin, conversation_id=self.conversation_id

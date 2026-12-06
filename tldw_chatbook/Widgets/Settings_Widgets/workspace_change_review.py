@@ -208,8 +208,8 @@ class WorkspaceChangeReviewPanel(Vertical):
                     self._row(
                         "restart",
                         f"Change history for {count} folder(s) waits for an app restart: "
-                        "an earlier cleanup could not be proven, so its workspace "
-                        "stays held. Chat and tools continue.",
+                        "its workspace stays held until then. "
+                        "Chat and tools continue.",
                     )
                 if count := counts[RootReadinessState.READY]:
                     self._row("ready", f"Change history ready for {count} folder(s).")

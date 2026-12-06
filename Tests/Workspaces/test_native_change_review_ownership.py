@@ -1354,3 +1354,43 @@ def test_coordinator_idle_does_not_precede_borrowed_ticket_return(
     assert reservation._baseline_completion.ticket.retired.wait(4)
     with activity.prelaunch(footprint=WorktreeFootprint()) as contender:
         assert contender is not None
+
+
+def _held_opaque_claim(h, *, settle_durable):
+    """An OPAQUE claim whose owner drained; ``settle_durable`` None never settles."""
+    from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
+
+    owner = h.runtime.execution_capacity.begin_execution(
+        origin=WorkOrigin.MANUAL, conversation_id="held"
+    )
+    claim = h.runtime.worktree_activity.try_acquire(
+        owner=owner, footprint=WorktreeFootprint(opaque=True)
+    )
+    owner.finish_root()
+    if settle_durable is not None:
+        claim.settle(durable=settle_durable)
+    return claim
+
+
+def test_snapshot_refused_by_a_claim_held_until_restart_says_restart(native_review):
+    """TASK-42605 AC#3: a never-durable claim ends the wait with restart copy."""
+    h = native_review
+    _held_opaque_claim(h, settle_durable=False)
+    reservation = register(h)
+    wait_for(lambda: reservation.baseline_completion.value != "pending")
+    assert reservation.baseline_completion.value == "unadmitted"
+    assert "restart Chatbook" in reservation.admission_error
+
+
+def test_snapshot_behind_an_unsettled_claim_keeps_waiting_for_activity(native_review):
+    """TASK-42605 AC#5 control: unsettled members keep the retry wait."""
+    h = native_review
+    claim = _held_opaque_claim(h, settle_durable=None)
+    reservation = register(h)
+    wait_for(
+        lambda: h.coordinator._states[reservation.id].pending_reason == "activity"
+    )
+    assert reservation.baseline_completion.value == "pending"
+    claim.settle(durable=True)
+    wait_for(lambda: reservation.baseline_completion.value != "pending")
+    assert reservation.baseline_completion.value != "unadmitted"

@@ -51,7 +51,7 @@ def activity_refusal_copy(refused: CapacityRefused) -> str:
     if isinstance(refused, CleanupUnprovenRefused):
         # A claim held until restart never finishes (TASK-40716, TASK-41950).
         return (
-            "Workspace activity is held by a cleanup that could not be proven; "
+            "Workspace activity is held until Chatbook restarts; "
             "restart Chatbook to clear it."
         )
     return "Workspace activity is busy; retry after it finishes."

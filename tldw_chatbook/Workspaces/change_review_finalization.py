@@ -13,6 +13,14 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Sequence
 
+from tldw_chatbook.Agents.execution_capacity import CleanupUnprovenRefused
+
+# The skipped-review reason when a claim held until restart refuses a snapshot.
+_RESTART_ADMISSION_ERROR = (
+    "workspace activity is held until Chatbook restarts; "
+    "restart Chatbook to clear it"
+)
+
 from tldw_chatbook.Workspaces.models import (
     ChangeReviewCompletion as ChangeReviewCompletion,
     ChangeReviewReservation as ChangeReviewReservation,
@@ -789,6 +797,9 @@ class ChangeReviewFinalizationCoordinator:
             ticket, reason, error = None, "", ""
             try:
                 ticket, reason = state.native_source.admit(operation.kind)
+            except CleanupUnprovenRefused:
+                # Held until restart: no release will come (TASK-42605).
+                error = _RESTART_ADMISSION_ERROR
             except Exception:  # noqa: BLE001 - terminal native admission refusal
                 error = "native change-review admission unavailable"
             discard = False
@@ -1168,7 +1179,11 @@ class ChangeReviewFinalizationCoordinator:
                 self._schedule_ready_locked()
                 return
             if self._native is not None and result.ticket is None:
-                error = "native change-review admission unavailable"
+                error = (
+                    result.error
+                    if result.error == _RESTART_ADMISSION_ERROR
+                    else "native change-review admission unavailable"
+                )
                 state.public._handle.errors.update(dict.fromkeys(state.roots, error))
                 state.public._completion.admission_error = error
                 state.public._completion.disposition = ChangeReviewCompletion.UNADMITTED

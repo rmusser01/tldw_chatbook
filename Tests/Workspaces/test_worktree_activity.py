@@ -801,3 +801,32 @@ def test_absent_unicode_aliases_conflict_without_changing_admitted_paths(
         )
         is None
     )
+
+
+def test_claim_settled_non_durable_says_restart_and_unsettled_says_busy(
+    tmp_path, native
+):
+    """TASK-42605 AC#1 and AC#5: a never-durable member means restart, else busy."""
+    _, begin = native
+    activity = WorktreeActivity()
+    footprint = WorktreeFootprint(writes=(_scope(tmp_path, subtree=True),))
+    owner = begin()
+    claim = activity.try_acquire(owner=owner, footprint=footprint)
+    owner.finish_root()
+    assert activity.restart_refusal(footprint) is None  # not settled yet: busy
+    claim.settle(durable=False)  # a failed write; no workflow wave
+    assert activity.restart_refusal(footprint) is not None
+    assert activity.try_acquire(owner=begin(), footprint=footprint) is None
+
+
+def test_a_non_durable_settlement_is_not_lifted_by_a_later_durable_one(tmp_path, native):
+    """TASK-42605: a later durable settle does not lift the restart report."""
+    _, begin = native
+    activity = WorktreeActivity()
+    footprint = WorktreeFootprint(writes=(_scope(tmp_path, subtree=True),))
+    owner = begin()
+    claim = activity.try_acquire(owner=owner, footprint=footprint)
+    claim.settle(durable=False)
+    claim.settle(durable=True)
+    assert activity.restart_refusal(footprint) is not None
+    owner.finish_root()

@@ -38,9 +38,9 @@ def widen_refusal(tool_name, refused):
     """The tool error the model sees when a turn's claim cannot widen."""
     if isinstance(refused, CleanupUnprovenRefused):  # TASK-41950
         return (
-            f"{tool_name} is unavailable: workspace activity is held by a "
-            "cleanup that could not be proven; only restarting Chatbook clears "
-            "it. Continue without it."
+            f"{tool_name} is unavailable: workspace activity is held until "
+            "Chatbook restarts; only restarting Chatbook clears it. Continue "
+            "without it."
         )
     if str(refused) == "worktree_activity_busy":
         return (
@@ -931,6 +931,10 @@ class OrdinaryTurn:
             # A failed required write keeps the member non-durable for good.
             member.durable = proven and not member.write_failed
             member.host_returned = True
+            undurable = not member.durable
+        if undurable:
+            # Never durable: the claim is held until restart (TASK-42605).
+            member.settlement.settle(durable=False)
         self._retire_scratch()
         self.runtime._wake_first_send()  # a now-unproven-only turn ends the save wait
 
