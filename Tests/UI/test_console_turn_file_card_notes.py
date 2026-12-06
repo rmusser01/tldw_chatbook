@@ -135,6 +135,25 @@ async def _open_note_input(pilot, body):
     raise AssertionError("note input never opened")
 
 
+async def _first_row_scrolled_into_view(pilot, transcript, card):
+    """Scroll the transcript home and return the card's first row once on screen.
+
+    ``scroll_home`` takes effect on a later refresh, and one ``pilot.pause()``
+    does not wait for it. The transcript follows its tail while the card
+    loads, so until the scroll lands the row sits above the viewport and a
+    click on it raises ``OutOfBounds`` (TASK-43647: 2 of 30 runs of the three
+    real-transcript tests, hidden until then behind the config refusal).
+    """
+    transcript.scroll_home(animate=False)
+    for _ in range(60):
+        await pilot.pause(0.02)
+        row = card.query(".console-turn-file-row").first()
+        region = row.region
+        if transcript.scroll_y == 0 and region.height and region.y >= 0:
+            return row
+    raise AssertionError("the card's first row never scrolled into view")
+
+
 def _note_text(note_row) -> str:
     """The visible text of a mounted `.console-turn-file-note` row.
 
@@ -440,6 +459,11 @@ async def test_resume_round_trip_new_card_instance_shows_note(notes_fixture):
     assert db.notes_for_run(run_id)[0]["id"] == note_id
 
 
+# TASK-43647: this test mounts the real ConsoleTranscript, whose row pass
+# reads [console] turn_file_cards through the config participant. Under the
+# per-test config sandbox that read is refused (RecoveryRequired:
+# raw_source_selection_changed), as in test_console_turn_undo_all.py.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_note_input_survives_sync_tick_and_selection_move(notes_fixture):
     """Live-safety guard (spec §3, review finding #6): a note input with
@@ -485,8 +509,7 @@ async def test_note_input_survives_sync_tick_and_selection_move(notes_fixture):
             await pilot.pause(0.02)
         assert card.query(".console-turn-file-row"), "card rows never loaded"
 
-        transcript.scroll_home(animate=False)
-        await pilot.pause()
+        first_row = await _first_row_scrolled_into_view(pilot, transcript, card)
         # A CLICK, not focus+Enter: `ConsoleTranscript` is itself focusable
         # and owns its OWN "enter" binding ("confirm_selection", for
         # keyboard row navigation) -- inside a real transcript host,
@@ -498,8 +521,7 @@ async def test_note_input_survives_sync_tick_and_selection_move(notes_fixture):
         # existing header-click assertion in
         # `test_console_native_transcript.py` also uses `pilot.click`
         # rather than focus+Enter for interactions inside this same host.
-        row = card.query(".console-turn-file-row").first()
-        await pilot.click(row)
+        await pilot.click(first_row)
         body = None
         for _ in range(60):
             bodies = card.query(".console-turn-file-diff")
@@ -589,6 +611,7 @@ async def test_note_button_second_press_does_not_double_mount_input(notes_fixtur
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_note_input_enter_submits_inside_real_transcript_not_select(
     notes_fixture,
@@ -645,16 +668,14 @@ async def test_note_input_enter_submits_inside_real_transcript_not_select(
             await pilot.pause(0.02)
         assert card.query(".console-turn-file-row"), "card rows never loaded"
 
-        transcript.scroll_home(animate=False)
-        await pilot.pause()
+        first_row = await _first_row_scrolled_into_view(pilot, transcript, card)
 
         # Click (not focus+Enter) to expand the row and open the note
         # input -- the `Button` presses race `ConsoleTranscript`'s own
         # "enter" binding, per the earlier live-safety test's comment.
         # The interaction THIS test pins starts only once the `Input`
         # itself is confirmed focused, below.
-        row = card.query(".console-turn-file-row").first()
-        await pilot.click(row)
+        await pilot.click(first_row)
         body = None
         for _ in range(60):
             bodies = card.query(".console-turn-file-diff")
@@ -1112,6 +1133,7 @@ async def test_two_windows_same_hunk_header_note_scoped_by_snapshot_id(tmp_path)
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_note_input_swallows_up_down_arrow_keys_no_selection_move(
     notes_fixture,
@@ -1166,14 +1188,12 @@ async def test_note_input_swallows_up_down_arrow_keys_no_selection_move(
             await pilot.pause(0.02)
         assert card.query(".console-turn-file-row"), "card rows never loaded"
 
-        transcript.scroll_home(animate=False)
-        await pilot.pause()
+        first_row = await _first_row_scrolled_into_view(pilot, transcript, card)
 
         # Click, not focus+Enter -- `ConsoleTranscript` owns its own
         # "enter" binding and can race a `Button.focus()` (same reasoning
         # as this file's other real-transcript tests).
-        row = card.query(".console-turn-file-row").first()
-        await pilot.click(row)
+        await pilot.click(first_row)
         body = None
         for _ in range(60):
             bodies = card.query(".console-turn-file-diff")

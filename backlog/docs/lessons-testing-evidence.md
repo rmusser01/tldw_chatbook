@@ -33,6 +33,24 @@ The config file stayed byte-identical. Read literally, the criterion fails for e
 
 **What to do.** A script that closes its startup lease to observe admission must import every module that admits at import before it closes the lease, or close it again after the first lazy import. To find a lease that will not release, look in `_live_leases` and follow each lease's referrers. A dict keyed `(pid, bootstrap root)` is `_startups`.
 
+## A test that always failed early has never run its later lines (TASK-43647, 2026-11-30)
+
+**Incident.** Three tests in `Tests/UI/test_console_turn_file_card_notes.py` mount a real `ConsoleTranscript` and had failed at their first refresh since b5251e9a6e, with `RecoveryRequired: raw_source_selection_changed`. With the `bootstrap_profile` marker they passed 3 of 3. Repeated, they failed 2 of 30: each calls `transcript.scroll_home(animate=False)`, one `pilot.pause()`, then clicks the card's row, and the scroll lands on a later refresh. In 1 of 6 traced runs the row was still two lines above the viewport after the pause, and the click raised `OutOfBounds`. The same happened in `test_console_native_transcript.py`: once a stale stand-in stopped raising `TypeError`, the assertion after it ran for the first time in months and failed 1 of 17 on a single `pilot.pause()`.
+
+**What to do.** When you remove the error a test stopped at, the lines after it are new code. Repeat the test (the file passed N times with `--keep-duplicates -k`) before calling it repaired; three passes showed nothing here. Where the test acts after a single pause, wait within a bound for the state it acts on.
+
+## A click on "empty space" in a harness without the app stylesheet lands on a control (TASK-43647, 2026-11-30)
+
+**Incident.** `test_console_transcript_click_background_clears_selection` mounted the transcript without the app bundle and clicked offset (5, 20) as empty space. Transcript rows are containers since 065970aa49, and only the app stylesheet sizes them to their content, so two one-line rows filled all 32 lines. The click landed on the selected row's Copy button, which keeps the selection by design. The failure read as "a background click no longer clears the selection". With the bundle loaded a click on real background clears it.
+
+**What to do.** Before reading a failed click as a product change, ask `screen.get_widget_at(x, y)` what is under the pointer, and assert that in the test. A test about where a click lands loads the app bundle.
+
+## A fixed number of Tab presses decides where the next F6 starts from (TASK-43647, 2026-11-30)
+
+**Incident.** `test_console_tab_reaches_major_console_screen_regions` pressed F6 and then six Tabs, eight times, and failed with one id missing from a truncated set. The ordered trail showed two causes. 8863151afe (TASK-32321) moved F6's landing in the Inspector off the collapse button, which is now 10 Tabs away. And the transcript region has nine Tab stops, so six Tabs end on the session tab strip, which is in that Tab region but in no F6 pane: F6 from there restarts at the context rail, so the walk never reached the Inspector. With ten Tabs the walk ends inside the pane and never meets that gap.
+
+**What to do.** Record the ordered trail of focused ids, not a set. Walk a region by a whole lap (Tab until focus is back where it started, with a bound), and assert each stop stays in the region. A count of presses passes or fails by the count modulo the number of stops.
+
 ## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
 
 **Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.
@@ -83,6 +101,7 @@ It was not a one-off shape. Of the 76 PRs merged into dev under that policy (202
 **Incident.** `test_operational_participant_lifetimes.py` had 29 red nodes and the task called them stale: the services had begun to hold connections, so `_connection` was gone. 23 were that kind of drift or leaked leases. Six were not: `SQLiteStoreKernel._get_connection` (TASK-33132, 2026-10-12) had lost the two gate re-checks that Workspace, AgentRuns and Library Collections made after an open, so a backup pause landing during an open returned the new handle. The loss had been found twice already, by the reviews of the Guardian and Dreams migrations, and repaired each time in that store's own setup (2b032864cb, bb87e38499); the shared `_get_connection` and the three stores migrated before them kept it. The nodes that pin it were in the file all along, red with `DID NOT RAISE RecoveryRequired`, beside two EventStateRepository nodes with the same message that really were drift (the test patched an opener the store no longer used). Two more nodes were green and pinned nothing: their patched first open had become the deferred schema's own handle (TASK-21105), and they passed with the store's re-checks deleted.
 
 **What to do.** Give every red node its own cause, even when its neighbour has the same message: read the product path the node drives, not the error text. `git show <refactor>^:<file>` on the function shows what it checked before. When a review finds a check lost in one user of a shared helper, fix the helper and ask which other users lost it. Then run a negative control on the green nodes around a drifted one too; a drift that turned one node red can have turned another vacuous.
+
 
 ## A red that dev shares in an earlier step skips the step your PR breaks (TASK-42659, 2026-11-27)
 
