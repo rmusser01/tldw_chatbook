@@ -34,7 +34,11 @@ from tldw_chatbook.Chat.console_fleet_attention import (
     clear_fleet_unseen_completion,
     set_fleet_unseen_completion,
 )
-from tldw_chatbook.DB.base_db import operation_owned_connection, run_owned_db_call
+from tldw_chatbook.DB.base_db import (
+    operation_owned_connection,
+    run_owned_db_call,
+    run_owned_db_call_to_end,
+)
 
 if TYPE_CHECKING:  # pragma: no cover -- typing only
     from tldw_chatbook.Agents.fleet_messages import MessageIdentity
@@ -975,7 +979,7 @@ class ConsoleFleetWakeCoordinator:
             return False
         authorization.acceptance_started = True
         ledger = authorization.context.ledger
-        accepted = await run_owned_db_call(ledger._db,
+        accepted = await run_owned_db_call_to_end(ledger._db,
             ledger.accept_wake,
             authorization.attempt_id,
             owner_id=self._owner_id,
@@ -983,7 +987,7 @@ class ConsoleFleetWakeCoordinator:
         )
         if not accepted:
             raise AutomaticWorkRefused("attempt_not_prepared")
-        await run_owned_db_call(authorization.context.ledger._db, authorization.context.mark_accepted)
+        await run_owned_db_call_to_end(authorization.context.ledger._db, authorization.context.mark_accepted)
         authorization.accepted = True
         if not self.authorizes(authorization, session_id):
             raise AutomaticWorkRefused("wake_owner_released")
@@ -1018,7 +1022,7 @@ class ConsoleFleetWakeCoordinator:
         if chain_id is not None:
             try:
                 ledger = self._runs_db().automatic_work
-                await run_owned_db_call(ledger._db,
+                await run_owned_db_call_to_end(ledger._db,
                     ledger.pause,
                     chain_id,
                     reason,
@@ -1119,7 +1123,7 @@ class ConsoleFleetWakeCoordinator:
             await asyncio.sleep(0.25)
             if authorization.accepted:
                 try:
-                    await run_owned_db_call(authorization.context.ledger._db, authorization.context.check)
+                    await run_owned_db_call_to_end(authorization.context.ledger._db, authorization.context.check)
                 except AutomaticWorkRefused:
                     self._controller._signal_stop(session_id=authorization.session_id)
                     delivery_task.cancel()
@@ -1161,7 +1165,7 @@ class ConsoleFleetWakeCoordinator:
             with self._registry_lock:
                 bucket = dict(self._pending.get(conversation_id) or {})
             db = self._runs_db()
-            rows = await run_owned_db_call(
+            rows = await run_owned_db_call_to_end(
                 db, self._rows_for, conversation_id, bucket, database=db
             )
             rows.sort(key=lambda row: (row.get("updated_at") or "", str(row["id"])))
@@ -1175,7 +1179,7 @@ class ConsoleFleetWakeCoordinator:
                 if (conversation_id, candidate) not in self._paused:
                     eligible.append(row)
             progress = self._fresh_progress(conversation_id, session_id)
-            progress_sources = await run_owned_db_call(
+            progress_sources = await run_owned_db_call_to_end(
                 ledger._db,
                 ledger.pending_progress_sources,
                 conversation_id,
@@ -1406,18 +1410,18 @@ class ConsoleFleetWakeCoordinator:
         cid, chain_id = authorization.conversation_id, authorization.work_chain_id
         ledger = authorization.context.ledger
         try:
-            attempt = await run_owned_db_call(ledger._db,
+            attempt = await run_owned_db_call_to_end(ledger._db,
                 ledger.read_attempt, authorization.attempt_id, owner_id=self._owner_id
             )
             if attempt.state == "prepared" and authorization.preflight_refused:
-                await run_owned_db_call(ledger._db,
+                await run_owned_db_call_to_end(ledger._db,
                     ledger.abort_wake, attempt.id, owner_id=self._owner_id
                 )
                 self._retry_after[cid] = time.monotonic() + self.RETRY_DELAY_SECONDS
                 return
-            snapshot = await run_owned_db_call(ledger._db, ledger.snapshot, chain_id)
+            snapshot = await run_owned_db_call_to_end(ledger._db, ledger.snapshot, chain_id)
             if attempt.state == "accepted" and returned and snapshot.status == "active":
-                await run_owned_db_call(ledger._db,
+                await run_owned_db_call_to_end(ledger._db,
                     ledger.complete_wake, attempt.id, owner_id=self._owner_id
                 )
                 with self._registry_lock:
@@ -1465,7 +1469,7 @@ class ConsoleFleetWakeCoordinator:
                 database = database_getter()
                 if database is None:
                     return 0
-                seeded = await run_owned_db_call(
+                seeded = await run_owned_db_call_to_end(
                     database, self.seed_from_marks, database=database
                 )
             if seeded:

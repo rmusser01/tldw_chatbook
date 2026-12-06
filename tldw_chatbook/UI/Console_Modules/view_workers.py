@@ -39,6 +39,7 @@ _GROUPS = frozenset(
         "console-persisted-browser-cache",
         "console-recovered-images",
         "console-flat-conversation-search",
+        "console-fleet-seed",  # TASK-44744: its AgentRuns read ends before quit retires it
     }
 )
 
@@ -46,26 +47,13 @@ _GROUPS = frozenset(
 async def owned_display_read(database: Any, operation: Any, /, *args: Any) -> Any:
     """Run one finite display read off the UI loop, retired before cancellation.
 
-    ``run_owned_db_call`` on a worker thread; a cancelled caller waits for the
-    executor's callback to end, so its connection is never left in use behind
-    a finished worker (TASK-33620.15.4; the citation counts' shape).
+    ``run_owned_db_call_to_end``: a cancelled caller waits for the executor's
+    callback to end, so its connection is never left in use behind a finished
+    worker (TASK-33620.15.4; the citation counts' shape).
     """
-    from ...DB.base_db import run_owned_db_call
+    from ...DB.base_db import run_owned_db_call_to_end
 
-    read = asyncio.ensure_future(run_owned_db_call(database, operation, *args))
-    try:
-        return await asyncio.shield(read)
-    except asyncio.CancelledError:
-        while not read.done():
-            try:
-                await asyncio.shield(read)
-            except asyncio.CancelledError:
-                continue
-            except Exception:  # noqa: BLE001 - cancellation wins.
-                break
-        if not read.cancelled():
-            read.exception()
-        raise
+    return await run_owned_db_call_to_end(database, operation, *args)
 
 
 _CANCEL, _WAIT = Worker.cancel, Worker.wait

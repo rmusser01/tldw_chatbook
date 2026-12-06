@@ -218,6 +218,38 @@ async def run_owned_db_call[**_CallParameters, _CallResult](
     return await asyncio.to_thread(invoke)
 
 
+async def run_owned_db_call_to_end[**_CallParameters, _CallResult](
+    database: object,
+    operation: Callable[_CallParameters, _CallResult],
+    /,
+    *args: _CallParameters.args,
+    **kwargs: _CallParameters.kwargs,
+) -> _CallResult:
+    """``run_owned_db_call`` whose cancelled awaiter waits for the callback.
+
+    A cancelled ``run_owned_db_call`` ends while its callback still runs on the
+    worker thread, so an owner joining the awaiting task could retire the
+    database under it. Here cancellation is re-raised only once the callback
+    has returned (TASK-33620.15.4, TASK-44744). Finite callbacks only.
+    """
+    call = asyncio.ensure_future(
+        run_owned_db_call(database, operation, *args, **kwargs)
+    )
+    try:
+        return await asyncio.shield(call)
+    except asyncio.CancelledError:
+        while not call.done():
+            try:
+                await asyncio.shield(call)
+            except asyncio.CancelledError:
+                continue
+            except Exception:  # noqa: BLE001 - cancellation wins.
+                break
+        if not call.cancelled():
+            call.exception()
+        raise
+
+
 class SQLiteConnectionQuiescenceRegistry:
     """Coordinate an exclusive maintenance window over held SQLite handles.
 

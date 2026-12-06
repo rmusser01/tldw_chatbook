@@ -33,6 +33,7 @@ pytestmark = pytest.mark.bootstrap_profile
         "console-hook-refresh",
         "console-manual-unread-load",
         "console-readiness-publication",
+        "console-fleet-seed",  # TASK-44744
     ],
 )
 async def test_host_drain_retains_finite_presentation_worker(group):

@@ -466,6 +466,115 @@ async def test_dispose_fences_delivery_completion_after_its_await(tmp_path, requ
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_dispose_retires_agent_runs_after_a_cancelled_deliverys_read_ends(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744: disposal cancels a delivery that is inside an AgentRuns read.
+
+    The read is held on its worker thread. It is released 0.1 s after the
+    cancel if the delivery is still waiting for it, else only after
+    AgentRuns retirement has been tried; so a delivery that ends before its
+    read does makes disposal refuse the retirement, every run.
+    """
+    from tldw_chatbook.Chat import console_activity_receipts
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = ConsoleRuntime(app, canvas_enabled_reader=lambda: False)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    runtime._agent_runs_db = runs_db
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = ledger.pending_progress_sources
+
+    def held_read(*args):
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ledger, "pending_progress_sources", held_read)
+    retire = console_activity_receipts.retire_agent_runs_db
+    read_running_at_retire = []
+
+    async def recording_retire(database):
+        read_running_at_retire.append(not returned.is_set())
+        try:
+            return await retire(database)
+        finally:
+            release.set()
+
+    monkeypatch.setattr(
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
+    )
+    _, run_id = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(run_id)))
+    watcher = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        (delivery,) = tuple(wake._delivery_tasks)
+
+        async def release_once_the_cancelled_delivery_waits():
+            assert await _settle(lambda: delivery.cancelling() or delivery.done())
+            await asyncio.sleep(0.1)
+            if not delivery.done():
+                release.set()
+
+        watcher = asyncio.create_task(release_once_the_cancelled_delivery_waits())
+        await runtime.dispose()
+        assert read_running_at_retire == [False]
+        assert delivery.done()
+    finally:
+        release.set()
+        if watcher is not None:
+            await asyncio.gather(watcher, return_exceptions=True)
+        assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744: the seed worker's task outlives its cancel until the read ends."""
+    chacha, _app, runs_db, *_, controller = _controller_rig(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    original_read = runs_db.pending_wake_conversation_ids
+
+    def held_read():
+        with runs_db.connection():
+            entered.set()
+            assert release.wait(10), "the held AgentRuns read was not released"
+        return original_read()
+
+    monkeypatch.setattr(runs_db, "pending_wake_conversation_ids", held_read)
+    seed = asyncio.create_task(controller.fleet_wake._seed_owned_history())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        seed.cancel()
+        assert await _quiet(seed.done, 0.2), "the seed ended while its read ran"
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await seed
+        assert runs_db.close_idle_connections()
+    finally:
+        release.set()
+        await asyncio.gather(seed, return_exceptions=True)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_persona_buddy_wake_tracks_pending_delivery_and_exact_settlement(
     request,
     tmp_path,
