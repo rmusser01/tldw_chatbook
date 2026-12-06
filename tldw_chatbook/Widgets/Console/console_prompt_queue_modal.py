@@ -543,12 +543,14 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         handlers = {
             "console-prompt-queue-edit": self._begin_edit,
-            "console-prompt-queue-save": self._save_edit,
             "console-prompt-queue-up": lambda: self._move_selected(-1),
             "console-prompt-queue-down": lambda: self._move_selected(1),
         }
         handler = handlers.get(button_id)
-        if handler is not None:
+        if button_id == "console-prompt-queue-save":
+            event.stop()
+            await self._save_edit()
+        elif handler is not None:
             event.stop()
             handler()
         elif button_id == "console-prompt-queue-close":
@@ -689,7 +691,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         self.query_one("#console-prompt-queue-save", Button).display = True
         edit.focus()
 
-    def _save_edit(self) -> None:
+    async def _save_edit(self) -> None:
         if self._editing_entry_id is None:
             return
         edit = self.query_one("#console-prompt-queue-edit-input", TextArea)
@@ -703,7 +705,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
                 warning=True,
             )
             return
-        result = self._queue_controller.edit_waiting(
+        result = await self._queue_controller.edit_waiting(
             self.session_id,
             self._editing_entry_id,
             text=edit.text,

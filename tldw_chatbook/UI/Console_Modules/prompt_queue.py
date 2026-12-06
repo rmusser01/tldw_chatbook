@@ -1001,7 +1001,7 @@ class ConsolePromptQueueUIController:
             configuration, runtime.issue_user_proof(session_id)
         )
 
-    def edit_waiting(
+    async def edit_waiting(
         self,
         session_id: str,
         entry_id: str,
@@ -1009,7 +1009,14 @@ class ConsolePromptQueueUIController:
         text: str,
         expected_revision: int,
     ) -> PromptQueueMutationResult:
-        """Edit one waiting entry in the pinned session."""
+        """Edit one waiting entry in the pinned session.
+
+        The configuration is captured through the same path a queued Send uses
+        (``_capture_configuration_for_dispatch``): the managed Console runtime
+        refuses the synchronous capture (TASK-42950). A refused capture comes
+        back as an INVALID result carrying the reason, so the manager keeps the
+        typed text.
+        """
 
         if detail := self._edit_refusal(text):
             return PromptQueueMutationResult(
@@ -1017,12 +1024,22 @@ class ConsolePromptQueueUIController:
                 self.snapshot(session_id),
                 detail=detail,
             )
+        try:
+            configuration = await self._capture_configuration_for_dispatch(session_id)
+        except (RuntimeError, ValueError) as exc:
+            if self._capture_configuration_async is None:
+                raise
+            return PromptQueueMutationResult(
+                QueueMutationStatus.INVALID,
+                self.snapshot(session_id),
+                detail=_preparation_refusal_detail(exc),
+            )
         return self._chat_controller_accessor().edit_queued_prompt(
             session_id,
             entry_id=entry_id,
             text=text,
             expected_revision=expected_revision,
-            configuration=self._capture_user_configuration(session_id),
+            configuration=configuration,
         )
 
     def move_waiting(

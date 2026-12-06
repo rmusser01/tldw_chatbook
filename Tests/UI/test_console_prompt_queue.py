@@ -59,117 +59,6 @@ from Tests.Chat.console_controller_factory import update_app
 pytestmark = pytest.mark.bootstrap_profile
 
 
-# TASK-42680: under the app's managed Console runtime the queue manager's
-# synchronous edit capture refuses with exactly this error (since #3480), so
-# saving an edited waiting prompt fails. Filed as TASK-42950.
-_QUEUE_EDIT_CAPTURE_REFUSAL = "Console preparation source unavailable; Send again."
-
-
-class QueueEditCaptureRefused(Exception):
-    """The known TASK-42950 refusal, and only it, for a strict xfail to expect.
-
-    `RecoveryRequired` subclasses `RuntimeError`, so `raises=RuntimeError`
-    would also swallow a capture-readiness regression. Any other error keeps
-    failing the test.
-    """
-
-
-class _KnownQueueEditCaptureRefusal:
-    """Re-raise only the exact TASK-42950 `RuntimeError`, once armed, as the sentinel.
-
-    Unarmed, it converts nothing: the refusal raised by any step before the
-    edit save still fails the test outright. Arm it just before the save. As
-    the outer context manager of `run_test`, it sees both a refusal raised in
-    the test body and one the app raised, which `run_test` re-raises on exit.
-    """
-
-    def __init__(self, *, armed: bool = False) -> None:
-        self._armed = armed
-
-    def arm(self, app: Any = None) -> None:
-        """Expect the refusal from here on.
-
-        An app error already recorded when this is called happened before the
-        save, so it is left unconverted and still fails the test. Drain the
-        app's queued messages (`await pilot.pause()`) before arming, so work
-        the pre-save steps posted has already run and been recorded.
-
-        Residual: app work that only starts after arming, such as the modal's
-        0.2 s `_poll_snapshot` interval, can still have its refusal converted.
-
-        `app._exception` is read directly: if Textual renames it, this raises
-        rather than silently arming.
-        """
-        self._armed = app is None or app._exception is None
-
-    def __enter__(self) -> _KnownQueueEditCaptureRefusal:
-        return self
-
-    def __exit__(self, kind, error, _traceback) -> bool:
-        if (
-            self._armed
-            and kind is RuntimeError
-            and str(error) == _QUEUE_EDIT_CAPTURE_REFUSAL
-        ):
-            raise QueueEditCaptureRefused(_QUEUE_EDIT_CAPTURE_REFUSAL) from error
-        return False
-
-    async def __aenter__(self) -> _KnownQueueEditCaptureRefusal:
-        return self
-
-    async def __aexit__(self, kind, error, traceback) -> bool:
-        return self.__exit__(kind, error, traceback)
-
-
-_QUEUE_EDIT_SAVE_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=QueueEditCaptureRefused,
-    reason=(
-        "TASK-42950: saving a queue-manager edit under the managed Console "
-        "runtime refuses 'Console preparation source unavailable; Send again.'"
-    ),
-)
-
-
-def test_queue_edit_refusal_sentinel_converts_only_the_armed_exact_refusal() -> None:
-    """The strict xfails above stay honest only while this sentinel is narrow."""
-    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
-
-    refusal = RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
-    with pytest.raises(RuntimeError) as unarmed:
-        with _KnownQueueEditCaptureRefusal():
-            raise refusal
-    assert unarmed.value is refusal
-    with pytest.raises(QueueEditCaptureRefused):
-        with _KnownQueueEditCaptureRefusal(armed=True):
-            raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
-    for other in (
-        RecoveryRequired(_QUEUE_EDIT_CAPTURE_REFUSAL),
-        RuntimeError("console_capture_source_not_ready"),
-    ):
-        with pytest.raises(type(other)) as kept:
-            with _KnownQueueEditCaptureRefusal(armed=True):
-                raise other
-        assert kept.value is other
-    # An app error already pending at arm time happened before the save.
-    late = _KnownQueueEditCaptureRefusal()
-    late.arm(SimpleNamespace(_exception=RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)))
-    with pytest.raises(RuntimeError):
-        with late:
-            raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
-    # `arm` reads Textual's private `App._exception`. Pin it on a real App,
-    # before it runs, so a rename fails here and not as a silent arm.
-    real_app = App()
-    assert real_app._exception is None
-    ready = _KnownQueueEditCaptureRefusal()
-    ready.arm(real_app)
-    with pytest.raises(QueueEditCaptureRefused):
-        with ready:
-            raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
-    with pytest.raises(AttributeError):
-        _KnownQueueEditCaptureRefusal().arm(SimpleNamespace())
-
-
 def _activity(
     session_id: str = "session-a",
     *,
@@ -1270,7 +1159,7 @@ async def test_dispatch_admits_exact_text_behind_accepted_turn() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "admission", ("busy", "race", pytest.param("edit", marks=_QUEUE_EDIT_SAVE_XFAIL))
+    "admission", ("busy", "race", "edit")
 )
 @private_profile_test
 async def test_wired_queue_admission_freezes_view_source_filter(
@@ -1325,16 +1214,12 @@ async def test_wired_queue_admission_freezes_view_source_filter(
             queued = await controller.queue_prompt(
                 session_id, text="original", expected_revision=armed.snapshot.revision
             )
-            # Armed for this one call: the queue_prompt above stays unconverted.
-            # It wraps only this synchronous call, not run_test's exit, so no
-            # app message runs inside it and none can be converted.
-            with _KnownQueueEditCaptureRefusal(armed=True):
-                outcome = console._prompt_queue.edit_waiting(
-                    session_id,
-                    queued.snapshot.entries[0].entry_id,
-                    text="edited",
-                    expected_revision=queued.snapshot.revision,
-                )
+            outcome = await console._prompt_queue.edit_waiting(
+                session_id,
+                queued.snapshot.entries[0].entry_id,
+                text="edited",
+                expected_revision=queued.snapshot.revision,
+            )
             assert outcome.applied
         else:
             outcome = await console._prompt_queue.dispatch(
@@ -1439,7 +1324,7 @@ async def test_wired_queue_rejects_wrong_owner_before_draft_or_queue_mutation(
             lambda *args: committed.append(args),
         )
         if admission == "edit":
-            result = console._prompt_queue.edit_waiting(
+            result = await console._prompt_queue.edit_waiting(
                 session_id,
                 queued.snapshot.entries[0].entry_id,
                 text="replacement",
@@ -1591,7 +1476,8 @@ async def test_finished_chain_boundary_reroutes_to_one_normal_send() -> None:
     assert fake.prompt_queue_registry.snapshot("session-a").total_count == 0
 
 
-def test_manager_edit_refuses_recognized_slash_command_without_mutation() -> None:
+@pytest.mark.asyncio
+async def test_manager_edit_refuses_recognized_slash_command_without_mutation() -> None:
     fake = _FakeChatController(accepted=True)
     snapshot = fake.prompt_queue_registry.snapshot("session-a")
     snapshot = fake.prompt_queue_registry.admit(
@@ -1607,7 +1493,7 @@ def test_manager_edit_refuses_recognized_slash_command_without_mutation() -> Non
         ),
     )
 
-    result = controller.edit_waiting(
+    result = await controller.edit_waiting(
         "session-a",
         entry_id,
         text="/help",
@@ -1619,6 +1505,35 @@ def test_manager_edit_refuses_recognized_slash_command_without_mutation() -> Non
         "session-a",
         entry_id=entry_id,
         expected_revision=snapshot.revision,
+    )
+    assert after.text == "ordinary"
+
+
+@pytest.mark.asyncio
+async def test_edit_waiting_refused_capture_is_a_recoverable_result() -> None:
+    """TASK-42950 AC#2: a refused capture keeps the entry and says why."""
+    fake = _FakeChatController(accepted=True)
+    snapshot = fake.prompt_queue_registry.snapshot("session-a")
+    snapshot = fake.prompt_queue_registry.admit(
+        "session-a", text="ordinary", expected_revision=snapshot.revision
+    ).snapshot
+    entry_id = snapshot.entries[0].entry_id
+    controller = _ui_controller(fake, _calls())
+
+    async def refuse(_session_id, _controller=None):
+        raise RuntimeError("Console preparation source unavailable; Send again.")
+
+    controller._capture_configuration_async = refuse
+
+    result = await controller.edit_waiting(
+        "session-a", entry_id, text="edited", expected_revision=snapshot.revision
+    )
+
+    assert result.status is QueueMutationStatus.INVALID
+    assert result.detail
+    assert "capture_authority" not in result.detail
+    after = fake.prompt_queue_registry.read_waiting_text(
+        "session-a", entry_id=entry_id, expected_revision=snapshot.revision
     )
     assert after.text == "ordinary"
 
@@ -1642,7 +1557,6 @@ async def test_use_current_context_rejects_an_epoch_that_changed_after_review() 
 
 
 @pytest.mark.asyncio
-@_QUEUE_EDIT_SAVE_XFAIL
 @private_profile_test
 async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) -> None:
     """TASK-31701: the one lossy Console navigation is guarded again.
@@ -1652,13 +1566,11 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
     overlays), preserving the modal, the typed text, and focus. Saving
     the edit clears the veto -- navigation is lossless again.
 
-    Only the Save step xfails, on TASK-42950: the sentinel is armed just
-    before it. Any error in the veto steps before Save, that same refusal
-    included, still fails this test outright.
+    Saving goes through the queued-Send capture path (TASK-42950), so it
+    stores the edited text under the managed Console runtime.
     """
     _app, host = _ready_host()
-    refusal = _KnownQueueEditCaptureRefusal()
-    async with refusal, host.run_test(size=(100, 30)) as pilot:
+    async with host.run_test(size=(100, 30)) as pilot:
         console = await _mounted_console(host, pilot)
         controller = console._ensure_console_chat_controller()
         session_id = controller.store.active_session_id
@@ -1704,14 +1616,20 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         )
         assert edit.text == "edited but not yet saved"
 
-        # Saving resolves the veto. TASK-42950: from here on, and only from
-        # here, the known refusal is the expected (xfail) outcome. Drain the
-        # messages the steps above posted (the edit's TextArea.Changed) first,
-        # so a refusal they raise is recorded before arming and still fails.
+        # Saving resolves the veto.
         await pilot.pause()
-        refusal.arm(host)
         await pilot.click("#console-prompt-queue-save")
         await pilot.pause()
+        assert isinstance(host.screen_stack[-1], ConsolePromptQueueModal)
+        stored = controller.prompt_queue_registry.snapshot(session_id)
+        assert (
+            controller.prompt_queue_registry.read_waiting_text(
+                session_id,
+                entry_id=stored.entries[0].entry_id,
+                expected_revision=stored.revision,
+            ).text
+            == "edited but not yet saved"
+        )
         assert console.flush_pending_work() is True, (
             "a saved edit loses nothing; navigation must be allowed again"
         )
