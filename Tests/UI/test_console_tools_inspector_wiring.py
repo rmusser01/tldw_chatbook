@@ -1028,3 +1028,183 @@ def test_resolve_service_inputs_unwraps_local_and_remote_workspace_roots(
     assert remote_only["admitted_roots"] == ("ssh://prod/srv/www",)
     assert remote_only["workspace_banner"] == "SSH: prod-web (ro)"
     assert not remote_only["workspace_banner"].startswith("Local:")
+
+
+@pytest.mark.asyncio
+async def test_resolve_service_inputs_passes_runtime_flags_and_profile_availability(
+    monkeypatch,
+):
+    from tldw_chatbook.Agents import agent_service as agent_service_module
+    from tldw_chatbook.Agents.agent_models import RunBudget
+    from tldw_chatbook.Chat import console_agent_bridge, console_chat_controller
+    from tldw_chatbook.Chat.console_tool_inventory import (
+        ToolLockReason,
+        gather_console_tool_inventory,
+    )
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+    monkeypatch.setattr(
+        console_chat_controller,
+        "capture_run_admitted_workspace_roots",
+        lambda **_k: (),
+    )
+    session_stub = SimpleNamespace(
+        id="sess-runtime",
+        workspace_id="ws-1",
+        ephemeral=False,
+        project_instruction_state=None,
+    )
+
+    # 1. Disabled runtime gates + unavailable Personal Context lock tools accurately
+    monkeypatch.setattr(
+        console_agent_bridge,
+        "console_run_budget",
+        lambda: RunBudget(max_subagents=0),
+    )
+    monkeypatch.setattr(
+        agent_service_module,
+        "build_run_log_request_plan",
+        lambda: SimpleNamespace(requested=False),
+    )
+    absent_profile_app = SimpleNamespace(
+        get_personal_context_service=lambda: SimpleNamespace(
+            status=lambda: SimpleNamespace(runtime_enabled=False, state="absent")
+        )
+    )
+    disabled_inputs = tools_inspector_wiring._resolve_service_inputs(
+        app=absent_profile_app,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=None,
+        ephemeral=False,
+        library_allowed=False,
+        direct_lib=False,
+    )
+    assert disabled_inputs["profile_provider_available"] is False
+    flags_off = disabled_inputs["runtime_flags"]
+    assert flags_off["spawn_subagent"] is False
+    assert flags_off["fork_chat"] is False
+    assert flags_off["search_run_log"] is False
+    assert flags_off["report_to_supervisor"] is False
+    assert flags_off["list_peer_agents"] is False
+
+    snap_off = await gather_console_tool_inventory(
+        app=absent_profile_app,
+        session_id=session_stub.id,
+        tools_config={"full_agent_tools_enabled": True},
+        agent_tools_enabled=True,
+        ephemeral=False,
+        **disabled_inputs,
+    )
+    off_items = {
+        it.canonical_id: it for g in snap_off.groups for it in g.items
+    }
+    assert off_items["runtime:spawn_subagent"].lock_reason is ToolLockReason.CONFIG_GATE_OFF
+    assert off_items["runtime:fork_chat"].lock_reason is ToolLockReason.CONFIG_GATE_OFF
+    assert off_items["runtime:search_run_log"].lock_reason is ToolLockReason.CONFIG_GATE_OFF
+    assert off_items["personal-context:profile_get"].lock_reason is ToolLockReason.CONFIG_GATE_OFF
+
+    # 2. Live ready Personal Context + active runtime gates unlock primary runtime/profile tools
+    monkeypatch.setattr(
+        console_agent_bridge,
+        "console_run_budget",
+        lambda: RunBudget(max_subagents=3),
+    )
+    monkeypatch.setattr(agent_service_module, "setting", lambda _k, _d=None: 2)
+    monkeypatch.setattr(
+        agent_service_module,
+        "build_run_log_request_plan",
+        lambda: SimpleNamespace(requested=True),
+    )
+    ready_profile_app = SimpleNamespace(
+        get_personal_context_service=lambda: SimpleNamespace(
+            status=lambda: SimpleNamespace(runtime_enabled=True, state="ready")
+        )
+    )
+    live_ctrl = SimpleNamespace(
+        worktree_confirmation_enabled=True,
+        set_pending_chat_create=lambda *_a: None,
+        complete_agent_chat_create=lambda *_a: None,
+        set_pending_skill_script=lambda *_a: None,
+        set_pending_skill_install=lambda *_a: None,
+        _library_provider_factory=lambda *_a: None,
+        _agent_bridge=None,
+    )
+    enabled_inputs = tools_inspector_wiring._resolve_service_inputs(
+        app=ready_profile_app,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=SimpleNamespace(),
+        ephemeral=False,
+        library_allowed=True,
+        direct_lib=True,
+        chat_ctrl=live_ctrl,
+    )
+    assert enabled_inputs["profile_provider_available"] is True
+    flags_on = enabled_inputs["runtime_flags"]
+    assert flags_on["spawn_subagent"] is True
+    assert flags_on["wait_agents"] is True
+    assert flags_on["merge_agent_worktree"] is True
+    assert flags_on["fork_chat"] is True
+    assert flags_on["new_chat"] is True
+    assert flags_on["install_skill"] is True
+    assert flags_on["prepare_managed_skill_promotion"] is True
+    assert flags_on["search_run_log"] is True
+    assert flags_on["report_to_supervisor"] is False
+    assert flags_on["list_peer_agents"] is False
+
+    snap_on = await gather_console_tool_inventory(
+        app=ready_profile_app,
+        session_id=session_stub.id,
+        tools_config={"full_agent_tools_enabled": True},
+        agent_tools_enabled=True,
+        ephemeral=False,
+        **enabled_inputs,
+    )
+    on_items = {it.canonical_id: it for g in snap_on.groups for it in g.items}
+    assert on_items["personal-context:profile_get"].lock_reason is None
+    assert on_items["runtime:spawn_subagent"].lock_reason is None
+    assert on_items["runtime:fork_chat"].lock_reason is None
+    assert on_items["runtime:search_run_log"].lock_reason is None
+    assert on_items["runtime:report_to_supervisor"].lock_reason is ToolLockReason.CONFIG_GATE_OFF
+
+
+def test_handle_reset_overrides_requested_ignores_stale_revision_conflict():
+    from tldw_chatbook.Chat.console_tool_overrides import ToolOverrideConflictError
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+    sess = SimpleNamespace(
+        id="s-stale",
+        incarnation_id="inc-1",
+        conversation_binding_revision=0,
+        persisted_conversation_id=None,
+        tool_overrides=ConsoleSessionToolOverrides(
+            read_status=ToolOverrideReadStatus.CORRUPT,
+            revision=2,
+            error_detail="bad",
+        ),
+    )
+
+    def _raise_conflict(*_args, **_kwargs):
+        raise ToolOverrideConflictError("tool_override_session_revision_conflict")
+
+    store_stub = SimpleNamespace(
+        active_session_id="s-stale",
+        sessions=lambda: [sess],
+        reset_tool_overrides=_raise_conflict,
+        set_tool_overrides=_raise_conflict,
+    )
+
+    class _FakeScreen:
+        _console_chat_store = store_stub
+        app_instance = None
+
+        def query(self, *_args):
+            return []
+
+    screen = _FakeScreen()
+    tools_inspector_wiring.handle_reset_overrides_requested(screen)
+    state = screen.__dict__[tools_inspector_wiring._STATE_ATTR]
+    assert state.corrupt_reset_pending == set()

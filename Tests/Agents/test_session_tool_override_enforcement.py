@@ -1117,3 +1117,74 @@ async def test_prospective_hook_context_excludes_disabled_mcp_tools(monkeypatch)
         lifecycle.turn_scope = None
         lifecycle.seal()
         await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_apply_skill_substitution_refuses_disabled_skill_before_legacy_native_substitution(
+    monkeypatch,
+):
+    from dataclasses import replace
+
+    skills = _FakeSkillsService(extra_skills=("doc-gen",))
+    store = persisted_console_store()
+    session = store.ensure_session()
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=object(),
+        provider="openai",
+        model="gpt-4o",
+        skills_service=skills,
+    )
+    legacy_calls: list[object] = []
+
+    async def fake_legacy_sub(messages, turn_ctx, invocation_source=None):
+        legacy_calls.append((messages, invocation_source))
+        return ([{"role": "user", "content": "BYPASSED"}], None, (), ("doc-gen",), "")
+
+    monkeypatch.setattr(controller, "_legacy_native_substitution", fake_legacy_sub)
+    skill_ctx = await skills.get_context(mode="local")
+    base_ctx = _make_turn_context(session.id, disabled_tools=frozenset({"skill:doc-gen"}))
+    turn_context = replace(
+        base_ctx,
+        configuration=replace(base_ctx.configuration, skill_context_maximum=skill_ctx),
+    )
+    msgs = [{"role": "user", "content": "$doc-gen run anyway"}]
+    out, refuse, notes, bindings, block = await controller._apply_skill_substitution(
+        msgs, turn_context
+    )
+    assert out == msgs
+    assert refuse == (
+        "Skill 'doc-gen' is disabled for this chat — "
+        "re-enable it in Inspector → Tools to run it."
+    )
+    assert notes == ()
+    assert bindings == ()
+    assert block == ""
+    assert legacy_calls == []
+
+
+def test_narrow_catalog_and_skills_by_disabled_tools_forwards_preview_canvas():
+    from tldw_chatbook.Agents.tool_catalog import BuiltinToolProvider, SkillToolProvider
+    from tldw_chatbook.Chat.console_tool_override_enforcement import (
+        narrow_catalog_and_skills_by_disabled_tools,
+    )
+
+    reg = ToolCatalogRegistry()
+    reg.register_provider(BuiltinToolProvider())
+    reg.register_provider(
+        SkillToolProvider([{"name": "doc-gen", "description": "d", "user_invocable": True}])
+    )
+    allowed, builtins, locals_out, skills = narrow_catalog_and_skills_by_disabled_tools(
+        reg,
+        ("calculator", "canvas_read", "doc-gen"),
+        ("calculator",),
+        (),
+        frozenset({"doc-gen"}),
+        frozenset({"canvas:canvas_read", "skill:doc-gen"}),
+        canvas_provider=None,
+        preview_canvas_profile_snapshot=SimpleNamespace(),
+    )
+    assert allowed == ("calculator",)
+    assert builtins == ("calculator",)
+    assert locals_out == ()
+    assert skills == frozenset()

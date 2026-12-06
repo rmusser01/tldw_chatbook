@@ -1979,6 +1979,15 @@ def _build_mcp_groups(
     return groups, False
 
 
+def _read_optional_app_service(app: Any | None, getter: Any) -> Any | None:
+    if app is None:
+        return None
+    try:
+        return getter(app)
+    except AttributeError:
+        return None
+
+
 def build_console_tool_inventory(
     *,
     app: Any | None = None,
@@ -2059,13 +2068,13 @@ def build_console_tool_inventory(
         service = (
             unified_mcp_service
             if unified_mcp_service is not None
-            else getattr(app, "unified_mcp_service", None)
+            else _read_optional_app_service(app, lambda a: a.unified_mcp_service)
         )
         captured_mcp = _captured_mcp_sources
     shell_runtime = (
         raw_cli_runtime
         if raw_cli_runtime is not None
-        else getattr(app, "raw_cli_runtime", None)
+        else _read_optional_app_service(app, lambda a: a.raw_cli_runtime)
     )
 
     if full_agent_tools is not None:
@@ -2304,12 +2313,12 @@ async def gather_console_tool_inventory(
     service = (
         unified_mcp_service
         if unified_mcp_service is not None
-        else getattr(app, "unified_mcp_service", None)
+        else _read_optional_app_service(app, lambda a: a.unified_mcp_service)
     )
     skills_svc = (
         skills_scope_service
         if skills_scope_service is not None
-        else getattr(app, "skills_scope_service", None)
+        else _read_optional_app_service(app, lambda a: a.skills_scope_service)
     )
 
     skills_context = kwargs.pop("skills_context", None)

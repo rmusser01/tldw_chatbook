@@ -32,7 +32,28 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Collection, Mapping, Sequence
+import re
 from typing import Any
+
+_CANONICAL_TOOL_ID_MAX_LEN = 256
+_CANONICAL_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._/@:-]+$")
+_ALLOWED_SURFACE_NON_MCP_SOURCES: frozenset[str] = frozenset(
+    {
+        "builtin",
+        "local",
+        "raw_shell",
+        "virtual_cli",
+        "canvas",
+        "library",
+        "library_rag",
+        "personal-context",
+        "plugin_mcp",
+        "profile",
+        "code_review",
+        "archive_recovery",
+        "skill",
+    }
+)
 
 #: THE light surface: the tools plain Console chat offers before the user
 #: turns anything on. The narrowest set that satisfies the ruling's examples
@@ -148,6 +169,39 @@ def light_surface_budget(budget: Any) -> Any:
     return dataclasses.replace(budget, max_subagents=0)
 
 
+def _is_canonical_surface_disabled_key(item: object) -> bool:
+    """Return True when ``item`` is a valid non-runtime canonical disabled key."""
+    if (
+        not isinstance(item, str)
+        or not item
+        or len(item) > _CANONICAL_TOOL_ID_MAX_LEN
+        or item.startswith("runtime:")
+        or any(ch.isspace() or ord(ch) < 32 for ch in item)
+    ):
+        return False
+    if item.startswith("mcp:"):
+        body = item[4:]
+        if "::" not in body:
+            return False
+        server_key, raw_name = body.split("::", 1)
+        return bool(
+            server_key
+            and raw_name
+            and "::" not in raw_name
+            and _CANONICAL_SEGMENT_RE.match(server_key)
+            and _CANONICAL_SEGMENT_RE.match(raw_name)
+        )
+    if "::" in item or ":" not in item:
+        return False
+    source, name = item.split(":", 1)
+    return bool(
+        source in _ALLOWED_SURFACE_NON_MCP_SOURCES
+        and name
+        and ":" not in name
+        and _CANONICAL_SEGMENT_RE.match(name)
+    )
+
+
 def _normalize_disabled_tools(disabled_tools: Collection[str]) -> frozenset[str]:
     """Validate and normalize session-disabled canonical keys, ignoring runtime:*."""
     if isinstance(disabled_tools, (str, bytes)):
@@ -159,7 +213,7 @@ def _normalize_disabled_tools(disabled_tools: Collection[str]) -> frozenset[str]
     return frozenset(
         item
         for item in disabled_tools
-        if isinstance(item, str) and not item.startswith("runtime:")
+        if _is_canonical_surface_disabled_key(item)
     )
 
 
@@ -237,8 +291,6 @@ def light_surface_allowed_tools(
         return tuple(name for name in allowed_tools if name in keep)
 
     def _is_disabled(name: str) -> bool:
-        if name in disabled:
-            return True
         if name in builtin and f"builtin:{name}" in disabled:
             return True
         if (name in local or name == "ask_user") and f"local:{name}" in disabled:
@@ -249,7 +301,7 @@ def light_surface_allowed_tools(
                 return True
             if name == "shell_exec" and "raw_shell:shell_exec" in disabled:
                 return True
-            if f"library:{name}" in disabled or f"mcp:{name}" in disabled:
+            if f"library:{name}" in disabled or f"library_rag:{name}" in disabled:
                 return True
         return False
 

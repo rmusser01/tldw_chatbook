@@ -44,7 +44,9 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_GLOBAL_WORKSPACE_ID,
     ConsoleChatMessage,
     ConsoleMessageRole,
+    ConsoleSessionToolOverrides,
     MessageAttachment,
+    ToolOverrideReadStatus,
 )
 from tldw_chatbook.Chat.console_chat_fork import (
     parse_console_fork_message_metadata,
@@ -67,10 +69,6 @@ from tldw_chatbook.Chat.console_roleplay_metadata import (
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     default_console_session_settings,
-)
-from tldw_chatbook.Chat.console_tool_overrides import (
-    ConsoleSessionToolOverrides,
-    ToolOverrideReadStatus,
 )
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.Chat.provider_usage import ProviderUsage

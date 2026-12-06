@@ -1,240 +1,23 @@
-"""Pure per-session narrow-only Console tool override contracts and codec."""
+"""Pure per-session narrow-only Console tool override helpers and re-exports."""
 
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
-from enum import Enum
-import json
-import re
 
-from tldw_chatbook.Utils.input_validation import StrictJSONError, strict_json_loads
-
-TOOL_OVERRIDES_SCHEMA_VERSION = 1
-MAX_DISABLED_TOOLS = 512
-MAX_TOOL_ID_LENGTH = 256
-NON_TOGGLEABLE_TOOL_IDS: frozenset[str] = frozenset(
-    {"runtime:find_tools", "runtime:load_tools"}
+from tldw_chatbook.Chat.console_chat_models import (
+    MAX_DISABLED_TOOLS as MAX_DISABLED_TOOLS,
+    MAX_TOOL_ID_LENGTH as MAX_TOOL_ID_LENGTH,
+    NON_TOGGLEABLE_TOOL_IDS as NON_TOGGLEABLE_TOOL_IDS,
+    TOOL_OVERRIDES_SCHEMA_VERSION as TOOL_OVERRIDES_SCHEMA_VERSION,
+    ConsoleSessionToolOverrides as ConsoleSessionToolOverrides,
+    ToolOverrideConflictError as ToolOverrideConflictError,
+    ToolOverrideReadStatus as ToolOverrideReadStatus,
+    decode_tool_overrides as decode_tool_overrides,
+    encode_tool_overrides as encode_tool_overrides,
+    is_valid_canonical_tool_id as is_valid_canonical_tool_id,
+    mcp_canonical_tool_id as mcp_canonical_tool_id,
+    split_disabled_tool_ids as split_disabled_tool_ids,
 )
-
-_ALLOWED_NON_MCP_SOURCES: frozenset[str] = frozenset(
-    {
-        "builtin",
-        "local",
-        "raw_shell",
-        "virtual_cli",
-        "canvas",
-        "library",
-        "library_rag",
-        "personal-context",
-        "plugin_mcp",
-        "profile",
-        "code_review",
-        "archive_recovery",
-        "skill",
-        "runtime",
-    }
-)
-_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._/@:-]+$")
-
-
-class ToolOverrideReadStatus(Enum):
-    """Hydration and integrity state of a session's stored tool overrides."""
-
-    ABSENT = "absent"
-    VALID = "valid"
-    UNHYDRATED = "unhydrated"
-    CORRUPT = "corrupt"
-
-
-class ToolOverrideConflictError(RuntimeError):
-    """Raised when a CAS write sees a stale revision or invalid override state."""
-
-
-@dataclass(frozen=True, slots=True)
-class ConsoleSessionToolOverrides:
-    """Immutable per-session narrow-only tool disable overrides."""
-
-    disabled_tools: frozenset[str] = frozenset()
-    revision: int = 0
-    read_status: ToolOverrideReadStatus = ToolOverrideReadStatus.ABSENT
-    error_detail: str | None = None
-
-    @property
-    def blocks_send(self) -> bool:
-        """True when persistence state must fail closed before Send."""
-        return self.read_status in {
-            ToolOverrideReadStatus.UNHYDRATED,
-            ToolOverrideReadStatus.CORRUPT,
-        }
-
-
-def mcp_canonical_tool_id(server_key: str, raw_tool_name: str) -> str:
-    """Build the canonical override key for an MCP hub tool.
-
-    Args:
-        server_key: Canonical MCP server identifier (e.g. ``builtin:tldw_chatbook``).
-        raw_tool_name: Tool name exposed by that server.
-
-    Returns:
-        Canonical override key formatted as ``mcp:<server_key>::<raw_tool_name>``.
-    """
-    return f"mcp:{server_key}::{raw_tool_name}"
-
-
-def is_valid_canonical_tool_id(tool_id: str) -> bool:
-    """Return True when ``tool_id`` is a valid toggleable canonical tool key.
-
-    Args:
-        tool_id: Candidate canonical tool key.
-
-    Returns:
-        True if ``tool_id`` is well-formed and toggleable; False otherwise.
-    """
-    if not isinstance(tool_id, str) or not tool_id or len(tool_id) > MAX_TOOL_ID_LENGTH:
-        return False
-    if tool_id in NON_TOGGLEABLE_TOOL_IDS:
-        return False
-    if any(ch.isspace() or ord(ch) < 32 for ch in tool_id):
-        return False
-    if tool_id.startswith("mcp:"):
-        body = tool_id[4:]
-        if "::" not in body:
-            return False
-        server_key, raw_name = body.split("::", 1)
-        return bool(
-            server_key
-            and raw_name
-            and "::" not in raw_name
-            and _SEGMENT_RE.match(server_key)
-            and _SEGMENT_RE.match(raw_name)
-        )
-    if "::" in tool_id or ":" not in tool_id:
-        return False
-    source, name = tool_id.split(":", 1)
-    return bool(
-        source in _ALLOWED_NON_MCP_SOURCES
-        and name
-        and ":" not in name
-        and _SEGMENT_RE.match(name)
-    )
-
-
-def split_disabled_tool_ids(
-    disabled_tools: Collection[str],
-) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
-    """Partition valid disabled keys into ``(all_ids, mcp_hub_tool_ids, runtime_names)``.
-
-    Args:
-        disabled_tools: Collection of candidate canonical tool keys.
-
-    Returns:
-        Tuple of ``(all_valid_ids, mcp_hub_tool_ids, runtime_tool_names)``.
-    """
-    valid = frozenset(k for k in disabled_tools if is_valid_canonical_tool_id(k))
-    mcp_hub_ids = frozenset(k[4:] for k in valid if k.startswith("mcp:"))
-    runtime_names = frozenset(k[8:] for k in valid if k.startswith("runtime:"))
-    return valid, mcp_hub_ids, runtime_names
-
-
-def encode_tool_overrides(overrides: ConsoleSessionToolOverrides) -> str:
-    """Serialize validated overrides to deterministic JSON.
-
-    Args:
-        overrides: Override snapshot to serialize.
-
-    Returns:
-        Compact deterministic ASCII JSON string.
-
-    Raises:
-        ValueError: If overrides are unhydrated/corrupt, exceed the entry cap,
-            or contain any invalid or non-toggleable tool ID.
-    """
-    if overrides.read_status in {
-        ToolOverrideReadStatus.UNHYDRATED,
-        ToolOverrideReadStatus.CORRUPT,
-    }:
-        raise ValueError("Cannot serialize unhydrated or corrupt tool overrides")
-    disabled = sorted(overrides.disabled_tools)
-    if len(disabled) > MAX_DISABLED_TOOLS:
-        raise ValueError(f"Too many disabled tools (max {MAX_DISABLED_TOOLS})")
-    for item in disabled:
-        if not is_valid_canonical_tool_id(item):
-            raise ValueError(f"Invalid canonical tool id: {item!r}")
-    return json.dumps(
-        {"v": TOOL_OVERRIDES_SCHEMA_VERSION, "disabled": disabled},
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-
-
-def decode_tool_overrides(
-    raw_json: str | None, *, revision: int = 0
-) -> ConsoleSessionToolOverrides:
-    """Strictly parse stored override JSON; malformed payloads fail closed as CORRUPT.
-
-    Args:
-        raw_json: Raw JSON string from persistence, or ``None`` if absent.
-        revision: Storage CAS revision associated with the loaded payload.
-
-    Returns:
-        Parsed :class:`ConsoleSessionToolOverrides`. Never raises on corrupt input;
-        returns ``CORRUPT`` with empty ``disabled_tools`` and ``error_detail`` instead.
-    """
-    if raw_json is None:
-        return ConsoleSessionToolOverrides(
-            disabled_tools=frozenset(),
-            revision=revision,
-            read_status=ToolOverrideReadStatus.ABSENT,
-        )
-    if not isinstance(raw_json, str):
-        return ConsoleSessionToolOverrides(
-            revision=revision,
-            read_status=ToolOverrideReadStatus.CORRUPT,
-            error_detail="Stored tool overrides must be a JSON string.",
-        )
-    try:
-        payload = strict_json_loads(raw_json)
-    except (StrictJSONError, ValueError, TypeError) as exc:
-        return ConsoleSessionToolOverrides(
-            revision=revision,
-            read_status=ToolOverrideReadStatus.CORRUPT,
-            error_detail=f"Invalid tool overrides JSON: {exc}",
-        )
-    if not isinstance(payload, dict) or set(payload.keys()) != {"v", "disabled"}:
-        return ConsoleSessionToolOverrides(
-            revision=revision,
-            read_status=ToolOverrideReadStatus.CORRUPT,
-            error_detail="Unexpected tool overrides JSON structure.",
-        )
-    version = payload.get("v")
-    if type(version) is not int or version != TOOL_OVERRIDES_SCHEMA_VERSION:
-        return ConsoleSessionToolOverrides(
-            revision=revision,
-            read_status=ToolOverrideReadStatus.CORRUPT,
-            error_detail="Unsupported tool overrides schema version.",
-        )
-    disabled_raw = payload.get("disabled")
-    if not isinstance(disabled_raw, list) or len(disabled_raw) > MAX_DISABLED_TOOLS:
-        return ConsoleSessionToolOverrides(
-            revision=revision,
-            read_status=ToolOverrideReadStatus.CORRUPT,
-            error_detail="Invalid disabled tool list.",
-        )
-    seen: set[str] = set()
-    for entry in disabled_raw:
-        if not is_valid_canonical_tool_id(entry) or entry in seen:
-            return ConsoleSessionToolOverrides(
-                revision=revision,
-                read_status=ToolOverrideReadStatus.CORRUPT,
-                error_detail=f"Invalid or duplicate tool override entry: {entry!r}",
-            )
-        seen.add(entry)
-    return ConsoleSessionToolOverrides(
-        disabled_tools=frozenset(seen),
-        revision=revision,
-        read_status=ToolOverrideReadStatus.VALID,
-    )
 
 
 def with_tool_toggled(
@@ -355,3 +138,23 @@ def tool_override_send_refusal_reason(
             "reset tool overrides before sending."
         )
     return None
+
+
+__all__ = [
+    "TOOL_OVERRIDES_SCHEMA_VERSION",
+    "MAX_DISABLED_TOOLS",
+    "MAX_TOOL_ID_LENGTH",
+    "NON_TOGGLEABLE_TOOL_IDS",
+    "ToolOverrideReadStatus",
+    "ToolOverrideConflictError",
+    "ConsoleSessionToolOverrides",
+    "mcp_canonical_tool_id",
+    "is_valid_canonical_tool_id",
+    "split_disabled_tool_ids",
+    "encode_tool_overrides",
+    "decode_tool_overrides",
+    "with_tool_toggled",
+    "with_group_toggled",
+    "reset_tool_overrides",
+    "tool_override_send_refusal_reason",
+]

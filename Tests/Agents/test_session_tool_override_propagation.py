@@ -1596,3 +1596,44 @@ async def test_workflow_planning_propagates_session_disabled_tools_narrow_only(
         h.db.close()
         h.chat.close_connection()
         h.workspace_db.close()
+
+
+def test_plain_chat_surface_rejects_non_canonical_disabled_keys():
+    user_lib = ToolSchema(
+        id="library:notes_search",
+        name="notes_search",
+        description="Search notes",
+        parameters={},
+    )
+    invalid_keys = frozenset(
+        {
+            "calculator",
+            "ask_user",
+            "notes_search",
+            "builtin:calc ulator",
+            "builtin:calculator\n",
+            "builtin:calculator\x00",
+            "mcp:srv",
+            ":calculator",
+            "unknown:calculator",
+            "runtime:spawn_subagent",
+            "builtin:get_current_datetime",
+        }
+    )
+    kept = light_surface_allowed_tools(
+        ("get_current_datetime", "calculator", "ask_user", "notes_search"),
+        builtin_names=("get_current_datetime", "calculator"),
+        local_names=("ask_user",),
+        user_source_names=("notes_search",),
+        disabled_tools=invalid_keys,
+    )
+    assert kept == ("calculator", "ask_user", "notes_search")
+
+    schemas = light_surface_tool_schemas(
+        user_source_schemas=(user_lib,),
+        local_tools_available=True,
+        disabled_tools=invalid_keys,
+    )
+    names = {schema.name for schema in schemas}
+    assert {"calculator", "ask_user", "notes_search"}.issubset(names)
+    assert "get_current_datetime" not in names

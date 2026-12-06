@@ -737,9 +737,7 @@ class CharactersRAGDB:
         db_path_str (str): String representation of the database path for SQLite connection.
     """
 
-    _CURRENT_SCHEMA_VERSION = (
-        87  # Local-only Console session tool override preferences.
-    )
+    _CURRENT_SCHEMA_VERSION = 87  # Local-only Console session tool override preferences.
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
     _DEFAULT_CONVERSATION_STATE = "in-progress"
@@ -8114,24 +8112,8 @@ DELETE FROM keywords
             ) from exc
 
     def _migrate_from_v86_to_v87(self, conn: sqlite3.Connection) -> None:
-        """Install local-only Console session tool override preferences table."""
-        self._require_migration_entry_version(conn, 86, "V86→V87")
-        path = Path(__file__).parent / "migrations" / "chachanotes_tool_overrides.sql"
-        try:
-            with self.transaction() as cursor:
-                self._execute_migration_statements(
-                    cursor, path.read_text(encoding="utf-8"), "V86→V87"
-                )
-                updated = cursor.execute(
-                    "UPDATE db_schema_version SET version=87 WHERE schema_name=? AND version=86",
-                    (self._SCHEMA_NAME,),
-                )
-                if updated.rowcount != 1:
-                    raise SchemaError("V86→V87 version update failed")
-        except (OSError, sqlite3.Error, CharactersRAGDBError, SchemaError) as exc:
-            raise SchemaError(
-                f"Migration V86→V87 failed: {type(exc).__name__}"
-            ) from exc
+        from .console_tool_overrides import apply_tool_overrides_migration
+        apply_tool_overrides_migration(self, conn)
 
     def _migrate_from_v85_to_v86(self, conn: sqlite3.Connection) -> None:
         """Install conversation-owned operational prompt mix-in records."""
@@ -8139,9 +8121,7 @@ DELETE FROM keywords
         path = Path(__file__).parent / "migrations" / "chachanotes_prompt_mixins.sql"
         try:
             with self.transaction() as cursor:
-                self._execute_migration_statements(
-                    cursor, path.read_text(encoding="utf-8"), "V85→V86"
-                )
+                self._execute_migration_statements(cursor, path.read_text(encoding="utf-8"), "V85→V86")
                 updated = cursor.execute(
                     "UPDATE db_schema_version SET version=86 WHERE schema_name=? AND version=85",
                     (self._SCHEMA_NAME,),
@@ -8149,9 +8129,7 @@ DELETE FROM keywords
                 if updated.rowcount != 1:
                     raise SchemaError("V85→V86 version update failed")
         except (OSError, sqlite3.Error, CharactersRAGDBError, SchemaError) as exc:
-            raise SchemaError(
-                f"Migration V85→V86 failed: {type(exc).__name__}"
-            ) from exc
+            raise SchemaError(f"Migration V85→V86 failed: {type(exc).__name__}") from exc
 
     def _migrate_from_v84_to_v85(self, conn: sqlite3.Connection) -> None:
         """Add local archive chronology while retaining shared sync events."""

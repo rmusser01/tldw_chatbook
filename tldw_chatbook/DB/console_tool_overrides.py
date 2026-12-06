@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import sqlite3
 
-from tldw_chatbook.Chat.console_tool_overrides import (
+from tldw_chatbook.Chat.console_chat_models import (
     ConsoleSessionToolOverrides,
     ToolOverrideConflictError,
     ToolOverrideReadStatus,
@@ -129,3 +130,24 @@ def copy_tool_overrides_for_fork(
         expected_revision=0,
         value=source,
     )
+
+
+def apply_tool_overrides_migration(db, conn: sqlite3.Connection) -> None:
+    """Install local-only Console session tool override preferences table (V86->V87)."""
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDBError, SchemaError
+
+    db._require_migration_entry_version(conn, 86, "V86→V87")
+    path = Path(__file__).parent / "migrations" / "chachanotes_tool_overrides.sql"
+    try:
+        with db.transaction() as cursor:
+            db._execute_migration_statements(
+                cursor, path.read_text(encoding="utf-8"), "V86→V87"
+            )
+            updated = cursor.execute(
+                "UPDATE db_schema_version SET version=87 WHERE schema_name=? AND version=86",
+                (db._SCHEMA_NAME,),
+            )
+            if updated.rowcount != 1:
+                raise SchemaError("V86→V87 version update failed")
+    except (OSError, sqlite3.Error, CharactersRAGDBError, SchemaError) as exc:
+        raise SchemaError(f"Migration V86→V87 failed: {type(exc).__name__}") from exc

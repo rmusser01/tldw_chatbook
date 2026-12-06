@@ -22,6 +22,13 @@ from textual.css.query import NoMatches, QueryError
 from textual.dom import NoScreen
 
 from ...Agents.agent_models import TERMINAL_RUN_STATUSES
+from ...Chat.console_chat_models import (
+    MAX_DISABLED_TOOLS,
+    ConsoleSessionToolOverrides,
+    ToolOverrideConflictError,
+    ToolOverrideReadStatus,
+    is_valid_canonical_tool_id,
+)
 from ...Chat.console_library_policy import ConsoleAssistantLibraryAccess
 from ...Chat.console_rail_state import CONSOLE_TOOLS_DISCLOSURE_ID
 from ...Chat.console_tool_inventory import (
@@ -31,8 +38,6 @@ from ...Chat.console_tool_inventory import (
     gather_console_tool_inventory,
 )
 from ...Chat.console_tool_overrides import (
-    ConsoleSessionToolOverrides,
-    ToolOverrideReadStatus,
     reset_tool_overrides as build_reset_tool_overrides,
     with_group_toggled,
     with_tool_toggled,
@@ -615,6 +620,216 @@ def _extract_admitted_workspace_roots(
     return tuple(admitted_roots), any_write, workspace_banner
 
 
+def _resolve_profile_provider_available(app: Any | None, ephemeral: bool) -> bool:
+    """Resolve whether Personal Context tools are ready for this session."""
+    if ephemeral or app is None:
+        return False
+    try:
+        getter = app.get_personal_context_service
+    except AttributeError:
+        return False
+    if not callable(getter):
+        return False
+    try:
+        service = getter()
+    except Exception:  # noqa: BLE001 -- fail closed when bootstrap fails
+        return False
+    if service is None:
+        return False
+    status_fn = getattr(service, "status", None)
+    if callable(status_fn):
+        try:
+            st = status_fn()
+        except Exception:  # noqa: BLE001 -- fail closed on unreadable status
+            return False
+        runtime_enabled = getattr(st, "runtime_enabled", None)
+        if runtime_enabled is not None:
+            return bool(runtime_enabled)
+        return str(getattr(st, "state", "") or "").lower() == "ready"
+    return True
+
+
+def _capture_runtime_surface_hints(
+    screen: Any, *, app: Any | None, chat_ctrl: Any | None
+) -> dict[str, Any]:
+    """Capture UI-owned confirm-surface availability on the UI loop."""
+    skill_mod = getattr(screen, "_skill", None)
+    if chat_ctrl is not None:
+        return {
+            "chat_ctrl": chat_ctrl,
+            "bridge": getattr(chat_ctrl, "_agent_bridge", None),
+            "worktree_surface_ok": bool(
+                getattr(chat_ctrl, "worktree_confirmation_enabled", False) is True
+            ),
+            "chat_create_ok": bool(
+                getattr(chat_ctrl, "set_pending_chat_create", None) is not None
+                and getattr(chat_ctrl, "complete_agent_chat_create", None) is not None
+            ),
+            "skill_script_surface_ok": bool(
+                app is not None
+                and getattr(chat_ctrl, "set_pending_skill_script", None) is not None
+            ),
+            "skill_install_surface_ok": bool(
+                app is not None
+                and getattr(chat_ctrl, "set_pending_skill_install", None) is not None
+            ),
+            "library_factory_ok": (
+                getattr(chat_ctrl, "_library_provider_factory", None) is not None
+            ),
+        }
+    return {
+        "chat_ctrl": None,
+        "bridge": getattr(screen, "_console_agent_bridge", None),
+        "worktree_surface_ok": bool(
+            app is not None
+            and callable(getattr(screen, "_set_console_pending_worktree_merge", None))
+        ),
+        "chat_create_ok": bool(
+            callable(getattr(skill_mod, "_set_console_pending_chat_create", None))
+            and callable(getattr(screen, "_complete_agent_chat_create", None))
+        ),
+        "skill_script_surface_ok": bool(
+            app is not None
+            and callable(getattr(skill_mod, "_set_console_pending_skill_script", None))
+        ),
+        "skill_install_surface_ok": bool(
+            app is not None
+            and callable(getattr(skill_mod, "_set_console_pending_skill_install", None))
+        ),
+        "library_factory_ok": True,
+    }
+
+
+def _resolve_runtime_flags(
+    *,
+    session_copy: Any,
+    app: Any | None,
+    skills_svc: Any | None,
+    library_allowed: bool,
+    direct_lib: bool,
+    chat_ctrl: Any | None = None,
+    bridge: Any | None = None,
+    worktree_surface_ok: bool = False,
+    chat_create_ok: bool = False,
+    skill_script_surface_ok: bool = False,
+    skill_install_surface_ok: bool = False,
+    library_factory_ok: bool = True,
+) -> dict[str, bool]:
+    """Resolve live session runtime feature flags keyed by runtime schema.name."""
+    from ...Agents.agent_models import (
+        CHECK_AGENTS_TOOL_NAME,
+        DISCARD_AGENT_WORKTREE_TOOL_NAME,
+        FORK_CHAT_TOOL_NAME,
+        INSTALL_SKILL_TOOL_NAME,
+        LIST_PEER_AGENTS_TOOL_NAME,
+        MERGE_AGENT_WORKTREE_TOOL_NAME,
+        NEW_CHAT_TOOL_NAME,
+        PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
+        READ_AGENT_MESSAGES_TOOL_NAME,
+        REPORT_TO_SUPERVISOR_TOOL_NAME,
+        RUN_LOG_SLICE_TOOL_NAME,
+        RUN_LOG_STATS_TOOL_NAME,
+        RUN_SKILL_SCRIPT_TOOL_NAME,
+        SEARCH_RUN_LOG_TOOL_NAME,
+        SEND_TO_AGENT_TOOL_NAME,
+        SEND_TO_PEER_TOOL_NAME,
+        SKILL_FILE_TOOL_NAME,
+        SPAWN_TOOL_NAME,
+        WAIT_AGENTS_TOOL_NAME,
+    )
+    from ...Agents import agent_service as agent_service_module
+    from ...Chat import console_agent_bridge
+    from ...Skills_Interop.skill_script_runner import sandbox_supported
+
+    budget = console_agent_bridge.console_run_budget()
+    spawn_enabled = budget.max_subagents > 0
+    max_live = agent_service_module.coerce_max_live_subagents(
+        agent_service_module.setting(
+            agent_service_module.MAX_LIVE_SUBAGENTS_KEY,
+            agent_service_module.DEFAULT_MAX_LIVE_SUBAGENTS,
+        )
+    )
+    fleet_max_live = max_live if spawn_enabled else 1
+    fleet_active = fleet_max_live > 1
+
+    if chat_ctrl is not None:
+        if bridge is None:
+            bridge = getattr(chat_ctrl, "_agent_bridge", None)
+        worktree_surface_ok = bool(
+            getattr(chat_ctrl, "worktree_confirmation_enabled", False) is True
+        )
+        chat_create_ok = bool(
+            getattr(chat_ctrl, "set_pending_chat_create", None) is not None
+            and getattr(chat_ctrl, "complete_agent_chat_create", None) is not None
+        )
+        skill_script_surface_ok = bool(
+            app is not None
+            and getattr(chat_ctrl, "set_pending_skill_script", None) is not None
+        )
+        skill_install_surface_ok = bool(
+            app is not None
+            and getattr(chat_ctrl, "set_pending_skill_install", None) is not None
+        )
+        library_factory_ok = (
+            getattr(chat_ctrl, "_library_provider_factory", None) is not None
+        )
+
+    progress_inbox_fn = getattr(bridge, "_session_progress_inbox", None)
+    session_id = getattr(session_copy, "id", None)
+    progress_inbox_exists = bool(
+        callable(progress_inbox_fn)
+        and session_id is not None
+        and progress_inbox_fn(session_id) is not None
+    )
+    progress_available = bool(fleet_active or progress_inbox_exists)
+    worktree_ok = bool(fleet_active and worktree_surface_ok)
+
+    skills_present = skills_svc is not None
+    ephemeral = bool(getattr(session_copy, "ephemeral", False))
+    try:
+        script_sandbox_ok = bool(sandbox_supported())
+    except Exception:  # noqa: BLE001
+        script_sandbox_ok = False
+    try:
+        run_log_active = bool(
+            agent_service_module.build_run_log_request_plan().requested
+        )
+    except Exception:  # noqa: BLE001
+        run_log_active = False
+
+    managed_skill_promo_ok = bool(
+        skills_present
+        and not ephemeral
+        and library_allowed
+        and direct_lib
+        and library_factory_ok
+    )
+
+    return {
+        SPAWN_TOOL_NAME: spawn_enabled,
+        WAIT_AGENTS_TOOL_NAME: fleet_active,
+        CHECK_AGENTS_TOOL_NAME: fleet_active,
+        SEND_TO_AGENT_TOOL_NAME: fleet_active,
+        MERGE_AGENT_WORKTREE_TOOL_NAME: worktree_ok,
+        DISCARD_AGENT_WORKTREE_TOOL_NAME: worktree_ok,
+        READ_AGENT_MESSAGES_TOOL_NAME: progress_available,
+        REPORT_TO_SUPERVISOR_TOOL_NAME: False,
+        LIST_PEER_AGENTS_TOOL_NAME: False,
+        SEND_TO_PEER_TOOL_NAME: False,
+        SKILL_FILE_TOOL_NAME: skills_present,
+        INSTALL_SKILL_TOOL_NAME: bool(skills_present and skill_install_surface_ok),
+        PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME: managed_skill_promo_ok,
+        RUN_SKILL_SCRIPT_TOOL_NAME: bool(
+            skills_present and script_sandbox_ok and skill_script_surface_ok
+        ),
+        FORK_CHAT_TOOL_NAME: chat_create_ok,
+        NEW_CHAT_TOOL_NAME: chat_create_ok,
+        SEARCH_RUN_LOG_TOOL_NAME: run_log_active,
+        RUN_LOG_STATS_TOOL_NAME: run_log_active,
+        RUN_LOG_SLICE_TOOL_NAME: run_log_active,
+    }
+
+
 def _resolve_service_inputs(
     *,
     app: Any | None,
@@ -622,6 +837,16 @@ def _resolve_service_inputs(
     registry: Any | None,
     persona_svc: Any | None,
     skills_svc: Any | None,
+    ephemeral: bool | None = None,
+    library_allowed: bool = True,
+    direct_lib: bool = True,
+    chat_ctrl: Any | None = None,
+    bridge: Any | None = None,
+    worktree_surface_ok: bool = False,
+    chat_create_ok: bool = False,
+    skill_script_surface_ok: bool = False,
+    skill_install_surface_ok: bool = False,
+    library_factory_ok: bool = True,
 ) -> dict[str, Any]:
     """Resolve DB/service-backed tool inventory inputs cleanly off the UI loop."""
     from ...Chat.console_chat_controller import (
@@ -673,6 +898,28 @@ def _resolve_service_inputs(
     )
 
     owned_plugins = _owned_plugin_profile_ids(skills_svc, workspace_id)
+    effective_ephemeral = (
+        bool(getattr(session_copy, "ephemeral", False))
+        if ephemeral is None
+        else bool(ephemeral)
+    )
+    runtime_flags = _resolve_runtime_flags(
+        session_copy=session_copy,
+        app=app,
+        skills_svc=skills_svc,
+        library_allowed=library_allowed,
+        direct_lib=direct_lib,
+        chat_ctrl=chat_ctrl,
+        bridge=bridge,
+        worktree_surface_ok=worktree_surface_ok,
+        chat_create_ok=chat_create_ok,
+        skill_script_surface_ok=skill_script_surface_ok,
+        skill_install_surface_ok=skill_install_surface_ok,
+        library_factory_ok=library_factory_ok,
+    )
+    profile_provider_available = _resolve_profile_provider_available(
+        app, effective_ephemeral
+    )
     return {
         "profile_id": profile_id,
         "persona_policy_rules": persona_rules,
@@ -680,6 +927,8 @@ def _resolve_service_inputs(
         "any_write_binding": any_write,
         "workspace_banner": workspace_banner,
         "owned_plugin_profile_ids": owned_plugins,
+        "runtime_flags": runtime_flags,
+        "profile_provider_available": profile_provider_available,
     }
 
 
@@ -780,6 +1029,9 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
         skills_svc = _read_skills_service(app)
         chat_ctrl = getattr(screen, "_console_chat_controller", None)
         prep_reads = getattr(chat_ctrl, "_preparation_reads", None)
+        runtime_surface_hints = _capture_runtime_surface_hints(
+            screen, app=app, chat_ctrl=chat_ctrl
+        )
 
         def _require_current() -> None:
             if not _is_active_console_screen(screen):
@@ -803,6 +1055,10 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                         registry=registry,
                         persona_svc=persona_svc,
                         skills_svc=skills_svc,
+                        ephemeral=ephemeral,
+                        library_allowed=library_allowed,
+                        direct_lib=direct_lib,
+                        **runtime_surface_hints,
                     ),
                     creator=creator,
                     session_id=session_copy.id,
@@ -1116,17 +1372,25 @@ def handle_reset_overrides_requested(screen: Any) -> None:
     ensure_tools_controller(screen)
     state: _ScreenToolsState = screen.__dict__[_STATE_ATTR]
     ident = _session_identity(session)
-    if ident is not None:
-        state.corrupt_reset_pending.add(ident)
 
     reset_fn = getattr(store, "reset_tool_overrides", None)
-    if callable(reset_fn):
-        next_overrides = reset_fn(session.id, expected_revision=current.revision)
-    else:
-        next_overrides = build_reset_tool_overrides(current)
-        store.set_tool_overrides(
-            session.id, next_overrides, expected_revision=current.revision
+    try:
+        if callable(reset_fn):
+            next_overrides = reset_fn(session.id, expected_revision=current.revision)
+        else:
+            next_overrides = build_reset_tool_overrides(current)
+            store.set_tool_overrides(
+                session.id, next_overrides, expected_revision=current.revision
+            )
+    except (ToolOverrideConflictError, ValueError, TypeError) as exc:
+        logger.debug(
+            "Skipped stale or invalid Console tool override reset (exception_type={})",
+            type(exc).__name__,
         )
+        return
+
+    if ident is not None:
+        state.corrupt_reset_pending.add(ident)
 
     if CORRUPT_OVERRIDES_WARNING in state.controller.snapshot.warnings:
         state.controller.snapshot = dataclasses.replace(
@@ -1330,3 +1594,97 @@ def sync_from_screen_state(screen: Any) -> None:
     if is_tools_section_visible(screen) and not ctrl.has_landed and ctrl._gather_token == 0:
         _sync_section_from_controller(screen, state)
         ctrl.request_refresh(reason="section_visible")
+
+
+def restore_tool_overrides_state(raw_overrides: object) -> ConsoleSessionToolOverrides:
+    """Strictly deserialize serialized session tool overrides (fail closed)."""
+    if raw_overrides is None:
+        return ConsoleSessionToolOverrides()
+    if not isinstance(raw_overrides, dict):
+        return ConsoleSessionToolOverrides(
+            read_status=ToolOverrideReadStatus.CORRUPT,
+            error_detail="Serialized tool overrides must be a mapping.",
+        )
+    raw_status = raw_overrides.get("read_status")
+    raw_revision = raw_overrides.get("revision", 0)
+    raw_disabled = raw_overrides.get("disabled_tools", [])
+    raw_error = raw_overrides.get("error_detail")
+    if (
+        type(raw_revision) is not int
+        or raw_revision < 0
+        or raw_error is not None
+        and not isinstance(raw_error, str)
+    ):
+        return ConsoleSessionToolOverrides(
+            read_status=ToolOverrideReadStatus.CORRUPT,
+            error_detail="Serialized tool override revision is invalid.",
+        )
+    try:
+        status = ToolOverrideReadStatus(raw_status)
+    except ValueError:
+        return ConsoleSessionToolOverrides(
+            read_status=ToolOverrideReadStatus.CORRUPT,
+            error_detail="Serialized tool override read_status is invalid.",
+        )
+    if status in {ToolOverrideReadStatus.UNHYDRATED, ToolOverrideReadStatus.CORRUPT}:
+        return ConsoleSessionToolOverrides(
+            read_status=status,
+            revision=raw_revision,
+            error_detail=raw_error,
+        )
+    if not isinstance(raw_disabled, list) or len(raw_disabled) > MAX_DISABLED_TOOLS:
+        return ConsoleSessionToolOverrides(
+            read_status=ToolOverrideReadStatus.CORRUPT,
+            error_detail="Serialized disabled tool list is invalid.",
+        )
+    if status is ToolOverrideReadStatus.ABSENT and raw_disabled:
+        return ConsoleSessionToolOverrides(
+            read_status=ToolOverrideReadStatus.CORRUPT,
+            error_detail="Absent serialized tool overrides cannot disable tools.",
+        )
+    seen: set[str] = set()
+    for entry in raw_disabled:
+        if not is_valid_canonical_tool_id(entry) or entry in seen:
+            return ConsoleSessionToolOverrides(
+                read_status=ToolOverrideReadStatus.CORRUPT,
+                error_detail=f"Invalid serialized tool override entry: {entry!r}",
+            )
+        seen.add(entry)
+    return ConsoleSessionToolOverrides(
+        disabled_tools=frozenset(seen),
+        revision=raw_revision,
+        read_status=status,
+        error_detail=raw_error,
+    )
+
+
+def serialize_tool_overrides_state(session: Any) -> dict[str, Any]:
+    """Serialize session tool overrides and durable revision for screen state."""
+    overrides = session.tool_overrides
+    payload: dict[str, Any] = {
+        "disabled_tools": sorted(overrides.disabled_tools),
+        "revision": overrides.revision,
+        "read_status": overrides.read_status.value,
+    }
+    if overrides.error_detail is not None:
+        payload["error_detail"] = overrides.error_detail
+    return {
+        "tool_overrides": payload,
+        "tool_overrides_durable_revision": session.tool_overrides_durable_revision,
+    }
+
+
+def restore_tool_overrides_kwargs(raw_session: Mapping[str, Any]) -> dict[str, Any]:
+    """Deserialize serialized tool override fields into ``ConsoleChatSession`` kwargs."""
+    restored = restore_tool_overrides_state(raw_session.get("tool_overrides"))
+    raw_durable = raw_session.get("tool_overrides_durable_revision", 0)
+    return {
+        "tool_overrides": restored,
+        "tool_overrides_durable_revision": (
+            raw_durable
+            if type(raw_durable) is int
+            and raw_durable >= 0
+            and not restored.blocks_send
+            else 0
+        ),
+    }

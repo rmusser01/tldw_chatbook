@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
+from .console_chat_models import ConsoleSessionToolOverrides
 from .console_prompt_mixins import MixinPreferences
-from .console_tool_overrides import ConsoleSessionToolOverrides
 
 if TYPE_CHECKING:
     from .attachment_core import PendingAttachment

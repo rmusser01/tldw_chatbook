@@ -18,7 +18,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     ConsoleMessageStatus,
     CONSOLE_FORK_TITLE_MAX_LENGTH as CONSOLE_FORK_TITLE_MAX_LENGTH,
+    ConsoleSessionToolOverrides,
+    ToolOverrideReadStatus,
     GenerationVariantMeta,
+    is_valid_canonical_tool_id,
     validate_console_fork_title,
     MessageAttachment,
 )
@@ -57,11 +60,6 @@ from tldw_chatbook.Event_Handlers.Chat_Events.chat_image_events import (
 from tldw_chatbook.Utils.input_validation import escape_markup
 
 from tldw_chatbook.Chat.console_prompt_mixins import MixinForkState
-from tldw_chatbook.Chat.console_tool_overrides import (
-    ConsoleSessionToolOverrides,
-    ToolOverrideReadStatus,
-    is_valid_canonical_tool_id,
-)
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_trace_repository import TraceForkBoundary

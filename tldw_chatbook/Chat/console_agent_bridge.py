@@ -4765,6 +4765,7 @@ def build_console_first_request_plan(
         allowed_tools, builtin_names, local_names, skill_names = narrow_catalog_and_skills_by_disabled_tools(
             registry, allowed_tools, builtin_names, local_names,
             skill_names, session_disabled_tools, mcp_provider=mcp_provider or registry,
+            canvas_provider=canvas_provider, preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
         )
     user_source_names: tuple[str, ...] = ()
     pre_user_source_names: tuple[str, ...] = ()

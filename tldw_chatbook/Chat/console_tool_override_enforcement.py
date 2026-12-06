@@ -298,6 +298,8 @@ def narrow_catalog_and_skills_by_disabled_tools(
     session_disabled_tools: Collection[str],
     *,
     mcp_provider: Any | None = None,
+    canvas_provider: Any | None = None,
+    preview_canvas_profile_snapshot: Any | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], frozenset[str]]:
     """Narrow pre-built catalog outputs plus resolved ``skill_names``."""
     allowed_tools, builtin_names, local_names, valid_disabled, _ = (
@@ -308,6 +310,8 @@ def narrow_catalog_and_skills_by_disabled_tools(
             local_names,
             session_disabled_tools,
             mcp_provider=mcp_provider,
+            canvas_provider=canvas_provider,
+            preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
         )
     )
     filtered_skills = frozenset(
@@ -412,4 +416,17 @@ async def preflight_disabled_skill_refusal(
     for mention in find_embedded_mentions(source_content, names):
         if (refusal := disabled_skill_refusal(mention.name, disabled_skills)) is not None:
             return refusal
+    return None
+
+
+def session_tool_override_refusal(store: Any, session_id: str) -> str | None:
+    """Return actionable Send refusal copy when session tool overrides block."""
+    session = next((item for item in store.sessions() if item.id == session_id), None)
+    if session is not None and session.tool_overrides.blocks_send:
+        from .console_tool_overrides import tool_override_send_refusal_reason
+
+        return (
+            tool_override_send_refusal_reason(session.tool_overrides)
+            or "Tool overrides are unavailable before sending."
+        )
     return None
