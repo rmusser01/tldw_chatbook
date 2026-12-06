@@ -1566,7 +1566,11 @@ class ChatbookImporter:
 
                     # Create conversation
                     source_character = conv_data.get("character_id")
-                    character_id = character_id_map.get(str(source_character))
+                    character_id = (
+                        character_id_map.get(str(source_character))
+                        if source_character is not None
+                        else None
+                    )
                     if source_character is not None and character_id is None:
                         status.add_warning(
                             f"Conversation {conv_id} imported without its character "

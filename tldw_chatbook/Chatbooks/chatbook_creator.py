@@ -1640,7 +1640,10 @@ class ChatbookCreator:
             "spec_version": "2.0",
             "data": portable_v2_card_data(character),
         }
-        if portrait := character.get("image"):
+        if (
+            isinstance(portrait := character.get("image"), (bytes, bytearray, memoryview))
+            and portrait
+        ):
             record["image"] = base64.b64encode(portrait).decode("ascii")
             record["image_encoding"] = "base64"
         filename = f"character_{character_id}.json"

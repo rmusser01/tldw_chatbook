@@ -49,8 +49,6 @@ except ImportError:  # pragma: no cover - defusedxml is a core dependency
     )
 
 
-
-
 _OPML_SOURCE_TYPES = EXECUTABLE_SOURCE_TYPES | {"site", "forum"}
 
 
