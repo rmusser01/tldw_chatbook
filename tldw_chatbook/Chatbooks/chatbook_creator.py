@@ -9,6 +9,7 @@ Handles the creation and packaging of chatbooks from database content.
 """
 
 from tldw_chatbook.Backup_Recovery.local_content_lifetime import call as content_call
+from tldw_chatbook.Backup_Recovery.local_content_lifetime import operation as content_operation
 from tldw_chatbook.Backup_Recovery.local_content_lifetime import own_database
 
 import hashlib
@@ -99,8 +100,6 @@ def _coerce_media_timestamp(value: Any) -> Optional[datetime]:
 
 def _content_sources(values):
     owner = values["self"]
-    if "db_paths" in values:
-        return (get_user_data_dir() / "temp" / "chatbooks",)
     return (
         *owner.db_paths.values(),
         owner.temp_dir,
@@ -191,7 +190,7 @@ _COLLECTED_CONTENT_TYPES = frozenset(
 class ChatbookCreator:
     """Service for creating chatbooks from database content."""
 
-    @content_call(_content_sources)
+    @content_call(lambda values: ())
     def __init__(self, db_paths: Dict[str, str]):
         """
         Initialize the chatbook creator.
@@ -201,43 +200,29 @@ class ChatbookCreator:
         """
         logger.info(f"ChatbookCreator.__init__: Initializing with db_paths={db_paths}")
         self.db_paths = db_paths
-        configured_temp_dir: Optional[Path] = None
         try:
             configured_temp_dir = get_user_data_dir() / "temp" / "chatbooks"
             logger.info(
                 "ChatbookCreator.__init__: Creating temp directory at "
                 f"{configured_temp_dir}"
             )
-            self.temp_dir = secure_private_directory(
-                configured_temp_dir,
-                create=True,
-                application_owned=True,
-            ).lexical_path
+            with content_operation((configured_temp_dir,)):
+                self.temp_dir = secure_private_directory(
+                    configured_temp_dir,
+                    create=True,
+                    application_owned=True,
+                ).lexical_path
         except OSError as exc:
-            # `.resolve()`, not the raw mkdtemp path: on macOS the system
-            # temp root is /var/folders/..., and /var is a symlink to
-            # /private/var. `secure_private_directory` refuses to traverse a
-            # symlinked component (by design -- that is the guard against a
-            # swapped path mid-walk) and `lexical_path` normalises without
-            # resolving, so the raw path raises
-            # `PrivatePathError: link_or_non_regular`. That error subclasses
-            # OSError and is raised *inside* this handler, so it escaped the
-            # constructor instead of falling back: on macOS, every export
-            # that reached this branch died here. Matches the same
-            # `Path(tempfile.gettempdir()).resolve(...)` treatment in
-            # Web_Scraping/cookie_scraping/cookie_cloner.py.
-            fallback_root = Path(
-                tempfile.mkdtemp(prefix="tldw_chatbook-chatbooks-")
-            ).resolve()
-            logger.warning(
-                f"ChatbookCreator.__init__: Failed to create configured temp directory "
-                f"{configured_temp_dir}: {exc}. Falling back to {fallback_root}"
-            )
-            self.temp_dir = secure_private_directory(
-                fallback_root,
-                create=False,
-                application_owned=True,
-            ).lexical_path
+            # The system temp root may be aliased (e.g. /var on macOS).
+            # Resolve its parent while retaining the created leaf for validation.
+            with content_operation((Path(tempfile.gettempdir()).resolve(),)):
+                created = Path(tempfile.mkdtemp(prefix="tldw_chatbook-chatbooks-"))
+                fallback_root = created.parent.resolve() / created.name
+                with content_operation((fallback_root,)):
+                    self.temp_dir = secure_private_directory(
+                        fallback_root, create=False, application_owned=True
+                    ).lexical_path
+            logger.warning(f"Configured Chatbook temporary directory unavailable ({type(exc).__name__}); using private temporary storage.")
         self.missing_dependencies: Set[int] = set()
         self.auto_included_characters: Set[int] = set()
         self._selected_characters: Set[str] = (
