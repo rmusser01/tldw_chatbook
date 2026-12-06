@@ -800,44 +800,57 @@ def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
     Only the captured child is signalled. Returns True once it is reaped; a
     child that is not stays owned by the caller, which asks again later.
     """
+    primary: BaseException | None = None
     try:
-        if child.poll() is None:
-            if orderly:
-                try:
-                    _round_trip(
-                        child,
-                        encode_frame({"version": 1, "operation": "close"}),
-                        "close",
-                        OperationDeadline(time.monotonic() + 1.0),
-                    )
-                except (
-                    _HelperGone,
-                    HelperUnavailableError,
-                    HelperProtocolError,
-                    HelperTimeoutError,
-                ):
-                    pass
-            # End-of-file ends a helper that is waiting for its next frame.
+        if child.poll() is None and orderly:
             try:
-                child.stdin.close()
-            except OSError:
+                _round_trip(
+                    child,
+                    encode_frame({"version": 1, "operation": "close"}),
+                    "close",
+                    OperationDeadline(time.monotonic() + 1.0),
+                )
+            except (
+                _HelperGone,
+                HelperUnavailableError,
+                HelperProtocolError,
+                HelperTimeoutError,
+            ):
                 pass
-            try:
-                child.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                child.terminate()
+    except BaseException as exc:
+        primary = exc
+    finally:
+        try:
+            if child.poll() is None:
+                # End-of-file ends a helper that is waiting for its next frame.
+                if child.stdin is not None:
+                    try:
+                        child.stdin.close()
+                    except OSError:
+                        pass
                 try:
                     child.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait(timeout=1.0)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    for stream in (child.stdin, child.stdout):
-        try:
-            stream.close()
-        except OSError:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
             pass
+        except BaseException as exc:
+            if primary is None:
+                primary = exc
+        for stream in (child.stdin, child.stdout):
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except OSError:
+                pass
+    if primary is not None:
+        raise primary
     try:
         return child.poll() is not None
     except OSError:
@@ -910,8 +923,16 @@ class SharedPrepareHelper:
 
     def retire_unusable(self) -> None:
         """Close a helper left from before sharing stopped being allowed."""
-        if self._child is not None or self._unreaped:
+        if self._child is not None:
             self.retire()
+        elif self._unreaped and os.getpid() == self._pid:
+            if self._lock.acquire(blocking=False):
+                try:
+                    self._unreaped = [
+                        held for held in self._unreaped if held.poll() is None
+                    ]
+                finally:
+                    self._lock.release()
 
     def prepare(
         self, request: PrepareRequest, *, deadline: OperationDeadline
@@ -942,7 +963,9 @@ class SharedPrepareHelper:
             "preserve_source_mode": request.preserve_source_mode,
         }
         try:
-            encode_frame(payload)  # refuse a request that cannot be sent
+            # Include the widest sequence value so adding SEQUENCE_FIELD below
+            # cannot cross MAX_BODY_BYTES and drop a healthy helper.
+            encode_frame({**payload, SEQUENCE_FIELD: MAX_SEQUENCE})
         except ProtocolError:
             raise HelperProtocolError() from None
         budget = deadline.bounded(5.0)
@@ -950,17 +973,24 @@ class SharedPrepareHelper:
             raise HelperTimeoutError()
         try:
             if not self.usable():
-                # A local pause began while this call waited: nothing is
-                # started or asked during it (``retire`` closes what is left).
+                # A local pause began while this call waited: retire any live
+                # helper owned by this process and fall back to a one-shot one.
+                if os.getpid() == self._pid and self._child is not None:
+                    self._drop(self._child)
                 return None
             child = self._current(budget)
             if child is None:
                 return None
+            budget.remaining(5.0)
             self._sequence = sequence = self._sequence % MAX_SEQUENCE + 1
+            try:
+                frame = encode_frame({**payload, SEQUENCE_FIELD: sequence})
+            except ProtocolError:
+                raise HelperProtocolError() from None
             try:
                 response = _round_trip(
                     child,
-                    encode_frame({**payload, SEQUENCE_FIELD: sequence}),
+                    frame,
                     "prepare",
                     budget,
                 )
@@ -973,8 +1003,10 @@ class SharedPrepareHelper:
             except BaseException:
                 self._drop(child)
                 raise
-            if response["status"] != "ok":
-                self._drop(child)  # it ends itself after any refusal
+            if response["status"] != "ok" or (
+                os.getpid() == self._pid and not self.usable()
+            ):
+                self._drop(child)  # it ends itself after any refusal or pause
             else:
                 self._last_used = time.monotonic()
             return response
@@ -991,6 +1023,8 @@ class SharedPrepareHelper:
             self._drop(child)
             child = None
         if child is not None:
+            if not self._pause_hook:
+                self._install_hooks()
             return child
         # A look only: a child that would not die is signalled again by
         # ``retire``, not on every connect's budget.
@@ -1001,6 +1035,7 @@ class SharedPrepareHelper:
 
     def _start(self, budget: OperationDeadline) -> subprocess.Popen | None:
         """Launch the fixed helper and mark it shared with its first frame."""
+        budget.remaining(5.0)
         self._install_hooks()
         child = None
         try:
@@ -1053,15 +1088,25 @@ class SharedPrepareHelper:
             self._child = None
         if backoff:
             self._not_before = time.monotonic() + _SHARED_BACKOFF_SECONDS
-        if not _settle(child, orderly=False):
-            self._unreaped.append(child)
+        settled = False
+        try:
+            settled = _settle(child, orderly=False)
+        finally:
+            if not settled and child not in self._unreaped:
+                try:
+                    alive = child.poll() is None
+                except OSError:
+                    alive = True
+                if alive:
+                    self._unreaped.append(child)
 
     def _install_hooks(self) -> None:
         """Register what closes the helper: interpreter exit and a local pause.
 
-        Called with the lock held before every start. The pause hook waits for
-        ``storage_admission`` to be loaded and is tried again by the next
-        start; until then ``usable`` still sees a pause and stops sharing.
+        Called with the lock held before every start (and on reuse if the
+        pause hook was not yet registered). The pause hook waits for
+        ``storage_admission`` to be loaded; until then ``usable`` still sees a
+        pause and stops sharing.
         """
         if not self._exit_hook:
             import atexit
@@ -1086,11 +1131,29 @@ class SharedPrepareHelper:
             return False
         try:
             child, self._child = self._child, None
-            if child is not None and not _settle(child, orderly=True):
-                self._unreaped.append(child)
-            self._unreaped = [
-                held for held in self._unreaped if not _settle(held, orderly=False)
-            ]
+            if child is not None:
+                settled = False
+                try:
+                    settled = _settle(child, orderly=True)
+                finally:
+                    if not settled and child not in self._unreaped:
+                        try:
+                            alive = child.poll() is None
+                        except OSError:
+                            alive = True
+                        if alive:
+                            self._unreaped.append(child)
+            remaining = list(self._unreaped)
+            self._unreaped = []
+            for index, held in enumerate(remaining):
+                settled = False
+                try:
+                    settled = _settle(held, orderly=False)
+                except BaseException:
+                    self._unreaped.extend(remaining[index:])
+                    raise
+                if not settled:
+                    self._unreaped.append(held)
             return not self._unreaped
         finally:
             self._lock.release()
@@ -1111,6 +1174,8 @@ class SharedPrepareHelper:
             if child is None:
                 continue
             for stream in (child.stdin, child.stdout):
+                if stream is None:
+                    continue
                 try:
                     stream.close()
                 except OSError:
