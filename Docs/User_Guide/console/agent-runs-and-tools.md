@@ -122,7 +122,12 @@ step after it fails (refreshing the app's settings, or recording that the
 check ran); the next launch or server start finishes the check without
 changing the file again.
 
-The Chatbook app runs the check in the background once it is open.
+The Chatbook app runs the check in the background once it is open. A
+Console message you send while the check is still running waits for it,
+usually well under a second, then goes out with the tools the check chose.
+If the check has not finished after 20 seconds, the message is not sent and
+the Console says "Agent tools are still being set up. Your draft was kept;
+send again in a moment."
 `tldw-serve` runs it as it starts, before it accepts connections, so a
 profile you use only from the mobile companion is checked before its next
 phone send. A new profile first used from the phone is recorded before any

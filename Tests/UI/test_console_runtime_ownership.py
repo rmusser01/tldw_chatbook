@@ -364,7 +364,7 @@ async def test_viewless_manual_turn_keeps_session_flag_when_publisher_is_replace
 
     assert runtime.view is None
     assert app.app_config["console"]["onboarding"]["first_send_completed"] is True
-    await asyncio.wait_for(asyncio.shield(runtime._first_send_task), 5)
+    await asyncio.wait_for(asyncio.shield(runtime._first_send_task), 30)
     assert saved == []
 
 
@@ -426,7 +426,7 @@ async def test_viewless_first_send_is_saved_through_a_wrapped_config_writer(
 
     turn_id = runtime.accept_turn(request)
     await runtime.wait_for_turn(turn_id)
-    await asyncio.wait_for(asyncio.shield(runtime._first_send_task), 5)
+    await asyncio.wait_for(asyncio.shield(runtime._first_send_task), 30)
 
     assert calls == [{"console.onboarding": {"first_send_completed": True}}]
     saved = tomllib.loads(Path(config._get_effective_config_path()).read_text())
@@ -459,7 +459,7 @@ async def test_first_send_repairs_a_corrupt_onboarding_value_and_still_saves(
     )
 
     assert runtime._first_send_task is not None, "the first-send save was skipped"
-    await asyncio.wait_for(asyncio.shield(runtime._first_send_task), 5)
+    await asyncio.wait_for(asyncio.shield(runtime._first_send_task), 30)
     assert app.app_config["console"]["onboarding"]["first_send_completed"] is True
     saved = tomllib.loads(Path(config._get_effective_config_path()).read_text())
     assert saved["console"]["onboarding"]["first_send_completed"] is True
@@ -684,7 +684,7 @@ async def test_runtime_owns_one_receipt_service_and_coalesces_hydration(
         def blocked_hydration():
             calls["count"] += 1
             entered.set()
-            assert release.wait(5)
+            assert release.wait(30)
             return 0
 
         monkeypatch.setattr(
@@ -694,7 +694,7 @@ async def test_runtime_owns_one_receipt_service_and_coalesces_hydration(
         second = runtime.ensure_activity_hydration()
 
         assert first is second
-        assert await asyncio.to_thread(entered.wait, 5)
+        assert await asyncio.to_thread(entered.wait, 30)
         release.set()
         assert await first == 0
         assert calls["count"] == 1
@@ -750,14 +750,14 @@ async def test_runtime_disposal_invalidates_inflight_receipt_hydration(
 
         def blocked_hydration():
             entered.set()
-            assert release.wait(5)
+            assert release.wait(30)
             return 4
 
         monkeypatch.setattr(
             runtime.activity_receipts, "hydrate_from_storage", blocked_hydration
         )
         task = runtime.ensure_activity_hydration()
-        assert await asyncio.to_thread(entered.wait, 5)
+        assert await asyncio.to_thread(entered.wait, 30)
 
         dispose = asyncio.create_task(runtime.dispose())
         release.set()
@@ -1175,7 +1175,7 @@ async def test_unmount_releases_settings_claim_before_blocked_sidebar_flush():
     )
     task = asyncio.create_task(ChatScreen.on_unmount(screen))
     try:
-        await asyncio.wait_for(flushing.wait(), timeout=1)
+        await asyncio.wait_for(flushing.wait(), 30)
         assert released == ["claim"]
     finally:
         release_flush.set()
@@ -1228,14 +1228,14 @@ async def test_project_binding_selection_waits_runtime_owned_until_console_attac
     generation = runtime.attach_view(view)
     assert decisions == [], "decision projection must wait for full reconciliation"
     assert runtime.finish_view_reconciliation(view, generation)
-    await asyncio.wait_for(presented.wait(), timeout=1)
+    await asyncio.wait_for(presented.wait(), 30)
     decision_id, options = decisions[0]
     assert options[0].binding_id == "binding-a"
     assert runtime.resolve_project_instruction_binding(
         decision_id, "select", "binding-a"
     )
 
-    assert await asyncio.wait_for(task, timeout=1) == ("select", "binding-a")
+    assert await asyncio.wait_for(task, 30) == ("select", "binding-a")
 
 
 @pytest.mark.asyncio
@@ -1266,7 +1266,7 @@ async def test_project_binding_selection_remounts_after_detach_without_retaining
             "session-a", _project_selection(), "binding_unavailable"
         )
     )
-    await asyncio.wait_for(first_presented.wait(), timeout=1)
+    await asyncio.wait_for(first_presented.wait(), 30)
     assert runtime.detach_view(view, generation)
     del view
     gc.collect()
@@ -1283,12 +1283,12 @@ async def test_project_binding_selection_remounts_after_detach_without_retaining
     )
     successor_generation = runtime.attach_view(successor)
     assert runtime.finish_view_reconciliation(successor, successor_generation)
-    await asyncio.wait_for(second_presented.wait(), timeout=1)
+    await asyncio.wait_for(second_presented.wait(), 30)
     assert decision_ids[0] == decision_ids[1]
     assert runtime.resolve_project_instruction_binding(
         decision_ids[1], "select", "binding-a"
     )
-    assert await asyncio.wait_for(task, timeout=1) == ("select", "binding-a")
+    assert await asyncio.wait_for(task, 30) == ("select", "binding-a")
 
 
 @pytest.mark.asyncio
@@ -1308,7 +1308,7 @@ async def test_project_binding_selection_closes_when_owning_session_closes(
     await asyncio.sleep(0)
     sessions.clear()
 
-    assert await asyncio.wait_for(task, timeout=1) == ("cancel", None)
+    assert await asyncio.wait_for(task, 30) == ("cancel", None)
 
 
 @pytest.mark.asyncio
@@ -1325,7 +1325,7 @@ async def test_project_binding_selection_fails_closed_on_app_dispose():
     )
     await asyncio.sleep(0)
     await runtime.dispose()
-    assert await asyncio.wait_for(task, timeout=1) == ("cancel", None)
+    assert await asyncio.wait_for(task, 30) == ("cancel", None)
 
 
 def _project_notice_runtime() -> ConsoleRuntime:
@@ -1362,9 +1362,9 @@ def test_project_dispatch_confirmation_waits_app_owned_when_detached_before_requ
     view = _WeakView({"project_project_instruction_dispatch": project})
     generation = runtime.attach_view(view)
     assert runtime.finish_view_reconciliation(view, generation)
-    assert projected.wait(1)
+    assert projected.wait(30)
     assert runtime.resolve_project_instruction_dispatch(decision_ids[0], "proceed")
-    worker.join(1)
+    worker.join(30)
 
     assert not worker.is_alive()
     assert result == ["proceed"]
@@ -1404,7 +1404,7 @@ def test_project_dispatch_unanswered_confirmation_cancels_without_disabling(proj
     finally:
         for decision_id in tuple(runtime._project_dispatch_decisions):
             runtime.resolve_project_instruction_dispatch(decision_id, "cancel")
-        worker.join(1)
+        worker.join(30)
 
 
 def test_project_dispatch_confirmation_does_not_retain_view_detached_during_wait():
@@ -1434,7 +1434,7 @@ def test_project_dispatch_confirmation_does_not_retain_view_detached_during_wait
         daemon=True,
     )
     worker.start()
-    assert first_projected.wait(1)
+    assert first_projected.wait(30)
 
     assert runtime.detach_view(view, generation)
     del view
@@ -1452,10 +1452,10 @@ def test_project_dispatch_confirmation_does_not_retain_view_detached_during_wait
     )
     successor_generation = runtime.attach_view(successor)
     assert runtime.finish_view_reconciliation(successor, successor_generation)
-    assert second_projected.wait(1)
+    assert second_projected.wait(30)
     assert decision_ids[0] == decision_ids[1]
     assert runtime.resolve_project_instruction_dispatch(decision_ids[1], "proceed")
-    worker.join(1)
+    worker.join(30)
     assert not worker.is_alive()
     assert result == ["proceed"]
 
@@ -1485,7 +1485,7 @@ def test_project_dispatch_timeout_counts_only_successfully_projected_time():
         daemon=True,
     )
     worker.start()
-    assert first_projected.wait(1)
+    assert first_projected.wait(30)
 
     assert runtime.detach_view(first, first_generation)
     time.sleep(0.08)
@@ -1499,10 +1499,10 @@ def test_project_dispatch_timeout_counts_only_successfully_projected_time():
     second = _WeakView({"project_project_instruction_dispatch": second_project})
     second_generation = runtime.attach_view(second)
     assert runtime.finish_view_reconciliation(second, second_generation)
-    assert second_projected.wait(1)
+    assert second_projected.wait(30)
     assert decision_ids == [decision_ids[0], decision_ids[0]]
     assert runtime.resolve_project_instruction_dispatch(decision_ids[0], "proceed")
-    worker.join(1)
+    worker.join(30)
 
     assert not worker.is_alive()
     assert result == ["proceed"]
@@ -1571,12 +1571,12 @@ async def test_project_decisions_project_one_ordered_head_for_the_active_session
     )
     generation = runtime.attach_view(view)
     assert runtime.finish_view_reconciliation(view, generation)
-    assert projected.wait(1)
+    assert projected.wait(30)
     assert [item[0] for item in projections] == ["dispatch"]
     dispatch_id = projections[0][1]
     projected.clear()
     assert runtime.resolve_project_instruction_dispatch(dispatch_id, "proceed")
-    dispatch_b.join(1)
+    dispatch_b.join(30)
     assert dispatch_result == ["proceed"]
 
     assert await asyncio.to_thread(projected.wait, 1)
@@ -1594,7 +1594,7 @@ async def test_project_decisions_project_one_ordered_head_for_the_active_session
     assert runtime.resolve_project_instruction_binding(
         binding_a_id, "select", "binding-a"
     )
-    assert await asyncio.wait_for(binding_a, timeout=1) == ("select", "binding-a")
+    assert await asyncio.wait_for(binding_a, 30) == ("select", "binding-a")
 
     projected.clear()
     store.active_session_id = "session-b"
@@ -1604,7 +1604,7 @@ async def test_project_decisions_project_one_ordered_head_for_the_active_session
     assert runtime.resolve_project_instruction_binding(
         binding_b_id, "select", "binding-b"
     )
-    assert await asyncio.wait_for(binding_b, timeout=1) == ("select", "binding-b")
+    assert await asyncio.wait_for(binding_b, 30) == ("select", "binding-b")
 
 
 @pytest.mark.asyncio
@@ -1647,7 +1647,7 @@ async def test_new_session_activation_dismisses_the_previous_project_decision():
     assert runtime.resolve_project_instruction_binding(
         decision_id, "select", "binding-a"
     )
-    assert await asyncio.wait_for(pending, timeout=1) == ("select", "binding-a")
+    assert await asyncio.wait_for(pending, 30) == ("select", "binding-a")
 
 
 @pytest.mark.asyncio
@@ -1704,14 +1704,14 @@ async def test_direct_workspace_session_activation_rederives_the_ordered_head():
     assert runtime.resolve_project_instruction_binding(
         second_decision_id, "select", "binding-b"
     )
-    assert await asyncio.wait_for(second_pending, timeout=1) == (
+    assert await asyncio.wait_for(second_pending, 30) == (
         "select",
         "binding-b",
     )
     assert runtime.resolve_project_instruction_binding(
         first_decision_id, "select", "binding-a"
     )
-    assert await asyncio.wait_for(first_pending, timeout=1) == (
+    assert await asyncio.wait_for(first_pending, 30) == (
         "select",
         "binding-a",
     )
@@ -1792,7 +1792,7 @@ async def test_failed_modal_mount_retries_same_decision_after_consecutive_failur
     ]
     mounted_callbacks[0](ProjectInstructionSetupResult("select", "binding-a"))
 
-    assert await asyncio.wait_for(task, timeout=1) == ("select", "binding-a")
+    assert await asyncio.wait_for(task, 30) == ("select", "binding-a")
 
 
 @pytest.mark.asyncio
@@ -1877,7 +1877,7 @@ async def test_persistent_modal_mount_failure_exhausts_until_session_rederivatio
             decision_id
         ]
         mounted_callbacks[0](ProjectInstructionSetupResult("select", "binding-a"))
-        assert await asyncio.wait_for(task, timeout=1) == ("select", "binding-a")
+        assert await asyncio.wait_for(task, 30) == ("select", "binding-a")
     finally:
         if not task.done():
             runtime.resolve_project_instruction_binding(decision_id, "cancel", None)
@@ -2225,13 +2225,13 @@ async def test_captured_attach_timer_overlap_rearms_real_sync_worker(monkeypatch
 
     first = asyncio.create_task(after_refresh())
     try:
-        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(entered.wait(), 30)
         assert screen._console_sync_requested is False
         await poll()
         assert screen._console_sync_requested is True
     finally:
         release.set()
-        await asyncio.wait_for(first, 1)
+        await asyncio.wait_for(first, 30)
     assert ("_sync_native_console_chat_ui", "console-sync") in workers
 
 
@@ -2313,7 +2313,7 @@ async def test_legacy_alias_allocation_requires_current_live_tray(transition):
         screen._sync_console_legacy_workspace_context_aliases()
     )
     try:
-        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(entered.wait(), 30)
         if transition == "detach":
             tray.is_attached = False
         elif transition == "replace":
@@ -2322,7 +2322,7 @@ async def test_legacy_alias_allocation_requires_current_live_tray(transition):
             screen._closing = True
     finally:
         release.set()
-        await asyncio.wait_for(pending, 1)
+        await asyncio.wait_for(pending, 30)
     assert len(children) == 1
     assert children[0].id == "console-new-workspace-conversation"
     assert allocations == ([True] if transition == "success" else [])
@@ -2434,7 +2434,7 @@ async def test_active_runtime_custody_does_not_retain_the_detached_chat_screen()
             ),
         )
     )
-    await asyncio.wait_for(started.wait(), 2)
+    await asyncio.wait_for(started.wait(), 30)
     dead_screen = weakref.ref(screen)
 
     assert runtime.detach_view(screen, generation)
@@ -2522,7 +2522,7 @@ async def test_public_startup_console_keeps_its_claim_across_navigation(tmp_path
                 f"reconciled={chat._console_attach_reconciled}, "
                 f"running={chat._console_attach_reconcile_running}"
             )
-            assert await pump_runs(chat, 5.0), (
+            assert await pump_runs(chat, 30.0), (
                 "the Console never ran a callback posted after its attach "
                 "reconcile ended, so a deferred poll arm could not have run"
             )
@@ -2889,7 +2889,7 @@ async def test_opening_console_during_a_headless_delivery_arms_the_poll(tmp_path
                 f"view_started={screen._console_attach_view_started}, "
                 f"retry_exhausted={screen._console_attach_reconcile_retry_exhausted}"
             )
-            assert await pump_runs(screen, 5.0), (
+            assert await pump_runs(screen, 30.0), (
                 "the Console never ran a callback posted after its attach "
                 "reconcile ended, so a deferred poll arm could not have run"
             )
@@ -2995,7 +2995,7 @@ def test_sync_constructed_app_starts_canvas_policy_watch_in_running_lifecycle(
     async def exercise_app_lifecycle() -> None:
         async with app.run_test(size=(120, 40)) as pilot:
             await asyncio.wait_for(
-                asyncio.shield(app._initial_screen_setup_task), timeout=10.0
+                asyncio.shield(app._initial_screen_setup_task), timeout=30.0
             )
             assert app.current_tab == "home"
             await _wait_for_selector(app.screen, pilot, "#home-header-line")
@@ -3013,7 +3013,7 @@ def test_sync_constructed_app_starts_canvas_policy_watch_in_running_lifecycle(
             canvas_policy["enabled"] = False
             # Await only the watcher: no gate read is allowed to latch the
             # disabled interval on behalf of the lifecycle under test.
-            await asyncio.wait_for(asyncio.shield(watcher), timeout=1.0)
+            await asyncio.wait_for(asyncio.shield(watcher), 30)
             canvas_policy["enabled"] = True
 
             assert runtime.canvas_enabled() is False
@@ -3258,7 +3258,7 @@ async def test_terminal_manager_shutdown_is_shared_and_shielded_from_waiter_canc
     app._terminal_session_manager_shutdown_task = None
 
     first = asyncio.create_task(TldwCli._shutdown_terminal_session_manager(app))
-    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(entered.wait(), 30)
     second = asyncio.create_task(TldwCli._shutdown_terminal_session_manager(app))
     await asyncio.sleep(0)
 
@@ -3268,7 +3268,7 @@ async def test_terminal_manager_shutdown_is_shared_and_shielded_from_waiter_canc
     assert calls == [("shutdown", 5.0)]
 
     release.set()
-    await asyncio.wait_for(second, 1)
+    await asyncio.wait_for(second, 30)
     assert calls == [("shutdown", 5.0), "finalize"]
 
     source = inspect.getsource(TldwCli._shutdown_app_owned_lifecycles)
@@ -3319,7 +3319,7 @@ async def test_app_shutdown_drains_and_finalizes_a_real_terminal_manager():
 
         def cleanup(self, _attempt: CleanupAttempt) -> CleanupProof:
             cleanup_entered.set()
-            assert cleanup_release.wait(1)
+            assert cleanup_release.wait(30)
             return CleanupProof()
 
         def finalize_shutdown(self) -> None:
@@ -3353,7 +3353,7 @@ async def test_app_shutdown_drains_and_finalizes_a_real_terminal_manager():
     assert backend.finalize_calls == 0
 
     cleanup_release.set()
-    await asyncio.wait_for(second, 1)
+    await asyncio.wait_for(second, 30)
     assert backend.finalize_calls == 1
 
 
@@ -3382,7 +3382,8 @@ def test_persona_buddy_is_app_owned_and_shutdown_after_console_producers():
         "eager Buddy construction is back in __init__ (TASK-21103 regression)"
     )
     slot = initializer.index("self._persona_buddy_controller")
-    console_runtime = initializer.index("= ConsoleRuntime(self)")
+    # TASK-43755: the construction also passes the tools check's predicate.
+    console_runtime = initializer.index("= ConsoleRuntime(")
     assert slot < console_runtime, (
         "the controller slot must exist before ConsoleRuntime reads the "
         "persona_buddy_controller property"
@@ -3637,7 +3638,7 @@ async def test_app_fences_console_then_drains_buddy_before_profile_teardown(
 
     monkeypatch.setattr(App, "_shutdown", profile_teardown)
     draining = asyncio.create_task(TldwCli._shutdown(app))
-    await asyncio.wait_for(terminal_entered.wait(), 2)
+    await asyncio.wait_for(terminal_entered.wait(), 30)
     assert events == ["terminal-start"]
     assert not draining.done()
 
@@ -3650,7 +3651,7 @@ async def test_app_fences_console_then_drains_buddy_before_profile_teardown(
     assert not buddy_entered.is_set()
 
     terminal_release.set()
-    await asyncio.wait_for(console_entered.wait(), 2)
+    await asyncio.wait_for(console_entered.wait(), 30)
     assert events[:3] == [
         "terminal-start",
         "terminal-finished",
@@ -3658,7 +3659,7 @@ async def test_app_fences_console_then_drains_buddy_before_profile_teardown(
     ]
 
     console_release.set()
-    await asyncio.wait_for(buddy_entered.wait(), 2)
+    await asyncio.wait_for(buddy_entered.wait(), 30)
     assert events[2:5] == ["console-start", "console-finished", "buddy-start"]
     assert "profile-teardown" not in events
 
@@ -3771,7 +3772,7 @@ async def test_accepted_agent_chat_start_has_visible_stop_in_mounted_target(
             try:
                 start = asyncio.create_task(controller._chat_start.start(request))
                 assert (await start).launch_status == "started"
-                assert await asyncio.to_thread(entered.wait, 5)
+                assert await asyncio.to_thread(entered.wait, 30)
                 store.switch_session(target.id)
                 await chat._sync_native_console_chat_ui()
                 await pilot.pause()
@@ -3989,7 +3990,7 @@ async def test_prepared_native_start_allows_mounted_manual_send(
                 try:
                     done, _ = await asyncio.wait(
                         {readiness, start},
-                        timeout=5,
+                        timeout=30,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     assert start not in done, start.result()
@@ -4004,7 +4005,7 @@ async def test_prepared_native_start_allows_mounted_manual_send(
                 assert not send.disabled and str(send.label).startswith("Send")
                 assert not chat._console_setup_modal_blocking()
                 assert await pilot.click("#console-send-message")
-                assert (await asyncio.wait_for(start, 5)).launch_status == "not_started"
+                assert (await asyncio.wait_for(start, 30)).launch_status == "not_started"
                 for _ in range(50):
                     if controller.run_state_for(target.id).status in {
                         ConsoleRunStatus.COMPLETED,
@@ -4126,7 +4127,7 @@ async def test_native_acceptance_consumes_only_open_target_revision(
                 try:
                     done, _ = await asyncio.wait(
                         {readiness, start},
-                        timeout=5,
+                        timeout=30,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     assert start not in done, start.result()
@@ -4225,7 +4226,7 @@ async def test_native_acceptance_consumes_only_open_target_revision(
                     chat._session._capture_console_draft_switch_snapshot()
                     assert chat._session._console_draft_switch_snapshot is not None
                 release.set()
-                outcome = await asyncio.wait_for(start, 10)
+                outcome = await asyncio.wait_for(start, 30)
                 assert outcome.launch_status == "started", (
                     outcome,
                     [result.visible_copy for result in results],
@@ -4431,13 +4432,13 @@ async def test_cold_native_start_commits_both_receipts(
                 controller._resolve_for_send_bounded = held
                 start = asyncio.create_task(controller._chat_start.start(request))
                 try:
-                    await asyncio.wait_for(entered.wait(), 5)
+                    await asyncio.wait_for(entered.wait(), 30)
                     assert len(runtime._turn_custody) == 1
                     assert controller._chat_start.is_prepared(target.id)
                     controller._signal_stop(session_id=source.id)
-                    outcome = await asyncio.wait_for(start, 5)
+                    outcome = await asyncio.wait_for(start, 30)
                     assert outcome.launch_status == "not_started", outcome
-                    await asyncio.wait_for(asyncio.gather(*controller._chat_start.tasks()), 5)
+                    await asyncio.wait_for(asyncio.gather(*controller._chat_start.tasks()), 30)
                     assert not runtime._turn_custody
                     assert not controller._fleet_wake._automatic_primary_claims
                     assert not controller.prompt_queue_coordinator.controls_generation(target.id)

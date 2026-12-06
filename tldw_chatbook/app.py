@@ -189,6 +189,7 @@ from tldw_chatbook.TTS.profile_types import ProfileRepositoryState
 from tldw_chatbook.Utils.app_shutdown import register_running_app
 from tldw_chatbook.Utils.boot_worker_policy import (
     BOOT_WORKER_KEY_BY_IDENTITY,
+    FULL_AGENT_TOOLS_UPGRADE_KEY,
     MAX_CONCURRENT_STAGGERED_BOOT_WORKERS,
     STAGGERED_BOOT_WORKER_KEYS,
     StaggeredBootWorkerGate,
@@ -1228,7 +1229,9 @@ class TldwCli(
         # (`leave_console_runtime`); the runtime itself is destroyed once,
         # here, at exit (`_shutdown_console_runtime`).
         self.console_needs_attention = False
-        self.console_runtime: ConsoleRuntime | None = ConsoleRuntime(self)
+        self.console_runtime: ConsoleRuntime | None = ConsoleRuntime(
+            self, tools_check_pending=self._full_agent_tools_check_pending
+        )
         # The disposed runtime after quit, so late access cannot rebuild it.
         self.retired_console_runtime: ConsoleRuntime | None = None
         self._console_runtime_shutdown_task: asyncio.Task[None] | None = None
@@ -1539,6 +1542,7 @@ class TldwCli(
 
         self._ui_ready = False  # Track if UI is fully composed
         self._initial_screen_pushed = False
+        self._post_mount_failed = False  # set when the no-splash setup raised
         self._shutting_down = False  # Track if app is shutting down
         self._quit_in_progress = False
 
@@ -4376,6 +4380,8 @@ class TldwCli(
             await self._push_initial_screen()
             await self._post_mount_setup()
         except Exception as e:
+            # The app keeps running with no boot gate: end the pre-ready hold.
+            self._post_mount_failed = True
             logger.opt(exception=True).error(f"No-splash post-mount setup failed: {e}")
 
     async def _post_mount_setup(self) -> None:
@@ -4777,6 +4783,22 @@ class TldwCli(
             )
             return None
         return starter()
+
+    def _full_agent_tools_check_pending(self) -> bool:
+        """Whether the one-time Full agent tools check can still write (TASK-43755)."""
+        gate = self._boot_worker_gate
+        if gate is None:
+            # First paint to ``_ui_ready``: the Console is up but the gate
+            # (and so the check) does not exist yet. A send pressed now
+            # would still be in flight when the check writes, so it holds
+            # too; ``_ui_ready`` and the gate follow with no await between.
+            return (
+                getattr(self, "_initial_screen_pushed", False) is True
+                and not getattr(self, "_ui_ready", True)
+                and not getattr(self, "_shutting_down", False)
+                and not getattr(self, "_post_mount_failed", False)
+            )
+        return gate.holds(FULL_AGENT_TOOLS_UPGRADE_KEY)
 
     def _start_staggered_boot_workers(self) -> None:
         """Open the admission gate for the post-readiness boot fleet.

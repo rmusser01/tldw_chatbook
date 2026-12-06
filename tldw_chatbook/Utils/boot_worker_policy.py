@@ -33,10 +33,9 @@ Two tiers:
     ``unblocks``.
 
     The exception is ``full_agent_tools_upgrade`` (TASK-34100.5.3.2), which
-    has a soft waiter: until it lands, plain chat on an upgraded profile that
-    uses agent features is offered the light tool set. Delaying it is still
-    safe, because the light set is the safe default (a send made meanwhile
-    gets fewer tools, never a broken answer), and it fails closed. It is
+    has a waiter: a Console send planned before it lands waits for it
+    (TASK-43755, bounded by its ``SEND_HOLD_SECONDS``), so delaying it delays
+    those sends, and it fails closed to the light tool set. It is
     second: ``actor_pack_recovery`` stays first (see the priority reasoning
     below), and nothing else goes ahead of the check. So the check starts
     when recovery frees the slot. Measured live with this order, at load
@@ -154,6 +153,10 @@ class BootWorkerSpec:
 #:    post-upgrade boot the ChaChaNotes one can run for tens of seconds, so it
 #:    is exactly the member that must not sit in front of a worker a surface
 #:    can block on.
+#: The one-time Full agent tools check's key: a Console send waits while the
+#: gate holds it (TASK-43755).
+FULL_AGENT_TOOLS_UPGRADE_KEY = "full_agent_tools_upgrade"
+
 BOOT_WORKER_POLICY: tuple[BootWorkerSpec, ...] = (
     # -- IMMEDIATE: outside the staggered gate --
     BootWorkerSpec(
@@ -195,14 +198,14 @@ BOOT_WORKER_POLICY: tuple[BootWorkerSpec, ...] = (
         ),
     ),
     BootWorkerSpec(
-        key="full_agent_tools_upgrade",
+        key=FULL_AGENT_TOOLS_UPGRADE_KEY,
         name="_run_full_agent_tools_upgrade",
         group="full-agent-tools-upgrade",
         tier=BootWorkerTier.STAGGERED,
         unblocks=(
             "Plain Console chat's tool surface on a profile upgraded from "
-            "before the light surface (TASK-34100.5.3.2): until it lands, a "
-            "profile that uses agent features still gets the light set. A "
+            "before the light surface (TASK-34100.5.3.2): a Console send "
+            "planned before it lands waits for it (TASK-43755). A "
             "one-time check, recorded once done: a few reads under a time "
             "budget and at most one config write. Second, right behind "
             "recovery (which stays first), and ahead of everything else."
@@ -342,6 +345,10 @@ class StaggeredBootWorkerGate:
     def is_closed(self) -> bool:
         """Whether the gate has been closed (shutdown); nothing more admits."""
         return self._closed
+
+    def holds(self, key: str) -> bool:
+        """Whether ``key`` is still pending or in flight on an open gate."""
+        return not self._closed and (key in self._pending or key in self._in_flight)
 
     @property
     def is_drained(self) -> bool:

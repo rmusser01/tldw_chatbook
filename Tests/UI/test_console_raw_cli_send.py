@@ -907,3 +907,64 @@ async def test_nonraw_routes_do_not_enter_raw_publication_gate(draft):
     screen._console_runtime = forbidden
     assert await _send_visible_action(screen) is True
     assert not raw_calls and parsed and dispatched
+
+
+def _held_raw_screen(pending, monkeypatch):
+    import tldw_chatbook.Agents.full_agent_tools_upgrade as upgrade
+
+    monkeypatch.setattr(upgrade, "SEND_HOLD_SECONDS", 0.3)
+    stash = _stash("! echo held")
+    screen, composer, raw_calls, _parsed, _dispatched = _route_screen(stash)
+    runtime = ConsoleRuntime(None)
+    polls = []
+
+    def check_pending():
+        polls.append(1)
+        return pending["on"]
+
+    runtime._tools_check_pending = check_pending
+    screen._console_runtime = lambda: runtime
+    notices = []
+    screen.app_instance = SimpleNamespace(
+        notify=lambda *args, **kwargs: notices.append((args, kwargs))
+    )
+    return screen, composer, raw_calls, notices, polls, stash
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_a_raw_send_waits_for_the_tools_check_then_goes_out(monkeypatch):
+    import asyncio
+
+    pending = {"on": True}
+    screen, _c, raw_calls, notices, polls, stash = _held_raw_screen(pending, monkeypatch)
+    task = asyncio.create_task(_send_visible_action(screen))
+    for _ in range(600):
+        if len(polls) >= 3:
+            break
+        await asyncio.sleep(0.01)
+    assert len(polls) >= 3 and not task.done()
+    assert raw_calls == [] and notices == []
+    pending["on"] = False
+    assert await asyncio.wait_for(task, 30) is False  # raw command handled
+    assert raw_calls == [stash] and notices == []
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_a_raw_send_the_check_outlasts_keeps_its_draft_and_names_why(monkeypatch):
+    pending = {"on": True}
+    screen, composer, raw_calls, notices, _polls, _stash = _held_raw_screen(
+        pending, monkeypatch
+    )
+    before = composer.draft_text()
+    assert await _send_visible_action(screen) is False
+    assert raw_calls == [] and composer.draft_text() == before
+    assert notices == [
+        (
+            (
+                "Agent tools are still being set up. Your draft was kept; send again in a moment.",
+            ),
+            {"severity": "warning", "markup": False},
+        )
+    ]

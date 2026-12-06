@@ -124,6 +124,55 @@ async def _until_scheduled(pilot, scheduled: list, count: int = 1) -> None:
     raise AssertionError(f"Enter scheduled {len(scheduled)} send(s), not {count}")
 
 
+def _record_launches(monkeypatch, console, after=None) -> list[str]:
+    """Record the turn each ordinary send's launch hands to the runtime.
+
+    TASK-43748: these tests wrapped the inline ``_launch_chain``, which a
+    managed Console runtime refuses ("Console preparation source unavailable",
+    11d71e5db5), so the send never reached the patched submit. A send now
+    prepares off the UI pump in ``_launch_chain_async``. Wrapping it keeps the
+    send on the ordinary dispatch, as a patched send gate already does.
+
+    Args:
+        monkeypatch: Restores the queue's launch.
+        console: The mounted Console screen.
+        after: Run once the turn is in custody, before the draft commit.
+    """
+    queue = console._prompt_queue
+    original = queue._launch_chain_async
+    turn_ids: list[str] = []
+
+    async def record(*args, **kwargs):
+        turn_id = await original(*args, **kwargs)
+        if after is not None:
+            after()
+        turn_ids.append(turn_id)
+        return turn_id
+
+    monkeypatch.setattr(queue, "_launch_chain_async", record)
+    return turn_ids
+
+
+def _record_context_sessions(monkeypatch) -> list[str]:
+    """Record the session each send's turn configuration is prepared for.
+
+    TASK-43748: these tests spied on the session controller's synchronous
+    builder. A send now prepares through the async capture, which takes the
+    stock builder only, so the spy refused every send (11d71e5db5).
+    """
+    from tldw_chatbook.UI.Console_Modules import wiring
+
+    original = wiring._capture_console_configuration_async
+    sessions: list[str] = []
+
+    async def record(screen, session_id, *args, **kwargs):
+        sessions.append(session_id)
+        return await original(screen, session_id, *args, **kwargs)
+
+    monkeypatch.setattr(wiring, "_capture_console_configuration_async", record)
+    return sessions
+
+
 def test_composer_captured_revision_is_non_destructive_until_custody_commit() -> None:
     composer = ConsoleComposerBar()
     composer.load_draft("accepted revision")
@@ -156,7 +205,6 @@ def test_composer_commit_refuses_a_retyped_identical_captured_revision() -> None
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_custody_snapshots_draft_before_late_keystrokes(monkeypatch):
     app = _ready_openai_app(monkeypatch, "snapshot reply")
     host = ConsoleHarness(app)
@@ -186,15 +234,7 @@ async def test_console_custody_snapshots_draft_before_late_keystrokes(monkeypatc
 
         monkeypatch.setattr(controller, "submit_draft", submit_spy)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
-        turn_ids: list[str] = []
-        original_launch = console._prompt_queue._launch_chain
-
-        def record_launch(draft: str, session_id: str) -> str:
-            turn_id = original_launch(draft, session_id)
-            turn_ids.append(turn_id)
-            return turn_id
-
-        monkeypatch.setattr(console._prompt_queue, "_launch_chain", record_launch)
+        turn_ids = _record_launches(monkeypatch, console)
         stash = composer.capture_draft_for_send()
         assert await console._dispatch_console_draft_send(stash.text, stash=stash)
         # Keystrokes arriving before the Button.Pressed message is processed:
@@ -211,7 +251,6 @@ async def test_console_custody_snapshots_draft_before_late_keystrokes(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_mouse_send_completion_preserves_text_typed_after_acceptance(monkeypatch):
     """The real Send button commits its capture without erasing newer typing."""
 
@@ -245,18 +284,11 @@ async def test_mouse_send_completion_preserves_text_typed_after_acceptance(monke
 
         monkeypatch.setattr(controller, "submit_draft", accept_custody)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
-        turn_ids: list[str] = []
-        original_launch = console._prompt_queue._launch_chain
-
-        def record_launch(draft: str, target_session_id: str) -> str:
-            turn_id = original_launch(draft, target_session_id)
-            # Typing can land after the mouse capture but before the
-            # synchronous custody callback commits that exact revision.
-            composer.insert_text("newer draft")
-            turn_ids.append(turn_id)
-            return turn_id
-
-        monkeypatch.setattr(console._prompt_queue, "_launch_chain", record_launch)
+        # Typing can land after the mouse capture but before the
+        # synchronous custody callback commits that exact revision.
+        turn_ids = _record_launches(
+            monkeypatch, console, after=lambda: composer.insert_text("newer draft")
+        )
 
         dispatch_sessions: list[str | None] = []
         original_dispatch = console._prompt_queue.dispatch
@@ -278,7 +310,6 @@ async def test_mouse_send_completion_preserves_text_typed_after_acceptance(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_pre_durable_failure_keeps_newer_typing_and_recovery():
     app = _build_console_send_test_app()
     _configure_native_ready_console(app, model="test-model")
@@ -300,15 +331,7 @@ async def test_console_pre_durable_failure_keeps_newer_typing_and_recovery():
         monkeypatch.setattr(
             console._prompt_queue, "_blocked_reason_accessor", lambda: ""
         )
-        turn_ids: list[str] = []
-        original_launch = console._prompt_queue._launch_chain
-
-        def record_launch(draft: str, session_id: str) -> str:
-            turn_id = original_launch(draft, session_id)
-            turn_ids.append(turn_id)
-            return turn_id
-
-        monkeypatch.setattr(console._prompt_queue, "_launch_chain", record_launch)
+        turn_ids = _record_launches(monkeypatch, console)
         stash = composer.capture_draft_for_send()
         assert await console._dispatch_console_draft_send(stash.text, stash=stash)
         composer.insert_text("!")
@@ -654,8 +677,9 @@ async def test_spoken_send_of_a_capture_another_send_took_is_not_sent_again(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
-async def test_console_blocked_send_retains_exact_recovery_after_runtime_custody():
+async def test_console_blocked_send_retains_exact_recovery_after_runtime_custody(
+    monkeypatch,
+):
     app = _build_console_send_test_app()
     _configure_native_ready_console(app, model="test-model")
     app.chat_api_provider_value = "llama_cpp"
@@ -679,15 +703,7 @@ async def test_console_blocked_send_retains_exact_recovery_after_runtime_custody
         assert not composer.has_pending_paste_confirmation()
         assert composer.has_paste_segments()
         expected = composer.draft_text()
-        turn_ids: list[str] = []
-        original_launch = console._prompt_queue._launch_chain
-
-        def record_launch(draft: str, session_id: str) -> str:
-            turn_id = original_launch(draft, session_id)
-            turn_ids.append(turn_id)
-            return turn_id
-
-        console._prompt_queue._launch_chain = record_launch
+        turn_ids = _record_launches(monkeypatch, console)
 
         stash = composer.capture_draft_for_send()
         assert stash is not None
@@ -703,7 +719,6 @@ async def test_console_blocked_send_retains_exact_recovery_after_runtime_custody
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_double_enter_sends_once_and_loses_nothing(monkeypatch):
     """A second Enter before the first Pressed handler runs must not
     overwrite the pending stash with None (that ate the message)."""
@@ -741,25 +756,14 @@ async def test_console_double_enter_sends_once_and_loses_nothing(monkeypatch):
 
         monkeypatch.setattr(controller, "submit_draft", submit_once)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
-        turn_ids: list[str] = []
-        original_launch = console._prompt_queue._launch_chain
-
-        def record_launch(draft: str, session_id: str) -> str:
-            turn_id = original_launch(draft, session_id)
-            turn_ids.append(turn_id)
-            return turn_id
-
-        monkeypatch.setattr(console._prompt_queue, "_launch_chain", record_launch)
+        turn_ids = _record_launches(monkeypatch, console)
         composer.load_draft("line one")
 
         _press_enter_synchronously(console)
         _press_enter_synchronously(console)
 
-        for _ in range(20):
-            if entered.is_set():
-                break
-            await pilot.pause(0.01)
-        assert entered.is_set()
+        # The send prepares off the UI pump before custody (TASK-43748).
+        await until(entered.is_set)
         assert len(turn_ids) == 1
 
         release.set()
@@ -772,7 +776,6 @@ async def test_console_double_enter_sends_once_and_loses_nothing(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_submit_exception_retains_exact_recovery_and_keeps_app_alive(
     monkeypatch,
 ):
@@ -792,14 +795,20 @@ async def test_console_submit_exception_retains_exact_recovery_and_keeps_app_ali
             raise RuntimeError("provider imploded")
 
         monkeypatch.setattr(controller, "submit_draft", exploding_submit)
+        # The dispatch that takes custody before the submit (TASK-43748): a
+        # received send keeps its text in the composer until it is accepted
+        # (TASK-33621.20), so its refusal never cleared the composer.
+        _record_launches(monkeypatch, console)
         composer.load_draft("precious draft")
 
         _press_enter_synchronously(console)
-        for _ in range(10):
-            await pilot.pause(0.05)
+        runtime = console._console_runtime()
+        # The send prepares off the UI pump before its turn runs (TASK-43748).
+        await until(
+            lambda: runtime.recoveries_for_session(controller.store.active_session_id)
+        )
 
         assert composer.draft_text() == ""
-        runtime = console._console_runtime()
         (recovery,) = runtime.recoveries_for_session(controller.store.active_session_id)
         assert recovery.draft == "precious draft"
         runtime.restore_turn_recovery(recovery.turn_id)
@@ -820,11 +829,14 @@ async def test_console_submit_exception_retains_exact_recovery_and_keeps_app_ali
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_fresh_profile_first_send_resolves_real_session_not_sentinel(
     monkeypatch,
 ):
-    """A first send pins the real session represented by the composer."""
+    """A send with no active chat at Enter never uses the "" sentinel.
+
+    Since 077e5bfa09 it is refused by name with its text kept in its chat
+    (TASK-43748); before, it was sent pinned to the composer's chat.
+    """
     app = _ready_openai_app(monkeypatch, "unused")
     host = ConsoleHarness(app)
 
@@ -861,14 +873,10 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         monkeypatch.setattr(
             console._prompt_queue, "_blocked_reason_accessor", lambda: ""
         )
-        entered = asyncio.Event()
-        release = asyncio.Event()
         submitted: list[tuple[str, str]] = []
 
         async def submit_once(draft, **kwargs):
             submitted.append((draft, kwargs["session_id"]))
-            entered.set()
-            await release.wait()
             kwargs["custody_acceptance_hook"]()
             return ConsoleSubmitResult(accepted=True, should_clear_draft=True)
 
@@ -877,34 +885,38 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
 
         monkeypatch.setattr(controller, "submit_draft", submit_once)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
-        turn_ids: list[str] = []
-        original_launch = console._prompt_queue._launch_chain
-
-        def record_launch(draft: str, session_id: str) -> str:
-            turn_id = original_launch(draft, session_id)
-            turn_ids.append(turn_id)
-            return turn_id
-
-        monkeypatch.setattr(console._prompt_queue, "_launch_chain", record_launch)
+        turn_ids = _record_launches(monkeypatch, console)
+        notices: list[tuple[str, str]] = []
+        console.app_instance.notify = lambda message, **kwargs: notices.append(
+            (str(message), kwargs.get("severity", ""))
+        )
 
         composer.load_draft("hello fresh")
+        # A send waits for the one-time tools check (TASK-43755); let it land.
+        await until(
+            lambda: not console.app_instance._full_agent_tools_check_pending(),
+            timeout=60,
+        )
         _press_enter_synchronously(console)
-        for _ in range(20):
-            if entered.is_set():
-                break
-            await pilot.pause(0.01)
-        assert entered.is_set()
-        assert len(turn_ids) == 1
-        release.set()
-        await console._console_runtime().wait_for_turn(turn_ids[0])
-
-        assert store.active_session_id is not None
-        # Normal sends now run in app-owned runtime tasks. An unrelated
-        # periodic "console-sync" worker may fire, but admission itself
-        # must never create a screen-owned console-run worker.
-        console_run_groups = [g for g in groups if g.startswith("console-run-")]
-        assert console_run_groups == []
-        assert submitted == [("hello fresh", owning_session_id)]
+        # TASK-43748 (round 31 review, A2): the send prepares off the UI pump
+        # now (077e5bfa09). During that await the Console's own sync gives
+        # the store an active chat and shows it, so the send is refused by
+        # name. Pinned: nothing goes out, under the "" id or any other; the
+        # refusal is not silent; the text stays in its chat. Which check sees
+        # the switch first decides the copy (the first in 7 of 7 probes).
+        await until(lambda: notices)
+        await pilot.pause(0.3)
+        assert submitted == [] and turn_ids == []
+        assert len(notices) == 1 and notices[0][1] == "warning", notices
+        assert notices[0][0] in (
+            "Console chat changed before send; the draft was kept in its "
+            "original chat.",
+            "Draft, chat or hooks changed; Send again.",
+        ), notices
+        assert store.session_draft(owning_session_id) == "hello fresh"
+        assert store.active_session_id not in (None, "", owning_session_id)
+        # Admission never creates a screen-owned console-run worker.
+        assert [g for g in groups if g.startswith("console-run-")] == []
 
 
 @pytest.mark.asyncio
@@ -1015,7 +1027,6 @@ async def test_console_synchronous_custody_refusal_notifies_and_keeps_draft(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_deleted_owner_refuses_and_keeps_captured_inputs(monkeypatch):
     """A session deleted during admission becomes the normal custody refusal."""
     app = _build_test_app()
@@ -1114,7 +1125,6 @@ async def test_console_valid_owner_internal_key_error_is_not_a_custody_refusal(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_hidden_send_keeps_draft_and_unblocks_next_send(
     monkeypatch,
 ):
@@ -1153,15 +1163,7 @@ async def test_console_hidden_send_keeps_draft_and_unblocks_next_send(
 
         monkeypatch.setattr(controller, "submit_draft", submit_once)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
-        turn_ids: list[str] = []
-        original_launch = console._prompt_queue._launch_chain
-
-        def record_launch(draft: str, session_id: str) -> str:
-            turn_id = original_launch(draft, session_id)
-            turn_ids.append(turn_id)
-            return turn_id
-
-        monkeypatch.setattr(console._prompt_queue, "_launch_chain", record_launch)
+        turn_ids = _record_launches(monkeypatch, console)
         composer.load_draft("no-op test")
 
         send_button = console.query_one("#console-send-message", Button)
@@ -1176,11 +1178,8 @@ async def test_console_hidden_send_keeps_draft_and_unblocks_next_send(
 
         send_button.styles.display = "block"
         _press_enter_synchronously(console)
-        for _ in range(20):
-            if entered.is_set():
-                break
-            await pilot.pause(0.01)
-        assert entered.is_set()
+        # The send prepares off the UI pump before custody (TASK-43748).
+        await until(entered.is_set)
         assert len(turn_ids) == 1
 
         release.set()
@@ -1260,7 +1259,6 @@ async def test_console_deferred_enter_refuses_after_owning_session_changes(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_same_session_send_waits_for_pending_enter_token(monkeypatch):
     """A tokenless A send cannot race A's already-scheduled Enter send."""
 
@@ -1289,16 +1287,7 @@ async def test_console_same_session_send_waits_for_pending_enter_token(monkeypat
         store.set_session_draft(session.id, composer.draft_text())
 
         scheduled = _capture_scheduled_sends(monkeypatch)
-        context_sessions: list[str] = []
-        original_context = console._session._build_console_turn_execution_context
-
-        def record_context(session_id: str):
-            context_sessions.append(session_id)
-            return original_context(session_id)
-
-        monkeypatch.setattr(
-            console._session, "_build_console_turn_execution_context", record_context
-        )
+        context_sessions = _record_context_sessions(monkeypatch)
         requests: list[object] = []
         runtime = console._console_runtime()
         original_accept = runtime.accept_turn
@@ -1329,7 +1318,6 @@ async def test_console_same_session_send_waits_for_pending_enter_token(monkeypat
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_mouse_send_cannot_claim_another_sessions_pending_enter(
     monkeypatch,
 ):
@@ -1360,16 +1348,7 @@ async def test_console_mouse_send_cannot_claim_another_sessions_pending_enter(
         store.set_session_draft(session_a.id, "draft for A")
 
         scheduled = _capture_scheduled_sends(monkeypatch)
-        context_sessions: list[str] = []
-        original_context = console._session._build_console_turn_execution_context
-
-        def record_context(session_id: str):
-            context_sessions.append(session_id)
-            return original_context(session_id)
-
-        monkeypatch.setattr(
-            console._session, "_build_console_turn_execution_context", record_context
-        )
+        context_sessions = _record_context_sessions(monkeypatch)
         attachment_sessions: list[str] = []
         original_pending_attachments = store.pending_attachments
 
@@ -1463,32 +1442,19 @@ async def test_console_session_switch_during_admission_does_not_commit_into_new_
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43748: red in every run on dev; the send is held for review or refused before the patched submit")
 async def test_console_enter_schedules_visible_send_without_a_watchdog(monkeypatch):
     """Enter hands its capture to one scheduled send; no timer releases it.
 
     The send is painted "Sending…" first (TASK-33620.5): its frame-length
     hand-off hops dispatch the send and never release the capture.
     """
-    app = _build_test_app()
-    host = ConsoleHarness(app)
+    host, gateway, _timeline = build()
 
     async with host.run_test(size=(160, 48)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-        monkeypatch.setattr(console, "_console_setup_modal_blocking", lambda: False)
-        monkeypatch.setattr(
-            console, "_should_capture_console_input", lambda _composer: True
-        )
-        monkeypatch.setattr(console, "_console_command_popup_or_none", lambda: None)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.focus()
-        await pilot.pause()
-
+        console, composer = await ready_console(host, pilot, gateway)
         composer.load_draft("scheduled directly")
         send_button = console.query_one("#console-send-message", Button)
-        send_button.styles.display = "block"
-        send_button.disabled = False
+        await until(lambda: send_button.display and not send_button.disabled)
         scheduled = _capture_scheduled_sends(monkeypatch)
 
         _press_enter_synchronously(console)
@@ -1503,6 +1469,15 @@ async def test_console_enter_schedules_visible_send_without_a_watchdog(monkeypat
 
 
 async def _finish_test_custody(console):
+    """Finish the one turn a custody dispatch accepted.
+
+    TASK-43748: the three tests below were flaky because a stock Send took
+    either route. The received route holds the send for its hook review in a
+    worker (the dispatch returns False, TASK-33621.28) and keeps its text in
+    the composer until it is accepted (TASK-33621.20); the dispatch they pin
+    takes custody first and clears the captured draft then. ``_record_launches``
+    keeps them on that dispatch.
+    """
     runtime = console._console_runtime()
     record = next(iter(runtime._turn_custody.values()))
     try:
@@ -1518,7 +1493,6 @@ async def _finish_test_custody(console):
     "keyboard,late_text",
     [(False, ""), (False, "new draft"), (True, ""), (True, "new draft")],
 )
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason="TASK-43748: red in some runs on dev (flaky), so not strict")
 async def test_setup_refusal_after_custody_preserves_exact_recovery(
     monkeypatch, keyboard, late_text
 ):
@@ -1542,6 +1516,7 @@ async def test_setup_refusal_after_custody_preserves_exact_recovery(
             return ConsoleSubmitResult(False, False, "Setup cancelled")
 
         monkeypatch.setattr(controller, "run_prompt_chain", refuse_after_setup)
+        _record_launches(monkeypatch, console)  # see _finish_test_custody
         if keyboard:
             assert await console._dispatch_console_draft_send(
                 "original draft", stash=stash, session_id=session.id
@@ -1568,7 +1543,6 @@ async def test_setup_refusal_after_custody_preserves_exact_recovery(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason="TASK-43748: red in some runs on dev (flaky), so not strict")
 async def test_refusal_recovery_restore_never_overwrites_another_visible_owner(
     monkeypatch,
 ):
@@ -1594,6 +1568,7 @@ async def test_refusal_recovery_restore_never_overwrites_another_visible_owner(
             return ConsoleSubmitResult(False, False, "Setup cancelled")
 
         monkeypatch.setattr(controller, "run_prompt_chain", refuse_after_setup)
+        _record_launches(monkeypatch, console)  # see _finish_test_custody
         assert await console._dispatch_console_draft_send(
             "A private draft", stash=stash, session_id=session.id
         )
@@ -1603,12 +1578,17 @@ async def test_refusal_recovery_restore_never_overwrites_another_visible_owner(
         assert store.session_draft(session.id) == "A private draft"
         assert store.session_draft(other.id) == "B private draft"
         assert composer.draft_text() == "B private draft"
+        # The test switched the visible chat to B on purpose; let that
+        # widget swap finish before the app shuts down. Under load it was
+        # still pruning children when _shutdown gathered their tasks, which
+        # raised CancelledError after every assertion had passed (r31 review 2).
+        await pilot.pause()
+        await _wait_for_selector(console, pilot, "#console-native-composer")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("keyboard", [False, True])
 @pytest.mark.parametrize("durable", [False, True])
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason="TASK-43748: red in some runs on dev (flaky), so not strict")
 async def test_custody_refusal_recovery_respects_durable_acceptance_and_undo(
     monkeypatch, keyboard, durable
 ):
@@ -1637,6 +1617,7 @@ async def test_custody_refusal_recovery_respects_durable_acceptance_and_undo(
 
         monkeypatch.setattr(controller, "submit_draft", refuse)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
+        _record_launches(monkeypatch, console)  # see _finish_test_custody
         if keyboard:
             assert await console._dispatch_console_draft_send(
                 "original draft", stash=stash, session_id=session.id
@@ -1742,3 +1723,45 @@ async def test_console_queued_send_made_before_attach_finishes_is_not_refused(
         release_attach.set()
         gateway.release.set()
         await until(lambda: console._console_attach_reconciled)
+
+
+@pytest.mark.asyncio
+async def test_console_send_the_tools_check_outlasts_is_refused_by_name(monkeypatch):
+    """TASK-43755: past the hold's bound the send says why and keeps its draft.
+
+    Owner decision 2026-12-03, "Hold until the check lands": a send waits for
+    the one-time Full agent tools check (its boot worker can write config).
+    One that outlasts ``SEND_HOLD_SECONDS`` is refused before it captures
+    anything, never sent to fail as "Response recovery failed".
+    """
+    from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
+    from tldw_chatbook.Utils.boot_worker_policy import StaggeredBootWorkerGate
+
+    app = _ready_openai_app(monkeypatch, "never sent")
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        stuck = StaggeredBootWorkerGate(("full_agent_tools_upgrade",), 1)
+        stuck.admit()  # the check is running and does not land
+        monkeypatch.setattr(console.app_instance, "_boot_worker_gate", stuck)
+        monkeypatch.setattr(upgrade, "SEND_HOLD_SECONDS", 0.3, raising=False)
+        notices: list[tuple[str, str]] = []
+        console.app_instance.notify = lambda message, **kwargs: notices.append(
+            (str(message), kwargs.get("severity", ""))
+        )
+        composer.load_draft("held draft")
+        stash = composer.capture_draft_for_send()
+
+        assert await console._dispatch_console_draft_send(stash.text, stash=stash) is False
+        assert notices == [
+            (
+                "Agent tools are still being set up. Your draft was kept; "
+                "send again in a moment.",
+                "warning",
+            )
+        ]
+        assert composer.draft_text() == "held draft"
+        assert not console._console_runtime().has_custodied_turns()
