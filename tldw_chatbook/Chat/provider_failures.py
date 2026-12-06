@@ -11,7 +11,11 @@ through this module.
 import asyncio
 from collections.abc import Callable
 
-from tldw_chatbook.Provider_Contract import ChatAPIError, ChatConfigurationError
+from tldw_chatbook.Provider_Contract import (
+    ChatAPIError,
+    ChatConfigurationError,
+    ChatUnreadableReplyError,
+)
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 
 _MDN_BOILERPLATE_MARKER = "For more information check:"
@@ -136,6 +140,15 @@ def describe_stream_failure(exc: BaseException) -> str:
         summary = "connection refused - is the provider server running?"
     elif isinstance(exc, ConnectionError) or "connect" in lowered_name:
         summary = "could not connect to the provider"
+    elif isinstance(exc, ChatUnreadableReplyError):
+        # TASK-34100.5.2: the provider answered and the app could not read
+        # the reply. Worded as provider_error_reason.UNREADABLE_REPLY_CATEGORY
+        # (not imported: this module stays off that one's import closure).
+        summary = "the app could not read the reply"
+        # Re-review (2026-11-29): its message only restates the summary
+        # ("... could not read the reply (OpenRouter's reply could not be
+        # read)"), and the gateway's console_copy already names the provider.
+        detail = ""
     elif isinstance(exc, ChatConfigurationError) and status_code is None:
         # task-32342: a status-less configuration error never reached the
         # provider -- either the request could not be built or its reply

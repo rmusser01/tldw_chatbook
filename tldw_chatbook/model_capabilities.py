@@ -213,8 +213,13 @@ _ANTHROPIC_FAMILY_RE = re.compile(
 _ANTHROPIC_MODERN_REQUEST_FAMILIES = frozenset(
     {
         ("fable", 5, None),
-        # Haiku 5.5 migration guide: sampling and fixed budgets are unsupported.
-        # https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide
+        # Haiku 5.5, verified live 2026-11-28 (TASK-34100.2.6): `temperature`,
+        # `top_p` and `top_k` each return 400 "... is deprecated for this
+        # model.", `thinking.budget_tokens` returns 400 (use adaptive), and
+        # adaptive thinking with `output_config.effort` returns 200. It is the
+        # only Haiku 5 id `GET /v1/models` lists (`claude-haiku-5` is a 404),
+        # so the row is the exact minor: widen it only after the same check
+        # on a newly listed Haiku 5 id.
         ("haiku", 5, 5),
         ("mythos", 5, None),
         ("opus", 5, None),
