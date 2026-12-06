@@ -715,8 +715,11 @@ def test_borrowed_tree_keeps_its_unsettled_claim_after_both_publications_fail(
         # test_original_end_owner_survives_actual_publication.
         assert owner.is_admitted
         with activity.prelaunch(footprint=WorktreeFootprint(opaque=True)) as contender:
+            # Retirement is intentionally unreached when both publications fail
+            # (11d71e5db5); the successful path is covered by
+            # test_original_opaque_claim_is_borrowed_and_bounded_claim_refuses.
             assert contender is None, (
-                "snapshot retirement incorrectly settled parent custody"
+                "the unretired ticket and the unsettled claim must keep the tree"
             )
     finally:
         owner.finish_root()

@@ -141,6 +141,8 @@ completion; it does not certify child effects or phase completion. If both final
 publication attempts fail, physical observational work can retire with a distinct
 unresolved disposition. Task/phase durable settlement remains separately required.
 
+> Clarification (2026-12-06, TASK-45305): when both publications fail, the disposition is `unresolved` but the snapshot ticket stays unretired and protection is retained (see Decision text on failed required writes); shipped since 11d71e5db5.
+
 Native capture requires Git >=2.36 and refuses promisor/partial-clone remotes
 before helper-capable entry (including implicit fetch from object lookup). It
 refuses a configured clean/process/smudge filter only when a path the invocation
