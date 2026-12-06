@@ -616,7 +616,22 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24, rebased onto dev cf30a398f0: 11141 -> 11201 (dev's
     # TASK-41757 row plus polish-1b's own +60; same owner decision: expand
     # limits, don't contort code).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11201,
+    # 2026-12-04, TASK-43527 review rounds (the 2026-10-04 ruling: a fix
+    # raises the row to the measured value; measured on dev bacc7da38f): a
+    # first page that settles with no row, while the list entry is not
+    # armed and nothing holds focus, arms the entry again, in the
+    # page-result seam that already lives here: 11201 -> 11224 (+23,
+    # measured with ``_measure``).
+    # 2026-12-04, TASK-43528 on TASK-43527's branch (same ruling): a page's
+    # first-row request yields to the user's own input, in that same
+    # follow-up (+23 lines), with one host member and its property (+5):
+    # 11224 -> 11252 (measured).
+    # 2026-12-04, TASK-45086 on TASK-43528's branch (same ruling): the armed
+    # list entry's re-request joins a follow-up already queued for the
+    # repaint instead of replacing it. The browse sync's one canvas call
+    # says so (+5 lines) under a three-line comment: 11252 -> 11260
+    # (+8, measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11260,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

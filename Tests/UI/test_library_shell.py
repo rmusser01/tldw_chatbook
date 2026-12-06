@@ -4095,6 +4095,22 @@ async def _wait_for_condition(
     raise AssertionError(message() if callable(message) else message)
 
 
+def _media_canvas_repainted(screen) -> bool:
+    """Whether the Media canvas has no repaint queued, running or owed a callback.
+
+    TASK-43527: a code-driven ``press()`` on a button fetched while its canvas
+    repaints can pick the instance the repaint is already removing, and that
+    press is dropped. A test that presses a Media control after an event that
+    repaints the canvas (a page result, a failure) waits for this first.
+    """
+    canvas = screen.query_one("#library-media-canvas", LibraryMediaCanvas)
+    return (
+        not canvas._recompose_required
+        and not canvas.recompose_in_flight
+        and not canvas.has_pending_recompose_callback
+    )
+
+
 async def _wait_for_worker_group_to_drain(
     host, pilot, screen, group: str, *, timeout: float = 15.0
 ) -> None:
@@ -13144,9 +13160,14 @@ async def test_library_media_initial_error_is_unknown_and_retry_is_unique() -> N
         # list-entry window first; this code-driven press does not, so wait
         # the window out. Pressed inside it, the entry took focus to row 0
         # once the retried rows arrived.
+        # TASK-43527: and any repaint still replacing the Retry it presses.
         await _wait_for_condition(
             pilot,
-            lambda: not screen._library_pending_list_entry_focus,
+            lambda: (
+                not screen._library_pending_list_entry_focus
+                and _media_canvas_repainted(screen)
+                and len(screen.query("#library-media-retry")) == 1
+            ),
             message="The Media list-entry window never closed.",
         )
         retry = screen.query_one("#library-media-retry", Button)
@@ -13185,7 +13206,15 @@ async def test_library_media_initial_error_is_unknown_and_retry_is_unique() -> N
 async def test_library_media_complete_facets_commit_during_initial_recovery(
     commit_phase: str,
     requested_type: str,
+    monkeypatch,
 ) -> None:
+    # TASK-43527: page 1 is held below, and the list entry waits for a loading
+    # page past its window's close (TASK-43743, about 10 s of ticks). The
+    # settled-canvas wait needs the entry to have given up, and that took
+    # longer than the wait allows on a loaded host. Give up after four ticks.
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES", 4
+    )
     app = _build_test_app()
     _seed_conversations(app, [], media=_two_media_items())
     service = GatedFailingInitialMediaWithCompleteFacets(_two_media_items())
@@ -13231,11 +13260,16 @@ async def test_library_media_complete_facets_commit_during_initial_recovery(
 
             if commit_phase == "error":
                 service.page_release.set()
+                # TASK-43527: and the repaint the failure starts. The list
+                # entry waits for the page, so the wait above ends when the
+                # entry gives up, and the press below then came while that
+                # repaint was removing the old opener.
                 await _wait_for_condition(
                     pilot,
                     lambda: (
                         bool(controller.error_copy)
-                        and bool(screen.query("#library-media-type-filter"))
+                        and _media_canvas_repainted(screen)
+                        and len(screen.query("#library-media-type-filter")) == 1
                     ),
                     message="Initial page failure never reached recovery state.",
                 )

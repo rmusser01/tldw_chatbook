@@ -32,9 +32,11 @@ outside the lane.
 from __future__ import annotations
 
 import asyncio
+import sys
 
 import pytest
 from textual.containers import VerticalScroll
+from textual.errors import NoWidget
 from textual.widgets import Button, Input, TextArea
 
 from Tests.UI.library_quit_guard_support import (
@@ -52,6 +54,7 @@ from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
     _active_library_screen,
     _build_test_app,
+    _media_canvas_repainted,
     _seed_conversations,
     _two_conversations,
     _two_media_items,
@@ -1459,3 +1462,927 @@ async def test_a_no_op_focus_reset_records_no_landing():
         screen.query_one("#library-browse-items-grip").blur()
         assert screen.focused is row
         assert screen._library_reset_landing is None
+
+
+# --- TASK-43527: a first Media visit whose first page is slow ----------------
+
+#: What a first Media visit lands on once its slow first page has settled.
+_SLOW_FIRST_PAGE_LANDING = {
+    "rows": _FIRST_ROW["media"],
+    "empty": "library-media-empty-import",
+    "failed": "library-media-retry",
+}
+
+
+def _hold_the_first_media_page(
+    monkeypatch,
+    screen,
+    page: str,
+    *,
+    window: float | None = 10.0,
+    loading_ticks: int | None = None,
+):
+    """Hold the Media page search, and count the attempts made against it.
+
+    Returns ``(release, loading_attempts)``. An attempt is counted when it
+    finds what the old code answered with ``type:``: the toolbar live and
+    reachable, no row, and no repaint queued or running. ``window`` is the
+    entry window for the test, long by default so a loaded host cannot close
+    it while the page is held; ``None`` keeps the product's own.
+    ``loading_ticks`` shortens the entry's wait for a loading page past the
+    window's close (TASK-43743; about 10 s in the product).
+    """
+    release = asyncio.Event()
+    loading_attempts: list[None] = []
+    search = LibraryMediaBrowseController._search
+    enter_list = type(screen)._focus_library_list_entry
+
+    async def held_search(self, scope):
+        await release.wait()
+        if page == "failed":
+            raise RuntimeError("the first Media page failed")
+        return await search(self, scope)
+
+    def counted_entry(self):
+        found = self.query("#library-media-type-filter")
+        control = found.first() if found else None
+        if (
+            control is not None
+            and control in self.focus_chain
+            and not library_screen_module._library_entry_target_replaced(control)
+            and not self.query(".library-media-row")
+        ):
+            loading_attempts.append(None)
+        return enter_list(self)
+
+    monkeypatch.setattr(LibraryMediaBrowseController, "_search", held_search)
+    monkeypatch.setattr(type(screen), "_focus_library_list_entry", counted_entry)
+    if window is not None:
+        monkeypatch.setattr(
+            library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", window
+        )
+    if loading_ticks is not None:
+        monkeypatch.setattr(
+            library_screen_module,
+            "LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES",
+            loading_ticks,
+        )
+    return release, loading_attempts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["rows", "empty", "failed"])
+async def test_a_first_media_visit_waits_for_its_loading_page(page, monkeypatch):
+    """TASK-43527 (CI run 46306183250 and two before): no rows yet is not empty.
+
+    On a first visit the Media canvas draws its toolbar while the first page
+    is still loading. An entry attempt in that gap found no row, landed on the
+    empty list's ``type:`` control, and that landing ended the entry, so the
+    rows arrived with focus left on ``type:``. With the page held, nothing
+    takes focus and the entry keeps waiting; once the page settles, focus is
+    on the first row, or on the empty or failed page's own recovery control.
+    The wait is TASK-43743's. This pins all three page outcomes, and that an
+    attempt really met the canvas settled and still loading.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app,
+        _two_conversations(),
+        notes=_two_notes(),
+        media=[] if page == "empty" else _two_media_items(),
+    )
+    host = LibraryProductionCSSHarness(app)
+    expected = _SLOW_FIRST_PAGE_LANDING[page]
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        release_page, loading_attempts = _hold_the_first_media_page(
+            monkeypatch, screen, page
+        )
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            # A second attempt shows the first neither landed nor gave up.
+            for _ in range(1500):
+                if len(loading_attempts) >= 2 or (
+                    loading_attempts and not screen._library_pending_list_entry_focus
+                ):
+                    break
+                await asyncio.sleep(0.01)
+            held_focus = screen.focused
+            held_armed = screen._library_pending_list_entry_focus
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        assert loading_attempts, "No entry attempt saw the canvas settled and loading."
+        assert held_focus is None, f"focus on {held_focus!r} while the page loads"
+        assert held_armed, "The entry stopped waiting while the page was loading."
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == expected
+            and screen.focused in screen.focus_chain,
+            message=lambda: f"{expected}: focus on {screen.focused!r}",
+        )
+        if page == "rows":
+            # A waiting entry leaves a retry tick behind, and that tick runs
+            # the entry again on the row it has just landed on. No focus
+            # event follows a write onto the focused row, so it must not mark
+            # the row as the system's landing: the mark would outlive the
+            # window and the user's next move onto that row would not select.
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._library_notes_programmatic_focus_target is None,
+                message="The landing's own mark was never consumed.",
+                timeout=5.0,
+            )
+            screen._focus_library_list_entry()
+            assert screen._library_notes_programmatic_focus_target is None
+        # Close the window as its timer would, not ten seconds from now.
+        screen._expire_library_list_entry_focus()
+        assert not screen._library_pending_list_entry_focus
+        await pilot.pause(0.5)  # a late restore or repaint would show here
+        assert getattr(screen.focused, "id", None) == expected, repr(screen.focused)
+        assert not screen.focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+        assert screen._library_notes_programmatic_focus_target is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["rows", "empty", "failed"])
+async def test_a_first_media_page_later_than_the_entrys_whole_wait_still_lands(
+    page, monkeypatch
+):
+    """TASK-43527: a page later than the entry's whole wait still lands.
+
+    The entry waits for a loading page through its window (2 s, the product's
+    own here) and then for a bounded number of ticks past the close
+    (TASK-43743: about 10 s in the product, four ticks here). When that wait
+    ends first, nothing holds focus, and the page's own result has to land
+    it: on the first row, or on the empty or failed page's recovery control,
+    which has no first row to ask for. The page is held until the entry has
+    given up.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app,
+        _two_conversations(),
+        notes=_two_notes(),
+        media=[] if page == "empty" else _two_media_items(),
+    )
+    host = LibraryProductionCSSHarness(app)
+    expected = _SLOW_FIRST_PAGE_LANDING[page]
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        release_page, _ = _hold_the_first_media_page(
+            monkeypatch, screen, page, window=None, loading_ticks=4
+        )
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            # Armed, then not: no attempt has to be seen inside the window.
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._library_pending_list_entry_focus,
+                message="The rail press never armed the list entry.",
+            )
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen._library_pending_list_entry_focus,
+                message="The entry never gave up on the held page.",
+            )
+            closed_focus = screen.focused
+            closed_timers = (
+                screen._library_list_entry_focus_timer,
+                screen._library_list_entry_focus_retry_timer,
+            )
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        assert closed_focus is None, f"focus on {closed_focus!r} at the give-up"
+        assert closed_timers == (None, None), closed_timers
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == expected
+            and screen.focused in screen.focus_chain,
+            message=lambda: f"{expected}: focus on {screen.focused!r}",
+        )
+        await pilot.pause(0.5)  # a late restore or repaint would show here
+        assert getattr(screen.focused, "id", None) == expected, repr(screen.focused)
+        assert not screen.focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+        assert not screen._library_pending_list_entry_focus
+        assert screen._library_notes_programmatic_focus_target is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["down", "tab"])
+async def test_a_key_during_a_loading_first_media_page_ends_the_entry(
+    key, monkeypatch
+):
+    """TASK-43527: the wait for a loading page ends when the user takes over.
+
+    Where the page's result then puts focus is not this test's subject
+    (TASK-43528). The next test pins the landing that follows a key on a
+    page with no row.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        release_page, loading_attempts = _hold_the_first_media_page(
+            monkeypatch, screen, "rows"
+        )
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(loading_attempts),
+                message="No entry attempt saw the canvas settled and loading.",
+            )
+            assert screen.focused is None, repr(screen.focused)
+            assert screen._library_pending_list_entry_focus
+            await pilot.press(key)
+            await pilot.pause()
+            assert not screen._library_pending_list_entry_focus, key
+            assert screen._library_list_entry_focus_timer is None
+            assert screen._library_list_entry_focus_retry_timer is None
+            attempts_at_key = len(loading_attempts)
+            await pilot.pause(0.3)  # six retry ticks, had the entry kept going
+            assert len(loading_attempts) == attempts_at_key
+            assert screen._library_media_browse_controller.loading
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._library_media_browse_controller.loading
+            and len(screen.query(".library-media-row")) > 0,
+            message="The released page never showed its rows.",
+        )
+        assert not screen._library_pending_list_entry_focus
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["empty", "failed"])
+async def test_a_key_that_leaves_focus_nowhere_is_followed_by_the_late_landing(
+    page, monkeypatch
+):
+    """TASK-43527 review pass 5: a page with no row lands where nothing is focused.
+
+    A key during the load ends the entry. When it leaves focus nowhere (Down
+    with nothing focused), a page that then settles empty or failed still
+    lands its recovery control, as a visit left alone does: the page result's
+    follow-up arms the entry again because nothing holds focus, whatever
+    ended the entry.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app,
+        _two_conversations(),
+        notes=_two_notes(),
+        media=[] if page == "empty" else _two_media_items(),
+    )
+    host = LibraryProductionCSSHarness(app)
+    recovery = _SLOW_FIRST_PAGE_LANDING[page]
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        release_page, loading_attempts = _hold_the_first_media_page(
+            monkeypatch, screen, page
+        )
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(loading_attempts),
+                message="No entry attempt saw the canvas settled and loading.",
+            )
+            assert screen.focused is None, repr(screen.focused)
+            await pilot.press("down")
+            await pilot.pause()
+            assert not screen._library_pending_list_entry_focus
+            assert screen.focused is None, repr(screen.focused)
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == recovery
+            and screen.focused in screen.focus_chain,
+            message=lambda: f"{recovery}: focus on {screen.focused!r}",
+        )
+        await pilot.pause(0.5)  # a late restore or repaint would show here
+        assert getattr(screen.focused, "id", None) == recovery, repr(screen.focused)
+        assert not screen._library_pending_list_entry_focus
+        assert screen._library_notes_programmatic_focus_target is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["empty", "failed"])
+async def test_a_clicked_pane_grip_keeps_focus_when_a_late_page_has_no_row(
+    page, monkeypatch
+):
+    """TASK-43527 review: a focused pane grip is not "nowhere".
+
+    A late page with no row lands its recovery control only when nothing
+    holds focus. A grip the user clicked while the page loaded is their own
+    move (TASK-42473): the page's result must leave it alone.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app,
+        _two_conversations(),
+        notes=_two_notes(),
+        media=[] if page == "empty" else _two_media_items(),
+    )
+    host = LibraryProductionCSSHarness(app)
+    recovery = _SLOW_FIRST_PAGE_LANDING[page]
+    grip = "library-browse-library-grip"
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        release_page, loading_attempts = _hold_the_first_media_page(
+            monkeypatch, screen, page
+        )
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(loading_attempts),
+                message="No entry attempt saw the canvas settled and loading.",
+            )
+            await pilot.click(f"#{grip}")
+            await pilot.pause()
+            assert getattr(screen.focused, "id", None) == grip, repr(screen.focused)
+            assert not screen._library_pending_list_entry_focus
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._library_media_browse_controller.loading
+            and len(screen.query(f"#{recovery}")) == 1
+            and screen.query_one(f"#{recovery}") in screen.focus_chain,
+            message=f"The released page never offered {recovery}.",
+        )
+        await pilot.pause(0.5)  # a landing over the grip would show here
+        assert getattr(screen.focused, "id", None) == grip, repr(screen.focused)
+        assert not screen._library_pending_list_entry_focus
+
+
+# --- TASK-43528: a move the user makes while the first Media page loads ------
+
+
+async def _media_page_is_loading(screen, loading_attempts) -> None:
+    """Wait for the state a user's move is made in.
+
+    The canvas is drawn in its loading state and the list entry has already
+    made an attempt against it (see ``_hold_the_first_media_page``).
+    """
+    for _ in range(1500):
+        if loading_attempts and screen._library_media_browse_controller.loading:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("The Media canvas never settled in its loading state.")
+
+
+def _first_media_page_arrived(screen) -> bool:
+    """Whether the released page's rows are mounted and can take focus."""
+    rows = screen.query("#library-media-row-0")
+    return bool(
+        rows
+        and not screen._library_media_browse_controller.loading
+        and _media_canvas_repainted(screen)
+        and rows.first() in screen.focus_chain
+    )
+
+
+async def _until_hittable(screen, pilot, selector: str) -> None:
+    """Wait until a mouse event aimed at one control would land on it.
+
+    The rail press repaints the rail. An event aimed at a control that has no
+    region yet lands on whatever sits at the screen's origin instead.
+    """
+
+    def hittable() -> bool:
+        control = screen.query_one(selector)
+        region = control.region
+        if not region.area or control not in screen.focus_chain:
+            return False
+        try:
+            under, _ = screen.get_widget_at(*region.center)
+        except NoWidget:
+            return False
+        return under is control
+
+    await _wait_for_condition(
+        pilot, hittable, message=f"{selector} never became clickable."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "gesture",
+    [
+        "search-click",
+        "search-click-ahead-of-its-mouse-down",
+        "tab",
+        "click-on-a-pane-grip",
+    ],
+)
+async def test_a_users_move_while_the_media_page_loads_is_kept_when_it_arrives(
+    gesture, monkeypatch
+):
+    """TASK-43528: the page's own first-row request yields to the user's move.
+
+    The rail press asks for focus on the first row once the page arrives. A
+    user who clicked the rail's search box, or pressed Tab, while the page
+    was loading was pulled to the first row when the rows arrived. The user's
+    own input now withdraws that request, as it ends the list entry, and
+    focus stays where they put it.
+
+    Each withdrawal site has its own case. Tab reaches only the input funnel
+    (``on_key`` and the focus action). A click also withdraws before Textual
+    moves focus (``get_focusable_widget_at``): the second case keeps the
+    click's ``on_mouse_down`` from the screen until the page has landed, so
+    nothing else can have withdrawn the request. The last case is the one
+    grip that keeps focus: the one the user's own click chose.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        release_page, loading_attempts = _hold_the_first_media_page(
+            monkeypatch, screen, "rows"
+        )
+        focus_writes: list[object] = []
+        late_mouse_downs: list[object] = []
+        mouse_down = type(screen).on_mouse_down
+        set_focus = type(screen).set_focus
+
+        def recorded_set_focus(self, widget, *args, **kwargs):
+            focus_writes.append(widget)
+            return set_focus(self, widget, *args, **kwargs)
+
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            await _media_page_is_loading(screen, loading_attempts)
+            if gesture == "tab":
+                await pilot.press("tab")
+            elif gesture == "click-on-a-pane-grip":
+                # The Library grip: its click closes the rail pane, not the
+                # Items pane, so the first row can still take focus. The grip
+                # sits at the rail's edge and moves when the rail gets its
+                # width, so wait for the rail first (its search box can be
+                # hit), then aim at the grip.
+                await _until_hittable(screen, pilot, "#library-search-input")
+                await _until_hittable(screen, pilot, "#library-browse-library-grip")
+                assert await pilot.click("#library-browse-library-grip"), (
+                    "The click missed the Library grip."
+                )
+            else:
+                if gesture == "search-click-ahead-of-its-mouse-down":
+                    monkeypatch.setattr(
+                        type(screen),
+                        "on_mouse_down",
+                        lambda self, event: late_mouse_downs.append(event),
+                    )
+                await _until_hittable(screen, pilot, "#library-search-input")
+                assert await pilot.click("#library-search-input"), (
+                    "The click missed the search box."
+                )
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.focused is not None
+                and not screen._library_pending_list_entry_focus,
+                message=lambda: f"The move never took focus: {screen.focused!r}",
+            )
+            moved_to = screen.focused
+            still_loading = screen._library_media_browse_controller.loading
+            # From here on, every focus write is the app's, not the user's.
+            monkeypatch.setattr(type(screen), "set_focus", recorded_set_focus)
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        assert still_loading, "The page arrived before the user's move."
+        assert moved_to.is_attached, repr(moved_to)
+        assert not any(
+            node.id == "library-media-canvas" for node in moved_to.ancestors_with_self
+        ), f"The move landed inside the Media list: {moved_to!r}"
+        if gesture == "click-on-a-pane-grip":
+            assert moved_to.id == "library-browse-library-grip", repr(moved_to)
+        elif gesture != "tab":
+            assert moved_to.id == "library-search-input", repr(moved_to)
+        await _wait_for_condition(
+            pilot,
+            lambda: _first_media_page_arrived(screen),
+            message="The released page never mounted a focusable first row.",
+        )
+        await pilot.pause(0.5)  # a late landing would show here
+        stolen = [
+            widget
+            for widget in focus_writes
+            if widget is not None and widget.has_class("library-media-row")
+        ]
+        assert not stolen, f"The page result focused {stolen!r} over {moved_to!r}."
+        assert screen.focused is moved_to, repr(screen.focused)
+        if gesture == "search-click-ahead-of-its-mouse-down":
+            assert late_mouse_downs, "The click's mouse-down never reached the screen."
+            for event in late_mouse_downs:
+                mouse_down(screen, event)
+            await pilot.pause()
+            assert screen.focused is moved_to, repr(screen.focused)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "visit",
+    [
+        "fresh",
+        "from-notes",
+        "fresh-then-a-key-that-moves-nothing",
+        "fresh-then-a-key-and-a-grip-nobody-chose",
+    ],
+)
+async def test_a_media_visit_left_alone_lands_on_the_first_row_after_the_entrys_wait(
+    visit, monkeypatch
+):
+    """TASK-43528: what the page's first-row request still does.
+
+    A page that arrives after the list entry has stopped waiting for it (the
+    window, then TASK-43743's bounded wait for a loading page) lands on the
+    first row when the user has made no move. On a fresh Library nothing is
+    focused by then: the rail press repaints the pressed row away. On a visit
+    from Notes the pressed rail row keeps focus, outside Media's panes like
+    the search box, which is why the request is withdrawn by the user's input
+    and not by where focus sits. A key that moves nothing withdraws it too,
+    and the row still lands when nothing holds focus, or only a pane grip
+    that Textual's own reset parked it on: there is no move to override.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        if visit == "from-notes":
+            screen.query_one("#library-row-browse-notes").press()
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen.focused, "id", None) == _FIRST_ROW["notes"]
+                and not screen._library_pending_list_entry_focus,
+                message=lambda: f"Notes entry never settled: {screen.focused!r}",
+            )
+        release_page, loading_attempts = _hold_the_first_media_page(
+            monkeypatch, screen, "rows"
+        )
+        try:
+            if visit == "from-notes":
+                # A real click: it is what leaves focus on the rail row.
+                assert await pilot.click("#library-row-browse-media")
+            else:
+                screen.query_one("#library-row-browse-media").press()
+            await _media_page_is_loading(screen, loading_attempts)
+            if visit.startswith("fresh-then-a-key"):
+                assert screen._library_pending_list_entry_focus
+                await pilot.press("f20")
+                assert not screen._library_pending_list_entry_focus, (
+                    "The key never reached the screen."
+                )
+            if visit == "fresh-then-a-key-and-a-grip-nobody-chose":
+                # A repaint removes the focused control, and Textual's reset
+                # parks focus on a pane grip: no click or Tab chose it.
+                screen.set_focus(screen.query_one("#library-media-type-filter"))
+                await pilot.pause()
+                screen.query_one("#library-media-canvas").refresh(recompose=True)
+                for _ in range(500):
+                    parked = screen.focused
+                    if parked is not None and parked.has_class(
+                        LIBRARY_ADAPTIVE_READER_GRIP_CLASS
+                    ):
+                        break
+                    await asyncio.sleep(0.01)
+            # End the entry as its last timer tick would: the window closed,
+            # and no tick left of the wait for a loading page (TASK-43743).
+            screen._expire_library_list_entry_focus(loading_retries=0)
+            await asyncio.sleep(0.2)  # a landing made by the close shows here
+            held_focus = screen.focused
+            held_armed = screen._library_pending_list_entry_focus
+            still_loading = screen._library_media_browse_controller.loading
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        assert still_loading, "The page arrived before the entry gave up."
+        assert not held_armed, "The entry never stopped waiting for the page."
+        if visit == "from-notes":
+            assert getattr(held_focus, "id", None) == "library-row-browse-media", (
+                f"The pressed rail row lost focus during the load: {held_focus!r}"
+            )
+        elif visit == "fresh-then-a-key-and-a-grip-nobody-chose":
+            assert held_focus is not None and held_focus.has_class(
+                LIBRARY_ADAPTIVE_READER_GRIP_CLASS
+            ), f"Textual's reset never parked focus on a grip: {held_focus!r}"
+        else:
+            assert held_focus is None, f"focus on {held_focus!r} while the page loads"
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == _FIRST_ROW["media"]
+            and screen.focused in screen.focus_chain,
+            message=lambda: f"The late page never landed: {screen.focused!r}",
+        )
+        await pilot.pause(0.5)  # a late restore or repaint would show here
+        assert getattr(screen.focused, "id", None) == _FIRST_ROW["media"], repr(
+            screen.focused
+        )
+        assert not screen._library_pending_list_entry_focus
+
+
+@pytest.mark.asyncio
+async def test_a_repaint_restores_a_focused_first_row_after_the_users_input(
+    monkeypatch,
+):
+    """TASK-43528: the guard covers the request's own landing, not a restore.
+
+    With the first row focused, every Media repaint re-applies that row's
+    identity to put focus back once the repaint has removed the row. That is
+    not the page's landing, so the user's own input since the rail press must
+    not stop it, wherever Textual's reset left focus in between. Here the
+    Library grip cannot take focus, so the reset lands on a rail control,
+    which holds focus as a control the user chose would.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == _FIRST_ROW["media"]
+            and not screen._library_pending_list_entry_focus
+            and _media_canvas_repainted(screen),
+            message=lambda: f"Media entry never settled: {screen.focused!r}",
+        )
+        await pilot.press("f20")  # the user's own input withdraws the request
+        row = screen.focused
+        assert getattr(row, "id", None) == _FIRST_ROW["media"], repr(row)
+        screen.query_one("#library-browse-library-grip").can_focus = False
+        landed: list[object] = []
+        set_focus = type(screen).set_focus
+
+        def recorded_set_focus(self, widget, *args, **kwargs):
+            landed.append(widget)
+            return set_focus(self, widget, *args, **kwargs)
+
+        monkeypatch.setattr(type(screen), "set_focus", recorded_set_focus)
+        # A sync with no control of its own, as a facet result makes, and the
+        # repaint it asks for.
+        screen._sync_library_media_browse_state(None)
+        screen.query_one("#library-media-canvas").refresh(recompose=True)
+        await _wait_for_condition(
+            pilot,
+            lambda: _media_canvas_repainted(screen)
+            and screen.focused is not row
+            and getattr(screen.focused, "id", None) == _FIRST_ROW["media"],
+            message=lambda: (
+                f"The repaint left focus on {screen.focused!r}; "
+                f"focus writes: {landed!r}"
+            ),
+        )
+        held = [
+            widget
+            for widget in landed
+            if widget is not None
+            and not widget.has_class("library-media-row")
+            and not widget.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+        ]
+        assert held, f"Textual's reset never landed on a held control: {landed!r}"
+
+
+# --- TASK-45086: a facet result that lands while the page repaint runs -------
+
+
+@pytest.mark.asyncio
+async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
+    monkeypatch,
+):
+    """TASK-45086: the page result's first-row restore survives a facet sync.
+
+    A return visit to Media focuses the retained first row at once. The page
+    result then repaints the canvas: the row is removed, Textual's reset parks
+    focus on the Library grip, and the page's own follow-up puts the row back
+    once the repaint ends. A facet result whose sync ran between that reset
+    and the grip's focus event found the entry still armed and queued its
+    re-request in place of that follow-up. The grip's event then disarmed the
+    entry (a row had landed, so it was no longer Textual's reset to wait out),
+    the re-request did nothing, and focus stayed on the grip: the three
+    resident-Media cases above failed that way under load. Forced here by
+    holding the facet result's sync until the reset has landed.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+
+        def on_first_row(route: str) -> bool:
+            focused = screen.focused
+            return (
+                getattr(focused, "id", None) == _FIRST_ROW[route]
+                and focused in screen.focus_chain
+            )
+
+        def put_focus_on_first_row(route: str) -> bool:
+            if on_first_row(route) and not screen._library_pending_list_entry_focus:
+                return True
+            for widget in screen.query(f"#{_FIRST_ROW[route]}"):
+                screen.set_focus(widget)
+            return False
+
+        for route in ("media", "notes"):
+            # Media is resident, and the user is on a Notes row, before the
+            # return visit under test.
+            screen.query_one(f"#library-row-browse-{route}").press()
+            for _ in range(2):  # again after a pause, should a late repaint move it
+                await _wait_for_condition(
+                    pilot,
+                    lambda route=route: put_focus_on_first_row(route),
+                    message=lambda route=route: f"setup {route}: {screen.focused!r}",
+                )
+                await pilot.pause(0.3)
+
+        browse = LibraryMediaBrowseController
+        sync, search = browse._sync, browse._search
+        reset_focus = type(screen)._reset_focus
+        release_page = asyncio.Event()
+        held_facet_syncs: list = []
+        reset_landed: list[None] = []
+        at_facet_sync: list[tuple] = []
+
+        def held_sync(self, focus_identity):
+            # Only the facet RESULT's sync, told by its caller, and only
+            # until the reset has landed.
+            if sys._getframe(1).f_code.co_name == "_load_facets" and not reset_landed:
+                held_facet_syncs.append(lambda: sync(self, focus_identity))
+                return
+            sync(self, focus_identity)
+
+        async def held_search(self, scope):
+            result = await search(self, scope)
+            await release_page.wait()
+            return result
+
+        def reset_then_facet_sync(self, widget, avoiding=None):
+            reset_focus(self, widget, avoiding)
+            landing = self.focused
+            if (
+                not release_page.is_set()
+                or not held_facet_syncs
+                or reset_landed
+                or landing is None
+                or landing is widget
+                or not landing.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            ):
+                return
+            reset_landed.append(None)
+
+            def run_held_facet_sync() -> None:
+                canvas = self.query_one("#library-media-canvas")
+                at_facet_sync.append(
+                    (
+                        self._library_pending_list_entry_focus,
+                        self.focused,
+                        canvas.recompose_in_flight,
+                    )
+                )
+                for held in held_facet_syncs:
+                    held()
+
+            # The loop's next pass, as a worker's result arrives: after the
+            # reset, before the grip's focus event has bubbled to the screen.
+            asyncio.get_running_loop().call_soon(run_held_facet_sync)
+
+        # A long window: the forced state needs the entry still armed, and a
+        # loaded host must not close its window first.
+        monkeypatch.setattr(
+            library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 30.0
+        )
+        monkeypatch.setattr(browse, "_sync", held_sync)
+        monkeypatch.setattr(browse, "_search", held_search)
+        monkeypatch.setattr(type(screen), "_reset_focus", reset_then_facet_sync)
+        try:
+            screen.query_one("#library-row-browse-media").press()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(held_facet_syncs)
+                and on_first_row("media")
+                and screen._library_entry_row_landed
+                and screen._library_pending_list_entry_focus
+                and _media_canvas_repainted(screen),
+                message=lambda: (
+                    "The return visit never held its retained first row with the "
+                    f"facet result in hand: focus on {screen.focused!r}, "
+                    f"armed {screen._library_pending_list_entry_focus}, "
+                    f"facet syncs held {len(held_facet_syncs)}"
+                ),
+            )
+        finally:
+            release_page.set()  # never leave a held load for teardown
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(at_facet_sync),
+            message=lambda: (
+                "The page repaint's reset never landed on a pane grip: "
+                f"focus on {screen.focused!r}"
+            ),
+        )
+        armed, parked_on, repainting = at_facet_sync[0]
+        assert armed and repainting and parked_on.has_class(
+            LIBRARY_ADAPTIVE_READER_GRIP_CLASS
+        ), (
+            "The order was not forced: the facet sync ran with the entry armed "
+            f"{armed}, the canvas repainting {repainting}, focus on {parked_on!r}"
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: on_first_row("media")
+            and not screen._library_pending_list_entry_focus
+            and _media_canvas_repainted(screen),
+            message=lambda: (
+                f"The first row was never restored: focus on {screen.focused!r}"
+            ),
+        )
+        await pilot.pause(0.5)  # a late restore or repaint would show here
+        assert on_first_row("media"), repr(screen.focused)
+        # The entry's re-request still ran: only it releases this guard.
+        assert not screen._library_notes_restoring_focus
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sync", ["armed-entry", "own-control"])
+async def test_only_a_media_sync_with_its_own_control_replaces_a_queued_follow_up(
+    sync,
+):
+    """TASK-45086: which Media browse sync may replace a queued follow-up.
+
+    The armed list entry's re-request is dead once the entry is disarmed, so
+    its sync joins a follow-up another sync queued for the same repaint. A
+    sync that names a control of its own still replaces it, as an explicit
+    follow-up always has.
+    """
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+
+        def settled() -> bool:
+            return (
+                getattr(screen.focused, "id", None) == _FIRST_ROW["media"]
+                and not screen._library_pending_list_entry_focus
+                and not screen._library_media_browse_controller.loading
+                and not screen._library_media_browse_controller.facet_loading
+                and _media_canvas_repainted(screen)
+            )
+
+        await _wait_for_condition(
+            pilot,
+            settled,
+            message=lambda: f"Media entry never settled: {screen.focused!r}",
+        )
+        canvas = screen.query_one("#library-media-canvas")
+        ran: list[str] = []
+        canvas.queue_after_recompose(lambda: ran.append("queued follow-up"))
+        if sync == "armed-entry":
+            screen._arm_library_list_entry_focus()
+            screen._sync_library_media_browse_state(None)
+        else:
+            screen._sync_library_media_browse_state("#library-media-next")
+        canvas.refresh(recompose=True)  # the repaint such a sync asks for
+        await _wait_for_condition(
+            pilot,
+            lambda: _media_canvas_repainted(screen),
+            message="The Media canvas never finished repainting.",
+        )
+        screen._disarm_library_list_entry_focus()
+        if sync == "armed-entry":
+            assert ran == ["queued follow-up"], ran
+            # The entry's re-request ran too: only it releases this guard.
+            assert not screen._library_notes_restoring_focus
+        else:
+            assert ran == [], ran
+        await _wait_for_condition(
+            pilot,
+            settled,
+            message=lambda: f"The repaint left focus on {screen.focused!r}",
+        )

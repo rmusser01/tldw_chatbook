@@ -1545,6 +1545,45 @@ resuming an interrupted branch, search dev by the code: `git log origin/dev
 with the pre-rebase list; a commit missing from it was dropped against what dev
 already carries, and the PR's scope has changed.
 
+### Second instance: TASK-43527 vs TASK-43743, 2026-11-30 to 2026-12-04 — the board search was skipped after a rebase
+
+**Incident.** The nightly red in UI shard 33
+(`test_a_users_own_move_to_a_grip_disarms_the_list_entry[tab-media]`, "media
+entry never settled: Button(id='library-media-type-filter'") was fixed twice.
+TASK-43743 was filed on `dev` on 2026-11-30 (d9f2f50483) and fixed on
+`fu/r31-ci` on 2026-12-03 (PR #3990, opened 2026-12-04 01:23Z, merged 23:19Z).
+TASK-43527 was a side session's task whose file existed only on its own branch
+until PR #3985 was opened on 2026-12-03 21:36Z. That session ran four local
+review passes on its fix (about 2.5 hours, 781k subagent tokens) and learned of
+the other fix only when GitHub reported a conflict on 2026-12-04.
+
+Both changed `LibraryScreen._focus_library_list_entry`, with different designs.
+After the merge `dev`'s check ran first and the branch's could not be reached.
+What survived of PR #3985 was one follow-up in the Media controller, for a page
+that settles after `dev`'s bounded wait has given up (`dev` alone ends with
+nothing focused there: both nodes in 3 of 3 runs), and the tests around it.
+One acceptance criterion the branch had added in review contradicted `dev`'s
+rule and went back to unticked.
+
+**It was findable.** The branch started on a base without TASK-43743's file
+(3fd4756b9f) and was rebased three times onto bases that had it (6d60c2b7b1,
+bacc7da38f, 26fe383c42), where the task was `To Do` and unassigned. `git grep
+-l test_a_users_own_move_to_a_grip_disarms_the_list_entry <base> --
+backlog/tasks` names it on each. The search was never run after the rebases.
+The search by code above would have found nothing, because the other fix was
+not on `dev` until 2026-12-04 23:19Z. Open pull requests would have: #3990 was
+opened at 01:23Z that day, about five hours before the third rebase (06:20Z).
+`gh pr list --search '"media entry never settled"'` finds it; a search for the
+test's name does not, because #3990 names its task, not the test.
+
+**What to do.** Search the board by the failing test's name and by its failure
+text, before starting and again after every rebase: a rebase is when other
+people's tasks arrive in the checkout. Search open pull requests by the failure
+text too (`gh pr list --search '"<failure text>"'`). When either search names
+open work on the same failure, settle who takes it before any review round. A
+task file that lives only on a side branch is invisible to everyone else, so it
+warns nobody.
+
 ---
 
 ## An AC restated to fit your own trade-off is not met until the owner says so (TASK-33620.15.4, 2026-10-24)
