@@ -28,6 +28,10 @@ from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.UI.Console_Modules import retrieval as retrieval_module
 from Tests.Chat.console_controller_factory import bind_runtime_app
 
+# TASK-33621.244: hook admission reads the config; the per-test sandbox raises
+# RecoveryRequired("raw_source_selection_changed") there (TASK-42650).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _checkpoint_rows(db: Any) -> tuple[tuple[Any, ...], ...]:
     return tuple(
