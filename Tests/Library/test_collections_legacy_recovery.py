@@ -421,6 +421,24 @@ def test_export_refuses_target_replacement_at_publication(
     db.close()
 
 
+def test_export_preserves_an_existing_target_edited_during_snapshot(tmp_path: Path) -> None:
+    db = LibraryCollectionsDB(tmp_path / "collections.db")
+    _seed_legacy(db, count=1)
+    recovery = LegacyCollectionsRecovery(db)
+    destination = tmp_path / "edited.json"
+    destination.write_text("before", encoding="utf-8")
+    approved = _identity(destination)
+    recovery._before_publish = lambda: destination.write_text("updated file", encoding="utf-8")
+
+    try:
+        with pytest.raises(LegacyCollectionsRecoveryError) as caught:
+            recovery.export_json(destination, overwrite_identity=approved)
+        assert caught.value.reason == "legacy_export_target_changed"
+        assert destination.read_text(encoding="utf-8") == "updated file"
+    finally:
+        db.close()
+
+
 @pytest.mark.parametrize("overwrite", [False, True])
 @pytest.mark.parametrize("replacement_kind", ["regular", "symlink"])
 def test_export_refuses_temporary_sibling_replacement(
@@ -651,23 +669,26 @@ def test_path_recovery_closes_connection_when_transaction_setup_fails(
     db = LibraryCollectionsDB(path)
     db.close()
     opened: list[sqlite3.Connection] = []
-    real_connect = sqlite3.connect
+    attempts = []
+    real_connect = recovery_module.connect_private_sqlite
 
-    class FailingBeginConnection(sqlite3.Connection):
-        def execute(self, sql, parameters=()):
-            if sql == "BEGIN DEFERRED":
-                raise sqlite3.OperationalError("injected setup failure")
-            return super().execute(sql, parameters)
+    def refuse_begin(action, operation, *args):
+        if action == sqlite3.SQLITE_TRANSACTION and operation == "BEGIN":
+            attempts.append(operation)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
 
     def connect(*args, **kwargs):
-        connection = real_connect(*args, factory=FailingBeginConnection, **kwargs)
+        connection = real_connect(*args, **kwargs)
+        connection.set_authorizer(refuse_begin)
         opened.append(connection)
         return connection
 
-    monkeypatch.setattr(sqlite3, "connect", connect)
+    monkeypatch.setattr(recovery_module, "connect_private_sqlite", connect)
     try:
         with pytest.raises(LegacyCollectionsRecoveryError):
             LegacyCollectionsRecovery(path).list_collections(page=1)
+        assert attempts == ["BEGIN"]
         assert len(opened) == 1
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             opened[0].execute("SELECT 1")
