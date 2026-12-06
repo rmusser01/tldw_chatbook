@@ -1,8 +1,10 @@
 ---
 id: TASK-45309
 title: 'Thirteen BackupRestoreScreen tests fail on dev: nine stale test doubles and four child-process or screen assertions'
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
+updated_date: '2026-12-06 18:05'
 created_date: '2026-12-06 11:00'
 labels:
   - follow-up
@@ -32,7 +34,24 @@ Thirteen tests that mount or drive `BackupRestoreScreen` fail the same way at th
 
 ## Acceptance Criteria
 
-- [ ] Each of the 13 nodes passes at dev, or is removed or rewritten with a stated reason where the behaviour it pins no longer exists.
-- [ ] Doubles in group 1 and 2 follow the real service surface, so a new service method the screen calls fails one place, not eight.
-- [ ] The 22 BackupRestoreScreen files show no red at dev by node id, compared against the base.
-- [ ] Groups 3 and 4 name their cause in the task notes (product change or test drift) before any product code changes.
+- [x] Each of the 13 nodes passes at dev, or is removed or rewritten with a stated reason where the behaviour it pins no longer exists.
+- [x] Doubles in group 1 and 2 follow the real service surface, so a new service method the screen calls fails one place, not eight.
+- [x] The 22 BackupRestoreScreen files show no red at dev by node id, compared against the base.
+- [x] Groups 3 and 4 name their cause in the task notes (product change or test drift) before any product code changes.
+
+## Implementation Plan
+
+1. Re-measure the 23 test files that mount BackupRestoreScreen at the base (13 reds, matching this task).
+2. Groups 1-2: derive the doubles from the real `RecoveryService`; build CLI args with the real parser; give the plan a real `Inventory`.
+3. Groups 3-4: name each cause with evidence, then fix the test (no product change is needed).
+
+## Implementation Notes
+
+No product code changed; all 13 reds were test drift.
+
+- **Groups 1 and 2** (`test_recovery_release_gate.py`): the eight `class Service:` doubles now subclass `_service_base()`, which is `RecoveryService` with a no-op `__init__`. The screen's `issue_code`/`issue_message`/`summary` calls reach the real surface, so a new service method fails in the real class rather than in each double. The CLI test also had a stale `SimpleNamespace` args object (`args.group` missing once `--group` landed), so it now uses `launcher._parser().parse_args(["restore", ...])`. The group 2 test passed `SimpleNamespace()` as `RestorePlan.target`; it now passes a real `Inventory`.
+- **Group 3a** (`test_first_note_backup.py`, 2 nodes): the child pressed `tab` after the title and typed the body. Probe: focus after that Tab was `#library-note-keywords`, because the keywords input has sat on the Tab ring between title and body since 65a1437183 (#2702, 2026-09-15; task-32642 AC#3). The note saved with an empty body (live DB `''`, version 2). The test now focuses `#library-note-body` itself. Product behaviour (keywords on the Tab ring) is intended.
+- **Group 3b** (`test_backup_restore_composition.py`): the fixture's config root was a plain directory root with the file under it. Probe through `resolve_destinations`: the root maps to `config_target`, so the file landed at `config/config.toml/config.toml`. `staging._config_targets` only climbs back to the parent for `synthetic` roots, as real config roots are. The fixture now sets `synthetic=True` on that root. The test also expected the stale slot layout (the slot kind is `profile_base`; config and data are made beneath it), so it now enters one base and asserts `base/config/config.toml` and `base/data`. `git log -S` shows the `profile_base` and `synthetic` code unchanged since b5251e9a6e (2026-09-16), so I cannot show a commit where this node last passed.
+- **Group 4** (`test_backup_restore_end_to_end.py[encrypted_credentials]`): "No operation started" is only the screen dump the pty harness prints. The failing assertion is the bare child-script line 190 (`any(item.owner=='db.agent_runs' and item.status=='included' ...)`); the child script's line 1 is the `OPEN_CHILD=` assignment, which shifts numbering by one. Probe: `db.agent_runs` was `unused` because `agent_runs.db` did not exist. The test relied on `_perform_change_review_retention()` creating that store, which 39ecd9565c (2026-10-19, TASK-34100.16.1) removed on purpose (a created store voided a Review with `scope_changed`). The test now creates the store with `AgentRunsDB(path).close()` before the retention pass.
+
+Evidence: red at base `d28094d420` (13 nodes, `$FU/r33b-base-reds.txt`), green after the change. Child-process nodes were run alone with `-p no:xdist` in the wrapper's scratch profile; the failures reproduced there and were fixed there, so no isolation cause exists. Lanes: `test_recovery_release_gate.py` and `test_backup_restore_end_to_end.py` run in `backup-recovery-qualification.yml`; `test_first_note_backup.py` and `test_backup_restore_composition.py` are in no named lane.

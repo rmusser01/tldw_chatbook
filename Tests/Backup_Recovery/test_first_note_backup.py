@@ -67,7 +67,10 @@ async def main():
    await until(lambda:bool(app.screen.query('#library-note-title')))
    record('note_editor_ready',True)
    app.screen.query_one('#library-note-title',Input).focus()
-   await pilot.press('home','ctrl+k',*'First note live backup','tab',*'First note native value.','escape')
+   await pilot.press('home','ctrl+k',*'First note live backup')
+   # Keywords sits between title and body on the Tab ring (#2702): focus the body itself.
+   app.screen.query_one('#library-note-body').focus()
+   await pilot.press(*'First note native value.','escape')
    await until(lambda:not app.screen.query('#library-note-body'))
    # A real user can spend longer than the Home cache TTL in setup.
    # Exercise that same refresh deterministically before leaving Library.

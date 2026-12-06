@@ -34,6 +34,13 @@ def _replacement_plan(*, local_snapshot=None):
     )
 
 
+def _service_base():
+    """Real RecoveryService surface with no I/O, so doubles track new methods."""
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    return type("_ServiceBase", (RecoveryService,), {"__init__": lambda self: None})
+
+
 def test_unavailable_complete_backup_refuses_before_worker_allocation(
     tmp_path, monkeypatch
 ):
@@ -205,6 +212,7 @@ def test_capability_wrappers_select_actual_write_and_authority_roots(
 ):
     """Omitting a participating root would leave that volume outside the decision."""
     from tldw_chatbook.Backup_Recovery import bootstrap, qualification
+    from tldw_chatbook.Backup_Recovery.models import Inventory
     from tldw_chatbook.Backup_Recovery.service_storage import work_root
 
     captured = []
@@ -242,7 +250,7 @@ def test_capability_wrappers_select_actual_write_and_authority_roots(
 
     plan = replace(
         _replacement_plan(),
-        target=SimpleNamespace(),
+        target=Inventory((), True, "reviewed-target", ()),
         destinations=(("root", tmp_path / "image" / "destination"),),
         restore=(("file", tmp_path / "image" / "destination" / "file"),),
         retire=(("old", tmp_path / "host" / "old"),),
@@ -458,9 +466,12 @@ def test_cli_replacement_refuses_before_confirmation_and_new_password(monkeypatc
 
     plan = _replacement_plan()
 
-    class Service:
+    class Service(_service_base()):
         def preview_backup(self, *_args, **_kwargs):
             return SimpleNamespace()
+
+        def summary(self, _operation):
+            return {}
 
         def preview_restore(self, *_args, **_kwargs):
             return plan
@@ -469,16 +480,16 @@ def test_cli_replacement_refuses_before_confirmation_and_new_password(monkeypatc
             assert candidate is plan
             return False, "release_capability_unavailable"
 
-    args = SimpleNamespace(
-        archive=None,
-        ask_password=False,
-        mode="replace",
-        target_config=Path("/target/config.toml"),
-        destination=(),
-        profile_name=(),
-        acknowledge_credential_issue=(),
-        safety_scope=(),
+    args = launcher._parser().parse_args(
+        [
+            "restore",
+            "archive.zip",
+            "--replace",
+            "--target-config",
+            "/target/config.toml",
+        ]
     )
+
     monkeypatch.setattr(launcher, "_inspect", lambda *_a, **_k: "inspection")
     monkeypatch.setattr(
         builtins,
@@ -501,7 +512,7 @@ async def test_ui_displays_backup_availability_separately_and_disables_create():
     from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    class Service:
+    class Service(_service_base()):
         issue_code = staticmethod(lambda error: str(error))
 
         def current(self):
@@ -554,7 +565,7 @@ async def test_ui_replacement_and_later_refuse_before_reading_new_passwords(
     from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    class Service:
+    class Service(_service_base()):
         issue_code = staticmethod(lambda error: str(error))
 
         def current(self):
@@ -600,7 +611,7 @@ async def test_ui_invalidates_stale_availability_decisions():
     from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    class Service:
+    class Service(_service_base()):
         issue_code = staticmethod(lambda error: str(error))
 
         def current(self):
@@ -637,7 +648,7 @@ async def test_ui_starts_new_operations_off_the_ui_thread(monkeypatch):
     calls = []
     reached = {name: threading.Event() for name in ("backup", "restore", "rollback")}
 
-    class Service:
+    class Service(_service_base()):
         issue_code = staticmethod(lambda error: str(error))
 
         def current(self):
@@ -727,7 +738,7 @@ async def test_ui_password_clear_preserves_only_current_worker_association(
         "result": {},
     }
 
-    class Service:
+    class Service(_service_base()):
         issue_code = staticmethod(lambda error: str(error))
 
         def current(self):
@@ -810,7 +821,7 @@ async def test_ui_replacement_password_clear_preserves_only_current_worker_assoc
         "result": {},
     }
 
-    class Service:
+    class Service(_service_base()):
         issue_code = staticmethod(lambda error: str(error))
 
         def current(self):
@@ -875,7 +886,7 @@ async def test_ui_password_clear_preserves_current_worker_refusal_message():
     release = threading.Event()
     refused = threading.Event()
 
-    class Service:
+    class Service(_service_base()):
         issue_code = staticmethod(lambda error: str(error))
 
         def current(self):
